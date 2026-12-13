@@ -12,7 +12,7 @@ import type { CapabilityRegistry } from "./capabilities.ts";
 import type { TenantWorkspaces, Workspace, WorkspaceStore } from "./store.ts";
 
 export const SANDBOX_BROWSER_GROUP = "web";
-export const SANDBOX_BROWSER_DESCRIPTION = "a private browser per workspace (no saved sign-ins, cannot reach this computer or the local network): open pages, read them as text with control refs, click, type, fill forms, extract tables and links, screenshots, downloads into the workspace";
+export const SANDBOX_BROWSER_DESCRIPTION = "a private browser per workspace (no saved sign-ins): open pages, click, type, fill forms, extract tables and links, screenshots, downloads";
 
 const wsId = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out to use the \"Web research\" workspace.");
 const risky = (s: string) => new RegExp(RISKY_CONTROL.source, "i").test(s);

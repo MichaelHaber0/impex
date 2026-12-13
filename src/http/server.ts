@@ -45,6 +45,7 @@ import { CATALOG } from "../connections/catalog.ts";
 import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
 import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
+import { submitInput as observeSubmit } from "../observer/observer.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { exportMemory } from "../memory/export.ts";
 import { costReport, readUsage } from "../models/cost-report.ts";
@@ -164,6 +165,8 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/business.js": { file: "business.js", type: "text/javascript; charset=utf-8" },
   "/connect/setup": { file: "connect.html", type: "text/html; charset=utf-8" },
   "/connect/setup.js": { file: "connect.js", type: "text/javascript; charset=utf-8" },
+  "/connect/observe": { file: "observe.html", type: "text/html; charset=utf-8" }, // watch-only connections (ADR-0186); holds no key
+  "/connect/observe.js": { file: "observe.js", type: "text/javascript; charset=utf-8" },
   "/siri": { file: "siri.html", type: "text/html; charset=utf-8" }, // how to set up "Hey Siri, IMPEX" (ADR-0065); holds no key
   "/iphone-widget": { file: "iphone-widget.html", type: "text/html; charset=utf-8" },
   "/iphone-widget.css": { file: "iphone-widget.css", type: "text/css; charset=utf-8" },
@@ -180,6 +183,12 @@ const page = (title: string, text: string) =>
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** A reply as Siri should say it (ADR-0065): no markdown, code or web addresses, and short enough to listen to. */
+/** The notification title says how the task ended, never "done" for one that was cut off or stopped (E-411). */
+export function finishTitle(status: string): string {
+  return status === "done" ? "IMPEX: done" : status === "cancelled" ? "IMPEX: stopped" : status === "failed" ? "IMPEX: failed"
+    : status === "interrupted" ? "IMPEX: interrupted" : "IMPEX: part way";
+}
+
 export function spokenText(s: string): string {
   const lines = s
     .replace(/```[\s\S]*?```/g, " ").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/\*\*|__|`/g, "")
@@ -330,6 +339,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (status === 204) void photonChannel.kick();
         return;
       }
+      // A service posting an event to a watch-only webhook (ADR-0186): the secret in the address is the credential. 404 for a wrong id or secret.
+      const hook = req.method === "POST" ? /^\/hook\/observer\/([a-z0-9][a-z0-9-]{1,39})\/([A-Za-z0-9_-]{16,64})$/.exec(route) : null;
+      if (hook) {
+        let bytes: Buffer;
+        try { bytes = await readBody(req, 64 * 1024); }
+        catch { res.writeHead(413).end(); return; }
+        const outcome = app.observer.ingest(hook[1]!, hook[2]!, bytes, String(req.headers["content-type"] ?? ""));
+        res.writeHead(outcome === "ok" ? 204 : outcome === "limited" ? 429 : 404, { "cache-control": "no-store" }).end();
+        return;
+      }
       if ((req.method === "GET" || req.method === "HEAD") && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
       // Websites IMPEX published (ADR-0071): public, sandboxed, no sign-in.
       if ((req.method === "GET" || req.method === "HEAD") && route.startsWith("/sites/")) {
@@ -463,6 +482,21 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!input) return;
         try {
           return send(res, 200, await app.connectionSetup.submit(input));
+        } catch (e) {
+          return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : "Setup failed.") });
+        }
+      }
+      if (route === "/v1/observe/setup") {
+        if (get) {
+          let draft;
+          try { draft = app.observer.inspect(url.searchParams.get("id") ?? ""); } catch (e) { return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : "Setup failed.") }); }
+          return send(res, draft ? 200 : 404, draft ?? { error: "This setup link expired. Ask IMPEX for a new one." });
+        }
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        const input = await json(observeSubmit, "Enter the connection details.", 32_768);
+        if (!input) return;
+        try {
+          return send(res, 200, await app.observer.submit(input));
         } catch (e) {
           return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : "Setup failed.") });
         }
@@ -890,7 +924,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           clearTimeout(timer);
         }
         void run.then(
-          (r) => app.notifier.notify(r.text, { title: "IMPEX: done", session: sessionId, urgent: true }),
+          (r) => app.notifier.notify(r.text, { title: finishTitle(r.status), session: sessionId, urgent: true }),
           (e) => app.notifier.notify(`What you asked by Siri ("${text.slice(0, 80)}") did not finish: ${e instanceof Error ? app.logger.redact(e.message) : String(e)}`, { title: "IMPEX: failed", kind: "alert", session: sessionId }),
         );
         return say(200, "I'm working on it. I'll send you a notification when it's done.");

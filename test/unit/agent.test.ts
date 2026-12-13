@@ -912,7 +912,8 @@ test("E-128: the same read again is not progress: the plan is sent back once, as
   const same: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "a" })] };
   const { opts, anthropic } = setup({
     anthropic: [
-      planTurn("p1", [planStep("A", "pending"), planStep("B", "pending")], [call("t0", "lookup", { q: "a" })]),
+      // Action-titled steps: the runtime never closes those from the record (E-421), so the verifier loop alone ends the task.
+      planTurn("p1", [planStep("Send A", "pending"), planStep("Send B", "pending")], [call("t0", "lookup", { q: "a" })]),
       { reply: "Draft" },
       same,
       { reply: "Second" },
@@ -929,7 +930,7 @@ test("E-128: plan verifier turns stop at 12 even while each brings something new
   const rounds: FakeStep[] = [];
   for (let i = 0; i < 14; i++) rounds.push({ reply: `Draft ${i}` }, { reply: "", stopReason: "tool_use", toolCalls: [call(`t${i}`, "lookup", { q: `q${i}` })] });
   const { opts, anthropic } = setup({
-    anthropic: [planTurn("p1", [planStep("A", "pending")]), ...rounds],
+    anthropic: [planTurn("p1", [planStep("Send A", "pending")]), ...rounds],
   }, { limits: { maxSteps: 60, maxTimeMs: 10_000, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "x");
   const nudges = anthropic.calls.filter((c) => /^\[IMPEX verifier/.test(c.messages.at(-1)?.text ?? "")).length;

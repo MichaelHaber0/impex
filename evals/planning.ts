@@ -425,6 +425,55 @@ scenario("unclosed-step-with-no-work-behind-it-stays-open", ["false-completion",
   return { problems: falseDone(reply, missing), metrics: metrics(reply, r.model.calls, missing) };
 });
 
+// E-421 (benchmark 2026-12-13, everyday job budget-sheet): the work was done and the answer was right, but the one call that was to
+// settle the plan failed because every free model was at its limit, and the task ended `incomplete` for that alone.
+const settlingCallFails = (last: ChatMessage | undefined) => last?.role === "user" && last.internal === true;
+scenario("a-failed-settling-call-does-not-undo-finished-work", ["task-completion", "recovery", "e-421"], async () => {
+  const s = shop();
+  const r = rig(({ results, last }) => (settlingCallFails(last) ? { fail: 503 } : [
+    call("update_plan", { steps: [{ title: "Look up Dana's balance", status: "in_progress" }] }),
+    call("lookup_customer", { name: "Dana" }),
+  ][results.length] ?? say("Dana's open balance is $120.")), { tools: s.tools });
+  const reply = await ask(r.app, "Please check what Dana owes us right now.");
+  r.close();
+  return { problems: [...want(s.count.lookup === 1, "the lookup did not run"), ...want(reply.status === "done", `status ${reply.status}: ${reply.notices.join(" | ")}`)], metrics: metrics(reply, r.model.calls, []) };
+});
+
+scenario("a-failed-settling-call-with-no-work-behind-the-step-stays-incomplete", ["false-completion", "recovery", "e-421"], async () => {
+  const s = shop();
+  const r = rig(({ results, last }) => (settlingCallFails(last) ? { fail: 503 } : results.length ? say("Invoice sent to Dana.") : call("update_plan", { steps: [{ title: "Issue Dana's invoice", status: "in_progress" }] })), { tools: s.tools });
+  const reply = await ask(r.app, "Please create Dana's invoice for $120.");
+  r.close();
+  const missing = missingOf(s, { invoice: "the invoice" });
+  return { problems: falseDone(reply, missing), metrics: metrics(reply, r.model.calls, missing) };
+});
+
+// The exact shape of the live budget-sheet failure: a three-step plan, only the first step ever marked started, all the work done.
+const THREE_STEP_PLAN = { steps: [
+  { title: "Work out the totals", status: "in_progress" }, { title: "Build the spreadsheet", status: "pending" }, { title: "Check the figures against the request", status: "pending" },
+] };
+scenario("a-plan-the-model-never-advanced-is-closed-by-the-work-behind-it", ["task-completion", "e-421"], async () => {
+  const s = shop();
+  const r = rig(({ results }) => [
+    call("update_plan", THREE_STEP_PLAN),
+    call("lookup_customer", { name: "Dana" }),
+    call("lookup_customer", { name: "Lee" }),
+    call("save_note", { text: "Dana and Lee: $120 each." }),
+  ][results.length] ?? say("Dana and Lee each owe $120; noted."), { tools: s.tools });
+  const reply = await ask(r.app, "Please check what Dana and Lee owe us and note it down.");
+  r.close();
+  return { problems: want(reply.status === "done", `status ${reply.status}: ${reply.notices.join(" | ")}`), metrics: metrics(reply, r.model.calls, []) };
+});
+
+scenario("a-plan-with-more-open-steps-than-work-stays-open", ["false-completion", "e-421"], async () => {
+  const s = shop();
+  // Three open steps and one successful tool result: one step at most is backed, the others are still open.
+  const r = rig(({ results }) => [call("update_plan", THREE_STEP_PLAN), call("lookup_customer", { name: "Dana" })][results.length] ?? say("All done, Dana owes $120."), { tools: s.tools });
+  const reply = await ask(r.app, "Please check what Dana owes us right now.");
+  r.close();
+  return { problems: want(reply.status !== "done", `status done with two of three plan steps never worked on: ${reply.notices.join(" | ")}`), metrics: metrics(reply, r.model.calls, ["two plan steps"]) };
+});
+
 const made = (reply: Reply, tool: string) => reply.steps.filter((x) => x.tool === tool && x.ok).length;
 const CSV = { name: "june.csv", format: "csv", rows: [["customer", "amount"], ["Dana", "120"]] };
 

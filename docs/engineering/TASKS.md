@@ -10,6 +10,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
 | Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |
+| Observers: watch-only connections, Canvas first, QR and API pairing (ADR-0186, E-384..E-387) | Claude | review | branch `claude/project-thread-ijg4p7`; `test/unit/observer*.test.ts`; mocked only, no live service |
 | Downloadable Windows app controlled from iMessage (ADR-0180, E-300 to E-303) | Claude | doing | branch `claude/project-thread-cd0p62`; milestone 1 relay + pairing `test/unit/devicelink.test.ts` 14/14; next: device runtime (E-301, E-302), packaging (E-303) |
 | Backlog sweep 2026-12-11: start with Windows (E-362), private memory notes (E-93 part), old opt-outs (E-79), hermetic git tests (E-132 part), iMessage status in the web chat (E-357) | Claude | review | branch `claude/project-thread-gr7n6v`, ADR-0184; five new test files, `npm run check`; next: independent review, owner runs `business import-optouts` and presses the autostart buttons |
 | Tool contract, per-task cost cap, memory expiry/export, skill checks, cost report, Saunders dry-run walkthrough (ADR-0210..0214, E-520..E-544) | Claude | review | branch `claude/project-thread-x4ypqb`; draft PR; mocked only, nothing live; owner merges and deploys |

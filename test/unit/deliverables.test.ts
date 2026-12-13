@@ -165,3 +165,13 @@ test("review findings: a long hostile cell or page does not stall the check", ()
   htmlFindings("<img ".repeat(20_000));
   assert.ok(Date.now() - t0 < 500, `${Date.now() - t0} ms`);
 });
+
+// E-421 (live budget-sheet, 2026-12-13): the sheet was made by data_table with save_as and the budget.xlsx existed, but only
+// create_artifact and workspace_make counted, so the task was sent back for a file it had made.
+test("a spreadsheet saved by data_table counts as made; reading one with data_table does not", () => {
+  const ask = "Make me a monthly budget spreadsheet with the totals";
+  const made = deliverableStatus(ask, [step("data_table", { file: "budget.csv", steps: [], save_as: "budget.xlsx" }, "Saved budget.xlsx")]);
+  assert.equal(deliverableNudge(made), undefined);
+  const read = deliverableStatus(ask, [step("data_table", { file: "budget.xlsx", steps: [] }, "3 rows")]);
+  assert.match(deliverableNudge(read) ?? "", /no tool made a spreadsheet/);
+});

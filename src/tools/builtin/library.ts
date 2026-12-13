@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { Tool } from "../registry.ts";
 
 export const LIBRARY_GROUP = "library";
-export const LIBRARY_DESCRIPTION = "a library of 1,000+ skills, agents and commands from open-source repositories, and a search of every past conversation";
+export const LIBRARY_DESCRIPTION = "1,000+ skills, agents and commands from open-source repositories, and a search of every past conversation";
 
 /** Words to an FTS5 query that matches any of them, best match first (quoted, so no word is read as syntax). */
 export function ftsQuery(text: string): string {

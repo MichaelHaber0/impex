@@ -54,6 +54,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
   Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
   either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
+- Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
+  data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
+  usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),
+  resting, off or not set up, and the free ways to add one (Ollama + a small model, a Groq key, Cloudflare Workers AI; never
+  Cerebras, which needs a card for new accounts). While strict routing is on and no route is usable or tight, a call to a mail,
+  contact or customer-record tool is held before it reads anything, with the plain reason; nothing falls back to a provider that
+  may train. Mocked only; no Ollama or keyed route was reachable to check live.
 
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
@@ -89,8 +96,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   the task record with `level`; read-only calls of a turn run at most 6 at once (E-193); the plan goes into the restart
   journal. `npm run eval:planning` (15 scenarios with deliberately bad scripted models): main 12/15 with 2 false
   completions, now 15/15 with 0, 66 model calls against 67. Mocked only; not run live.
-- Intent, plan closure and deliverables (ADR-0205, ADR-0206): a started plan step its own record backs is closed by the runtime when
-  the model never closes it (E-330); a request for a spreadsheet, presentation, website, app or a named-format document gets one
+- Intent, plan closure and deliverables (ADR-0205, ADR-0206, ADR-0218): a plan step (started or never advanced) its own record backs
+  is closed by the runtime when the model never closes it (E-330, E-421), also when the call that was to settle the plan fails; a request for a spreadsheet, presentation, website, app or a named-format document gets one
   tracker line of acceptance criteria, and the record is checked: no file made, placeholder text, a total row that does not add
   up, a deck of one slide, a page without title/viewport/labels, code unchecked after its last change. Problems send the model
   back twice and then end the task incomplete (`deliverable_incomplete`); what cannot be checked (page never opened in a
@@ -113,6 +120,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`project-instructions.ts`, never untainted from a downloaded repo).
 
 ## Tools
+- Tool failures and prompt size (ADR-0215, mocked): anything a tool throws becomes its own words (never `[object Object]`, never a crash) cut at the answer cap; the always-sent tool specs are 13.8K characters (lists load with `schedule`, `delegate`/`team` with `delegation`), held by `test/unit/prompt-size.test.ts`; the server's first-call size is unmeasured (E-419).
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.
 - Built-in: datetime, calculate, get_weather, web_search, fetch_url, memory, scheduler, MCP; `screen_read`/`screen_act` and
   image input; the `world` tools; on-demand tool groups (`load_tools`).
@@ -238,6 +246,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Universal connect (ADR-0092): official API first (`src/connections/apis.ts`, key on the private setup page, probed before
   it is kept, money APIs always ask), OAuth and website sign-ins per computer in `data/connections.device.json` sealed with
   the vault key, `connections.json` synced with tombstones, `check_connection`.
+- Observers, watch-only connections (ADR-0186, `src/observer/`, group `observe`): Canvas (courses, grades, todo, due dates, missing work, assignments, announcements, inbox), GitHub, GitLab, Todoist, Microsoft Graph, Google APIs and any API by address and header; RSS, Atom and iCalendar feeds (a Canvas calendar link works); a read-only IMAP mailbox (EXAMINE and BODY.PEEK only, mail is never marked read); a page or JSON address; a webhook inbox. Read-only is enforced in code (GET only, https only, no redirect, no write verb anywhere in the folder, IMAP allow-list), tokens live in the vault, answers are untrusted and private. One-time setup page with a QR code made locally (a phone opens it) and a scan or paste of an `impex-observe://` pairing code. Mocked tests only: no live Canvas, mailbox or phone camera yet (E-384..E-387).
 
 ## Business
 - Business OS (ADR-0091, `docs/decisions/0091-business-os.md`, guide `docs/business-os.md`): `src/business-os/` runs

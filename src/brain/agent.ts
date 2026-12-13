@@ -326,15 +326,25 @@ export function keepRecentResults(messages: ChatMessage[]): ChatMessage[] {
 
 /** How hard to think (ADR-0061): quick for chat and anything spoken, deep for plans, code, research and anything long. */
 export function effortFor(objective: string, o: { fast?: boolean; code?: boolean }): "low" | "medium" | "high" {
-  if (o.fast || SMALL_TALK.test(objective.trim())) return "low";
+  if (o.fast || isSmallTalk(objective)) return "low";
   // A business playbook (ADR-0101) is many tool steps with exact figures: seen live on free models (2026-12-03), a
   // 1.7B "lightning" model given it skipped steps and made up its own numbers, so it goes to the stronger models first.
   if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => p.when.test(objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
   return "medium";
 }
 
-// Greetings and thanks only: "ok", "cool" or "great" are usually a go-ahead to an offer, which needs tools.
-const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
+// Greetings and thanks only, alone or a few together ("Thanks a lot!", "hey there", "hi, how are you?"): "ok", "cool" or "great" are
+// usually a go-ahead to an offer, which needs tools. Any other word makes it a request (E-408: only the one-word forms were
+// recognised, and "Thanks a lot!" sent every tool spec, about 4,400 tokens, to a model for nothing).
+const SOCIAL = "(?:hi|hey|hello|yo|hiya|howdy|thanks|thank you|thx|ty|cheers|good (?:morning|afternoon|evening|night)|how are you(?: doing| today)?|how'?s it going|what'?s up|that'?s all|that is all|that'?s it)";
+const SOCIAL_FILL = "(?:a lot|a ton|so much|very much|again|there|everyone|you|impex|jarvis|too|man|mate|buddy)";
+const SMALL_TALK = new RegExp(`^${SOCIAL}(?: ${SOCIAL_FILL})*(?:[,!.?\\s]+${SOCIAL}(?: ${SOCIAL_FILL})*)*[!.?\\s]*$`, "i");
+
+/** A message that is only a greeting or thanks: one cheap call, no tool specs. */
+export function isSmallTalk(objective: string): boolean {
+  const t = objective.trim();
+  return t.length > 0 && t.length <= 60 && SMALL_TALK.test(t);
+}
 
 /** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
 export function endsWithOffer(history: ChatMessage[]): boolean {
@@ -483,12 +493,27 @@ function safeBool(fn: () => boolean): boolean {
 
 export const LOAD_TOOLS = "load_tools";
 
+const GROUP_LINE_MAX = 160;
+
+/** What a group is for, in about a line: every call carries the whole listing (E-419), and an MCP connection brings its own long text.
+ *  The built-in groups are already short; this only cuts at a word, with the brackets closed, what exceeds the cap. */
+export function shortGroup(description: string): string {
+  const d = description.replace(/\s+/g, " ").trim();
+  if (d.length <= GROUP_LINE_MAX) return d;
+  let cut = d.slice(0, GROUP_LINE_MAX);
+  const space = cut.lastIndexOf(" ");
+  if (space > 40) cut = cut.slice(0, space);
+  cut = cut.replace(/[\s,;:]+$/, "");
+  const open = (cut.match(/\(/g) ?? []).length - (cut.match(/\)/g) ?? []).length;
+  return `${cut}${")".repeat(Math.max(0, open))}...`;
+}
+
 function loadToolsSpec(groups: ToolGroup[]): ToolSpec {
   return {
     name: LOAD_TOOLS,
     description:
       "Load a group of extra tools before you need them; they are not available until loaded. Groups: " +
-      groups.map((g) => `${g.name} (${g.description || g.tools.join(", ")})`).join("; "),
+      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "))})`).join("; "),
     inputSchema: { type: "object", properties: { group: { type: "string", enum: groups.map((g) => g.name) } }, required: ["group"], additionalProperties: false },
   };
 }
@@ -651,6 +676,20 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const failed = record.steps[i];
     return Boolean(failed) && replanWindows.some(([from, to]) => i >= from && i < to)
       && record.steps.slice(i + 1).some((x) => x.ok && x.risk !== undefined && x.risk !== "read_only" && family(x.tool) === family(failed!.tool));
+  };
+  // E-330 (ADR-0205): the runtime closes the plan steps its own record backs, but only for a task nothing else contradicts
+  // (the caller has checked the answer and the evidence; an action left unsettled keeps the steps open). Returns what is still open.
+  const closeStepsFromRecord = (open: number[]): number[] => {
+    if (!open.length || !plan || unconfirmedActionNow()) return open;
+    const closure = closeFromEvidence(plan, { okSteps, openedAt });
+    if (!closure.closed.length) return open;
+    plan = closure.plan;
+    record.plan = plan;
+    journalPlan(plan);
+    opts.onPlan?.(plan);
+    const still = openSteps();
+    opts.logger.info("plan_closed_from_record", { taskId: record.id, closed: closure.closed.length, stillOpen: still.length });
+    return still;
   };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
@@ -933,7 +972,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
-      const chat = !steered && record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
+      const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history);
       let r: ModelResponse;
       try {
         r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
@@ -1121,17 +1160,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // E-330 (ADR-0205): the model's chances to close its steps are used up; the runtime closes the ones its own record backs,
         // but only for a task nothing else contradicts (a check that failed or an action left unsettled keeps it incomplete).
         let openNow = open;
-        if (open.length && plan && keep && !problem && evidence.ok && !unconfirmedActionNow()) {
-          const closure = closeFromEvidence(plan, { okSteps, openedAt });
-          if (closure.closed.length) {
-            plan = closure.plan;
-            record.plan = plan;
-            journalPlan(plan);
-            opts.onPlan?.(plan);
-            openNow = openSteps();
-            opts.logger.info("plan_closed_from_record", { taskId: record.id, closed: closure.closed.length, stillOpen: openNow.length });
-          }
-        }
+        if (open.length && plan && keep && !problem && evidence.ok) openNow = closeStepsFromRecord(open);
         if (openNow.length && plan) notices.push(`Plan not finished: ${describeOpen(openNow, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
         const closedWithExceptions = plan?.steps.some((step) => step.status === "failed" || step.status === "skipped");
@@ -1443,9 +1472,25 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // Preserve useful draft content only when it passes deterministic evidence checks.
       const detail = opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200));
       notices.push(`Verification step failed: ${detail}`);
-      const left = openSteps();
+      // E-421: the call that was to settle the plan failed (every free model at its limit), but the runtime's own record may
+      // already settle it. When the only thing asked was to close the plan, the same deterministic decision as at a normal end
+      // applies: a finished task is not "incomplete" because the model could not be asked once more.
+      let left = openSteps();
+      let settled = false;
+      if (checking === "my plan" && plan && left.length) {
+        const problem = evidenceProblem(draft);
+        const evidence = taskEvidence(record.steps, draft, replanned);
+        if (!problem && evidence.ok) left = closeStepsFromRecord(left);
+        const deliverables = deliverablesOf();
+        const asking = draft.trim().length < 600 && /\?\s*$/.test(draft.trim());
+        settled = decideCompletion({
+          plan: plan!, unconfirmedAction: unconfirmedActionNow(), answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: true, cutOff: false,
+          appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
+          ...(deliverables.length ? { deliverableOk: asking || deliverables.every((d) => !d.problems.length) } : {}),
+        }).done;
+      }
       if (left.length && plan) notices.push(`Plan not finished: ${describeOpen(left, plan)}.`);
-      finish("incomplete", detail);
+      finish(settled ? "done" : "incomplete", settled ? undefined : detail);
       const messages = withoutPictures(pairUp(newMessages));
       if (nudge && messages.at(-1) === nudge) messages.pop();
       const text = withDownloads(checked(draft)) + ownNote();

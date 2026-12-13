@@ -55,6 +55,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/voice/transcribe": chat("voice notes are heard"),
   "/v1/voice/speak": chat("voice-note replies"),
   "/v1/connect/setup": only("a service's own sign-in page and API keys are opened from a link IMPEX sends; the key is typed there, never in a text"),
+  "/v1/observe/setup": only("a watch-only connection's one-time setup page opens from a link IMPEX sends (observe_connect); the token is typed there, never in a text"),
   "/v1/photon": only("the Photon line's own keys are set up in the window; a key is not sent over the line it opens"),
   "/v1/widget/pairing": only("pairing the phone widget shows a code on the window"),
   "/v1/widget/reminders": tools("list_schedules"),
