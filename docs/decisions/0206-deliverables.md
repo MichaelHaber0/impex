@@ -1,0 +1,37 @@
+# ADR-0206: What a request for a finished artifact needs, and what the record shows was made
+
+Date: 2026-12-13. Status: built on `claude/project-thread-pxgj44` (draft PR), mocked tests and `eval:planning` only, not deployed.
+Owner's directive (2026-12-13, sections 7, 10, 11, 22): understand implicit requirements, know what "complete" means for the thing
+asked for, and verify the deliverable from evidence, never from the model's own claim.
+
+## Problem
+"Make me a spreadsheet / a website / a Word report / an app" is a request for an artifact. ADR-0094 held claims of actions, and the code
+gate holds changed source, but a reply that described a spreadsheet, or a file with `Lorem ipsum`, or a total row that did not add up, or
+a page that does not fit a phone, ended `done`.
+
+## Decision (`src/brain/deliverables.ts`, deterministic, no model call)
+1. **Kind from the request's words** (`requestedDeliverables`): spreadsheet, presentation, website, app, document. A question ("how do I
+   make a spreadsheet"), "make sure", "make the site faster", "a tweet about the app", "a task to review the deck", an action on something that exists, or a chat gets none, so simple requests cost nothing.
+   A "report" or "proposal" is a text answer unless a format is named (Word, PDF, docx); the other kinds always need a file or code.
+2. **Acceptance criteria, said once** (`acceptanceNote`): one internal tracker line (about 70 tokens) with what finished means for that
+   kind, at the start of a fresh task. Not for continuations or unattended runs (a goal session has its own gate, ADR-0183).
+3. **What the record shows** (`deliverableStatus`): a file counts when a file-making tool succeeded for an extension that fits (a failed
+   make, or a file of another type, does not); a tool that opens its own output (`workspace_make`, `write_document`, `create_artifact`,
+   `workspace_deliver`) makes it "opened"; code counts only with the existing code gate satisfied.
+4. **Inspection of what was written, independent of the model's account**: placeholder text (`Lorem ipsum`, a bracketed `[Insert ...]` field, "placeholder text"; not TODO or TBD, which are content in code and tables; not in a request for a "template"); nothing the model or a page wrote is repeated in the nudge or the note (columns are named by number, a placeholder by kind);
+   a spreadsheet's total row against the sum of the rows above it (numbers and `$1,200.50` text); a page's own source (title, viewport,
+   alt text, labelled fields, `href="#"`, empty body, only when written whole and not edited since); a deck of fewer than three
+   slides or content slides with nothing on them.
+5. **Problems** (not made, placeholder, wrong total) send the model back at most twice and, if still present, end the task
+   `incomplete` (`deliverable_incomplete` in `decideCompletion`). **Fixes** (page and deck defects) are sent back with them but never
+   block done. What cannot be checked is said as **not verified** in a line under the answer: a page never opened in a browser,
+   totals never recomputed with a calculator, a program never launched. A setup with no file-making tool says the file was not made.
+
+A short answer that asks Michael a question is not nudged and does not end the task incomplete. Independent review (fresh Claude
+subagent, 2026-12-13) found 2 ways the closure rule could close an unfinished send and 15 false-positive phrasings; all fixed with tests.
+
+## Not done, on purpose
+- No tool opens a generated page in a real browser (the workspace browser reaches https addresses only; `localPorts` in the egress
+  policy has no caller). The note says so (E-490). Adding a preview tool is the tools thread's registry, not this change.
+- `eval:planning` scenarios are scripted models over the real loop; nothing here ran against a live model.
+- The older business-document playbook (ADR-0101) still asks for a `.docx` on words like "invoices"; it was left alone (E-491).

@@ -123,11 +123,12 @@ test("E-96 end to end: a deck made after a rejected file name is a done task, wi
   const reg = createToolRegistry(tools);
   const opened = await reg.execute({ id: "o", name: "workspace_open", input: { title: "Deck", objective: "A deck about composting" } }, ctx());
   const ws = /w-[a-z0-9]{12}/.exec(opened.text)![0];
-  const slides = [{ title: "Why compost", bullets: ["Less waste"] }];
+  // Three slides: a one-slide deck is sent back by the deliverable check (ADR-0206), which this test is not about.
+  const slides = [{ title: "Composting" }, { title: "Why compost", bullets: ["Less waste"] }, { title: "Start today" }];
   const script: FakeStep[] = [
     { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "workspace_make", input: { workspace: ws, path: "slides", slides } }] },
     { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t2", name: "workspace_make", input: { workspace: ws, path: "composting.pptx", slides } }] },
-    { reply: "Made composting.pptx with one slide." },
+    { reply: "Made composting.pptx with three slides." },
   ];
   const router = createRouter({ candidates: [groqModel], registry: createRegistry([new FakeProvider("groq", script)]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5 });
   const opts: TaskOptions = {
