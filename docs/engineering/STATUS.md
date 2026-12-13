@@ -27,6 +27,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)
+- Not deployed, not merged (draft PR, 2026-12-13): private-safe route report and early stop for business data (ADR-0221, E-610..E-613); mocked tests only, no Ollama or private-provider key was reachable to check live.
 - Not deployed, not merged: branch `claude/project-thread-qafnof` (ADR-0183 goal acceptance gate, independent audit, engine-folder guard; benchmark in `docs/evals/game-benchmark/`). Draft PR; the owner decides the merge.
 - PC: `main` 6969f43 (PRs through #92, incl. #80, #81, #86-#91) deployed 2026-12-09 about 12:05Z on the owner's word ("Merge all six
   and deploy"): fast-forward from e8de710; start-up, health, a plain question pass, `ask_chatgpt` absent. `self_check` fails 7 of

@@ -79,6 +79,7 @@ import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
 import { withPlaybookHolds } from "./playbooks/gate.ts";
+import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from "./models/private-routes.ts";
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
@@ -198,6 +199,8 @@ export interface App {
   ledger: Ledger;
   /** Every model in the rotation with its state, limits and use, in the order they are tried. */
   models(): ModelRow[];
+  /** Which route can take Michael's private business data right now, and what he can add for free when none can (E-610, ADR-0221). */
+  privateRoutes(o?: { ollamaSeen?: readonly string[] }): PrivateRoutesReport;
   /** Every provider IMPEX knows: on or off, and how to switch it on. Never includes a key. */
   modelProviders(): ProviderRow[];
   /** Curated model cards and their current runtime status. */
@@ -973,7 +976,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Business playbooks hold what they prepare (sends, posts, payments) until Michael's own words ask for it (ADR-0101),
   // or a standing go-ahead he gave lets a playbook's routine sends run, a few a day (ADR-0105).
   const goAheads = createGoAheadStore({ dataDir: config.dataDir, now });
-  const gate = withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads);
+  // Which private-safe model route can answer (E-610): the same rotation the router uses, read when asked, never cached.
+  const privateReport = (o: { ollamaSeen?: readonly string[] } = {}): PrivateRoutesReport => privateRoutes({
+    ...(o.ollamaSeen?.length ? { ollamaSeen: o.ollamaSeen } : {}),
+    mode: settings.get().privateRouting ?? "strict",
+    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh"] as const).filter((id) => registry.has(id))),
+    models: router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) })),
+  });
+  // A task that is about to read mail, contacts or customer records is stopped first, plainly, while no model that keeps
+  // them private can answer: it used to read them, hold them, and only then find no model to think with (E-610).
+  const gate = withPrivateRouteHold(
+    withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads),
+    { isPrivateTool: (name) => tools.get(name)?.privateOutput === true, report: () => privateReport() },
+  );
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
@@ -1501,6 +1516,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         };
       });
     },
+    privateRoutes: privateReport,
     modelProviders() {
       const rows: ProviderRow[] = [
         { id: "groq", name: "Groq", on: registry.has("groq"), keyless: false, takesKey: true, keyUrl: "console.groq.com/keys", free: "free: fast open models, about 8,000 tokens a minute and 1,000 requests a day for each model", models: registry.has("groq") ? groqChain.map((m) => m.id) : [] },
