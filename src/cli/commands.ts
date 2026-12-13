@@ -3,6 +3,7 @@ import path from "node:path";
 import type { App } from "../app.ts";
 import { describeConnection } from "../connections/tools.ts";
 import { describeGoal } from "../goals/tools.ts";
+import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { describeRepeat } from "../scheduler/store.ts";
 import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type Plan, type PlanStep } from "../orchestrator.ts";
@@ -50,6 +51,9 @@ const HELP = [
   "  /tasks                recent tasks and which ones are unfinished",
   "  /schedule             list scheduled tasks (they run while `npm run agent` or `npm run telegram` is running)",
   "  /goals                background goals IMPEX is working on by itself",
+  "  /ops                  missions, queue, what is waiting for you, cost and the emergency stop in one view",
+  "  /halt [why]           emergency stop: nothing that changes anything runs until /unhalt",
+  "  /unhalt               lift the emergency stop",
   "  /connections          outside services IMPEX is connected to",
   "  /inbox                the latest messages IMPEX sent you on its own",
   "  /resume [id]          continue a saved conversation (default: the most recent other one)",
@@ -256,6 +260,22 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       const failures = app.experience.lessons(20).map((x) => `- ${x}`);
       const out = [...(learned.length ? ["Lessons learned:", ...learned] : []), ...(failures.length ? ["Repeated tool failures:", ...failures] : [])];
       io.out(out.length ? out.join("\n") : "No lessons yet (a tool has to fail in the same place twice).");
+      return "continue";
+    }
+    case "ops": {
+      io.out(describeOps(opsSnapshot(app)));
+      return "continue";
+    }
+    case "halt": {
+      app.halt.halt(cmd.arg ?? "", "cli");
+      app.logger.warn("halt_on", { by: "cli" });
+      io.out("Emergency stop ON: nothing that changes anything runs until /unhalt. Reading and answering still work.");
+      return "continue";
+    }
+    case "unhalt": {
+      app.halt.resume("cli");
+      app.logger.warn("halt_lifted", { by: "cli" });
+      io.out("Emergency stop lifted.");
       return "continue";
     }
     case "goals": {

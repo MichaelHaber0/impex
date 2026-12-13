@@ -39,6 +39,7 @@ import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
+import { createHalt, type Halt } from "./shared/halt.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
@@ -170,6 +171,8 @@ export interface App {
   schedules: ScheduleService;
   /** Long-running background goals (data/goals.json). */
   goals: GoalStore;
+  /** Michael's emergency stop (ADR-0200): while on, nothing that changes anything runs. */
+  halt: Halt;
   /** Daily prompted workflows (data/workflows.json). */
   workflows: WorkflowStore;
   /** Passphrase-locked local store for user credentials (data/vault.json). */
@@ -837,7 +840,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const herePlace = machines.place();
   const handoff = herePlace === "computer" ? (cloudRunner ? "cloud_do" as const : undefined) : (process.env.IMPEX_PC_TOKEN?.trim() ? "pc_do" as const : undefined);
+  const halt = createHalt(path.join(config.dataDir, "halt.json"), now, (detail) => logger.warn("halt_file_problem", { detail }));
   const placed = (name: string, input: unknown, risk: Risk): string | undefined => {
+    // The emergency stop is enforced here, at the tool boundary, whoever asks and whatever the model was told (ADR-0200).
+    if (risk !== "read_only") { const stopped = halt.refusal("tool"); if (stopped) return stopped; }
     const t = tools.get(name);
     return placementRefusal({ name, group: t?.group, runsOnHost: t?.runsOnHost }, executionMode(), herePlace, handoff) ?? guard?.(name, input, risk);
   };
@@ -918,7 +924,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
-    const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now);
+    const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now, (detail) => logger.warn("sent_ledger_damaged", { detail }));
     const mail = access.gmail ? emailTools(mailAccounts, { ledger, ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
       ...t,
       run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
@@ -1447,7 +1453,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
 
   const app: App = {
-    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
+    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
