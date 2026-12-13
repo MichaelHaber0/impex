@@ -109,6 +109,8 @@ import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { createEngine, type Engine, type Signal } from "./proactive/engine.ts";
+import { proactiveTools } from "./proactive/tools.ts";
 import { createRecovery, type Recovery } from "./recovery/store.ts";
 import { createStandingStore, type StandingStore } from "./authz/store.ts";
 import { standingGate } from "./authz/gate.ts";
@@ -238,6 +240,8 @@ export interface App {
   standing: StandingStore;
   /** Failure streaks, bounded retries and what each failure taught (ADR-0243). */
   recovery: Recovery;
+  /** Scores what IMPEX notices against what Michael already has, and tells him only the worthwhile ones (ADR-0242). */
+  proactive: Engine;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
   mutes: MuteStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
@@ -1222,10 +1226,54 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.add(connectionTools(connections, { fetch: overrides.fetch, setup: connectionSetup.request, canSetup: () => Boolean(localUrl) }));
   // Watch-only connections (ADR-0186). A phone can open the setup link only when IMPEX has an address it can reach.
   const observerBase = () => process.env.IMPEX_PUBLIC_URL?.trim() || localUrl;
+  // The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a mission, task or source he already
+  // has, and tells him only what is worth it, through the courier (priority, quiet hours, duplicates, rate limit).
+  let observerRef: { list(): Array<{ id: string; title: string }> } | undefined;
+  const HOUR = 3_600_000;
+  const proactive: Engine = createEngine({
+    dataDir: config.dataDir, now, enabled: () => config.proactive, warn: (d) => logger.warn("proactive", { detail: d }),
+    resolve: (s) => {
+      if (s.kind === "mission") { const g = goals.get(s.id); return g ? { title: g.title, active: g.status === "active" || g.status === "blocked" } : undefined; }
+      if (s.kind === "job") { const j = schedule.list().find((x) => x.id === s.id); return j ? { title: j.objective.slice(0, 60), active: true } : undefined; }
+      const src = observerRef?.list().find((x) => x.id === s.id);
+      return src ? { title: src.title, active: true } : undefined;
+    },
+    muted: (category) => courier.prefs().categories[category] === "off",
+    tell: (text, o) => notifier.notify(text, { title: o.title, category: o.category, priority: o.priority, key: o.key, ...(o.missionId ? { missionId: o.missionId } : {}), ...(o.deferrable ? { deferrable: true } : {}) }),
+    deadlines: () => goals.list().filter((g) => g.dueAt && (g.status === "active" || g.status === "blocked") && !g.paused).map((g) => ({ id: g.id, title: g.title, dueAt: g.dueAt! })),
+    signals: () => {
+      const out: Signal[] = [];
+      const t = now();
+      for (const g of goals.list()) {
+        if (g.status !== "active" && g.status !== "blocked") continue;
+        const idleH = (t - Date.parse(g.updatedAt)) / HOUR;
+        const subject = { kind: "mission" as const, id: g.id };
+        if (g.dueAt && Date.parse(g.dueAt) < t) out.push({ kind: "deadline", subject, key: `overdue:${g.id}`, text: `"${g.title}" is past its due date and is not finished.`, urgency: 1, benefit: 0.8, confidence: 1, risk: 0, resources: 0 });
+        else if (g.status === "blocked" && idleH >= 24) out.push({ kind: "blocked", subject, key: `waiting:${g.id}`, text: `"${g.title}" has been waiting for you for ${Math.round(idleH / 24)} day(s).`, urgency: 0.6, benefit: 0.7, confidence: 0.9, risk: 0, resources: 0 });
+        else if (g.status === "active" && !g.paused && !g.running && idleH >= 48) out.push({ kind: "stalled", subject, key: `stalled:${g.id}`, text: `"${g.title}" has had no progress for ${Math.round(idleH / 24)} day(s).`, urgency: 0.5, benefit: 0.6, confidence: 0.8, risk: 0.1, resources: 0.2, action: "I can pick it back up." });
+      }
+      for (const s of recovery.streaks()) {
+        if (!s.reported || !s.subject.startsWith("job:")) continue;
+        out.push({ kind: "failing", subject: { kind: "job", id: s.subject.slice(4) }, key: `failing:${s.subject}`, text: `"${s.what}" keeps failing (${s.kind}).`, urgency: 0.5, benefit: 0.6, confidence: 0.9, risk: 0.1, resources: 0.1, action: "I can look into the cause." });
+      }
+      return out;
+    },
+  });
+  goals.watchAll(() => proactive.arm());
+  proactive.arm();
   const observer: Observer = createObserver({
     vault, file: path.join(config.dataDir, "observers.json"), hooksDir: path.join(config.dataDir, "observer-hooks"), baseUrl: observerBase, now,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    onEvent: (id) => {
+      const s = observer.list().find((x) => x.id === id);
+      if (!s) return;
+      // Counted, never read: what a webhook posted is untrusted. It waits for the summary unless he muted this.
+      const hour = new Date(now()).toISOString().slice(0, 13);
+      void proactive.ingest({ kind: "change", subject: { kind: "source", id }, key: `event:${id}:${hour}`, text: `New events arrived on "${s.title}". Say "Show me." to see them.`, urgency: 0.1, benefit: 0.3, confidence: 0.8, risk: 0, resources: 0 }).catch(() => {});
+    },
   });
+  tools.add(proactiveTools(proactive, { enabled: () => config.proactive }));
+  observerRef = observer;
   tools.add(observerTools(observer, { canSetup: () => Boolean(observerBase()) }));
   workspaceCapabilities.addSource(() => observer.list().map((s) => ({
     id: `observer:${s.id}`, kind: "connector" as const, cost: "free" as const,
@@ -1409,7 +1457,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
-  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1527,7 +1575,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
     get gmail() {

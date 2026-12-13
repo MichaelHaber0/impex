@@ -93,6 +93,8 @@ export interface GoalStore {
   recoverRunning(): Goal[];
   /** Told when this goal is changed (event-driven: a running session stops at once when its goal is cancelled or paused). Returns the unsubscribe. */
   watch(id: string, fn: (g: Goal) => void): () => void;
+  /** Told when any goal is added or changed (the proactive engine re-arms its deadline timer from this: no polling). Returns the unsubscribe. */
+  watchAll(fn: (g: Goal) => void): () => void;
   /** Add one line to the goal's history (clipped, newest last, 20 kept) without changing anything else. */
   note(id: string, event: string): void;
   /** The owner pauses a goal: no session starts, and "resume goal" clears it. */
@@ -124,7 +126,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
   }
   const stamp = () => new Date(now()).toISOString();
   const watchers = new Map<string, Set<(g: Goal) => void>>();
-  const tell = (g: Goal) => { for (const fn of [...(watchers.get(g.id) ?? [])]) { try { fn(g); } catch { /* a watcher never breaks a save */ } } };
+  const everyone = new Set<(g: Goal) => void>();
+  const tell = (g: Goal) => { for (const fn of [...(watchers.get(g.id) ?? []), ...everyone]) { try { fn(g); } catch { /* a watcher never breaks a save */ } } };
   const persist = () => {
     // Finished goals are history: keep the newest few.
     const open = goals.filter((g) => g.status === "active" || g.status === "blocked");
@@ -154,6 +157,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       };
       goals.push(goal);
       persist();
+      tell(goal);
       return goal;
     },
     list: () => [...goals].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -181,6 +185,10 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       persist();
       tell(goal);
       return goal;
+    },
+    watchAll(fn) {
+      everyone.add(fn);
+      return () => { everyone.delete(fn); };
     },
     watch(id, fn) {
       const set = watchers.get(id) ?? new Set();
