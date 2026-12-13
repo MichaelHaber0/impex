@@ -57,6 +57,11 @@ export interface RouterOptions {
    * refresh can take a model out of the rotation (its price or terms changed), and it must not be called then.
    */
   mayCall?: (entry: CatalogEntry) => boolean;
+  /**
+   * How well a model did on past tasks of one kind (-3..3, 0 when unknown), from the strategy ledger (ADR-0252). Only
+   * orders the free models among themselves; it never lets a model past a rule about privacy, cost or vision.
+   */
+  taskScore?: (modelKey: string, category: string) => number;
   /** Reasoning effort for the next call; adapters use their own default when this returns nothing. */
   effort?: () => Effort | undefined;
   /** A reason to leave paid models alone although budget remains (ignored when no free model is enabled). */
@@ -791,10 +796,25 @@ export function createRouter(opts: RouterOptions): Router {
     const hard = !req.fast && (coding || req.effort === "high");
     const weak = (c: CatalogEntry) => (hard && isFree(c) && isWeakModel(c.id) ? 1 : 0);
     const anyWeak = hard && candidates.some((c) => weak(c)) && candidates.some((c) => isFree(c) && !weak(c));
-    const reorder = (hot.size && hot.size < candidates.length) || coding || anyWeak;
+    // What past tasks of this kind showed (ADR-0252): a small nudge among the free models, never over the rules above.
+    const learned = (c: CatalogEntry) => (req.category && opts.taskScore && isFree(c) ? opts.taskScore(key(c), req.category) : 0);
+    const reorder = (hot.size && hot.size < candidates.length) || coding || anyWeak || Boolean(req.category && opts.taskScore && candidates.some((c) => learned(c) !== 0));
     const score = (c: CatalogEntry) => (coding && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
     const place = (c: CatalogEntry) => (wantsVision && !c.vision ? 32 : 0) + weak(c) * 16 + (hot.has(key(c)) ? 4 : 0) + coder(c);
-    const sorted = reorder ? [...candidates].sort((a, b) => place(a) - place(b) || score(b) - score(a)) : candidates;
+    const presorted = reorder ? [...candidates].sort((a, b) => place(a) - place(b) || score(b) - score(a)) : candidates;
+    // The learned nudge only moves free models among the places free models already hold (same placing): a paid model
+    // never gives way to a free one, and a poor record never pulls a paid model up (review finding, ADR-0252).
+    const sorted = (() => {
+      if (!(req.category && opts.taskScore)) return presorted;
+      const out = [...presorted];
+      const groups = new Map<number, number[]>();
+      out.forEach((c, i) => { if (isFree(c)) groups.set(place(c), [...(groups.get(place(c)) ?? []), i]); });
+      for (const idxs of groups.values()) {
+        const items = idxs.map((i) => out[i]!).sort((a, b) => learned(b) - learned(a));
+        idxs.forEach((slot, n) => { out[slot] = items[n]!; });
+      }
+      return out;
+    })();
     // A free model that is known to be slow (its answers take longer than the quick limit, or it timed out on 2 of
     // its last 5 tries) goes after the others, for every request: it rarely beats the limit and only burns it.
     const slowModel = (c: CatalogEntry) => {

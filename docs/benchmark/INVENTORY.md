@@ -1,5 +1,7 @@
 # Capability inventory (baseline 2026-12-13, main a1ed6ad)
 
+> Current state, machine-readable and checked by a test: [`../capabilities.json`](../capabilities.json) (ADR-0261). This file is the dated prose of the baseline; several defects it lists as open were fixed by later merged PRs.
+
 What IMPEX can actually do, classified by evidence and not by what the code, the docs or an earlier agent claims.
 `docs/capabilities.md` stays the area-by-area description (ADRs, files, settings); this file is the verdict.
 

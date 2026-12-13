@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
+import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
@@ -23,6 +24,7 @@ import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, taskEvidence } from "./evidence.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
+import type { StandingGate } from "../authz/gate.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
 import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
 
@@ -133,6 +135,8 @@ export interface TaskOptions {
   onStep?: (step: StepRecord) => void;
   /** Michael's standing rules (ADR-0090): checked by code before every tool call, at every autonomy level. */
   directives?: DirectiveGate;
+  /** What Michael allowed in advance (ADR-0244): a call it covers does not ask. */
+  standing?: StandingGate;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -555,6 +559,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const taskCategory = categoryOf(objective);
   const record: TaskRecord = {
     id: randomUUID(), sessionId: opts.sessionId, objective, status: "done",
     startedAt: new Date(started).toISOString(), endedAt: "", modelCalls: 0,
@@ -831,6 +836,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // error there would hide that note). The first call of a task is never capped: a task must be able to start.
     ...(record.modelCalls > 0 && opts.limits.maxCostUsd - record.costUsd > 0 ? { taskBudgetUsd: opts.limits.maxCostUsd - record.costUsd } : {}),
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
+    category: taskCategory,
     ...(withTools ? { tools: specs } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
@@ -1283,8 +1289,20 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
         // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
-        const verdict: Verdict = review ? { decision: "ask", reason: review }
+        let verdict: Verdict = review ? { decision: "ask", reason: review }
           : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+        // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
+        // needs his own yes, never in a task that read outside text. The use is counted before it runs.
+        if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
+          const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps });
+          if (standingId) {
+            const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, standing: true, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
+            if (again.decision === "allow") {
+              // A use that cannot be written down does not run on the strength of it.
+              try { opts.standing.use(standingId, call.name); verdict = again; } catch { verdict = { decision: "ask", reason: `${call.name} is covered by a standing authorization, but its use could not be recorded, so it needs explicit approval.` }; }
+            }
+          }
+        }
         const t0 = now();
         let approved: boolean | undefined;
         let ran = Boolean(started);

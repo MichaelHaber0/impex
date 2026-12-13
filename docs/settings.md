@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-269 settings in use, 19 retired. 117 are read once at start by `src/config/` (Loader: yes):
+275 settings in use, 19 retired. 122 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -100,6 +100,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_GOAL_HOURS` | `72` | an integer from 1 to 720 | PC or server | yes | Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count. |
 | `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on. |
 | `IMPEX_GOAL_PING_HOURS` | `6` | an integer from 1 to 168 | PC or server | yes | A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent. |
+| `IMPEX_GOAL_CONCURRENCY` | `1` | an integer from 1 to 4 | PC or server | yes | How many background goals may work at the same time (ADR-0241); each has its own conversation, so they never share context. 1 is right for a small server. |
 | `IMPEX_GOAL_BUDGET_USD` | `2` | a number greater than 0 | PC or server | yes | The most one background goal may spend on paid models. |
 | `IMPEX_PROCESS_MAX_MIN` | `120` | minutes, 1 or more | PC or server | no | The longest a background process IMPEX started may run before it is stopped. |
 
@@ -107,6 +108,7 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_PROACTIVE` | `on` | on \| off | PC or server | yes | The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a goal or watch he already has and tells him about the worthwhile ones, and it never starts work he did not ask for. |
 | `IMPEX_AUTONOMY` | `ask` | ask \| auto \| full | PC or server | yes | How much IMPEX does without asking: ask confirms actions, auto asks only when a task that read web or email text wants a risky step, full never asks (ADR-0014, ADR-0087, ADR-0099). |
 | `IMPEX_GRANTS` |  | comma-separated tool names | PC or server | yes | Reversible tools that run without asking at autonomy ask; consequential tools still ask. |
 | `IMPEX_ASK` |  | comma-separated tool names | PC or server | yes | Tools that always ask first. |
@@ -144,6 +146,9 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_NOTIFY_RATE` | `8` | an integer from 1 to 200 | PC or server | yes | Pushes to Michael an hour before the rest wait for one summary (ADR-0240); urgent alerts, approvals and reminders are never limited. |
+| `IMPEX_DAILY_SUMMARY` |  | 24-hour time, e.g. 08:00 | PC or server | yes | Send a daily summary of what IMPEX did and noticed at this time (ADR-0240); off when unset, and his own words ("send me a daily summary at 8") replace it. |
+| `IMPEX_WEEKLY_SUMMARY` |  | a weekday and a time, e.g. mon 08:00 | PC or server | yes | Send a weekly summary on this day and time (ADR-0240); off when unset, and his own words replace it. |
 | `TELEGRAM_BOT_TOKEN` (secret) |  | a bot token from @BotFather | PC or server | yes | The Telegram bot IMPEX answers through. |
 | `IMPEX_TELEGRAM_CHAT_IDS` (secret) |  | comma-separated numeric chat ids | PC or server | yes | The chats the bot answers; empty, it only tells each sender their own id (ADR-0103). |
 | `IMPEX_TELEGRAM_ROLE` |  | primary \| standby | PC or server | no | Two copies with one bot (ADR-0086): unset, the server answers and a PC with IMPEX_SYNC_HOST stands by. |
@@ -338,6 +343,7 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_ARGS` |  | JSON | IMPEX | no | A self-written tool's arguments, given to its script. |
+| `IMPEX_ALLOWED_HOSTS` |  | comma list | IMPEX | no | The hosts an adapter declared, given to its sandbox so its fetch can reach only those. |
 | `IMPEX_HOOK_EVENT` |  | an event name | IMPEX | no | Given to a lifecycle hook: which event ran it (ADR-0095). |
 | `IMPEX_HOOK_INPUT` |  | JSON | IMPEX | no | Given to a lifecycle hook: its input, with secrets redacted. |
 | `IMPEX_PET_PARENT` |  | a process id | IMPEX | no | The desktop pet's parent process, so it closes with IMPEX. |

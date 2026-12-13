@@ -17,6 +17,24 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: proactive missions, smart notifications, self-healing, standing authorizations (Claude Code, branch claude/project-thread-l0zegl, draft PR)
+- Changed: `src/notify/courier.ts` (priority, dedupe, rate limit, retry with one timer, history, summaries, follow-up note; ADR-0240); `src/missions/state.ts` + goals store/worker/tools (twelve derived states, pause, cancel while running, `IMPEX_GOAL_CONCURRENCY`; ADR-0241); `src/proactive/` (scored opportunities, deadline timer, `improvements` tool; ADR-0242); `src/recovery/` + `Job.retryAt` + runner (classify, quiet bounded retries, one report, lessons; ADR-0243); `src/authz/` + `agent.ts`/`governor.ts` (scoped, limited, revocable permissions, never spend/delete/bulk, suspended when tainted; ADR-0244); `TaskOrigin.mission/job`; `/ops` lines; settings registry (five new settings).
+- Verified: `npm run check` result is in the PR. New suites: `courier`, `missions`, `authz`, `recovery`, `proactive`, `notify-restart`; real SIGKILL child processes in `notify-restart` (2), `authz` (1), `recovery` (1), `proactive` (1). All with a fake provider and fake phone.
+- Not verified: any live phone (retried notice, summary, "Continue." follow-up, deadline notice), a real day-long run, Photon read receipts into the courier (delivery stays "accepted"), rollback (section 21: not built; git and data backups are the rollback), automatic repair of dependencies or sign-ins (stays his decision).
+- Open: block E-700..E-729 is used up (next thread takes E-850+ or what the coordinator assigns); owner merge and deploy decision; deploy needs `IMPEX_NOTIFY_RATE` etc. nothing (all default off or safe).
+
+## 2026-12-13: capability registry, adapters, teams, strategy, PC scopes (Claude Code, branch claude/project-thread-trfdv1, ADR-0250..0253, E-760..E-775)
+- Changed: `src/capabilities/` (registry view + routes, reviewed sandboxed adapters), `src/orchestration/team.ts` + `team` tool in `src/brain/delegate.ts` (waves, owns, board, budget split, measurement line), `src/strategy/ledger.ts` (+ router `taskScore`, `capabilities about` estimates), `src/pc-scopes.ts` + `pc-control.ts`/`bridge.ts`/`http/server.ts` (six revocable, time-limited scopes), `IMPEX_ALLOWED_HOSTS` internal setting row.
+- Verified: `npm run check` (typecheck, tests, evals); new `capability-registry`, `adapters` (real Node permission-model child), `strategy-ledger`, `team-orchestration`, `pc-scopes`, `acceptance-tools-routing` (acceptance tests 5, 8, 12). All mocked: stub models, no live provider, no real PC.
+- Not verified: live team-versus-single-agent quality (verdict stays "unproven"); the PC scope limit on a real PC (older PC refused when narrowed); adapter network limit is a wrapper plus static review, not a kernel boundary (E-762).
+- Independent review (fresh reviewer) found adapter-sandbox, unscoped-tool, router and team-prompt defects: fixed with tests (E-762, E-772..E-775). Open: E-762 remainder, E-763, E-765, E-767, E-770, E-771. Not merged, not deployed; merge only on the owner's word.
+
+## 2026-12-13: acceptance tests and capability inventory (Claude Code, branch claude/project-thread-gpxxbx, ADR-0260..0262, E-820..E-822)
+- Changed: `docs/acceptance/` (manifest `tests.json`, README, generated RESULTS), `docs/capabilities.json`, `evals/acceptance.ts` (`npm run acceptance`), `evals/acceptance-manifest.ts`, `evals/acceptance-worker.ts`, `evals/benchmark/cases/acceptance.ts` (9 cases), `test/unit/acceptance.test.ts`, `src/goals/worker.ts` (E-820: cancel ends the running session), CLAUDE.md and AGENTS.md rules (done definition, inventory, acceptance).
+- Verified: new cases pass; the t14 case failed before the fix (46 sends after cancel) and passes after; t13 fails with the acceptance gate disabled. `npm run acceptance`: 4 passing mocked, 6 partial, 5 pending, 0 live. `npm run check` result is in the PR.
+- Not verified: nothing here ran on a live model, phone or account; the model is scripted. Tests 1, 5, 6, 9 are pending (features not on main), 15 needs a live run.
+- Open: feature threads must add their case and move their test's status in `tests.json`; the full benchmark was not re-baselined (INVENTORY and GATES are dated 2026-12-13 a1ed6ad).
+
 ## 2026-12-13: deploy of main 0cbd3cd to PC and server (Claude Code, branch claude/project-thread-foix6e)
 - Changed: PC fast-forwarded and restarted; server owner, public, pilot and both brokers on new release folders; backups and rollback scripts taken first. IMPEX_SALES stays off.
 - Verified (live): health 200, loopback-only listeners, unsigned webhooks refused, ask, /v1/ops, emergency stop on and off, NRestarts 0. Merged pilot tree on the PC: 2740 pass, 2 fail (E-104 also fails on main there; settings docs drift from pilot-only settings), 2 known TS errors in off-git sales files.

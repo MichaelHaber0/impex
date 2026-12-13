@@ -1,5 +1,7 @@
 # Release gates (owner's master directive, section 34)
 
+> Dated baseline. Current capability state: [`../capabilities.json`](../capabilities.json); the owner's 15 acceptance tests: [`../acceptance/RESULTS.md`](../acceptance/RESULTS.md). Defects named below as open may have been fixed since (E-400, E-403).
+
 Measured against main `a1ed6ad` plus this branch, 2026-12-13 (live record `live-results.json`, commit `ff74bb9`). A gate is **met** only with a command and its output; a gate with no
 measurement is **unverified**, never "met". Targets are the directive's and are not lowered here. Details and per-case results:
 [`RESULTS.md`](RESULTS.md). Command for the benchmark rows: `npm run benchmark`.

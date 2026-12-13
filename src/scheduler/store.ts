@@ -35,6 +35,10 @@ export interface Job {
   attempts?: number;
   /** The conversation of a one-off's first try: a retry carries it on, so what it did is not done twice. */
   sessionId?: string;
+  /** A repeating job that failed for a passing reason is tried again at this time, without moving its schedule (ADR-0243). */
+  retryAt?: string;
+  /** Only on the copies `due()` returns: the job is due for its retry, not for its next occurrence. */
+  retryOnly?: boolean;
 }
 
 /**
@@ -75,6 +79,10 @@ export interface Schedule {
   /** A deferred one-off whose run was cut off by IMPEX shutting down: the try is given back and the job is due again
    * at once, keeping its conversation for the carry-on (E-114 review). */
   interrupted(id: string): void;
+  /** Try a repeating job again at `at` (ADR-0243), keeping its next occurrence where it is. */
+  retryLater(id: string, at: number): void;
+  /** The retry a pass saw is taken by it: false when it was already taken or changed. */
+  takeRetry(id: string, retryAt: string): boolean;
   /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
   setResult(id: string, text: string): void;
   /** What a trigger saw on its last check. */
@@ -161,12 +169,15 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
     },
     due: () => {
       refresh();
-      return jobs.filter((j) => Date.parse(j.nextRunAt) <= now()).map((j) => ({ ...j })); // copies: a pass keeps the occurrence it saw (E-113)
+      // copies: a pass keeps the occurrence it saw (E-113). A failed repeating job's retry is due too, without its schedule moving (ADR-0243).
+      return jobs.filter((j) => Date.parse(j.nextRunAt) <= now() || (j.retryAt !== undefined && Date.parse(j.retryAt) <= now()))
+        .map((j) => ({ ...j, ...(Date.parse(j.nextRunAt) > now() ? { retryOnly: true } : {}) }));
     },
     complete(id, dueAt) {
       load();
       const job = jobs.find((j) => j.id === id);
       if (!job || (dueAt !== undefined && job.nextRunAt !== dueAt)) return false;
+      delete job.retryAt; // its next occurrence takes over from a pending retry
       const next = job.cron ? nextCron(job.cron, Math.max(now(), Date.parse(job.nextRunAt))) : nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
       if (next === undefined) jobs = jobs.filter((j) => j.id !== id);
       else job.nextRunAt = new Date(next).toISOString();
@@ -182,6 +193,21 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       job.nextRunAt = new Date(now() + delayMs).toISOString();
       save();
       return job.attempts;
+    },
+    retryLater(id, at) {
+      load();
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return;
+      job.retryAt = new Date(at).toISOString();
+      save();
+    },
+    takeRetry(id, retryAt) {
+      load();
+      const job = jobs.find((j) => j.id === id);
+      if (!job || job.retryAt !== retryAt) return false;
+      delete job.retryAt;
+      save();
+      return true;
     },
     interrupted(id) {
       load();

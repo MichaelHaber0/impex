@@ -144,6 +144,11 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_GOAL_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 720", default: "72", about: "Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count." },
   { name: "IMPEX_GOAL_SESSION_MIN", section: "limits", where: "any", type: "number", values: "an integer from 10 to 720", default: "120", about: "The longest one goal work session may run before the watchdog stops it and the next one carries on." },
   { name: "IMPEX_GOAL_PING_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 168", default: "6", about: "A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent." },
+  { name: "IMPEX_GOAL_CONCURRENCY", section: "limits", where: "any", type: "number", values: "an integer from 1 to 4", default: "1", about: "How many background goals may work at the same time (ADR-0241); each has its own conversation, so they never share context. 1 is right for a small server." },
+  { name: "IMPEX_NOTIFY_RATE", section: "channels", where: "any", type: "number", values: "an integer from 1 to 200", default: "8", about: "Pushes to Michael an hour before the rest wait for one summary (ADR-0240); urgent alerts, approvals and reminders are never limited." },
+  { name: "IMPEX_DAILY_SUMMARY", section: "channels", where: "any", type: "text", values: "24-hour time, e.g. 08:00", about: "Send a daily summary of what IMPEX did and noticed at this time (ADR-0240); off when unset, and his own words (\"send me a daily summary at 8\") replace it." },
+  { name: "IMPEX_WEEKLY_SUMMARY", section: "channels", where: "any", type: "text", values: "a weekday and a time, e.g. mon 08:00", about: "Send a weekly summary on this day and time (ADR-0240); off when unset, and his own words replace it." },
+  { name: "IMPEX_PROACTIVE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "on", about: "The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a goal or watch he already has and tells him about the worthwhile ones, and it never starts work he did not ask for." },
   { name: "IMPEX_GOAL_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than 0", default: "2", about: "The most one background goal may spend on paid models." },
   { name: "IMPEX_PROCESS_MAX_MIN", section: "limits", where: "any", type: "number", values: "minutes, 1 or more", default: "120", about: "The longest a background process IMPEX started may run before it is stopped." },
 
@@ -342,6 +347,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Set by IMPEX itself for a process it starts
   { name: "IMPEX_ARGS", section: "internal", where: "internal", type: "text", values: "JSON", about: "A self-written tool's arguments, given to its script." },
+  { name: "IMPEX_ALLOWED_HOSTS", section: "internal", where: "internal", type: "text", values: "comma list", about: "The hosts an adapter declared, given to its sandbox so its fetch can reach only those." },
   { name: "IMPEX_HOOK_EVENT", section: "internal", where: "internal", type: "text", values: "an event name", about: "Given to a lifecycle hook: which event ran it (ADR-0095)." },
   { name: "IMPEX_HOOK_INPUT", section: "internal", where: "internal", type: "text", values: "JSON", about: "Given to a lifecycle hook: its input, with secrets redacted." },
   { name: "IMPEX_PET_PARENT", section: "internal", where: "internal", type: "number", values: "a process id", about: "The desktop pet's parent process, so it closes with IMPEX." },
