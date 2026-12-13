@@ -65,6 +65,7 @@ export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool
       name: "business_configure", description: "Set what a business is and who it sells to, in the owner's words: description, objectives, lead segments (name, keywords, points), words that rule a lead out, markets, products, facts customers may be told, signature. Replaces each list you pass. Cannot change mode, permissions, budget or approvals.",
       // It decides who IMPEX researches and what it may say for the business: always asks, and only Michael's own request counts.
       risk: "consequential",
+      repeatSafe: true, // it replaces the lists with what it is given: the same call twice leaves the same business
       input: z.object({
         business: id, preset: z.enum(PRESET_NAMES as [string, ...string[]]).optional(),
         description: z.string().max(1000).optional(), objectives: z.array(z.string().min(3).max(200)).max(20).optional(),

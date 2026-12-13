@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Memory, research engine, business review package, lessons from fixed mistakes, cross-project links (ADR-0255..0259, E-790..E-817) | Claude | review | branch `claude/project-thread-s5fvmd`; `test/unit/{memory-topics,public-memory-lifecycle,research-engine,corrections,memory-links}.test.ts`, `test/unit/business-os/review-package.test.ts`; mocked only, not deployed |
 | Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |
 | Observers: watch-only connections, Canvas first, QR and API pairing (ADR-0186, E-384..E-387) | Claude | review | branch `claude/project-thread-ijg4p7`; `test/unit/observer*.test.ts`; mocked only, no live service |
 | Downloadable Windows app controlled from iMessage (ADR-0180, E-300 to E-303) | Claude | doing | branch `claude/project-thread-cd0p62`; milestone 1 relay + pairing `test/unit/devicelink.test.ts` 14/14; next: device runtime (E-301, E-302), packaging (E-303) |

@@ -45,7 +45,7 @@ test("E-804: a researched batch becomes a checked dataset: ready, needs a look, 
   const s = saunders();
   await findLeads(s, [
     retailer(1), retailer(2),
-    retailer(3, { email: "owner.harborlinen3@gmail.com" }),                                  // free mail: a person
+    retailer(3, { email: "ann@gmail.com" }),                                  // free mail: a person
     retailer(4, { email: "buyer@other-domain.example.net" }),                                // email domain differs from website
     retailer(5, { verified: false }),                                                       // contact not read from the business's site
     retailer(6, { email: undefined }),                                                      // phone only
@@ -114,7 +114,7 @@ test("E-805: the CSV is safe to open: quoted, and a cell that starts like a form
 
 test("E-806: outreach drafts exist only for ready leads, say only what the owner configured, offer an opt-out, and are drafts", async () => {
   const s = saunders();
-  await findLeads(s, [retailer(1), retailer(2), retailer(3, { email: "owner.harborlinen3@gmail.com" })]);
+  await findLeads(s, [retailer(1), retailer(2), retailer(3, { email: "ann@gmail.com" })]);
   const ds = buildDataset(s.ctx);
   const drafts = draftOutreach(s.ctx, ds.rows);
   assert.equal(drafts.length, 2);
