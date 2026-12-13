@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { FREE_PROVIDERS, freeProvider, isWeakModel, keepsDataPrivate } from "./free-providers.ts";
 import { carriesPrivate } from "./private-data.ts";
-import { classifyError, cooldownMs, ModelError, routerAction, type ErrorKind } from "./errors.ts";
+import { classifyError, cooldownMs, ModelError, routerAction, TASK_CAP, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
@@ -189,8 +189,6 @@ const TOO_LARGE_SAID = /Limit:?\s*(\d[\d,]*)\s*,\s*(?:Used:?\s*\d[\d,]*\s*,\s*)?
 const sameRefusal = (message: string, model: string) =>
   message.split(model).join("").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:req|chatcmpl)[-_][\w-]+/gi, "").trim();
 
-/** What the skip of a paid model says when it could cost more than the task has left (E-524). */
-const TASK_CAP = "left for this task";
 
 export const IMAGE_OMITTED = "[A picture was attached here, but the model answering cannot see images.]";
 

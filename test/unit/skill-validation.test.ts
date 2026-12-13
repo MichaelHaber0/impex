@@ -55,7 +55,7 @@ test("E-538: a skill records its version and who wrote it; a change bumps the ve
 
   store.outcome("weekly-digest", true); store.outcome("weekly-digest", true); store.outcome("weekly-digest", false);
   const shown = await useSkill.run({ name: "weekly-digest" }, ctx);
-  assert.match(shown, /^Skill weekly-digest \(When Michael asks for the weekly digest\.\) version 2, saved by IMPEX; earlier tasks that used it: 2 finished, 1 did not\./);
+  assert.match(shown, /^Skill weekly-digest \(When Michael asks for the weekly digest\.\)\n[\s\S]*\n\(Version 2, saved by IMPEX; earlier tasks that used it: 2 finished, 1 did not\.\)$/);
 });
 
 test("E-538: built-in skills are marked as built in", () => {

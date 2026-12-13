@@ -314,7 +314,7 @@ test("the screen tools read without asking and ask before they act; speaking alo
   assert.match(p.scripts.at(-1)!, /\$s\.Speak\('Dinner is ready link'\)/);
   await p.call("clipboard", { action: "write", text: "it's" });
   assert.equal(p.scripts.at(-1), "Set-Clipboard -Value 'it''s'");
-  assert.match((await p.call("system_info", {})).text, /^$/);
+  assert.equal((await p.call("system_info", {})).text, "(the tool returned no output)"); // a tool that printed nothing says so, never an empty reply
   assert.match(p.scripts.at(-1)!, /Win32_OperatingSystem/);
 });
 

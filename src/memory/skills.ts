@@ -165,7 +165,7 @@ export function skillTools(store: SkillStore): Tool<any>[] {
       store.used(n);
       const by = s.origin === "builtin" ? "built in" : s.origin === "owner" ? "saved by Michael" : "saved by IMPEX";
       const record = (s.wins ?? 0) + (s.fails ?? 0) > 0 ? `; earlier tasks that used it: ${s.wins ?? 0} finished, ${s.fails ?? 0} did not` : "";
-      return `Skill ${s.name} (${s.description}) version ${s.version ?? 1}, ${by}${record}.\n${s.steps}`;
+      return `Skill ${s.name} (${s.description})\n${s.steps}\n(Version ${s.version ?? 1}, ${by}${record}.)`;
     },
   };
 
