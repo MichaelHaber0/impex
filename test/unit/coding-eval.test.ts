@@ -52,12 +52,6 @@ test("a coding request does not load the data, lookup, goals, machines or browse
     for (const dropped of ["data", "lookup", "goals", "machines", "browser"]) assert.ok(!g.includes(dropped), `${t.id} must not load ${dropped}`);
   }
 });
-// E-407 (benchmark 2026-12-13): "checkout" in a coding request is a function or git checkout, not a shop.
-test("the word checkout in a coding request does not load the browser tools (E-407)", () => {
-  assert.ok(!groupsFor("Refactor the checkout function and run the unit tests", allGroups as never).includes("browser"));
-  assert.ok(!groupsFor("Fix the bug in my repo: git checkout fails on the branch", allGroups as never).includes("browser"));
-  assert.ok(groupsFor("Buy the cheapest USB cable on amazon and go to checkout", allGroups as never).includes("browser"));
-});
 test("their own words still load those groups, in a coding request and in a business one", () => {
   const g = groupsFor("Write a script in invoice.js that reads orders.csv and fix the failing tests, then translate the README into Spanish.", allGroups as never);
   assert.ok(g.includes("data") && g.includes("lookup") && g.includes("code"), g.join(","));

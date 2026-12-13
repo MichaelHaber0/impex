@@ -48,13 +48,12 @@ export function registerNeeds(group: string, needs: string[]): void {
 /** Words that say a request is about code itself: a test run, a source file, a bug, a refactor. */
 const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test suite|failing tests?|tests? (?:pass|fail)\w*|(?:write|add|run) (?:the |some |your )?tests?|source code|the code\b|refactor\w*|debug\w*|stack ?trace|bugs?\b|\w+\.(?:js|ts|tsx|jsx|py|rs|go|java|rb|php|cs|cpp|sh)\b)/i;
 /** For a coding request, the words a group needs to be wanted at all (the group's general words are too common in code). */
-// "checkout" is not one of them: in code it is the checkout function or git checkout (E-407).
 const OWN_WORDS: Record<string, RegExp> = {
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
   lookup: /\b(directions?|translat\w*|dictionary|synonyms?|holidays?|qr ?codes?|whois|stocks?|bitcoin|ethereum|crypto\w*|air quality|wayback|research|papers?|books?)\b/i,
   goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
   machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
-  browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
+  browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|checkout|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
   // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
   // in a request about a folder of code made models write into a sandbox the user's project is not in (E-322).
   workspace: /\b(sandbox(ed)?|(build|make|create|generate|prepare) (me |us )?(an? |the )?(spreadsheet|excel|word (doc|document|file)|powerpoint|presentation|slide ?deck|slides|pdf|zip|website|web ?site|web ?app|landing page|game)|pptx|xlsx|docx|continue (building|working on)|(publish|deploy|host) (it|this|that|the|my) (site|website|page)|cloudflare|pages\.dev|w-[a-z0-9]{12})\b/i,

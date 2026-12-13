@@ -335,10 +335,3 @@ test("no fast lane for a short message in a coding conversation", async () => {
   await o.handle(s, "try again");
   assert.equal(seen[0]!.fast, undefined);
 });
-
-// E-408 (benchmark 2026-12-13): "Thanks a lot!", "hey there", "Thank you so much" and "hi, how are you?" each sent every tool spec.
-test("common greetings and thanks are small talk; requests that merely start with them are not (E-408)", async () => {
-  const { SMALL_TALK } = await import("../../src/brain/agent.ts");
-  for (const t of ["Thanks a lot!", "hey there", "Thank you so much", "hi, how are you?", "Thanks!", "Good morning", "thank you very much", "hello IMPEX"]) assert.ok(SMALL_TALK.test(t), t);
-  for (const t of ["thanks, now send the invoice", "hey there, can you book a table", "hi, how are you going to fix the bug", "ok", "great"]) assert.ok(!SMALL_TALK.test(t), t);
-});

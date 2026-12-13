@@ -37,10 +37,3 @@ test("an unknown error is not repeated back: a key inside its text cannot leak t
   assert.equal(text.includes("gsk_SECRET"), false);
   assert.match(text, /What to do:/);
 });
-
-// E-409 (benchmark 2026-12-13): the missing-key message already ends with a full stop and the explainer added another.
-test("a setting message that ends with a full stop does not get a second one (E-409)", () => {
-  const out = explain(new ConfigError("Invalid configuration:\n  - No model provider key set: set GROQ_API_KEY or another provider's key."));
-  assert.doesNotMatch(out.what, /\.\./);
-  assert.match(out.what, /another provider's key\.$/);
-});

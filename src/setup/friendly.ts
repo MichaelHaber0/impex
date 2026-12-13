@@ -38,7 +38,7 @@ export function explain(e: unknown, o: { nodeVersion?: string } = {}): Explained
     const hints = lines.map((l) => SETTING_HINTS.find(([re]) => re.test(l))?.[1]).filter((h): h is string => Boolean(h));
     const settings = lines.map((l) => /^([A-Z][A-Z0-9_]+)\b/.exec(l)?.[1]).filter((n): n is string => Boolean(n));
     const generic = settings.length ? `Open the file called .env and fix or delete ${settings.length === 1 ? "this line" : "these lines"}: ${settings.join(", ")}. "npm run doctor" checks everything and says what to change.` : "Run \"npm run doctor\": it checks everything and says what to change.";
-    return { what: `A setting is not right: ${lines.join("; ").replace(/[.\s]+$/, "")}.`, fix: hints[0] ?? generic };
+    return { what: `A setting is not right: ${lines.join("; ")}.`, fix: hints[0] ?? generic };
   }
   if (c === "EADDRINUSE") {
     return { what: "IMPEX could not start because its port is already in use. Most likely another IMPEX is already running.", fix: "Look for the IMPEX window or the system tray icon and use that one. If you are sure nothing else runs, restart the computer or set another IMPEX_API_PORT in .env." };

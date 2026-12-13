@@ -334,8 +334,7 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
 }
 
 // Greetings and thanks only: "ok", "cool" or "great" are usually a go-ahead to an offer, which needs tools.
-// "Thanks a lot!", "hey there", "Thank you so much", "hi, how are you?" too (E-408): each sent all tool specs, a fifth of Groq's free minute.
-export const SMALL_TALK = /^(?:(?:hi|hey|hello|yo|hiya)(?: there| everyone| all)?|thanks|thank you|thx|good (?:morning|afternoon|evening|night)|how are you(?: doing| today)?)(?:,? (?:a lot|so much|very much|a ton|again))?(?:[,!. ]+(?:how are you(?: doing| today)?|how(?:'s| is) it going))?(?: impex| jarvis)?[!?. ]*$/i;
+const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
 
 /** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
 export function endsWithOffer(history: ChatMessage[]): boolean {
