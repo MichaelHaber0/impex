@@ -14,7 +14,7 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
   // ADR-0241: the twelve-state reading, read from what is really happening, added after the plain status.
   const m = missionState(g, { now, halted });
   const stage = STATE_WORDS[m.state];
-  const extra = stage !== g.status && stage !== "completed" ? `, ${stage}${m.why && g.status === "active" ? ` (${m.why})` : ""}` : "";
+  const extra = stage !== g.status && stage !== "completed" && stage !== "executing" ? `, ${stage}${m.why && g.status === "active" ? ` (${m.why})` : ""}` : "";
   return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
 }
 

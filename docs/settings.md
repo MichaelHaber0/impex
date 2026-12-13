@@ -108,7 +108,7 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
-| `IMPEX_PROACTIVE` | `on` | on or off | PC or server | yes | The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a goal or watch he already has and tells him about the worthwhile ones, and it never starts work he did not ask for. |
+| `IMPEX_PROACTIVE` | `on` | on \| off | PC or server | yes | The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a goal or watch he already has and tells him about the worthwhile ones, and it never starts work he did not ask for. |
 | `IMPEX_AUTONOMY` | `ask` | ask \| auto \| full | PC or server | yes | How much IMPEX does without asking: ask confirms actions, auto asks only when a task that read web or email text wants a risky step, full never asks (ADR-0014, ADR-0087, ADR-0099). |
 | `IMPEX_GRANTS` |  | comma-separated tool names | PC or server | yes | Reversible tools that run without asking at autonomy ask; consequential tools still ask. |
 | `IMPEX_ASK` |  | comma-separated tool names | PC or server | yes | Tools that always ask first. |
