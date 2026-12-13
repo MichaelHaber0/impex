@@ -83,6 +83,9 @@ import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from ".
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
+import { ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION, adapterTools, createAdapterStore } from "./capabilities/adapters.ts";
+import { capabilityEntries, describeRoute, routeFor } from "./capabilities/registry.ts";
+import { categoryOf, createStrategyLedger, type Category } from "./strategy/ledger.ts";
 import { selfStatusTool } from "./self/status.ts";
 import { checkHealth, healthText } from "./automations/health.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
@@ -90,8 +93,9 @@ import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
 import { createProcessManager, processTools, type ProcessManager } from "./tools/builtin/processes.ts";
-import { createHooks } from "./hooks/hooks.ts";
+import { createHooks, type Hooks } from "./hooks/hooks.ts";
 import { SITE_DESCRIPTION, SITE_GROUP, SITE_PROMPT, siteTools } from "./sitebuilder/tools.ts";
+import { scopeRefusal, type Scope } from "./pc-scopes.ts";
 import { WorkspaceBrowsers } from "./workspace/browser.ts";
 import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
 import { CapabilityRegistry } from "./workspace/capabilities.ts";
@@ -228,6 +232,8 @@ export interface App {
   quiet: Quiet;
   /** The switch, consent and audit log of controlling his PC from the phone (ADR-0181). On the server that has the bridge. */
   pcControl?: PcControl;
+  /** What a job from Michael's phone may touch on this computer (ADR-0254): set per conversation by the HTTP route, enforced in the registry. */
+  pcScopes: { set(sessionId: string, scopes: readonly Scope[] | undefined): void };
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
@@ -581,6 +587,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
   const settings = createSettings(path.join(config.dataDir, "settings.json"));
+  // What past tasks showed, by kind of task (ADR-0252): counts only, never the words of a task.
+  const strategy = createStrategyLedger({ file: path.join(config.dataDir, "strategy.jsonl"), warn: (detail) => logger.warn("strategy_ledger", { detail }) });
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
@@ -592,6 +600,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ledger,
     switchAt: config.switchAt,
     codeScore: (k) => codeScores[k] ?? 0,
+    taskScore: (k, category) => strategy.modelScore(k, category as Category),
     quickTimeoutMs: 20_000, // a model slower than this is passed over while another can answer (ADR-0032)
     timeoutMs: config.timeoutMs,
     dailyBudgetUsd: config.dailyBudgetUsd,
@@ -872,6 +881,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const customTools = config.selfImprove && (config.pcControl || serverOn)
     ? createCustomTools({ dir: path.join(config.dataDir, "tools"), cwd: path.resolve("workspace"), now, ...(overrides.scriptRunner ? { runner: overrides.scriptRunner } : {}) })
     : undefined;
+  // Adapters built for a capability no tool has (ADR-0251): reviewed, sandbox-tested, registered restricted. Same two switches as self-written tools.
+  const adapterStore = customTools ? createAdapterStore({ dir: path.join(config.dataDir, "adapters"), now, warn: (detail) => logger.warn("adapter_store", { detail }) }) : undefined;
   const reflecting = new Set<Promise<void>>();
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now, (detail) => logger.warn("schedule_file_problem", { detail }));
   const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now, (detail) => logger.warn("goals_file_problem", { detail }));
@@ -1029,6 +1040,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"), now: () => new Date(now()) });
   // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
+  // What a phone job may touch here (ADR-0254): a call outside the scopes the server sent is refused in code before any hook
+  // or approval, and a hook can never widen it.
+  const sessionScopes = new Map<string, readonly Scope[]>();
+  const scopedHooks: Hooks = {
+    ...hooks,
+    before: async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? hooks.before(tool, input, risk, sessionId),
+  };
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
@@ -1064,10 +1082,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
-    ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
+    ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools, ...siteBuilder,
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks, paid: paidAllowed });
+  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -1076,6 +1094,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
+  tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
   tools.describeGroup(DELEGATION_GROUP, DELEGATION_DESCRIPTION);
   tools.describeGroup(DATA_GROUP, DATA_DESCRIPTION);
@@ -1104,7 +1123,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }));
   }
   {
-    const deps = { router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens };
+    const deps = {
+      router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens,
+      // A team is shown with what has been measured for this kind of job, so it is not mistaken for a better way (ADR-0252).
+      measure: (goal: string) => {
+        const v = strategy.teamVerdict(categoryOf(goal));
+        return v.verdict === "unproven" ? `a team has not been shown to beat one agent for this kind of job (${v.reason}).` : v.verdict === "use" ? `for this kind of job, ${v.reason}.` : `for this kind of job a team did worse than one agent (${v.reason}); do the next one yourself.`;
+      },
+      allowTool: (tool: string, sessionId: string | undefined) => !sessionId || !scopeRefusal(sessionScopes.get(sessionId), tool),
+    };
     // Sub-agents load by the words that ask for them (E-419); ultracode keeps its place with the code tools.
     tools.add([{ ...delegateTool(deps), group: DELEGATION_GROUP }, { ...teamTool(deps), group: DELEGATION_GROUP }, ultracodeTool(deps)]);
   }
@@ -1298,6 +1325,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
     },
     onTaskRecord: (r) => {
+      strategy.record(r); // never throws
       try {
         hooks.taskEnded({ id: r.id, sessionId: r.sessionId, status: r.status, objective: r.objective, tools: r.steps.map((s) => s.tool) });
       } catch { /* a hook never fails a task */ }
@@ -1511,6 +1539,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
+    pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
     get gmail() {
       const account = connectionSetup.account();
       return account ? (account.gmail ? account.client : undefined) : legacyGmail;
@@ -1635,7 +1664,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
       whatsapp: false,
     },
-  }))]);
+  }), {
+    // The closest tools for a job and what to do when none fits (ADR-0250); the registry is read at the time of the question.
+    find: (need) => {
+      const entries = [...capabilityEntries(app.tools.manifest(), strategy.reliability), ...(adapterStore?.entries() ?? [])];
+      const connectable = app.connections.list().map((c) => ({ name: c.name, description: `${c.title} ${c.about}`, status: c.status }));
+      return describeRoute(need, routeFor(need, entries, connectable, Boolean(adapterStore)));
+    },
+    strategy: (about) => strategy.report(about),
+  })]);
   // Self-knowledge (ADR-0078): live state, known issues, latest updates.
   tools.add([selfStatusTool({
     root: path.resolve(import.meta.dirname, ".."),

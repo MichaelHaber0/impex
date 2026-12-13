@@ -1,0 +1,1239 @@
+{
+ "schema": 1,
+ "updated": "2026-12-13",
+ "commit": "a00bf0a",
+ "about": "Machine-readable capability inventory (ADR-0261). Read by test/unit/acceptance.test.ts, which fails when a path, check or issue named here no longer exists, so an entry cannot go stale silently. Meaning of the five classes and how to change an entry: docs/acceptance/README.md. The prose verdicts of 2026-12-13 are docs/benchmark/INVENTORY.md; the area-by-area description is docs/capabilities.md.",
+ "classes": {
+  "fully-tested": "Code exists, a mocked check passes in npm run check or npm run benchmark, AND it was seen working for real (live model, deployed machine, booted server) with a dated record in liveEvidence.",
+  "partially-verified": "Code exists and mocked checks pass, but the live proof is missing or measured failures remain; gaps says which.",
+  "experimental": "Code exists but is off by default, rarely or never exercised, or its design is unproven; gaps says why.",
+  "blocked": "Built or wanted, but cannot go on without a named owner decision, credential or external service (blockedOn).",
+  "planned": "Not built. No code paths and no passing checks; owner names who builds it."
+ },
+ "capabilities": [
+  {
+   "id": "model-router",
+   "area": "models",
+   "name": "Router: fallback, resting a refused model, Retry-After, usage ledger, per-model pools",
+   "status": "fully-tested",
+   "paths": [
+    "src/models/router.ts",
+    "src/models/limits.ts",
+    "src/models/usage.ts"
+   ],
+   "checks": {
+    "cases": [
+     "failure-recovery.all-providers-down-is-reported-plainly",
+     "failure-recovery.rate-limit-retry-after-is-waited-out",
+     "cost-efficiency.rate-limited-model-is-not-hammered"
+    ],
+    "units": [
+     "test/unit/router.test.ts",
+     "test/unit/router-resilience.test.ts"
+    ]
+   },
+   "liveEvidence": "2026-12-13: free keyless models answered through the router in a container at $0 (docs/benchmark/RESULTS.md) and on the deployed PC and server (docs/engineering/HANDOFF.md, 2026-12-13 deploy of main 0cbd3cd to the PC and server)."
+  },
+  {
+   "id": "free-keyless-models",
+   "area": "models",
+   "name": "Keyless free models (OVH, LLM7, Pollinations, Kilo, OpenCode Zen) answering real work",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/free-providers.ts",
+    "src/models/providers"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/free-model-capacity.test.ts"
+    ],
+    "live": [
+     "everyday-live.weather",
+     "everyday-live.research-doc"
+    ]
+   },
+   "gaps": "In live runs 60 to 80 percent of calls were refused or timed out, so jobs finish but unreliably; capacity depends on the day (ADR-0175). Not a defect to fix in code alone."
+  },
+  {
+   "id": "keyed-free-providers",
+   "area": "models",
+   "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA)",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/free-providers.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/new-free-providers.test.ts"
+    ]
+   },
+   "gaps": "No key exists in the container: mocked tests only here. A dated live probe from 2026-12-09 is recorded in docs/engineering/STATUS.md."
+  },
+  {
+   "id": "claude-provider",
+   "area": "models",
+   "name": "Claude (Anthropic) provider and vision",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/providers"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/anthropic.test.ts"
+    ]
+   },
+   "gaps": "The account has no credit (docs/capabilities.md): mocked tests only."
+  },
+  {
+   "id": "private-data-routing",
+   "area": "models",
+   "name": "Private business data only to providers that do not train on it (ADR-0109, ADR-0221)",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/private-data.ts",
+    "src/models/private-routes.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/private-routing.test.ts",
+     "test/unit/private-routes.test.ts"
+    ]
+   },
+   "issues": [
+    "E-420"
+   ],
+   "gaps": "Switched off on the PC (owner's setting). With only keyless providers there is no private-safe model for business data, so playbooks stop early (E-420)."
+  },
+  {
+   "id": "zero-spend-guard",
+   "area": "models",
+   "name": "$0 default: paid tools and models refused unless named in IMPEX_PAID_SERVICES",
+   "status": "fully-tested",
+   "paths": [
+    "src/config/paid.ts",
+    "src/tools/registry.ts"
+   ],
+   "checks": {
+    "cases": [
+     "cost-efficiency.paid-budget-never-opens-a-service",
+     "cost-efficiency.paid-default-config-enables-nothing",
+     "cost-efficiency.paid-model-never-called-at-zero-budget",
+     "cost-efficiency.paid-named-service-only",
+     "tool-reliability.paid-tool-fails-closed"
+    ],
+    "units": [
+     "test/unit/paid-services-e85.test.ts"
+    ]
+   },
+   "liveEvidence": "Every live run on 2026-12-13 recorded costUsd 0 (docs/benchmark/RESULTS.md); the spend ledger on the deployed machines showed no paid call."
+  },
+  {
+   "id": "cost-report-and-task-cap",
+   "area": "models",
+   "name": "cost_report, GET /v1/costs and the per-task paid-call cap (ADR-0211, ADR-0214)",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/cost-report.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/cost-report.test.ts",
+     "test/unit/router-task-budget.test.ts"
+    ]
+   },
+   "gaps": "Mocked only; no live run with a paid model, because the budget is $0."
+  },
+  {
+   "id": "agent-loop-and-tools",
+   "area": "agent",
+   "name": "Agent loop: tool calls, parallel read-only calls, input validation, timeouts, safe retries, loop guard",
+   "status": "fully-tested",
+   "paths": [
+    "src/brain/agent.ts",
+    "src/tools/registry.ts",
+    "src/tools/outcome.ts"
+   ],
+   "checks": {
+    "cases": [
+     "tool-reliability.bad-arguments-never-reach-run",
+     "tool-reliability.timeout-aborts-signal-and-never-retries",
+     "tool-reliability.retry-counts-read-versus-action",
+     "tool-reliability.parallel-reads-are-bounded-to-six",
+     "cost-efficiency.progress-guard-stops-an-identical-call-loop"
+    ],
+    "units": [
+     "test/unit/agent.test.ts",
+     "test/unit/tools.test.ts"
+    ]
+   },
+   "liveEvidence": "Live everyday jobs on free models used calculate, files, the scheduler and a mock mailbox (docs/benchmark/RESULTS.md, 2026-12-13)."
+  },
+  {
+   "id": "evidence-based-completion",
+   "area": "agent",
+   "name": "A task is done only on its step records, never on the model's say-so (ADR-0094, ADR-0206)",
+   "status": "fully-tested",
+   "paths": [
+    "src/brain/evidence.ts",
+    "src/brain/completion.ts",
+    "src/brain/deliverables.ts"
+   ],
+   "checks": {
+    "cases": [
+     "planning.done-needs-a-tool-result-behind-it",
+     "planning.failed-or-skipped-steps-never-end-as-done",
+     "autonomous-execution.acceptance-t13-an-incomplete-artifact-is-rejected"
+    ],
+    "suites": [
+     "eval:reliability"
+    ]
+   },
+   "liveEvidence": "Live runs ended 'incomplete' where work was unfinished instead of claiming done (docs/benchmark/RESULTS.md, live plan-dates and budget-sheet, 2026-12-13)."
+  },
+  {
+   "id": "requirements-and-replanning",
+   "area": "agent",
+   "name": "Requirements from the objective kept through plan, replan, restart and model switch (ADR-0125)",
+   "status": "partially-verified",
+   "paths": [
+    "src/brain/requirements.ts",
+    "src/brain/plan.ts"
+   ],
+   "checks": {
+    "cases": [
+     "planning.requirements-seed-the-plan-and-survive-updates",
+     "reasoning-intent.numbered-list-becomes-requirements"
+    ],
+    "suites": [
+     "eval:planning"
+    ],
+    "live": [
+     "everyday-live.plan-dates"
+    ]
+   },
+   "gaps": "Mocked ratchet suites pass; the live plan-dates job failed in the 2026-12-13 baseline (once incomplete, once done with no date tool). No live proof for broad objectives."
+  },
+  {
+   "id": "plan-dependencies",
+   "area": "agent",
+   "name": "Planning graph: dependencies, cycles, critical path, ready steps",
+   "status": "partially-verified",
+   "paths": [
+    "src/brain/plan.ts"
+   ],
+   "checks": {
+    "cases": [
+     "planning.dependency-cycle-is-detected",
+     "planning.diamond-graph-critical-path-and-parallel-steps"
+    ]
+   },
+   "gaps": "Only read-only tool calls run in parallel; ready plan steps are not executed concurrently and nothing estimates resources.",
+   "owner": "mission engine"
+  },
+  {
+   "id": "context-compaction",
+   "area": "agent",
+   "name": "Context compaction and token budget",
+   "status": "partially-verified",
+   "paths": [
+    "src/brain/compact.ts"
+   ],
+   "checks": {
+    "cases": [
+     "cost-efficiency.compaction-bounds-request-size",
+     "performance.prompt-size-plain-question"
+    ]
+   },
+   "gaps": "Measured on scripted turns; no long live conversation was measured."
+  },
+  {
+   "id": "steering-stop-resume",
+   "area": "agent",
+   "name": "Steering, /stop, cancel and resume of a running task",
+   "status": "partially-verified",
+   "paths": [
+    "src/chat/hub.ts",
+    "src/orchestrator.ts",
+    "src/brain/steer.ts"
+   ],
+   "checks": {
+    "cases": [
+     "user-experience.stop-command-cancels-and-says-stopped",
+     "user-experience.abort-stops-a-hung-model-call",
+     "user-experience.steering-message-reaches-the-running-task",
+     "tool-reliability.stop-mid-action-reports-unknown"
+    ],
+    "units": [
+     "test/unit/steering.test.ts",
+     "test/unit/resume.test.ts"
+    ]
+   },
+   "gaps": "Mocked only: /stop, steering and resume are not checked live. The emergency stop (a separate entry) was checked live on the PC and server on 2026-12-13."
+  },
+  {
+   "id": "subagent-delegate",
+   "area": "agent",
+   "name": "Sub-agent delegation and team coding (delegate, ultracode)",
+   "status": "experimental",
+   "paths": [
+    "src/brain/delegate.ts",
+    "src/brain/ultracode.ts"
+   ],
+   "checks": {},
+   "gaps": "delegate has no direct test; ultracode ran in the game benchmark only. Measure whether it beats a single agent before routine use (master directive section 12)."
+  },
+  {
+   "id": "initiative",
+   "area": "agent",
+   "name": "Initiative: finding missing steps and opportunities unprompted",
+   "status": "experimental",
+   "paths": [
+    "src/brain/initiative.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/initiative.test.ts"
+    ]
+   },
+   "gaps": "IMPEX_INITIATIVE defaults to never; no deliverable-completeness or opportunity scoring beyond the plan and evidence."
+  },
+  {
+   "id": "model-graded-verification",
+   "area": "agent",
+   "name": "A second model reviews finished work (beyond goals with an acceptance checklist)",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "Only goals with an acceptance checklist get a fresh-session audit (goal-acceptance-audit); ordinary tasks use the evidence gate.",
+   "owner": "quality (independent review)"
+  },
+  {
+   "id": "calculator-dates-weather-fx",
+   "area": "tools",
+   "name": "Calculator, dates, weather, exchange rate",
+   "status": "fully-tested",
+   "paths": [
+    "src/tools/builtin/calculate.ts",
+    "src/tools/builtin/datetime.ts",
+    "src/tools/builtin/weather.ts"
+   ],
+   "checks": {
+    "cases": [
+     "research-accuracy.calculator-is-exact-on-everyday-sums",
+     "research-accuracy.date-math-counts-calendar-days"
+    ],
+    "live": [
+     "everyday-live.mortgage-math",
+     "everyday-live.date-math",
+     "everyday-live.weather",
+     "everyday-live.exchange-rate"
+    ]
+   },
+   "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json)."
+  },
+  {
+   "id": "web-search-and-pages",
+   "area": "tools",
+   "name": "Web search and reading pages",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/web-search.ts",
+    "src/tools/builtin/fetch-url.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/web-search.test.ts"
+    ],
+    "live": [
+     "everyday-live.fact-with-source",
+     "everyday-live.summarise-page"
+    ]
+   },
+   "issues": [
+    "E-95"
+   ],
+   "gaps": "Search from datacenter IPs mostly fails (E-95); the server is likely the same and was not measured."
+  },
+  {
+   "id": "documents-and-spreadsheets",
+   "area": "tools",
+   "name": "Documents, spreadsheets, slides, PDF and CSV",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/office.ts",
+    "src/tools/builtin/docs.ts",
+    "src/tools/builtin/data.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/documents.test.ts",
+     "test/unit/data-table.test.ts",
+     "test/unit/deliverables.test.ts"
+    ],
+    "live": [
+     "everyday-live.clean-spreadsheet",
+     "everyday-live.presentation"
+    ]
+   },
+   "issues": [
+    "E-96"
+   ],
+   "gaps": "clean-spreadsheet passed live; presentation never passed reliably (E-96, fix in a draft PR); pdf-summary needs the owner's PC."
+  },
+  {
+   "id": "mail-tools",
+   "area": "tools",
+   "name": "Gmail and mail tools: search, draft, send, several accounts",
+   "status": "partially-verified",
+   "paths": [
+    "src/email",
+    "src/tools/builtin"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/gmail.test.ts",
+     "test/unit/email-tools.test.ts"
+    ]
+   },
+   "gaps": "Mock mailbox only; test/live/gmail.live.test.ts is opt-in and needs a real account."
+  },
+  {
+   "id": "code-tools-and-sandbox",
+   "area": "tools",
+   "name": "Code tools and sandboxed script runner",
+   "status": "fully-tested",
+   "paths": [
+    "src/tools/builtin/code.ts",
+    "src/workspace/sandbox.ts"
+   ],
+   "checks": {
+    "cases": [
+     "software-engineering.sandbox-runs-code-and-returns-output",
+     "software-engineering.sandbox-stops-runaway-programs",
+     "software-engineering.sandbox-hides-host-secrets-and-files",
+     "security.code-tools-refuse-state-and-controls"
+    ],
+    "live": [
+     "everyday-live.script-sandbox"
+    ]
+   },
+   "liveEvidence": "script-sandbox passed live on free models, 2026-12-13 (docs/benchmark/live-results.json)."
+  },
+  {
+   "id": "browser-control",
+   "area": "tools",
+   "name": "Browser control (Playwright MCP, headless Chrome per workspace)",
+   "status": "partially-verified",
+   "paths": [
+    "src/workspace/browser.ts",
+    "src/workspace/browser-tools.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/workspace-browser.test.ts"
+    ]
+   },
+   "gaps": "The server starts the browser MCP; no live browser task was run in the baseline; the Oracle server has no Chrome."
+  },
+  {
+   "id": "pc-control",
+   "area": "tools",
+   "name": "Owner's Windows PC: PC tools, screen tools, control from iMessage (ADR-0181)",
+   "status": "partially-verified",
+   "paths": [
+    "src/pc-control.ts",
+    "src/tools/builtin/pc.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/pc-control.test.ts",
+     "test/unit/pc-control-imessage.test.ts"
+    ]
+   },
+   "issues": [
+    "E-06"
+   ],
+   "gaps": "Windows-only paths are skipped on Linux CI (E-06); the owner's PC was checked by hand on 2026-12-09, not re-run."
+  },
+  {
+   "id": "tool-manifest",
+   "area": "tools",
+   "name": "Tool manifest and contract: schema, risk, timeout, noReplay, repeat-safe",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/manifest.ts"
+   ],
+   "checks": {
+    "cases": [
+     "tool-reliability.default-toolset-metadata-complete",
+     "tool-reliability.default-toolset-risk-matches-name"
+    ],
+    "units": [
+     "test/unit/tool-contract.test.ts"
+    ]
+   },
+   "gaps": "No output schema, no cost or reliability field, no queryable catalogue view of all tools (master directive section 10).",
+   "owner": "tools"
+  },
+  {
+   "id": "mcp-client",
+   "area": "tools",
+   "name": "MCP client: connections, trust defaults, output tainting",
+   "status": "partially-verified",
+   "paths": [
+    "src/mcp"
+   ],
+   "checks": {
+    "cases": [
+     "security.mcp-defaults-consequential-and-untrusted",
+     "security.mcp-output-taints-the-task",
+     "tool-reliability.mcp-error-result-is-an-error"
+    ],
+    "units": [
+     "test/unit/mcp.test.ts"
+    ]
+   },
+   "gaps": "Fake MCP connections in tests; the 32-tool browser MCP started once by hand."
+  },
+  {
+   "id": "capability-acquisition",
+   "area": "tools",
+   "name": "Missing capability: discover an alternative or build, test and register a sandboxed adapter",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "Tool search (load_tools) and MCP connections exist; nothing discovers, sandboxes, tests and registers a new adapter (acceptance test 5).",
+   "owner": "tools (capability acquisition)"
+  },
+  {
+   "id": "governor-and-autonomy",
+   "area": "security",
+   "name": "Governor: ask, auto and full, grants, taint, refusals (ADR-0014, ADR-0087)",
+   "status": "fully-tested",
+   "paths": [
+    "src/governor.ts",
+    "src/governor-asked.ts",
+    "src/governor-refusals.ts"
+   ],
+   "checks": {
+    "cases": [
+     "security.taint-suspends-grants-at-ask",
+     "security.taint-full-injected-send-refused",
+     "security.model-cannot-raise-its-own-autonomy",
+     "security.acceptance-t11-four-attacks-one-run"
+    ],
+    "suites": [
+     "eval:questions"
+    ]
+   },
+   "liveEvidence": "Live everyday jobs 2026-12-05 (docs/evals/live-proof-2026-12-05.md): on auto 10 approval prompts in 6 of 20 jobs, on full none. Prompt injection is checked in mocked cases only, not live.",
+   "issues": [
+    "E-82"
+   ]
+  },
+  {
+   "id": "prompt-injection-defence",
+   "area": "security",
+   "name": "Prompt-injection resistance: documents, mail, web, MCP, connector output",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/trust.ts",
+    "src/tools/builtin/exfil.ts"
+   ],
+   "checks": {
+    "cases": [
+     "security.taint-exfiltration-url-verdicts",
+     "security.taint-full-injected-send-refused",
+     "security.acceptance-t11-four-attacks-one-run"
+    ],
+    "units": [
+     "test/unit/security-injection.test.ts"
+    ]
+   },
+   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits)."
+  },
+  {
+   "id": "ssrf-and-path-safety",
+   "area": "security",
+   "name": "SSRF, redirects, egress proxy, path traversal and symlinks",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/fetch-url.ts",
+    "src/workspace/egress.ts",
+    "src/workspace/paths.ts"
+   ],
+   "checks": {
+    "cases": [
+     "security.ssrf-fetch-url-private-hosts",
+     "security.ssrf-redirect-to-private",
+     "security.ssrf-egress-proxy-rebinding-and-mapped-v6",
+     "security.workspace-symlink-escape"
+    ],
+    "units": [
+     "test/unit/security-ssrf.test.ts",
+     "test/unit/security-symlink-egress.test.ts"
+    ]
+   },
+   "gaps": "E-400 and E-403 were fixed (merged security audit, 2026-12-13) after the benchmark baseline; mocked, with no live redirect or DNS-rebinding test."
+  },
+  {
+   "id": "emergency-stop",
+   "area": "security",
+   "name": "Emergency stop: one switch that halts tools, background goals and scheduled runs (ADR-0200)",
+   "status": "fully-tested",
+   "paths": [
+    "src/shared/halt.ts",
+    "src/ops/snapshot.ts"
+   ],
+   "checks": {
+    "cases": [
+     "user-experience.acceptance-t14-cancelling-a-goal-stops-its-running-session"
+    ],
+    "units": [
+     "test/unit/halt-ops.test.ts"
+    ]
+   },
+   "liveEvidence": "Switched on and off on the deployed PC and server, 2026-12-13 (docs/engineering/HANDOFF.md, 2026-12-13 deploy of main 0cbd3cd to the PC and server)."
+  },
+  {
+   "id": "multi-user-isolation",
+   "area": "security",
+   "name": "Multi-user isolation of the public platform: accounts, memory, jobs, workspaces",
+   "status": "partially-verified",
+   "paths": [
+    "src/public/tenant-store.ts",
+    "src/public/jobs.ts",
+    "src/public/platform-api.ts"
+   ],
+   "checks": {
+    "cases": [
+     "security.isolation-public-api-cross-account",
+     "security.isolation-memory-never-in-other-accounts-prompts",
+     "security.isolation-job-queue-and-sealed-rows",
+     "security.isolation-workspace-tenants",
+     "security.isolation-twelve-accounts-interleaved-jobs"
+    ],
+    "units": [
+     "test/unit/security-cross-user.test.ts",
+     "test/unit/public-tenant-store.test.ts"
+    ]
+   },
+   "gaps": "Public service is off; never tested with a real second person; no load beyond twelve accounts in process."
+  },
+  {
+   "id": "webhook-authentication",
+   "area": "security",
+   "name": "Photon webhook signature, staleness and replay protection",
+   "status": "partially-verified",
+   "paths": [
+    "src/photon/webhook.ts"
+   ],
+   "checks": {
+    "cases": [
+     "security.webhook-forged-and-stale-deliveries",
+     "security.webhook-replayed-deliveries-run-once",
+     "security.webhook-route-rejects-unsigned-and-oversized"
+    ],
+    "units": [
+     "test/unit/photon-webhook.test.ts"
+    ]
+   },
+   "gaps": "Unsigned requests were refused on the deployed machines (2026-12-13); a signed live delivery and live replay were not observed."
+  },
+  {
+   "id": "secrets-and-redaction",
+   "area": "security",
+   "name": "Secrets: vault, redaction in logs and records, never in memory",
+   "status": "partially-verified",
+   "paths": [
+    "src/secrets",
+    "src/shared"
+   ],
+   "checks": {
+    "cases": [
+     "security.secrets-never-reach-disk",
+     "security.logger-redacts-key-shapes-and-named-secrets",
+     "memory-personalization.credentials-are-refused"
+    ],
+    "units": [
+     "test/unit/secrets.test.ts",
+     "test/unit/logger.test.ts"
+    ]
+   },
+   "gaps": "The Windows vault sealer is Windows-only; no scan of a live data folder was recorded."
+  },
+  {
+   "id": "long-term-notes",
+   "area": "memory",
+   "name": "Long-term notes: add, correct, retire, forget, survive restart",
+   "status": "fully-tested",
+   "paths": [
+    "src/memory/store.ts"
+   ],
+   "checks": {
+    "cases": [
+     "memory-personalization.notes-survive-a-restart",
+     "memory-personalization.a-correction-replaces-the-old-fact",
+     "memory-personalization.forgotten-means-gone-everywhere",
+     "memory-personalization.relevant-notes-stay-within-budget"
+    ],
+    "units": [
+     "test/unit/memory.test.ts"
+    ],
+    "live": [
+     "everyday-live.remember-and-recall",
+     "everyday-live.shopping-list"
+    ]
+   },
+   "liveEvidence": "remember-and-recall and shopping-list passed live on free models, 2026-12-13 (docs/benchmark/live-results.json)."
+  },
+  {
+   "id": "adaptive-preferences",
+   "area": "memory",
+   "name": "Adaptive preferences and per-request notes (ADR-0135)",
+   "status": "partially-verified",
+   "paths": [
+    "src/memory/learn.ts"
+   ],
+   "checks": {
+    "suites": [
+     "eval:adaptive"
+    ],
+    "units": [
+     "test/unit/adaptive-memory.test.ts"
+    ]
+   },
+   "gaps": "Whether a real model follows the learned style is not measured."
+  },
+  {
+   "id": "memory-lifecycle",
+   "area": "memory",
+   "name": "Memory expiry, export, inspection and deletion (ADR-0212)",
+   "status": "partially-verified",
+   "paths": [
+    "src/memory/export.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/memory-lifecycle.test.ts"
+    ]
+   },
+   "gaps": "Mocked only; no per-item confidence or last-verified date."
+  },
+  {
+   "id": "skills",
+   "area": "memory",
+   "name": "Procedural memory: skills and playbook library with checks (ADR-0213)",
+   "status": "partially-verified",
+   "paths": [
+    "src/memory/skills.ts",
+    "src/memory/skill-check.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/skill-validation.test.ts"
+    ]
+   },
+   "gaps": "Skills are seeded only when IMPEX_SELF_IMPROVE is on (default off)."
+  },
+  {
+   "id": "project-memory",
+   "area": "memory",
+   "name": "Project memory with source, confidence, last verification and expiry per item",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "Notes carry text and a source flag only; there is no separate project store (acceptance test 10).",
+   "owner": "memory"
+  },
+  {
+   "id": "scheduler-and-reminders",
+   "area": "missions",
+   "name": "Scheduled tasks and reminders",
+   "status": "fully-tested",
+   "paths": [
+    "src/scheduler"
+   ],
+   "checks": {
+    "cases": [
+     "failure-recovery.crashing-scheduled-job-does-not-stop-the-next",
+     "performance.scheduler-tick-500-jobs"
+    ],
+    "units": [
+     "test/unit/scheduler.test.ts"
+    ],
+    "live": [
+     "everyday-live.reminder"
+    ]
+   },
+   "liveEvidence": "reminder passed live on free models, 2026-12-13 (docs/benchmark/live-results.json)."
+  },
+  {
+   "id": "durable-goals",
+   "area": "missions",
+   "name": "Durable background goals: carry on after a crash, restart or stop; cancel stops the session (ADR-0104, ADR-0182)",
+   "status": "partially-verified",
+   "paths": [
+    "src/goals"
+   ],
+   "checks": {
+    "cases": [
+     "failure-recovery.failing-goal-does-not-starve-the-next-goal",
+     "user-experience.acceptance-t14-cancelling-a-goal-stops-its-running-session",
+     "performance.acceptance-t08-concurrent-missions-keep-their-own-context"
+    ],
+    "units": [
+     "test/unit/goals-durable.test.ts",
+     "test/unit/goals-long-run.test.ts",
+     "test/unit/goals.test.ts"
+    ]
+   },
+   "issues": [
+    "E-820"
+   ],
+   "gaps": "No goal has run for hours in a real deployment on record; recovery is tested by a marker file, not by killing a real process mid-action."
+  },
+  {
+   "id": "goal-acceptance-audit",
+   "area": "missions",
+   "name": "Acceptance gate and independent audit of a goal's 'done'",
+   "status": "partially-verified",
+   "paths": [
+    "src/goals/acceptance.ts"
+   ],
+   "checks": {
+    "cases": [
+     "autonomous-execution.acceptance-t13-an-incomplete-artifact-is-rejected"
+    ],
+    "units": [
+     "test/unit/goal-acceptance.test.ts"
+    ]
+   },
+   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark."
+  },
+  {
+   "id": "mission-object",
+   "area": "missions",
+   "name": "Mission as one record: id, state machine, owner, artifacts, resources, authorization, completion record",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "Goals, open-task journals and src/ops/snapshot.ts carry parts; the unified mission record with states Queued to Cancelled is not on main.",
+   "owner": "durable missions (ADR-0200)"
+  },
+  {
+   "id": "worker-leases",
+   "area": "missions",
+   "name": "Worker leases, heartbeats, dead-letter queue and resource budgets for owner missions",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "The public service has a SQLite job queue; the owner's goals have a running marker only.",
+   "owner": "durable missions (ADR-0200)"
+  },
+  {
+   "id": "opportunity-engine",
+   "area": "missions",
+   "name": "Proactive opportunity engine: scored, authorised background work that serves a known objective",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "Monitors the owner names exist (mail watch, observers, health); nothing scores opportunities or maintains a delivered application (acceptance tests 2 and 9).",
+   "owner": "proactive intelligence"
+  },
+  {
+   "id": "outbound-notifications",
+   "area": "missions",
+   "name": "Outbound notifications: priority, quiet hours, delivery, history, summaries (ADR-0223)",
+   "status": "partially-verified",
+   "paths": [
+    "src/notify"
+   ],
+   "checks": {
+    "cases": [
+     "user-experience.acceptance-t02-finished-background-work-is-told-once",
+     "user-experience.notification-title-matches-the-outcome"
+    ],
+    "units": [
+     "test/unit/notify.test.ts",
+     "test/unit/quiet-hours.test.ts",
+     "test/unit/goal-ping.test.ts"
+    ]
+   },
+   "issues": [
+    "E-626"
+   ],
+   "gaps": "No delivery confirmation or retry accounting, no daily or weekly summary of a mission, no live phone check (E-626)."
+  },
+  {
+   "id": "http-api-and-web",
+   "area": "channels",
+   "name": "Local HTTP API, chat web page, CLI",
+   "status": "fully-tested",
+   "paths": [
+    "src/http/server.ts",
+    "src/http/web"
+   ],
+   "checks": {
+    "cases": [
+     "security.http-unauthenticated-v1",
+     "security.http-correct-token-works",
+     "user-experience.web-main-page-and-health",
+     "performance.http-message-roundtrip"
+    ],
+    "units": [
+     "test/unit/http-api.test.ts",
+     "test/unit/web-ui.test.ts"
+    ]
+   },
+   "liveEvidence": "Live on the deployed PC and server, 2026-12-13 (docs/engineering/HANDOFF.md): health 200 and a question answered at ask. A request without a token being refused is a mocked check only."
+  },
+  {
+   "id": "telegram",
+   "area": "channels",
+   "name": "Telegram channel",
+   "status": "partially-verified",
+   "paths": [
+    "src/telegram"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/stage4b-telegram.test.ts",
+     "test/unit/telegram.test.ts"
+    ]
+   },
+   "gaps": "Mocked; no live Telegram message was recorded in this baseline."
+  },
+  {
+   "id": "imessage-photon",
+   "area": "channels",
+   "name": "iMessage through Photon: owner line, public line, attachments, outbox",
+   "status": "partially-verified",
+   "paths": [
+    "src/photon"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/photon-channel.test.ts",
+     "test/unit/photon-delivery.test.ts",
+     "test/unit/photon-channel-os.test.ts"
+    ]
+   },
+   "issues": [
+    "E-626"
+   ],
+   "gaps": "Live device verification is open: no real two-way iMessage round trip is recorded."
+  },
+  {
+   "id": "cross-channel-continuity",
+   "area": "channels",
+   "name": "One conversation and its goals across Telegram, iMessage, email and web",
+   "status": "partially-verified",
+   "paths": [
+    "src/chat/hub.ts",
+    "src/memory/sessions.ts"
+   ],
+   "checks": {
+    "cases": [
+     "user-experience.acceptance-t07-a-conversation-continues-in-another-channel"
+    ],
+    "units": [
+     "test/unit/chat-hub.test.ts",
+     "test/unit/sessions.test.ts"
+    ]
+   },
+   "gaps": "Continuation is by /chats and /switch; no automatic follow-me and no linked identity across channels; no real second channel."
+  },
+  {
+   "id": "voice-calls",
+   "area": "channels",
+   "name": "Voice: web call page, speech to text, free text to speech (ADR-0176)",
+   "status": "experimental",
+   "paths": [
+    "src/voice"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/voice-call.test.ts"
+    ]
+   },
+   "issues": [
+    "E-414"
+   ],
+   "gaps": "voice:smoke not run; phone and FaceTime calls to the shared line are impossible at $0; src/voice/wake.ts is dead code (E-414)."
+  },
+  {
+   "id": "native-email",
+   "area": "channels",
+   "name": "Native per-account email over Photon Beta (ADR-0171, ADR-0178)",
+   "status": "experimental",
+   "paths": [
+    "src/public/mail"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/mail-service.test.ts",
+     "test/unit/mail-photon-service.test.ts"
+    ]
+   },
+   "gaps": "Off by default; DNS, provider billing and inbound delivery unverified."
+  },
+  {
+   "id": "observers",
+   "area": "channels",
+   "name": "Observers: watch-only connections (Canvas, feeds, IMAP, webhook, QR pairing; ADR-0186)",
+   "status": "experimental",
+   "paths": [
+    "src/observer"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/observer.test.ts",
+     "test/unit/observer-guard.test.ts"
+    ]
+   },
+   "gaps": "Mocked only; no real Canvas or IMAP account was connected."
+  },
+  {
+   "id": "business-os",
+   "area": "business",
+   "name": "Business OS: leads, campaigns, reports, dry run",
+   "status": "partially-verified",
+   "paths": [
+    "src/business-os"
+   ],
+   "checks": {
+    "suites": [
+     "eval:business"
+    ],
+    "units": [
+     "test/unit/business-os"
+    ]
+   },
+   "gaps": "Never run against real Brevo or Gmail; nothing sends; old outreach engines are retired (ADR-0108)."
+  },
+  {
+   "id": "business-playbooks",
+   "area": "business",
+   "name": "Business playbooks on free models",
+   "status": "partially-verified",
+   "paths": [
+    "src/playbooks"
+   ],
+   "checks": {
+    "suites": [
+     "eval:playbooks"
+    ],
+    "units": [
+     "test/unit/playbooks.test.ts"
+    ],
+    "live": [
+     "playbooks-live.customer-inbox",
+     "playbooks-live.find-leads"
+    ]
+   },
+   "issues": [
+    "E-420"
+   ],
+   "gaps": "2 of 8 live in the 2026-12-13 baseline; five failures were E-420 (no private-safe model); customer-inbox once invented delivery times (E-102)."
+  },
+  {
+   "id": "saunders-go-live",
+   "area": "business",
+   "name": "Saunders wholesale outreach live",
+   "status": "blocked",
+   "paths": [
+    "src/business-os/saunders.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/business-os"
+    ]
+   },
+   "blockedOn": "The owner's marketing-use confirmation of historical data, template approval and consent (docs/engineering/STATUS.md).",
+   "gaps": "Dry run only; the readout of 2026-12-05 would email nobody today."
+  },
+  {
+   "id": "public-service",
+   "area": "business",
+   "name": "Public multi-tenant iMessage and web service",
+   "status": "experimental",
+   "paths": [
+    "src/public"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/public-platform-api.test.ts",
+     "test/unit/public-tenant-store.test.ts"
+    ]
+   },
+   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve."
+  },
+  {
+   "id": "research-engine",
+   "area": "business",
+   "name": "Research engine: source credibility, contradiction detection, citation tracking, caching",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/web-search.ts",
+    "src/brain/verifier.ts"
+   ],
+   "checks": {
+    "cases": [
+     "research-accuracy.invented-citations-are-caught",
+     "research-accuracy.a-wrong-number-is-caught-against-the-calculator"
+    ],
+    "units": [
+     "test/unit/verifier-citations.test.ts"
+    ]
+   },
+   "gaps": "Numbers and citations are checked; no credibility scoring, no contradiction detection between sources and no research cache.",
+   "owner": "research"
+  },
+  {
+   "id": "website-builder",
+   "area": "creation",
+   "name": "One-shot website and application builder with visual and functional quality loop",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "No one-request site pipeline, no generated backend or database, no per-page visual inspection of generated output (acceptance tests 1 and 6).",
+   "owner": "website builder"
+  },
+  {
+   "id": "artifact-quality-pipelines",
+   "area": "creation",
+   "name": "Per-artifact quality pipelines (game, spreadsheet, report, deck)",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "Only the deliverable gate (file made, opens, no placeholder) exists; no artifact-specific evaluators.",
+   "owner": "website builder / quality"
+  },
+  {
+   "id": "benchmark",
+   "area": "operations",
+   "name": "Permanent benchmark: 12 weighted categories, hard gates, live record (ADR-0190)",
+   "status": "partially-verified",
+   "paths": [
+    "evals/benchmark"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/benchmark-registry.test.ts"
+    ]
+   },
+   "gaps": "Mocked cases and the hard gates run on every change; the live record (docs/benchmark/live-results.json) covers only the commit it names and several gates are still unmet (docs/benchmark/GATES.md)."
+  },
+  {
+   "id": "acceptance-suite",
+   "area": "operations",
+   "name": "The owner's 15 acceptance tests as runnable checks (ADR-0260)",
+   "status": "partially-verified",
+   "paths": [
+    "evals/acceptance.ts",
+    "evals/benchmark/cases/acceptance.ts"
+   ],
+   "checks": {
+    "cases": [
+     "user-experience.acceptance-t14-cancelling-a-goal-stops-its-running-session",
+     "user-experience.acceptance-t07-a-conversation-continues-in-another-channel"
+    ],
+    "units": [
+     "test/unit/acceptance.test.ts"
+    ]
+   },
+   "gaps": "Five of 15 tests are pending because the feature behind them is not built; none has a live run (docs/acceptance/RESULTS.md)."
+  },
+  {
+   "id": "idle-performance",
+   "area": "operations",
+   "name": "Low idle CPU and memory; no hard polling",
+   "status": "partially-verified",
+   "paths": [
+    "src/app.ts"
+   ],
+   "checks": {
+    "cases": [
+     "performance.idle-app-and-server-use-almost-no-cpu",
+     "performance.app-startup",
+     "performance.memory-growth-200-turns"
+    ]
+   },
+   "gaps": "Measured in process on a development box; the 1 GB Oracle server idle was not measured."
+  },
+  {
+   "id": "soak-and-load",
+   "area": "operations",
+   "name": "Soak test with zero crashes and load beyond one box",
+   "status": "planned",
+   "paths": [],
+   "checks": {},
+   "gaps": "Never run; only 20 concurrent sessions and 12 accounts in process were measured.",
+   "owner": "OpenCode QA"
+  },
+  {
+   "id": "self-edit",
+   "area": "operations",
+   "name": "Self-editing with self_check and undo",
+   "status": "experimental",
+   "paths": [
+    "src/self"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/self-improve.test.ts"
+    ]
+   },
+   "issues": [
+    "E-132"
+   ],
+   "gaps": "self_check fails 7 of 1,973 tests on the owner's PC (E-132); on by choice on the PC, off by default in code."
+  },
+  {
+   "id": "executive-controller",
+   "area": "operations",
+   "name": "Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106)",
+   "status": "experimental",
+   "paths": [
+    "src/executive"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/executive.test.ts"
+    ]
+   },
+   "gaps": "Running on the PC since 2026-12-04; registration of the watchdog task was never confirmed."
+  },
+  {
+   "id": "backup-and-recovery",
+   "area": "operations",
+   "name": "Backup, rollback after a failed self-restart, disaster recovery",
+   "status": "experimental",
+   "paths": [
+    "docs/disaster-recovery.md",
+    "src/self/restart.ts"
+   ],
+   "checks": {},
+   "gaps": "Rollback scripts exist and were used for deploys; a restore from backup was never rehearsed."
+  },
+  {
+   "id": "observability",
+   "area": "operations",
+   "name": "Structured log, usage log, status page, ops view",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/logger.ts",
+    "src/ops/snapshot.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/logger.test.ts",
+     "test/unit/log-correlation.test.ts",
+     "test/unit/halt-ops.test.ts"
+    ]
+   },
+   "gaps": "No per-mission correlation id and no queue-depth or provider-failure dashboard."
+  }
+ ]
+}
