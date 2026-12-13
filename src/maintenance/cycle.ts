@@ -22,7 +22,7 @@ export type GoalStatus = "active" | "blocked" | "done" | "failed" | "cancelled";
 
 /** The goal path (src/goals/store.ts in the app; a scripted stand-in in tests). */
 export interface GoalPort {
-  create(g: { title: string; objective: string; maxRounds: number }): { id: string };
+  create(g: { title: string; objective: string; /** Only this part counts as the request (the rest quotes evidence from the product). */ ask?: string; maxRounds: number }): { id: string };
   status(id: string): GoalStatus | undefined;
   /** The id of a goal whose title holds this marker: one created just before a crash, before it was recorded here. */
   find(marker: string): string | undefined;
@@ -46,6 +46,8 @@ export interface MaintenanceOptions {
   tenant: string;
   /** Product folders must be inside one of these (realpath): the tenant's workspaces, the site outputs. */
   roots: string[];
+  /** The tenant's workspaces folder: inside it only `<workspace>/files/...` can be a product, never a workspace's own ledger and state (E-891). */
+  workspaceRoot?: string;
   goals: GoalPort;
   notify: Notify;
   standing?: StandingPort;
@@ -159,12 +161,17 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
     store.write(doc);
   };
 
+  const wsRoot = o.workspaceRoot ? (() => { try { return fs.realpathSync(o.workspaceRoot!); } catch { return path.resolve(o.workspaceRoot!); } })() : undefined;
   const checkFolder = (folder: string): string => {
     if (!path.isAbsolute(folder)) throw new Error("The product folder must be a full path.");
     let real: string;
     try { real = fs.realpathSync(folder); } catch { throw new Error(`The folder ${folder} does not exist.`); }
     if (!fs.statSync(real).isDirectory()) throw new Error(`${folder} is not a folder.`);
     const ok = roots.some((r) => { const rel = path.relative(r, real); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); });
+    if (ok && wsRoot) {
+      const rel = path.relative(wsRoot, real);
+      if (!rel.startsWith("..") && !path.isAbsolute(rel) && rel.split(path.sep)[1] !== "files") throw new Error(`Only a workspace's files/ folder can be watched, not ${folder} (a workspace's own records are not a product).`);
+    }
     if (!ok) throw new Error(`The folder ${folder} is outside the places IMPEX maintains (its workspaces and site outputs).`);
     return real;
   };
@@ -260,7 +267,9 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
 
   async function createGoal(p: Product, st: ProductState, a: Attempt): Promise<CycleReport> {
     const out = st.outage!;
-    const g = o.goals.create({ title: `Repair ${clip(p.name, 50)} ${a.marker}`, objective: repairObjective(p, out, a.n, p.repair.maxAttempts), maxRounds: o.goalRounds ?? 6 });
+    const objective = repairObjective(p, out, a.n, p.repair.maxAttempts);
+    // Only the instruction part before the quoted evidence counts as the request (E-891).
+    const g = o.goals.create({ title: `Repair ${clip(p.name, 50)} ${a.marker}`, objective, ask: objective.split(START)[0]!.trim(), maxRounds: o.goalRounds ?? 6 });
     a.goalId = g.id;
     st.nextCheckAt = iso(now() + everyMs);
     save(p.id, st);

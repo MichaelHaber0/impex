@@ -249,14 +249,16 @@ function badLink(spec: SiteSpec, known: Set<string>, href: string, at: string, a
  * section with its form on, or markup with a <form>.
  */
 export interface Features { pages: string[]; forms: string[] }
+/** Forms to fill in inside markup: a search box (role=search) is not one. */
+const countForms = (html: string): number => (html.match(/<\s*form\b(?![^>]*role\s*=\s*["']?search)/gi) ?? []).length;
 export function featuresOf(spec: Spec): Features {
   if (spec.kind === "app") {
     const views = spec.views.map((v) => v.slug || "home");
-    const forms = spec.views.filter((v) => /<\s*form\b/i.test(String((v as { html?: unknown }).html ?? ""))).map((v) => v.slug || "home");
+    const forms = spec.views.flatMap((v) => Array<string>(countForms(String((v as { html?: unknown }).html ?? ""))).fill(v.slug || "home"));
     return { pages: views, forms };
   }
   const pages = spec.pages.map((p) => pageFile(p.slug));
-  const forms = spec.pages.filter((p) => p.sections.some((x) => (x.type === "contact" && (x as { form?: boolean }).form !== false) || (x.type === "html" && /<\s*form\b/i.test(String((x as { html?: unknown }).html ?? ""))))).map((p) => pageFile(p.slug));
+  const forms = spec.pages.flatMap((p) => Array<string>(p.sections.reduce((n, x) => n + (x.type === "contact" && (x as { form?: boolean }).form !== false ? 1 : x.type === "html" ? countForms(String((x as { html?: unknown }).html ?? "")) : 0), 0)).fill(pageFile(p.slug)));
   return { pages, forms };
 }
 /** What `before` had that `after` lacks. A form that moved to another page is not lost. */

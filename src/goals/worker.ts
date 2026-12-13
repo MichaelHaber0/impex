@@ -233,7 +233,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     reply = await withLogContext({ goal: goal.id, round }, () => app.orchestrator.handle(session, cut ? resumePrompt(goal, cut.reason) : goalPrompt(goal), {
       signal,
       unattended: GOAL_RUN,
-      request: goal.objective,
+      request: goal.ask ?? goal.objective,
       mission: goal.id,
       onStep: (step) => {
         const next = nextPhase(phase, step, failedCheck);

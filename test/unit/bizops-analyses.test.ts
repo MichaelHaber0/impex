@@ -174,3 +174,11 @@ test("competitor page extraction and diff: prices by name, ranked changes, quote
   assert.equal(diffSnapshots(prev, { ...next, ok: false, error: "HTTP 503" })[0]!.kind, "unreachable");
   assert.equal(diffSnapshots(undefined, prev)[0]!.kind, "baseline");
 });
+
+test("E-892: a double sign and a three-decimal amount are not guessed", () => {
+  for (const bad of ["--5", "(-5.00)", "-$-5"]) assert.equal(parseMoney(bad).kind, "bad", bad);
+  assert.equal(parseMoney("1.200", 4).kind, "bad", "1.2 or twelve hundred?");
+  assert.deepEqual(parseMoney("0.125", 4), { kind: "ok", value: 1250 });
+  assert.deepEqual(parseMoney("-12.50"), { kind: "ok", value: -1250 });
+  assert.deepEqual(parseMoney("(12.50)"), { kind: "ok", value: -1250 });
+});

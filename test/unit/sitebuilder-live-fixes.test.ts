@@ -125,3 +125,25 @@ test("a removal said to be on purpose is not silent: site_check lists it in ever
   assert.match(check.text, /feature-removed/);
   assert.match(check.text, /closed the wholesale form/);
 });
+
+test("E-894: an undefined token is flagged only where it is a colour; @property names count as defined and names are case-sensitive", () => {
+  const dir = tmp();
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact us today please</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="a.css"></head><body><main><h1>Hi</h1></main></body></html>`;
+  fs.writeFileSync(path.join(dir, "index.html"), page);
+  const run = (css: string) => { fs.writeFileSync(path.join(dir, "a.css"), css); const f = new Findings(); checkStatic(scanSite(dir), f); return f.list.filter((x) => x.id === "undefined-token").map((x) => x.message); };
+  assert.equal(run(":root{--gap:1rem} .a{margin:var(--space-9, 3px);padding:var(--nope, 2px)}").length, 0, "spacing tokens are not colours");
+  assert.equal(run(".a{color:var(--heading, #111)}").length, 1);
+  assert.equal(run("@property --heading { syntax: '<color>'; inherits: true; initial-value: #111; } .a{color:var(--heading, #111)}").length, 0, "@property defines it");
+  assert.equal(run(":root{--Heading:#111} .a{color:var(--heading, #111)}").length, 1, "--Heading is not --heading");
+});
+
+import { featuresOf, lostFeatures } from "../../src/sitebuilder/spec.ts";
+test("E-894: a rebuild that drops one of two forms on a page is a lost form; a search box is not a form", () => {
+  const two = withForm();
+  const html = (h: string) => ({ type: "html" as const, title: "Forms", html: h });
+  const before = structuredClone(two); before.pages[0]!.sections.push(html('<form id="a"></form><form id="b"></form><form role="search"></form>'));
+  const after = structuredClone(two); after.pages[0]!.sections.push(html('<form id="a"></form><form role="search"></form>'));
+  const lost = lostFeatures(featuresOf(before), featuresOf(after));
+  assert.equal(lost.length, 1, lost.join("; "));
+  assert.match(lost[0]!, /a form/);
+});

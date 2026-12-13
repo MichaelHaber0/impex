@@ -286,10 +286,13 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   const cssFiles = [...site.files.keys()].filter((f) => /\.css$/i.test(f));
   const sheets = cssFiles.map((f) => ({ f, css: (read(f) ?? "").replace(/\/\*[\s\S]*?\*\//g, "") }));
   const defined = new Set<string>();
-  for (const { css } of sheets) for (const m of css.matchAll(/(--[a-z0-9_-]+)\s*:/gi)) defined.add(m[1]!.toLowerCase());
+  for (const { css } of sheets) { for (const m of css.matchAll(/(--[a-z0-9_-]+)\s*:/gi)) defined.add(m[1]!); for (const m of css.matchAll(/@property\s+(--[a-z0-9_-]+)/gi)) defined.add(m[1]!); } // custom property names are case-sensitive
   for (const { f, css } of sheets) {
     const bad = new Map<string, string>();
-    for (const m of css.matchAll(/var\(\s*(--[a-z0-9_-]+)\s*(?:,\s*([^)]*))?\)/gi)) if (!defined.has(m[1]!.toLowerCase()) && !bad.has(m[1]!.toLowerCase())) bad.set(m[1]!.toLowerCase(), (m[2] ?? "").trim());
+    // Only colour properties: an undefined spacing or size token has a visible fallback and does not break dark mode.
+    for (const m of css.matchAll(/(?:^|[;{\s])((?:background(?:-color)?|color|border(?:-[a-z]+)*|outline(?:-color)?|fill|stroke|box-shadow|text-shadow|caret-color|accent-color))\s*:\s*([^;}]*)/gi)) {
+      for (const v of (m[2] ?? "").matchAll(/var\(\s*(--[a-z0-9_-]+)\s*(?:,\s*([^)]*))?\)/gi)) if (!defined.has(v[1]!) && !bad.has(v[1]!)) bad.set(v[1]!, (v[2] ?? "").trim());
+    }
     if (bad.size) add({ id: "undefined-token", severity: "major", category: "visual", where: f, message: `${f} uses ${[...bad].slice(0, 4).map(([n, fb]) => `var(${n}${fb ? `, ${fb}` : ""})`).join(", ")}, but ${bad.size === 1 ? "that name is" : "those names are"} not defined anywhere, so ${bad.size === 1 ? "its" : "their"} fixed fallback colour is used in light AND dark mode (text can vanish in dark mode).`, fix: `Use the design system's own names: --bg, --surface, --surface-2, --text, --heading, --muted, --border, --brand, --on-brand, --accent, --on-accent, --card, --primary, --on-primary (they change with the colour scheme).` });
   }
   return { pages: info, forms: [...formPages], readyForms: [...readyForms] };

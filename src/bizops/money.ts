@@ -17,15 +17,17 @@ export function parseMoney(raw: string | undefined, scale: 2 | 4 = 2): Parsed<nu
   if (!s) return { kind: "empty" };
   const shown = s.length > 30 ? `${s.slice(0, 30)}...` : s;
   let negative = false;
-  if (/^\(.*\)$/.test(s)) { negative = true; s = s.slice(1, -1).trim(); }
-  if (s.startsWith("-")) { negative = !negative; s = s.slice(1).trim(); }
+  let signs = 0; // a sign is written once: "--5" and "(-5)" are not read as 5 or -5
+  if (/^\(.*\)$/.test(s)) { negative = true; signs++; s = s.slice(1, -1).trim(); }
+  if (s.startsWith("-")) { negative = !negative; signs++; s = s.slice(1).trim(); }
   for (let i = 0; i < 2; i++) s = s.replace(CURRENCY, "").trim();
-  if (s.startsWith("-")) { negative = !negative; s = s.slice(1).trim(); }
+  if (s.startsWith("-")) { negative = !negative; signs++; s = s.slice(1).trim(); }
+  if (signs > 1) return { kind: "bad", reason: `"${shown}" has more than one sign` };
   let whole: string; let frac = "";
   let m: RegExpExecArray | null;
   if ((m = /^(\d+)(?:\.(\d+))?$/.exec(s))) {
     whole = m[1]!; frac = m[2] ?? "";
-    if (frac.length === 3 && scale === 2 && !/^0\./.test(s)) return { kind: "bad", reason: `"${shown}" is ambiguous (thousands separator or three decimals?)` };
+    if (frac.length === 3 && !/^0\./.test(s)) return { kind: "bad", reason: `"${shown}" is ambiguous (thousands separator or three decimals?)` };
   } else if ((m = /^(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/.exec(s))) {
     if (m[2] === undefined) return { kind: "bad", reason: `"${shown}" is ambiguous (${m[1]!.replace(/,/g, "")} or a decimal comma?); write it without the comma or with a decimal point` };
     whole = m[1]!.replace(/,/g, ""); frac = m[2];

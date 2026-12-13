@@ -1079,8 +1079,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const maintenance = createMaintenance({
     dataDir: config.dataDir, tenant: "owner",
     roots: [path.join(config.dataDir, "workspaces", "owner"), overrides.workspaceOutputs ?? path.resolve("workspace", "outputs")],
+    workspaceRoot: path.join(config.dataDir, "workspaces", "owner"),
     goals: {
-      create: (g) => goals.add({ title: g.title, objective: g.objective, maxRounds: g.maxRounds }),
+      create: (g) => goals.add({ title: g.title, objective: g.objective, ...(g.ask ? { ask: g.ask } : {}), maxRounds: g.maxRounds }),
       status: (id) => goals.get(id)?.status,
       find: (marker) => goals.list().find((g) => g.title.includes(marker))?.id,
       needs: (id) => goals.get(id)?.needs,

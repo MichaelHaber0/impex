@@ -23,7 +23,8 @@ Format:
 - Acceptance tests 1, 5, 6, 9 are now partial-mocked (were pending); none is live-verified; test 15 still pending. `docs/capabilities.json` brought up to date (five entries, two new).
 - Verified: see the PR for the `npm run check` result. Not verified: a second live run (needs the fixed main on the PC), real exports for the analyses, a live Commons call (rate-limited), a screen reader.
 - Two independent fresh-agent reviews of the first commit found 6 P1 that the tests missed (repair grant not really confined, unsandboxed check commands, popup outside the port fence, a flow that only looked cleared the form check, `run_command` always counted as repeatable); all fixed with tests (E-871, E-882, E-889, E-893, E-895; `src/maintenance/grant.ts`). `npm run check` after the fixes: 3,117 tests, 3,111 pass, 0 fail, evals pass.
-- Open: E-850..E-856, E-862..E-864, E-872..E-874, E-886..E-888, E-890..E-892, E-894. Next free: E-896 (block E-850..E-899), ADR 0274 (block 0270..0279).
+- Follow-up on the same PR: E-890 (npm checks mapped to fenced node commands), E-891, E-892, E-894 fixed with tests; a real-Chrome dark-mode regression (`sitebuilder-darkmode.test.ts`, red without the palette fix) and the missing-form regressions are in place.
+- Open: E-850..E-856, E-862..E-864, E-872..E-874, E-886..E-888, credit hash of E-894. Next free: E-896 (block E-850..E-899), ADR 0274 (block 0270..0279).
 
 ## 2026-12-13: one-shot website and app builder (Claude Code, branch claude/project-thread-plng71, ADR-0245..0248, E-730..E-740, closes E-490)
 - Changed: new `src/sitebuilder/` (design system, spec, renderer, preview server, file checks, real-Chrome audit, flows, five tools in group `site`), `src/app.ts` (tools, shared `previewPorts` into the workspace browser's `localPorts`, group prompt, shutdown), `src/brain/intent.ts` (`site` words), `src/brain/deliverables.ts` (`siteBuilderStatus`), `src/browser/internal.ts` (`Cdp.on`).

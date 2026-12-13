@@ -2,7 +2,8 @@
 // of an allow-listed shape run in its folder, or an http(s) health address with the status and text it must give.
 // Each result says whether the failure looks temporary (src/recovery/classify.ts reads the error text), so a passing
 // outage (a 503, a dropped connection) is waited out and never handed to a repair.
-import { realpathSync } from "node:fs";
+import fs, { realpathSync } from "node:fs";
+import path from "node:path";
 import { execFile } from "node:child_process";
 import { z } from "zod";
 import { classifyFailure } from "../recovery/classify.ts";
@@ -77,11 +78,37 @@ const clipTail = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` :
  * reaches the product's code), a time limit and a bounded output. `node` is this Node. Limit: on Windows, `npm` needs a
  * shell (npm.cmd) and is refused by Node without one, so use `node <file>` there.
  */
-export const defaultRunner: Runner = (argv, o) => new Promise((resolve) => {
+/**
+ * `npm test` / `npm run <script>` are not run by npm (npm needs child processes and a shell, which the fence forbids, E-890):
+ * the script is read from package.json and run only when it is itself one allowed node command, inside the node fence.
+ * Anything else is refused with the reason, so a repair can rewrite the script into that shape.
+ */
+export function fenceArgv(argv: string[], cwd: string): string[] {
+  if (argv[0] !== "npm") return argv;
+  const name = argv[1] === "test" ? "test" : argv[1] === "run" ? argv[2] : undefined;
+  const extra = argv[1] === "test" ? argv.slice(2) : argv.slice(3);
+  const refuse = (why: string): never => { throw new Error(`Not run: ${why} Checks run only when the npm script is one node command (for example "node --test test/a.test.js" or "node check.js"), so they can run read-only inside the product folder.`); };
+  if (!name) return refuse("no script named.");
+  if (extra.length) return refuse("extra arguments are not passed to npm scripts.");
+  let scripts: Record<string, unknown> = {};
+  try {
+    const file = path.join(cwd, "package.json");
+    if (fs.statSync(file).size > 200_000) return refuse("package.json is too large.");
+    scripts = (JSON.parse(fs.readFileSync(file, "utf8")) as { scripts?: Record<string, unknown> }).scripts ?? {};
+  } catch { return refuse("package.json is missing or unreadable."); }
+  const text = scripts[name];
+  if (typeof text !== "string") return refuse(`package.json has no script "${name}".`);
+  try { const inner = parseCommand(text); return inner[0] === "node" ? inner : refuse(`the script "${name}" is "${text.slice(0, 60)}", not a node command.`); }
+  catch (e) { return refuse(`the script "${name}" is not one node command (${(e as Error).message.slice(0, 80)}).`); }
+}
+
+export const defaultRunner: Runner = (argv0, o) => new Promise((resolve) => {
+  let argv: string[];
+  try { argv = fenceArgv(argv0, o.cwd); } catch (e) { return resolve({ code: 126, output: (e as Error).message, timedOut: false }); }
   const [bin, ...args] = argv;
   const file = bin === "node" ? process.execPath : bin!;
   // A node check runs read-only inside the product's folder: no other file is readable, nothing is writable, no child process
-  // (E-889). `node --test` runs its files in this process for the same reason. npm checks cannot be limited this way (E-890).
+  // (E-889). `node --test` runs its files in this process for the same reason; npm scripts are mapped to node commands by fenceArgv (E-890).
   let real = o.cwd; try { real = realpathSync(o.cwd); } catch { /* the run will fail on its own */ }
   const fence = bin === "node" ? ["--permission", `--allow-fs-read=${real}`, ...(args[0] === "--test" ? ["--test-isolation=none"] : [])] : [];
   execFile(file, [...fence, ...args], { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
