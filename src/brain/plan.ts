@@ -224,16 +224,19 @@ const RECIPIENT = /\b(?:to|via|through|into|for)\s+\S/i;
  * E-330 (ADR-0205): small free models rarely keep plan state, so a finished task ended `incomplete` because a step stayed
  * "in_progress" although its work had run. When the task is over and nothing else contradicts "done" (the caller checks
  * that), the runtime closes the steps its own record backs:
- * - a step that was started (in_progress), is not an action on someone or something outside the task (ACTION_TITLE: those
+ * - a step that is open (started or, E-421, never advanced), is not an action on someone or something outside the task (ACTION_TITLE: those
  *   need the model's own evidence), carries no requirement of the objective, and has a successful tool result of its own
  *   since it opened (one result backs one step; the latest-opened steps are matched first);
  * - an answer step that starts with an answering verb and names no recipient (PURE_ANSWER): the answer is its result.
- * Never a failed, skipped or superseded step, a step never started (except an answer step), or one still waiting for an
+ * Never a failed, skipped or superseded step, or one still waiting for an
  * unfinished step.
  */
 export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: Plan; closed: number[] } {
   const answerStep = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && PURE_ANSWER.test(s.title) && !ACTION_TITLE.test(s.title) && !RECIPIENT.test(s.title);
-  const worked = (s: PlanStep) => s.status === "in_progress" && !s.req?.length && !ACTION_TITLE.test(s.title) && !answerStep(s);
+  // E-421: a step the model never advanced (still pending) is held to the same bar as one it started: the live budget-sheet job
+  // did all its work and left steps 2 and 3 "pending". One result still backs one step, so a plan with more open steps than
+  // successful results keeps the surplus open.
+  const worked = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && !ACTION_TITLE.test(s.title) && !answerStep(s);
   // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
   const backed = new Set<number>();
   plan.steps.map((s, i) => [s, i] as const).filter(([s]) => worked(s))

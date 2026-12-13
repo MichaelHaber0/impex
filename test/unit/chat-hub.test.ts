@@ -196,3 +196,28 @@ test("'change the plan' stops the running task; with words after it, those words
   assert.ok(!sent.some((s) => /late/.test(s)));
   hub.onMessage(1, "change the plan"); // nothing running now: an ordinary message, not a control
 });
+
+// E-410 (benchmark 2026-12-13): the status reply says "stop to cancel", but only "/stop" cancelled; "stop" was queued as a new request.
+test("the bare word stop cancels the running task, as the status reply says, and costs no model call (E-410)", async (t) => {
+  const { hub, sent, app } = slowSetup([{ delayMs: 600_000, then: { reply: "late" } }, { reply: "SHOULD NOT BE ASKED" }]);
+  t.after(() => app.close());
+  hub.onMessage(1, "Build me a landing page for the bakery");
+  await pause(40);
+  hub.onMessage(1, "status");
+  await pause(20);
+  assert.match(sent.at(-1)!, /\bor stop to cancel/);
+  hub.onMessage(1, "stop");
+  await hub.idle();
+  await pause(20);
+  assert.ok(!sent.some((s) => /SHOULD NOT BE ASKED/.test(s)), sent.join("|"));
+  assert.equal(hub.busy(1), false);
+});
+
+test("the word stop is an ordinary message when nothing is running, and a sentence containing it is never a stop (E-410)", async (t) => {
+  const { hub, sent, app } = slowSetup([{ reply: "Sure." }]);
+  t.after(() => app.close());
+  hub.onMessage(1, "stop");
+  await hub.idle();
+  await pause(20);
+  assert.ok(!sent.some((s) => /Nothing is running/.test(s)), sent.join("|"));
+});

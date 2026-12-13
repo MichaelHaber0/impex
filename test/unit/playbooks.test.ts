@@ -290,3 +290,12 @@ test("the hold comes after the gate it wraps and never loosens it", () => {
   origin = undefined;
   assert.equal(gate.check(send()), undefined);
 });
+
+// E-422 (benchmark 2026-12-13): the expense-review answer led with "$3,634.48", the tool's total 3,694.47 less a $59.99 charge the
+// model suspected was a duplicate (its last step was a `calculate`: the arithmetic was right, the judgement was not its to make).
+test("expense-review keeps a flagged duplicate in the total and gives the adjusted figure as a second line (E-422)", () => {
+  const steps = PLAYBOOKS.find((p) => p.name === "expense-review")!.steps;
+  assert.match(steps, /flagged duplicate stays in every total/i);
+  assert.match(steps, /every row in the file, never a number you adjusted yourself/);
+  assert.match(steps, /without the duplicate: X/);
+});

@@ -334,7 +334,8 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
 }
 
 // Greetings and thanks only: "ok", "cool" or "great" are usually a go-ahead to an offer, which needs tools.
-const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
+// "Thanks a lot!", "hey there", "Thank you so much", "hi, how are you?" too (E-408): each sent all tool specs, a fifth of Groq's free minute.
+export const SMALL_TALK = /^(?:(?:hi|hey|hello|yo|hiya)(?: there| everyone| all)?|thanks|thank you|thx|good (?:morning|afternoon|evening|night)|how are you(?: doing| today)?)(?:,? (?:a lot|so much|very much|a ton|again))?(?:[,!. ]+(?:how are you(?: doing| today)?|how(?:'s| is) it going))?(?: impex| jarvis)?[!?. ]*$/i;
 
 /** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
 export function endsWithOffer(history: ChatMessage[]): boolean {
@@ -651,6 +652,20 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const failed = record.steps[i];
     return Boolean(failed) && replanWindows.some(([from, to]) => i >= from && i < to)
       && record.steps.slice(i + 1).some((x) => x.ok && x.risk !== undefined && x.risk !== "read_only" && family(x.tool) === family(failed!.tool));
+  };
+  // E-330 (ADR-0205): the runtime closes the plan steps its own record backs, but only for a task nothing else contradicts
+  // (the caller has checked the answer and the evidence; an action left unsettled keeps the steps open). Returns what is still open.
+  const closeStepsFromRecord = (open: number[]): number[] => {
+    if (!open.length || !plan || unconfirmedActionNow()) return open;
+    const closure = closeFromEvidence(plan, { okSteps, openedAt });
+    if (!closure.closed.length) return open;
+    plan = closure.plan;
+    record.plan = plan;
+    journalPlan(plan);
+    opts.onPlan?.(plan);
+    const still = openSteps();
+    opts.logger.info("plan_closed_from_record", { taskId: record.id, closed: closure.closed.length, stillOpen: still.length });
+    return still;
   };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
@@ -1121,17 +1136,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // E-330 (ADR-0205): the model's chances to close its steps are used up; the runtime closes the ones its own record backs,
         // but only for a task nothing else contradicts (a check that failed or an action left unsettled keeps it incomplete).
         let openNow = open;
-        if (open.length && plan && keep && !problem && evidence.ok && !unconfirmedActionNow()) {
-          const closure = closeFromEvidence(plan, { okSteps, openedAt });
-          if (closure.closed.length) {
-            plan = closure.plan;
-            record.plan = plan;
-            journalPlan(plan);
-            opts.onPlan?.(plan);
-            openNow = openSteps();
-            opts.logger.info("plan_closed_from_record", { taskId: record.id, closed: closure.closed.length, stillOpen: openNow.length });
-          }
-        }
+        if (open.length && plan && keep && !problem && evidence.ok) openNow = closeStepsFromRecord(open);
         if (openNow.length && plan) notices.push(`Plan not finished: ${describeOpen(openNow, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
         const closedWithExceptions = plan?.steps.some((step) => step.status === "failed" || step.status === "skipped");
@@ -1443,9 +1448,25 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // Preserve useful draft content only when it passes deterministic evidence checks.
       const detail = opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200));
       notices.push(`Verification step failed: ${detail}`);
-      const left = openSteps();
+      // E-421: the call that was to settle the plan failed (every free model at its limit), but the runtime's own record may
+      // already settle it. When the only thing asked was to close the plan, the same deterministic decision as at a normal end
+      // applies: a finished task is not "incomplete" because the model could not be asked once more.
+      let left = openSteps();
+      let settled = false;
+      if (checking === "my plan" && plan && left.length) {
+        const problem = evidenceProblem(draft);
+        const evidence = taskEvidence(record.steps, draft, replanned);
+        if (!problem && evidence.ok) left = closeStepsFromRecord(left);
+        const deliverables = deliverablesOf();
+        const asking = draft.trim().length < 600 && /\?\s*$/.test(draft.trim());
+        settled = decideCompletion({
+          plan: plan!, unconfirmedAction: unconfirmedActionNow(), answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: true, cutOff: false,
+          appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
+          ...(deliverables.length ? { deliverableOk: asking || deliverables.every((d) => !d.problems.length) } : {}),
+        }).done;
+      }
       if (left.length && plan) notices.push(`Plan not finished: ${describeOpen(left, plan)}.`);
-      finish("incomplete", detail);
+      finish(settled ? "done" : "incomplete", settled ? undefined : detail);
       const messages = withoutPictures(pairUp(newMessages));
       if (nudge && messages.at(-1) === nudge) messages.pop();
       const text = withDownloads(checked(draft)) + ownNote();

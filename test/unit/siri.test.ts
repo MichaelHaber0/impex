@@ -1,7 +1,7 @@
 // "Hey Siri, IMPEX" (ADR-0065): a Shortcut on the iPhone sends plain text and speaks the plain text that comes back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spokenText, startHttpServer } from "../../src/http/server.ts";
+import { finishTitle, spokenText, startHttpServer } from "../../src/http/server.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
 
@@ -96,4 +96,11 @@ test("a key pasted by hand still works: without Bearer, with spaces or quotes, o
   assert.match(await (await ask({})).text(), /no key/);
   // Elsewhere the API stays strict.
   assert.equal((await fetch(`${base}/v1/state`, { headers: { authorization: TOKEN } })).status, 401);
+});
+
+// E-411 (benchmark 2026-12-13): a Siri task cut off at its step limit was announced as "IMPEX: done" with the urgent flag.
+test("the notification title follows how the task ended: only a finished task is announced as done (E-411)", () => {
+  assert.equal(finishTitle("done"), "IMPEX: done");
+  for (const status of ["limit", "incomplete", "failed", "cancelled", "interrupted"]) assert.doesNotMatch(finishTitle(status), /\bdone\b/, status);
+  assert.equal(finishTitle("failed"), "IMPEX: failed");
 });
