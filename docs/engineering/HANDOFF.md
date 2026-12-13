@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: capability registry, adapters, teams, strategy, PC scopes (Claude Code, branch claude/project-thread-trfdv1, ADR-0250..0253, E-760..E-775)
+- Changed: `src/capabilities/` (registry view + routes, reviewed sandboxed adapters), `src/orchestration/team.ts` + `team` tool in `src/brain/delegate.ts` (waves, owns, board, budget split, measurement line), `src/strategy/ledger.ts` (+ router `taskScore`, `capabilities about` estimates), `src/pc-scopes.ts` + `pc-control.ts`/`bridge.ts`/`http/server.ts` (six revocable, time-limited scopes), `IMPEX_ALLOWED_HOSTS` internal setting row.
+- Verified: `npm run check` (typecheck, tests, evals); new `capability-registry`, `adapters` (real Node permission-model child), `strategy-ledger`, `team-orchestration`, `pc-scopes`, `acceptance-tools-routing` (acceptance tests 5, 8, 12). All mocked: stub models, no live provider, no real PC.
+- Not verified: live team-versus-single-agent quality (verdict stays "unproven"); the PC scope limit on a real PC (older PC refused when narrowed); adapter network limit is a wrapper plus static review, not a kernel boundary (E-762).
+- Independent review (fresh reviewer) found adapter-sandbox, unscoped-tool, router and team-prompt defects: fixed with tests (E-762, E-772..E-775). Open: E-762 remainder, E-763, E-765, E-767, E-770, E-771. Not merged, not deployed; merge only on the owner's word.
+
 ## 2026-12-13: acceptance tests and capability inventory (Claude Code, branch claude/project-thread-gpxxbx, ADR-0260..0262, E-820..E-822)
 - Changed: `docs/acceptance/` (manifest `tests.json`, README, generated RESULTS), `docs/capabilities.json`, `evals/acceptance.ts` (`npm run acceptance`), `evals/acceptance-manifest.ts`, `evals/acceptance-worker.ts`, `evals/benchmark/cases/acceptance.ts` (9 cases), `test/unit/acceptance.test.ts`, `src/goals/worker.ts` (E-820: cancel ends the running session), CLAUDE.md and AGENTS.md rules (done definition, inventory, acceptance).
 - Verified: new cases pass; the t14 case failed before the fix (46 sends after cancel) and passes after; t13 fails with the acceptance gate disabled. `npm run acceptance`: 4 passing mocked, 6 partial, 5 pending, 0 live. `npm run check` result is in the PR.
