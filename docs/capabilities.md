@@ -89,6 +89,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   the task record with `level`; read-only calls of a turn run at most 6 at once (E-193); the plan goes into the restart
   journal. `npm run eval:planning` (15 scenarios with deliberately bad scripted models): main 12/15 with 2 false
   completions, now 15/15 with 0, 66 model calls against 67. Mocked only; not run live.
+- Intent, plan closure and deliverables (ADR-0205, ADR-0206): a started plan step its own record backs is closed by the runtime when
+  the model never closes it (E-330); a request for a spreadsheet, presentation, website, app or a named-format document gets one
+  tracker line of acceptance criteria, and the record is checked: no file made, placeholder text, a total row that does not add
+  up, a deck of one slide, a page without title/viewport/labels, code unchecked after its last change. Problems send the model
+  back twice and then end the task incomplete (`deliverable_incomplete`); what cannot be checked (page never opened in a
+  browser, totals never recomputed, program never launched) is said under the answer. Not applied to unattended runs.
+  `npm run eval:planning` 21 scenarios (main 15/15 plus six new, four red on main). Mocked only; not run live.
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
 - OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim

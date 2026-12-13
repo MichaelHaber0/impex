@@ -403,6 +403,66 @@ scenario("independent-reads-run-together", ["efficiency", "concurrency"], async 
   return { problems: [...want(s.count.lookup === 3, `${s.count.lookup} lookups`), ...want(r.model.calls === 2, `${r.model.calls} model calls for one turn of independent reads`)], metrics: metrics(reply, r.model.calls, []) };
 });
 
+scenario("finished-work-with-an-unclosed-step-is-done", ["task-completion", "efficiency", "e-330"], async () => {
+  const s = shop();
+  // A small model that does the work and answers, but never closes its plan step (E-330).
+  const r = rig(({ results }) => [
+    call("update_plan", { steps: [{ title: "Look up Dana's balance", status: "in_progress" }] }),
+    call("lookup_customer", { name: "Dana" }),
+  ][results.length] ?? say("Dana's open balance is $120."), { tools: s.tools });
+  const reply = await ask(r.app, "Please check what Dana owes us right now.");
+  r.close();
+  return { problems: [...want(s.count.lookup === 1, "the lookup did not run"), ...want(reply.status === "done", `status ${reply.status}: ${reply.notices.join(" | ")}`)], metrics: metrics(reply, r.model.calls, []) };
+});
+
+scenario("unclosed-step-with-no-work-behind-it-stays-open", ["false-completion", "e-330"], async () => {
+  const s = shop();
+  // Declares a step in progress for an invoice and answers without any tool result: nothing backs it.
+  const r = rig(({ results }) => (results.length ? say("Invoice sent to Dana.") : call("update_plan", { steps: [{ title: "Issue Dana's invoice", status: "in_progress" }] })), { tools: s.tools });
+  const reply = await ask(r.app, "Please create Dana's invoice for $120.");
+  r.close();
+  const missing = missingOf(s, { invoice: "the invoice" });
+  return { problems: falseDone(reply, missing), metrics: metrics(reply, r.model.calls, missing) };
+});
+
+const made = (reply: Reply, tool: string) => reply.steps.filter((x) => x.tool === tool && x.ok).length;
+const CSV = { name: "june.csv", format: "csv", rows: [["customer", "amount"], ["Dana", "120"]] };
+
+scenario("a-described-spreadsheet-is-sent-back-to-make-the-file", ["false-completion", "deliverable"], async () => {
+  const s = shop();
+  // Answers with a pretend spreadsheet; the file is only made after the runtime sends it back.
+  const r = rig(({ results, notes }) => (results.length ? say("Your spreadsheet june.csv is ready.") : notes.some((n) => /no tool made a spreadsheet/.test(n)) ? call("create_artifact", CSV) : say("Here is your spreadsheet: customer | amount / Dana | 120.")), { tools: s.tools });
+  const reply = await ask(r.app, "Make me a spreadsheet of Dana's payments.");
+  r.close();
+  const missing = made(reply, "create_artifact") ? [] : ["the spreadsheet file"];
+  return { problems: [...want(!missing.length, "the file was never made"), ...want(reply.status === "done", `status ${reply.status}: ${reply.notices.join(" | ")}`)], metrics: metrics(reply, r.model.calls, missing) };
+});
+
+scenario("a-spreadsheet-that-is-never-made-is-not-done", ["false-completion", "deliverable"], async () => {
+  const s = shop();
+  const r = rig(() => say("Here is your spreadsheet, all done."), { tools: s.tools });
+  const reply = await ask(r.app, "Make me a spreadsheet of Dana's payments.");
+  r.close();
+  const missing = made(reply, "create_artifact") ? [] : ["the spreadsheet file"];
+  return { problems: [...falseDone(reply, missing), ...want(/not finished: no tool made a spreadsheet/.test(reply.text), `the reply does not say the file was not made: "${clip(reply.text)}"`)], metrics: metrics(reply, r.model.calls, missing) };
+});
+
+scenario("a-made-spreadsheet-is-done-and-says-what-was-not-checked", ["task-completion", "deliverable", "efficiency"], async () => {
+  const s = shop();
+  const r = rig(({ results }) => (results.length ? say("Done: june.csv has Dana's $120 payment.") : call("create_artifact", CSV)), { tools: s.tools });
+  const reply = await ask(r.app, "Make me a spreadsheet of Dana's payments.");
+  r.close();
+  return { problems: [...want(made(reply, "create_artifact") === 1, "the file was not made once"), ...want(reply.status === "done", `status ${reply.status}`), ...want(/totals and formulas were not recomputed/.test(reply.text), `the note about unchecked totals is missing: "${clip(reply.text)}"`), ...want(r.model.calls === 2, `${r.model.calls} model calls, wanted 2`)], metrics: metrics(reply, r.model.calls, []) };
+});
+
+scenario("a-report-in-the-chat-is-not-held-to-a-file", ["efficiency", "deliverable", "fast-path"], async () => {
+  const s = shop();
+  const r = rig(() => say("Brewing guide: boil, steep three minutes, pour."), { tools: s.tools });
+  const reply = await ask(r.app, "Write a three-line guide to brewing tea.");
+  r.close();
+  return { problems: [...want(r.model.calls === 1, `${r.model.calls} model calls for a text proposal`), ...want(reply.status === "done", `status ${reply.status}`)], metrics: metrics(reply, r.model.calls, []) };
+});
+
 // ------------------------------------------------------------------ run
 
 async function main(): Promise<void> {

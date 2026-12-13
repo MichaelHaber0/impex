@@ -12,8 +12,9 @@ import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
-import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
+import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
+import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
@@ -592,6 +593,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       text: "[IMPEX task tracker] The numbered user requirements are already in the plan as pending. Keep their numbered titles (up to 200 characters) when calling update_plan. Record evidence or a reason for every requirement.",
     });
   }
+  // A request for a finished file or program (ADR-0206): what finished means, said once and briefly. Nothing for a simple request.
+  // Not for a run nobody is watching: a goal session has its own acceptance gate (ADR-0183), a scheduled task a fixed job.
+  const finishedMeans = opts.continues || opts.unattended ? undefined : acceptanceNote(objective);
+  if (finishedMeans) newMessages.push({ role: "user", internal: true, text: finishedMeans });
+  const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
+  const deliverablesOf = () => (opts.unattended ? [] : deliverableStatus(objective, record.steps, canMakeFiles()));
+  let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
   let planNudges = 0; // verifier turns about open plan steps (E-128)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
@@ -604,6 +612,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let draft: string | undefined; // the answer given before the verifier's nudge
   let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
   let nudge: ChatMessage | undefined;
+  const unconfirmedActionNow = () => [...attempted.values()].some((result) => result.isError);
   const openSteps = () => {
     const c = checkCompletion(plan);
     return c.ok ? [] : c.open;
@@ -1057,6 +1066,21 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("playbook_result_gate", { taskId: record.id });
           continue;
         }
+        // A requested file or program that no step made, or that is still a placeholder (ADR-0206): back, at most twice.
+        const askingHim = answer.trim().length < 600 && /\?\s*$/.test(answer.trim()); // a needed fact asked for is not an unmade file
+        const missingDeliverable = !nudgeWith && !askingHim && deliverableNudges < 2 && keep && r.stopReason === "end" && !limitReached() ? deliverableNudge(deliverablesOf()) : undefined;
+        if (missingDeliverable) {
+          newMessages.push(assistant);
+          draft = answer;
+          pieces.length = 0;
+          deliverableNudges += 1;
+          checking = "the file you asked for";
+          record.nudged = true;
+          nudge = { role: "user", text: missingDeliverable, internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("deliverable_gate", { taskId: record.id, nudge: deliverableNudges });
+          continue;
+        }
         if (nudgeWith) {
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
@@ -1080,7 +1104,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const note = evidenceNote(evidence);
         if (evidence.falseClaim) notices.push("The answer says checks passed; IMPEX's record of this task says otherwise (see the note under it).");
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
-        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note;
+        const deliverables = deliverablesOf();
+        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
         if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text))
@@ -1093,10 +1118,24 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         else if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); // no rest of a cut-off reply: drop the request for it
         const text = (said && !uiGate(record.steps).ok ? said + UI_UNVERIFIED : said) + setupLinks;
-        if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
+        // E-330 (ADR-0205): the model's chances to close its steps are used up; the runtime closes the ones its own record backs,
+        // but only for a task nothing else contradicts (a check that failed or an action left unsettled keeps it incomplete).
+        let openNow = open;
+        if (open.length && plan && keep && !problem && evidence.ok && !unconfirmedActionNow()) {
+          const closure = closeFromEvidence(plan, { okSteps, openedAt });
+          if (closure.closed.length) {
+            plan = closure.plan;
+            record.plan = plan;
+            journalPlan(plan);
+            opts.onPlan?.(plan);
+            openNow = openSteps();
+            opts.logger.info("plan_closed_from_record", { taskId: record.id, closed: closure.closed.length, stillOpen: openNow.length });
+          }
+        }
+        if (openNow.length && plan) notices.push(`Plan not finished: ${describeOpen(openNow, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
         const closedWithExceptions = plan?.steps.some((step) => step.status === "failed" || step.status === "skipped");
-        const unconfirmedAction = [...attempted.values()].some((result) => result.isError);
+        const unconfirmedAction = unconfirmedActionNow();
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
         if (unconfirmedAction) notices.push("An attempted action has an unconfirmed outcome.");
         if (problem) notices.push(problem);
@@ -1104,9 +1143,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const completion = decideCompletion({
           ...(plan ? { plan } : {}), unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
           appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
+          ...(deliverables.length ? { deliverableOk: askingHim || deliverables.every((d) => !d.problems.length) } : {}),
         });
         const uncovered = uncoveredRequirements(plan);
-        if (uncovered.length && !open.length && !closedWithExceptions) notices.push(`Not every requirement of the request was done: ${uncovered.map((r) => r.id).join(", ")}.`);
+        if (uncovered.length && !openNow.length && !closedWithExceptions) notices.push(`Not every requirement of the request was done: ${uncovered.map((r) => r.id).join(", ")}.`);
         if (!completion.done) record.incomplete = completion.reasons;
         finish(completion.done ? "done" : "incomplete");
         return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
