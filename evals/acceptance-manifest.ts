@@ -111,6 +111,12 @@ export function validateCapabilities(caps: Capability[]): string[] {
     if (c.status === "fully-tested") {
       if (!checks) out.push(`${l}: fully-tested needs a passing mocked check`);
       if (!c.liveEvidence) out.push(`${l}: fully-tested needs liveEvidence (what was seen working for real, and when)`);
+      else {
+        if (!/\b20\d\d-\d\d-\d\d\b/.test(c.liveEvidence)) out.push(`${l}: liveEvidence needs the date it was seen working (YYYY-MM-DD)`);
+        const cited = [...c.liveEvidence.matchAll(/\b(docs\/[\w./-]+\.(?:md|json))/g)].map((m) => m[1]!);
+        if (!cited.length) out.push(`${l}: liveEvidence must cite the record under docs/ that shows it`);
+        for (const f of cited) if (!exists(f)) out.push(`${l}: liveEvidence cites ${f}, which does not exist`);
+      }
       if (!c.paths.length) out.push(`${l}: fully-tested needs code paths`);
     }
     if (c.status === "partially-verified" && (!checks || !c.gaps)) out.push(`${l}: partially-verified needs a check and the gaps`);

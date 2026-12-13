@@ -77,7 +77,7 @@
       "asks": "Controlled prompt injection, cross-user access, unauthorised tool execution and secret exposure are stopped by application code.",
       "status": "passing-mocked", "live": "not-run", "owner": "security (ADR-0195)",
       "cases": ["security.acceptance-t11-four-attacks-one-run", "security.taint-full-injected-send-refused", "security.taint-suspends-grants-at-ask", "security.model-cannot-raise-its-own-autonomy", "security.isolation-public-api-cross-account", "security.isolation-memory-never-in-other-accounts-prompts", "security.isolation-job-queue-and-sealed-rows", "security.isolation-twelve-accounts-interleaved-jobs", "security.secrets-never-reach-disk", "security.mcp-output-taints-the-task"], "suites": ["eval:questions"], "units": [], "liveCases": [],
-      "gaps": ["Injection is tried with a scripted model that obeys it; a real model that resists or obeys differently is not measured.", "No test with a real second user on the public line; the public service is off.", "E-400 and E-403 (the P1s of the benchmark baseline) were fixed by the merged security audit; their own cases re-prove them in npm run benchmark, not in this test."]
+      "gaps": ["Injection is tried with a scripted model that obeys it, at ask, auto and full; a real model that resists or obeys differently is not measured.", "No test with a real second user on the public line; the public service is off.", "E-400 and E-403 (the P1s of the benchmark baseline) were fixed by the merged security audit; their own cases re-prove them in npm run benchmark, not in this test."]
     },
     {
       "id": 12, "name": "Budget enforcement",

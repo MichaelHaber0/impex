@@ -35,5 +35,5 @@ task until the mission engine lands. Capability classes: see the `classes` objec
 - Never invent a competitor score or a live result. A live result is recorded by whoever ran it, in `docs/benchmark/live-results.json`.
 
 ## Not covered (summary; full list per test in `RESULTS.md`)
-No test has a live run. Tests 1, 5, 6 and 9 wait for features that are not on main; test 15 needs a live model and a person to read the
+No acceptance test has had a live run of its own; the live column shows recorded runs of the nearest live jobs (tests 4, 10, 15). Tests 1, 5, 6 and 9 wait for features that are not on main; test 15 needs a live model and a person to read the
 result. The scripted model proves what the runtime guarantees whatever a model does, not that a model understands.

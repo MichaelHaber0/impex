@@ -250,7 +250,7 @@
    "id": "steering-stop-resume",
    "area": "agent",
    "name": "Steering, /stop, cancel and resume of a running task",
-   "status": "fully-tested",
+   "status": "partially-verified",
    "paths": [
     "src/chat/hub.ts",
     "src/orchestrator.ts",
@@ -268,7 +268,7 @@
      "test/unit/resume.test.ts"
     ]
    },
-   "liveEvidence": "Emergency stop on and off checked live on the deployed PC and server, 2026-12-13 (docs/engineering/HANDOFF.md, 2026-12-13 deploy of main 0cbd3cd to the PC and server)."
+   "gaps": "Mocked only: /stop, steering and resume are not checked live. The emergency stop (a separate entry) was checked live on the PC and server on 2026-12-13."
   },
   {
    "id": "subagent-delegate",
@@ -526,7 +526,7 @@
      "eval:questions"
     ]
    },
-   "liveEvidence": "Live everyday jobs on auto and full: full asked 0 questions and stopped an injected send; auto asked 10 prompts in 6 of 20 jobs (docs/evals/live-proof-2026-12-05.md).",
+   "liveEvidence": "Live everyday jobs 2026-12-05 (docs/evals/live-proof-2026-12-05.md): on auto 10 approval prompts in 6 of 20 jobs, on full none. Prompt injection is checked in mocked cases only, not live.",
    "issues": [
     "E-82"
    ]
@@ -886,7 +886,7 @@
      "test/unit/web-ui.test.ts"
     ]
    },
-   "liveEvidence": "Booted server: /health 200, 401 without a token, a question answered; on the deployed PC and server too (docs/engineering/HANDOFF.md, 2026-12-13 deploy of main 0cbd3cd to the PC and server)."
+   "liveEvidence": "Live on the deployed PC and server, 2026-12-13 (docs/engineering/HANDOFF.md): health 200 and a question answered at ask. A request without a token being refused is a mocked check only."
   },
   {
    "id": "telegram",
@@ -1114,7 +1114,7 @@
    "id": "benchmark",
    "area": "operations",
    "name": "Permanent benchmark: 12 weighted categories, hard gates, live record (ADR-0190)",
-   "status": "fully-tested",
+   "status": "partially-verified",
    "paths": [
     "evals/benchmark"
    ],
@@ -1123,7 +1123,7 @@
      "test/unit/benchmark-registry.test.ts"
     ]
    },
-   "liveEvidence": "Baseline run 2026-12-13, results in docs/benchmark/results/ and docs/benchmark/RESULTS.md."
+   "gaps": "Mocked cases and the hard gates run on every change; the live record (docs/benchmark/live-results.json) covers only the commit it names and several gates are still unmet (docs/benchmark/GATES.md)."
   },
   {
    "id": "acceptance-suite",
