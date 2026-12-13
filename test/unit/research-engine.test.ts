@@ -306,3 +306,24 @@ test("E-797 review: Sept, an impossible ISO date before a real one, and a long b
   assert.equal(parseWrittenDate("ref 2026-13-45 and 2026-02-03"), "2026-02-03");
   assert.equal(findDates("Published by The Very Long Editorial Desk Of The Example Gazette, March 4, 2026\nbody", NOW).published, "2026-03-04");
 });
+
+test("E-880 live: the same date written two ways is not a contradiction, two different dates are (2029-04-30 vs April 30, 2029)", () => {
+  assert.equal(sameValue("2029-04-30", "April 30, 2029"), true);
+  assert.equal(sameValue("30 April 2029", "2029-04-30"), true);
+  assert.equal(sameValue("Apr 30 2029", "2029/04/30"), true);
+  assert.equal(sameValue("2029-04-30", "April 2029"), true, "a month is consistent with a day in that month");
+  assert.equal(sameValue("2029-04-30", "April 29, 2029"), false);
+  assert.equal(sameValue("2029-04-30", "2028-04-30"), false);
+  assert.equal(sameValue("May 5, 2026", "2026-05-05"), true);
+  assert.equal(sameValue("$2029", "$30"), false, "money is still compared as money");
+});
+
+test("review of 47998cb: 2029.1 and 1234.5 are numbers, not dates; a word that merely starts like a month is not one", async () => {
+  const { parseDay, sameValue } = await import("../../src/research/ledger.ts");
+  assert.equal(parseDay("2029.1"), undefined);
+  assert.equal(parseDay("1234.5"), undefined);
+  assert.equal(parseDay("Marketing 2029"), undefined);
+  assert.deepEqual(parseDay("Sept 2029"), { y: 2029, m: 9 });
+  assert.deepEqual(parseDay("2029.04.30"), { y: 2029, m: 4, d: 30 });
+  assert.equal(sameValue("2029-04-30", "April 30, 2029"), true);
+});

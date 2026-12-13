@@ -112,3 +112,16 @@ test("a check in another workspace, a write to an unrelated folder, and an old s
   const rebuilt = deliverableStatus(ASK, [build(true), chk({}, PASS), build(), chk({}, PASS)])[0]!;
   assert.ok(!rebuilt.unchecked.some((u) => /sample content/.test(u)), JSON.stringify(rebuilt));
 });
+
+test("E-881/E-861: a last build that lost the form, a stopped check, and a picture added after the check are all caught from the tool answers", () => {
+  const lost = { ...build(), output: "Built 3 page(s) of \"Bakery\" in workspace w-aaaaaaaaaaaa.\nWARNING: this build LOST what the last build had: a form (it was on wholesale.html; the new build has none). Put it back." };
+  const a = deliverableStatus(ASK, [lost, chk({}, PASS)])[0]!;
+  assert.ok(a.problems.some((p) => /lost what the build before it had/.test(p) && /form/.test(p)), JSON.stringify(a));
+  assert.ok(deliverableNudge([a]));
+  const stopped = deliverableStatus(ASK, [build(), chk({}, "Stopped: the task was stopped during the site check, so the browser was closed and nothing is called tested.", false)])[0]!;
+  assert.ok(stopped.problems.some((p) => /stopped before it finished/.test(p)), JSON.stringify(stopped));
+  const stale = deliverableStatus(ASK, [build(), chk({}, PASS), step("site_image", { workspace: WS, query: "coffee beans", alt: "Beans" }, "Saved assets/img/beans.jpg")])[0]!;
+  assert.ok(stale.unchecked.some((u) => /changed after the last site_check/.test(u)), JSON.stringify(stale));
+  const stock = deliverableStatus(ASK, [build(), chk({}, `${PASS}\nStock pictures: assets/img/beans.jpg come from Wikimedia Commons and are NOT photographs of the business.`)])[0]!;
+  assert.ok(stock.unchecked.some((u) => /stock pictures/.test(u)), JSON.stringify(stock));
+});

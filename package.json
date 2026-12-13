@@ -50,7 +50,8 @@
     "eval:coding:live": "node --import ./test/temp-sandbox.ts evals/coding-live.ts",
     "eval:business:readout": "node evals/business-readout.ts",
     "benchmark": "node --import ./test/temp-sandbox.ts evals/benchmark/run.ts",
-    "acceptance": "node --import ./test/temp-sandbox.ts evals/acceptance.ts"
+    "acceptance": "node --import ./test/temp-sandbox.ts evals/acceptance.ts",
+    "acceptance:t15": "node --import ./test/temp-sandbox.ts evals/acceptance-t15.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",

@@ -99,6 +99,14 @@ export class SiteBrowser {
       const browser = await Cdp.open(version.webSocketDebuggerUrl);
       // A page under test must not put files on this computer: every download is refused.
       await browser.send("Browser.setDownloadBehavior", { behavior: "deny" }, 5000);
+      // A popup (window.open, a target=_blank link) is a tab outside the port fence: close any tab a page opened, at once.
+      await browser.send("Target.setDiscoverTargets", { discover: true }, 5000);
+      browser.on((method, p) => {
+        const info = (p as { targetInfo?: { targetId?: string; openerId?: string; type?: string } } | undefined)?.targetInfo;
+        if (method === "Target.targetCreated" && info?.targetId && info.type === "page" && info.openerId) {
+          void browser.send("Target.closeTarget", { targetId: info.targetId }, 3000).catch(() => {});
+        }
+      });
       return new SiteBrowser(proc, port, browser, profile, o.ports ?? []);
     } catch (e) {
       try { proc.kill("SIGKILL"); } catch { /* gone */ }
@@ -107,8 +115,26 @@ export class SiteBrowser {
     }
   }
 
-  /** A fresh tab with the collectors installed. */
-  async newPage(): Promise<PageSession> {
+  /**
+   * A fresh tab with the collectors installed. `isolated`: in its own new browser context (like a private window), so it
+   * shares no cookies, localStorage, sessionStorage, IndexedDB or cache with any earlier visit or flow (E-741); closing
+   * the page throws the context and everything in it away. Downloads are refused there too.
+   */
+  async newPage(o: { isolated?: boolean } = {}): Promise<PageSession> {
+    if (o.isolated) {
+      const { browserContextId } = await this.browser.send("Target.createBrowserContext", { disposeOnDetach: true }, 10_000) as { browserContextId: string };
+      try {
+        await this.browser.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId }, 5000);
+        const { targetId } = await this.browser.send("Target.createTarget", { url: "about:blank", browserContextId }, 10_000) as { targetId: string };
+        const cdp = await Cdp.open(`ws://127.0.0.1:${this.port}/devtools/page/${targetId}`);
+        const s = new PageSession(cdp, targetId, this.port, this.allow, async () => { await this.browser.send("Target.disposeBrowserContext", { browserContextId }, 5000).catch(() => {}); });
+        await s.init();
+        return s;
+      } catch (e) {
+        await this.browser.send("Target.disposeBrowserContext", { browserContextId }, 5000).catch(() => {});
+        throw e;
+      }
+    }
     const t = await (await fetch(`http://127.0.0.1:${this.port}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
     const cdp = await Cdp.open(t.webSocketDebuggerUrl);
     const s = new PageSession(cdp, t.id, this.port, this.allow);
@@ -116,10 +142,16 @@ export class SiteBrowser {
     return s;
   }
 
+  /** Ends the browser at once (a stopped task): every pending call on its pages fails, and close() still cleans up. */
+  kill(): void {
+    try { this.proc.kill("SIGKILL"); } catch { /* gone */ }
+    this.browser.close();
+  }
+
   async close(): Promise<void> {
     try { await this.browser.send("Browser.close", {}, 3000); } catch { /* already gone */ }
     this.browser.close();
-    if (this.proc.exitCode === null) {
+    if (this.proc.exitCode === null && this.proc.signalCode === null) {
       await new Promise<void>((r) => { const t = setTimeout(() => { try { this.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); this.proc.once("exit", () => { clearTimeout(t); r(); }); });
     }
     fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
@@ -140,7 +172,8 @@ export class PageSession {
   private id: string;
   private port: number;
   private allow: number[];
-  constructor(cdp: Cdp, id: string, port: number, allow: number[] = []) { this.cdp = cdp; this.id = id; this.port = port; this.allow = allow; }
+  private dispose: (() => Promise<void>) | undefined;
+  constructor(cdp: Cdp, id: string, port: number, allow: number[] = [], dispose?: () => Promise<void>) { this.cdp = cdp; this.id = id; this.port = port; this.allow = allow; this.dispose = dispose; }
 
   async init(): Promise<void> {
     const c = this.cdp;
@@ -149,6 +182,7 @@ export class PageSession {
     await c.send("Network.setBypassServiceWorker", { bypass: true });
     await c.send("Network.setCacheDisabled", { cacheDisabled: true });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: PERF_INIT });
+    await c.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.open = function () { return null; };" });
     // Only the preview under test may be reached: another port on this computer (127.0.0.1 is not blocked by name rules) is refused.
     await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   }
@@ -301,7 +335,15 @@ export class PageSession {
 
   close(): void {
     this.cdp.close();
+    if (this.dispose) { void this.dispose(); return; }
     void fetch(`http://127.0.0.1:${this.port}/json/close/${this.id}`).catch(() => {});
+  }
+
+  /** Close the tab and, for an isolated page, wait until its browser context (and its storage) is gone. */
+  async closeAndWait(): Promise<void> {
+    this.cdp.close();
+    if (this.dispose) await this.dispose();
+    else await fetch(`http://127.0.0.1:${this.port}/json/close/${this.id}`).catch(() => {});
   }
 }
 

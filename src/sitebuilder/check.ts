@@ -8,9 +8,11 @@ import path from "node:path";
 import { checkStatic, scanSite, type SiteFiles } from "./check-static.ts";
 import { Findings, categoryScores, count, lineOf, passes, sortFindings, type Finding } from "./findings.ts";
 import type { FlowResult, Flow } from "./flows.ts";
-import { runFlow } from "./flows.ts";
+import { exercisesForm, runFlow } from "./flows.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser, viewportLabel, type Visit, type Viewport } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
+import { axAudit, axFindings, SCREEN_READER_DISCLAIMER } from "./a11y.ts";
+import { CrawlStopped, crawlSite, type CrawlSummary } from "./crawl.ts";
 
 export interface CheckOptions {
   root: string;
@@ -19,6 +21,8 @@ export interface CheckOptions {
   /** Root-relative pages to open (default: every page, up to maxPages). */
   pages?: string[] | undefined;
   flows?: Flow[] | undefined;
+  /** Findings the caller already knows (a feature an earlier build had and this one lost, E-881). */
+  known?: Finding[] | undefined;
   /** Where screenshots and the report go (default: nowhere on disk). */
   reportDir?: string | undefined;
   /** Single-page app: unknown paths answer index.html. */
@@ -31,6 +35,16 @@ export interface CheckOptions {
   /** An already running preview (the same folder); otherwise one is started and stopped. */
   preview?: Preview | undefined;
   chrome?: string | undefined;
+  /** The task's stop: the browser is closed at once and the report says stopped (E-741). */
+  signal?: AbortSignal | undefined;
+  /** Where report files go instead of reportDir (the workspace: counted toward its quota). false: refused, not saved. */
+  saveFile?: ((name: string, data: Buffer | string) => boolean) | undefined;
+  /** Screenshot bytes one check may save (default 24 MB). */
+  maxShotBytes?: number | undefined;
+  /** The automatic crawl (E-739); default on. A check without it is not complete. */
+  crawl?: boolean | { maxPages?: number; maxClicksPerPage?: number; budgetMs?: number } | undefined;
+  /** The accessibility-tree check (E-739); default on. A check without it is not complete. */
+  a11yTree?: boolean | undefined;
 }
 
 export interface PageResult {
@@ -56,12 +70,20 @@ export interface SiteReport {
   screenshots: Array<{ page: string; viewport: string; file: string; kind: "viewport" | "full" | "flow" }>;
   /** The folder checked, as the caller named it. */
   dir?: string | undefined;
-  /** Every page at every one of the four widths in a real browser: the only kind of check a package or "tested" may rest on. */
+  /** Every page at every one of the four widths in a real browser, the accessibility tree of every page and an unlimited
+   * automatic crawl, not stopped: the only kind of check a package or "tested" may rest on. */
   complete: boolean;
   notes: string[];
   /** Pictures for the model to look at (main page at the narrowest and the widest viewport). */
   look: Array<{ label: string; png: Buffer }>;
   durationMs: number;
+  /** The task was stopped during the check: the result is partial and never a pass. */
+  stopped?: boolean | undefined;
+  /** The automatic crawl: what it covered and what its bounds left out. */
+  crawl?: CrawlSummary | undefined;
+  /** The pages whose accessibility tree was read. */
+  a11yTree?: { pages: string[]; ran: boolean; /** The first page read out as a screen reader announces it (a simulation from the tree). */ readout?: string[]; readoutPage?: string } | undefined;
+  screenshotsLeftOut?: number | undefined;
 }
 
 const slug = (s: string) => s.replace(/\.html?$/i, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "index";
@@ -110,7 +132,8 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
       if (k.colors > 14) add({ id: "too-many-colors", severity: "minor", category: "visual", message: `${k.colors} different text colours.`, fix: "Keep to the palette: text, muted, brand, on-brand." });
     }
     if (v.throttled) {
-      if (v.throttled.lcp > 4000) add({ id: "slow-lcp", severity: "major", category: "performance", message: `On emulated Slow 4G with a 4x slower processor the main content appears after ${(v.throttled.lcp / 1000).toFixed(1)}s (good: under 2.5s).`, fix: "Shrink the first screen's pictures (WebP, right size), avoid render-blocking files, remove unused scripts." });
+      const slow = slowLcp(v.throttled.lcp, v.capture.bytes ?? 0);
+      if (slow) add({ id: "slow-lcp", category: "performance", ...slow });
       else if (v.throttled.lcp > 2500) add({ id: "slow-lcp", severity: "minor", category: "performance", message: `On emulated Slow 4G the main content appears after ${(v.throttled.lcp / 1000).toFixed(1)}s (good: under 2.5s).`, fix: "Compress the largest picture and defer scripts." });
     }
     const cls = Math.max(v.throttled?.cls ?? 0, a.perf.cls);
@@ -128,6 +151,14 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const notes: string[] = [];
   const site: SiteFiles = scanSite(root);
   const staticInfo = checkStatic(site, findings, { kind: o.kind });
+  for (const f of o.known ?? []) findings.add(f);
+  const untested = (pages: string[]) => pages.filter((pg) => !(o.flows ?? []).some((f) => exercisesForm(f, pg)));
+  const formsLeft = untested(staticInfo.forms);
+  const readyLeft = untested(staticInfo.readyForms);
+  if (formsLeft.length) findings.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." });
+  if (readyLeft.length) findings.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${readyLeft.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });
+  const staticIds = new Map<string, Set<string>>();
+  for (const f of findings.list) if (f.page) { const set = staticIds.get(f.page) ?? new Set<string>(); set.add(f.id); staticIds.set(f.page, set); }
   const viewports = o.viewports?.length ? o.viewports : DEFAULT_VIEWPORTS;
   const allPages = site.pages.filter((p) => !/^404\.html?$/i.test(p));
   const pages = (o.pages?.length ? o.pages : allPages.slice(0, o.maxPages ?? 20));
@@ -137,29 +168,51 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const results: PageResult[] = [];
   const flowResults: SiteReport["flows"] = [];
   let verification: SiteReport["verification"] = "static";
+  let stopped = Boolean(o.signal?.aborted);
+  let crawl: CrawlSummary | undefined;
+  const axPages: string[] = [];
+  const readouts: string[] = [];
   const reportDir = o.reportDir ? path.resolve(o.reportDir) : undefined;
-  if (reportDir) fs.mkdirSync(reportDir, { recursive: true });
+  if (reportDir && !o.saveFile) fs.mkdirSync(reportDir, { recursive: true });
+  // Every file of the report goes through saveFile when the caller gives one (the workspace, which counts it toward its
+  // quota, E-741); screenshots stop at maxShotBytes in any case, and the report says how many were left out.
+  const writeOut = (name: string, data: Buffer | string): boolean => {
+    if (o.saveFile) return o.saveFile(name, data);
+    if (!reportDir) return false;
+    fs.writeFileSync(path.join(reportDir, name), data); return true;
+  };
+  const maxShotBytes = o.maxShotBytes ?? 24_000_000;
+  let shotBytes = 0, shotsLeftOut = 0;
   const save = (name: string, png: Buffer | undefined, page: string, viewport: string, kind: "viewport" | "full" | "flow") => {
-    if (!png || !reportDir) return;
-    const file = `${name}.png`; fs.writeFileSync(path.join(reportDir, file), png);
+    if (!png || (!reportDir && !o.saveFile)) return;
+    const file = `${name}.png`;
+    if (shotBytes + png.length > maxShotBytes || !writeOut(file, png)) { shotsLeftOut++; return; }
+    shotBytes += png.length;
     shots.push({ page, viewport, file, kind });
   };
+  const halt = () => { if (o.signal?.aborted) { stopped = true; throw new CheckStopped(); } };
 
-  const wantBrowser = o.browser !== false && pages.length > 0;
+  const wantBrowser = o.browser !== false && pages.length > 0 && !stopped;
   const avail = SiteBrowser.available();
   if (wantBrowser && !avail.ok && !o.chrome) notes.push(avail.reason);
   if (wantBrowser && (avail.ok || o.chrome)) {
     const preview = o.preview ?? await startPreview(root, { ...(o.spa ? { spa: true } : {}) });
     let browser: SiteBrowser | undefined;
+    // A stopped task ends the browser at once: whatever call is waiting on it fails, and the loop below notices the stop.
+    const onAbort = () => { stopped = true; browser?.kill(); };
+    o.signal?.addEventListener("abort", onAbort, { once: true });
     try {
       browser = await SiteBrowser.launch({ ...(o.chrome ? { chrome: o.chrome } : {}), ports: [preview.port] });
+      halt();
       const page = await browser.newPage();
       verification = "browser";
       for (const file of pages) {
+        halt();
         const url = `${preview.url}/${file === "index.html" ? "" : file}`;
         const pr: PageResult = { file, status: 0 };
         const isHome = file === "index.html";
         for (const vp of viewports) {
+          halt();
           const first = vp === viewports[0];
           const v = await page.visit(url, vp, { throttle: vp.mobile && first, shots: { viewport: true, full: vp.name === "mobile" || vp.name === "desktop" } });
           pr.status ||= v.status;
@@ -170,64 +223,102 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
           if (first) pr.load = { mobileLcpMs: v.throttled?.lcp, cls: v.throttled?.cls ?? v.audit?.perf?.cls, bytes: v.capture.bytes, requests: v.capture.requests };
           if (v.error && !v.audit) break;
         }
+        halt();
         // dark mode, desktop: text contrast and a picture
         const dk = viewports.find((x) => x.name === "desktop") ?? viewports[viewports.length - 1]!;
         const dv = await page.visit(url, dk, { dark: true, shots: { viewport: isHome } });
-        if (dv.audit && dv.audit.scheme === "dark" && dv.audit.contrast.fails.length === 0) { /* fine */ }
         visitFindings(dv, file, dk, findings, { dark: true });
         if (isHome) save(`${slug(file)}-dark-${dk.width}`, dv.shot, file, `${viewportLabel(dk)} dark`, "viewport");
-        // keyboard
+        halt();
+        // keyboard, and the accessibility tree (E-739) on the same light desktop load
         try {
           await page.emulate(dk);
           const nav = await page.navigate(url);
           if (!nav.error) {
+            if (o.a11yTree !== false) {
+              try { const ax = await axAudit(page); axFindings(ax, file, findings, { already: staticIds.get(file), viewport: viewportLabel(dk), isApp: site.files.has("assets/app.js") }); axPages.push(file); if (!readouts.length || file === "index.html") { readouts.length = 0; readouts.push(file, ...ax.readout); } }
+              catch (e) { if (o.signal?.aborted) throw e; notes.push(`The accessibility tree of ${file} could not be read: ${(e as Error).message.slice(0, 120)}`); }
+            }
             const walk = await page.focusWalk(30);
             const bad = walk.steps.filter((s) => !s.visibleIndicator);
             if (bad.length) findings.add({ id: "focus-invisible", severity: "major", category: "a11y", page: file, viewport: viewportLabel(dk), message: `${bad.length} of ${walk.steps.length} controls show nothing when reached by keyboard (${bad.slice(0, 3).map((s) => `"${s.name || s.sel}"`).join(", ")}): a keyboard user cannot tell where they are.`, where: bad[0]!.sel, fix: "Do not remove the outline: use :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }." });
             if (walk.trapped) findings.add({ id: "keyboard-trap", severity: "blocker", category: "a11y", page: file, viewport: viewportLabel(dk), message: "The keyboard focus gets stuck: Tab does not move on.", fix: "Find the element that keeps focus (a modal or script) and let focus leave it." });
             if (walk.controls > 0 && walk.steps.length === 0) findings.add({ id: "focus-none", severity: "major", category: "a11y", page: file, message: "Tab never reaches any control.", fix: "Check tabindex and that controls are real links and buttons." });
           }
-        } catch (e) { notes.push(`Keyboard walk on ${file} did not run: ${(e as Error).message.slice(0, 120)}`); }
+        } catch (e) { if (o.signal?.aborted) throw e; notes.push(`Keyboard walk on ${file} did not run: ${(e as Error).message.slice(0, 120)}`); }
         results.push(pr);
       }
+      page.close();
+      // Each flow in its own private browser context: no cookie or storage from the page visits or another flow (E-741).
       for (const flow of o.flows ?? []) {
-        const r = await runFlow(page, preview.url, flow, viewports);
+        halt();
+        const fp = await browser.newPage({ isolated: true });
+        let r: FlowResult;
+        try { r = await runFlow(fp, preview.url, flow, viewports); } finally { await fp.closeAndWait().catch(() => {}); }
         flowResults.push({ name: r.name, viewport: r.viewport, ok: r.ok, steps: r.steps, errors: r.errors });
         save(`flow-${slug(r.name)}-failed`, r.failShot, "flow", r.viewport, "flow");
         if (!r.ok) { const bad = r.steps.find((s) => !s.ok); findings.add({ id: "flow-failed", severity: "major", category: "functional", page: `flow: ${r.name}`, viewport: r.viewport, message: `Step ${bad?.index} (${bad?.do}) failed: ${bad?.detail}`, fix: "Fix the behaviour so a visitor can do this, or correct the flow if it is wrong." }); }
         for (const e of r.errors.slice(0, 3)) findings.add({ id: "console-error", severity: "major", category: "functional", page: `flow: ${r.name}`, message: e.slice(0, 220), fix: "Open the page, repeat the steps and fix the error." });
       }
-      page.close();
+      // The automatic crawl (E-739): every reachable page, every safe control, at the mobile and the desktop width.
+      if (o.crawl !== false) {
+        halt();
+        const c = typeof o.crawl === "object" ? o.crawl : {};
+        const widths = viewports.filter((v) => v.name === "mobile" || v.name === "desktop");
+        try {
+          crawl = await crawlSite(() => browser!.newPage({ isolated: true }), { base: preview.url, seeds: o.pages?.length ? pages : allPages, viewports: widths.length ? widths : [viewports[0]!], maxPages: c.maxPages ?? Math.max(30, allPages.length), maxClicksPerPage: c.maxClicksPerPage, budgetMs: c.budgetMs, signal: o.signal }, findings);
+          if (crawl.limited.length) findings.add({ id: "crawl-limited", severity: "minor", category: "completeness", message: `The automatic crawl did not cover everything: ${crawl.limited.slice(0, 3).join("; ")}.`, fix: "Check the rest with flows, or split the site; a check with a limited crawl is not complete." });
+        } catch (e) {
+          if (e instanceof CrawlStopped || o.signal?.aborted) throw new CheckStopped();
+          notes.push(`The automatic crawl stopped: ${(e as Error).message.slice(0, 160)}.`);
+        }
+      }
     } catch (e) {
-      notes.push(`The browser checks stopped: ${(e as Error).message.slice(0, 200)}. Only the checks that need no browser ran${verification === "browser" ? " completely; the browser part is partial" : ""}.`);
-      findings.add({ id: "browser-failed", severity: "info", category: "tooling", message: `The browser could not complete: ${(e as Error).message.slice(0, 160)}.`, fix: "Run the check again; if it repeats, report it." });
-      verification = "static";
+      if (e instanceof CheckStopped || o.signal?.aborted) {
+        stopped = true;
+        notes.push("Stopped: the task was stopped while the check ran, so the browser was closed and the result is partial.");
+      } else {
+        notes.push(`The browser checks stopped: ${(e as Error).message.slice(0, 200)}. Only the checks that need no browser ran${verification === "browser" ? " completely; the browser part is partial" : ""}.`);
+        findings.add({ id: "browser-failed", severity: "info", category: "tooling", message: `The browser could not complete: ${(e as Error).message.slice(0, 160)}.`, fix: "Run the check again; if it repeats, report it." });
+        verification = "static";
+      }
     } finally {
+      o.signal?.removeEventListener("abort", onAbort);
       await browser?.close().catch(() => {});
       if (!o.preview) await preview.close().catch(() => {});
     }
   } else if (wantBrowser) {
     notes.push("Not opened in a browser: layout at each width, rendered contrast, console errors, keyboard focus and clicking through were NOT tested.");
-  }
-  if (verification === "static" && o.flows?.length) findings.add({ id: "flows-not-run", severity: "major", category: "functional", message: "The functional flows could not run: no browser.", fix: "Run the check on a computer with Chrome or Edge." });
+  } else if (stopped) notes.push("Stopped before the browser started: only the file checks ran.");
+  if (verification === "static" && o.flows?.length && !stopped) findings.add({ id: "flows-not-run", severity: "major", category: "functional", message: "The functional flows could not run: no browser.", fix: "Run the check on a computer with Chrome or Edge." });
+  if (shotsLeftOut) notes.push(`${shotsLeftOut} screenshot(s) were not saved (the workspace's space or the ${Math.round(maxShotBytes / 1e6)} MB screenshot limit); the checks themselves ran.`);
+  if (verification === "browser" && o.a11yTree !== false) notes.push(SCREEN_READER_DISCLAIMER);
 
   const list = sortFindings(findings.list);
   const counts = count(list);
-  const ok = passes(list);
+  const ok = passes(list) && !stopped;
   const sampleLeft = list.some((f) => f.id === "sample-content");
   const unverifiedContrast = list.some((f) => f.id === "contrast-unverified");
+  const fullWidths = !o.pages?.length && viewports.length >= DEFAULT_VIEWPORTS.length;
+  const crawlDone = Boolean(crawl?.ran && crawl.limited.length === 0);
+  const axDone = allPages.every((p) => axPages.includes(p));
+  const complete = !stopped && verification === "browser" && fullWidths && allPages.every((p) => pages.includes(p)) && crawlDone && axDone;
   const report: SiteReport = {
-    ok, verification, dir: o.dir, complete: verification === "browser" && !o.pages?.length && viewports.length >= DEFAULT_VIEWPORTS.length && allPages.every((p) => pages.includes(p)), publishReady: ok && verification === "browser" && !sampleLeft && !unverifiedContrast && !o.pages?.length && viewports.length >= DEFAULT_VIEWPORTS.length, counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
+    ok, verification, dir: o.dir, complete, publishReady: ok && complete && !sampleLeft && !unverifiedContrast, counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
     viewports: viewports.map(viewportLabel), flows: flowResults, screenshots: shots, notes, look, durationMs: Date.now() - t0,
+    ...(stopped ? { stopped: true } : {}), ...(crawl ? { crawl } : {}), a11yTree: { pages: axPages, ran: axDone && axPages.length > 0, ...(readouts.length > 1 ? { readout: readouts.slice(1), readoutPage: readouts[0]! } : {}) }, ...(shotsLeftOut ? { screenshotsLeftOut: shotsLeftOut } : {}),
   };
   void staticInfo;
-  if (reportDir) { fs.writeFileSync(path.join(reportDir, "site-report.json"), JSON.stringify({ ...report, look: undefined }, null, 2)); fs.writeFileSync(path.join(reportDir, "site-report.md"), reportMarkdown(report)); }
+  if (reportDir || o.saveFile) { writeOut("site-report.json", JSON.stringify({ ...report, look: undefined }, null, 2)); writeOut("site-report.md", reportMarkdown(report)); }
   return report;
 }
+
+class CheckStopped extends Error { constructor() { super("The check was stopped."); } }
 
 export function reportMarkdown(r: SiteReport): string {
   const L: string[] = [];
   L.push(`# Site test report`, "");
+  if (r.stopped) L.push("**STOPPED: the task was stopped during the check. This result is partial and is not a pass.**", "");
   L.push(`**Result: ${r.ok ? "PASS" : "FAIL"}** (${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor, ${r.counts.info} info). ${r.publishReady ? "Publish-ready." : "Not publish-ready" + (r.verification !== "browser" ? " (not tested in a browser)" : r.findings.some((f) => f.id === "sample-content") ? " (sample content is still on the pages)" : "") + "."}`);
   L.push(`Verification: ${r.verification === "browser" ? `real headless Chrome, ${r.viewports.join(", ")}, plus dark mode and a keyboard walk` : "files read only: nothing was opened in a browser"}. Took ${(r.durationMs / 1000).toFixed(1)}s.`, "");
   L.push(`Scores (100 minus the weight of findings: blocker 30, major 10, minor 3; counts, not taste): ${Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(", ")}.`, "");
@@ -238,7 +329,23 @@ export function reportMarkdown(r: SiteReport): string {
     L.push(`## ${sev[0]!.toUpperCase()}${sev.slice(1)} (${items.length})`, "", ...items.map((f) => `- ${lineOf(f)}`), "");
   }
   if (r.flows.length) { L.push("## Functional flows", ""); for (const f of r.flows) { L.push(`- **${f.name}** (${f.viewport}): ${f.ok ? "passed" : "FAILED"}`); for (const s of f.steps) L.push(`  - ${s.ok ? "ok" : "FAILED"} ${s.index}. ${s.do}: ${s.detail}`); } L.push(""); }
+  if (r.crawl) {
+    const c = r.crawl;
+    L.push("## Automatic crawl", "", `Opened ${c.pages.length} page(s) at ${c.viewports.join(" and ")} by following the site's own links, checked ${c.linksChecked} same-origin link(s) (${c.deadLinks} dead), and clicked ${c.clicks} visible control(s) (${c.deadButtons} dead button(s), ${c.jsErrors} click(s) that threw an error) in ${(c.durationMs / 1000).toFixed(0)}s. Not clicked on purpose: form submit buttons, links to other sites, downloads and links that open new windows. A click counts as working when it changes something; whether it is the right change is what the flows test.`, ...(c.limited.length ? ["", `Limited: ${c.limited.join("; ")}.`] : []), "");
+  } else if (r.verification === "browser") L.push("## Automatic crawl", "", "Not run.", "");
+  if (r.a11yTree) L.push("## Accessibility tree (automated)", "", `${r.a11yTree.pages.length ? `Read the browser's accessibility tree of ${r.a11yTree.pages.join(", ")} at the desktop width: accessible names, headings, landmarks, text alternatives, field labels, focusable elements hidden from the tree, tab order against reading order (a heuristic), skip link.` : "Not read."}`, "", `**${SCREEN_READER_DISCLAIMER}**`, "");
+  if (r.a11yTree?.readout?.length) L.push("## Screen-reader style readout", "", `${r.a11yTree.readoutPage}, in reading order, as a screen reader would announce it (first ${Math.min(60, r.a11yTree.readout.length)} lines). Read it: does the page make sense without seeing it?`, "", "```", ...r.a11yTree.readout.slice(0, 60), "```", "", `**${SCREEN_READER_DISCLAIMER}**`, "");
   if (r.screenshots.length) { L.push("## Screenshots", "", ...r.screenshots.map((s) => `- ${s.file}: ${s.page}, ${s.viewport}${s.kind === "full" ? ", full page" : ""}`), ""); }
-  L.push("## What this does not prove", "", "- Taste: it measures stated rules (overflow, contrast, size, overlap, speed, keyboard), not whether the design is beautiful. Look at the screenshots.", "- Real devices, real networks and screen readers were not used; speed is emulated Slow 4G with a 4x slower processor on this computer.", "- Content truth: facts, prices and claims on the pages are the owner's to confirm.", ...r.notes.map((n) => `- ${n}`), "");
+  L.push("## What this does not prove", "", "- Taste: it measures stated rules (overflow, contrast, size, overlap, speed, keyboard), not whether the design is beautiful. Look at the screenshots.", "- Screen readers: no NVDA, JAWS, VoiceOver or TalkBack pass was made and no person listened to the pages; the accessibility-tree check is automated and finds only part of real problems. This is not a WCAG conformance claim.", "- Real devices and real networks were not used; speed is emulated Slow 4G with a 4x slower processor on this computer.", "- Content truth: facts, prices and claims on the pages are the owner's to confirm.", ...r.notes.map((n) => `- ${n}`), "");
   return L.join("\n");
+}
+
+/**
+ * The finding for a slow throttled load, or none. A page that transfers little cannot honestly take over 4 s on Slow 4G: the
+ * figure then measures a busy checking machine (a loaded CI runner took 4 to 9 s for a 20 KB page), so it is only a minor note.
+ */
+export function slowLcp(lcpMs: number, bytes: number): { severity: "major" | "minor"; message: string; fix: string } | undefined {
+  if (lcpMs <= 4000) return undefined;
+  if (bytes > 0 && bytes < 200_000) return { severity: "minor", message: `On emulated Slow 4G with a 4x slower processor the main content appeared after ${(lcpMs / 1000).toFixed(1)}s, but the page is only ${Math.round(bytes / 1024)} KB: this is most likely a busy checking machine, not the site. Measure again.`, fix: "Run the check again when the computer is idle; shrink pictures and scripts only if it stays slow." };
+  return { severity: "major", message: `On emulated Slow 4G with a 4x slower processor the main content appears after ${(lcpMs / 1000).toFixed(1)}s (good: under 2.5s).`, fix: "Shrink the first screen's pictures (WebP, right size), avoid render-blocking files, remove unused scripts." };
 }

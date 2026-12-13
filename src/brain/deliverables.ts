@@ -233,6 +233,9 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
     return status;
   }
   const head = /^Result:\s*(PASS|FAIL)/m.exec(last.s.output)?.[1];
+  if (/^Stopped:/m.test(last.s.output)) { status.problems.push(`${d.label}'s last test was stopped before it finished, so nothing counts as tested: run site_check again`); return status; }
+  const lostNow = /WARNING: this build LOST what the last build had: ([^\n]*)/.exec(steps[build]!.output)?.[1];
+  if (lostNow) status.problems.push(`the last build lost what the build before it had (${lostNow.slice(0, 160)}): put it back before calling ${d.label} finished, and do not say it is there`);
   if (!last.s.ok || head === "FAIL") {
     status.problems.push(`${d.label} still fails its own test (blocker or major findings): fix the cause, build and run site_check again`);
     return status;
@@ -250,12 +253,13 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
     const d = norm(dir);
     return n === d || n.startsWith(`${d}/`) || n === "" || n === ".";
   };
-  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build)$/.test(s.tool) && touchesSite(s));
+  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build|site_image)$/.test(s.tool) && touchesSite(s));
   if (input.staticOnly === true || /NOT tested in a browser/.test(last.s.output)) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
   else if (partial) status.unchecked.push("the last site_check covered only some pages or widths, so the rest was not tested");
   else if (editedAfter) status.unchecked.push("files were changed after the last site_check, so what was tested is not what was made");
   else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
   if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  if (/Stock pictures:/.test(last.s.output)) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
   if (/"sample"\s*:\s*true/.test(JSON.stringify(buildIn.spec ?? ""))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
   return status;
 }

@@ -96,6 +96,12 @@ import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner }
 import { createProcessManager, processTools, type ProcessManager } from "./tools/builtin/processes.ts";
 import { createHooks, type Hooks } from "./hooks/hooks.ts";
 import { SITE_DESCRIPTION, SITE_GROUP, SITE_PROMPT, siteTools } from "./sitebuilder/tools.ts";
+import { BIZOPS_DESCRIPTION, BIZOPS_GROUP, BIZOPS_PROMPT, bizopsTools } from "./bizops/tools.ts";
+import { repairCover } from "./maintenance/grant.ts";
+import type { ActionCall } from "./directives/store.ts";
+import { createMaintenance } from "./maintenance/cycle.ts";
+import { maintenanceCycleJob } from "./maintenance/job.ts";
+import { MAINTENANCE_DESCRIPTION, MAINTENANCE_GROUP, maintenanceTools } from "./maintenance/tools.ts";
 import { scopeRefusal, type Scope } from "./pc-scopes.ts";
 import { WorkspaceBrowsers } from "./workspace/browser.ts";
 import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
@@ -1067,6 +1073,32 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"), now: () => new Date(now()) });
+  // Business analyses that only read files in a workspace and write a report (ADR-0270): nothing is sent, paid or changed outside.
+  const bizops = bizopsTools({ store: workspaceStore, tenant: "owner", now: () => new Date(now()) });
+  // Watched products (ADR-0273): a health cycle, a repair goal under his standing permission, his own re-check, one message.
+  const maintenance = createMaintenance({
+    dataDir: config.dataDir, tenant: "owner",
+    roots: [path.join(config.dataDir, "workspaces", "owner"), overrides.workspaceOutputs ?? path.resolve("workspace", "outputs")],
+    workspaceRoot: path.join(config.dataDir, "workspaces", "owner"),
+    goals: {
+      create: (g) => goals.add({ title: g.title, objective: g.objective, ...(g.ask ? { ask: g.ask } : {}), maxRounds: g.maxRounds }),
+      status: (id) => goals.get(id)?.status,
+      find: (marker) => goals.list().find((g) => g.title.includes(marker))?.id,
+      needs: (id) => goals.get(id)?.needs,
+    },
+    notify: (text, o) => notifier.notify(text, { title: o.title, kind: "result", category: o.category, priority: o.priority, key: o.key, missionId: o.missionId, ...(o.skipChannels ? { skipChannels: o.skipChannels } : {}) }),
+    standing, recovery, now, everyMs: config.maintenance.everyMs,
+    warn: (d) => logger.warn("maintenance", { detail: d }),
+  });
+  const maintenanceJob = maintenanceCycleJob({ tenants: () => [maintenance], now, enabled: () => config.maintenance.enabled, halted: () => Boolean(halt.refusal("background")), warn: (d) => logger.warn("maintenance", { detail: d }) });
+  goals.watchAll((g) => maintenanceJob.goalChanged(g.id, g.status));
+  // A repair goal runs under the product's own grant, and only for what provably stays inside the product's folder (E-870, E-871, E-889).
+  const repairSubject = (mission: string, call: ActionCall): { job: string; call: ActionCall } | undefined => {
+    if (!config.maintenance.enabled) return undefined;
+    const pid = maintenance.productForGoal(mission);
+    const folder = pid ? maintenance.get(pid)?.folder : undefined;
+    return pid && folder ? repairCover(folder, maintenance.subjectOf(pid), call) : undefined;
+  };
   // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
   // What a phone job may touch here (ADR-0254): a call outside the scopes the server sent is refused in code before any hook
@@ -1084,7 +1116,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...research.tools,
-    ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : schedule.list().find((j) => j.id === id)?.objective) }),
+    ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
@@ -1116,13 +1148,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
     ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
-    ...workspace, ...webTools, ...siteBuilder,
+    ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
   ], { guard: placed, hooks: scopedHooks, paid: paidAllowed });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
   tools.describeGroup(SITE_GROUP, SITE_DESCRIPTION);
+  tools.describeGroup(BIZOPS_GROUP, BIZOPS_DESCRIPTION);
+  tools.describeGroup(MAINTENANCE_GROUP, MAINTENANCE_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
@@ -1302,6 +1336,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   goals.watchAll(() => proactive.arm());
   proactive.arm();
+  maintenanceJob.start();
   const observer: Observer = createObserver({
     vault, file: path.join(config.dataDir, "observers.json"), hooksDir: path.join(config.dataDir, "observer-hooks"), baseUrl: observerBase, now,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
@@ -1387,7 +1422,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
-    standing: standingGate(standing),
+    standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
     directives: {
       gate,
       onOwnerMessage: (text, sessionId) => {
@@ -1455,7 +1490,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => groupsFor(objective, tools.groups()),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).
-    groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
+    groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
@@ -1503,7 +1538,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
-  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => processes.stopAll()];
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));

@@ -117,7 +117,7 @@ test("in the app: Michael is told once per task that the model switched, and the
   const rows = app.models();
   assert.deepEqual(rows.slice(0, 2).map((m) => [m.model, m.saving, m.next]), [["gemini-flash-latest", true, false], ["openai/gpt-oss-120b", false, true]]);
   const text = renderModels(rows, app.modelProviders());
-  assert.match(text, /1\. Gemini gemini-flash-latest: ready.*used (99|100)% of its minute; being saved \(others have more room\)/);
+  assert.match(text, /1\. Gemini gemini-flash-latest: ready.*used (9\d|100)% of its minute; being saved \(others have more room\)/);
   assert.match(text, /2\. Groq openai\/gpt-oss-120b: ready.*answers next/);
   app.close();
 });

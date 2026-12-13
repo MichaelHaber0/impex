@@ -1,0 +1,9 @@
+date,amount,description,id
+2026-12-01,-120.00,PAYMENT ACME SUPPLIES INV-1001,B1
+2026-12-02,250.00,Customer deposit Westwind,B2
+2026-12-03,-45.50,Office Depot Paper,B3
+2026-12-05,-15.00,Monthly account fee,B4
+2026-12-08,300.00,Transfer in Northfield,B5
+2026-12-10,-60.00,Utilities Power Co,B6
+2026-12-10,-60.00,Utilities Power Co,B7
+2026-12-28,500.00,Deposit Lakeside,B8

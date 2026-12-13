@@ -157,6 +157,8 @@ const vars = (p: Palette): string => [
   `--bg:${p.bg}`, `--surface:${p.surface}`, `--surface-2:${p.surface2}`, `--text:${p.text}`, `--muted:${p.muted}`, `--border:${p.border}`,
   `--brand:${p.brand}`, `--on-brand:${p.onBrand}`, `--brand-text:${p.brandText}`, `--accent:${p.accent}`, `--on-accent:${p.onAccent}`,
   `--focus:${p.focus}`, `--danger:${p.danger}`, `--success:${p.success}`,
+  // Names a model's own CSS usually reaches for: defined, so a page it styles follows the colour scheme (E-884).
+  `--heading:${p.text}`, `--fg:${p.text}`, `--card:${p.surface}`, `--primary:${p.brand}`, `--on-primary:${p.onBrand}`, `--text-muted:${p.muted}`,
 ].join(";");
 
 /** The one stylesheet. Mobile first, fluid type, no fixed widths, every colour from the tokens. */

@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { baseEnv } from "../mcp/client.ts";
 import { jsonFile, objectOf, type JsonFile } from "../shared/json-store.ts";
@@ -149,8 +150,9 @@ export type AdapterRunner = (file: string, argsJson: string, o: RunOptions) => P
 export const runSandboxed: AdapterRunner = (file, argsJson, o) => {
   const prelude = o.prelude;
   const env = { ...baseEnv(), IMPEX_ARGS: argsJson, IMPEX_ALLOWED_HOSTS: o.hosts.join(",") };
+  // --import takes a URL: a bare Windows path (C:\...) is read as a scheme and the adapter never starts.
   // No file writes, no child processes, no workers, no addons (everything the permission model denies without a flag); reads only of this adapter and the prelude.
-  return runProcess(process.execPath, ["--permission", `--allow-fs-read=${o.dir}`, `--allow-fs-read=${prelude}`, "--import", prelude, file], { signal: o.signal, timeoutMs: o.timeoutMs, cwd: o.dir, env });
+  return runProcess(process.execPath, ["--permission", `--allow-fs-read=${o.dir}`, `--allow-fs-read=${prelude}`, "--import", pathToFileURL(prelude).href, file], { signal: o.signal, timeoutMs: o.timeoutMs, cwd: o.dir, env });
 };
 
 // ------------------------------------------------------------------------------------------------------ the store

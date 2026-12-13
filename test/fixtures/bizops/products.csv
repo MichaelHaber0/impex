@@ -1,0 +1,7 @@
+sku,name,cost,price,competitor_price,units_sold,min_margin_pct
+A1,Widget,6.00,10.00,9.50,120,30
+A2,Gadget,8.00,10.00,12.00,50,30
+A3,Gizmo,$4.00,$5.00,,,
+A4,"Doohickey, large",3.00,"12,50",10.00,10,25
+A5,Broken row,abc,5.00,,,
+A1,Widget again,6.00,10.00,,,

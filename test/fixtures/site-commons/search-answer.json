@@ -1,0 +1,65 @@
+{
+  "_comment": "Written by hand in the shape of a Wikimedia Commons API answer (action=query, generator=search, prop=imageinfo, formatversion=2), for the site_image tests. NOT a recorded live answer: the one live call from the build container was refused with a rate-limit message. Titles and authors are invented.",
+  "batchcomplete": true,
+  "query": {
+    "pages": [
+      {
+        "pageid": 1003, "ns": 6, "title": "File:Rye sourdough loaf.jpg", "index": 3, "imagerepository": "local",
+        "imageinfo": [{
+          "size": 2400000, "width": 4000, "height": 2500,
+          "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Rye_sourdough_loaf.jpg/1200px-Rye_sourdough_loaf.jpg", "thumbwidth": 1200, "thumbheight": 750,
+          "url": "https://upload.wikimedia.org/wikipedia/commons/b/b2/Rye_sourdough_loaf.jpg", "descriptionurl": "https://commons.wikimedia.org/wiki/File:Rye_sourdough_loaf.jpg",
+          "mime": "image/jpeg",
+          "extmetadata": {
+            "ObjectName": { "value": "Rye sourdough loaf" },
+            "LicenseShortName": { "value": "CC BY-SA 4.0" }, "License": { "value": "cc-by-sa-4.0" }, "LicenseUrl": { "value": "https://creativecommons.org/licenses/by-sa/4.0" },
+            "Artist": { "value": "<a href=\"//commons.wikimedia.org/wiki/User:Example_Baker\" title=\"User:Example Baker\">Ana B&#228;cker</a>" },
+            "Credit": { "value": "<span class=\"int-own-work\" lang=\"en\">Own work</span>" }, "AttributionRequired": { "value": "true" }, "UsageTerms": { "value": "Creative Commons Attribution-Share Alike 4.0" }
+          }
+        }]
+      },
+      {
+        "pageid": 1001, "ns": 6, "title": "File:Bread at a market (NC).jpg", "index": 1, "imagerepository": "local",
+        "imageinfo": [{
+          "size": 900000, "width": 3000, "height": 2000,
+          "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Bread_NC.jpg/1200px-Bread_NC.jpg", "thumbwidth": 1200, "thumbheight": 800,
+          "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/Bread_NC.jpg", "descriptionurl": "https://commons.wikimedia.org/wiki/File:Bread_NC.jpg",
+          "mime": "image/jpeg",
+          "extmetadata": {
+            "LicenseShortName": { "value": "CC BY-NC-SA 2.0" }, "License": { "value": "cc-by-nc-sa-2.0" }, "LicenseUrl": { "value": "https://creativecommons.org/licenses/by-nc-sa/2.0" },
+            "Artist": { "value": "Someone" }, "AttributionRequired": { "value": "true" }
+          }
+        }]
+      },
+      {
+        "pageid": 1002, "ns": 6, "title": "File:Bread diagram.svg", "index": 2, "imagerepository": "local",
+        "imageinfo": [{
+          "size": 12000, "width": 512, "height": 512,
+          "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c3/Bread_diagram.svg/1200px-Bread_diagram.svg.png", "thumbwidth": 1200, "thumbheight": 1200,
+          "url": "https://upload.wikimedia.org/wikipedia/commons/c/c3/Bread_diagram.svg", "descriptionurl": "https://commons.wikimedia.org/wiki/File:Bread_diagram.svg",
+          "mime": "image/svg+xml",
+          "extmetadata": { "LicenseShortName": { "value": "CC0" }, "License": { "value": "cc0" }, "AttributionRequired": { "value": "false" } }
+        }]
+      },
+      {
+        "pageid": 1004, "ns": 6, "title": "File:Bread with no licence data.jpg", "index": 4, "imagerepository": "local",
+        "imageinfo": [{
+          "size": 500000, "width": 2000, "height": 1500,
+          "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d4/No_licence.jpg/1200px-No_licence.jpg", "thumbwidth": 1200, "thumbheight": 900,
+          "url": "https://upload.wikimedia.org/wikipedia/commons/d/d4/No_licence.jpg", "descriptionurl": "https://commons.wikimedia.org/wiki/File:No_licence.jpg",
+          "mime": "image/jpeg", "extmetadata": { "Artist": { "value": "Unknown" } }
+        }]
+      },
+      {
+        "pageid": 1005, "ns": 6, "title": "File:Baguettes public domain.jpg", "index": 5, "imagerepository": "local",
+        "imageinfo": [{
+          "size": 700000, "width": 2400, "height": 1600,
+          "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e5/Baguettes_pd.jpg/1200px-Baguettes_pd.jpg", "thumbwidth": 1200, "thumbheight": 800,
+          "url": "https://upload.wikimedia.org/wikipedia/commons/e/e5/Baguettes_pd.jpg", "descriptionurl": "https://commons.wikimedia.org/wiki/File:Baguettes_pd.jpg",
+          "mime": "image/jpeg",
+          "extmetadata": { "LicenseShortName": { "value": "Public domain" }, "License": { "value": "pd" }, "AttributionRequired": { "value": "false" }, "Artist": { "value": "A. Nonymous" } }
+        }]
+      }
+    ]
+  }
+}

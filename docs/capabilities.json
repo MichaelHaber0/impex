@@ -499,11 +499,18 @@
    "id": "capability-acquisition",
    "area": "tools",
    "name": "Missing capability: discover an alternative or build, test and register a sandboxed adapter",
-   "status": "planned",
-   "paths": [],
-   "checks": {},
-   "gaps": "Tool search (load_tools) and MCP connections exist; nothing discovers, sandboxes, tests and registers a new adapter (acceptance test 5).",
-   "owner": "tools (capability acquisition)"
+   "status": "partially-verified",
+   "paths": [
+    "src/capabilities/registry.ts",
+    "src/capabilities/adapters.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/capability-registry.test.ts",
+     "test/unit/adapters.test.ts"
+    ]
+   },
+   "gaps": "Registry over the tool manifest and reviewed, sandboxed, restricted adapters (build and run always ask). Mocked: no model wrote an adapter; the sandbox does not restrict sockets (E-762); no open-source search and install."
   },
   {
    "id": "governor-and-autonomy",
@@ -815,11 +822,16 @@
    "id": "mission-object",
    "area": "missions",
    "name": "Mission as one record: id, state machine, owner, artifacts, resources, authorization, completion record",
-   "status": "planned",
-   "paths": [],
-   "checks": {},
-   "gaps": "Goals, open-task journals and src/ops/snapshot.ts carry parts; the unified mission record with states Queued to Cancelled is not on main.",
-   "owner": "durable missions (ADR-0200)"
+   "status": "partially-verified",
+   "paths": [
+    "src/missions/state.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/missions.test.ts"
+    ]
+   },
+   "gaps": "Twelve mission states are derived from the goal record (pause, cancel, blocked, waiting for authorization); there is no separate durable mission object or per-step checkpoint (worker-leases is still planned)."
   },
   {
    "id": "worker-leases",
@@ -835,11 +847,16 @@
    "id": "opportunity-engine",
    "area": "missions",
    "name": "Proactive opportunity engine: scored, authorised background work that serves a known objective",
-   "status": "planned",
-   "paths": [],
-   "checks": {},
-   "gaps": "Monitors the owner names exist (mail watch, observers, health); nothing scores opportunities or maintains a delivered application (acceptance tests 2 and 9).",
-   "owner": "proactive intelligence"
+   "status": "partially-verified",
+   "paths": [
+    "src/proactive"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/proactive.test.ts"
+    ]
+   },
+   "gaps": "Scores signals tied to a known mission, job or source and caps interruptions per day; it never starts work. Mocked only; no real monitor of mail, calendar or repositories feeds it beyond goals and failing jobs."
   },
   {
    "id": "outbound-notifications",
@@ -1075,6 +1092,7 @@
    "name": "Research engine: source credibility, contradiction detection, citation tracking, caching",
    "status": "partially-verified",
    "paths": [
+    "src/research",
     "src/tools/builtin/web-search.ts",
     "src/brain/verifier.ts"
    ],
@@ -1084,21 +1102,47 @@
      "research-accuracy.a-wrong-number-is-caught-against-the-calculator"
     ],
     "units": [
+     "test/unit/research-engine.test.ts",
      "test/unit/verifier-citations.test.ts"
     ]
    },
-   "gaps": "Numbers and citations are checked; no credibility scoring, no contradiction detection between sources and no research cache.",
+   "gaps": "One live research question passed on the owner's PC on 2026-12-13 (cited, quotes checked); it exposed a false date contradiction, fixed (E-880). Source credibility tiers and freshness rules are code but untuned on real pages.",
    "owner": "research"
   },
   {
    "id": "website-builder",
    "area": "creation",
    "name": "One-shot website and application builder with visual and functional quality loop",
-   "status": "planned",
-   "paths": [],
-   "checks": {},
-   "gaps": "No one-request site pipeline, no generated backend or database, no per-page visual inspection of generated output (acceptance tests 1 and 6).",
-   "owner": "website builder"
+   "status": "partially-verified",
+   "paths": [
+    "src/sitebuilder"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/sitebuilder-core.test.ts",
+     "test/unit/sitebuilder-browser.test.ts",
+     "test/unit/sitebuilder-agent.test.ts",
+     "test/unit/sitebuilder-tools.test.ts",
+     "test/unit/sitebuilder-gate.test.ts",
+     "test/unit/sitebuilder-crawl.test.ts",
+     "test/unit/sitebuilder-images.test.ts",
+     "test/unit/sitebuilder-e741.test.ts",
+     "test/unit/sitebuilder-live-fixes.test.ts",
+     "test/unit/sitebuilder-quality-loop.test.ts"
+    ]
+   },
+   "gaps": "Built, mocked model plus real headless Chrome. The first live run on the owner's PC FAILED (docs/evals/live-pc-2026-12-13.md): the free model could not finish a small shop in 18 minutes; four tool-side defects it exposed are fixed. No generated backend or database, no deploy, no Lighthouse (E-734), pictures only by stub-tested Commons code, accessibility is automated (accessibility tree, link-purpose check and a screen-reader style readout of the first page), not a real screen reader. Picture credits are hash-sealed against model rewrites.",
+   "issues": [
+    "E-733",
+    "E-735",
+    "E-737",
+    "E-738",
+    "E-740",
+    "E-862",
+    "E-863",
+    "E-886",
+    "E-887"
+   ]
   },
   {
    "id": "artifact-quality-pipelines",
@@ -1234,6 +1278,48 @@
     ]
    },
    "gaps": "No per-mission correlation id and no queue-depth or provider-failure dashboard."
+  },
+  {
+   "id": "business-analyses",
+   "area": "business",
+   "name": "Read-only business analyses: competitor monitoring, pricing, inventory, orders, supplier quotes, reconciliation (ADR-0270)",
+   "status": "partially-verified",
+   "paths": [
+    "src/bizops"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/bizops-analyses.test.ts",
+     "test/unit/bizops-tools.test.ts"
+    ]
+   },
+   "issues": [
+    "E-850",
+    "E-851",
+    "E-856"
+   ],
+   "gaps": "Deterministic code on synthetic fixtures only; never run on a real export, price extraction untested on real shop pages, nothing connects to a live data source, and nothing is changed, sent or paid by design."
+  },
+  {
+   "id": "product-maintenance",
+   "area": "missions",
+   "name": "Continuous maintenance of delivered products: detect, investigate, repair under a standing permission, retest, report (ADR-0273)",
+   "status": "partially-verified",
+   "paths": [
+    "src/maintenance"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/maintenance-acceptance.test.ts",
+     "test/unit/maintenance-parts.test.ts"
+    ]
+   },
+   "issues": [
+    "E-872",
+    "E-873",
+    "E-874"
+   ],
+   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files. No browser check, no deploy (interface only), no live run."
   }
  ]
 }

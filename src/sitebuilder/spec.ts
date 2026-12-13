@@ -125,13 +125,50 @@ function* strings(v: unknown, at: string): Generator<[string, string]> {
 
 export const safeHref = (h: string): boolean => /^(?!\/\/)(?:#[\w-]*|\/?[\w./~%-]+(?:\.html|\/)?(?:#[\w-]*)?|\.\.?\/[\w./~%-]*(?:#[\w-]*)?|mailto:[^\s<>"']+|tel:[+\d\s().-]+|https:\/\/[^\s<>"']+)$/.test(h) || h === "";
 
+/** A URL as a browser reads it: character references decoded (also without the closing ";", and &colon;, &Tab;, &NewLine;),
+ * then tab, newline and other control characters and spaces removed, which a browser ignores inside a scheme (E-741). */
+export function urlAsBrowserReads(raw: string): string {
+  const named: Record<string, string> = { colon: ":", tab: "\t", newline: "\n", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", sol: "/", lpar: "(", rpar: ")", period: ".", nbsp: " " };
+  let s = raw;
+  for (let round = 0; round < 3; round++) { // "&amp;#106;" decodes twice in some readers: a few rounds settle it
+    const next = s.replace(/&#x([0-9a-f]+);?|&#(\d+);?|&([a-z]+);/gi, (m, hex: string | undefined, dec: string | undefined, name: string | undefined) => {
+      if (name !== undefined) return named[name.toLowerCase()] ?? m;
+      const n = hex !== undefined ? parseInt(hex, 16) : parseInt(dec!, 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+    });
+    if (next === s) break;
+    s = next;
+  }
+  return s.replace(/[\u0000-\u0020\u007f-\u009f\u00a0\u2028\u2029\ufeff]+/g, "");
+}
+
+/** A scheme that runs code when the address is opened. */
+export const scriptUrl = (raw: string): boolean => /^(?:javascript|vbscript|livescript):|^data:text\/html/i.test(urlAsBrowserReads(raw));
+
+/** What is wrong with model-written markup (an html section, an app view), or undefined: no script element, no style element or
+ * attribute, no on* handler, no address that runs code (encoded or not). The security policy blocks all of them (E-741). */
+export function htmlProblem(html: string): string | undefined {
+  if (/<\s*script\b/i.test(html)) return "may not hold <script> (the security policy blocks it). Put code in assets/main.js.";
+  if (/<\s*style\b/i.test(html)) return "may not hold a <style> element (the security policy blocks it). Use classes and assets/custom.css.";
+  if (/[\s"'\/]style\s*=/i.test(html)) return "may not hold style attributes (the security policy blocks them). Use classes and assets/custom.css.";
+  if (/[\s"'\/]on[a-z]+\s*=/i.test(html)) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
+  if (/[\s"'\/]data-impex-/i.test(html)) return "may not use data-impex-* attributes (they mark what the builder generated).";
+  if (/<\s*(?:iframe|object|embed|base|frame)\b|http-equiv/i.test(html)) return "may not hold iframe, object, embed, base or meta refresh elements.";
+  const attr = /([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  for (let m: RegExpExecArray | null; (m = attr.exec(html));) {
+    const v = m[2] ?? m[3] ?? m[4] ?? "";
+    if (/^(?:href|src|action|formaction|xlink:href|poster|data|srcdoc|background|cite|ping)$/i.test(m[1]!) && scriptUrl(v)) return `may not hold javascript: links (found in ${m[1]}, also when written with character references or spaces). Use a real address or a button with code in assets/main.js.`;
+  }
+  return undefined;
+}
+
 export const pageFile = (slug: string): string => (slug === "" ? "index.html" : `${slug}.html`);
 export const sectionId = (s: Section, i: number): string => s.id ?? `${s.type}-${i + 1}`;
 
 export interface SpecProblem { at: string; message: string }
 
 /** Everything wrong with a parsed spec that the schema alone cannot say. Empty means it can be built. */
-export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => boolean } = {}): SpecProblem[] {
+export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => boolean; /** Pictures recorded as stock (assets/img/credits.json). */ stock?: Set<string> } = {}): SpecProblem[] {
   const out: SpecProblem[] = [];
   const add = (at: string, message: string) => out.push({ at, message });
   const sampleAt = new Set<string>();
@@ -148,7 +185,9 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
         ids.add(id);
         if (s.sample) sampleAt.add(`pages[${pi}].sections[${si}]`);
         if (s.type === "contact" && s.form !== false && !spec.contact?.email && !spec.contact?.formEndpoint) add(`pages[${pi}].sections[${si}]`, "A contact form needs contact.email or contact.formEndpoint (a static site cannot receive a message otherwise). Set form: false to show details only.");
-        if (s.type === "html" && /<script\b|\bstyle\s*=|\bon[a-z]+\s*=|javascript:/i.test(s.html)) add(`pages[${pi}].sections[${si}]`, "An html section may not hold <script>, style attributes, on* handlers or javascript: links (the security policy blocks them). Use classes, assets/custom.css and assets/main.js.");
+        // A stock picture never stands for a real person of the business (E-736).
+        if (s.type === "team") s.items.forEach((m, mi) => { if (m.image && o.stock?.has(m.image.src.replace(/^\.?\//, ""))) add(`pages[${pi}].sections[${si}].items[${mi}].image`, `${m.image.src} is a stock picture (assets/img/credits.json): it cannot show ${m.name}. Use their real photograph or none.`); });
+        if (s.type === "html") { const bad = htmlProblem(s.html); if (bad) add(`pages[${pi}].sections[${si}]`, `An html section ${bad}`); }
       });
       // Link targets on this page.
       const known = new Set(spec.pages.map((q) => pageFile(q.slug)));
@@ -165,6 +204,8 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
   } else {
     const slugs = spec.views.map((v) => v.slug);
     if (new Set(slugs).size !== slugs.length) add("views", "Two views share a slug.");
+    // A view's markup goes into the page exactly like an html section: the same rules (E-741).
+    spec.views.forEach((v, vi) => { const bad = htmlProblem(v.html); if (bad) add(`views[${vi}]`, `A view's html ${bad}`); });
   }
   // Pictures: they must exist, and say what they show.
   const images: Array<[string, { src: string; alt: string }]> = [];
@@ -200,4 +241,30 @@ function badLink(spec: SiteSpec, known: Set<string>, href: string, at: string, a
   if (!known.has(target) && !/\.[a-z0-9]{2,5}$/i.test(target)) add(at, `The link "${href}" goes to no page of this site (pages: ${[...known].join(", ")}).`);
   else if (!known.has(target) && target.endsWith(".html")) add(at, `The link "${href}" goes to no page of this site (pages: ${[...known].join(", ")}).`);
   void spec;
+}
+
+/**
+ * What a build offers that a later build must not lose by accident (E-881, found live: a model removed the wholesale form to
+ * get past a markup rule and then said the form was there). Pages by file name, and the pages that hold a form: a contact
+ * section with its form on, or markup with a <form>.
+ */
+export interface Features { pages: string[]; forms: string[] }
+/** Forms to fill in inside markup: a search box (role=search) is not one. */
+const countForms = (html: string): number => (html.match(/<\s*form\b(?![^>]*role\s*=\s*["']?search)/gi) ?? []).length;
+export function featuresOf(spec: Spec): Features {
+  if (spec.kind === "app") {
+    const views = spec.views.map((v) => v.slug || "home");
+    const forms = spec.views.flatMap((v) => Array<string>(countForms(String((v as { html?: unknown }).html ?? ""))).fill(v.slug || "home"));
+    return { pages: views, forms };
+  }
+  const pages = spec.pages.map((p) => pageFile(p.slug));
+  const forms = spec.pages.flatMap((p) => Array<string>(p.sections.reduce((n, x) => n + (x.type === "contact" && (x as { form?: boolean }).form !== false ? 1 : x.type === "html" ? countForms(String((x as { html?: unknown }).html ?? "")) : 0), 0)).fill(pageFile(p.slug)));
+  return { pages, forms };
+}
+/** What `before` had that `after` lacks. A form that moved to another page is not lost. */
+export function lostFeatures(before: Features, after: Features): string[] {
+  const out: string[] = [];
+  for (const p of before.pages) if (!after.pages.includes(p)) out.push(`the page ${p}`);
+  if (before.forms.length > after.forms.length) out.push(`a form (it was on ${before.forms.join(", ")}; the new build has ${after.forms.length === 0 ? "none" : `${after.forms.length} on ${after.forms.join(", ")}`})`);
+  return out;
 }

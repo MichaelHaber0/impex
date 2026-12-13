@@ -31,7 +31,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - Live on free keyless models in a container: everyday jobs 15 of 20, playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
 
 ## Acceptance tests and capability inventory (2026-12-13, draft PR, mocked only)
-- `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 6 partial (2, 3, 4, 7, 10, 12), 5 pending (1, 5, 6, 9, 15). None has a live run. `docs/acceptance/RESULTS.md`.
+- `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 10 partial (1, 2, 3, 4, 5, 6, 7, 9, 10, 12), 1 pending (15). None is live-verified: the first live runs on the owner's PC (2026-12-13, `docs/evals/live-pc-2026-12-13.md`) gave research PASS, site build FAIL, notification PARTIAL; the defects they showed are fixed (E-880..E-885), no second run yet. `docs/acceptance/RESULTS.md`.
 - `docs/capabilities.json`: 67 capabilities in five classes, checked by `test/unit/acceptance.test.ts`. Defect found and fixed by test 14: cancelling a goal did not stop its running session (E-820).
 
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)
