@@ -105,6 +105,8 @@ export interface Config {
   compactChars: number;
   /** PC control tools (ADR-0018): IMPEX_PC_CONTROL=on. Off by default. */
   pcControl: boolean;
+  /** `recall` also shows notes about other parts of the owner's work that share a name with what it found (ADR-0259). Off by default. */
+  crossProjectLinks: boolean;
   /** Reflection after tasks, the improve-yourself skill and self-written tools (ADR-0019): IMPEX_SELF_IMPROVE=on. */
   selfImprove: boolean;
   logLevel: LogLevel;
@@ -135,6 +137,7 @@ const FIELDS = {
   IMPEX_LOG_LEVEL: z.enum(LOG_LEVELS),
   IMPEX_SELF_IMPROVE: onOff,
   IMPEX_PC_CONTROL: onOff,
+  IMPEX_CROSS_PROJECT_LINKS: onOff,
   IMPEX_AUTONOMY: z.enum(AUTONOMY_LEVELS),
   IMPEX_COMPACT_CHARS: int(10_000, 2_000_000),
   IMPEX_MAX_STEPS: int(1, 200),
@@ -321,6 +324,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const logLevel = read("IMPEX_LOG_LEVEL");
   const autonomy = read("IMPEX_AUTONOMY");
   const pcControl = read("IMPEX_PC_CONTROL") === "on";
+  const crossProjectLinks = read("IMPEX_CROSS_PROJECT_LINKS") === "on";
   const selfImprove = read("IMPEX_SELF_IMPROVE") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS");
   const autoContinueMax = read("IMPEX_AUTO_CONTINUE"); // in practice: keep going until done (no "Continue")
@@ -471,6 +475,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,
+    crossProjectLinks,
     selfImprove,
     logLevel,
     warnings: Object.freeze(warnings) as string[],

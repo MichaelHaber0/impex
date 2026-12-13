@@ -295,3 +295,11 @@ Format:
 - Not touched on purpose: `registry.ts`, egress and code tools (other threads: E-400, E-401..E-403 still fail in the benchmark).
 - Verified: unit tests per fix; `npm run eval:planning` 25/25; `npm run check` result and benchmark before/after in the PR text. Live: only plan-dates and budget-sheet reruns (before the closure change); nothing live after it.
 - Next free in this block: E-590 (no new id was needed), ADR 0219.
+
+## 2026-12-13: memory, research and business operations (Claude Code, branch claude/project-thread-s5fvmd, ADR-0255..0259, E-790..E-819)
+- Done (all mocked, nothing deployed, nothing live): ten memory topics + last-confirmed + staleness/assumption words, public per-account expiry and isolation tests (0255); research ledger with credibility, dates, quote checks, cache and three tools (0256); checked lead dataset, safe CSV, drafts, preview that shares `screenAudience` with the send, `business_review`/`business_configure`/presets (0257); four-part lessons from a mistake fixed in the same task (0258); `IMPEX_CROSS_PROJECT_LINKS` (default off) links in `recall` (0259).
+- Gotchas: always-sent tool specs are at the E-419 budget (14,300 chars) and the `load_tools` description at 2,400: no new always-sent params or long group lines; test hosts on `example.com` subdomains collapse to one registrable domain (use `name.example`); `mock.sent` counts campaigns, not recipients; public code must reach memory topics through `src/shared/`.
+- Not built: competitor monitoring, pricing, inventory, orders, supplier research, reconciliation (E-817). Not measured: whether lessons change behaviour; the research engine on the real web (do after a deploy: research one real question and read `research_report`).
+- Independent fresh-subagent review: no P1; P2s fixed with tests (E-818, E-819). Left open on purpose (P3): sentence-initial capitalised words can create false links; a model-rewritten note keeps its old confirmation date; expired public notes are never purged; `research_claim` output counts as untrusted because it echoes page quotes.
+- The block E-790..E-819 and ADRs 0255..0259 are used up.
+

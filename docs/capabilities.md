@@ -168,6 +168,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).
 - Memory lifecycle (ADR-0212, mocked): notes can expire (`remember` `expires_in_days`), export through `memory_export` and `GET /v1/memory/export`. Skills are refused with a credential or a claimed permission, carry a version and origin (ADR-0213).
 - Lessons learned and post-mortems (`src/memory/insights.ts`, `src/brain/postmortem.ts`, ADR-0020 to 0026).
+- Memory, research and mistakes (ADR-0255 to 0259, mocked, not deployed): notes have one of ten topics, say when they were last
+  confirmed and, when old or unconfirmed, that they may be outdated or are an assumption (`src/shared/memory-topics.ts`);
+  public accounts' notes can expire and are tested apart per account; a mistake fixed inside the same task becomes a four-part
+  lesson (what failed, why, how corrected, what changes) read from step records only (`src/memory/corrections.ts`); with
+  `IMPEX_CROSS_PROJECT_LINKS=on` (default off) `recall` also shows the owner's own notes that share a name or website
+  (`src/memory/links.ts`). Personalization is the seven dimensions above; risk tolerance is never learned.
+- Research engine (ADR-0256, `src/research/`, tools `research_read`, `research_claim`, `research_report` in group `research`):
+  source tiers, page dates, a per-task evidence ledger that checks quotes against the page text, labels
+  (verified, strongly supported, estimate, assumption, unverified), contradictions, a 12-hour page cache. No live web run yet.
 - State files (S-09, `src/shared/json-store.ts`): notes, contacts, lessons, lists, skills, proposals, conversation names, the
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
   a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
@@ -258,6 +267,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   tested on mocks only; it is the only business system since the two older Saunders outreach engines were retired
   (ADR-0108, S-04). Any business is added from the `/business` page by name (the id is made from it, E-390), or by the
   `business_setup` tool; it starts off, advisory, dry run, $0; page checked in a real browser, nothing live.
+- Review package (ADR-0257, `src/business-os/review-package.ts`, tools `business_review`, `business_configure`, presets): a researched
+  lead batch becomes a checked dataset (ready, needs review, out, each with its reasons), a safe CSV, one-to-one outreach drafts
+  for the ready rows only, and a campaign preview that uses the same rules as the real send; the owner approves the review, which
+  sends nothing. Mocked; Saunders is the integration case, a second business runs the same path. Not built: competitor
+  monitoring, pricing analysis, inventory, order management, supplier research, financial reconciliation.
 - Business playbooks (ADR-0101, `docs/decisions/0101-business-playbooks.md`, `src/playbooks/`): 8 built-in skills for the
   recurring jobs of a small business (customer inbox, chasing invoices, weekly report, leads, content calendar, spreadsheets,
   business documents, expenses) and a drafts-first hold: while a playbook is in force its sends, posts and payments are held

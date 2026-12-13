@@ -26,6 +26,7 @@ import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
+import { deriveRecoveries } from "./memory/corrections.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
@@ -123,6 +124,8 @@ import { authzTools, applyAuthMessage, revokedNote } from "./authz/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
 import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
+import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
+import { createResearchCache } from "./research/cache.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
@@ -1076,13 +1079,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
+  // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
+  const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...research.tools,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
-    ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
+    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
@@ -1136,7 +1142,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(OBSERVE_GROUP, OBSERVE_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
-  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs for Michael: overview, customers, spending, reports, setup, and stopping a business");
+  tools.describeGroup(RESEARCH_GROUP, "research with checked sources");
+  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs: reports, customers, spending, lead and campaign review, setup, stop");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
   // Publishing websites (ADR-0071): on the server they are served from data/sites; from the PC they are sent there.
@@ -1427,6 +1434,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         if (typeof name === "string") skills.outcome(name, r.status === "done");
       }
       if (!config.selfImprove || r.sessionId.startsWith("sub-")) return;
+      // A mistake fixed inside this very task is a lesson read straight from its steps (ADR-0258); no model is asked.
+      for (const l of deriveRecoveries(r, (name) => tools.get(name) !== undefined)) {
+        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned }).created) logger.info("lesson_learned", { from: "recovery" });
+      }
       // Reflection never delays or fails the reply: it runs afterwards and only ever adds a note or a proposal.
       if (correction) postmortem(correction.record, correction.text);
       else if (worthPostmortem(r)) postmortem(r);

@@ -44,7 +44,7 @@ const POTENTIAL = /\b(?:\d{2,5}\s*(?:rooms?|beds?|units?|locations?|properties|s
 const hostOf = (url: string | undefined): string | undefined => {
   try { return url ? new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`).hostname.toLowerCase().replace(/^www\./, "") : undefined; } catch { return undefined; }
 };
-const FREE_MAIL = new Set(["gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "live.com", "msn.com", "proton.me", "protonmail.com"]);
+export const FREE_MAIL = new Set(["gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "live.com", "msn.com", "proton.me", "protonmail.com"]);
 const has = (hay: string, needle: string) => new RegExp(`(?<![a-z0-9])${needle.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(hay);
 
 /** 0-100: relevance to a target segment, purchasing potential, product fit, evidence quality, and what past buyers taught. */
