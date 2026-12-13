@@ -7,7 +7,7 @@ import type { ModelRow, ProviderRow } from "../app.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export const MODELS_GROUP = "models";
-export const MODELS_DESCRIPTION = "your own AI models: which are in the rotation, their limits and what is used, refreshing the lists, finding more free ones";
+export const MODELS_DESCRIPTION = "your own AI models: the rotation, their limits and use, refreshing the lists, finding more free ones";
 export const MODELS_GRANTED = ["refresh_models"];
 
 export interface ModelToolsOptions {

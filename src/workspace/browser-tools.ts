@@ -5,13 +5,14 @@
 // without asking on auto/full. Passwords, one-time codes, card numbers and robot checks are refused outright.
 import { z } from "zod";
 import { RISKY_CONTROL } from "../governor.ts";
+import { mayCarryOut as mayCarryOutUrl } from "../tools/builtin/exfil.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { BrowserError, type WorkspaceBrowsers } from "./browser.ts";
 import type { CapabilityRegistry } from "./capabilities.ts";
 import type { TenantWorkspaces, Workspace, WorkspaceStore } from "./store.ts";
 
 export const SANDBOX_BROWSER_GROUP = "web";
-export const SANDBOX_BROWSER_DESCRIPTION = "a private browser per workspace (no saved sign-ins, cannot reach this computer or the local network): open pages, read them as text with control refs, click, type, fill forms, extract tables and links, screenshots, downloads into the workspace";
+export const SANDBOX_BROWSER_DESCRIPTION = "a private browser per workspace (no saved sign-ins): open pages, click, type, fill forms, extract tables and links, screenshots, downloads";
 
 const wsId = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out to use the \"Web research\" workspace.");
 const risky = (s: string) => new RegExp(RISKY_CONTROL.source, "i").test(s);
@@ -47,11 +48,8 @@ export function browserTools(o: BrowserToolOptions): Tool<any>[] { // eslint-dis
     return `${lead}\nWorkspace ${ws.id} — ${s.title || "(no title)"} — ${s.url}\n${s.text}`;
   };
 
-  // A URL with a query string chosen after reading untrusted text could carry data out.
-  const mayCarryOut = (url: string, knownUrls: ReadonlySet<string>): boolean => {
-    if (["back", "forward", "reload"].includes(url) || knownUrls.has(url)) return false;
-    try { return new URL(url).search.length > 1; } catch { return true; }
-  };
+  // An address chosen after reading untrusted text could carry data out in its query, path or host name (E-431).
+  const mayCarryOut = mayCarryOutUrl;
 
   const go: Tool<{ workspace?: string | undefined; url: string }> = {
     name: "web_go",
