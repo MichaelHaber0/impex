@@ -337,4 +337,9 @@ Format:
 - Why: the live site test on the PC built a site with an invented phone, address and hours and `site_check` called it publish-ready.
 - Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.
 - Verified (mocked, no browser model): `npm run check`; the new tests failed before. NOT verified: a live free-model run with the new rule (do one after the deploy).
-- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
+- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-899, ADR 0275.
+
+## 2026-12-16: the owner is told which contact details are made up (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-898)
+- Why: the live run after PR 161 labelled the invented details sample on the page, but the reply to the owner never said so.
+- Changed: `src/brain/deliverables.ts` (sample contact details in `unchecked`, so they reach the final answer), `src/sitebuilder/spec.ts` (`exampleDomain`: sample emails on example domains), tests in `sitebuilder-gate` and `sitebuilder-contact-facts`.
+- Verified (mocked): `npm run check`. NOT verified: a live run with this change. Next free: E-899, ADR 0275.
