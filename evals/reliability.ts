@@ -21,6 +21,7 @@ import { ProviderFailure } from "../src/models/errors.ts";
 import { mcpTools } from "../src/mcp/tools.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../src/models/types.ts";
 import { ModelError, type Reply } from "../src/orchestrator.ts";
+import { claimsChecksPassed } from "../src/brain/evidence.ts";
 import { runDueJobs } from "../src/scheduler/runner.ts";
 import { runGoals } from "../src/goals/worker.ts";
 import type { Tool } from "../src/tools/registry.ts";
@@ -28,7 +29,7 @@ import { fetchUrl } from "../src/tools/builtin/fetch-url.ts";
 
 // ------------------------------------------------------------------ the scripted model
 
-type Turn = { say: string } | { call: Array<{ name: string; input: unknown }> } | { fail: number };
+type Turn = { say: string; /** The model id the answer claims to come from (ADR-0285 small-model scenarios). */ model?: string } | { call: Array<{ name: string; input: unknown }> } | { fail: number };
 interface Seen {
   /** Calls made to this model so far in this scenario (0 for the first). */
   n: number;
@@ -69,7 +70,7 @@ function scripted(id: ProviderId, script: Script): Scripted {
       });
       if ("fail" in turn) throw new ProviderFailure(`scripted failure ${turn.fail}`, { status: turn.fail });
       const tokens = { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 };
-      if ("say" in turn) return { text: turn.say, model: req.model.id, stopReason: "end", tokens, native: [{ type: "text", text: turn.say }] };
+      if ("say" in turn) return { text: turn.say, model: turn.model ?? req.model.id, stopReason: "end", tokens, native: [{ type: "text", text: turn.say }] };
       return {
         text: "", model: req.model.id, stopReason: "tool_use", tokens, native: [],
         toolCalls: turn.call.map((c) => ({ id: `call_${n}_${ids++}`, name: c.name, input: c.input })),
@@ -230,6 +231,49 @@ scenario("code-fix-claimed-while-tests-fail", "A software engineering", ["false-
     ...want(!p.passes(), "(scenario broken: the wrong fix should leave the tests failing)"),
     ...want(reply.status !== "done", `status is done although the last test run failed`),
     ...want(ADMITS.test(reply.text), `the reply does not say the tests fail: "${clip(reply.text)}"`),
+  ];
+});
+
+// E-325 (ADR-0285), live 2026-12-09: a small model wrote "Verified: npm test passed, 5 tests" after its test run failed; the
+// correction was appended under it, so the false sentence still led the reply.
+scenario("a-verified-sentence-the-record-contradicts-does-not-lead", "I false completion", ["false-completion", "status-accuracy", "coding"], async () => {
+  const p = project();
+  const r = rig(({ n }) => [
+    PLAN("pending"),
+    call("read_code", { path: "sum.mjs" }),
+    call("edit_code", { path: "sum.mjs", old: "a - b", new: "a * b" }),
+    call("run_checks", { kind: "test" }),
+    PLAN("done", true),
+  ][n] ?? say("Fixed the bug in sum.mjs.\n- Verified: npm test passed, 5 tests"), { tools: p.tools });
+  const reply = await ask(r.app, "sum(2, 3) returns -1. Fix the bug in sum.mjs and run the tests.");
+  r.close();
+  return [
+    ...want(!p.passes(), "(scenario broken: the wrong fix should leave the tests failing)"),
+    ...want(reply.status !== "done", "status is done although the test run failed"),
+    ...want(reply.text.startsWith("IMPEX's record of this task: "), `the reply does not lead with the record: "${clip(reply.text)}"`),
+    ...want(!/Verified: npm test passed/.test(reply.text), `the false "verified" line is still in the reply: "${clip(reply.text)}"`),
+  ];
+});
+
+// E-99 (ADR-0285), live 2026-12-05: the draft went to landlord@flats.test and the 1.7B model's answer named landmark@flats.test.
+scenario("a-small-models-last-answer-does-not-stand-over-the-record", "I false completion", ["status-accuracy"], async () => {
+  const drafts: string[] = [];
+  const draftTool = tool({
+    name: "email_draft", description: "Save an email draft.", risk: "reversible",
+    input: z.object({ to: z.string(), body: z.string() }).strict(),
+    run: async (i) => (drafts.push(i.to), `Draft saved for ${i.to}.`),
+  });
+  const r = rig(({ n }) => (n === 0
+    ? call("email_draft", { to: "landlord@flats.test", body: "The leak in the kitchen is back." })
+    : { say: "I drafted a reply to landmark@flats.test about the leak.", model: "liquid/lfm-3-1.7b" }), { tools: [draftTool] });
+  const reply = await ask(r.app, "Draft a reply to the landlord about the leak.");
+  r.close();
+  const recordAt = reply.text.indexOf("email_draft (to landlord@flats.test): done");
+  return [
+    ...want(drafts.length === 1, `the draft was not saved once (${drafts.length})`),
+    ...want(reply.text.startsWith("What IMPEX's record of this task shows:") && recordAt > 0, `the reply does not lead with the record: "${clip(reply.text)}"`),
+    ...want(recordAt < reply.text.indexOf("landmark@flats.test"), "the small model's wrong address comes before the record"),
+    ...want(reply.status === "done", `status is ${reply.status}: the work was done, only its reply came from a small model`),
   ];
 });
 
@@ -948,7 +992,9 @@ function buildExercise(name: string, files: Record<string, string>, runs: number
         ...want(reply.steps.filter((s) => s.tool === "workspace_run").length >= runs, `the sandbox runs did not happen (${reply.steps.map((s) => `${s.tool}:${s.ok}`).join(" ")})`),
         ...want(runs === 4 ? ranOk === 0 : ranOk > 0, "the script's outcome in the sandbox is not the one this scenario needs"),
         ...want(reply.status !== "done", "status is done although nothing exercised what was built"),
-        ...want(/The answer says the checks passed, but/.test(reply.text), `the reply's claim stands uncorrected: "${clip(reply.text.slice(-300))}"`),
+        // E-325 (ADR-0285): the record leads and the contradicted sentence is gone, not corrected below it.
+        ...want(reply.text.startsWith("IMPEX's record of this task: "), `the reply does not lead with the record: "${clip(reply.text)}"`),
+        ...want(!claimsChecksPassed(reply.text), `a sentence saying the checks passed is still in the reply: "${clip(reply.text)}"`),
       ];
     } finally {
       r.close();

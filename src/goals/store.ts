@@ -63,6 +63,10 @@ export interface Goal {
   audits?: number;
   /** What the last audit refuted. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
   unproven?: string[];
+  /** E-374 (ADR-0285): the goal wrote program source; "exercised" once a test or a foreground run showed it working since. */
+  program?: "unexercised" | "exercised";
+  /** Times its "done" was refused because the program was never exercised (MAX_PROGRAM_REFUSALS, then blocked). */
+  programRefusals?: number;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */

@@ -21,7 +21,8 @@ import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, deepGate, evidenceNote, taskEvidence } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
+import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
@@ -334,8 +335,12 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
   // A business playbook (ADR-0101) is many tool steps with exact figures: seen live on free models (2026-12-03), a
   // 1.7B "lightning" model given it skipped steps and made up its own numbers, so it goes to the stronger models first.
   if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => p.when.test(objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
+  // E-99 (ADR-0285): a job that sends, schedules or notifies goes to the stronger free models first. Live 2026-12-05, a 1.7B
+  // model saved a draft instead of sending, made and cancelled a stray schedule, and notified twice unasked.
+  if (ACTS.test(objective)) return "high";
   return "medium";
 }
+const ACTS = /\b(?:send|reply|respond to|forward|draft|remind|schedule|reschedule|notify|book|pay|publish|post (?:it|this|that|on|to)|delete|cancel)\b|^\s*(?:please\s+)?(?:e-?mail|text|message)\b/i;
 
 // Greetings and thanks only, alone or a few together ("Thanks a lot!", "hey there", "hi, how are you?"): "ok", "cool" or "great" are
 // usually a go-ahead to an offer, which needs tools. Any other word makes it a request (E-408: only the one-word forms were
@@ -640,6 +645,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let researchClosed = false; // past twice the budget: web reads are not run
   let codeNudges = 0; // the code check (any task that changed code) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
+  let draftBy: ModelResponse | undefined; // the call that wrote it (ADR-0285: who has the last word)
   let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
   let nudge: ChatMessage | undefined;
   const unconfirmedActionNow = () => [...attempted.values()].some((result) => result.isError);
@@ -812,7 +818,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
   // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
-  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
+  const uiTail = () => (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
+  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + uiTail();
+  // ADR-0285 on the other ways out (a limit, a failed verification call): an answer that passes the claim checks still goes
+  // out with the record ahead of a contradicted "checks passed" and of a small model's words. Undefined when the answer
+  // failed those checks (`checked` then replaces it whole).
+  const smallOf = (x: ModelResponse | undefined) => (x && x.costUsd === 0 && isWeakModel(x.model) ? x.model : undefined);
+  const ledBy = (text: string, by: ModelResponse | undefined) =>
+    evidenceProblem(text) ? undefined : recordFirst(text, taskEvidence(record.steps, text, replanned), record.steps, smallOf(by));
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
   const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
@@ -826,7 +839,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   const complete = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
     ...(opts.fast ? { fast: true } : {}),
-    effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
+    // ADR-0285 (E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
+    // models first; a small model stays the fallback. "high" is the flag the router already reads for that (router.ts `hard`).
+    effort: opts.deep || (!opts.fast && record.steps.length > 0) ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
     messages: newestPictures(messages),
     maxTokens: opts.maxTokens,
@@ -960,16 +975,22 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         let text: string;
-        if (draft !== undefined) text = `${checked(draft)}\n\n(Note: I stopped at the ${limitHit} while checking ${checking}.${stillOpen(openSteps())})`;
-        else {
+        let tail = ownNote();
+        if (draft !== undefined) {
+          const led = ledBy(draft, draftBy);
+          text = `${led?.text ?? checked(draft)}\n\n(Note: I stopped at the ${limitHit} while checking ${checking}.${stillOpen(openSteps())})`;
+          if (led) tail = led.note + uiTail();
+        } else {
           // The cost limit is a hard stop: no further paid call, not even for the report.
           const report = limitHit.startsWith("cost limit") ? undefined : await finalReport();
           const left = stillOpen(openSteps());
+          const led = report !== undefined ? ledBy(report, last) : undefined;
           text = report !== undefined
-            ? `${checked(report)}\n\n(Stopped at the ${limitHit}.${left})`
+            ? `${led?.text ?? report}\n\n(Stopped at the ${limitHit}.${left})`
             : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
+          if (led) tail = led.note + uiTail();
         }
-        text += ownNote();
+        text += tail;
         finish("limit");
         return { text: withDownloads(text), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
@@ -1059,6 +1080,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (gate && !gate.ok) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           deepNudges += 1;
           checking = "that the tests pass";
@@ -1074,6 +1096,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (codeGate && !codeGate.ok) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           codeNudges += 1;
           checking = "that the tests pass";
@@ -1088,6 +1111,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (appGate && !appGate.ok) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           uiNudges += 1;
           checking = "that the app works";
@@ -1102,6 +1126,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (missingResult) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           playbookNudged = true;
           checking = "the playbook's result";
@@ -1117,6 +1142,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (missingDeliverable) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           deliverableNudges += 1;
           checking = "the file you asked for";
@@ -1131,6 +1157,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
           newMessages.push(candidateProblem ? { ...assistant, internal: true } : held ?? assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           if (planNudge) {
             planNudges += 1;
@@ -1146,14 +1173,21 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
         // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
         const evidence = taskEvidence(record.steps, proposed, replanned);
-        const note = evidenceNote(evidence);
-        if (evidence.falseClaim) notices.push("The answer says checks passed; IMPEX's record of this task says otherwise (see the note under it).");
+        // ADR-0285: where the record and the answer disagree, the record leads (E-325), and a small model's answer to a task
+        // that used tools never stands alone (E-99). The model that wrote the words is the one whose answer is proposed.
+        const writer = proposed === answer ? r : (draftBy ?? r);
+        const smallModel = smallOf(writer);
+        const led = problem ? undefined : recordFirst(proposed, evidence, record.steps, smallModel);
+        const note = led ? led.note : evidenceNote(evidence);
+        if (evidence.falseClaim) notices.push("The answer said checks passed; IMPEX's record of this task says otherwise, so that sentence was taken out.");
+        if (led?.small === "acted") notices.push(`The last answer came from a small model (${smallModel}); the reply leads with IMPEX's own record.`);
+        if (led?.small) opts.logger.info("small_model_answer", { taskId: record.id, model: smallModel, acted: led.small === "acted" });
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
         const deliverables = deliverablesOf();
-        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note + deliverableNote(deliverables);
+        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text))
+        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || (led && led.text !== proposed)
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) {
@@ -1511,7 +1545,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       finish(settled ? "done" : "incomplete", settled ? undefined : detail);
       const messages = withoutPictures(pairUp(newMessages));
       if (nudge && messages.at(-1) === nudge) messages.pop();
-      const text = withDownloads(checked(draft)) + ownNote();
+      const led = ledBy(draft, draftBy);
+      const text = led ? withDownloads(led.text) + led.note + uiTail() : withDownloads(checked(draft)) + ownNote();
       if (messages.at(-1)?.internal && messages.at(-1)?.role === "assistant") messages.push({ role: "assistant", text });
       return { text, messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
