@@ -27,6 +27,28 @@ export interface IMessageLineOptions {
   layer?: Pick<Parameters<typeof createPublicIMessage>[0], "inboundLimits" | "contactCard">;
 }
 
+/**
+ * Photon's answer to read marks and typing, logged (status and error code only; no ids, phones or content), as the
+ * server's pilot did: these are the calls Photon changed under the line before (PR 106).
+ */
+export function loggingPhotonFetch(log: (line: string) => void, request: typeof fetch = globalThis.fetch): typeof fetch {
+  return (async (resource: Request | string | URL, init?: RequestInit) => {
+    const at = new URL(resource instanceof Request ? resource.url : String(resource)).pathname;
+    let sentType = "";
+    if (resource instanceof Request && resource.method === "POST" && at.endsWith("/messages")) {
+      try { sentType = String((await resource.clone().json() as { content?: { type?: unknown } }).content?.type ?? ""); } catch { /* not JSON */ }
+    }
+    const response = await request(resource, init);
+    const kind = at.endsWith("/read") || sentType === "message.read" ? "read" : at.endsWith("/typing") || sentType === "typing" ? "typing" : undefined;
+    if (kind) {
+      let code = "";
+      if (!response.ok) { try { const j = await response.clone().json() as { error?: { code?: unknown }; code?: unknown }; code = String(j.error?.code ?? j.code ?? "").replace(/[^\w.-]/g, "").slice(0, 60); } catch { /* no body */ } }
+      log(`public_imessage_${kind}_status ${response.status}${code ? " " + code : ""}`);
+    }
+    return response;
+  }) as typeof fetch;
+}
+
 export function createIMessageLine(o: IMessageLineOptions) {
   const log = o.log ?? (() => {});
   const { platform } = o;
@@ -54,7 +76,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
       return platform.chat.turn(account, conversation, text, { signal, ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}) });
     },
     ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
-    ...(o.request ? { request: o.request } : {}), ...(o.now ? { now: o.now } : {}), log,
+    request: loggingPhotonFetch((line) => log(line), o.request), ...(o.now ? { now: o.now } : {}), log,
   });
   // Due reminders go to the account's own iMessage chat; a deleted account's line rows go with it (E-452).
   const layer = imessageOs;

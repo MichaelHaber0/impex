@@ -31,9 +31,12 @@ could hold an email's reset codes (E-451), and deleting an account left its iMes
    channel account.
 
 ## Limits
-- Parity with the running server folder (`/opt/impex-imessage-pilot-14826fe-main-0cbd3cd`) is **unverified**: the server could
-  not be read (the owner has to allow it), and the PC copy predates that folder's merge of 0cbd3cd. The pilot's diagnostic
-  wrapper that logged Photon read/typing status codes was not carried over (`signals.ts` already logs failures).
+- Parity with the running server folder (`/opt/impex-imessage-pilot-14826fe-main-0cbd3cd`, read-only snapshot 2026-12-16):
+  its 14 pilot-only files match the PC copy byte for byte, and every line they add to main is in this change, moved
+  (index.ts wiring now in `imessage-line.ts`) or reworded (comments, registry text). Two differences on purpose: the contact
+  card names `IMPEX_PUBLIC_LANDING_ORIGIN` (else `IMPEX_PUBLIC_ORIGIN`) instead of a fixed `https://theimpex.duckdns.org`, and
+  an inline reply's quote now travels as `quoted` (E-450). The server's older copies of other files (OVH note, app.css) are
+  behind main, not pilot changes.
 - Everything is mocked (stub Photon, stub model). No phone, no live Photon project, no deploy.
 - A person who forgot their password on a browser that never signed in can still be held for up to a day by a stranger who
   used up that email's ten daily codes (E-931). Inbound caps are in memory and reset on restart (E-932).
