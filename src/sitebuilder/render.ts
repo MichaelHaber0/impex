@@ -1,0 +1,374 @@
+// Spec to files (ADR-0245): semantic, accessible, responsive HTML with no external requests and no inline styles or
+// scripts, so one strict content security policy fits (`_headers`). Everything a visitor sees is escaped here; the model
+// never writes markup except in an explicit `html` section, which the spec check restricts. Deterministic: the same spec
+// gives the same files (the year comes from `now`).
+import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
+import type { Credit } from "./images.ts";
+import { pageFile, safeHref, sectionId, type AppSpec, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
+
+export interface Rendered {
+  /** Every generated file, by path inside the site folder. They are rewritten on every build. */
+  files: Map<string, string>;
+  /** Files written only when missing: the model's own code and styles live there and are never overwritten. */
+  starters: Map<string, string>;
+  tokens: Tokens;
+  pages: Array<{ file: string; title: string }>;
+  sample: string[];
+  notes: string[];
+}
+
+export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const unesc = (s: string): string => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
+
+/** Inline markup of already-escaped text: **bold**, *italic*, [label](address). */
+function inline(escaped: string): string {
+  return escaped
+    .replace(/\[([^\]]{1,120})\]\(([^)\s]{1,300})\)/g, (_m, label: string, href: string) => (safeHref(unesc(href)) ? `<a href="${href}">${label}</a>` : label))
+    .replace(/\*\*([^*]{1,200})\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<![*\w])\*([^*\s][^*]{0,200})\*(?!\w)/g, "<em>$1</em>");
+}
+export const rich = (s: string): string => inline(esc(s));
+
+/** A body of paragraphs, bullets, numbered items and "## " sub-headings. */
+export function markdownLite(body: string): string {
+  const out: string[] = [];
+  for (const block of body.split(/\n{2,}/)) {
+    const lines = block.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
+    if (!lines.length) continue;
+    let i = 0;
+    while (i < lines.length) {
+      const l = lines[i]!;
+      if (/^##\s+/.test(l)) { out.push(`<h3>${rich(l.replace(/^##\s+/, ""))}</h3>`); i++; continue; }
+      if (/^[-*]\s+/.test(l)) {
+        const items: string[] = [];
+        while (i < lines.length && /^[-*]\s+/.test(lines[i]!)) items.push(`<li>${rich(lines[i++]!.replace(/^[-*]\s+/, ""))}</li>`);
+        out.push(`<ul>${items.join("")}</ul>`); continue;
+      }
+      if (/^\d+[.)]\s+/.test(l)) {
+        const items: string[] = [];
+        while (i < lines.length && /^\d+[.)]\s+/.test(lines[i]!)) items.push(`<li>${rich(lines[i++]!.replace(/^\d+[.)]\s+/, ""))}</li>`);
+        out.push(`<ol>${items.join("")}</ol>`); continue;
+      }
+      const para: string[] = [];
+      while (i < lines.length && !/^(?:##\s+|[-*]\s+|\d+[.)]\s+)/.test(lines[i]!)) para.push(lines[i++]!);
+      out.push(`<p>${rich(para.join(" "))}</p>`);
+    }
+  }
+  return out.join("\n");
+}
+
+const href = (h: string): string => esc(h === "" ? "index.html" : h.replace(/^\.?\/(?!\/)/, "").replace(/^$/, "index.html"));
+
+interface Image { src: string; alt: string; width: number; height: number }
+const img = (i: Image, o: { eager?: boolean; cls?: string } = {}): string =>
+  `<img${o.cls ? ` class="${o.cls}"` : ""} src="${esc(i.src)}" alt="${esc(i.alt)}" width="${i.width}" height="${i.height}"${o.eager ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}>`;
+
+const btn = (a: { label: string; href: string; style?: string | undefined }, i = 0): string =>
+  `<a class="btn${(a.style ?? (i === 0 ? "primary" : "secondary")) === "secondary" ? " btn-secondary" : a.style === "accent" ? " btn-accent" : ""}" href="${href(a.href)}">${esc(a.label)}</a>`;
+
+interface Ctx { spec: SiteSpec; page: Page; tokens: Tokens; alt: { n: number }; sample: string[]; pageIndex: number }
+
+function head(s: Section, level: 2 | 3 = 2, center = false): string {
+  if (!s.title) return "";
+  const intro = "intro" in s && s.intro ? `<p class="lead">${rich(s.intro)}</p>` : "";
+  return `<div class="section-head${center ? " center" : ""}"><h${level} id="${sectionId(s, 0)}-title">${esc(s.title)}</h${level}>${intro}</div>`;
+}
+
+function renderSection(s: Section, idx: number, c: Ctx): string {
+  const id = sectionId(s, idx);
+  const alt = c.alt.n++ % 2 === 1;
+  const wrap = (inner: string, o: { cls?: string; plain?: boolean } = {}) => {
+    const sample = s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : "";
+    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}\n</div>\n</section>`;
+  };
+  const h = (t = s.title ? head({ ...s, id } as Section) : "") => t;
+  switch (s.type) {
+    case "hero": {
+      c.alt.n--;
+      const image = s.image ?? undefined;
+      const split = (s.layout ?? "split") === "split";
+      const media = split ? `<div class="hero-media">${image ? img(image, { eager: true }) : `<img src="assets/hero.svg" alt="" width="600" height="420" fetchpriority="high">`}</div>` : "";
+      const actions = (s.actions ?? []).length ? `<div class="btn-row">${(s.actions ?? []).map(btn).join("")}</div>` : "";
+      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}" aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? c.page.title)}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
+    }
+    case "features":
+      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}<h3>${esc(it.title)}</h3><p>${rich(it.text)}</p></article>`).join("")}</div>`);
+    case "steps":
+      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li><h3>${esc(it.title)}</h3><p>${rich(it.text)}</p></li>`).join("")}</ol>`);
+    case "stats":
+      return wrap(`${h()}<dl class="stats">${s.items.map((it) => `<div class="stat"><dt>${esc(it.label)}</dt><dd>${esc(it.value)}</dd></div>`).join("")}</dl>`);
+    case "pricing":
+      return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}<h3>${esc(p.name)}</h3><p class="price">${esc(p.price)}${p.period ? ` <small>${esc(p.period)}</small>` : ""}</p><ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
+    case "testimonials":
+      return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote><p>${rich(t.quote)}</p></blockquote><figcaption>${esc(t.name)}${t.role ? `, ${esc(t.role)}` : ""}</figcaption></figure>`).join("")}</div>`);
+    case "faq":
+      return wrap(`${h()}<div class="faq">${s.items.map((q) => `<details><summary>${esc(q.q)}</summary><p>${rich(q.a)}</p></details>`).join("")}</div>`);
+    case "gallery":
+      return wrap(`${h()}<div class="gallery">${s.images.map((g) => `<figure>${img(g)}${g.caption ? `<figcaption>${esc(g.caption)}</figcaption>` : ""}</figure>`).join("")}</div>`);
+    case "cta":
+      c.alt.n--;
+      return `<section class="section" id="${id}"${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}<div class="btn-row">${btn(s.action)}</div></div></div>\n</section>`;
+    case "contact": return wrap(`${h()}${contactBlock(s, c, id)}`);
+    case "text":
+      return wrap(`${h()}<div class="prose">${markdownLite(s.body)}</div>`);
+    case "team":
+      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}<h3>${esc(p.name)}</h3><p class="muted">${esc(p.role)}</p>${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
+    case "list":
+      return wrap(`${h()}<ul class="items">${s.items.map((it) => `<li><span class="name">${esc(it.name)}</span>${it.price ? `<span class="price">${esc(it.price)}</span>` : ""}${it.text ? `<p class="desc">${rich(it.text)}</p>` : ""}${it.image ? img(it.image) : ""}</li>`).join("")}</ul>`);
+    case "info":
+      return wrap(`${h()}<div class="info">${s.groups.map((g) => `<dl><dt>${esc(g.label)}</dt>${g.lines.map((l) => `<dd>${rich(l)}</dd>`).join("")}</dl>`).join("")}</div>`);
+    case "html":
+      return wrap(`${h()}${s.html}`);
+  }
+}
+
+function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: string): string {
+  const k = c.spec.contact ?? {};
+  const details: string[] = [];
+  if (k.email) details.push(`<dt>Email</dt><dd><a href="mailto:${esc(k.email)}">${esc(k.email)}</a></dd>`);
+  if (k.phone) details.push(`<dt>Phone</dt><dd><a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a></dd>`);
+  if (k.address) details.push(`<dt>Address</dt><dd>${esc(k.address)}</dd>`);
+  if (k.hours?.length) details.push(`<dt>Hours</dt>${k.hours.map((x) => `<dd>${esc(x)}</dd>`).join("")}`);
+  const list = details.length ? `<dl class="info">${details.join("")}</dl>` : "";
+  if (s.form === false || (!k.email && !k.formEndpoint)) return `<div class="prose">${list}</div>`;
+  const post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="mailto:${esc(k.email!)}" enctype="text/plain"`;
+  const form = `<form class="form" data-impex-form="contact" ${post} aria-labelledby="${id}-form-title">
+<h3 id="${id}-form-title">Send a message</h3>
+<div class="field"><label for="${id}-name">Your name</label><input id="${id}-name" name="name" type="text" autocomplete="name" required></div>
+<div class="field"><label for="${id}-email">Your email</label><input id="${id}-email" name="email" type="email" autocomplete="email" required></div>
+<div class="field"><label for="${id}-message">Message</label><textarea id="${id}-message" name="message" required></textarea></div>
+<div><button class="btn" type="submit">${esc(s.submitLabel ?? "Send message")}</button></div>
+${k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
+</form>`;
+  return `<div class="grid">${list ? `<div>${list}</div>` : ""}<div>${form}</div></div>`;
+}
+
+const title = (spec: Spec, p: { title: string }, home: boolean): string => {
+  const t = home ? (spec.tagline ? `${spec.name}: ${spec.tagline}` : spec.name) : `${p.title} | ${spec.name}`;
+  return esc(t.length > 70 ? t.slice(0, 67) + "..." : t);
+};
+
+function shell(spec: Spec, t: Tokens, o: { page: string; pageTitle: string; description: string; home: boolean; body: string; nav: string; headerAction?: string; extraHead?: string; ld?: string; bodyClass?: string; scripts?: string; noindex?: boolean; now: Date; footer: string }): string {
+  const url = spec.baseUrl ? spec.baseUrl.replace(/\/$/, "") : undefined;
+  const canonical = url ? `<link rel="canonical" href="${esc(`${url}/${o.page === "index.html" ? "" : o.page}`)}">` : "";
+  const og = [`<meta property="og:title" content="${o.pageTitle}">`, `<meta property="og:description" content="${esc(o.description)}">`, `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="${esc(spec.name)}">`, url ? `<meta property="og:url" content="${esc(`${url}/${o.page === "index.html" ? "" : o.page}`)}">` : ""].filter(Boolean).join("\n");
+  const themeColor = t.scheme === "dark" ? t.dark.bg : t.light.bg;
+  return `<!doctype html>
+<html lang="${esc(spec.lang)}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${o.pageTitle}</title>
+<meta name="description" content="${esc(o.description)}">
+${o.noindex ? '<meta name="robots" content="noindex">\n' : ""}<meta name="theme-color" content="${themeColor}">
+<meta name="color-scheme" content="${t.scheme === "auto" ? "light dark" : t.scheme}">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+${canonical}
+${og}
+<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/custom.css">
+<script src="assets/site.js"></script>
+${o.ld ?? ""}
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+<div class="wrap bar">
+<a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">${esc([...spec.name][0]!.toUpperCase())}</span><span>${esc(spec.name)}</span></a>
+<button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+<nav class="nav" id="site-nav" aria-label="Main">${o.nav}</nav>
+</div>
+</header>
+<main id="main"${o.bodyClass ? ` class="${o.bodyClass}"` : ""}>
+${o.body}
+</main>
+${o.footer}
+${o.scripts ?? ""}
+</body>
+</html>
+`;
+}
+
+const SITE_JS = `// Menu button for small screens. Without JavaScript the menu is simply open.
+document.documentElement.classList.add("js");
+document.addEventListener("DOMContentLoaded", function () {
+  var btn = document.querySelector(".menu-toggle");
+  var nav = document.getElementById("site-nav");
+  if (!btn || !nav) return;
+  function set(open) { nav.classList.toggle("is-open", open); btn.setAttribute("aria-expanded", String(open)); }
+  btn.addEventListener("click", function () { set(btn.getAttribute("aria-expanded") !== "true"); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && btn.getAttribute("aria-expanded") === "true") { set(false); btn.focus(); } });
+});
+`;
+
+function appJs(spec: AppSpec): string {
+  const first = spec.views[0]!.slug;
+  const ns = spec.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "app";
+  return `// App shell: a hash router, a small store kept in this browser (localStorage) and a toast. Generated; rewritten by site_build.
+// Your own code goes in assets/main.js, which site_build never overwrites. Use App.on(...) for events and App.store for data.
+(function () {
+  var NS = ${JSON.stringify(ns + ":")}, FIRST = ${JSON.stringify(first)};
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(NS + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); return true; } catch (e) { toast("Could not save: this browser's storage is full or blocked."); return false; } },
+    remove: function (k) { try { localStorage.removeItem(NS + k); } catch (e) { /* storage blocked */ } }
+  };
+  var timer;
+  function toast(msg) { var t = $("#toast"); if (!t) return; t.textContent = msg; clearTimeout(timer); timer = setTimeout(function () { t.textContent = ""; }, 3500); }
+  function on(type, selector, fn) { document.addEventListener(type, function (e) { var el = e.target && e.target.closest ? e.target.closest(selector) : null; if (el) fn(e, el); }); }
+  function route() {
+    var name = (location.hash.replace(/^#\\/?/, "") || FIRST).split("?")[0];
+    var views = $$("[data-view]");
+    if (!views.some(function (v) { return v.getAttribute("data-view") === name; })) name = FIRST;
+    views.forEach(function (v) { v.hidden = v.getAttribute("data-view") !== name; });
+    $$("[data-nav]").forEach(function (a) { if (a.getAttribute("data-nav") === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    var v = $('[data-view="' + name + '"]'), h = v && $("h1", v);
+    if (h) document.title = h.textContent + " | " + ${JSON.stringify(spec.name)};
+    document.dispatchEvent(new CustomEvent("app:view", { detail: { view: name } }));
+  }
+  window.App = { $: $, $$: $$, store: store, toast: toast, on: on, route: route };
+  window.addEventListener("hashchange", route);
+  document.addEventListener("DOMContentLoaded", route);
+})();
+`;
+}
+
+function pagesToNav(spec: SiteSpec, current: Page): string {
+  const items = spec.pages.filter((p) => p.nav !== false).map((p) => `<li><a href="${pageFile(p.slug)}"${p.slug === current.slug ? ' aria-current="page"' : ""}>${esc(p.title)}</a></li>`);
+  if (spec.headerAction) items.push(`<li>${btn(spec.headerAction)}</li>`);
+  return `<ul>${items.join("")}</ul>`;
+}
+
+/** Contact details the builder was told are an example (E-897). */
+const sampleContact = (spec: Spec): boolean => spec.contact?.source === "sample" && Boolean(spec.contact.email || spec.contact.phone || spec.contact.address || spec.contact.hours?.length);
+
+function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false): string {
+  const k = spec.contact ?? {};
+  const sampleNote = sampleContact(spec) ? `<p class="notice" role="note"><strong>Sample content.</strong> The contact details on this site are examples. Replace them with the real ones before publishing.</p>` : "";
+  const contact = [k.email ? `<li><a href="mailto:${esc(k.email)}">${esc(k.email)}</a></li>` : "", k.phone ? `<li><a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a></li>` : "", k.address ? `<li>${esc(k.address)}</li>` : ""].filter(Boolean).join("");
+  const links = (spec.footer?.links ?? []).map((l) => `<li><a href="${href(l.href)}">${esc(l.label)}</a></li>`).join("");
+  return `<footer class="site-footer">
+<div class="wrap">
+<div class="footer-grid">
+<div><h2>${esc(spec.name)}</h2>${spec.tagline ? `<p>${esc(spec.tagline)}</p>` : ""}</div>
+${pages ? `<nav aria-label="Pages"><h2>Pages</h2><ul>${pages.map((p) => `<li><a href="${p.file}">${esc(p.title)}</a></li>`).join("")}</ul></nav>` : ""}
+${contact ? `<div><h2>Contact</h2><ul>${contact}</ul></div>` : ""}
+${links ? `<nav aria-label="More"><h2>More</h2><ul>${links}</ul></nav>` : ""}
+</div>
+${sampleNote}
+<p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name}. All rights reserved.`)}${credits ? ` <a href="credits.html">Picture credits</a>` : ""}</p>
+</div>
+</footer>`;
+}
+
+function favicon(spec: Spec, t: Tokens): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${t.light.brand}"/><text x="32" y="44" text-anchor="middle" font-family="system-ui, sans-serif" font-size="36" font-weight="700" fill="${t.light.onBrand}">${esc([...spec.name][0]!.toUpperCase())}</text></svg>\n`;
+}
+
+/** The host's security headers: one strict policy (no inline script or style, nothing from other origins). */
+export function headersFile(spec: Spec): string {
+  const form = new Set<string>(["'self'"]);
+  if (spec.contact?.email) form.add("mailto:");
+  if (spec.contact?.formEndpoint) form.add(new URL(spec.contact.formEndpoint).origin);
+  const csp = `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'self'; form-action ${[...form].join(" ")}; frame-ancestors 'none'; object-src 'none'`;
+  return `/*\n  Content-Security-Policy: ${csp}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n  X-Frame-Options: DENY\n`;
+}
+
+const STARTER_CSS = "/* Your own styles. site_build never overwrites this file; the generated stylesheet is assets/styles.css. Use the tokens (var(--brand), var(--space), ...). */\n";
+const STARTER_MAIN = "// Your app's code. site_build never overwrites this file. App.store keeps data in this browser; views are in index.html.\n";
+
+/** Every picture path a spec shows. */
+export function specImages(spec: Spec): Set<string> {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") { const r = v as Record<string, unknown>; if (typeof r.src === "string" && typeof r.alt === "string") out.add(r.src.replace(/^\.?\//, "")); for (const x of Object.values(r)) walk(x); }
+  };
+  walk(spec);
+  if (spec.kind === "app") for (const v of spec.views) for (const m of v.html.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) out.add(m[1]!.replace(/^\.?\//, ""));
+  return out;
+}
+
+/** The credits page (E-736): every credited picture the site shows, its author, licence and source, and that it is stock. */
+function creditsBody(spec: Spec, used: Credit[]): string {
+  // One fact per line: inline pieces side by side wrap into boxes that the overlap check (rightly) cannot tell apart.
+  const item = (c: Credit) => `<li><p><strong>${esc(c.title)}</strong></p><p>By ${esc(c.author)}</p><p>Licence: <a href="${esc(c.licenceUrl || c.source)}">${esc(c.licenceName || c.licence)}</a></p><p>Source: <a href="${esc(c.source)}">its page on Wikimedia Commons</a></p><p>Shown as: ${esc(c.alt)}</p></li>`;
+  return `<section class="section"><div class="wrap prose"><h1>Picture credits</h1>
+<p>These pictures are stock photographs from Wikimedia Commons, used under the free licences named here. They are not photographs of ${esc(spec.name)}: they do not show its own premises, products or people.</p>
+<ul>${used.map(item).join("")}</ul>
+<p>Pictures under a Creative Commons licence (CC BY, CC BY-SA) may be reused by anyone under the same licence, with the credit shown above.</p>
+</div></section>`;
+}
+
+export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {}): Rendered {
+  const now = o.now ?? new Date();
+  const shown = specImages(spec);
+  const used = (o.credits ?? []).filter((c) => shown.has(c.file) && /^https:\/\//.test(c.source));
+  const credited = used.length > 0;
+  const tokens = designTokens(spec.design ?? {});
+  const files = new Map<string, string>();
+  const starters = new Map<string, string>([["assets/custom.css", STARTER_CSS]]);
+  const notes: string[] = [];
+  const sample: string[] = [];
+  const baseUrl = spec.baseUrl?.replace(/\/$/, "");
+  files.set("assets/styles.css", stylesheet(tokens));
+  files.set("assets/site.js", SITE_JS);
+  files.set("favicon.svg", favicon(spec, tokens));
+  files.set("_headers", headersFile(spec));
+  const description = (d?: string) => d ?? spec.description ?? spec.tagline ?? `${spec.name}`;
+  let pages: Rendered["pages"];
+
+  if (spec.kind === "app") {
+    starters.set("assets/main.js", STARTER_MAIN);
+    files.set("assets/app.js", appJs(spec));
+    pages = [{ file: "index.html", title: spec.name }];
+    const nav = `<ul>${spec.views.map((v) => `<li><a href="#/${v.slug}" data-nav="${v.slug}">${esc(v.title)}</a></li>`).join("")}</ul>`;
+    const body = `<div class="wrap section">\n${spec.views.map((v, i) => `<section data-view="${v.slug}" id="view-${v.slug}" aria-labelledby="view-${v.slug}-title"${i === 0 ? "" : " hidden"}>\n<h1 id="view-${v.slug}-title">${esc(v.title)}</h1>\n${v.html}\n</section>`).join("\n")}\n<noscript><p class="notice">This app needs JavaScript to run.</p></noscript>\n</div>\n<div id="toast" class="toast" role="status" aria-live="polite"></div>`;
+    files.set("index.html", shell(spec, tokens, { page: "index.html", pageTitle: title(spec, { title: spec.name }, true), description: description(), home: true, body, nav, now, footer: footerFor(spec, now, undefined, credited), scripts: '<script src="assets/app.js"></script>\n<script src="assets/main.js"></script>' }));
+    if (credited) files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: `<ul><li><a href="index.html">Back to ${esc(spec.name)}</a></li></ul>`, now, footer: footerFor(spec, now) }));
+    files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<div class="wrap section"><h1>Page not found</h1><p><a href="index.html">Back to ${esc(spec.name)}</a></p></div>`, nav, now, footer: footerFor(spec, now) }));
+    files.set("robots.txt", `User-agent: *\nAllow: /\n${baseUrl ? `Sitemap: ${baseUrl}/sitemap.xml\n` : ""}`);
+    if (baseUrl) files.set("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n<url><loc>${esc(baseUrl)}/</loc></url>\n</urlset>\n`);
+    return { files, starters, tokens, pages, sample, notes };
+  }
+
+  pages = spec.pages.map((p) => ({ file: pageFile(p.slug), title: p.title }));
+  const isSample = sampleContact(spec);
+  if (isSample) sample.push("Contact details (email, phone, address or hours made up as an example)");
+  spec.pages.forEach((page, pageIndex) => {
+    const ctx: Ctx = { spec, page, tokens, alt: { n: 0 }, sample, pageIndex };
+    const first = page.sections[0];
+    const sections = page.sections.map((s, i) => {
+      if (s.sample) sample.push(`${page.title}: ${s.title ?? s.type}`);
+      return renderSection(s, i, ctx);
+    });
+    const needsH1 = first?.type !== "hero";
+    const pageHead = needsH1 ? `<section class="section page-head" aria-label="Page title"><div class="wrap"><h1>${esc(page.title)}</h1>${page.description ? `<p class="lead">${rich(page.description)}</p>` : ""}</div></section>` : "";
+    const ld: unknown[] = [];
+    const hasLocal = Boolean(!isSample && (spec.contact?.address || spec.contact?.phone));
+    if (page.slug === "") {
+      ld.push({ "@context": "https://schema.org", "@type": hasLocal ? "LocalBusiness" : "Organization", name: spec.name, ...(baseUrl ? { url: baseUrl + "/" } : {}), ...(!isSample && spec.contact?.phone ? { telephone: spec.contact.phone } : {}), ...(!isSample && spec.contact?.email ? { email: spec.contact.email } : {}), ...(!isSample && spec.contact?.address ? { address: spec.contact.address } : {}) });
+    }
+    for (const s of page.sections) if (s.type === "faq") ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: s.items.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) });
+    const ldHtml = ld.map((x) => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, "\\u003c")}</script>`).join("\n");
+    const file = pageFile(page.slug);
+    files.set(file, shell(spec, tokens, {
+      page: file, pageTitle: title(spec, page, page.slug === ""), description: description(page.description), home: page.slug === "",
+      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited),
+    }));
+  });
+  const nav404 = `<ul><li><a href="index.html">Home</a></li></ul>`;
+  files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<section class="section"><div class="wrap"><h1>Page not found</h1><p>The page you wanted is not here. <a href="index.html">Go to the home page</a>.</p></div></section>`, nav: nav404, now, footer: footerFor(spec, now) }));
+  if (credited) {
+    files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: pagesToNav(spec, { slug: "\u0000credits", title: "", sections: [] } as unknown as Page), now, footer: footerFor(spec, now, pages, true) }));
+    notes.push(`Picture credits: ${used.length} stock picture(s) from Wikimedia Commons are credited on credits.html (linked from every footer). They are not photographs of ${spec.name}.`);
+  }
+  // The hero's decorative art, in the palette (used by a hero with no picture of its own).
+  files.set("assets/hero.svg", heroArt(spec.name, tokens) + "\n");
+  files.set("robots.txt", `User-agent: *\nAllow: /\n${baseUrl ? `Sitemap: ${baseUrl}/sitemap.xml\n` : ""}`);
+  if (baseUrl) files.set("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${spec.pages.map((p) => `<url><loc>${esc(baseUrl)}/${p.slug === "" ? "" : esc(pageFile(p.slug))}</loc></url>`).join("\n")}\n</urlset>\n`);
+  else notes.push("No baseUrl: no sitemap, canonical links or social URLs yet (add baseUrl once the address is known).");
+  return { files, starters, tokens, pages, sample, notes };
+}

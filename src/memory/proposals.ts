@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import type { SkillDraft } from "../brain/reflect.ts";
+import { checkSkillText } from "./skill-check.ts";
 
 export interface Proposal extends SkillDraft {
   id: string;
@@ -42,6 +43,8 @@ export function createProposalStore(file: string, now: () => number = Date.now, 
     list: () => [...items],
     add(draft, from, kind) {
       if (items.some((p) => p.name === draft.name)) return undefined; // already waiting
+      // A draft written after reading outside text must not carry a credential or a claim of permission to Michael's yes (ADR-0213).
+      if (kind !== "lesson" && checkSkillText(draft).length) return undefined;
       const p: Proposal = { ...draft, id: `${now().toString(36)}-${(n++).toString(36)}`, createdAt: new Date(now()).toISOString(), from: from.slice(0, 200), ...(kind === "lesson" ? { kind } : {}) };
       items.push(p);
       items = items.slice(-MAX);

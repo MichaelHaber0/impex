@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_GROQ_MODEL } from "../models/catalog.ts";
 import { FREE_PROVIDERS } from "../models/free-providers.ts";
+import { isEntryPoint } from "../shared/entry.ts";
 
 /** Where a setting is set. */
 export type Where =
@@ -102,6 +103,8 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "POLLINATIONS_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used." },
   { name: "OPENAI_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85)." },
   { name: "CLOUDFLARE_ACCOUNT_ID", section: "models", where: "any", type: "text", values: "a 32-character account ID", about: "The Cloudflare account Workers AI runs in, shown on its Workers AI page and not a secret; with CLOUDFLARE_API_TOKEN it switches Cloudflare Workers AI on (ADR-0160)." },
+  { name: "IMPEX_BROKER_TTS_MODEL", section: "broker", where: "broker", type: "text", values: "@cf/deepgram/aura-1, @cf/deepgram/aura-2-en or @cf/myshell-ai/melotts", default: "@cf/deepgram/aura-1", about: "The Cloudflare voice for the public call page (ADR-0176); aura-1 costs about 1,364 of the free 10,000 daily Neurons per 1,000 characters, and speech gets 40% of the pool." },
+  { name: "IMPEX_BROKER_TTS_VOICE", section: "broker", where: "broker", type: "text", values: "an Aura speaker name, such as asteria, luna or thalia", default: "asteria", about: "Which Aura voice the public call page speaks with." },
   { name: "IMPEX_BROKER_KEYLESS", section: "broker", where: "broker", type: "text", values: "provider ids, comma separated (e.g. kilo,horde,pollinations)", about: "Open endpoints the broker may use for public AI (ADR-0175); off by default, and the reviewed provider file must still list each as allowed." },
   { name: "IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID", section: "broker", where: "broker", type: "text", values: "a 32-character account ID", about: "The broker's own Cloudflare account for public AI, with IMPEX_BROKER_CLOUDFLARE_API_TOKEN (ADR-0160)." },
   { name: "IMPEX_KEYLESS", section: "models", where: "any", type: "switch", values: ON_OFF, default: "on", about: "The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them." },
@@ -134,7 +137,20 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_MAX_STEPS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 200", default: "40", about: "Model calls in one round of a task, before it checks its limits and carries on." },
   { name: "IMPEX_AUTO_CONTINUE", section: "limits", where: "any", type: "number", values: "an integer from 0 to 100000", default: "100000", about: "How often a task may extend its round by itself; the default means it keeps going until done." },
   { name: "IMPEX_COMPACT_CHARS", section: "limits", where: "any", type: "number", values: "an integer from 10000 to 2000000", default: "120000", about: "A conversation longer than this, in characters, has its older part summarized." },
-  { name: "IMPEX_GOAL_ROUNDS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 40", default: "10", about: "Work sessions one background goal may use." },
+  { name: "IMPEX_SESSION_LOG", section: "tools", where: "any", type: "switch", values: ON_OFF, default: "on", about: "on: your own chats are recorded (secrets and other people's contacts masked) and reviewed for defects when they end; local only (ADR-0185)." },
+  { name: "IMPEX_SESSION_IDLE_MIN", section: "tools", where: "any", type: "number", values: "an integer from 5 to 1440", default: "30", about: "A conversation is over, and reviewed, after this many quiet minutes (or at /new)." },
+  { name: "IMPEX_SESSION_REPORTS_DIR", section: "tools", where: "any", type: "path", values: "a folder", default: "<IMPEX_DATA_DIR>/session-reports", about: "Where conversation records, reviews and findings are kept; the executive controller reads findings.json from here." },
+  { name: "IMPEX_GOAL_ROUNDS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 500", default: "100", about: "Work sessions one background goal may use (ADR-0182: enough for a job of a day or more)." },
+  { name: "IMPEX_GOAL_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 720", default: "72", about: "Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count." },
+  { name: "IMPEX_GOAL_SESSION_MIN", section: "limits", where: "any", type: "number", values: "an integer from 10 to 720", default: "120", about: "The longest one goal work session may run before the watchdog stops it and the next one carries on." },
+  { name: "IMPEX_GOAL_PING_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 168", default: "6", about: "A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent." },
+  { name: "IMPEX_GOAL_CONCURRENCY", section: "limits", where: "any", type: "number", values: "an integer from 1 to 4", default: "1", about: "How many background goals may work at the same time (ADR-0241); each has its own conversation, so they never share context. 1 is right for a small server." },
+  { name: "IMPEX_NOTIFY_RATE", section: "channels", where: "any", type: "number", values: "an integer from 1 to 200", default: "8", about: "Pushes to Michael an hour before the rest wait for one summary (ADR-0240); urgent alerts, approvals and reminders are never limited." },
+  { name: "IMPEX_DAILY_SUMMARY", section: "channels", where: "any", type: "text", values: "24-hour time, e.g. 08:00", about: "Send a daily summary of what IMPEX did and noticed at this time (ADR-0240); off when unset, and his own words (\"send me a daily summary at 8\") replace it." },
+  { name: "IMPEX_WEEKLY_SUMMARY", section: "channels", where: "any", type: "text", values: "a weekday and a time, e.g. mon 08:00", about: "Send a weekly summary on this day and time (ADR-0240); off when unset, and his own words replace it." },
+  { name: "IMPEX_PROACTIVE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "on", about: "The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a goal or watch he already has and tells him about the worthwhile ones, and it never starts work he did not ask for." },
+  { name: "IMPEX_MAINTENANCE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "on", about: "Product maintenance (ADR-0273): checks the products IMPEX delivered that he asked it to watch, and repairs a confirmed failure only under his standing permission for that product." },
+  { name: "IMPEX_MAINTENANCE_MIN", section: "limits", where: "any", type: "number", values: "minutes, 5 to 1440", default: "15", about: "Minutes between two health checks of a healthy watched product." },
   { name: "IMPEX_GOAL_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than 0", default: "2", about: "The most one background goal may spend on paid models." },
   { name: "IMPEX_PROCESS_MAX_MIN", section: "limits", where: "any", type: "number", values: "minutes, 1 or more", default: "120", about: "The longest a background process IMPEX started may run before it is stopped." },
 
@@ -142,11 +158,13 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_AUTONOMY", section: "safety", where: "any", type: "choice", values: "ask | auto | full", default: "ask", about: "How much IMPEX does without asking: ask confirms actions, auto asks only when a task that read web or email text wants a risky step, full never asks (ADR-0014, ADR-0087, ADR-0099)." },
   { name: "IMPEX_GRANTS", section: "safety", where: "any", type: "list", values: "comma-separated tool names", about: "Reversible tools that run without asking at autonomy ask; consequential tools still ask." },
   { name: "IMPEX_ASK", section: "safety", where: "any", type: "list", values: "comma-separated tool names", about: "Tools that always ask first." },
+  { name: "IMPEX_OWN_GIT_OWNERS", section: "safety", where: "any", type: "list", values: "comma-separated Git account names", about: "Git accounts besides the owner of IMPEX's own repository whose repositories count as his; a clone from any other account is third-party text (E-03)." },
   { name: "IMPEX_INITIATIVE", section: "safety", where: "any", type: "choice", values: "never | ask | allow", default: "never", about: "A reminder, task, goal or list item Michael did not ask for: refused and suggested instead, asked about, or created and told (ADR-0086)." },
   { name: "IMPEX_INITIATIVE_MAX", section: "safety", where: "any", type: "number", values: "an integer, 0 or more", default: "3", about: "With IMPEX_INITIATIVE=allow, the most such items IMPEX gives itself in a day." },
   { name: "IMPEX_PC_CONTROL", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "PC control tools: the whole desktop on Windows (ADR-0018); on the Linux server, headless commands and files." },
   { name: "IMPEX_SERVER_CONTROL", section: "safety", where: "server", type: "switch", values: ON_OFF, default: "off", about: "on: the server's IMPEX may run commands on the server itself (server_shell) and use the headless PC tools there." },
   { name: "IMPEX_MEMORY_LEARNING", section: "safety", where: "any", type: "choice", values: "auto | explicit | off", default: "auto", about: "How IMPEX learns how you like to be answered (ADR-0135): auto also saves a correction you repeat; explicit only what you say outright (\"always\", \"from now on\"); off learns nothing." },
+  { name: "IMPEX_CROSS_PROJECT_LINKS", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: recalling a note also shows your own notes about other parts of your work that share a name or website with it (ADR-0259)." },
   { name: "IMPEX_SELF_IMPROVE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019)." },
   { name: "IMPEX_CLAUDE_FIX", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan." },
   { name: "IMPEX_FENCE_PROXY", section: "safety", where: "server", type: "url", values: "off, or a proxy URL", about: "Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy." },
@@ -187,6 +205,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "TWILIO_AUTH_TOKEN", section: "channels", where: "any", type: "text", values: "the auth token", secret: true, about: "Outbound SMS: the Twilio auth token." },
   { name: "TWILIO_FROM", section: "channels", where: "any", type: "text", values: "a phone number with country code, e.g. +15551234567", secret: true, about: "Outbound SMS: your Twilio number." },
   { name: "IMPEX_SMS_TO", section: "channels", where: "any", type: "text", values: "a phone number with country code, e.g. +15551234567", secret: true, about: "Outbound SMS: your own mobile number." },
+  { name: "IMPEX_QUIET_HOURS", section: "channels", where: "any", type: "text", values: "24-hour start-end, e.g. 22:00-07:00", about: "Quiet hours: progress texts and background results wait for the morning and arrive as one summary, never reminders, alerts or replies, and Michael's own words in any chat (\"quiet hours 10pm to 7am\") replace this." },
   { name: "IMPEX_NTFY_TOPIC", section: "channels", where: "any", type: "text", values: "a long random topic name (letters, digits, - and _)", secret: true, about: "A private ntfy topic: free push notifications to the phone." },
 
   // ---- Voice
@@ -270,9 +289,14 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_MAIL_MAX_BYTES", section: "public", where: "public", type: "number", values: "an integer up to 26214400", default: "15728640", about: "Largest raw inbound message accepted (Cloudflare's own limit is 25 MiB)." },
   { name: "IMPEX_MAIL_ACCOUNT_MB", section: "public", where: "public", type: "number", values: "an integer from 1 to 4096", default: "50", about: "Mailbox storage per account, in megabytes." },
   { name: "IMPEX_MAIL_SEND", section: "public", where: "public", type: "text", values: "broker or off", default: "off", about: "broker sends outgoing mail through the billing broker's mail route, and off leaves reading and drafting only." },
+  { name: "IMPEX_MAIL_SEND_ACCOUNTS", section: "public", where: "public", type: "text", values: "comma-separated account ids", about: "Only these accounts may send email (the rest keep reading and drafting), and unset lets every account send once sending is on." },
+  { name: "IMPEX_MAIL_PHOTON_PROJECT_ID", section: "public", where: "public", type: "text", values: "pho_prj_ followed by an id", about: "The Photon project that holds the email domain; with a webhook secret it turns on the signed Photon mail route (ADR-0178)." },
+  { name: "IMPEX_MAIL_PHOTON_WEBHOOK_SECRET", section: "public", where: "public", type: "text", values: "whsec_ followed by base64", secret: true, about: "Signing secret of the Photon webhook destination for email events; the route does not exist without it." },
+  { name: "IMPEX_MAIL_PHOTON_WEBHOOK_SECRET_NEXT", section: "public", where: "public", type: "text", values: "whsec_ followed by base64", secret: true, about: "A second accepted signing secret, so the destination's secret can be rotated without a gap." },
+  { name: "IMPEX_MAIL_PHOTON_DOMAIN", section: "public", where: "public", type: "text", values: "a domain name", about: "The domain connected to Photon when it is a subdomain of IMPEX_MAIL_DOMAIN; mail to name@that-domain reaches name's mailbox." },
   { name: "IMPEX_MAIL_SEND_PER_USER_DAY", section: "public", where: "public", type: "number", values: "an integer from 1 to 1000", default: "10", about: "Messages one account may send per UTC day." },
-  { name: "IMPEX_MAIL_SEND_DAY", section: "public", where: "public", type: "number", values: "an integer from 1 to 100000", default: "180", about: "Messages all accounts together may send per UTC day (Brevo Free allows 300 for everything, 280 usable, 100 kept for sign-up codes)." },
-  { name: "IMPEX_MAIL_SEND_MONTH", section: "public", where: "public", type: "number", values: "an integer from 1 to 1000000", default: "5400", about: "Messages all accounts together may send per 30 days (180 a day for 30 days; Brevo Free has no monthly cap)." },
+  { name: "IMPEX_MAIL_SEND_DAY", section: "public", where: "public", type: "number", values: "an integer from 1 to 100000", default: "80", about: "Messages all accounts together may send per UTC day (Brevo, if enabled, is also limited by its shared pool of 280 and Photon by IMPEX_BROKER_PHOTON_MAIL_DAY_UNITS)." },
+  { name: "IMPEX_MAIL_SEND_MONTH", section: "public", where: "public", type: "number", values: "an integer from 1 to 1000000", default: "2400", about: "Messages all accounts together may send per 30 days (Brevo Free has no monthly cap)." },
   { name: "IMPEX_PUBLIC_MEMORY_MAX_MB", section: "public", where: "public", type: "number", values: "an integer from 1 to 65536", default: "180", about: "The service's memory limit in MB, which its own memory reading is measured against." },
   { name: "IMPEX_PUBLIC_ADMIN_TOKEN", section: "public", where: "public", type: "text", values: "32 or more characters", secret: true, about: "Operator token for /admin, which shows counts only." },
   { name: "IMPEX_PUBLIC_BACKUP_DIR", section: "public", where: "public", type: "path", values: "a folder", about: "Folder for the nightly encrypted backups (the newest 7 are kept)." },
@@ -303,6 +327,17 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_BROKER_BREVO_MAIL_KEY_SHA256", section: "broker", where: "broker", type: "text", values: "64 hex digits", secret: true, about: "SHA-256 of the separate mail key; required with it." },
   { name: "IMPEX_BROKER_BREVO_MAIL_HEADROOM", section: "broker", where: "broker", type: "number", values: "an integer from 0 to 280", default: "100", about: "Daily sends of the shared pool kept for sign-up and reset codes; user mail stops before them." },
   { name: "IMPEX_BROKER_BREVO_TERMS_REF", section: "broker", where: "broker", type: "text", values: "8 to 128 letters, digits, . _ : -", about: "Reference to Brevo's written confirmation that this public multi-user use is allowed; without it nothing is sent." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_KEY", section: "broker", where: "broker", type: "text", values: "a Photon API key", secret: true, about: "Photon key for user mail (ADR-0178); with it the broker serves the Photon mail routes and ignores the Resend ones." },
+  { name: "IMPEX_BROKER_PHOTON_PROJECT_ID", section: "broker", where: "broker", type: "text", values: "pho_prj_ followed by an id", about: "The Photon project the key belongs to; required with IMPEX_BROKER_PHOTON_MAIL_KEY." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_DOMAIN", section: "broker", where: "broker", type: "text", values: "a domain name", about: "The domain of account addresses; every From address must be on it." },
+  { name: "IMPEX_BROKER_PHOTON_DOMAIN", section: "broker", where: "broker", type: "text", values: "a domain name", about: "The domain connected to Photon when it is a subdomain of the mail domain (the real address then becomes the Reply-To)." },
+  { name: "IMPEX_BROKER_PHOTON_ORG_ID", section: "broker", where: "broker", type: "text", values: "pho_org_ followed by an id", about: "Photon organization id, used only to read the remaining promotional credit when the key is allowed to." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_SEND", section: "broker", where: "broker", type: "text", values: "on or off", default: "off", about: "on lets the broker send through Photon, but only with a budget above zero; off still counts inbound mail." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_BUDGET_CENTS", section: "broker", where: "broker", type: "number", values: "an integer from 0 to 1000000", default: "0", about: "Most Photon spend, in cents, that IMPEX will count against the promotional credit in total; 0 means nothing is ever sent." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_RESERVE_CENTS", section: "broker", where: "broker", type: "number", values: "an integer from 0 to 1000000", default: "1500", about: "Cents of the budget kept untouched, because Photon bills inbound mail that IMPEX cannot refuse." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_DAY_UNITS", section: "broker", where: "broker", type: "number", values: "an integer from 1 to 100000", default: "300", about: "Outgoing recipients all accounts together may be sent to per UTC day, enforced by the broker itself." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_USER_DAY_UNITS", section: "broker", where: "broker", type: "number", values: "an integer from 1 to 1000", default: "10", about: "Outgoing recipients one account may be sent to per UTC day, enforced by the broker itself." },
+  { name: "IMPEX_BROKER_PHOTON_MAIL_KILL", section: "broker", where: "broker", type: "text", values: "off or release-domain", default: "off", about: "release-domain disconnects the Photon domain at the hard stop so inbound mail stops being billed, at the cost of losing inbound mail." },
   { name: "IMPEX_BROKER_META_TOKEN", section: "broker", where: "broker", type: "text", values: "an access token", secret: true, about: "WhatsApp through the broker (Meta Cloud API): the access token; with it the other META settings are required." },
   { name: "IMPEX_BROKER_META_APP_SECRET", section: "broker", where: "broker", type: "text", values: "the Meta app secret", secret: true, about: "WhatsApp through the broker: the app secret." },
   { name: "IMPEX_BROKER_META_PHONE_NUMBER_ID", section: "broker", where: "broker", type: "text", values: "a numeric id", about: "WhatsApp through the broker: the phone number id." },
@@ -316,6 +351,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Set by IMPEX itself for a process it starts
   { name: "IMPEX_ARGS", section: "internal", where: "internal", type: "text", values: "JSON", about: "A self-written tool's arguments, given to its script." },
+  { name: "IMPEX_ALLOWED_HOSTS", section: "internal", where: "internal", type: "text", values: "comma list", about: "The hosts an adapter declared, given to its sandbox so its fetch can reach only those." },
   { name: "IMPEX_HOOK_EVENT", section: "internal", where: "internal", type: "text", values: "an event name", about: "Given to a lifecycle hook: which event ran it (ADR-0095)." },
   { name: "IMPEX_HOOK_INPUT", section: "internal", where: "internal", type: "text", values: "JSON", about: "Given to a lifecycle hook: its input, with secrets redacted." },
   { name: "IMPEX_PET_PARENT", section: "internal", where: "internal", type: "number", values: "a process id", about: "The desktop pet's parent process, so it closes with IMPEX." },
@@ -427,7 +463,7 @@ export async function generatedFiles(): Promise<Record<string, string>> {
 }
 
 // No top-level await: src/config/index.ts imports this module, and an async module could not be require()d.
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const root = path.resolve(import.meta.dirname, "../..");
   void generatedFiles().then((files) => {
     for (const [file, text] of Object.entries(files)) {

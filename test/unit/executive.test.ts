@@ -20,8 +20,11 @@ import { Store, openChildLog } from "../../src/executive/store.ts";
 import { Sidecar, researchText, sideReport } from "../../src/executive/sidecar.ts";
 import { lastPlanUsage, pace, readPlanUsage } from "../../src/executive/usage.ts";
 import { SWEEPS, pickSelfDirected, selfDirectedToday } from "../../src/executive/selfdirect.ts";
+import { openFindings, readFindings, recordFindings } from "../../src/sessionlog/findings.ts";
+import type { Review } from "../../src/sessionlog/analyze.ts";
 import { assess, readLoop, recover, writeLoop } from "../../src/executive/watchdog.ts";
 import { openIssueRows } from "../../src/executive/documents.ts";
+import { isolateGit } from "./git-env.ts";
 
 const T0 = Date.parse("2026-12-04T00:00:00Z");
 
@@ -75,7 +78,7 @@ function fakeRun(log: RunSpec[], checkCode = 0): Runner {
   };
 }
 
-function setup(agents: { gpt: (AskResult | string | object)[]; claude?: (AskResult | string | object)[]; codex?: (AskResult | string | object)[] }, checkCode = 0, limits: Partial<typeof DEFAULT_LIMITS> = {}) {
+function setup(agents: { gpt: (AskResult | string | object)[]; claude?: (AskResult | string | object)[]; codex?: (AskResult | string | object)[] }, checkCode = 0, limits: Partial<typeof DEFAULT_LIMITS> = {}, extra: Partial<ConstructorParameters<typeof ExecutiveController>[0]> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-"));
   const store = new Store(path.join(dir, "state"));
   let clock = T0;
@@ -86,7 +89,7 @@ function setup(agents: { gpt: (AskResult | string | object)[]; claude?: (AskResu
   const make = () => new ExecutiveController({
     store, executive: gpt, engineer: claude, auditor: codex, run: fakeRun(runs, checkCode),
     checks: { test: { id: "test", cmd: "node", args: ["--test"], timeoutMs: 1000 }, check: { id: "check", cmd: "node", args: ["check"], timeoutMs: 1000 } },
-    repo: dir, workdir: dir, mandate: "You are the executive.", limits: { ...DEFAULT_LIMITS, ...limits }, now: () => new Date((clock += 1000)),
+    repo: dir, workdir: dir, mandate: "You are the executive.", limits: { ...DEFAULT_LIMITS, ...limits }, now: () => new Date((clock += 1000)), ...extra,
   });
   return { dir, store, gpt, claude, codex, runs, make, controller: make(), advance: (ms: number) => { clock += ms; } };
 }
@@ -517,6 +520,8 @@ test("the repository's docs/exec files are valid (backlog, directives, reports)"
 });
 
 test("the daemon's self-update only fast-forwards: new commits are taken, a diverged checkout is left alone", async () => {
+  const restoreGit = isolateGit(); // E-132: not the machine's own git settings
+  try {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-ff-"));
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
   const origin = path.join(dir, "origin.git");
@@ -544,6 +549,7 @@ test("the daemon's self-update only fast-forwards: new commits are taken, a dive
   const head = git(clone, "rev-parse", "HEAD");
   assert.equal(await fastForward(clone), undefined);
   assert.equal(git(clone, "rev-parse", "HEAD"), head);
+  } finally { restoreGit(); }
 });
 
 test("Claude's own limit message is a usage limit that rests until its stated reset, not a failure", async () => {
@@ -644,6 +650,8 @@ test("the controller's own pause lifts after its cool-down; the owner's pause ne
 
 test("a revision merges the newest main into the task branch; a conflict is Claude's to resolve before anything is delivered", async () => {
   // Found live 2026-12-04: PR 50 (claude/exec-t-013) conflicted with main after three revisions.
+  const restoreGit = isolateGit(); // E-132: not the machine's own git settings
+  try {
   for (const resolves of [true, false]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-merge-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -693,6 +701,7 @@ test("a revision merges the newest main into the task branch; a conflict is Clau
       assert.equal(store.loadState(new Date(T0)).step, "implement", "redone, never verified or pushed");
     }
   }
+  } finally { restoreGit(); }
 });
 
 
@@ -734,6 +743,43 @@ test("self-direction: issues by severity, never owner-only, never in-flight, nev
   const started = q;
   assert.equal(selfDirectedToday(started, now), SWEEPS.length);
   assert.equal(pickSelfDirected(started, [], { perDay: SWEEPS.length, now }), undefined);
+});
+
+test("a defect found in a live conversation becomes a self-directed task, is marked queued, and is marked fixed when GPT accepts it (ADR-0185)", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "findings-"));
+  const review: Review = { id: "photon-abc-20261211T100000Z", channel: "photon", level: "owner", startedAt: "2026-12-11T10:00:00Z", endedAt: "2026-12-11T10:05:00Z", reason: "idle",
+    stats: { requests: 1, tasks: 1, toolCalls: 1, toolFailures: 1, replies: 1, approvals: 0 },
+    findings: [{ rule: "tool_failed", severity: "P1", title: "calendar_add failed (auth)", detail: "A call failed.", fingerprint: "tool_failed:calendar_add:auth", evidence: ['error: 401 for "[email]"'], acceptance: "The sign-in is renewed" }] };
+  recordFindings(folder, review, "2026-12-11T10:05:00Z");
+  const fail = { ok: false as const, kind: "failed" as const, error: "codex crashed", durationMs: 1 };
+  const accept = decision({ title: "Something else" }, { verdict: "accept", verdict_reason: "checks pass" });
+  const s = setup({ gpt: [fail, accept], claude: [result], codex: [audit] }, 0, {}, { sessionFindings: folder });
+  await s.controller.run(1);
+  const item = s.store.loadQueue().items[0]!;
+  assert.match(item.source, /^SR:[0-9a-f]{10}$/);
+  assert.match(item.title, /calendar_add failed/);
+  assert.equal(item.status, "review");
+  assert.equal(openFindings(folder).length, 0, "taken: no longer open");
+  assert.equal(readFindings(folder)[0]!.status, "queued");
+  assert.equal(readFindings(folder)[0]!.ref, item.id);
+  assert.match(s.claude.calls[0]!.prompt, /live conversations/);
+  assert.match(s.claude.calls[0]!.prompt, /tool_failed:calendar_add:auth/);
+  assert.match(s.claude.calls[0]!.prompt, /\[email\]/, "the redacted line, never a raw address");
+  // GPT accepts it in the next cycle: the finding is closed.
+  await s.controller.run(1);
+  assert.equal(readFindings(folder)[0]!.status, "fixed");
+});
+
+test("the report to GPT carries counts and titles of live-conversation defects, never a line a person said", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "findings-"));
+  recordFindings(folder, { id: "x-1", channel: "photon", level: "owner", startedAt: "", endedAt: "", reason: "idle", stats: { requests: 1, tasks: 1, toolCalls: 0, toolFailures: 0, replies: 1, approvals: 0 },
+    findings: [{ rule: "user_correction", severity: "P2", title: "Michael corrected an answer", detail: "d", fingerprint: "user_correction:none", evidence: ['he said: "send it to the SECRET-PROJECT list"'], acceptance: "a" }] }, "2026-12-11T10:00:00Z");
+  const s = setup({ gpt: [decision()], claude: [result], codex: [audit] }, 0, {}, { sessionFindings: folder });
+  await s.controller.run(1);
+  const prompt = s.gpt.calls[0]!.prompt;
+  assert.match(prompt, /Defects found in live conversations\n1 open/);
+  assert.match(prompt, /Michael corrected an answer/);
+  assert.doesNotMatch(prompt, /SECRET-PROJECT/);
 });
 
 test("GPT failing or resting does not idle the controller: Claude takes the next finding, GPT is never faked, nothing is accepted", async () => {

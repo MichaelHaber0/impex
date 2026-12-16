@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createLogger, redact, redactRecord } from "../../src/shared/logger.ts";
+import { createLogger, redact, redactRecord, redactValue } from "../../src/shared/logger.ts";
 
 function tmpFile(...parts: string[]): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-log-"));
@@ -119,4 +119,32 @@ test("records: credentials handed to a command or config by name are redacted, o
   for (const text of ['{"maxTokens":4096,"tokens":{"input":123456789}}', "echo $HF_TOKEN", '{"primaryKey":"customer_email"}', "keyboard=us-intl", "--max-tokens 4096", "--secret-name prod-db", "https://example.com:8443/a@b", "risk_assessment task-1234"]) {
     assert.equal(redactRecord(text, []), text, text);
   }
+});
+
+// ISSUES E-87: the serialized line was redacted, so `\"` after a secret was cut in half and the line no longer parsed.
+test("E-87: a line whose secret sits before an escaped quote still parses, with the secret gone", () => {
+  const file = tmpFile("log.jsonl");
+  const log = createLogger({ file, level: "debug", secrets: ["Hunter2Secret!"] });
+  log.info("asked", { request: 'say "password: Secret12!" now', other: 'password: Secret12\\" ok', cmd: 'export TOKEN="abc123def456" && run', known: 'x"Hunter2Secret!"y' });
+  const [rec] = lines(file);
+  assert.equal(rec!.request, 'say "password: [REDACTED]" now');
+  assert.equal(rec!.other, 'password: [REDACTED]" ok');
+  assert.equal(rec!.known, 'x"[REDACTED]"y');
+  assert.doesNotMatch(JSON.stringify(rec), /Secret12|abc123def456|Hunter2/);
+});
+
+test("E-87: a value under a credential-named key is still removed; ordinary keys and values stay", () => {
+  const hits = { n: 0 };
+  const out = redactValue({ apiKey: "9f8e7d6c5b4a", nested: [{ HF_TOKEN: "hf-1234-5678" }], maxTokens: 4096, primaryKey: "customer_email", note: "ok", when: new Date(0) }, (t) => redactRecord(t, []), hits);
+  assert.deepEqual(out, { apiKey: "[REDACTED]", nested: [{ HF_TOKEN: "[REDACTED]" }], maxTokens: 4096, primaryKey: "customer_email", note: "ok", when: "1970-01-01T00:00:00.000Z" });
+  assert.equal(hits.n, 2);
+});
+
+test("E-87: a cycle or a repeated object does not throw", () => {
+  const shared = { a: "x" };
+  const cyc: Record<string, unknown> = { shared, again: shared };
+  cyc.self = cyc;
+  const out = redactValue(cyc, (t) => t) as Record<string, unknown>;
+  assert.deepEqual(out.again, { a: "x" });
+  assert.equal(out.self, undefined);
 });

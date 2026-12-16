@@ -11,3 +11,6 @@ aside li button[aria-current=true]{border-color:var(--accent)}
 #status:empty{display:none}
 select{font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--edge);border-radius:.6rem}
 #delete-form{margin-top:2rem}
+#call-log{display:flex;flex-direction:column;gap:.4rem;max-height:40vh;overflow:auto;margin:.5rem 0}
+#call-state[data-state="hearing"],#call-state[data-state="speaking"]{font-weight:600}
+#call-notice{color:var(--dim);font-size:.85rem}

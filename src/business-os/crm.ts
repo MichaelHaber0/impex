@@ -33,6 +33,9 @@ export const VERIFIED = new Set(["paid", "processing", "shipped", "delivered", "
 const DEAD = new Set(["cancelled", "canceled", "refunded", "failed", "voided"]);
 const DAY = 86_400_000;
 
+/** The key the retired Saunders sales ledger used for an address (sha256 of "email:<address>"), kept as `legacy:<hash>` (E-79). */
+export const legacyEmailKey = (email: string): string => "legacy:" + createHash("sha256").update("email:" + email.trim().toLowerCase()).digest("hex");
+
 export const normEmail = (v: string | undefined): string | undefined => {
   const e = v?.trim().toLowerCase();
   return e && EMAIL.test(e) ? e : undefined;
@@ -123,16 +126,39 @@ export class Crm {
     const k = email ?? (key.startsWith("domain:") ? key.toLowerCase() : undefined);
     if (!k) return;
     this.db.transaction(() => {
-      this.db.sql.prepare("INSERT OR REPLACE INTO suppression VALUES (?, ?, ?)").run(k, reason, now);
-      if (email) this.db.sql.prepare("UPDATE customers SET marketing = ?, updated_at = ? WHERE email = ?").run(reason === "owner" ? "unsubscribed" : reason, now, email);
+      // A complaint is never softened: a later unsubscribe, bounce or an old import row leaves the complaint as it is.
+      const kept = reason !== "complained" && (this.db.sql.prepare("SELECT reason FROM suppression WHERE key = ?").get(k) as { reason?: string } | undefined)?.reason === "complained";
+      if (!kept) this.db.sql.prepare("INSERT OR REPLACE INTO suppression VALUES (?, ?, ?)").run(k, reason, now);
+      if (email) this.db.sql.prepare("UPDATE customers SET marketing = ?, updated_at = ? WHERE email = ? AND marketing IS NOT 'complained'").run(reason === "owner" ? "unsubscribed" : reason, now, email);
       this.db.audit(now, "suppressed", k.startsWith("domain:") ? k : createHash("sha256").update(k).digest("hex").slice(0, 16), { reason });
     });
+  }
+
+  /**
+   * An opt-out the retired outreach ledger kept only as a hash (E-79). It blocks that address wherever it shows up, now or
+   * later, and marks the customers already known. Returns how many existing customers it matched.
+   */
+  suppressLegacyHash(hash: string, reason: "unsubscribed" | "bounced" | "complained", now: number): number {
+    if (!/^[a-f0-9]{64}$/.test(hash)) return 0;
+    const key = `legacy:${hash}`;
+    let matched = 0;
+    this.db.transaction(() => {
+      this.db.sql.prepare("INSERT OR IGNORE INTO suppression VALUES (?, ?, ?)").run(key, reason, now);
+      for (const row of this.db.sql.prepare("SELECT id, email FROM customers WHERE email IS NOT NULL").all()) {
+        if (legacyEmailKey(String(row.email)) !== key) continue;
+        // An address already marked as a complaint stays one: an old "unsubscribed" row must not soften it.
+        this.db.sql.prepare("UPDATE customers SET marketing = ?, updated_at = ? WHERE id = ? AND marketing IS NOT 'complained'").run(reason, now, String(row.id));
+        matched += 1;
+      }
+      this.db.audit(now, "suppressed", hash.slice(0, 16), { reason, legacy: true });
+    });
+    return matched;
   }
 
   isSuppressed(email: string | undefined): boolean {
     const e = normEmail(email);
     if (!e) return false;
-    return Boolean(this.db.sql.prepare("SELECT 1 FROM suppression WHERE key = ? OR key = ?").get(e, `domain:${domainOf(e)}`));
+    return Boolean(this.db.sql.prepare("SELECT 1 FROM suppression WHERE key = ? OR key = ? OR key = ?").get(e, `domain:${domainOf(e)}`, legacyEmailKey(e)));
   }
 
   /** May this person receive this business's marketing? Order status never decides it. */

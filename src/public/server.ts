@@ -24,6 +24,8 @@ const webFiles = [
   ["/privacy", ["privacy.html", "text/html; charset=utf-8"]],
   ["/app", ["platform.html", "text/html; charset=utf-8"]], ["/platform.js", ["platform.js", "text/javascript; charset=utf-8"]],
   ["/platform.css", ["platform.css", "text/css; charset=utf-8"]],
+  ["/call.js", ["call.js", "text/javascript; charset=utf-8"]], ["/call-vad.js", ["call-vad.js", "text/javascript; charset=utf-8"]],
+  ["/call-worklet.js", ["call-worklet.js", "text/javascript; charset=utf-8"]],
   ["/icon.png", ["icon.png", "image/png"]],
   ["/apple-touch-icon.png", ["apple-touch-icon.png", "image/png"]],
   ["/contact-icon.png", ["contact-icon.png", "image/png"]],
@@ -44,7 +46,7 @@ interface Options {
   billingAdmin?: (req: IncomingMessage, res: ServerResponse, path: string, origin: string) => boolean;
   trustProxy?: boolean;
   /** Inbound email from the Cloudflare Worker (ADR-0171): POST /api/email/inbound, guarded by a bearer secret, not by a browser origin. */
-  mail?: { inbound(req: IncomingMessage, res: ServerResponse, source: string): Promise<void> };
+  mail?: { inbound?: (req: IncomingMessage, res: ServerResponse, source: string) => Promise<void>; /** Photon's signed webhook (ADR-0178): POST /api/email/photon. */ photon?: (req: IncomingMessage, res: ServerResponse, source: string) => Promise<void> };
   installer?: string;
   /** The multi-user platform API (ADR-0096): accounts with passwords, conversations, memory, tasks, operator console. */
   platform?: { handle(req: IncomingMessage, res: ServerResponse, path: string, source: string): Promise<boolean>; close(): void };
@@ -123,7 +125,8 @@ export function publicServer(o: Options) {
     res.setHeader("cache-control", "no-store");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
-    res.setHeader("permissions-policy", "microphone=(), camera=(), geolocation=()");
+    // Only the signed-in app page may ask for the microphone (the call page, ADR-0176); the browser still asks the person.
+    res.setHeader("permissions-policy", `microphone=(${req.url === "/app" ? "self" : ""}), camera=(), geolocation=()`);
     res.setHeader("content-security-policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     try {
       const url = new URL(req.url ?? "/", origin);
@@ -132,7 +135,8 @@ export function publicServer(o: Options) {
       const forwarded = req.headers["x-impex-client-ip"];
       const peer = req.socket.remoteAddress ?? "unknown";
       const source = o.trustProxy && (peer === "127.0.0.1" || peer === "::1") && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer;
-      if (o.mail && path === "/api/email/inbound") return await o.mail.inbound(req, res, source);
+      if (o.mail?.inbound && path === "/api/email/inbound") return await o.mail.inbound(req, res, source);
+      if (o.mail?.photon && path === "/api/email/photon") return await o.mail.photon(req, res, source);
       if (o.platform && path.startsWith("/admin/")) { if (!await o.platform.handle(req, res, path, source)) throw new HttpError(404, "Not found."); return; }
       if (req.method === "GET") {
         const asset = staticFiles.get(path);

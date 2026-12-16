@@ -197,3 +197,11 @@ export function parseRetryAfter(headers: HeaderSource, nowMs: number): number | 
   if (!Number.isNaN(date)) return Math.max(0, date - nowMs);
   return undefined;
 }
+
+/** What the skip of a paid model says when it could cost more than the task has left (E-524). */
+export const TASK_CAP = "left for this task";
+
+/** True when no model answered and a paid model was skipped because the task's budget could not cover it. */
+export function stoppedByTaskCap(e: unknown): boolean {
+  return e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.attempts.some((a) => a.outcome === "skipped" && a.detail?.endsWith(TASK_CAP) === true);
+}

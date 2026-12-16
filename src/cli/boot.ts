@@ -5,6 +5,7 @@ import path from "node:path";
 // Shared start-up for the long-running entry points (agent, telegram, email, serve):
 // load config, build the app, work out which interfaces are configured, start them, stop on Ctrl+C.
 import { connectMcp, createApp, type App } from "../app.ts";
+import { writeSessionPointer } from "../sessionlog/index.ts";
 import { loadEnvFile } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
@@ -249,7 +250,7 @@ export function takeLock(dataDir: string, pid: number = process.pid, name = "imp
       // without its exit handler, and Windows soon gives that pid to another program.
       const beforeBoot = since < Date.now() - os.uptime() * 1000 - 5_000;
       if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && impexAlive(held)) {
-        throw new ConfigError(`IMPEX is already running (pid ${held}); use self_restart or /restart instead of starting another copy.`);
+        throw new ConfigError(`IMPEX is already running (pid ${held}); use self_restart or /reset instead of starting another copy.`);
       }
       fs.rmSync(file, { force: true });
     }
@@ -291,6 +292,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     process.once("exit", release); // also when a restart ends the process with process.exit
     app = createApp(config);
     const a = app;
+    // Tells the executive controller (its own clone) where this IMPEX keeps its conversation reviews (ADR-0185).
+    if (a.sessionLog) writeSessionPointer(a.sessionLog.dir);
     const warn = (line: string) => console.error(`! ${line}`);
     // A Windows notification (and, if Michael wants, a spoken one) for what IMPEX says while its window is closed.
     if (config.desktopNotify && process.platform === "win32") {

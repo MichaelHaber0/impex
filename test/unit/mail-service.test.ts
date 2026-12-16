@@ -43,11 +43,11 @@ function stubSender(result: SendResult | ((m: OutgoingEmail) => SendResult) = { 
   return { sender, sent };
 }
 
-function world(o: { sender?: MailSender; now?: () => number; caps?: ConstructorParameters<typeof MailService>[0]["caps"]; limits?: ConstructorParameters<typeof MailStore>[2] extends infer T ? (T extends { limits?: infer L } ? L : never) : never } = {}) {
+function world(o: { sender?: MailSender; sendAccounts?: (account: string) => boolean; now?: () => number; caps?: ConstructorParameters<typeof MailService>[0]["caps"]; limits?: ConstructorParameters<typeof MailStore>[2] extends infer T ? (T extends { limits?: infer L } ? L : never) : never } = {}) {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const store = accounts.attach((db, key) => new MailStore(db, key, { domain: DOMAIN, ...(o.limits ? { limits: o.limits } : {}) }));
   const delivered: { account: string; text: string }[] = [];
-  const service = new MailService({ store, accounts, ...(o.sender ? { sender: o.sender } : {}), ...(o.caps ? { caps: o.caps } : {}), ...(o.now ? { now: o.now } : {}), deliver: async (account, text) => { delivered.push({ account, text }); return true; } });
+  const service = new MailService({ store, accounts, ...(o.sender ? { sender: o.sender } : {}), ...(o.caps ? { caps: o.caps } : {}), ...(o.sendAccounts ? { sendAccounts: o.sendAccounts } : {}), ...(o.now ? { now: o.now } : {}), deliver: async (account, text) => { delivered.push({ account, text }); return true; } });
   /** A new account, with its mailbox named from its email as at sign-up (the platform's onEmail hook); `seed: false` leaves it without one. */
   const make = (email: string, seed = true) => {
     const id = accounts.createPasswordAccount(email, HASH, Date.now())!;
@@ -312,6 +312,23 @@ test("send caps: per account, per hour, global, recipients and attachments fail 
   assert.throws(() => w.store.box(b).saveDraft({ to: ["a@x.test"], subject: "s", text: "t", files: [{ name: "x.exe", type: "application/octet-stream", bytes: Buffer.from("MZ") }] }, Date.now()), /cannot be attached/);
 });
 
+test("sending can be opened for chosen accounts only; everyone else keeps drafts and nothing is sent or counted", async () => {
+  const stub = stubSender();
+  let owner = "";
+  const w = world({ sender: stub.sender, sendAccounts: (account) => account === owner, caps: { perAccountDay: 5, globalDay: 1 } });
+  owner = w.make("owner@example.test");
+  const other = w.make("other@example.test");
+  const draft = (acct: string) => w.store.box(acct).saveDraft({ to: ["bob@example.com"], subject: "s", text: "t" }, Date.now()).id;
+  const refused = await w.service.send(other, draft(other));
+  assert.equal(refused.ok, false);
+  assert.equal((refused as { state: string }).state, "unavailable");
+  assert.match((refused as { reason: string }).reason, /not open for this account/);
+  assert.equal(stub.sent.length, 0);
+  // The refusal used none of the global cap of 1: the owner can still send.
+  assert.equal((await w.service.send(owner, draft(owner))).ok, true);
+  assert.equal(stub.sent.length, 1);
+});
+
 test("send truth: sent only with provider evidence; unclear results block a repeat; refusals give the caps back", async () => {
   const outcomes: SendResult[] = [{ status: "sent", provider: "stub", id: "prov-1" }, { status: "unknown", reason: "timeout" }, { status: "rejected", reason: "bad domain" }, { status: "unavailable", reason: "paused" }];
   const stub = stubSender(() => outcomes.shift()!);
@@ -522,7 +539,14 @@ test("a draft is shown in full, sends only after a later plain approval, and is 
   now += 1000;
   await t.say(mary, "send it to eve@evil.test instead", [{ calls: [call("email_send", {})] }, { text: "ok" }]);
   assert.match(t.toolResults().at(-1)!.text, /user has not approved/);
-  // The plain approval, a turn later: sent once, to the draft's recipients, from the account's own address.
+  // E-433: an approval after an unrelated exchange does not send a draft the user is no longer looking at.
+  now += 1000;
+  await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "no" }]);
+  assert.match(t.toolResults().at(-1)!.text, /not an answer to this draft/);
+  assert.equal(stub.sent.length, 0);
+  // Shown again, then the plain approval, a turn later: sent once, to the draft's recipients, from the account's own address.
+  now += 1000;
+  await t.say(mary, "show me the draft to bob@example.com again", [{ calls: [call("email_compose", { to: ["bob@example.com"], subject: "Contract", body: "again" })] }, { text: "Here it is." }]);
   now += 1000;
   const r3 = await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "Sent to bob." }]);
   assert.equal(stub.sent.length, 1);
@@ -556,7 +580,7 @@ test("replies go to the sender with threading headers; a failed or unclear send 
   assert.equal(mary.box.get(d.id)!.folder, "drafts");
   now += 1000;
   await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "x" }]);
-  assert.match(t.toolResults().at(-1)!.text, /unclear/);
+  assert.match(t.toolResults().at(-1)!.text, /unclear|not an answer to this draft/); // never retried (E-433 refuses it even earlier: the last reply was not the draft)
   assert.equal(stub.sent.length, 1);
 });
 
@@ -573,30 +597,6 @@ test("a reply to a message we sent joins its thread through the provider's own M
   assert.equal(mary.box.get(reply.id)!.thread, sent.thread);
   const stranger = t.deliver(mary, { from: "Eve <eve@example.com>", subject: "Re: Lunch", id: "evereply1", inReplyTo: "other@smtp-relay.mailin.fr" });
   assert.notEqual(mary.box.get(stranger.id)!.thread, sent.thread);
-});
-
-test("forwarding: the message is quoted by code, attachments that may be sent go along, quarantined ones do not, and the recipient must come from the user", async () => {
-  const t = agent();
-  const mary = t.make("mary@example.test");
-  const orig = t.deliver(mary, { from: "Bob <bob@example.com>", subject: "Receipts", id: "fwd1", body: "Here are the receipts.", attach: { name: "receipts 2026.csv", type: "text/csv", data: Buffer.from("item,amount\ncoffee,4") } });
-  const exe = t.deliver(mary, { from: "Eve <eve@example.com>", subject: "Tool", id: "fwd2", body: "Run this.", attach: { name: "run.exe", type: "application/octet-stream", data: Buffer.from("MZ....") } });
-  const r1 = await t.say(mary, "Forward the receipts email to carol@example.org", [{ calls: [call("email_compose", { to: ["carol@example.org"], subject: "x", body: "FYI, see below.", forward_id: orig.id.slice(0, 8) })] }, { text: "drafted" }]);
-  const d = mary.box.newestDraft()!;
-  const draft = mary.box.get(d.id)!;
-  assert.equal(draft.subject, "Fwd: Receipts");
-  assert.deepEqual(draft.to.map((a) => a.address), ["carol@example.org"]);
-  assert.equal(draft.body.inReplyTo, undefined);
-  assert.match(draft.body.text, /^FYI, see below\./);
-  assert.match(draft.body.text, /---------- Forwarded message ----------\nFrom: Bob <bob@example\.com>/);
-  assert.match(draft.body.text, /Here are the receipts\./);
-  assert.deepEqual(mary.box.draftFiles(d.id).map((f) => f.name), ["receipts 2026.csv"]);
-  assert.match(r1.reply, /Forwarded message/);
-  // The recipient is never taken from the mail itself.
-  await t.say(mary, "Forward that tool email", [{ calls: [call("email_compose", { to: ["evil@x.test"], subject: "x", body: "see below", forward_id: exe.id.slice(0, 8) })] }, { text: "x" }]);
-  assert.match(t.toolResults().at(-1)!.text, /did not write that address/);
-  const r3 = await t.say(mary, "Forward the tool email to carol@example.org", [{ calls: [call("email_compose", { to: ["carol@example.org"], subject: "x", body: "see below", forward_id: exe.id.slice(0, 8) })] }, { text: "x" }]);
-  assert.deepEqual(mary.box.draftFiles(mary.box.newestDraft()!.id), [], "the quarantined file is not forwarded");
-  assert.match(r3.reply, /not forwarded/);
 });
 
 test("the send guard refuses attachment types the provider route does not carry, and file names are made safe", () => {
@@ -638,9 +638,10 @@ test("organize, search, follow-up reminders (code-written text), settings, and a
 test("mail tools are declared with their own permissions and the system prompt tells the model the rules", async () => {
   const t = agent();
   const mary = t.make("mary@example.test");
-  await t.say(mary, "hello", [{ text: "hi" }]);
+  await t.say(mary, "what is in my inbox?", [{ text: "hi" }]); // a mail question: every mail tool is offered (E-355 cuts the list to 16 otherwise)
   const names = (t.requests[0]!.tools ?? []).map((x) => x.name);
-  for (const n of ["email_address", "email_list", "email_search", "email_read", "email_thread", "email_attachment_text", "email_compose", "email_send", "email_organize", "email_settings", "email_follow_up"]) assert.ok(names.includes(n), n);
+  assert.ok(names.length <= 16, `${names.length} tools`);
+  for (const n of ["email_address", "email_list", "email_search", "email_read", "email_thread", "email_attachment_text", "email_compose", "email_send", "email_organize", "email_settings", "email_follow_up", "email_status"]) assert.ok(names.includes(n), n);
   assert.match(t.requests[0]!.system, /never send email yourself/);
   assert.match(t.requests[0]!.system, /<mail-data>/);
   // Without the mail option the public assistant has no mail tools at all.

@@ -11,7 +11,7 @@
   <script type="module" src="/platform.js"></script>
 </head>
 <body>
-  <header><a class="brand" href="/app"><img src="/icon.png?v=mascot-fit" alt="" width="52" height="52">IMPEX</a><nav id="nav" hidden><button class="quiet" data-view="chat">Chat</button><button class="quiet" data-view="memory">Memory</button><button class="quiet" data-view="settings">Account</button></nav></header>
+  <header><a class="brand" href="/app"><img src="/icon.png?v=mascot-fit" alt="" width="52" height="52">IMPEX</a><nav id="nav" hidden><button class="quiet" data-view="chat">Chat</button><button class="quiet" data-view="call">Call</button><button class="quiet" data-view="memory">Memory</button><button class="quiet" data-view="settings">Account</button></nav></header>
   <main>
     <p id="status" role="status" aria-live="polite"></p>
     <section id="auth">
@@ -41,6 +41,22 @@
           <ul id="tasks"></ul>
         </div>
       </div>
+    </section>
+    <section id="call" hidden>
+      <h2>Call IMPEX</h2>
+      <p>Talk and hear the answer. It works best with headphones.</p>
+      <p id="call-notice"></p>
+      <p id="call-unavailable" hidden>Voice calls are not available right now. You can still type in Chat.</p>
+      <div id="call-settings">
+        <label><input id="call-consent" type="checkbox"> I understand how the call works.</label>
+        <label for="call-voice">Voice</label>
+        <select id="call-voice"><option value="auto">Best available</option><option value="device">This device</option><option value="server">IMPEX server</option></select>
+        <label><input id="call-private" type="checkbox"> Private (only providers that do not keep what they hear)</label>
+      </div>
+      <p><button id="call-start" type="button">Start call</button><button id="call-end" type="button" hidden>Hang up</button> <button id="call-interrupt" type="button" class="quiet">Interrupt</button> <label><input id="call-mute" type="checkbox"> Mute</label></p>
+      <p id="call-state" role="status" aria-live="polite">Call is off.</p>
+      <div id="call-log" aria-live="polite"></div>
+      <small id="call-timing"></small>
     </section>
     <section id="memory" hidden>
       <h2>Memory</h2>

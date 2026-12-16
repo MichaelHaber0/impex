@@ -2,6 +2,7 @@
 // tool calls that try to run it.
 //   npm run business -- saunders                      set Saunders up (off, dry run, $0)
 //   npm run business -- import <id> <file.csv> ...    import order or signup exports
+//   npm run business -- import-optouts <id> [--apply]  carry the retired outreach engines' opt-outs into suppression (E-79); counts only without --apply
 //   npm run business -- status [id]                   counted report, no customer data
 //   npm run business -- stop [id] | resume [id]       emergency stop
 import fs from "node:fs";
@@ -10,6 +11,7 @@ import { createBusinessOs, unsafeReason } from "../business-os/index.ts";
 import { createSettings } from "../config/settings.ts";
 import { setupSaunders } from "../business-os/saunders.ts";
 import { buildReport, reportText } from "../business-os/report.ts";
+import { importLegacyOptOuts } from "../business-os/legacy-optouts.ts";
 
 const [command, first, ...rest] = process.argv.slice(2);
 const dataDir = path.resolve(process.env.IMPEX_DATA_DIR || "data");
@@ -35,6 +37,16 @@ try {
       }
       break;
     }
+    case "import-optouts": {
+      if (!first) throw new Error("Usage: business import-optouts <id> [--apply]");
+      const apply = rest.includes("--apply");
+      const r = importLegacyOptOuts(os.open(first).crm, dataDir, Date.now(), apply);
+      if (!r.found.salesJson && !r.found.ledger) console.log(`No old outreach files under ${dataDir} (data/business/sales.json, data/sales-operations/ledger.sqlite): nothing to carry over.`);
+      console.log(`${apply ? "Carried over" : "Would carry over"}: ${r.addresses} addresses (opted out or bounced), ${r.hashes} hashed opt-outs${apply ? `, ${r.customersMarked} known customers marked` : ""}.`);
+      console.log(`Left out on purpose: ${r.skipped.salesHashList} hash-only entries of sales.json (opt-outs and existing contacts are mixed, no reason kept) and ${r.skipped.ledgerOther} ledger rows that are not opt-outs.`);
+      if (!apply) console.log("Nothing was changed. Add --apply to carry them over.");
+      break;
+    }
     case "status": {
       for (const id of first ? [first] : os.ids()) console.log(reportText(buildReport(os.open(id), os, Date.now(), Date.now() - 7 * 86_400_000)), "\n");
       if (!os.ids().length) console.log("No business is set up yet.");
@@ -48,7 +60,7 @@ try {
       console.log(os.stop.resume({ ...(first ? { business: os.idOf(first) } : {}), owner: { via: "cli" } }) ? "Resumed." : "Nothing was stopped there.");
       break;
     default:
-      throw new Error("Commands: saunders | import <id> <files> | status [id] | stop [id] | resume [id]");
+      throw new Error("Commands: saunders | import <id> <files> | import-optouts <id> [--apply] | status [id] | stop [id] | resume [id]");
   }
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e));

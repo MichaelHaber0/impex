@@ -2,6 +2,7 @@
 // Groq's Orpheus when Michael has set one up. Plain fetch, no SDK. The chat window and Telegram voice notes
 // use this; when no speech service is available the window falls back to the browser's own voice.
 import type { Logger } from "../shared/logger.ts";
+import { chunk, cloudflareSpeak, DEFAULT_TTS_MODEL, neurons } from "./cloudflare-tts.ts";
 
 export interface VoiceOptions {
   groqApiKey?: string;
@@ -10,6 +11,8 @@ export interface VoiceOptions {
   localStt?: { url: string; model: string };
   /** Piper, the open-source voice that runs on this PC (data/piper): free, unlimited, nothing leaves the computer. Used first when present. */
   piper?: { exe: string; model: string | (() => string); pre?: string[]; serveUrl?: string };
+  /** Cloudflare Workers AI speech (ADR-0176): warm Aura voices on the free 10,000 Neurons a day; past that Cloudflare refuses, it never bills. Used after Piper and ElevenLabs, before Groq's Orpheus. */
+  cloudflare?: { accountId: string; apiToken: string };
   sttModel: string;
   ttsModel: string;
   ttsVoice: string;
@@ -17,7 +20,7 @@ export interface VoiceOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-export type SpeechEngine = "elevenlabs" | "groq" | "piper";
+export type SpeechEngine = "elevenlabs" | "groq" | "piper" | "cloudflare";
 
 export interface Voice {
   canTranscribe(): boolean;
@@ -106,7 +109,13 @@ export function createVoice(o: VoiceOptions): Voice {
     }
   }
 
-  const engine = (): SpeechEngine | undefined => (o.piper ? "piper" : o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs" : o.groqApiKey && !problem ? "groq" : undefined);
+  // Cloudflare rests until midnight UTC once it says no (its free Neurons are used up): the next engine then speaks.
+  let cloudflareRests = 0;
+  // Speech may spend 3,000 of the day's 10,000 Neurons (30%): the same free pool serves Cloudflare's chat models, and past it every Workers AI call fails until midnight UTC.
+  const CF_DAILY_NEURONS = 3_000;
+  let cloudflareSpent = { day: 0, neurons: 0 };
+  const cloudflareReady = () => Boolean(o.cloudflare) && Date.now() >= cloudflareRests;
+  const engine = (): SpeechEngine | undefined => (o.piper ? "piper" : o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs" : cloudflareReady() ? "cloudflare" : o.groqApiKey && !problem ? "groq" : undefined);
 
   return {
     canTranscribe: () => Boolean(o.localStt || o.groqApiKey),
@@ -142,7 +151,26 @@ export function createVoice(o: VoiceOptions): Voice {
     },
 
     async speak(text, signal) {
-      const which = engine();
+      let which = engine();
+      if (which === "cloudflare") {
+        try {
+          const day = Math.floor(Date.now() / 86_400_000);
+          if (cloudflareSpent.day !== day) cloudflareSpent = { day, neurons: 0 };
+          const pieces = chunk(text);
+          const cost = neurons(DEFAULT_TTS_MODEL, pieces.join("").length);
+          if (cloudflareSpent.neurons + cost > CF_DAILY_NEURONS) throw Object.assign(new Error("daily share of free Neurons used"), { status: 429 });
+          cloudflareSpent.neurons += cost;
+          const sig = signal ?? AbortSignal.timeout(30_000);
+          const parts: Buffer[] = [];
+          for (const piece of pieces) parts.push((await cloudflareSpeak({ ...o.cloudflare!, ...(o.fetch ? { fetch: o.fetch } : {}) }, piece, sig)).audio);
+          return { audio: Buffer.concat(parts), mime: "audio/mpeg" };
+        } catch (e) {
+          const status = (e as { status?: unknown }).status;
+          if (status === 429 || status === 403 || status === 402) cloudflareRests = (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000;
+          else cloudflareRests = Date.now() + 60_000; // an error: try the next engine for a minute
+          which = engine();
+        }
+      }
       if (!which) throw new VoiceError(problem ?? "No speech service is set up (ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID, or GROQ_API_KEY).", 501);
       const sig = signal ?? AbortSignal.timeout(60_000);
       if (which === "piper") {

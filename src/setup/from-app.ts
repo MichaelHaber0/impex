@@ -64,6 +64,7 @@ export function setupStatus(app: App): StatusReport {
     platform: process.platform,
     nodeVersion: process.versions.node,
     providers: app.modelProviders(),
+    privateRoutes: app.privateRoutes({ ollamaSeen: last?.findings.find((f) => f.id === "ollama-local")?.names ?? [] }),
     models: app.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, calls: m.calls, ...(m.reason ? { reason: m.reason } : {}) })),
     autonomy: app.autonomy(),
     pcControl: app.tools.groups().some((g) => g.name === "pc"),

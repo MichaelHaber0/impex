@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#151515">
-  <title>IMPEX</title>
+  <meta name="theme-color" content="#faf9f4">
+  <meta name="description" content="IMPEX is an AI workspace for planning tasks, organizing work, and deciding what gets approved next.">
+  <title>IMPEX — Off your list</title>
   <link rel="icon" href="/favicon.ico?v=mascot-fit" type="image/vnd.microsoft.icon">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=phone-mascot-2">
   <link rel="manifest" href="/manifest.webmanifest?v=mascot-fit">
@@ -12,11 +13,33 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header><a class="brand" href="/"><img src="/icon.png?v=mascot-fit" alt="" width="52" height="52">IMPEX</a><a id="download" href="/download/windows" hidden>Download for Windows</a></header>
+  <header class="site-header">
+    <div class="site-width header-inner">
+      <a class="brand" href="/" aria-label="IMPEX home"><img src="/icon.png?v=mascot-fit" alt="" width="36" height="36">IMPEX</a>
+      <nav aria-label="Site navigation">
+        <a id="download" href="/download/windows" hidden>Windows download</a>
+        <a class="nav-signin" href="/app">Sign in <span class="link-arrow" aria-hidden="true"></span></a>
+      </nav>
+    </div>
+  </header>
   <main>
+    <div id="marketing">
+      <section class="site-width hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">Off your<br><em>list.</em></h1>
+          <p class="lede">Meet IMPEX, the free AI assistant for your business to-dos.</p>
+          <a class="primary" href="#signin">Hand it over <span aria-hidden="true">→</span></a>
+        </div>
+        <figure class="scene" role="img" aria-label="The IMPEX mascot crossing a follow-up off a handwritten to-do list">
+          <div class="paper" aria-hidden="true"><b>To do</b><span>Follow up</span><span>Plan Monday</span><span>Sort inbox</span></div>
+          <div class="pencil" aria-hidden="true"></div>
+          <img class="character" src="/icon.png?v=mascot-fit" alt="">
+        </figure>
+      </section>
+    </div>
     <section id="signin" aria-labelledby="signin-title">
-      <h1 id="signin-title">Your own IMPEX.</h1>
-      <p>Sign up or sign in with your email and WhatsApp number.</p>
+      <h2 id="signin-title">Make it yours.</h2>
+      <p>Create an account or sign in using your email and WhatsApp number.</p>
       <form id="phone-form">
         <label for="email">Email address</label>
         <input id="email" type="email" autocomplete="email" maxlength="254" required>

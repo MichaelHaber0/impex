@@ -14,10 +14,9 @@ import { REMINDER_KIND, type ReminderPayload } from "../reminders.ts";
 import type { WebTurn } from "../web.ts";
 import type { MailMessage } from "./store.ts";
 import { oneLine, type MailService } from "./service.ts";
-import { canSendFile, safeFileName, SEND_FILE_BYTES } from "./send-limits.ts";
 
 /** What each mail tool may do and how often an account may use it a day (declared in conversation.ts through `declare`). */
-export const MAIL_ALLOWANCES = { email_address: 50, email_list: 200, email_search: 200, email_read: 300, email_thread: 100, email_attachment_text: 50, email_compose: 30, email_send: 15, email_organize: 300, email_settings: 20, email_follow_up: 20 } as const;
+export const MAIL_ALLOWANCES = { email_address: 50, email_list: 200, email_search: 200, email_read: 300, email_thread: 100, email_attachment_text: 50, email_compose: 30, email_send: 15, email_organize: 300, email_settings: 20, email_follow_up: 20, email_status: 100 } as const;
 
 const APPROVAL = new Set([
   "send", "send it", "send it now", "send that", "send this", "send the email", "send the draft", "send the reply", "send the message", "send email",
@@ -39,7 +38,8 @@ const composeInput = z.object({
   subject: z.string().trim().min(1).max(200).describe("Leave a short subject; for a reply it is made from the original."),
   body: z.string().trim().min(1).max(20_000),
   reply_to_id: z.string().trim().min(6).max(40).optional().describe("The id of the message being answered."),
-  forward_id: z.string().trim().min(6).max(40).optional().describe("The id of a message to forward. The original text and its sendable attachments are added by IMPEX; give the recipients in `to` and a short note in `body`."),
+  forward_id: z.string().trim().min(6).max(40).optional().describe("The id of a message to forward: its text (and, with attach_original, its safe attachments) go into the draft. The user must say who it goes to."),
+  attach_original: z.boolean().optional().describe("With forward_id: attach the original message's files that passed IMPEX's checks."),
   attach_files: z.boolean().optional().describe("Attach the files the user sent in this message and the documents made in this turn."),
 }).strict();
 const sendInput = z.object({ draft_id: z.string().trim().min(6).max(40).optional() }).strict();
@@ -48,6 +48,7 @@ const settingsInput = z.object({
   notify: z.enum(["off", "important", "all"]).optional().describe("Message the user in this chat when mail arrives: only important mail, all of it, or never."),
   daily_digest_hour_utc: z.number().int().min(0).max(23).nullable().optional().describe("Send a daily summary of unread mail at this UTC hour, or null to stop."),
 }).strict();
+const statusInput = z.object({ limit: z.number().int().min(1).max(10).default(5) }).strict();
 const followInput = z.object({ id: z.string().trim().min(6).max(40), in_days: z.number().int().min(1).max(60) }).strict();
 
 const EMAIL = /^[a-z0-9._%+'-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -66,7 +67,16 @@ export interface MailToolsOptions {
   now: () => number;
   /** Drafts made in this turn, rendered; the platform appends them to the user's reply so they are always seen. */
   previews: string[];
+  /**
+   * What IMPEX said last in this conversation, before the user's message of this turn (E-433). A send is approved only
+   * when that reply showed the draft being sent: a bare "yes" about something else, many messages later, sends nothing.
+   * Absent (a test that has no conversation): the check is skipped.
+   */
+  lastReply?: string | undefined;
 }
+
+/** A draft is shown whole: what the user approves is exactly what goes out. */
+export const MAX_DRAFT_CHARS = 9_000;
 
 const when = (t: number) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
 const who = (a: { name: string; address: string } | undefined) => a ? oneLine(a.name ? `${a.name} <${a.address}>` : a.address, 80) : "unknown sender";
@@ -169,27 +179,16 @@ export function mailTools(o: MailToolsOptions) {
 
   const compose: Tool<z.infer<typeof composeInput>> = {
     name: "email_compose",
-    description: "Write a draft email from the user's IMPEX address (to a new recipient, as a reply with reply_to_id, or forwarding a message with forward_id). The draft is NOT sent: the user sees it under your reply and approves it by answering 'send'. Never invent a recipient: use an address the user wrote, the sender being answered, or someone the user mailed before; otherwise ask.",
+    description: "Write a draft email from the user's IMPEX address (to a new recipient, or as a reply with reply_to_id). The draft is NOT sent: the user sees it under your reply and approves it by answering 'send'. Never invent a recipient: use an address the user wrote, the sender being answered, or someone the user mailed before; otherwise ask.",
     risk: "reversible", input: composeInput,
-    async run({ to, subject, body, reply_to_id, forward_id, attach_files }) {
+    async run({ to, subject, body, reply_to_id, forward_id, attach_original, attach_files }) {
+      if (reply_to_id && forward_id) throw new Error("A message is either a reply or a forward, not both.");
       let recipients: string[];
+      let fwdFiles: { name: string; type: string; bytes: Buffer }[] = [];
+      let text = body;
       let inReplyTo: string | undefined;
       let references: string[] = [];
       let subj = subject;
-      let text = body;
-      const forwarded: { name: string; type: string; bytes: Buffer }[] = [];
-      const notForwarded: string[] = [];
-      if (reply_to_id && forward_id) throw new Error("A message is either answered or forwarded, not both.");
-      const newRecipients = () => {
-        if (!to?.length) throw new Error("Who should it go to? I need an address from the user.");
-        const list = [...new Set(to.map((a) => a.toLowerCase()))];
-        for (const a of list) {
-          if (!EMAIL.test(a)) throw new Error(`“${oneLine(a, 60)}” is not a valid email address.`);
-          const said = o.userText.toLowerCase().includes(a);
-          if (!said && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
-        }
-        return list;
-      };
       if (reply_to_id) {
         const m = need(reply_to_id);
         const target = m.from?.address;
@@ -198,36 +197,31 @@ export function mailTools(o: MailToolsOptions) {
         if (to?.length && to.some((a) => a.toLowerCase() !== target)) throw new Error("A reply goes to the sender of the message; to write to someone else, start a new email.");
         if (m.body.messageId) { inReplyTo = m.body.messageId; references = [...m.body.references, m.body.messageId].slice(-20); }
         subj = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject || subject}`.slice(0, 200);
-      } else if (forward_id) {
-        // The quoted part is assembled here from the stored message, not written by the model; the recipient is never taken from it.
-        const m = need(forward_id);
-        if (m.folder === "drafts") throw new Error("A draft cannot be forwarded.");
-        recipients = newRecipients();
-        subj = /^fwd?:/i.test(m.subject) ? m.subject.slice(0, 200) : `Fwd: ${m.subject || subject}`.slice(0, 200);
-        text = [
-          body, "", "---------- Forwarded message ----------", `From: ${who(m.from)}`, `Date: ${when(m.at)} UTC`, `Subject: ${oneLine(m.subject || "(no subject)", 200)}`,
-          `To: ${m.to.map((a) => oneLine(a.address, 80)).join(", ") || "?"}`, "", m.body.text.slice(0, 40_000),
-        ].join("\n");
-        let total = 0;
-        for (const meta of m.body.attachments) {
-          const label = oneLine(meta.name, 60);
-          const file = box.attachment(m.id, meta.id);
-          const name = safeFileName(meta.name);
-          if (!file) notForwarded.push(`${label} (${meta.quarantine ? "quarantined" : "not available"})`);
-          else if (!canSendFile(name)) notForwarded.push(`${label} (type cannot be sent)`);
-          else if (forwarded.length >= 3 || total + file.bytes.length > SEND_FILE_BYTES) notForwarded.push(`${label} (too many or too large)`);
-          else { total += file.bytes.length; forwarded.push({ name, type: meta.type, bytes: file.bytes }); }
-        }
       } else {
-        recipients = newRecipients();
+        if (!to?.length) throw new Error(forward_id ? "Who should it be forwarded to? I need an address from the user." : "Who should it go to? I need an address from the user.");
+        if (forward_id) {
+          const m = need(forward_id);
+          // The original is someone else's text: it goes into the draft, so this turn counts as having read mail (nothing can be sent in it).
+          state.mailRead = true;
+          const ok = m.body.attachments.filter((a) => !a.quarantine);
+          if (attach_original) for (const a of ok.slice(0, 3)) { const f = box.attachment(m.id, a.id); if (f) fwdFiles.push({ name: a.name, type: a.type, bytes: f.bytes }); }
+          text = `${body}\n\n---------- Forwarded message ----------\nFrom: ${who(m.from)}\nDate: ${when(m.at)}\nSubject: ${oneLine(m.subject, 200)}\n\n${m.body.text.slice(0, 8000)}`;
+          subj = /^fwd?:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject || subject}`.slice(0, 200);
+        }
+        recipients = [...new Set(to.map((a) => a.toLowerCase()))];
+        for (const a of recipients) {
+          if (!EMAIL.test(a)) throw new Error(`“${oneLine(a, 60)}” is not a valid email address.`);
+          const said = o.userText.toLowerCase().includes(a);
+          if (!said && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
+        }
       }
       for (const a of recipients) if (a === box.address()) throw new Error("That is the user's own address.");
-      const files = [...(attach_files ? o.files() : []), ...forwarded];
+      if (text.length > MAX_DRAFT_CHARS) throw new Error(`The email is ${text.length} characters; the user is shown the whole draft before approving, and the limit is ${MAX_DRAFT_CHARS}. Shorten it.`);
+      const files = [...fwdFiles, ...(attach_files ? o.files() : [])];
       const d = box.saveDraft({ to: recipients, subject: subj.replace(/[\r\n]+/g, " ").slice(0, 200), text, ...(inReplyTo ? { inReplyTo } : {}), references, files }, o.now());
       o.previews.push([
         "Draft email (not sent yet)", `From: ${box.address()}`, `To: ${recipients.join(", ")}`, `Subject: ${d.subject}`,
-        ...(files.length ? [`Attachments: ${files.map((f) => oneLine(f.name, 60)).join(", ")}`] : []),
-        ...(notForwarded.length ? [`Attachments not forwarded: ${notForwarded.join(", ")}`] : []), "", text.slice(0, 3000), ...(text.length > 3000 ? ["[…]"] : []), "", "Reply “send” to send it, or tell me what to change.",
+        ...(files.length ? [`Attachments: ${files.map((f) => oneLine(f.name, 60)).join(", ")}`] : []), "", text, "", "Reply “send” to send it, or tell me what to change.",
       ].join("\n"));
       return "Draft saved. It is NOT sent. The user is shown the full draft under your reply; tell them to answer “send” to send it or what to change. Do not call email_send in this turn.";
     },
@@ -245,6 +239,10 @@ export function mailTools(o: MailToolsOptions) {
       if (draft_id && box.find(draft_id) !== draft.id) throw new Error("Only the newest draft can be sent.");
       if (o.now() - draft.at > 24 * 3_600_000) throw new Error("Not sent: that draft is more than a day old. Write it again so the user can check it.");
       if (draft.at >= o.turnStart) throw new Error("Not sent: this draft was made in this same turn and the user has not seen it yet.");
+      // E-433: the approval answers the draft IMPEX showed last, not any earlier draft with a later bare "yes".
+      if (o.lastReply !== undefined && !(o.lastReply.includes("Draft email (not sent yet)") && o.lastReply.includes(`Subject: ${draft.subject}`) && draft.to.every((a) => o.lastReply!.toLowerCase().includes(a.address.toLowerCase())))) {
+        throw new Error("Not sent: the user's last message was not an answer to this draft. Show the draft again (email_compose) and wait for them to answer “send”.");
+      }
       const r = await o.service.send(o.account, draft.id);
       if (r.ok) return `Sent to ${r.to.join(", ")}. The provider (${r.provider}) accepted it with message id ${r.id.slice(0, 40)}. This confirms the provider took the message, not that the recipient read it.`;
       if (r.state === "unknown") throw new Error(`NOT CONFIRMED: ${r.reason} Do not tell the user it was sent, and do not try again.`);
@@ -261,7 +259,10 @@ export function mailTools(o: MailToolsOptions) {
         case "mark_read": box.setRead(m.id, true); return "Marked read.";
         case "mark_unread": box.setRead(m.id, false); return "Marked unread.";
         case "archive": box.move(m.id, "archive"); return "Archived.";
-        case "trash": return box.remove(m.id) === "trashed" ? "Moved to the trash (kept 30 days)." : "Deleted for good.";
+        case "trash":
+          // E-433: "trash" on a message already in the trash deletes it for good; that needs the user's own request.
+          if (m.folder === "trash" && tainted()) throw new Error("Not done: deleting for good needs the user's own request, not something read in mail.");
+          return box.remove(m.id) === "trashed" ? "Moved to the trash (kept 30 days)." : "Deleted for good.";
         case "spam": box.move(m.id, "spam"); return "Moved to spam.";
         case "not_spam": case "restore": box.move(m.id, m.direction === "out" ? "sent" : "inbox"); return "Moved back.";
         case "delete_forever":
@@ -284,6 +285,23 @@ export function mailTools(o: MailToolsOptions) {
     },
   };
 
+  const status: Tool<z.infer<typeof statusInput>> = {
+    name: "email_status", description: "Whether sending email works right now, and what happened to the user's recent sent emails: accepted by the provider, delivered, delivered to only some recipients, or failed.",
+    risk: "read_only", untrustedOutput: true, input: statusInput,
+    async run({ limit }) {
+      const ready = await o.service.outboundReady();
+      const sends = box.sends(limit);
+      const lines = sends.map((s) => {
+        const msg = box.get(s.message);
+        const d = s.state === "sent" ? box.deliveryOf(s.message) : undefined;
+        const outcome = s.state !== "sent" ? `not sent (${s.state})` : !d || d.state === "dispatched" ? "accepted by the provider, delivery not confirmed yet" : d.state === "delivered" ? "delivered" : d.state === "partial" ? `delivered to ${d.confirmed ?? "some"} recipients, the rest failed` : "FAILED, not delivered";
+        return `${when(s.at)} · to ${msg ? msg.to.map((a) => oneLine(a.address, 60)).join(", ") : "?"} · “${oneLine(msg?.subject || "(no subject)", 60)}” · ${outcome}`;
+      });
+      const head = ready ? "Sending email is set up and available." : "Sending email is NOT available right now (not set up, stopped to protect the free credit, or the provider is unavailable); drafts are saved and nothing is sent.";
+      return read("sent mail status", [head, ...(lines.length ? lines : ["No emails have been sent yet."])].join("\n"));
+    },
+  };
+
   const follow: Tool<z.infer<typeof followInput>> = {
     name: "email_follow_up", description: "Remind the user in this chat to follow up on an email after some days. The reminder text is fixed by IMPEX.",
     risk: "reversible", noReplay: true, input: followInput,
@@ -299,5 +317,5 @@ export function mailTools(o: MailToolsOptions) {
     },
   };
 
-  return { address, list, search, read: readTool, thread, attachmentText, compose, send, organize, settings, follow };
+  return { address, list, search, read: readTool, thread, attachmentText, compose, send, organize, settings, follow, status };
 }

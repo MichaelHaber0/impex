@@ -103,21 +103,30 @@ export async function checkUi(base: string, token: string, o: { chrome?: string;
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: o.width ?? 1280, height: o.height ?? 860, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: RECORD_ERRORS });
 
-    const load = async () => {
-      await cdp!.send("Page.navigate", { url: `${base}/#token=${token}` });
-      for (let i = 0; i < 60; i++) {
+    // E-170 (2026-12-09): each load is a new document (a changed query; the same address with only a new #hash would
+    // stay on the old page), and nothing is clicked until the app's own last line has run (`appReady`). Before, the
+    // wait gave up after 6 s and clicked anyway: on a cold Windows runner app.js had not run yet, so every button
+    // "did nothing" (CI, 2026-12-03 and 2026-12-05). A slow start is waited for; one that never ends is its own problem.
+    let loads = 0;
+    const load = async (): Promise<boolean> => {
+      await cdp!.send("Page.navigate", { url: `${base}/?ui-check=${++loads}#token=${token}` }, 45_000);
+      const until = Date.now() + (o.timeoutMs ?? 30_000);
+      while (Date.now() < until) {
         await sleep(100);
-        const ready = await evaluate<boolean>(cdp!, `document.readyState === "complete" && !!document.getElementById("view-chat")`).catch(() => false);
-        if (ready) break;
+        const ready = await evaluate<boolean>(cdp!, `document.readyState === "complete" && document.documentElement.dataset.appReady === "1"`).catch(() => false);
+        if (ready) { await sleep(300); return true; } // the app's first fetches
       }
-      await sleep(600); // the app's first fetches
+      const errors = await evaluate<string[]>(cdp!, "window.__uiErrors || []").catch(() => [] as string[]);
+      problems.push(`the app did not finish starting within ${Math.round((o.timeoutMs ?? 30_000) / 1000)} s (its script never reached its last line)` +
+        (errors.length ? `; the page reported: ${[...new Set(errors)].slice(0, 3).map((e) => e.slice(0, 200)).join(" | ")}` : ""));
+      return false;
     };
-    await load();
+    if (!(await load())) return { ok: false, problems, checked }; // nothing to click (finally still closes Chrome)
     const buttons = await evaluate<{ i: number; view: string; label: string; shown: boolean; x: number; y: number }[]>(cdp, FIND_BUTTONS);
     const shown = buttons.filter((b) => b.shown && b.view !== "chat");
     if (!shown.length) problems.push("no button that opens a page is on screen");
     for (const b of shown) {
-      await load(); // each from a fresh start, so one broken page cannot hide or cause another's failure
+      if (!(await load())) break; // each from a fresh start, so one broken page cannot hide or cause another's failure
       const name = `the "${b.label || b.view}" button`;
       if (!(await evaluate<boolean>(cdp, HIT(b.i, b.x, b.y)))) { problems.push(`${name} is covered by something else: a click does not reach it`); continue; }
       await click(cdp, b.x, b.y);

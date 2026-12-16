@@ -1,0 +1,9 @@
+tasks 3 {"failed":1,"done":2}; model calls 45; tool calls 39 (4 failed); chars sent 4.91M; tokens in/out 390221/14766; wall 10 min
+models: {"gemini/gemini-3.5-flash-lite":3,"gemini/gemini-flash-lite-latest":2,"kilo/reflection/beam-contributor":2,"kilo/stealth/glyph-cluster":2,"kilo/meta/muse-ember-1.1:free":1,"kilo/recursive/flint-v1.1:free":1}
+tools: run_command 10, shell 9(3 failed), list_dir 5, write_file 5, read_file 4(1 failed), load_tools 3, workspace_open 2, screenshot 1
+top errors:
+  1x read_file: Tool read_file failed: ENOENT: no such file or directory, stat 'C:\Users\Mikej\OneDrive\Desktop\impex-core-gam
+  1x task: All model providers failed. Every model is at its limit; the first is free again in about 23 minutes.
+  1x shell: exit code 1 stderr: At line:1 char:336 + ... exe -c "import ast,sys; ast.parse(open('main.py').read())" && ech
+  1x shell: exit code 1 stderr: At line:1 char:260 + ... pex-core-gamebench\workspace\game-benchmark\nexus-survivor && ven
+  1x shell: exit code 1 stderr: Get-Process : Cannot find a process with the name "NexusSurvivor". Verify the process name

@@ -15,6 +15,7 @@ import fs from "node:fs";
 import { z } from "zod";
 import { runProcess, childEnv } from "../tools/builtin/pc.ts";
 import { shellArgv } from "../tools/builtin/processes.ts";
+import { redactValue } from "../shared/logger.ts";
 
 export const HOOK_EVENTS = ["before_tool", "after_tool", "task_end", "task_failed"] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
@@ -89,7 +90,7 @@ export function createHooks(o: HooksOptions): Hooks {
   const matching = (event: HookEvent, tool?: string) => current().filter((h) => h.event === event && (!h.match || (tool !== undefined && h.match.test(tool))));
 
   async function run(h: Hook, event: HookEvent, input: Record<string, unknown>): Promise<{ code: number | null; out: string } | undefined> {
-    const json = o.redact(JSON.stringify({ event, ...input }));
+    const json = JSON.stringify(redactValue({ event, ...input }, o.redact));
     const argv = shellArgv(h.command, o.platform);
     try {
       const r = await runProcess(argv.file, argv.args, {

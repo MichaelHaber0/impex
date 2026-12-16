@@ -76,3 +76,31 @@ test("a successful turn still counts against the allowance", async () => {
   assert.equal(r.limited, "user-limit");
   s.done();
 });
+
+// Owner, 2026-12-09: "every time I text IMPEX I get ... You have used today's free AI allowance". His account had used
+// 25 of 25 requests: every tool round of every message counted as one.
+const toolThenAnswer = () => {
+  let n = 0;
+  return async () => (++n % 3 === 0 ? ok("done") : { ...ok(""), toolCalls: [{ id: `t${n}`, name: "calculate", input: { expression: "1+1" } }] });
+};
+
+test("one message is one request of the user's allowance, however many tool rounds it takes", async () => {
+  const s = setup(toolThenAnswer(), 2);
+  const a = await s.platform.chat.turn(s.account, s.conversation, "what is 1+1, twice");
+  const b = await s.platform.chat.turn(s.account, s.conversation, "and once more");
+  assert.equal(a.limited, undefined, a.reply);
+  assert.equal(b.limited, undefined, `the second message was refused: ${b.reply}`);
+  const c = await s.platform.chat.turn(s.account, s.conversation, "a third");
+  assert.equal(c.limited, "user-limit", "the third message is past an allowance of two");
+  s.done();
+});
+
+test("an account the operator exempted is never told it used today's allowance", async () => {
+  const s = setup(async () => ok("hi"), 1);
+  s.platform.control.update("test", { unlimitedAccounts: [s.account] });
+  for (let i = 0; i < 4; i++) {
+    const r = await s.platform.chat.turn(s.account, s.conversation, `hello ${i}`);
+    assert.equal(r.limited, undefined, `message ${i}: ${r.reply}`);
+  }
+  s.done();
+});

@@ -47,7 +47,7 @@ export interface ContactStore {
 }
 
 export const CONTACTS_GROUP = "contacts";
-export const CONTACTS_DESCRIPTION = "people and companies Michael deals with: who they are, emails and phones, how they connect, notes and the last contact";
+export const CONTACTS_DESCRIPTION = "people and companies Michael deals with: emails and phones, notes, last contact";
 
 const NOTES_MAX = 40;
 const low = (s: string) => s.trim().toLowerCase();
@@ -238,7 +238,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
   const forgetInput = z.object({ who }).strict();
   const forget: Tool<z.infer<typeof forgetInput>> = {
     name: "contact_forget",
-    description: "Delete a contact.",
+    description: "Delete a saved contact (by name, email or id) from the contact book.",
     risk: "reversible",
     group: CONTACTS_GROUP,
     privateOutput: true,

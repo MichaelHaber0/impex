@@ -152,3 +152,15 @@ test("a stop file that cannot be read stops everything, never the other way roun
   assert.equal(stop.resume({ owner: OWNER }), true, "the owner clears it");
   assert.equal(stop.stopped("bolt"), undefined);
 });
+
+test("E-390: a business needs only a name: its id is made from it and never collides", () => {
+  const reg = new BusinessRegistry(tmp(), () => T0);
+  assert.equal(reg.idFor("Blue Door Bakery"), "blue-door-bakery");
+  reg.create({ id: reg.idFor("Blue Door Bakery"), name: "Blue Door Bakery" });
+  assert.equal(reg.idFor("Blue Door Bakery"), "blue-door-bakery-2");
+  assert.equal(reg.idFor("  Café Münch & Söhne!! "), "cafe-munch-sohne");
+  assert.match(reg.idFor("123"), /^[a-z][a-z0-9-]{1,39}$/);
+  assert.match(reg.idFor("日本語"), /^[a-z][a-z0-9-]{1,39}$/);
+  assert.match(reg.idFor("x".repeat(200)), /^[a-z][a-z0-9-]{1,39}$/);
+  for (const name of ["Blue Door Bakery", "Café Münch", "A", "9 lives"]) reg.create({ id: reg.idFor(name), name: name.length < 2 ? "AA" : name });
+});

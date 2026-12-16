@@ -1,0 +1,30 @@
+{
+ "frames": 2692,
+ "fps_avg": 60.0,
+ "frame_ms_avg": 16.66,
+ "frame_ms_p95": 17.0,
+ "frame_ms_p99": 18.0,
+ "update_ms_avg": 0.85,
+ "draw_ms_avg": 2.93,
+ "slow_frames": 5,
+ "seconds": 45.0,
+ "peak": {
+  "enemies": 22,
+  "bullets": 31,
+  "particles": 132
+ },
+ "sectors": [
+  11
+ ],
+ "start_sector": 11,
+ "version": "1.0.0",
+ "screenshots": [
+  "C:\\Users\\Mikej\\impex-bench-data\\vl-exe-final\\screenshots\\voidline-20261210-002515.png",
+  "C:\\Users\\Mikej\\impex-bench-data\\vl-exe-final\\screenshots\\voidline-20261210-002531.png"
+ ],
+ "display": [
+  1920,
+  1080
+ ],
+ "fullscreen": true
+}

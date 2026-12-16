@@ -31,6 +31,17 @@ test("schedule_task: in_seconds is a delay from now, shown in Michael's local ti
   await assert.rejects(schedule!.run({ message: "x", in_seconds: 60, at: "2026-11-24T20:30:00-05:00" } as never, ctx), /not both/);
 });
 
+test("E-389: at and in_seconds that name the same moment are accepted (the clock time wins); different moments are refused with both", async () => {
+  const s = createSchedule(file(), () => T0);
+  const [schedule] = scheduleTools(s);
+  // live run 2026-12-12: "remind me tomorrow at 9am" came with both, the refusal cost a retry and the task ended incomplete
+  const out = String(await schedule!.run({ message: "Call the dentist.", in_seconds: 3600, at: "2026-11-24T21:21:30-05:00" } as never, ctx));
+  assert.match(out, /once at Tue, Nov 24, 9:21 PM EST/);
+  assert.equal(s.list()[0]!.nextRunAt, new Date(Date.parse("2026-11-24T21:21:30-05:00")).toISOString());
+  await assert.rejects(schedule!.run({ message: "y", in_seconds: 3600, at: "2026-11-24T23:30:00-05:00" } as never, ctx), /not both: they name different moments \(at is 2026-11-24T23:30:00-05:00, in_seconds 3600 from now is 2026-11-24T21:21:00-05:00\)/);
+  assert.equal(s.list().length, 1, "nothing was added for the refused call");
+});
+
 test("schedule_task: a time in the past says what time it is now; at without an offset is Michael's local time", async () => {
   const s = createSchedule(file(), () => T0);
   const [schedule] = scheduleTools(s);
@@ -306,4 +317,19 @@ test("one Telegram listener per bot on a computer, whatever the data folder; the
   assert.doesNotMatch(fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join(" "), /SECRET/);
   (first as () => void)();
   assert.equal(typeof takeTelegramLock(token, dir, process.pid + 1), "function", "free again once released");
+});
+
+test("E-700 review: a scheduled result the courier called a duplicate is not sent again by the email/SMS fallback", async () => {
+  const { app } = testApp({ gemini: [{ reply: "Prices are the same." }, { reply: "Prices are the same." }] });
+  const reached: string[] = [];
+  app.notifier.addChannel({ name: "phone", priority: 10, kind: "push", async send(text) { reached.push(text); return { state: "accepted" }; } });
+  let now = T0;
+  const s = createSchedule(file(), () => now);
+  s.add({ objective: "Check the prices", at: T0 - 1000, repeat: "hourly" });
+  const run = () => runDueJobs(app, s, { deliver: async () => {}, signal: new AbortController().signal });
+  await run();
+  assert.equal(reached.length, 1);
+  now += 3_600_000 + 2000;
+  await run(); // the same words an hour later: a duplicate inside the courier's window
+  assert.equal(reached.length, 1, `the phone heard it once: ${JSON.stringify(reached)}`);
 });

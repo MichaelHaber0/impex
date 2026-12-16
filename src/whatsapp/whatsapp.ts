@@ -129,8 +129,10 @@ interface WaPayload { entry?: Array<{ changes?: Array<{ value?: { metadata?: { p
 
 export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<WhatsAppServer> {
   const hub = createChatHub<string>(app, {
+    ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "whatsapp", signal: opts.signal, mapFile: path.join(app.config.dataDir, "whatsapp.json"), queueFile: path.join(app.config.dataDir, "whatsapp-queue.json"),
     sendOne: (to, text) => opts.api.sendText(to, text),
+    ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     ...(opts.api.sendFile ? { sendFile: (to: string, file: string, caption?: string) => opts.api.sendFile!(to, file, caption) } : {}),
   });
   /** A voice note becomes text; a photo is shown to the model; any other file is saved to workspace/inbox. */

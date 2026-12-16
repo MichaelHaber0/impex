@@ -26,6 +26,7 @@ import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
+import { deriveRecoveries } from "./memory/corrections.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
@@ -38,14 +39,15 @@ import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshT
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
-import { createGoalStore, type GoalStore } from "./goals/store.ts";
+import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
+import { createHalt, type Halt } from "./shared/halt.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
 import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
 import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
-import { delegateTool, teamTool } from "./brain/delegate.ts";
+import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
 import { ultracodeTool } from "./brain/ultracode.ts";
 import { healthTool } from "./automations/health.ts";
 import { cloudflarePagesTool, sitesTools } from "./http/sites.ts";
@@ -53,7 +55,10 @@ import { syncTarget } from "./cli/sync.ts";
 import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
-import { createLogger, type Logger } from "./shared/logger.ts";
+import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
+import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
+import { guardEngineFolder } from "./tools/engine-folder.ts";
+import { setOwnGitOwners } from "./tools/builtin/trust.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -75,9 +80,13 @@ import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
 import { withPlaybookHolds } from "./playbooks/gate.ts";
+import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from "./models/private-routes.ts";
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
+import { ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION, adapterTools, createAdapterStore } from "./capabilities/adapters.ts";
+import { capabilityEntries, describeRoute, routeFor } from "./capabilities/registry.ts";
+import { categoryOf, createStrategyLedger, type Category } from "./strategy/ledger.ts";
 import { selfStatusTool } from "./self/status.ts";
 import { checkHealth, healthText } from "./automations/health.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
@@ -85,7 +94,15 @@ import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
 import { createProcessManager, processTools, type ProcessManager } from "./tools/builtin/processes.ts";
-import { createHooks } from "./hooks/hooks.ts";
+import { createHooks, type Hooks } from "./hooks/hooks.ts";
+import { SITE_DESCRIPTION, SITE_GROUP, SITE_PROMPT, siteTools } from "./sitebuilder/tools.ts";
+import { BIZOPS_DESCRIPTION, BIZOPS_GROUP, BIZOPS_PROMPT, bizopsTools } from "./bizops/tools.ts";
+import { repairCover } from "./maintenance/grant.ts";
+import type { ActionCall } from "./directives/store.ts";
+import { createMaintenance } from "./maintenance/cycle.ts";
+import { maintenanceCycleJob } from "./maintenance/job.ts";
+import { MAINTENANCE_DESCRIPTION, MAINTENANCE_GROUP, maintenanceTools } from "./maintenance/tools.ts";
+import { scopeRefusal, type Scope } from "./pc-scopes.ts";
 import { WorkspaceBrowsers } from "./workspace/browser.ts";
 import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
 import { CapabilityRegistry } from "./workspace/capabilities.ts";
@@ -104,16 +121,27 @@ import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { createEngine, type Engine, type Signal } from "./proactive/engine.ts";
+import { proactiveTools } from "./proactive/tools.ts";
+import { createRecovery, type Recovery } from "./recovery/store.ts";
+import { createStandingStore, type StandingStore } from "./authz/store.ts";
+import { standingGate } from "./authz/gate.ts";
+import { authzTools, applyAuthMessage, revokedNote } from "./authz/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
 import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
+import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
+import { createResearchCache } from "./research/cache.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
+import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
+import { createQuiet, type Quiet } from "./notify/quiet.ts";
+import { localZone } from "./scheduler/time.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
@@ -121,19 +149,27 @@ import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
-import { hiddenInput } from "./shell/hidden.ts";
+import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
+import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
 import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
 import { createConnectionSetup, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
+import { createObserver, type Observer } from "./observer/observer.ts";
+import { OBSERVE_DESCRIPTION, OBSERVE_GRANTED, OBSERVE_GROUP, observerTools } from "./observer/tools.ts";
 import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
 import type { Autonomy } from "./governor.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
 
 export interface App {
   config: Config;
+  /** The owner's own iMessage line, once its channel runs (E-357): what the web chat can say about it. */
+  imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
+  /** The record and review of Michael's own conversations (ADR-0185); absent when IMPEX_SESSION_LOG is off. */
+  sessionLog?: SessionLog;
   /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
   machines: Machines;
   orchestrator: Orchestrator;
@@ -161,6 +197,8 @@ export interface App {
   schedules: ScheduleService;
   /** Long-running background goals (data/goals.json). */
   goals: GoalStore;
+  /** Michael's emergency stop (ADR-0200): while on, nothing that changes anything runs. */
+  halt: Halt;
   /** Daily prompted workflows (data/workflows.json). */
   workflows: WorkflowStore;
   /** Passphrase-locked local store for user credentials (data/vault.json). */
@@ -186,6 +224,8 @@ export interface App {
   ledger: Ledger;
   /** Every model in the rotation with its state, limits and use, in the order they are tried. */
   models(): ModelRow[];
+  /** Which route can take Michael's private business data right now, and what he can add for free when none can (E-610, ADR-0221). */
+  privateRoutes(o?: { ollamaSeen?: readonly string[] }): PrivateRoutesReport;
   /** Every provider IMPEX knows: on or off, and how to switch it on. Never includes a key. */
   modelProviders(): ProviderRow[];
   /** Curated model cards and their current runtime status. */
@@ -204,8 +244,20 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** Quiet hours (ADR-0223). */
+  quiet: Quiet;
+  /** The switch, consent and audit log of controlling his PC from the phone (ADR-0181). On the server that has the bridge. */
+  pcControl?: PcControl;
+  /** What a job from Michael's phone may touch on this computer (ADR-0254): set per conversation by the HTTP route, enforced in the registry. */
+  pcScopes: { set(sessionId: string, scopes: readonly Scope[] | undefined): void };
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
+  /** What Michael allowed in advance, per mission (ADR-0244). */
+  standing: StandingStore;
+  /** Failure streaks, bounded retries and what each failure taught (ADR-0243). */
+  recovery: Recovery;
+  /** Scores what IMPEX notices against what Michael already has, and tells him only the worthwhile ones (ADR-0242). */
+  proactive: Engine;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
   mutes: MuteStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
@@ -236,6 +288,8 @@ export interface App {
   /** Hosted services IMPEX is connected to (data/connections.json). */
   connections: Connections;
   connectionSetup: ConnectionSetup;
+  /** Watch-only connections (ADR-0186): API tokens, feeds, a mailbox, a webhook; they can read, never change. */
+  observer: Observer;
   /** The local web server's address once it is listening (sign-ins come back to it), or undefined. */
   setLocalUrl(url: string | undefined): void;
   localUrl(): string | undefined;
@@ -451,6 +505,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
 }
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
+  setOwnGitOwners(config.ownGitOwners);
   const secrets = [
     config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
@@ -554,6 +609,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
   const settings = createSettings(path.join(config.dataDir, "settings.json"));
+  // What past tasks showed, by kind of task (ADR-0252): counts only, never the words of a task.
+  const strategy = createStrategyLedger({ file: path.join(config.dataDir, "strategy.jsonl"), warn: (detail) => logger.warn("strategy_ledger", { detail }) });
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
@@ -565,6 +622,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ledger,
     switchAt: config.switchAt,
     codeScore: (k) => codeScores[k] ?? 0,
+    taskScore: (k, category) => strategy.modelScore(k, category as Category),
     quickTimeoutMs: 20_000, // a model slower than this is passed over while another can answer (ADR-0032)
     timeoutMs: config.timeoutMs,
     dailyBudgetUsd: config.dailyBudgetUsd,
@@ -685,7 +743,21 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The ways IMPEX reaches Michael by itself (ADR-0020); the runtime settings are read before the router is made.
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
-  const notifier = createNotifier({ inbox, logger });
+  const quiet = createQuiet({ file: path.join(config.dataDir, "quiet-hours.json"), zone: localZone(), ...(config.quietHours ? { initial: config.quietHours } : {}), now });
+  // The courier (ADR-0240) decides whether, when and how often a message goes out, and keeps the history; goals exist a little later.
+  let goalsRef: GoalStore | undefined;
+  const courier = createCourier({
+    file: path.join(config.dataDir, "notify-history.json"), prefsFile: path.join(config.dataDir, "notify-prefs.json"), now,
+    redact: (t) => logger.redact(t), ratePerHour: config.notify.ratePerHour,
+    ...(config.notify.daily ? { daily: hhmmCron(config.notify.daily) } : {}), ...(config.notify.weekly ? { weekly: weeklyCron(config.notify.weekly) } : {}),
+    warn: (detail) => logger.warn("notify_history_problem", { detail }),
+    describeMission: (id) => goalsRef?.get(id)?.title,
+    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => `${g.title}: ${g.status === "blocked" ? `waiting for you (${(g.needs ?? "").slice(0, 80)})` : "working"}`),
+  });
+  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier });
+  // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.
+  const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
+  quietTimer.unref();
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
   const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
   // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
@@ -711,6 +783,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
     return approvals.ask("background", req, { context });
   };
+  // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
+  const pcControl = process.env.IMPEX_PC_TOKEN?.trim()
+    ? createPcControl({
+      dataDir: config.dataDir, now, warn: (detail) => logger.warn("pc_control_file", { detail }),
+      reachable: async () => {
+        try { return (await (overrides.fetch ?? globalThis.fetch)(`http://127.0.0.1:${BRIDGE_PORT}/health`, { signal: AbortSignal.timeout(4000) })).ok; } catch { return false; }
+      },
+    })
+    : undefined;
   let localUrl: string | undefined;
   let windowSeenAt = -Infinity;
   // The local open-source voice, when it has been installed into data/piper.
@@ -734,11 +815,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   const kokoro = kokoroOn ? { exe: kokoroPy, pre: [kokoroScript], model: "blend", serveUrl: `http://127.0.0.1:${kokoroPort}/` } : undefined;
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
+  const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
   const voice = createVoice({
     ...(piper ? { piper } : {}),
     ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
     ...(config.voice.enabled && config.secrets.elevenLabsApiKey && paidAllowed("elevenlabs") ? { elevenLabsApiKey: config.secrets.elevenLabsApiKey } : {}),
     ...(config.voice.enabled && config.voice.localStt ? { localStt: config.voice.localStt } : {}),
+    // Free Cloudflare voice for spoken replies (ADR-0176): only with the key and account the models already use.
+    ...(config.voice.enabled && cloudflareVoiceKey && config.cloudflareAccountId ? { cloudflare: { accountId: config.cloudflareAccountId, apiToken: cloudflareVoiceKey } } : {}),
     ...(config.voice.elevenLabsVoiceId ? { elevenLabsVoiceId: config.voice.elevenLabsVoiceId } : {}),
     sttModel: config.voice.sttModel, ttsModel: config.voice.ttsModel, ttsVoice: config.voice.ttsVoice, logger,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
@@ -747,6 +831,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const lists = createLists(path.join(config.dataDir, "lists.json"));
+  /** E-93: the conversation already holds Michael's private business data, so private notes may be shown in it. */
+  const sessionHoldsPrivate = (id?: string): boolean => {
+    try { return Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
+  };
   const elsewhere = (current?: string, request?: string): string => {
     try {
       return recentElsewhere(sessions, current, now(), request);
@@ -782,6 +870,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     else { fence = tried; logger.info("fence_on", {}); }
   }
   setFence(fence);
+  // The in-process tools also check the file they actually opened, so a link swapped after the path check leads nowhere (E-11).
+  setOpenCheck(fence ? (real, write) => hiddenPath(real, folders, write) : undefined);
   const guard = fence ? (name: string, input: unknown, risk: Risk): string | undefined =>
     name === "pc_do" && currentTaskOrigin()?.unattended
       ? "Michael's PC is not fenced from his business rules, so only a task he started himself may be sent there."
@@ -807,7 +897,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const herePlace = machines.place();
   const handoff = herePlace === "computer" ? (cloudRunner ? "cloud_do" as const : undefined) : (process.env.IMPEX_PC_TOKEN?.trim() ? "pc_do" as const : undefined);
+  const halt = createHalt(path.join(config.dataDir, "halt.json"), now, (detail) => logger.warn("halt_file_problem", { detail }));
   const placed = (name: string, input: unknown, risk: Risk): string | undefined => {
+    // The emergency stop is enforced here, at the tool boundary, whoever asks and whatever the model was told (ADR-0200).
+    if (risk !== "read_only") { const stopped = halt.refusal("tool"); if (stopped) return stopped; }
     const t = tools.get(name);
     return placementRefusal({ name, group: t?.group, runsOnHost: t?.runsOnHost }, executionMode(), herePlace, handoff) ?? guard?.(name, input, risk);
   };
@@ -820,9 +913,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const customTools = config.selfImprove && (config.pcControl || serverOn)
     ? createCustomTools({ dir: path.join(config.dataDir, "tools"), cwd: path.resolve("workspace"), now, ...(overrides.scriptRunner ? { runner: overrides.scriptRunner } : {}) })
     : undefined;
+  // Adapters built for a capability no tool has (ADR-0251): reviewed, sandbox-tested, registered restricted. Same two switches as self-written tools.
+  const adapterStore = customTools ? createAdapterStore({ dir: path.join(config.dataDir, "adapters"), now, warn: (detail) => logger.warn("adapter_store", { detail }) }) : undefined;
   const reflecting = new Set<Promise<void>>();
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now, (detail) => logger.warn("schedule_file_problem", { detail }));
   const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now, (detail) => logger.warn("goals_file_problem", { detail }));
+  goalsRef = goals;
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.
@@ -881,14 +977,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       "create_artifact", "workspace_deliver",
-      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
+      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
-    const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now);
+    const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now, (detail) => logger.warn("sent_ledger_damaged", { detail }));
     const mail = access.gmail ? emailTools(mailAccounts, { ledger, ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
       ...t,
       run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
@@ -928,6 +1024,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
+  const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
   // itself until the owner registers and activates a business.
@@ -937,7 +1035,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Business playbooks hold what they prepare (sends, posts, payments) until Michael's own words ask for it (ADR-0101),
   // or a standing go-ahead he gave lets a playbook's routine sends run, a few a day (ADR-0105).
   const goAheads = createGoAheadStore({ dataDir: config.dataDir, now });
-  const gate = withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads);
+  // Which private-safe model route can answer (E-610): the same rotation the router uses, read when asked, never cached.
+  const privateReport = (o: { ollamaSeen?: readonly string[] } = {}): PrivateRoutesReport => privateRoutes({
+    ...(o.ollamaSeen?.length ? { ollamaSeen: o.ollamaSeen } : {}),
+    mode: settings.get().privateRouting ?? "strict",
+    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh"] as const).filter((id) => registry.has(id))),
+    models: router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) })),
+  });
+  // A task that is about to read mail, contacts or customer records is stopped first, plainly, while no model that keeps
+  // them private can answer: it used to read them, hold them, and only then find no model to think with (E-610).
+  const gate = withPrivateRouteHold(
+    withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads),
+    { isPrivateTool: (name) => tools.get(name)?.privateOutput === true, report: () => privateReport() },
+  );
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
@@ -953,20 +1063,65 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // set, else to the egress proxy this process itself must use, as on the server).
   const liveBrowsers = Number(process.env.IMPEX_WORKSPACE_BROWSERS);
   const upstreamProxy = process.env.IMPEX_WORKSPACE_PROXY?.trim() || egressProxy();
+  // The site builder's preview servers (127.0.0.1): their ports are the only local ones the workspace browser may open (E-490).
+  const previewPorts: number[] = [];
+  const siteClosers: Array<() => void> = [];
   const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers({
+    policy: { localPorts: previewPorts },
     ...(upstreamProxy ? { upstreamProxy } : {}),
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
+  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"), now: () => new Date(now()) });
+  // Business analyses that only read files in a workspace and write a report (ADR-0270): nothing is sent, paid or changed outside.
+  const bizops = bizopsTools({ store: workspaceStore, tenant: "owner", now: () => new Date(now()) });
+  // Watched products (ADR-0273): a health cycle, a repair goal under his standing permission, his own re-check, one message.
+  const maintenance = createMaintenance({
+    dataDir: config.dataDir, tenant: "owner",
+    roots: [path.join(config.dataDir, "workspaces", "owner"), overrides.workspaceOutputs ?? path.resolve("workspace", "outputs")],
+    workspaceRoot: path.join(config.dataDir, "workspaces", "owner"),
+    goals: {
+      create: (g) => goals.add({ title: g.title, objective: g.objective, ...(g.ask ? { ask: g.ask } : {}), maxRounds: g.maxRounds }),
+      status: (id) => goals.get(id)?.status,
+      find: (marker) => goals.list().find((g) => g.title.includes(marker))?.id,
+      needs: (id) => goals.get(id)?.needs,
+    },
+    notify: (text, o) => notifier.notify(text, { title: o.title, kind: "result", category: o.category, priority: o.priority, key: o.key, missionId: o.missionId, ...(o.skipChannels ? { skipChannels: o.skipChannels } : {}) }),
+    standing, recovery, now, everyMs: config.maintenance.everyMs,
+    warn: (d) => logger.warn("maintenance", { detail: d }),
+  });
+  const maintenanceJob = maintenanceCycleJob({ tenants: () => [maintenance], now, enabled: () => config.maintenance.enabled, halted: () => Boolean(halt.refusal("background")), warn: (d) => logger.warn("maintenance", { detail: d }) });
+  goals.watchAll((g) => maintenanceJob.goalChanged(g.id, g.status));
+  // A repair goal runs under the product's own grant, and only for what provably stays inside the product's folder (E-870, E-871, E-889).
+  const repairSubject = (mission: string, call: ActionCall): { job: string; call: ActionCall } | undefined => {
+    if (!config.maintenance.enabled) return undefined;
+    const pid = maintenance.productForGoal(mission);
+    const folder = pid ? maintenance.get(pid)?.folder : undefined;
+    return pid && folder ? repairCover(folder, maintenance.subjectOf(pid), call) : undefined;
+  };
   // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
+  // What a phone job may touch here (ADR-0254): a call outside the scopes the server sent is refused in code before any hook
+  // or approval, and a hook can never widen it.
+  const sessionScopes = new Map<string, readonly Scope[]>();
+  const scopedHooks: Hooks = {
+    ...hooks,
+    before: async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? hooks.before(tool, input, risk, sessionId),
+  };
+  // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
+  // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
+  const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...research.tools,
+    ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
-    ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -979,26 +1134,36 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...githubTools({ reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
-    ...listTools(lists).map(restrain),
+    ...listTools(lists).map(restrain).map((t) => ({ ...t, group: SCHEDULE_GROUP })), // to-do and grocery lists load with the schedule group (E-419)
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
-    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
+    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
+      token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+      ...(pcControl ? { control: pcControl } : {}),
+      // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
+      ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
+    })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
     // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
-    ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
-    ...workspace, ...webTools,
+    ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
+    ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks, paid: paidAllowed });
+  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
+  tools.describeGroup(SITE_GROUP, SITE_DESCRIPTION);
+  tools.describeGroup(BIZOPS_GROUP, BIZOPS_DESCRIPTION);
+  tools.describeGroup(MAINTENANCE_GROUP, MAINTENANCE_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
+  tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
+  tools.describeGroup(DELEGATION_GROUP, DELEGATION_DESCRIPTION);
   tools.describeGroup(DATA_GROUP, DATA_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
@@ -1008,9 +1173,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
+  tools.describeGroup(OBSERVE_GROUP, OBSERVE_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
-  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs for Michael: overview, customers, spending, reports, setup, and stopping a business");
+  tools.describeGroup(RESEARCH_GROUP, "research with checked sources");
+  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs: reports, customers, spending, lead and campaign review, setup, stop");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
   // Publishing websites (ADR-0071): on the server they are served from data/sites; from the PC they are sent there.
@@ -1023,7 +1190,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(remote ? { remote } : {}),
     }));
   }
-  tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), teamTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), ultracodeTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
+  {
+    const deps = {
+      router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens,
+      // A team is shown with what has been measured for this kind of job, so it is not mistaken for a better way (ADR-0252).
+      measure: (goal: string) => {
+        const v = strategy.teamVerdict(categoryOf(goal));
+        return v.verdict === "unproven" ? `a team has not been shown to beat one agent for this kind of job (${v.reason}).` : v.verdict === "use" ? `for this kind of job, ${v.reason}.` : `for this kind of job a team did worse than one agent (${v.reason}); do the next one yourself.`;
+      },
+      allowTool: (tool: string, sessionId: string | undefined) => !sessionId || !scopeRefusal(sessionScopes.get(sessionId), tool),
+    };
+    // Sub-agents load by the words that ask for them (E-419); ultracode keeps its place with the code tools.
+    tools.add([{ ...delegateTool(deps), group: DELEGATION_GROUP }, { ...teamTool(deps), group: DELEGATION_GROUP }, ultracodeTool(deps)]);
+  }
   const hostedConnections = createConnections({
     file: path.join(config.dataDir, "connections.json"), tools, logger, now, vault,
     redirectUri: () => (localUrl ? `${localUrl}/oauth/callback` : undefined),
@@ -1120,6 +1299,65 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     report: (text) => void notifier.deliver(text, { title: "Gmail" }).catch(() => {}),
   }));
   tools.add(connectionTools(connections, { fetch: overrides.fetch, setup: connectionSetup.request, canSetup: () => Boolean(localUrl) }));
+  // Watch-only connections (ADR-0186). A phone can open the setup link only when IMPEX has an address it can reach.
+  const observerBase = () => process.env.IMPEX_PUBLIC_URL?.trim() || localUrl;
+  // The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a mission, task or source he already
+  // has, and tells him only what is worth it, through the courier (priority, quiet hours, duplicates, rate limit).
+  let observerRef: { list(): Array<{ id: string; title: string }> } | undefined;
+  const HOUR = 3_600_000;
+  const proactive: Engine = createEngine({
+    dataDir: config.dataDir, now, enabled: () => config.proactive, warn: (d) => logger.warn("proactive", { detail: d }),
+    resolve: (s) => {
+      if (s.kind === "mission") { const g = goals.get(s.id); return g ? { title: g.title, active: g.status === "active" || g.status === "blocked" } : undefined; }
+      if (s.kind === "job") { const j = schedule.list().find((x) => x.id === s.id); return j ? { title: j.objective.slice(0, 60), active: true } : undefined; }
+      const src = observerRef?.list().find((x) => x.id === s.id);
+      return src ? { title: src.title, active: true } : undefined;
+    },
+    muted: (category) => courier.prefs().categories[category] === "off",
+    tell: (text, o) => notifier.notify(text, { title: o.title, category: o.category, priority: o.priority, key: o.key, ...(o.missionId ? { missionId: o.missionId } : {}), ...(o.deferrable ? { deferrable: true } : {}) }),
+    deadlines: () => goals.list().filter((g) => g.dueAt && (g.status === "active" || g.status === "blocked") && !g.paused).map((g) => ({ id: g.id, title: g.title, dueAt: g.dueAt! })),
+    signals: () => {
+      const out: Signal[] = [];
+      const t = now();
+      for (const g of goals.list()) {
+        if (g.status !== "active" && g.status !== "blocked") continue;
+        const idleH = (t - Date.parse(g.updatedAt)) / HOUR;
+        const subject = { kind: "mission" as const, id: g.id };
+        if (g.dueAt && Date.parse(g.dueAt) < t) out.push({ kind: "deadline", subject, key: `overdue:${g.id}`, text: `"${g.title}" is past its due date and is not finished.`, urgency: 1, benefit: 0.8, confidence: 1, risk: 0, resources: 0 });
+        else if (g.status === "blocked" && idleH >= 24) out.push({ kind: "blocked", subject, key: `waiting:${g.id}`, text: `"${g.title}" has been waiting for you for ${Math.round(idleH / 24)} day(s).`, urgency: 0.6, benefit: 0.7, confidence: 0.9, risk: 0, resources: 0 });
+        else if (g.status === "active" && !g.paused && !g.running && idleH >= 48) out.push({ kind: "stalled", subject, key: `stalled:${g.id}`, text: `"${g.title}" has had no progress for ${Math.round(idleH / 24)} day(s).`, urgency: 0.5, benefit: 0.6, confidence: 0.8, risk: 0.1, resources: 0.2, action: "I can pick it back up." });
+      }
+      for (const s of recovery.streaks()) {
+        if (!s.reported || !s.subject.startsWith("job:")) continue;
+        out.push({ kind: "failing", subject: { kind: "job", id: s.subject.slice(4) }, key: `failing:${s.subject}`, text: `"${s.what}" keeps failing (${s.kind}).`, urgency: 0.5, benefit: 0.6, confidence: 0.9, risk: 0.1, resources: 0.1, action: "I can look into the cause." });
+      }
+      return out;
+    },
+  });
+  goals.watchAll(() => proactive.arm());
+  proactive.arm();
+  maintenanceJob.start();
+  const observer: Observer = createObserver({
+    vault, file: path.join(config.dataDir, "observers.json"), hooksDir: path.join(config.dataDir, "observer-hooks"), baseUrl: observerBase, now,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    onEvent: (id) => {
+      const s = observer.list().find((x) => x.id === id);
+      if (!s) return;
+      // Counted, never read: what a webhook posted is untrusted. It waits for the summary unless he muted this.
+      const hour = new Date(now()).toISOString().slice(0, 13);
+      void proactive.ingest({ kind: "change", subject: { kind: "source", id }, key: `event:${id}:${hour}`, text: `New events arrived on "${s.title}". Say "Show me." to see them.`, urgency: 0.1, benefit: 0.3, confidence: 0.8, risk: 0, resources: 0 }).catch(() => {});
+    },
+  });
+  tools.add(proactiveTools(proactive, { enabled: () => config.proactive }));
+  observerRef = observer;
+  tools.add(observerTools(observer, { canSetup: () => Boolean(observerBase()) }));
+  workspaceCapabilities.addSource(() => observer.list().map((s) => ({
+    id: `observer:${s.id}`, kind: "connector" as const, cost: "free" as const,
+    does: `${s.title} (watch-only ${s.kind}): ${s.about}`,
+    status: () => s.lastError ? { state: "failed" as const, reason: s.lastError }
+      : s.needsVault ? { state: "unauthorized" as const, reason: "the vault is locked" }
+      : { state: "available" as const, reason: s.verified ? "connected; a real read succeeded" : "connected; not yet proven by a read" },
+  })));
 
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
   // A tool whose output is IMPEX's own (not third-party text): its error message may be shown to the reviewer.
@@ -1169,12 +1407,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
       return muteNote(mute, about);
     }
+    const revoked = applyAuthMessage(standing, text);
+    if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
     const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
     if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
     if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
-    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
+    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : "", revoked ? revokedNote(revoked) : ""].filter(Boolean);
     return notes.length ? notes.join("\n") : undefined;
   };
 
@@ -1182,6 +1422,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
+    standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
     directives: {
       gate,
       onOwnerMessage: (text, sessionId) => {
@@ -1200,6 +1441,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
     },
     onTaskRecord: (r) => {
+      strategy.record(r); // never throws
       try {
         hooks.taskEnded({ id: r.id, sessionId: r.sessionId, status: r.status, objective: r.objective, tools: r.steps.map((s) => s.tool) });
       } catch { /* a hook never fails a task */ }
@@ -1227,6 +1469,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         if (typeof name === "string") skills.outcome(name, r.status === "done");
       }
       if (!config.selfImprove || r.sessionId.startsWith("sub-")) return;
+      // A mistake fixed inside this very task is a lesson read straight from its steps (ADR-0258); no model is asked.
+      for (const l of deriveRecoveries(r, (name) => tools.get(name) !== undefined)) {
+        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned }).created) logger.info("lesson_learned", { from: "recovery" });
+      }
       // Reflection never delays or fails the reply: it runs afterwards and only ever adds a note or a proposal.
       if (correction) postmortem(correction.record, correction.text);
       else if (worthPostmortem(r)) postmortem(r);
@@ -1244,9 +1490,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => groupsFor(objective, tools.groups()),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).
-    groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
+    groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
@@ -1255,7 +1501,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, `${id}-${now()}.json`), JSON.stringify({ id, messages: replaced }), "utf8");
     },
-    onSessionUpdated: (s) => sessions.save(secrets.length ? (JSON.parse(logger.redact(JSON.stringify(s))) as typeof s) : s),
+    onSessionUpdated: (s) => sessions.save(secrets.length ? redactValue(s, (t) => logger.redact(t)) : s),
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
@@ -1278,7 +1524,21 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const browser = pcToken && process.platform !== "win32" && !overrides.browser
     ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
     : ownBrowser;
-  const closers: Array<() => void> = [() => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
+  // ADR-0185: every conversation of Michael's own chats is recorded (redacted, local) and reviewed for defects when it ends.
+  const sessionLog = config.sessionLog.enabled ? createSessionLog({
+    dir: config.sessionLog.dir, idleMs: config.sessionLog.idleMs, redact: (t) => logger.redact(t), now,
+    warn: (event, data) => logger.warn(event, data ?? {}),
+    // On the server, the findings also go to the PC's IMPEX through the bridge, where the executive controller reads them.
+    ...(process.env.IMPEX_PC_TOKEN?.trim() && process.platform !== "win32" && !overrides.browser ? { ship: async (review) => {
+      const res = await (overrides.fetch ?? fetch)(`http://127.0.0.1:${BRIDGE_PORT}/v1/session-findings`, {
+        method: "POST", headers: { authorization: `Bearer ${process.env.IMPEX_PC_TOKEN!.trim()}`, "content-type": "application/json" },
+        body: JSON.stringify(review), signal: AbortSignal.timeout(10_000),
+      });
+      return res.ok;
+    } } : {}),
+    onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
+  }) : undefined;
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1395,9 +1655,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
 
   const app: App = {
-    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
     mailAccounts, processes,
+    ...(pcControl ? { pcControl } : {}),
+    pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
     get gmail() {
       const account = connectionSetup.account();
       return account ? (account.gmail ? account.client : undefined) : legacyGmail;
@@ -1442,6 +1704,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         };
       });
     },
+    privateRoutes: privateReport,
     modelProviders() {
       const rows: ProviderRow[] = [
         { id: "groq", name: "Groq", on: registry.has("groq"), keyless: false, takesKey: true, keyUrl: "console.groq.com/keys", free: "free: fast open models, about 8,000 tokens a minute and 1,000 requests a day for each model", models: registry.has("groq") ? groqChain.map((m) => m.id) : [] },
@@ -1490,7 +1753,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!p) return undefined;
       const kind = p.kind === "lesson" ? "lesson" : "skill";
       if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self" });
-      else if (accept) skills.save(p.name, p.description, p.steps);
+      else if (accept) skills.save(p.name, p.description, p.steps, "model");
       return { saved: accept, kind };
     },
     settled: async () => {
@@ -1505,6 +1768,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     setRestarter: (fn) => void (restarter = fn),
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
+    ...(sessionLog ? { sessionLog } : {}),
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };
@@ -1520,7 +1784,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
       whatsapp: false,
     },
-  }))]);
+  }), {
+    // The closest tools for a job and what to do when none fits (ADR-0250); the registry is read at the time of the question.
+    find: (need) => {
+      const entries = [...capabilityEntries(app.tools.manifest(), strategy.reliability), ...(adapterStore?.entries() ?? [])];
+      const connectable = app.connections.list().map((c) => ({ name: c.name, description: `${c.title} ${c.about}`, status: c.status }));
+      return describeRoute(need, routeFor(need, entries, connectable, Boolean(adapterStore)));
+    },
+    strategy: (about) => strategy.report(about),
+  })]);
   // Self-knowledge (ADR-0078): live state, known issues, latest updates.
   tools.add([selfStatusTool({
     root: path.resolve(import.meta.dirname, ".."),

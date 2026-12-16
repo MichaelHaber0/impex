@@ -2,9 +2,9 @@
 // Lessons are derived deterministically from data/tasks.jsonl — no model writes them, nothing
 // changes code or rules. A tool that keeps failing in the same place becomes a note for the model;
 // a later success there clears it.
-import fs from "node:fs";
 import type { TaskRecord } from "../brain/agent.ts";
 import { keywords } from "./insights.ts";
+import { lastLines } from "../shared/tail.ts";
 
 interface Track {
   key: string;
@@ -92,9 +92,8 @@ export function createExperience(tasksFile: string, isTool: (name: string) => bo
     }
   }
 
-  if (fs.existsSync(tasksFile)) {
-    for (const line of fs.readFileSync(tasksFile, "utf8").split("\n").slice(-2000)) {
-      if (!line.trim()) continue;
+  {
+    for (const line of lastLines(tasksFile, 2000)) { // the newest 2,000 records, read from the end (E-172)
       try {
         const rec = JSON.parse(line) as TaskRecord;
         if (Array.isArray(rec.steps)) add(rec);

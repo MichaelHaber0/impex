@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-244 settings in use, 19 retired. 108 are read once at start by `src/config/` (Loader: yes):
+279 settings in use, 19 retired. 124 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -96,7 +96,12 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAX_STEPS` | `40` | an integer from 1 to 200 | PC or server | yes | Model calls in one round of a task, before it checks its limits and carries on. |
 | `IMPEX_AUTO_CONTINUE` | `100000` | an integer from 0 to 100000 | PC or server | yes | How often a task may extend its round by itself; the default means it keeps going until done. |
 | `IMPEX_COMPACT_CHARS` | `120000` | an integer from 10000 to 2000000 | PC or server | yes | A conversation longer than this, in characters, has its older part summarized. |
-| `IMPEX_GOAL_ROUNDS` | `10` | an integer from 1 to 40 | PC or server | yes | Work sessions one background goal may use. |
+| `IMPEX_GOAL_ROUNDS` | `100` | an integer from 1 to 500 | PC or server | yes | Work sessions one background goal may use (ADR-0182: enough for a job of a day or more). |
+| `IMPEX_GOAL_HOURS` | `72` | an integer from 1 to 720 | PC or server | yes | Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count. |
+| `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on. |
+| `IMPEX_GOAL_PING_HOURS` | `6` | an integer from 1 to 168 | PC or server | yes | A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent. |
+| `IMPEX_GOAL_CONCURRENCY` | `1` | an integer from 1 to 4 | PC or server | yes | How many background goals may work at the same time (ADR-0241); each has its own conversation, so they never share context. 1 is right for a small server. |
+| `IMPEX_MAINTENANCE_MIN` | `15` | minutes, 5 to 1440 | PC or server | yes | Minutes between two health checks of a healthy watched product. |
 | `IMPEX_GOAL_BUDGET_USD` | `2` | a number greater than 0 | PC or server | yes | The most one background goal may spend on paid models. |
 | `IMPEX_PROCESS_MAX_MIN` | `120` | minutes, 1 or more | PC or server | no | The longest a background process IMPEX started may run before it is stopped. |
 
@@ -104,14 +109,18 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_PROACTIVE` | `on` | on \| off | PC or server | yes | The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a goal or watch he already has and tells him about the worthwhile ones, and it never starts work he did not ask for. |
+| `IMPEX_MAINTENANCE` | `on` | on \| off | PC or server | yes | Product maintenance (ADR-0273): checks the products IMPEX delivered that he asked it to watch, and repairs a confirmed failure only under his standing permission for that product. |
 | `IMPEX_AUTONOMY` | `ask` | ask \| auto \| full | PC or server | yes | How much IMPEX does without asking: ask confirms actions, auto asks only when a task that read web or email text wants a risky step, full never asks (ADR-0014, ADR-0087, ADR-0099). |
 | `IMPEX_GRANTS` |  | comma-separated tool names | PC or server | yes | Reversible tools that run without asking at autonomy ask; consequential tools still ask. |
 | `IMPEX_ASK` |  | comma-separated tool names | PC or server | yes | Tools that always ask first. |
+| `IMPEX_OWN_GIT_OWNERS` |  | comma-separated Git account names | PC or server | yes | Git accounts besides the owner of IMPEX's own repository whose repositories count as his; a clone from any other account is third-party text (E-03). |
 | `IMPEX_INITIATIVE` | `never` | never \| ask \| allow | PC or server | no | A reminder, task, goal or list item Michael did not ask for: refused and suggested instead, asked about, or created and told (ADR-0086). |
 | `IMPEX_INITIATIVE_MAX` | `3` | an integer, 0 or more | PC or server | no | With IMPEX_INITIATIVE=allow, the most such items IMPEX gives itself in a day. |
 | `IMPEX_PC_CONTROL` | `off` | on \| off | PC or server | yes | PC control tools: the whole desktop on Windows (ADR-0018); on the Linux server, headless commands and files. |
 | `IMPEX_SERVER_CONTROL` | `off` | on \| off | server | no | on: the server's IMPEX may run commands on the server itself (server_shell) and use the headless PC tools there. |
 | `IMPEX_MEMORY_LEARNING` | `auto` | auto \| explicit \| off | PC or server | yes | How IMPEX learns how you like to be answered (ADR-0135): auto also saves a correction you repeat; explicit only what you say outright ("always", "from now on"); off learns nothing. |
+| `IMPEX_CROSS_PROJECT_LINKS` | `off` | on \| off | PC or server | yes | on: recalling a note also shows your own notes about other parts of your work that share a name or website with it (ADR-0259). |
 | `IMPEX_SELF_IMPROVE` | `off` | on \| off | PC or server | yes | Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019). |
 | `IMPEX_CLAUDE_FIX` | `off` | on \| off | PC or server | no | on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan. |
 | `IMPEX_FENCE_PROXY` |  | off, or a proxy URL | server | no | Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy. |
@@ -139,6 +148,9 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_NOTIFY_RATE` | `8` | an integer from 1 to 200 | PC or server | yes | Pushes to Michael an hour before the rest wait for one summary (ADR-0240); urgent alerts, approvals and reminders are never limited. |
+| `IMPEX_DAILY_SUMMARY` |  | 24-hour time, e.g. 08:00 | PC or server | yes | Send a daily summary of what IMPEX did and noticed at this time (ADR-0240); off when unset, and his own words ("send me a daily summary at 8") replace it. |
+| `IMPEX_WEEKLY_SUMMARY` |  | a weekday and a time, e.g. mon 08:00 | PC or server | yes | Send a weekly summary on this day and time (ADR-0240); off when unset, and his own words replace it. |
 | `TELEGRAM_BOT_TOKEN` (secret) |  | a bot token from @BotFather | PC or server | yes | The Telegram bot IMPEX answers through. |
 | `IMPEX_TELEGRAM_CHAT_IDS` (secret) |  | comma-separated numeric chat ids | PC or server | yes | The chats the bot answers; empty, it only tells each sender their own id (ADR-0103). |
 | `IMPEX_TELEGRAM_ROLE` |  | primary \| standby | PC or server | no | Two copies with one bot (ADR-0086): unset, the server answers and a PC with IMPEX_SYNC_HOST stands by. |
@@ -158,6 +170,7 @@ IMPEX never shows, logs or sends.
 | `TWILIO_AUTH_TOKEN` (secret) |  | the auth token | PC or server | yes | Outbound SMS: the Twilio auth token. |
 | `TWILIO_FROM` (secret) |  | a phone number with country code, e.g. +15551234567 | PC or server | yes | Outbound SMS: your Twilio number. |
 | `IMPEX_SMS_TO` (secret) |  | a phone number with country code, e.g. +15551234567 | PC or server | yes | Outbound SMS: your own mobile number. |
+| `IMPEX_QUIET_HOURS` |  | 24-hour start-end, e.g. 22:00-07:00 | PC or server | yes | Quiet hours: progress texts and background results wait for the morning and arrive as one summary, never reminders, alerts or replies, and Michael's own words in any chat ("quiet hours 10pm to 7am") replace this. |
 | `IMPEX_NTFY_TOPIC` (secret) |  | a long random topic name (letters, digits, - and _) | PC or server | yes | A private ntfy topic: free push notifications to the phone. |
 
 ## Voice
@@ -180,6 +193,9 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_SESSION_LOG` | `on` | on \| off | PC or server | yes | on: your own chats are recorded (secrets and other people's contacts masked) and reviewed for defects when they end; local only (ADR-0185). |
+| `IMPEX_SESSION_IDLE_MIN` | `30` | an integer from 5 to 1440 | PC or server | yes | A conversation is over, and reviewed, after this many quiet minutes (or at /new). |
+| `IMPEX_SESSION_REPORTS_DIR` | `<IMPEX_DATA_DIR>/session-reports` | a folder | PC or server | yes | Where conversation records, reviews and findings are kept; the executive controller reads findings.json from here. |
 | `IMPEX_DATA_DIR` | `./data` | a directory path | PC or server | yes | Where IMPEX keeps its state: memory, schedules, logs, keys. |
 | `IMPEX_MCP_CONFIG` | `./impex.mcp.json` | a file path | PC or server | yes | The MCP servers IMPEX may start (see impex.mcp.example.json). |
 | `IMPEX_LOG_LEVEL` | `info` | debug \| info \| warn \| error | PC or server | yes | How much goes to data/log.jsonl. |
@@ -250,9 +266,14 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAIL_MAX_BYTES` | `15728640` | an integer up to 26214400 | .env.public | no | Largest raw inbound message accepted (Cloudflare's own limit is 25 MiB). |
 | `IMPEX_MAIL_ACCOUNT_MB` | `50` | an integer from 1 to 4096 | .env.public | no | Mailbox storage per account, in megabytes. |
 | `IMPEX_MAIL_SEND` | `off` | broker or off | .env.public | no | broker sends outgoing mail through the billing broker's mail route, and off leaves reading and drafting only. |
+| `IMPEX_MAIL_SEND_ACCOUNTS` |  | comma-separated account ids | .env.public | no | Only these accounts may send email (the rest keep reading and drafting), and unset lets every account send once sending is on. |
+| `IMPEX_MAIL_PHOTON_PROJECT_ID` |  | pho_prj_ followed by an id | .env.public | no | The Photon project that holds the email domain; with a webhook secret it turns on the signed Photon mail route (ADR-0178). |
+| `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET` (secret) |  | whsec_ followed by base64 | .env.public | no | Signing secret of the Photon webhook destination for email events; the route does not exist without it. |
+| `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET_NEXT` (secret) |  | whsec_ followed by base64 | .env.public | no | A second accepted signing secret, so the destination's secret can be rotated without a gap. |
+| `IMPEX_MAIL_PHOTON_DOMAIN` |  | a domain name | .env.public | no | The domain connected to Photon when it is a subdomain of IMPEX_MAIL_DOMAIN; mail to name@that-domain reaches name's mailbox. |
 | `IMPEX_MAIL_SEND_PER_USER_DAY` | `10` | an integer from 1 to 1000 | .env.public | no | Messages one account may send per UTC day. |
-| `IMPEX_MAIL_SEND_DAY` | `180` | an integer from 1 to 100000 | .env.public | no | Messages all accounts together may send per UTC day (Brevo Free allows 300 for everything, 280 usable, 100 kept for sign-up codes). |
-| `IMPEX_MAIL_SEND_MONTH` | `5400` | an integer from 1 to 1000000 | .env.public | no | Messages all accounts together may send per 30 days (180 a day for 30 days; Brevo Free has no monthly cap). |
+| `IMPEX_MAIL_SEND_DAY` | `80` | an integer from 1 to 100000 | .env.public | no | Messages all accounts together may send per UTC day (Brevo, if enabled, is also limited by its shared pool of 280 and Photon by IMPEX_BROKER_PHOTON_MAIL_DAY_UNITS). |
+| `IMPEX_MAIL_SEND_MONTH` | `2400` | an integer from 1 to 1000000 | .env.public | no | Messages all accounts together may send per 30 days (Brevo Free has no monthly cap). |
 | `IMPEX_PUBLIC_MEMORY_MAX_MB` | `180` | an integer from 1 to 65536 | .env.public | no | The service's memory limit in MB, which its own memory reading is measured against. |
 | `IMPEX_PUBLIC_ADMIN_TOKEN` (secret) |  | 32 or more characters | .env.public | no | Operator token for /admin, which shows counts only. |
 | `IMPEX_PUBLIC_BACKUP_DIR` |  | a folder | .env.public | no | Folder for the nightly encrypted backups (the newest 7 are kept). |
@@ -274,6 +295,8 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_BROKER_TTS_MODEL` | `@cf/deepgram/aura-1` | @cf/deepgram/aura-1, @cf/deepgram/aura-2-en or @cf/myshell-ai/melotts | broker | no | The Cloudflare voice for the public call page (ADR-0176); aura-1 costs about 1,364 of the free 10,000 daily Neurons per 1,000 characters, and speech gets 40% of the pool. |
+| `IMPEX_BROKER_TTS_VOICE` | `asteria` | an Aura speaker name, such as asteria, luna or thalia | broker | no | Which Aura voice the public call page speaks with. |
 | `IMPEX_BROKER_KEYLESS` |  | provider ids, comma separated (e.g. kilo,horde,pollinations) | broker | no | Open endpoints the broker may use for public AI (ADR-0175); off by default, and the reviewed provider file must still list each as allowed. |
 | `IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID` |  | a 32-character account ID | broker | no | The broker's own Cloudflare account for public AI, with IMPEX_BROKER_CLOUDFLARE_API_TOKEN (ADR-0160). |
 | `IMPEX_BROKER_SUBJECT_KEY` (secret) |  | 64 hex digits | broker | no | Key the broker derives its per-person subjects with; required. |
@@ -288,6 +311,17 @@ IMPEX never shows, logs or sends.
 | `IMPEX_BROKER_BREVO_MAIL_KEY_SHA256` (secret) |  | 64 hex digits | broker | no | SHA-256 of the separate mail key; required with it. |
 | `IMPEX_BROKER_BREVO_MAIL_HEADROOM` | `100` | an integer from 0 to 280 | broker | no | Daily sends of the shared pool kept for sign-up and reset codes; user mail stops before them. |
 | `IMPEX_BROKER_BREVO_TERMS_REF` |  | 8 to 128 letters, digits, . _ : - | broker | no | Reference to Brevo's written confirmation that this public multi-user use is allowed; without it nothing is sent. |
+| `IMPEX_BROKER_PHOTON_MAIL_KEY` (secret) |  | a Photon API key | broker | no | Photon key for user mail (ADR-0178); with it the broker serves the Photon mail routes and ignores the Resend ones. |
+| `IMPEX_BROKER_PHOTON_PROJECT_ID` |  | pho_prj_ followed by an id | broker | no | The Photon project the key belongs to; required with IMPEX_BROKER_PHOTON_MAIL_KEY. |
+| `IMPEX_BROKER_PHOTON_MAIL_DOMAIN` |  | a domain name | broker | no | The domain of account addresses; every From address must be on it. |
+| `IMPEX_BROKER_PHOTON_DOMAIN` |  | a domain name | broker | no | The domain connected to Photon when it is a subdomain of the mail domain (the real address then becomes the Reply-To). |
+| `IMPEX_BROKER_PHOTON_ORG_ID` |  | pho_org_ followed by an id | broker | no | Photon organization id, used only to read the remaining promotional credit when the key is allowed to. |
+| `IMPEX_BROKER_PHOTON_MAIL_SEND` | `off` | on or off | broker | no | on lets the broker send through Photon, but only with a budget above zero; off still counts inbound mail. |
+| `IMPEX_BROKER_PHOTON_MAIL_BUDGET_CENTS` | `0` | an integer from 0 to 1000000 | broker | no | Most Photon spend, in cents, that IMPEX will count against the promotional credit in total; 0 means nothing is ever sent. |
+| `IMPEX_BROKER_PHOTON_MAIL_RESERVE_CENTS` | `1500` | an integer from 0 to 1000000 | broker | no | Cents of the budget kept untouched, because Photon bills inbound mail that IMPEX cannot refuse. |
+| `IMPEX_BROKER_PHOTON_MAIL_DAY_UNITS` | `300` | an integer from 1 to 100000 | broker | no | Outgoing recipients all accounts together may be sent to per UTC day, enforced by the broker itself. |
+| `IMPEX_BROKER_PHOTON_MAIL_USER_DAY_UNITS` | `10` | an integer from 1 to 1000 | broker | no | Outgoing recipients one account may be sent to per UTC day, enforced by the broker itself. |
+| `IMPEX_BROKER_PHOTON_MAIL_KILL` | `off` | off or release-domain | broker | no | release-domain disconnects the Photon domain at the hard stop so inbound mail stops being billed, at the cost of losing inbound mail. |
 | `IMPEX_BROKER_META_TOKEN` (secret) |  | an access token | broker | no | WhatsApp through the broker (Meta Cloud API): the access token; with it the other META settings are required. |
 | `IMPEX_BROKER_META_APP_SECRET` (secret) |  | the Meta app secret | broker | no | WhatsApp through the broker: the app secret. |
 | `IMPEX_BROKER_META_PHONE_NUMBER_ID` |  | a numeric id | broker | no | WhatsApp through the broker: the phone number id. |
@@ -313,6 +347,7 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_ARGS` |  | JSON | IMPEX | no | A self-written tool's arguments, given to its script. |
+| `IMPEX_ALLOWED_HOSTS` |  | comma list | IMPEX | no | The hosts an adapter declared, given to its sandbox so its fetch can reach only those. |
 | `IMPEX_HOOK_EVENT` |  | an event name | IMPEX | no | Given to a lifecycle hook: which event ran it (ADR-0095). |
 | `IMPEX_HOOK_INPUT` |  | JSON | IMPEX | no | Given to a lifecycle hook: its input, with secrets redacted. |
 | `IMPEX_PET_PARENT` |  | a process id | IMPEX | no | The desktop pet's parent process, so it closes with IMPEX. |

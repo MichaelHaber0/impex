@@ -237,7 +237,8 @@ const checkName = (s: StepRecord): string => {
 function contradictedClaim(steps: readonly StepRecord[], answer: string | undefined): string | undefined {
   if (!answer || !claimsChecksPassed(answer)) return undefined;
   let lastChange = -1;
-  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool)) lastChange = i; });
+  // Source only, as in codeGate: a README or changelog edited after a green run does not make "all tests pass" false (E-404).
+  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && changesSource(s)) lastChange = i; });
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);

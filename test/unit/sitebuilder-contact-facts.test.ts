@@ -1,0 +1,80 @@
+// E-897: a site made up a phone number, an address and opening hours and the check still said "publish-ready, no sample
+// content", because the fake-data check knew a few patterns and nothing asked where a fact came from. Now every
+// contact detail (email, phone, address, hours) must say where it came from: the owner, research (with its address), or
+// sample (shown with a "Sample content" notice, never publish-ready). No network, no browser.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { renderSite } from "../../src/sitebuilder/render.ts";
+import { checkStatic } from "../../src/sitebuilder/check-static.ts";
+import { Findings } from "../../src/sitebuilder/findings.ts";
+import { specProblems, specSchema, type Spec } from "../../src/sitebuilder/spec.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { scanSite } from "../../src/sitebuilder/check-static.ts";
+
+const NOW = new Date("2026-12-14T12:00:00Z");
+const site = (contact: Record<string, unknown>): Spec => specSchema.parse({
+  kind: "site", name: "Ember Roast",
+  contact,
+  pages: [
+    { slug: "", title: "Home", sections: [{ type: "hero", title: "Small-batch coffee", text: "Roasted in the mornings." }] },
+    { slug: "contact", title: "Contact", sections: [{ type: "contact", title: "Say hello", form: false }] },
+  ],
+});
+const say = (spec: Spec) => specProblems(spec).map((p) => `${p.at}: ${p.message}`).join("\n");
+
+test("a phone, address or hours without a stated source is refused, naming the three honest answers", () => {
+  const text = say(site({ phone: "+44 20 7946 0958", address: "12 Dock Road, Oakland", hours: ["Mon-Fri 7-15"] }));
+  assert.match(text, /contact/);
+  assert.match(text, /owner/);
+  assert.match(text, /research/);
+  assert.match(text, /sample/);
+  // An email counts too: an invented address is as wrong as an invented phone number.
+  assert.match(say(site({ email: "hello@emberroast.example" })), /contact/);
+});
+
+test("a stated source passes; research needs the address it came from; sample is accepted", () => {
+  assert.equal(say(site({ phone: "+44 20 7946 0958", source: "owner" })), "");
+  assert.match(say(site({ phone: "+44 20 7946 0958", source: "research" })), /sourceUrl/);
+  assert.equal(say(site({ phone: "+44 20 7946 0958", source: "research", sourceUrl: "https://emberroast.com/contact" })), "");
+  assert.equal(say(site({ phone: "+44 20 7946 0958", source: "sample" })), "");
+});
+
+test("a made-up looking number is refused unless it is declared as sample", () => {
+  for (const phone of ["(415) 555-0123", "+1 206 555 0142", "415-555-1234", "123-456-7890", "(123) 456-7890", "555-0100", "+44 1234 567 890"]) {
+    assert.match(say(site({ phone, source: "owner" })), /invented|made-up|example/i, phone);
+    assert.equal(say(site({ phone, source: "sample" })), "", phone);
+  }
+});
+
+const filesOf = (spec: Spec) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "site-facts-"));
+  const out = renderSite(spec, { now: NOW });
+  for (const [f, c] of [...out.files, ...out.starters]) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); }
+  return scanSite(dir);
+};
+
+test("sample contact details show a visible notice on every page, are listed as sample, and keep the site from publish-ready", () => {
+  const spec = site({ phone: "+44 20 7946 0958", address: "12 Dock Road, Oakland", source: "sample" });
+  const out = renderSite(spec, { now: NOW });
+  assert.ok(out.sample.some((s) => /contact/i.test(s)), out.sample.join("; "));
+  for (const [file, html] of out.files) if (file.endsWith(".html") && file !== "404.html" && file !== "credits.html") assert.match(html, /Sample content\./, file);
+  // Invented facts do not go into the machine-readable data search engines read.
+  const home = out.files.get("index.html")!;
+  assert.doesNotMatch(home, /"telephone"/);
+  assert.doesNotMatch(home, /"address"/);
+  const f = new Findings();
+  checkStatic(filesOf(spec), f, {});
+  assert.ok(f.list.some((x) => x.id === "sample-content"), f.list.map((x) => x.id).join(","));
+});
+
+test("owner-given details are shown plainly, with no sample notice, and the report says they are the owner's to confirm", () => {
+  const spec = site({ phone: "+44 20 7946 0958", source: "owner" });
+  const out = renderSite(spec, { now: NOW });
+  assert.equal(out.sample.length, 0);
+  assert.doesNotMatch(out.files.get("index.html")!, /Sample content\./);
+  const f = new Findings();
+  checkStatic(filesOf(spec), f, {});
+  assert.ok(!f.list.some((x) => x.id === "sample-content"));
+});

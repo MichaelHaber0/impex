@@ -17,6 +17,15 @@ const steps = (...lines: string[]) => lines.map((l, i) => `${i + 1}. ${l}`).join
  * never edited, so `seedSkills` brings it up to date; one Michael (or IMPEX) edited is left alone.
  */
 export const FORMER_SEED_STEPS: Readonly<Record<string, readonly string[]>> = {
+  // E-536: the browser tools are registered as `browser__<tool>` (src/mcp/tools.ts); the bare names did not exist.
+  "fill-a-web-form": [steps(
+    "load_tools browser. If there is no such group, say the browser connection is not set up and offer to open the page for him (open_app).",
+    "browser_navigate to the official site (from his words, or the top result of a web_search).",
+    "browser_snapshot to read the fields; fill them with browser_fill_form using only details Michael gave or that are in your memory notes. Never invent personal details.",
+    "Stop before paying, accepting terms, or submitting anything that cannot be undone: show him what will be sent and ask.",
+    "Passwords, codes and CAPTCHAs: ask him to type them in the visible browser window.",
+    "browser_snapshot again to confirm the result, and report it.",
+  )],
   // E-98: drafted replies nobody asked for ("which of my emails need an answer today?").
   "email-triage": [steps(
     "If you have no email tools, say email is not connected and stop.",
@@ -119,11 +128,11 @@ export const SEED_SKILLS: readonly SeedSkill[] = [
     description: "When Michael asks to sign up, register, book, reserve, order, apply or fill in a form on a website.",
     steps: steps(
       "load_tools browser. If there is no such group, say the browser connection is not set up and offer to open the page for him (open_app).",
-      "browser_navigate to the official site (from his words, or the top result of a web_search).",
-      "browser_snapshot to read the fields; fill them with browser_fill_form using only details Michael gave or that are in your memory notes. Never invent personal details.",
+      "browser__browser_navigate to the official site (from his words, or the top result of a web_search).",
+      "browser__browser_snapshot to read the fields; fill them with browser__browser_fill_form using only details Michael gave or that are in your memory notes. Never invent personal details.",
       "Stop before paying, accepting terms, or submitting anything that cannot be undone: show him what will be sent and ask.",
       "Passwords, codes and CAPTCHAs: ask him to type them in the visible browser window.",
-      "browser_snapshot again to confirm the result, and report it.",
+      "browser__browser_snapshot again to confirm the result, and report it.",
     ),
   },
   {
@@ -229,6 +238,20 @@ export const SEED_SKILLS: readonly SeedSkill[] = [
       "Add tests for the new behaviour, including one edge case and one wrong input.",
       "Run it for real with shell and look at the result, not only at the tests.",
       "Report what was added and where, how to use it, what you ran, and what you chose to leave out.",
+    ),
+  },
+  {
+    name: "ship-a-program",
+    description: "When Michael asks to build or ship a whole program, app, tool or game from a brief or requirements, deliver an exe or installer, or finish a big multi-session build.",
+    steps: steps(
+      "load_tools code and the PC tools. Learn the machine before choosing tools: language and package versions with shell, what is installed, and that the shell is PowerShell. The shell tool names the user's real Desktop, Documents and Downloads: use those paths, never a guess from the home folder.",
+      "Turn the request (and any brief file it points at) into docs/ACCEPTANCE.md under an Acceptance heading: one '- [ ]' line per requirement, in the brief's own words, nothing left out. The list is the definition of done: tick a line only after a tool result proves it.",
+      "update_plan in milestones: a skeleton that starts, one thin playable or usable slice, then each requirement, then polish, then packaging and delivery. Commit to git after each milestone.",
+      "One module per concern (loop, state, rendering or UI, input, audio, save, settings, logging), never one giant file; pin dependencies in a requirements file; keep a build script so the build repeats.",
+      "Write tests that call the real code (update, render, save and load round trips, edge input). A mock driver that skips the code under test proves nothing. run_checks after each module.",
+      "If it has a window, run it for real: process_start, then screenshot every screen and look at it, and use the keyboard and mouse tools to use it the way a user would (menus, the main action, pause, settings, quit). Fix what you see.",
+      "Package it, run the packaged result from a clean folder (not the project folder), check it starts, shows the right screen, and exits cleanly. Put it where the user asked, in their real folder.",
+      "Report each acceptance line with how you verified it, and name what you could not verify. Say done only when every line is ticked on evidence.",
     ),
   },
   {

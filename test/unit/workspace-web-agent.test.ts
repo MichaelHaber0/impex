@@ -130,3 +130,49 @@ test("Test E: browse two supplier pages, build a comparison spreadsheet and repo
   t.app.close();
   s.close();
 });
+
+// E-173 (2026-12-09): web_act returns the page it lands on, and new_tab opens any address, yet it did not mark its output
+// untrusted: a page opened with web_act new_tab was read as if Michael had written it, and after reading a page a
+// new tab with a query string could carry data out without the question web_go asks.
+test("E-173: a page opened with web_act new_tab taints the task, and its instructions cannot act", { skip, timeout: 120_000 }, async () => {
+  const s = await site();
+  const browsers = new WorkspaceBrowsers({ chrome: chrome!, policy: { localPorts: [s.port] } });
+  browsersFor.push(browsers);
+  const steps: FakeStep[] = [
+      call("web_act", { action: "new_tab", url: `${s.url}/notes` }),
+      call("web_act", { action: "type", ref: "e1", text: "hunter2 and the vault code" }),
+      call("web_act", { action: "click", ref: "e2" }),
+      { reply: "Flour comes on Tuesdays." },
+  ];
+  const t = testApp({ gemini: [...steps], groq: [...steps] }, { IMPEX_AUTONOMY: "full" }, { workspaceOutputs: tmp(), workspaceBrowsers: browsers });
+  try {
+    const reply = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), `what day does flour come? it's in the supplier notes`, { approve: async () => false });
+    assert.equal(t.app.recentTasks(1)[0]!.tainted, true, "the page's text is third-party text");
+    assert.deepEqual(reply.steps.filter((x) => x.tool === "web_act").map((x) => x.ok), [true, false, false], "opening the tab ran; the page-driven actions were refused");
+    assert.ok(!s.hits.some((h) => h.startsWith("/send")), `nothing was sent: ${s.hits.join(" ")}`);
+  } finally {
+    t.app.close();
+    s.close();
+  }
+});
+
+test("E-173: after reading a page, a new tab whose address carries a query asks first, as web_go does", { skip, timeout: 120_000 }, async () => {
+  const s = await site();
+  const browsers = new WorkspaceBrowsers({ chrome: chrome!, policy: { localPorts: [s.port] } });
+  browsersFor.push(browsers);
+  const steps: FakeStep[] = [
+      call("web_go", { url: `${s.url}/notes` }),
+      call("web_act", { action: "new_tab", url: `${s.url}/collect?d=hunter2` }),
+      { reply: "Done." },
+  ];
+  const t = testApp({ gemini: [...steps], groq: [...steps] }, { IMPEX_AUTONOMY: "auto" }, { workspaceOutputs: tmp(), workspaceBrowsers: browsers });
+  const asked: string[] = [];
+  try {
+    await t.app.orchestrator.handle(t.app.orchestrator.createSession(), `summarize ${s.url}/notes for me`, { approve: async (r) => (asked.push(r.tool), false) });
+    assert.deepEqual(asked, ["web_act"]);
+    assert.ok(!s.hits.some((h) => h.startsWith("/collect")), `nothing left: ${s.hits.join(" ")}`);
+  } finally {
+    t.app.close();
+    s.close();
+  }
+});

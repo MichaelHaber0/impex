@@ -32,6 +32,8 @@ on:
       - "test/unit/data-folder.test.ts"
       - "test/unit/setup-chores.test.ts"
       - "test/unit/env-file.test.ts"
+      - "test/unit/failure-injection.test.ts"
+      - "test/fixtures/inject-child.ts"
 
 permissions:
   contents: read

@@ -65,3 +65,16 @@ test("a request about a folder of code does not open the managed project workspa
   assert.ok(groupsFor("Fix the bug in app.js and build me a website for the bakery with tests.", allGroups as never).includes("workspace"));
   assert.ok(groupsFor("Continue building the bakery site in my workspace", allGroups as never).includes("workspace")); // no coding signal: as before
 });
+
+// E-407: "checkout", "login" and "sign up" name code (a checkout function, a login bug) as often as a website.
+test("a coding request about a checkout or login function does not load the browser tools", () => {
+  for (const t of ["Refactor the checkout function and run the unit tests", "Fix the login bug in auth.ts and run the failing tests", "Debug the sign up form validation function and add a test"]) {
+    const g = groupsFor(t, allGroups as never);
+    assert.ok(g.includes("code"), t);
+    assert.ok(!g.includes("browser"), `${t} -> ${g.join(",")}`);
+  }
+  // The browser's own words still load it in a coding request, and without one the broad words are unchanged.
+  assert.ok(groupsFor("Fix the failing tests, then open the website in the browser and check the page", allGroups as never).includes("browser"));
+  assert.ok(groupsFor("Sign me up for a free account on linkedin", allGroups as never).includes("browser"));
+  assert.ok(groupsFor("Go to the checkout and pay for my order", allGroups as never).includes("browser"));
+});

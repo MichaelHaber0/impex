@@ -19,11 +19,13 @@ export interface Insight {
   advice: string;
   source: InsightSource;
   createdAt: string;
+  /** For a mistake that was fixed in the same task (ADR-0258): what failed, why, how it was corrected, what changes. */
+  learned?: { failed: string; why: string; corrected: string; change: string };
 }
 
 export interface InsightStore {
   list(): Insight[];
-  add(i: { when: string; advice: string; source: InsightSource }): { insight: Insight; created: boolean };
+  add(i: { when: string; advice: string; source: InsightSource; learned?: Insight["learned"] }): { insight: Insight; created: boolean };
   remove(id: string): boolean;
   /** The lessons whose situation matches the request, best first. */
   relevant(query: string, limit: number): Insight[];
@@ -76,11 +78,11 @@ export function createInsightStore(file: string, now: () => number = Date.now, o
   let { insights: items, seeded } = disk.read();
   const persist = () => disk.write({ version: 1, seeded, insights: items });
 
-  function add(i: { when: string; advice: string; source: InsightSource }): { insight: Insight; created: boolean } {
+  function add(i: { when: string; advice: string; source: InsightSource; learned?: Insight["learned"] }): { insight: Insight; created: boolean } {
     const k = key(i);
     const existing = items.find((x) => key(x) === k);
     if (existing) return { insight: existing, created: false };
-    const insight: Insight = { id: `l_${randomBytes(4).toString("hex")}`, when: i.when.trim(), advice: i.advice.trim(), source: i.source, createdAt: new Date(now()).toISOString() };
+    const insight: Insight = { id: `l_${randomBytes(4).toString("hex")}`, when: i.when.trim(), advice: i.advice.trim(), source: i.source, createdAt: new Date(now()).toISOString(), ...(i.learned ? { learned: i.learned } : {}) };
     items.push(insight);
     if (items.length > MAX_ITEMS) {
       // Full: the oldest of the least trusted kind makes room.

@@ -13,7 +13,14 @@ export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string
 
 /** How the platform writes down speech. `provider` "local" is a server on this machine; anything else is checked
  *  against the owner's provider terms before audio is sent to it. */
-export interface Speech { provider: string; transcribe(audio: Buffer, mime: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<string> }
+export interface Speech {
+  provider: string;
+  transcribe(audio: Buffer, mime: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<string>;
+  /** The provider that speaks (checked against the owner's terms like `provider`); absent: this engine does not speak. */
+  speakProvider?: string;
+  /** Text to audio for the call page (ADR-0176). */
+  synthesize?(text: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<{ audio: Buffer; mime: string }>;
+}
 
 export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 20_000, convertMs: 30_000, maxPixels: 25_000_000, convertBytes: 400 * 1024 * 1024 };
 const prlimit = existsSync("/usr/bin/prlimit");

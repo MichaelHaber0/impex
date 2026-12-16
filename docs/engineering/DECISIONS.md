@@ -14,6 +14,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Decisions about how we work (not product ADRs)
 | Date | Decision | Why |
 |-|-|-|
+| 2026-12-06 | Owner exception: Codex may implement the public landing page, its sample workflow preview, and related documentation. Existing enrollment and approval behavior applies. | Owner requested a marketing page for IMPEX |
 | 2026-12-07 | **Owner's exception for this branch:** Michael asked OpenCode in writing in the live session ("fix them and merge when your done") to fix the defects in `docs/audit/2026-12-07-impex-build-exercise.md` and merge. Scope: the one application-code defect that exercise found — the code tools' workspace containment (`src/tools/builtin/code.ts`) and its test — plus the report, an `ISSUES.md` row and this entry; the three built artifacts live under `data/` and are not changed. Branch `opencode-qa-build-containment` | The verifier boundary must stay auditable; a named, dated, owner-requested exception keeps it so without weakening the rule for the next change |
 | 2026-12-07 | Owner exception for Codex to enable Photon Beta owner messaging, remove its billing gate, and prepare the public landing split. [ADR-0146](../decisions/0146-photon-beta-inbound-contract.md) | Owner requested Photon replies and an owner-only web dashboard |
 | 2026-12-06 | Owner exception for Codex to implement the Photon Beta integration under the strict $0 and tenant isolation requirements. See proposed [ADR-0146](../decisions/0146-photon-beta-inbound-contract.md). | Owner requested native iMessage support |
@@ -91,3 +92,5 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0105](../decisions/0105-playbook-go-aheads.md) | Standing go-aheads: Michael's own message lets a playbook's routine sends run, a few a day, never payments |
 | [0106](../decisions/0106-executive-controller.md) | The executive controller: GPT directs, Claude builds, Codex audits |
 | [0108](../decisions/0108-retire-old-outreach-engines.md) | The two older Saunders outreach engines are retired; the Business OS is the one business system |
+| [0184](../decisions/0184-backlog-sweep-2026-12-11.md) | Backlog sweep: start with Windows, private memory notes, old opt-outs carried over, hermetic git tests, iMessage status in the web chat |
+| [0190](../decisions/0190-benchmark-and-inventory.md) | The IMPEX benchmark: 12 weighted categories, unmeasured counts as unverified, mocked and live kept apart, a capability inventory by evidence |

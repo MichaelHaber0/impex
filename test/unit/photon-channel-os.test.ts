@@ -3,15 +3,17 @@
 // reaches the model, replies are tracked in the outbound ledger, and a message claimed by a dead run is reported once.
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { startPhotonChannel } from "../../src/photon/channel.ts";
+import { startPhotonChannel, WELCOME_TEXT } from "../../src/photon/channel.ts";
 import { createPhotonConnector } from "../../src/photon/connector.ts";
 import { claimPhotonWork, photonReceipts } from "../../src/photon/receipts.ts";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 
-function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[], files: Record<string, { name: string; type: string; bytes: Buffer }> = {}) {
+function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[], files: Record<string, { name: string; type: string; bytes: Buffer }> = {}, channelOptions: { welcome?: boolean } = {}) {
   const { app, dataDir, groq } = testApp({ groq: replies.map((reply) => typeof reply === "string" ? { reply } : reply) }, { IMPEX_MODEL_ORDER: "groq" });
   const file = path.join(dataDir, "photon.sqlite");
   const key = randomBytes(32);
@@ -48,7 +50,7 @@ function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[
     }
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };
-  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]) });
+  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]), ...channelOptions });
   t.after(() => { channel.close(); app.close(); });
   let seq = 0;
   const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
@@ -216,4 +218,45 @@ test("'/background silver' from the owner sets the chat background without runni
   assert.equal(groq.calls.length, 0, "no model call");
   assert.ok(paths.includes("PATCH /v1/projects/pho_prj_local/spaces/pho_spc_owner"), paths.join(", "));
   assert.match(sent[0]?.content.text ?? "", /^Background set/);
+});
+
+test("a finished background job's files arrive on the phone with its text, and a private-state file does not (ADR-0222)", async (t) => {
+  const { app, channel, paths, sent } = setup(t, []);
+  await channel.kick(); await channel.idle(); // pairs the owner
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-photon-job-"));
+  const made = path.join(dir, "totals.csv");
+  fs.writeFileSync(made, "a,b\n1,2\n");
+  const result = await app.notifier.deliver("The totals sheet is ready.", { title: "Goal finished: Totals", files: [made] });
+  assert.ok(result.delivered.includes("photon"));
+  assert.ok(paths.includes("POST /v1/projects/pho_prj_local/attachments"), "the file was uploaded");
+  assert.equal(sent[0]?.content.text, "Goal finished: Totals\n\nThe totals sheet is ready.");
+  // A file inside IMPEX's own data folder is refused and said, never uploaded.
+  const secret = path.join(app.config.dataDir, "state.csv");
+  fs.writeFileSync(secret, "x");
+  const uploadsBefore = paths.filter((p) => p.endsWith("/attachments")).length;
+  await app.notifier.deliver("Another job.", { files: [secret] });
+  assert.equal(paths.filter((p) => p.endsWith("/attachments")).length, uploadsBefore);
+  assert.match(sent.at(-1)?.content.text ?? "", /could not attach it/);
+});
+
+test("E-625: a kind of message the line cannot read gets one honest note and never runs a task", async (t) => {
+  const { channel, ingest, sent, groq } = setup(t, ["should not be used"]);
+  await channel.kick(); await channel.idle();
+  ingest({ type: "contact.card" });
+  await channel.kick(); await channel.idle();
+  assert.match(sent.at(-1)?.content.text ?? "", /I got something I cannot read here \(contact card\)\. On this line I can read text, voice notes, photos and files/);
+  assert.equal(groq.calls.length, 0);
+});
+
+test("a newly paired owner gets one welcome text, once; a restart or an old pairing gets none (ADR-0225)", async (t) => {
+  const { channel, sent } = setup(t, [], {}, { welcome: true });
+  await channel.kick(); await channel.idle();
+  await new Promise((r) => setTimeout(r, 100)); // the welcome is sent beside the intake, not inside it
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.content.text, WELCOME_TEXT);
+  await channel.kick(); await channel.idle();
+  assert.equal(sent.length, 1);
+  const quiet = setup(t, []); // the default (tests, anything not started by the server) sends no welcome
+  await quiet.channel.kick(); await quiet.channel.idle();
+  assert.equal(quiet.sent.length, 0);
 });

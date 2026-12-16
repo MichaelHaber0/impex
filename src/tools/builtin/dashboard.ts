@@ -13,10 +13,12 @@ import { manage, manageAction, PRESETS } from "../../manage.ts";
 import { runChecks, setupStatus, fixFromApp } from "../../setup/from-app.ts";
 import { CHORE_IDS } from "../../setup/chores.ts";
 import { AUTONOMY_LEVELS } from "../../governor.ts";
+import { exportMemory } from "../../memory/export.ts";
+import { costReport, formatCostReport, readUsage } from "../../models/cost-report.ts";
 
 export const DASHBOARD_GROUP = "dashboard";
-export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: settings, autonomy, setup status and fixes, logs, automations presets, workflows, reconnecting a service, proposals, memory corrections";
-export const DASHBOARD_GRANTED = ["settings_show", "setup_status", "log_tail", "proposals_show", "approvals_show", "vault_status", "memory_correct", "memory_confirm"];
+export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: settings, autonomy, setup status and fixes, logs, workflows, reconnecting a service, proposals, memory corrections";
+export const DASHBOARD_GRANTED = ["settings_show", "setup_status", "log_tail", "proposals_show", "approvals_show", "vault_status", "memory_correct", "memory_confirm", "memory_export", "cost_report", "imessage_status"];
 
 /** The settings whose change widens what IMPEX may do alone, or where its data goes: always a consequential call. */
 const SENSITIVE_SETTINGS = ["autonomy", "privateRouting", "executionMode"];
@@ -50,6 +52,15 @@ export function dashboardTools(app: App): Tool<any>[] {
     },
   };
 
+  const imessageStatus: Tool<z.infer<typeof none>> = {
+    name: "imessage_status",
+    description: "Michael's own iMessage line: whether it is connected, when his last text arrived, what happened to IMPEX's replies, and his last texts there. Use it for \"is iMessage working\", \"what was my last text\".",
+    risk: "read_only", group: DASHBOARD_GROUP, input: none,
+    async run() {
+      return app.imessage ? app.imessage.describe() : "iMessage is not running on this machine (the line is set up and answered on the machine that holds its connection; ask there, or see Settings).";
+    },
+  };
+
   const memoryCorrect: Tool<{ id: string; text: string }> = {
     name: "memory_correct",
     description: "Correct a remembered note by its id (from recall): replaces its text and marks it certain, because it is Michael's own correction.",
@@ -69,6 +80,32 @@ export function dashboardTools(app: App): Tool<any>[] {
       const r = await manageAction(app, { kind: "memory", action: "confirm", id });
       if (r.status !== 200) throw new Error(String((r.data as { error?: string }).error ?? "No such memory."));
       return "Confirmed.";
+    },
+  };
+
+  const memoryExport: Tool<z.infer<typeof none>> = {
+    name: "memory_export",
+    description: "Everything IMPEX remembers about Michael, one line per note with where it came from, how sure it is and whether it is current, outdated or expired. The whole record is also a download in the window (/v1/memory/export).",
+    risk: "read_only", group: DASHBOARD_GROUP, input: none,
+    // Notes written during a private task may carry private business data (E-93): reading them makes this task private too.
+    privateOutput: true,
+    async run(_i, ctx) {
+      const out = exportMemory(app.memory, ctx.now());
+      const by = (s: string) => out.notes.filter((n) => n.status === s).length;
+      const lines = out.notes.map((n) => `- [${n.id}] ${n.status} ${n.kind}${n.source ? `, from ${n.source}` : ""}${n.confidence ? `, ${n.confidence}` : ""}${n.expiresAt ? `, until ${n.expiresAt.slice(0, 10)}` : ""}${n.private ? ", private" : ""}: ${n.text}`);
+      return `${out.count} notes (${by("current")} current, ${by("outdated")} outdated, ${by("expired")} expired), exported ${out.exportedAt}.\n${lines.join("\n")}`;
+    },
+  };
+
+  const costInput = z.object({ days: z.number().int().min(1).max(90).optional().describe("How many days back. Default 7.") }).strict();
+  const costTool: Tool<z.infer<typeof costInput>> = {
+    name: "cost_report",
+    description: "What IMPEX spent on models, from its ledger: whether anything was paid, by day, by model and by session, the limits, and which per-use paid services are on. Use it for \"what did you cost me?\" and \"is it still free?\".",
+    risk: "read_only", group: DASHBOARD_GROUP, input: costInput,
+    async run({ days }, ctx) {
+      return formatCostReport(costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), {
+        now: ctx.now(), days: days ?? 7, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices,
+      }));
     },
   };
 
@@ -131,7 +168,8 @@ export function dashboardTools(app: App): Tool<any>[] {
   const proposalDecide: Tool<z.infer<typeof decideInput>> = {
     name: "proposal_decide",
     description: "Accept or reject one proposed skill or lesson by its id from proposals_show, when Michael says so.",
-    risk: "consequential", group: DASHBOARD_GROUP, input: decideInput, askWhenTainted: () => true,
+    risk: "consequential", repeatSafe: true, // a second decision finds no such proposal
+    group: DASHBOARD_GROUP, input: decideInput, askWhenTainted: () => true,
     async run({ id, accept }) {
       const r = app.decideProposal(id, accept);
       if (!r) throw new Error("No such proposal.");
@@ -190,5 +228,5 @@ export function dashboardTools(app: App): Tool<any>[] {
     },
   };
 
-  return [settingsShow, settingsChange, memoryCorrect, memoryConfirm, workflow, preset, reconnect, vaultStatus, proposalsShow, proposalDecide, approvalsShow, setupStatusTool, setupFix, logTail];
+  return [settingsShow, settingsChange, imessageStatus, memoryCorrect, memoryConfirm, memoryExport, costTool, workflow, preset, reconnect, vaultStatus, proposalsShow, proposalDecide, approvalsShow, setupStatusTool, setupFix, logTail];
 }

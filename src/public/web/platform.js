@@ -1,3 +1,4 @@
+import { initCall } from "/call.js";
 // IMPEX web app for platform accounts (ADR-0096). All data stays on the server; this page only renders it.
 // Text is always inserted with textContent, never as HTML.
 const $ = (id) => document.getElementById(id);
@@ -14,9 +15,11 @@ async function api(path, body = {}) {
 }
 
 function show(view) {
-  for (const id of ["auth", "chat", "memory", "settings"]) $(id).hidden = id !== view;
+  for (const id of ["auth", "chat", "call", "memory", "settings"]) $(id).hidden = id !== view;
   $("nav").hidden = view === "auth";
   if (view === "chat") loadConversations().catch((e) => say(e.message));
+  if (view === "call") call.load().catch((e) => say(e.message));
+  if (view !== "call" && call.active()) call.end();
   if (view === "memory") loadMemory().catch((e) => say(e.message));
   if (view === "settings") loadUsage().catch((e) => say(e.message));
 }
@@ -24,6 +27,9 @@ for (const b of document.querySelectorAll("nav button")) b.addEventListener("cli
 
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 function button(text, onClick, cls = "quiet") { const b = el("button", text, cls); b.type = "button"; b.addEventListener("click", () => onClick().catch((e) => say(e.message))); return b; }
+
+// ---- Call (ADR-0176) ----
+const call = initCall({ api, conversation: () => current, onEnd: () => loadMessages().catch(() => {}) });
 
 // ---- Sign in, sign up, reset ----
 const email = () => $("email").value.trim();

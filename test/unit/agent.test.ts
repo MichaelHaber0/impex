@@ -439,11 +439,24 @@ test("hitting a limit while verifying returns the earlier answer with a note", a
       { reply: "Draft answer" },
       { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "x" })] },
     ],
-  }, { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 0.001 } });
+  }, { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 5, autoContinueMax: 0 } });
   const r = await runTask(opts, history, "x");
   assert.equal(r.record.status, "limit");
   assert.match(r.text, /^Draft answer\n\n/);
-  assert.match(r.text, /stopped at the cost limit \(\$0\.00\) while checking my plan\. Still open: 1\. A\./);
+  assert.match(r.text, /stopped at the step limit \(3\) while checking my plan\. Still open: 1\. A\./);
+});
+
+// E-524: the scenario above used to trigger on the cost limit by letting a paid call overshoot it. The router now refuses a
+// paid call that could cost more than the task has left, so the cost limit ends the task cleanly at the next call
+// instead of after an overshoot, and never as an exception once the task has begun.
+test("E-524: when a paid call could cost more than the task has left, the task stops at the cost limit with a note, not an error", async () => {
+  const { opts } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), { reply: "Draft answer" }],
+  }, { limits: { maxSteps: 6, maxTimeMs: 10_000, maxCostUsd: 0.001, autoContinueMax: 0 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.record.status, "limit");
+  assert.match(r.text, /cost limit/);
+  assert.ok(r.record.costUsd <= 0.001, `spent $${r.record.costUsd}, over the task limit`);
 });
 
 test("a model failure while verifying returns the earlier answer; history keeps what ran, minus the nudge", async () => {
@@ -899,7 +912,8 @@ test("E-128: the same read again is not progress: the plan is sent back once, as
   const same: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "a" })] };
   const { opts, anthropic } = setup({
     anthropic: [
-      planTurn("p1", [planStep("A", "pending"), planStep("B", "pending")], [call("t0", "lookup", { q: "a" })]),
+      // Action-titled steps: the runtime never closes those from the record (E-421), so the verifier loop alone ends the task.
+      planTurn("p1", [planStep("Send A", "pending"), planStep("Send B", "pending")], [call("t0", "lookup", { q: "a" })]),
       { reply: "Draft" },
       same,
       { reply: "Second" },
@@ -916,7 +930,7 @@ test("E-128: plan verifier turns stop at 12 even while each brings something new
   const rounds: FakeStep[] = [];
   for (let i = 0; i < 14; i++) rounds.push({ reply: `Draft ${i}` }, { reply: "", stopReason: "tool_use", toolCalls: [call(`t${i}`, "lookup", { q: `q${i}` })] });
   const { opts, anthropic } = setup({
-    anthropic: [planTurn("p1", [planStep("A", "pending")]), ...rounds],
+    anthropic: [planTurn("p1", [planStep("Send A", "pending")]), ...rounds],
   }, { limits: { maxSteps: 60, maxTimeMs: 10_000, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "x");
   const nudges = anthropic.calls.filter((c) => /^\[IMPEX verifier/.test(c.messages.at(-1)?.text ?? "")).length;

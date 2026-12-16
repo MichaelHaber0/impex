@@ -8,6 +8,7 @@ import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
 import { ensureEnvFile } from "../setup/first-run.ts";
 import { explainLines } from "../setup/friendly.ts";
+import { isEntryPoint } from "../shared/entry.ts";
 
 export interface SetupDeps {
   root: string;
@@ -47,7 +48,7 @@ export function runSetup(d: SetupDeps): number {
   return 0;
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const root = path.resolve(import.meta.dirname, "../..");
   process.chdir(root);
   process.exitCode = runSetup({

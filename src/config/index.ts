@@ -53,6 +53,8 @@ export interface Config {
   calendarIcs?: string;
   /** A private ntfy topic: free push notifications to Michael's phone (IMPEX_NTFY_TOPIC). */
   ntfyTopic?: string;
+  /** Quiet hours the owner starts with, e.g. "22:00-07:00" (IMPEX_QUIET_HOURS, ADR-0223); his own words by text replace it. */
+  quietHours?: string;
   /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 3). */
   maxWaitMs: number;
   /** The most context, in tokens, IMPEX asks the local Ollama for (IMPEX_OLLAMA_CONTEXT): "auto" by this computer's memory, 0 Ollama's own. */
@@ -68,8 +70,14 @@ export interface Config {
   sms?: { from: string; to: string };
   /** A Windows notification when IMPEX has something to say and the chat window is not open. */
   desktopNotify: boolean;
-  /** Background goals (ADR-0020): work sessions per goal and total spend per goal. */
-  goals: { maxRounds: number; maxCostUsd: number };
+  /** Background goals (ADR-0020, ADR-0182): work sessions, paid spend, wall-clock time per goal, and the longest one session. */
+  goals: { maxRounds: number; maxCostUsd: number; maxHours: number; sessionMs: number; pingMs: number; concurrency: number };
+  /** ADR-0240: pushes an hour before the rest wait for a summary, and the summaries the environment asks for (his own words override them). */
+  notify: { ratePerHour: number; daily?: string; weekly?: string };
+  /** ADR-0242: the proactive opportunity engine (scores what it notices against a known objective). */
+  proactive: boolean;
+  /** ADR-0273: checks the delivered products he asked it to watch; everyMs is the pause between checks of a healthy one. */
+  maintenance: { enabled: boolean; everyMs: number };
   /** Speech in and out on the server (Groq Whisper and Orpheus, or ElevenLabs for the voice). */
   voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
   telegramChats: number[];
@@ -77,10 +85,14 @@ export interface Config {
   email: { address?: string; allow: string[] };
   /** Feedback digests from the public service (ADR-0171): where `npm run feedback:mail` mails them and where it finds them. */
   feedback: { email?: string; spool: string };
+  /** The record and review of each of Michael's own conversations (ADR-0185). */
+  sessionLog: { enabled: boolean; idleMs: number; dir: string };
   /** How much IMPEX may do without asking (ADR-0014): ask (default) | auto | full. */
   autonomy: Autonomy;
   /** Autonomy (READ.md §7): reversible tools that may run without asking (add) or must always ask (remove). */
   grants: { add: string[]; remove: string[] };
+  /** Git account names, besides the owner of IMPEX's own repository, whose repositories count as his (E-03). */
+  ownGitOwners: string[];
   apiPort: number;
   /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
   modelEffort: Effort;
@@ -95,6 +107,8 @@ export interface Config {
   compactChars: number;
   /** PC control tools (ADR-0018): IMPEX_PC_CONTROL=on. Off by default. */
   pcControl: boolean;
+  /** `recall` also shows notes about other parts of the owner's work that share a name with what it found (ADR-0259). Off by default. */
+  crossProjectLinks: boolean;
   /** Reflection after tasks, the improve-yourself skill and self-written tools (ADR-0019): IMPEX_SELF_IMPROVE=on. */
   selfImprove: boolean;
   logLevel: LogLevel;
@@ -125,6 +139,7 @@ const FIELDS = {
   IMPEX_LOG_LEVEL: z.enum(LOG_LEVELS),
   IMPEX_SELF_IMPROVE: onOff,
   IMPEX_PC_CONTROL: onOff,
+  IMPEX_CROSS_PROJECT_LINKS: onOff,
   IMPEX_AUTONOMY: z.enum(AUTONOMY_LEVELS),
   IMPEX_COMPACT_CHARS: int(10_000, 2_000_000),
   IMPEX_MAX_STEPS: int(1, 200),
@@ -141,13 +156,26 @@ const FIELDS = {
   IMPEX_CUSTOM_MAX_OUTPUT: int(256, 128_000),
   IMPEX_CUSTOM_HISTORY_CHARS: int(4_000, 4_000_000),
   IMPEX_DESKTOP_NOTIFY: onOff,
-  IMPEX_GOAL_ROUNDS: int(1, 40),
+  IMPEX_SESSION_LOG: onOff,
+  IMPEX_SESSION_IDLE_MIN: int(5, 1440),
+  IMPEX_GOAL_ROUNDS: int(1, 500),
+  IMPEX_GOAL_HOURS: int(1, 720),
+  IMPEX_GOAL_SESSION_MIN: int(10, 720),
+  IMPEX_GOAL_PING_HOURS: int(1, 168),
   IMPEX_GOAL_BUDGET_USD: z.coerce.number().positive(),
+  IMPEX_GOAL_CONCURRENCY: int(1, 4),
+  IMPEX_NOTIFY_RATE: int(1, 200),
+  IMPEX_DAILY_SUMMARY: z.string().regex(/^\d{1,2}:\d{2}$/),
+  IMPEX_WEEKLY_SUMMARY: z.string().regex(/^(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\s+\d{1,2}:\d{2}$/i),
+  IMPEX_PROACTIVE: onOff,
+  IMPEX_MAINTENANCE: onOff,
+  IMPEX_MAINTENANCE_MIN: int(5, 1440),
   IMPEX_VOICE: onOff,
   IMPEX_STT_MODEL: z.string().min(1).max(100),
   IMPEX_TTS_MODEL: z.string().min(1).max(100),
   IMPEX_CALENDAR_ICS: z.string().regex(/^https:\/\/\S+$/),
   IMPEX_NTFY_TOPIC: z.string().regex(/^[\w-]{12,64}$/),
+  IMPEX_QUIET_HOURS: z.string().regex(/^\d{1,2}(?::\d{2})?\s*-\s*\d{1,2}(?::\d{2})?$/),
   IMPEX_KEYLESS: onOff,
   IMPEX_DISCOVER: onOff,
   IMPEX_MODEL_SCOUT: onOff,
@@ -283,6 +311,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const feedbackEmail = clean(env.IMPEX_FEEDBACK_EMAIL)?.toLowerCase();
   if (feedbackEmail && !isAddr(feedbackEmail)) problems.push("IMPEX_FEEDBACK_EMAIL: expected an email address");
   const feedbackSpool = clean(env.IMPEX_FEEDBACK_SPOOL);
+  const sessionLogOn = read("IMPEX_SESSION_LOG") === "on";
+  const sessionIdleMin = read("IMPEX_SESSION_IDLE_MIN");
+  const sessionDir = clean(env.IMPEX_SESSION_REPORTS_DIR);
   const toolList = (name: "IMPEX_GRANTS" | "IMPEX_ASK") => {
     const names = (clean(env[name]) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     if (names.some((n) => !/^[\w-]{1,64}$/.test(n))) problems.push(`${name}: expected comma-separated tool names`);
@@ -291,11 +322,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const retiredWhatsApp = {
     token: clean(env.WHATSAPP_TOKEN), appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
   };
+  const ownGitOwners = (clean(env.IMPEX_OWN_GIT_OWNERS) ?? "").split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL");
   const autonomy = read("IMPEX_AUTONOMY");
   const pcControl = read("IMPEX_PC_CONTROL") === "on";
+  const crossProjectLinks = read("IMPEX_CROSS_PROJECT_LINKS") === "on";
   const selfImprove = read("IMPEX_SELF_IMPROVE") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS");
   const autoContinueMax = read("IMPEX_AUTO_CONTINUE"); // in practice: keep going until done (no "Continue")
@@ -311,6 +344,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const switchAt = read("IMPEX_SWITCH_AT") / 100;
   const calendarIcs = read("IMPEX_CALENDAR_ICS");
   const ntfyTopic = read("IMPEX_NTFY_TOPIC");
+  const quietHours = read("IMPEX_QUIET_HOURS");
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS"); // 0: no time limit
   const maxCostUsd = read("IMPEX_TASK_BUDGET_USD");
   const customUrl = read("IMPEX_CUSTOM_BASE_URL");
@@ -326,6 +360,15 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const desktopNotify = read("IMPEX_DESKTOP_NOTIFY") === "on";
   const goalRounds = read("IMPEX_GOAL_ROUNDS");
   const goalBudget = read("IMPEX_GOAL_BUDGET_USD");
+  const goalHours = read("IMPEX_GOAL_HOURS");
+  const goalSessionMin = read("IMPEX_GOAL_SESSION_MIN");
+  const goalPingHours = read("IMPEX_GOAL_PING_HOURS");
+  const goalConcurrency = read("IMPEX_GOAL_CONCURRENCY");
+  const notifyRate = read("IMPEX_NOTIFY_RATE");
+  const dailySummary = read("IMPEX_DAILY_SUMMARY");
+  const weeklySummary = read("IMPEX_WEEKLY_SUMMARY");
+  const proactive = read("IMPEX_PROACTIVE") === "on";
+  const maintenance = { enabled: read("IMPEX_MAINTENANCE") === "on", everyMs: read("IMPEX_MAINTENANCE_MIN") * 60_000 };
   const voiceOn = read("IMPEX_VOICE") === "on";
   const sttModel = read("IMPEX_STT_MODEL");
   const localSttUrl = clean(env.IMPEX_LOCAL_STT_URL);
@@ -404,7 +447,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
     autonomy,
+    ownGitOwners: Object.freeze(ownGitOwners) as string[],
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
+    sessionLog: Object.freeze({ enabled: sessionLogOn, idleMs: sessionIdleMin * 60_000, dir: sessionDir ? path.resolve(sessionDir) : path.join(path.resolve(dataDir), "session-reports") }),
     feedback: Object.freeze({ ...(feedbackEmail ? { email: feedbackEmail } : {}), spool: feedbackSpool ? path.resolve(feedbackSpool) : path.join(path.resolve(dataDir), "public", "feedback-spool") }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     // Michael never presses Continue (2026-11-18): the step budget extends itself until the time or cost limit.
@@ -425,13 +470,18 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     switchAt,
     ...(calendarIcs ? { calendarIcs } : {}),
     ...(ntfyTopic ? { ntfyTopic } : {}),
+    ...(quietHours ? { quietHours } : {}),
     // Whatever Michael listed comes first, in his order; the rest follow in the default order.
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
-    goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget }),
+    goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000, pingMs: goalPingHours * 3_600_000, concurrency: goalConcurrency }),
+    notify: Object.freeze({ ratePerHour: notifyRate, ...(dailySummary ? { daily: dailySummary } : {}), ...(weeklySummary ? { weekly: weeklySummary } : {}) }),
+    proactive,
+    maintenance,
     voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,
+    crossProjectLinks,
     selfImprove,
     logLevel,
     warnings: Object.freeze(warnings) as string[],

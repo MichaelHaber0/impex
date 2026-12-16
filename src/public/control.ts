@@ -15,10 +15,12 @@ export interface PlatformSettings {
   thresholds: { warn: number; restrict: number; reject: number };
   userRequestsPerDay: number;
   userTokensPerDay: number;
+  /** Accounts with no per-user daily allowance (the operator's own); the provider pools still limit them. */
+  unlimitedAccounts: string[];
 }
 export const DEFAULT_SETTINGS: PlatformSettings = {
   signupsPaused: false, maintenance: false, inferenceOff: false, backgroundOff: false, disabledProviders: [],
-  thresholds: { warn: 0.7, restrict: 0.85, reject: 0.95 }, userRequestsPerDay: 25, userTokensPerDay: 60_000,
+  thresholds: { warn: 0.7, restrict: 0.85, reject: 0.95 }, userRequestsPerDay: 60, userTokensPerDay: 400_000, unlimitedAccounts: [],
 };
 
 export type Level = "normal" | "warn" | "restrict" | "reject";

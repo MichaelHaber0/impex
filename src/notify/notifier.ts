@@ -3,7 +3,13 @@
 // Interfaces register their channel when they start; nothing here knows how any of them works.
 import type { ApprovalRequest } from "../brain/agent.ts";
 import type { Logger } from "../shared/logger.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { defaultPriority, type Category, type ChannelRecord, type ChannelState, type Courier, type Entry, type Priority } from "./courier.ts";
 import type { Inbox, InboxKind } from "./inbox.ts";
+import type { Quiet } from "./quiet.ts";
+
+/** What a channel may say about a message it took: its own state for it and an id to hear about it again by (ADR-0240). */
+export interface ChannelReceipt { state?: ChannelState; ref?: string }
 
 export interface Channel {
   name: string;
@@ -11,7 +17,8 @@ export interface Channel {
   priority: number;
   /** "push" reaches Michael's phone or mailbox: one is enough. "local" is this PC: always told. */
   kind: "push" | "local";
-  send(text: string, opts: { title?: string }): Promise<void>;
+  /** `key`: an id for this one message, the same on every retry, so a channel with its own ledger never sends it twice (ADR-0240). */
+  send(text: string, opts: { title?: string; files?: string[]; key?: string }): Promise<void | ChannelReceipt>;
   /** Ask Michael yes or no here. Only a clear yes approves. */
   ask?(req: ApprovalRequest, context: string): Promise<boolean>;
 }
@@ -20,10 +27,19 @@ export interface NotifyOptions {
   title?: string;
   kind?: InboxKind;
   session?: string;
+  /** Files that go with the message (a goal's or a scheduled job's finished work). Only a channel that can carry files sends them; the rest send the text alone. */
+  files?: string[];
+  /** Can wait for the end of quiet hours (ADR-0223): a goal's progress, a scheduled job's result. Never a reminder, an alert or an approval. */
+  deferrable?: boolean;
   /** Send through every channel, not only the first that works. */
   urgent?: boolean;
   /** Leave these channels out, e.g. ["telegram"]: Michael wants reminders in the IMPEX app, not Telegram (2026-11-25). */
   skipChannels?: string[];
+  /** ADR-0240: what kind of thing this is, how much it matters, what makes it the same message again, and the mission it is about. */
+  category?: Category;
+  priority?: Priority;
+  key?: string;
+  missionId?: string;
 }
 
 export interface NotifyResult {
@@ -31,6 +47,10 @@ export interface NotifyResult {
   id: number;
   delivered: string[];
   failed: Array<{ channel: string; error: string }>;
+  /** Not sent now, and why: "duplicate", "muted", "digest" (waits for a summary) or "retry" (no phone channel took it; tried again later). */
+  skipped?: "duplicate" | "muted" | "digest" | "retry";
+  /** The courier's record of it (ADR-0240). */
+  entry?: string;
 }
 
 export interface Notifier {
@@ -45,27 +65,93 @@ export interface Notifier {
   channels(): string[];
   /** A phone or mail channel that can ask Michael a question is set up. */
   canAsk(): boolean;
+  /** Sends what quiet hours held back as one summary, once the quiet is over. Returns how many items it covered. */
+  flushHeld(): Promise<number>;
+  /** How many background texts quiet hours are holding now. */
+  heldCount(): number;
+  /** The courier: history, preferences, summaries (ADR-0240). Absent in a notifier made without one. */
+  courier?: Courier;
+  /** For a short reply from Michael: the note that ties it to the mission of the notification it answers, or undefined. */
+  followUp(text: string): string | undefined;
 }
 
-export function createNotifier(opts: { inbox: Inbox; logger: Logger }): Notifier {
+interface Held { title?: string; text: string; files?: string[]; at: string; entry?: string }
+const MAX_HELD = 40;
+
+export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Quiet; heldFile?: string; now?: () => number; courier?: Courier }): Notifier {
   let list: Channel[] = [];
+  const now = opts.now ?? Date.now;
+  const heldStore = opts.heldFile ? jsonFile<{ items: Held[] }>(opts.heldFile, {
+    parse: (data) => { const d = objectOf(data).items; return { items: Array.isArray(d) ? d.filter((x): x is Held => !!x && typeof x.text === "string").slice(-MAX_HELD) : [] }; },
+    empty: () => ({ items: [] }), holds: "held notifications",
+  }) : undefined;
+  let heldMemory: Held[] = [];
+  const readHeld = () => heldStore?.read().items ?? heldMemory;
+  const writeHeld = (items: Held[]) => { if (heldStore) { try { heldStore.write({ items }); } catch { /* the inbox has every one of them */ } } else heldMemory = items; };
   const ordered = () => [...list].sort((a, b) => a.priority - b.priority);
 
-  async function deliver(text: string, o: NotifyOptions = {}): Promise<NotifyResult> {
-    const result: NotifyResult = { id: 0, delivered: [], failed: [] };
-    let pushed = false;
+  /** One pass over the channels. `have`: channels that already took this message (a retry never tells them twice). */
+  async function sendThrough(text: string, o: NotifyOptions, have: ReadonlySet<string> = new Set()): Promise<{ delivered: ChannelRecord[]; failed: Array<{ channel: string; error: string }>; pushExpected: boolean }> {
+    const delivered: ChannelRecord[] = [];
+    const failed: Array<{ channel: string; error: string }> = [];
+    let pushed = [...have].some((n) => list.find((c) => c.name === n)?.kind === "push");
+    let pushExpected = false;
     for (const c of ordered()) {
-      if (o.skipChannels?.includes(c.name)) continue;
+      if (o.skipChannels?.includes(c.name) || have.has(c.name)) continue;
+      if (c.kind === "push") pushExpected = true;
       if (c.kind === "push" && pushed && !o.urgent) continue;
       try {
-        await c.send(text, o.title ? { title: o.title } : {});
-        result.delivered.push(c.name);
+        const receipt = await c.send(text, { ...(o.title ? { title: o.title } : {}), ...(o.files?.length ? { files: o.files } : {}), ...(o.key ? { key: o.key } : {}) });
+        delivered.push({ name: c.name, state: (receipt && receipt.state) || "accepted", at: new Date(now()).toISOString(), ...(receipt && receipt.ref ? { ref: receipt.ref } : {}) });
         if (c.kind === "push") pushed = true;
       } catch (e) {
         const error = opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300);
-        result.failed.push({ channel: c.name, error });
+        failed.push({ channel: c.name, error });
         opts.logger.warn("notify_failed", { channel: c.name, detail: error });
       }
+    }
+    return { delivered, failed, pushExpected };
+  }
+
+  const courier = opts.courier;
+  // The courier's retries and its summaries go out through the same channels as everything else.
+  courier?.resume(async (entry: Entry) => {
+    const p = entry.payload;
+    if (!p) return { delivered: [], failed: [], pushExpected: false };
+    return sendThrough(p.text, { ...(p.title ? { title: p.title } : {}), ...(p.files ? { files: p.files } : {}), ...(p.skip ? { skipChannels: p.skip } : {}), ...(p.urgent ? { urgent: true } : {}), key: entry.id },
+      new Set(entry.channels.filter((c) => c.state !== "failed").map((c) => c.name)));
+  });
+  courier?.onSummary(async (kind, text, ids) => {
+    const r = await deliver(text, { title: kind === "daily" ? "Daily summary" : kind === "weekly" ? "Weekly summary" : "While things were busy", category: "summary", priority: "normal", key: `summary:${kind}:${new Date(now()).toISOString().slice(0, kind === "weekly" ? 10 : 13)}` });
+    if (r.delivered.length) courier.summarized(ids);
+  });
+
+  async function deliver(text: string, o: NotifyOptions = {}): Promise<NotifyResult> {
+    const result: NotifyResult = { id: 0, delivered: [], failed: [] };
+    const quiet = Boolean(o.deferrable && !o.urgent && opts.quiet?.isQuiet(now()));
+    const admission = courier?.admit({
+      text, ...(o.title ? { title: o.title } : {}), ...(o.category ? { category: o.category } : {}), ...(o.priority ? { priority: o.priority } : {}), ...(o.key ? { key: o.key } : {}),
+      ...(o.missionId ? { missionId: o.missionId } : {}), ...(o.session ? { session: o.session } : {}), ...(o.files?.length ? { files: o.files } : {}),
+      ...(o.deferrable ? { deferrable: true } : {}), ...(o.urgent ? { urgent: true } : {}), ...(o.skipChannels?.length ? { skipChannels: o.skipChannels } : {}),
+    }, { quiet });
+    if (admission) result.entry = admission.entry.id;
+    const priority = admission?.entry.priority ?? o.priority ?? defaultPriority(o);
+    if (admission?.action === "drop") {
+      result.skipped = admission.entry.outcome === "duplicate" ? "duplicate" : admission.entry.outcome === "muted" ? "muted" : "digest";
+      return result;
+    }
+    if (admission?.action === "hold" || (!admission && quiet)) {
+      // Quiet hours: kept (the inbox already has it) and sent as part of one summary when they end.
+      writeHeld([...readHeld(), { ...(o.title ? { title: o.title } : {}), text, ...(o.files?.length ? { files: o.files } : {}), at: new Date(now()).toISOString(), ...(admission ? { entry: admission.entry.id } : {}) }].slice(-MAX_HELD));
+      result.delivered.push("held");
+      return result;
+    }
+    const r = await sendThrough(text, { ...o, urgent: o.urgent || priority === "urgent", ...(admission ? { key: admission.entry.id } : {}) });
+    result.delivered.push(...r.delivered.map((d) => d.name));
+    result.failed.push(...r.failed);
+    if (admission) {
+      const outcome = courier!.settle(admission.entry.id, r);
+      if (outcome === "pending") result.skipped = "retry";
     }
     return result;
   }
@@ -99,7 +185,23 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger }): Notifier
         list = list.filter((x) => x !== c);
       };
     },
+    heldCount: () => readHeld().length,
+    async flushHeld() {
+      const items = readHeld();
+      if (!items.length || opts.quiet?.isQuiet(now())) return 0;
+      writeHeld([]);
+      const files = [...new Set(items.flatMap((i) => i.files ?? []))].slice(0, 5);
+      const one = items.length === 1 ? items[0]! : undefined;
+      const text = one ? one.text : `While you were resting (${items.length} updates):\n` +
+        items.slice(-8).map((i) => `- ${(i.title ?? i.text).replace(/\s+/g, " ").slice(0, 110)}`).join("\n") + (items.length > 8 ? `\n(and ${items.length - 8} earlier ones, in the IMPEX window)` : "");
+      const sent = await deliver(text, { title: one?.title ?? "Overnight summary", category: "summary", key: `quiet-end:${items[0]!.at}:${items.length}`, ...(files.length ? { files } : {}) });
+      courier?.releaseHeld(items.flatMap((i) => (i.entry ? [i.entry] : [])), new Date(now()).toISOString());
+      void sent;
+      return items.length;
+    },
     channels: () => ordered().map((c) => c.name),
     canAsk: () => list.some((c) => c.ask),
+    ...(courier ? { courier } : {}),
+    followUp: (text: string) => courier?.followUp(text),
   };
 }

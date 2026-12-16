@@ -43,7 +43,7 @@ if (process.argv[2] === "machine") {
 } else if (process.argv[2] === "goal") {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
-  let input: { op?: unknown; title?: unknown; objective?: unknown; maxRounds?: unknown } = {};
+  let input: { op?: unknown; title?: unknown; objective?: unknown; maxRounds?: unknown; maxHours?: unknown } = {};
   try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as typeof input; } catch { /* answered below */ }
   const token = process.env.IMPEX_API_TOKEN?.trim();
   const port = Number(process.env.IMPEX_API_PORT) || 7700;
@@ -61,7 +61,7 @@ if (process.argv[2] === "machine") {
         const data = (await res.json().catch(() => ({}))) as { goals?: unknown };
         say(res.ok && Array.isArray(data.goals) ? { ok: true, goals: data.goals } : { ok: false, error: `HTTP ${res.status}` });
       } else if (input.op === "add") {
-        const res = await api("/v1/manage", { kind: "goal", action: "add", title: String(input.title ?? ""), prompt: String(input.objective ?? ""), sessions: Number(input.maxRounds) || undefined });
+        const res = await api("/v1/manage", { kind: "goal", action: "add", title: String(input.title ?? ""), prompt: String(input.objective ?? ""), sessions: Number(input.maxRounds) || undefined, hours: Number(input.maxHours) || undefined });
         const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
         say(res.ok ? { ok: true, text: data.text } : { ok: false, error: data.error ?? `HTTP ${res.status}` });
       } else say({ ok: false, error: "Use op add or list." });

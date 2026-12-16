@@ -4,6 +4,7 @@
 // a PDF is the same document printed by IMPEX's own Chrome.
 import fs from "node:fs";
 import path from "node:path";
+import { readChecked, writeChecked } from "../../shell/opened.ts";
 import { z } from "zod";
 import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
@@ -182,11 +183,11 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
       const blocks = parseMarkdown(i.content);
       const title = i.title ?? (blocks.find((b) => b.kind === "heading") as { text?: string } | undefined)?.text ?? path.basename(out, ext);
       fs.mkdirSync(path.dirname(out), { recursive: true });
-      if (ext === ".docx") fs.writeFileSync(out, toDocx(blocks, title));
+      if (ext === ".docx") writeChecked(out, toDocx(blocks, title));
       else if (ext === ".pdf") {
         if (!opts.printPdf) throw new NotAttempted("PDFs need IMPEX's own browser, which is not running here; save as .docx or .html instead.");
-        fs.writeFileSync(out, await opts.printPdf(toHtml(blocks, title)));
-      } else fs.writeFileSync(out, toHtml(blocks, title));
+        writeChecked(out, await opts.printPdf(toHtml(blocks, title)));
+      } else writeChecked(out, toHtml(blocks, title));
       const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());
       return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}`;
     },
@@ -215,8 +216,8 @@ export function transcribeTool(o: { workspace: string; transcribe: (audio: Buffe
       if (!mime) throw new Error(`Not a recording I can read: ${path.extname(file) || "no extension"}. Use mp3, m4a, wav, ogg, webm or flac.`);
       const size = fs.statSync(file).size;
       if (size > 24 * 1024 * 1024) throw new Error(`That recording is ${(size / 1e6).toFixed(0)} MB; the limit is 24 MB (about 25 minutes). Split it first.`);
-      const text = (await o.transcribe(fs.readFileSync(file), mime, ctx.signal)).trim();
-      if (i.save_as) { const out = resolve(i.save_as); fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, text + "\n"); }
+      const text = (await o.transcribe(readChecked(file), mime, ctx.signal)).trim();
+      if (i.save_as) { const out = resolve(i.save_as); fs.mkdirSync(path.dirname(out), { recursive: true }); writeChecked(out, text + "\n"); }
       return text ? `${text.length > 20_000 ? `${text.slice(0, 20_000)}\n[cut]` : text}${i.save_as ? `\n\n(Saved to ${resolve(i.save_as)}.)` : ""}` : "No speech was found in that recording.";
     },
   };

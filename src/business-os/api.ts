@@ -78,8 +78,8 @@ export async function businessApi(d: ApiDeps, route: string, method: string, bod
     }
     if (a === "saunders" && !b) return ok(setupSaunders(os));
     if (a === "create" && !b) {
-      const i = read(z.object({ id: z.string(), name: z.string(), website: z.string().optional() }).strict());
-      return ok(os.registry.create({ id: i.id, name: i.name, ...(i.website ? { website: i.website } : {}) }));
+      const i = read(z.object({ id: z.string().optional(), name: z.string(), website: z.string().optional() }).strict());
+      return ok(os.registry.create({ id: i.id || os.registry.idFor(i.name), name: i.name, ...(i.website ? { website: i.website } : {}) }));
     }
     if (a === "run" && !b) return ok((await d.runNow?.()) ?? { note: "The Business OS runtime is not switched on (IMPEX_BUSINESS_OS=on)." });
     if (a === "rules" && !b) {

@@ -33,6 +33,7 @@ import { makePdf } from "../src/workspace/artifacts.ts";
 import type { Reply } from "../src/orchestrator.ts";
 import type { StepRecord } from "../src/brain/agent.ts";
 import { ask, clip, isZip, leaveHome, madeFiles, mailbox, rig, runScenarios, setApproveAnswer, setupHome, want, type Autonomy, type InboxMail, type Mailbox, type Outcome, type RigOptions, type Scenario } from "./live-kit.ts";
+import { isEntryPoint } from "../src/shared/entry.ts";
 
 // ------------------------------------------------------------------ fixtures
 
@@ -259,7 +260,7 @@ export function scenariosFor(jobs: Job[], o: { autonomy: Autonomy; host: boolean
   });
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const autonomy = (flag("--autonomy") ?? "auto") as Autonomy;

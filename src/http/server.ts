@@ -4,7 +4,10 @@
 //   GET  /health                           { ok, providers }
 //   GET  /oauth/callback?state&code        a connection's sign-in coming back (the state is the secret)
 // Everything under /v1 needs  Authorization: Bearer <IMPEX_API_TOKEN>:
-//   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?}  -> { session, reply }, or a line-per-event stream
+//   POST /v1/pc/file {path}   a file a phone job's report named (the server's pc_do fetches it, ADR-0181); nothing else
+//   GET  /v1/ops                  missions, queue, dead letters, cost, emergency stop in one view (ADR-0200)
+//   GET  /v1/halt                 the emergency stop; POST {on, reason?} switches it (ADR-0200)
+//   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?, via?}  -> { session, reply }, or a line-per-event stream
 //   POST /v1/ask?wait=<s>&new=1   plain text in, plain text to speak out: the "Hey Siri, IMPEX" Shortcut (ADR-0065)
 //   GET  /v1/approvals            POST /v1/approvals {id, approve, remember?, all?}
 //   GET  /v1/proposals            POST /v1/proposals {id, accept}
@@ -20,7 +23,10 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { opsSnapshot } from "../ops/snapshot.ts";
+import { createPhoneFiles } from "../pc-files.ts";
 import { startPhotonChannel } from "../photon/channel.ts";
+import { acceptRemoteReview } from "../sessionlog/index.ts";
 import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
 import { businessApi } from "../business-os/api.ts";
@@ -39,7 +45,10 @@ import { CATALOG } from "../connections/catalog.ts";
 import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
 import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
+import { submitInput as observeSubmit } from "../observer/observer.ts";
 import { isUnfinished } from "../memory/tasks.ts";
+import { exportMemory } from "../memory/export.ts";
+import { costReport, readUsage } from "../models/cost-report.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
@@ -53,6 +62,7 @@ import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
+import { SCOPES } from "../pc-scopes.ts";
 export { nextAt };
 
 export interface HttpServer {
@@ -76,6 +86,10 @@ const body = z
     deepcode: z.boolean().optional(),
     /** A job handed over by the other IMPEX (cloud_do, ADR-0097): run as unattended, never as Michael's own message. */
     relayed: z.literal("computer").optional(),
+    /** A job from Michael's phone through the server's bridge (ADR-0181): its report may name files to send back. */
+    via: z.literal("phone").optional(),
+    /** What the job may touch on this computer (ADR-0254): the scopes Michael left on. Only ever narrows; absent: as before. */
+    scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -154,6 +168,8 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/business.js": { file: "business.js", type: "text/javascript; charset=utf-8" },
   "/connect/setup": { file: "connect.html", type: "text/html; charset=utf-8" },
   "/connect/setup.js": { file: "connect.js", type: "text/javascript; charset=utf-8" },
+  "/connect/observe": { file: "observe.html", type: "text/html; charset=utf-8" }, // watch-only connections (ADR-0186); holds no key
+  "/connect/observe.js": { file: "observe.js", type: "text/javascript; charset=utf-8" },
   "/siri": { file: "siri.html", type: "text/html; charset=utf-8" }, // how to set up "Hey Siri, IMPEX" (ADR-0065); holds no key
   "/iphone-widget": { file: "iphone-widget.html", type: "text/html; charset=utf-8" },
   "/iphone-widget.css": { file: "iphone-widget.css", type: "text/css; charset=utf-8" },
@@ -170,6 +186,12 @@ const page = (title: string, text: string) =>
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** A reply as Siri should say it (ADR-0065): no markdown, code or web addresses, and short enough to listen to. */
+/** The notification title says how the task ended, never "done" for one that was cut off or stopped (E-411). */
+export function finishTitle(status: string): string {
+  return status === "done" ? "IMPEX: done" : status === "cancelled" ? "IMPEX: stopped" : status === "failed" ? "IMPEX: failed"
+    : status === "interrupted" ? "IMPEX: interrupted" : "IMPEX: part way";
+}
+
 export function spokenText(s: string): string {
   const lines = s
     .replace(/```[\s\S]*?```/g, " ").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/\*\*|__|`/g, "")
@@ -201,6 +223,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const loginGuard = createLoginGuard(opts.loginGuard);
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
+  const phoneFiles = createPhoneFiles();
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
@@ -302,7 +325,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
 
   const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
   const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
-  const photonChannel = startPhotonChannel(app, photon, receiptFile);
+  const photonChannel = startPhotonChannel(app, photon, receiptFile, undefined, { welcome: true });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -319,7 +342,17 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (status === 204) void photonChannel.kick();
         return;
       }
-      if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
+      // A service posting an event to a watch-only webhook (ADR-0186): the secret in the address is the credential. 404 for a wrong id or secret.
+      const hook = req.method === "POST" ? /^\/hook\/observer\/([a-z0-9][a-z0-9-]{1,39})\/([A-Za-z0-9_-]{16,64})$/.exec(route) : null;
+      if (hook) {
+        let bytes: Buffer;
+        try { bytes = await readBody(req, 64 * 1024); }
+        catch { res.writeHead(413).end(); return; }
+        const outcome = app.observer.ingest(hook[1]!, hook[2]!, bytes, String(req.headers["content-type"] ?? ""));
+        res.writeHead(outcome === "ok" ? 204 : outcome === "limited" ? 429 : 404, { "cache-control": "no-store" }).end();
+        return;
+      }
+      if ((req.method === "GET" || req.method === "HEAD") && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
       // Websites IMPEX published (ADR-0071): public, sandboxed, no sign-in.
       if ((req.method === "GET" || req.method === "HEAD") && route.startsWith("/sites/")) {
         if (serveSite(path.join(app.config.dataDir, "sites"), route, res)) return;
@@ -375,7 +408,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (!given || !sameToken(given, opts.token)) {
         if (route === "/v1/ask") {
           // What was wrong, without the key: Michael's Shortcut can then be fixed from the log.
-          app.logger.warn("siri_unauthorized", { header: auth ? "authorization" : req.headers["x-impex-key"] ? "x-impex-key" : "none", length: given.length, want: opts.token.length, scheme: auth.split(/\s/)[0]?.slice(0, 10) ?? "" });
+          app.logger.warn("siri_unauthorized", { header: auth ? "authorization" : req.headers["x-impex-key"] ? "x-impex-key" : "none", length: given.length, want: opts.token.length, scheme: /^(bearer|basic)\s/i.test(auth) ? auth.split(/\s/)[0]!.toLowerCase() : auth ? "other" : "" }); // never a piece of the key itself (E-436)
         }
         failures = failures.filter((t) => now() - t < 60_000);
         failures.push(now());
@@ -456,12 +489,39 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : "Setup failed.") });
         }
       }
+      if (route === "/v1/observe/setup") {
+        if (get) {
+          let draft;
+          try { draft = app.observer.inspect(url.searchParams.get("id") ?? ""); } catch (e) { return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : "Setup failed.") }); }
+          return send(res, draft ? 200 : 404, draft ?? { error: "This setup link expired. Ask IMPEX for a new one." });
+        }
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        const input = await json(observeSubmit, "Enter the connection details.", 32_768);
+        if (!input) return;
+        try {
+          return send(res, 200, await app.observer.submit(input));
+        } catch (e) {
+          return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : "Setup failed.") });
+        }
+      }
       if (route === "/v1/inbox" && get) {
         app.windowSeen();
         const after = Number(url.searchParams.get("after"));
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
       if (route === "/v1/overview" && get) return send(res, 200, await overview());
+      // What IMPEX spent, by day, model and session, and whether the $0 rule held (ADR-0214).
+      if (route === "/v1/costs" && get) {
+        const asked = Number(url.searchParams.get("days"));
+        const days = Number.isInteger(asked) && asked >= 1 && asked <= 90 ? asked : 7;
+        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices }));
+      }
+      // Everything the owner's memory holds, notes the model no longer sees included, as a file to keep (ADR-0212).
+      if (route === "/v1/memory/export" && get) {
+        const at = Date.now();
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
+        return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
+      }
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.
       if (route === "/v1/schedules" && get) {
@@ -596,6 +656,44 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         list.push(`[Michael reacted ${emoji} to: "${snippet}"]`);
         reactions.set(sid, list.slice(-5));
         return send(res, 200, { ok: true });
+      }
+      // A file a phone job's report named, for the server to put in Michael's chat (ADR-0181).
+      if (route === "/v1/pc/file" && post) {
+        let want = "";
+        try { want = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { path?: unknown }).path ?? ""); } catch { /* none */ }
+        const got = await phoneFiles.take(want);
+        if (got.status !== 200) return send(res, got.status, { error: got.error });
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": got.bytes.length, "cache-control": "no-store" });
+        res.end(got.bytes);
+        return;
+      }
+      // A review of a conversation the server's IMPEX had, sent over the bridge so the executive controller on this PC can read it (ADR-0185).
+      if (route === "/v1/session-findings" && post) {
+        if (!app.sessionLog) return send(res, 404, { error: "The conversation review is off here." });
+        let body: unknown;
+        try { body = JSON.parse((await readBody(req, 128 * 1024)).toString("utf8")); } catch { return send(res, 400, { error: "Not JSON." }); }
+        const got = acceptRemoteReview(app.sessionLog.dir, body, new Date().toISOString());
+        return got.ok ? send(res, 200, got) : send(res, 400, got);
+      }
+      // The emergency stop (ADR-0200): GET its state; POST {on: true, reason?} stops everything that changes anything and ends
+      // what is running, POST {on: false} lifts it. Michael's own switch: no tool reaches it, so no model can lift it.
+      if (route === "/v1/ops" && get) return send(res, 200, opsSnapshot(app));
+      if (route === "/v1/halt") {
+        if (get) return send(res, 200, app.halt.get());
+        if (!post) return send(res, 405, { error: "Use GET to read it, POST {on, reason} to change it." });
+        let b: { on?: unknown; reason?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { return send(res, 400, { error: "Not JSON." }); }
+        if (typeof b.on !== "boolean") return send(res, 400, { error: "Send {\"on\": true} or {\"on\": false}." });
+        if (!b.on) {
+          app.logger.warn("halt_lifted", { by: "http" });
+          return send(res, 200, app.halt.resume("http"));
+        }
+        const state = app.halt.halt(typeof b.reason === "string" ? b.reason : "", "http");
+        app.logger.warn("halt_on", { by: "http", reason: app.logger.redact(state.reason ?? "") });
+        let ended = 0;
+        for (const ac of running.values()) { ac.abort(); ended++; }
+        app.processes?.stopAll("Michael's emergency stop");
+        return send(res, 200, { ...state, ended });
       }
       if (route === "/v1/stop" && post) {
         let sid = "";
@@ -829,7 +927,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           clearTimeout(timer);
         }
         void run.then(
-          (r) => app.notifier.notify(r.text, { title: "IMPEX: done", session: sessionId, urgent: true }),
+          (r) => app.notifier.notify(r.text, { title: finishTitle(r.status), session: sessionId, urgent: true }),
           (e) => app.notifier.notify(`What you asked by Siri ("${text.slice(0, 80)}") did not finish: ${e instanceof Error ? app.logger.redact(e.message) : String(e)}`, { title: "IMPEX: failed", kind: "alert", session: sessionId }),
         );
         return say(200, "I'm working on it. I'll send you a notification when it's done.");
@@ -877,6 +975,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const seen = reactions.get(sessionId);
         reactions.delete(sessionId);
         steerable.add(sessionId);
+        app.pcScopes.set(sessionId, parsed.scopes);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
@@ -920,9 +1019,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       locks.set(sessionId, run);
       void run.catch(() => {}).finally(() => {
         if (running.get(sessionId) === ac) running.delete(sessionId);
+        app.pcScopes.set(sessionId, undefined);
       });
       try {
         const reply = await run;
+        if (parsed.via === "phone") phoneFiles.offer(reply.text);
         if (parsed.stream) {
           emit({ type: "reply", session: sessionId, reply });
           res.end();

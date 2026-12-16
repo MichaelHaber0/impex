@@ -43,6 +43,8 @@ const event = z.object({
   }),
 });
 
+const SIGNAL_KINDS = /react|tapback|typing|receipt|deliver|edit|status|presence|sticker|update/i;
+
 export interface PhotonBinding {
   projectId: string;
   spaceId: string;
@@ -79,7 +81,20 @@ export function photonWebhook(projectId: string, signingSecrets: readonly string
     try { payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
     catch { return { status: "invalid" } as const; }
     if (!payload || typeof payload !== "object" || !("id" in payload) || payload.id !== id) return { status: "invalid" } as const;
-    const parsed = event.safeParse(payload);
+    let parsed = event.safeParse(payload);
+    let unsupported: string | undefined;
+    if (!parsed.success) {
+      // A content type this build does not list (a contact card, a link preview, an album): checked as if it were text so
+      // everything else about the event is still verified, then reported as `unsupported` so the owner is told (E-625).
+      const kind = (payload as { data?: { object?: { content?: { type?: unknown } } } }).data?.object?.content?.type;
+      // Typing, reaction, receipt and edit signals are not messages: they stay ignored.
+      if (typeof kind === "string" && /^[\w.-]{1,40}$/.test(kind) && !SIGNAL_KINDS.test(kind)) {
+        const stand = structuredClone(payload) as unknown as { data: { object: { content: unknown } } };
+        stand.data.object.content = { type: "text", text: "." };
+        const again = event.safeParse(stand);
+        if (again.success) { parsed = again; unsupported = kind; }
+      }
+    }
     if (!parsed.success) return { status: "ignored" } as const;
     const { data: { projectId: envelopeProject, object: message } } = parsed.data;
     const { sentBy, receivedBy, space } = message;
@@ -94,7 +109,7 @@ export function photonWebhook(projectId: string, signingSecrets: readonly string
       messageId: message.id,
       ...(message.parentMessageId ? { parentMessageId: message.parentMessageId } : {}),
       binding: { projectId, spaceId: space.id, senderId: sentBy.id, senderPhone: sentBy.handle, lineId: receivedBy.id, linePhone: receivedBy.handle },
-      content: message.content,
+      content: unsupported ? { type: "unsupported", kind: unsupported } as const : message.content,
     } as const;
   };
 }

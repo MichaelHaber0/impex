@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Config } from "../config/index.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { redactValue } from "../shared/logger.ts";
 
 /** The records that keep what was said and done (paths inside the data folder). Others hold settings, not words. */
 export const RECORD_FILES = ["tasks.jsonl", "tasks-open.jsonl", "log.jsonl", "memory.json"];
@@ -43,16 +44,7 @@ export function recordFiles(dataDir: string): string[] {
 }
 
 /** Every string inside a parsed JSON value, redacted; `hits` counts the strings that changed. */
-function clean(v: unknown, redact: Redact, hits: { n: number }): unknown {
-  if (typeof v === "string") {
-    const r = redact(v);
-    if (r !== v) hits.n += 1;
-    return r;
-  }
-  if (Array.isArray(v)) return v.map((x) => clean(x, redact, hits));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x, redact, hits)]));
-  return v;
-}
+const clean = (v: unknown, redact: Redact, hits: { n: number }): unknown => redactValue(v, redact, hits);
 
 /**
  * One record's text with its credentials removed. JSON is parsed and every string inside it is redacted (so escaped

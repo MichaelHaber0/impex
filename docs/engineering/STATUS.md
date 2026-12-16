@@ -26,7 +26,21 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
+## Benchmark baseline (2026-12-13, main a1ed6ad + benchmark; details `docs/benchmark/RESULTS.md`, gates `docs/benchmark/GATES.md`)
+- `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.
+- Live on free keyless models in a container: everyday jobs 15 of 20, playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
+
+## Acceptance tests and capability inventory (2026-12-13, draft PR, mocked only)
+- `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 10 partial (1, 2, 3, 4, 5, 6, 7, 9, 10, 12), 1 pending (15). None is live-verified: the first live runs on the owner's PC (2026-12-13, `docs/evals/live-pc-2026-12-13.md`) gave research PASS, site build FAIL, notification PARTIAL; the defects they showed are fixed (E-880..E-885), no second run yet. `docs/acceptance/RESULTS.md`.
+- `docs/capabilities.json`: 67 capabilities in five classes, checked by `test/unit/acceptance.test.ts`. Defect found and fixed by test 14: cancelling a goal did not stop its running session (E-820).
+
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)
+Deployed 2026-12-13 about 18:12Z: `main` 61af022 (PRs 152-157) on the PC and the server OWNER agent; live-checked, details in `HANDOFF.md`. The "not deployed" draft-PR lines below that are part of those PRs are deployed with it. The public line, pilot and brokers stay on 0cbd3cd.
+Deployed 2026-12-13 (earlier): `main` 0cbd3cd on the PC and both server lines (the pilot is that commit plus its off-git files). The notes below are older.
+- Not deployed, not merged (draft PR, 2026-12-13): memory topics and staleness, public per-account memory expiry, research engine (credibility, dates, evidence ledger, three tools), business review package (checked dataset, drafts, campaign preview, `business_configure`), four-part lessons from fixed mistakes, `IMPEX_CROSS_PROJECT_LINKS` (default off) (ADR-0255..0259, E-790..E-817); mocked tests only, nothing live.
+- Not deployed, not merged (draft PR, 2026-12-13): capability registry, reviewed sandboxed adapters, specialist teams with a measurement rule, strategy ledger and estimates, scoped PC worker (ADR-0250..0253, E-760..E-775); mocked tests only (acceptance tests 5, 8, 12), no live model, no real PC.
+- Not deployed, not merged (draft PR, 2026-12-13): private-safe route report and early stop for business data (ADR-0221, E-610..E-613); mocked tests only, no Ollama or private-provider key was reachable to check live.
+- Not deployed, not merged: branch `claude/project-thread-qafnof` (ADR-0183 goal acceptance gate, independent audit, engine-folder guard; benchmark in `docs/evals/game-benchmark/`). Draft PR; the owner decides the merge.
 - PC: `main` 6969f43 (PRs through #92, incl. #80, #81, #86-#91) deployed 2026-12-09 about 12:05Z on the owner's word ("Merge all six
   and deploy"): fast-forward from e8de710; start-up, health, a plain question pass, `ask_chatgpt` absent. `self_check` fails 7 of
   1,973 tests there (E-132; none is the E-111 kind). Private routing is **off** on the PC (the owner's setting), so a mail question was

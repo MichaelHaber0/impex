@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { redactRecord } from "../../src/shared/logger.ts";
 import { beginOpenTask, describeInterrupted, openTasksFile, recoverInterrupted } from "../../src/brain/open-tasks.ts";
 import { recentTasks } from "../../src/memory/tasks.ts";
 import { testApp } from "./helpers.ts";
@@ -56,4 +57,34 @@ test("a real task writes itself into the journal and clears it when it ends", as
   const record = app.recentTasks(1)[0]!;
   assert.notEqual(record.status, "interrupted");
   assert.ok(record.steps.some((x) => x.tool === "get_datetime"));
+});
+
+// ISSUES E-87: the interrupted record was redacted as one serialized line, which cut `\"` in half; the line was then
+// skipped by every reader, so the "it was cut off" record was lost.
+test("E-87: an interrupted task whose words hold a quoted password is recorded as a line that parses", () => {
+  const tasksFile = path.join(dir(), "tasks.jsonl");
+  fs.writeFileSync(openTasksFile(tasksFile), JSON.stringify({ t: "start", id: "t-pw", sessionId: "s", objective: 'log in with "password: Secret12!" and pay', startedAt: "2026-12-01T10:01:00.000Z", pid: 1 }) + "\n");
+  recoverInterrupted(tasksFile, { redact: (t) => redactRecord(t, []) });
+  const line = fs.readFileSync(tasksFile, "utf8").trim();
+  const rec = JSON.parse(line) as { objective: string; status: string };
+  assert.equal(rec.status, "interrupted");
+  assert.equal(rec.objective, 'log in with "password: [REDACTED]" and pay');
+  assert.equal(recentTasks(tasksFile, 5)[0]?.id, "t-pw");
+});
+
+// ISSUES E-87, the live path: the task record and the saved conversation of a request with a quoted password. Before,
+// the record line did not parse (the task vanished from history) and saving the conversation threw.
+test("E-87: a real task with a quoted password keeps a parsable record and a saved conversation, secret removed", async () => {
+  const { app, dataDir } = testApp({ gemini: [{ reply: "noted" }] });
+  const session = app.orchestrator.createSession();
+  await app.orchestrator.handle(session, 'my bank login is "password: Secret12!" remember nothing');
+  const record = app.recentTasks(1)[0]!;
+  assert.match(record.objective, /"password: \[REDACTED\]" remember/);
+  const sessionsDir = path.join(dataDir, "sessions");
+  const saved = fs.readdirSync(sessionsDir).filter((f) => f.endsWith(".json")).map((f) => fs.readFileSync(path.join(sessionsDir, f), "utf8"));
+  assert.ok(saved.length > 0);
+  for (const text of saved) {
+    JSON.parse(text);
+    assert.doesNotMatch(text, /Secret12/);
+  }
 });

@@ -149,7 +149,7 @@ test("the model starts, lists, cancels and resumes goals with its tools; a new g
   assert.match((await run("cancel_goal", { id })).text, /Cancelled goal/);
   assert.match((await run("resume_goal", { id, answer: "use the D: drive" })).text, /Resumed goal/);
   assert.deepEqual([app.goals.get(id)?.status, app.goals.get(id)?.notes], ["active", "Michael answered: use the D: drive"]);
-  assert.equal((await run("start_goal", { title: "Too many", objective: "x".repeat(20), max_sessions: 99 })).isError, true);
+  assert.equal((await run("start_goal", { title: "Too many", objective: "x".repeat(20), max_sessions: 501 })).isError, true);
   assert.match(goalPrompt(app.goals.get(id)!), /GOAL: blocked - <what you need from Michael>/);
 });
 

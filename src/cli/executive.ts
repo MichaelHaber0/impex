@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { readSessionPointer } from "../sessionlog/ship.ts";
 import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
 import { BUILD_MODEL, DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../executive/controller.ts";
@@ -68,6 +69,8 @@ const Config = z.object({
   planEffort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   planPerDay: z.number().int().min(0).max(50).optional(),
   planMinChars: z.number().int().min(0).optional(),
+  /** Where the live IMPEX keeps its conversation reviews (its data/session-reports folder, ADR-0185). Unset: not read. */
+  sessionReports: z.string().optional(),
   /** Watchdog thresholds in minutes (defaults in src/executive/watchdog.ts). */
   watchdog: z.object({ marginMin: z.number().min(0), silentMin: z.number().min(1), heartbeatMin: z.number().min(1) }).partial().optional(),
 }).strict();
@@ -110,6 +113,8 @@ function build(store: Store, config: Config, signal?: AbortSignal, sideSignal: A
     store, executive, engineer, auditor, ...(support ? { support } : {}), run: spawnRunner, checks: defaultChecks(), repo: config.repo,
     workdir: config.workdir, mandate: fs.readFileSync(mandateFile, "utf8"), limits, now: () => new Date(), ...(signal ? { signal } : {}),
     pushBranches: config.pushBranches === true,
+    // The live IMPEX's own pointer when the config names no folder (the controller runs from a clone, not the live checkout).
+    ...(config.sessionReports || readSessionPointer() ? { sessionFindings: path.resolve(config.sessionReports ?? readSessionPointer()!) } : {}),
     ...(config.planPacing !== false ? { planUsage: (now: Date) => readPlanUsage(now) } : {}),
     ...(config.reservePercent !== undefined ? { reservePercent: config.reservePercent } : {}),
     ...(config.plan !== false ? { planModels: {

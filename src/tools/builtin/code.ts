@@ -6,12 +6,14 @@
 // Risk: reading is read-only; writing is reversible inside IMPEX's workspace folder and consequential
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
-import { commandIsThirdParty, thirdPartyPath } from "./trust.ts";
+import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
+import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
+import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
 import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
@@ -34,6 +36,8 @@ export interface CodeOptions {
   exec?: PcExec;
   /** Which computer this is (tests inject it): it picks the shell, PowerShell on Windows and bash elsewhere. */
   platform?: NodeJS.Platform;
+  /** The user's real Desktop, Documents and Downloads (tests inject them); read from the registry on Windows when absent. */
+  folders?: KnownFolders;
   git?: GitRunner;
   /** Called with the absolute path just before a file of IMPEX's own source is changed (the undo journal). */
   onBeforeWrite?: (file: string) => void;
@@ -64,7 +68,11 @@ export function isOwnState(selfRoot: string | undefined, p: string): boolean {
   if (!selfRoot) return false;
   const first = top(selfRoot, p);
   if (first === undefined) return false;
-  return STATE_DIRS.has(first) || /^\.env(\.|$)/.test(path.basename(p).toLowerCase()) && path.basename(p).toLowerCase() !== ".env.example" || first === "package-lock.json";
+  // A file is judged by its own name and by the name of what it really is (E-403): a link called notes.txt that points
+  // at .env is .env. The link is followed here, so the write that follows lands where this check looked.
+  const named = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
+  const real = path.basename(realish(p)).toLowerCase();
+  return STATE_DIRS.has(first) || named(path.basename(p).toLowerCase()) || named(real) || first === "package-lock.json";
 }
 
 /**
@@ -74,7 +82,15 @@ export function isOwnState(selfRoot: string | undefined, p: string): boolean {
  */
 export function isProtectedControl(selfRoot: string | undefined, p: string): boolean {
   if (!selfRoot) return false;
-  const rel = path.relative(path.resolve(selfRoot), path.resolve(p)).split(/[\\/]/).join("/").toLowerCase();
+  // Both the path as given and where it really leads (E-403): a link to src/governor.ts is src/governor.ts.
+  return [path.resolve(p), realish(p)].some((candidate) => {
+    const rel = path.relative(realish(selfRoot), candidate).split(/[\\/]/).join("/").toLowerCase();
+    const own = path.relative(path.resolve(selfRoot), candidate).split(/[\\/]/).join("/").toLowerCase();
+    return [rel, own].some(isControlPath);
+  });
+}
+
+function isControlPath(rel: string): boolean {
   if (!rel || rel.startsWith("..")) return false;
   return rel === "src/governor.ts" || rel.startsWith("src/directives/") || /^src\/business-os\/(?:policy|constitution|budget|stop|registry)\.ts$/.test(rel);
 }
@@ -124,7 +140,7 @@ export function walk(root: string, opts: { glob?: string; selfRoot?: string } = 
     const dir = stack.pop()!;
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = readdirChecked(dir);
     } catch {
       continue;
     }
@@ -153,9 +169,14 @@ export function walk(root: string, opts: { glob?: string; selfRoot?: string } = 
 
 function readText(file: string): string | undefined {
   try {
-    if (fs.statSync(file).size > MAX_FILE) return undefined;
-    const buf = fs.readFileSync(file);
-    return buf.includes(0) ? undefined : buf.toString("utf8");
+    const fd = openForRead(file); // the file that was opened is checked, not only its path (E-11)
+    try {
+      if (fs.fstatSync(fd).size > MAX_FILE) return undefined;
+      const buf = fs.readFileSync(fd);
+      return buf.includes(0) ? undefined : buf.toString("utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch {
     return undefined;
   }
@@ -329,7 +350,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const shellName = hostShell(platform);
   // Models write bash on a PowerShell host (head, ls -la, &&) and fail (audit B-23).
-  const shellHint = shellName === "PowerShell" ? " This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&. Use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain." : "";
+  const shellHint = shellName === "PowerShell" ? " This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&. Use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain." + knownFoldersNote(opts.folders ?? knownFolders()) : "";
   const git = opts.git ?? realGit;
   const own = (p: string) => isOwnSource(opts.selfRoot, p);
   const writeRisk = (p: string): Risk => (isInside(opts.workspace, p) && !isSensitivePath(p) ? "reversible" : "consequential");
@@ -374,7 +395,9 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     risk: "read_only",
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !own(path.resolve(i.path ?? ".", "x")) && !own(path.resolve(i.path ?? ".")) && thirdPartyPath(path.resolve(i.path ?? ".")),
+    untrustedFor: (i) => !own(path.resolve(i.path ?? ".", "x")) && !own(path.resolve(i.path ?? ".")) && thirdPartyPlace(path.resolve(i.path ?? ".")),
+    // A folder walk skips secret files; naming one file bypassed that (E-432), so it asks like read_code.
+    riskFor: (i): Risk => (i.path !== undefined && isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: searchInput,
     async run(i) {
       const root = path.resolve(i.path ?? ".");
@@ -429,7 +452,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     risk: "read_only",
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)) && thirdPartyPath(path.resolve(i.path)),
+    untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
+    riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: outlineInput,
     async run(i) {
       const target = path.resolve(i.path);
@@ -476,7 +500,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !own(i.path) && thirdPartyPath(path.resolve(i.path)),
+    untrustedFor: (i) => !own(i.path) && thirdPartyPlace(path.resolve(i.path)),
     input: readInput,
     async run(i) {
       const file = path.resolve(i.path);
@@ -544,7 +568,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
           const theirIndent = /^\s*/.exec(newLines.find((l) => l.trim()) ?? "")![0];
           const fixed = newText ? newLines.map((l) => (l.startsWith(theirIndent) ? fileIndent + l.slice(theirIndent.length) : l)) : [];
           lines.splice(s, want.length, ...fixed);
-          fs.writeFileSync(file, lines.join(eol), "utf8");
+          writeChecked(file, lines.join(eol));
           return `Edited ${file} at line ${s + 1} (matched ignoring indentation).\n${lines.slice(Math.max(0, s - 1), s + Math.min(fixed.length, 10) + 1).map((l, k) => `${Math.max(1, s) + k}| ${l.slice(0, 200)}`).join("\n")}`;
         }
       }
@@ -560,9 +584,9 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       guardWrite(file);
       const at = text.indexOf(oldText);
-      fs.writeFileSync(file, i.replace_all ? text.split(oldText).join(newText) : text.slice(0, at) + newText + text.slice(at + oldText.length), "utf8");
+      writeChecked(file, i.replace_all ? text.split(oldText).join(newText) : text.slice(0, at) + newText + text.slice(at + oldText.length));
       const line = text.slice(0, at).split("\n").length;
-      const after = fs.readFileSync(file, "utf8").split(/\r?\n/);
+      const after = readChecked(file, "utf8").split(/\r?\n/);
       const span = newText ? newText.split(/\r?\n/).length : 0;
       const show = after.slice(Math.max(0, line - 2), Math.min(after.length, line + Math.min(span, 10) + 1)).map((l, k) => `${Math.max(1, line - 1) + k}| ${l.slice(0, 200)}`);
       return `Edited ${file}${count > 1 ? ` (${count} places)` : ""} at line ${line}. It now reads:\n${show.join("\n")}${span > 10 ? "\n[...]" : ""}\nRun the tests before you call it done.`;
@@ -583,7 +607,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if (exists && !i.overwrite) throw new Error(`${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
       guardWrite(file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, i.content, { encoding: "utf8", flag: i.overwrite ? "w" : "wx" });
+      writeChecked(file, i.content, { exclusive: !i.overwrite });
       return `${exists ? "Replaced" : "Created"} ${file} (${i.content.split("\n").length} lines).`;
     },
   };
@@ -603,7 +627,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     },
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !ownFolder(path.resolve(i.path ?? ".")) && thirdPartyPath(path.resolve(i.path ?? ".")),
+    untrustedFor: (i) => !ownFolder(path.resolve(i.path ?? ".")) && thirdPartyPlace(path.resolve(i.path ?? ".")),
     input: checkInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path ?? ".");
@@ -655,7 +679,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     },
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => (!ownFolder(path.resolve(i.cwd ?? ".")) && thirdPartyPath(path.resolve(i.cwd ?? "."))) || gitKind(splitArgs(i.args)) === "network",
+    untrustedFor: (i) => (!ownFolder(path.resolve(i.cwd ?? ".")) && thirdPartyPlace(path.resolve(i.cwd ?? "."))) || gitKind(splitArgs(i.args)) === "network",
     input: gitInput,
     async run(i, ctx) {
       const args = splitArgs(i.args);
@@ -684,7 +708,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     riskFor: (i): Risk => (i.note === undefined ? "read_only" : writeRisk(path.join(i.path, NOTES))),
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !ownFolder(path.resolve(i.path)) && thirdPartyPath(path.resolve(i.path)),
+    untrustedFor: (i) => !ownFolder(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
     input: memoryInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path);
@@ -692,12 +716,12 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       // IMPEX's own notes are part of its state, not its source: they live in docs/.
       const file = ownFolder(dir) ? path.join(path.resolve(opts.selfRoot!), "docs", "engineering-notes.md") : path.join(dir, NOTES);
       if (i.note === undefined) {
-        const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+        const text = fs.existsSync(file) ? readChecked(file, "utf8") : "";
         return text.trim() ? `${file}\n${text.slice(-6_000)}` : `No engineering notes for ${dir} yet. Add one when you learn how it is built, tested or why something broke.`;
       }
       if (own(file)) opts.onBeforeWrite?.(file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.appendFileSync(file, `- ${new Date(ctx.now()).toISOString().slice(0, 10)}: ${i.note.replace(/\s+/g, " ").trim()}\n`, "utf8");
+      writeChecked(file, `- ${new Date(ctx.now()).toISOString().slice(0, 10)}: ${i.note.replace(/\s+/g, " ").trim()}\n`, { append: true });
       return `Noted in ${file}.`;
     },
   };
@@ -713,7 +737,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       try { if (!fs.statSync(target).isDirectory()) dir = path.dirname(target); } catch { dir = path.dirname(target); }
       // A tool whose result never taints the task does not carry a downloaded repository's instructions: they come
       // with the next tool that reads there, whose own untrustedFor marks the task (review finding, ADR-0095).
-      if (!t.untrustedOutput && thirdPartyPath(dir)) return out;
+      if (!t.untrustedOutput && thirdPartyPlace(dir)) return out;
       const extra = instructions.take(ctx.sessionId ?? "local", dir);
       if (!extra) return out;
       return typeof out === "string" ? out + extra : { ...out, text: out.text + extra };

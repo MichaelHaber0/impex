@@ -5,7 +5,9 @@ import { photonWebhook } from "../../src/photon/webhook.ts";
 
 const projectId = "pho_prj_fixture";
 const platform = "imessage";
-const currentSecond = Math.floor(Date.now() / 1000);
+// The clock is read inside each call: read once at file load, a slow run let a "301 s in the future" delivery drift under the
+// 300 s tolerance and be accepted (flaky). The stale offsets also leave a 2 s margin for the floor to the whole second.
+const nowSecond = () => Math.floor(Date.now() / 1000);
 const key = randomBytes(32);
 const verify = photonWebhook(projectId, [
   `whsec_${randomBytes(32).toString("base64")}`,
@@ -25,7 +27,7 @@ function fixture() {
   };
 }
 
-function delivery(payload = fixture(), timestamp = currentSecond) {
+function delivery(payload = fixture(), timestamp = nowSecond()) {
   const bytes = Buffer.from(JSON.stringify(payload, null, 2));
   const signature = createHmac("sha256", key).update(`${payload.id}.${timestamp}.`).update(bytes).digest("base64");
   const headers = { "webhook-id": payload.id, "webhook-timestamp": String(timestamp), "webhook-signature": `v2,unknown v1,${signature}` };
@@ -46,8 +48,8 @@ test("Photon Beta verifies original delivery bytes with a rotating webhook secre
   assert.deepEqual(accepted.content, { type: "text", text: "hello" });
   assert.equal(verify(Buffer.from(JSON.stringify(fixture())), headers).status, "invalid");
   assert.equal(verify(bytes, { ...headers, "webhook-id": "pho_evt_other" }).status, "invalid");
-  for (const offset of [-301, 301]) {
-    const stale = delivery(fixture(), currentSecond + offset);
+  for (const offset of [-303, 303]) {
+    const stale = delivery(fixture(), nowSecond() + offset);
     assert.equal(verify(stale.bytes, stale.headers).status, "invalid");
   }
 });
@@ -90,4 +92,22 @@ test("Photon Beta refuses incidents without a usable signing secret or a fresh s
   assert.equal(verify(bytes, {}).status, "invalid");
   assert.equal(verify(bytes, { ...headers, "webhook-signature": "v1,invalid" }).status, "invalid");
   assert.equal(verify(Buffer.alloc(256 * 1024 + 1), headers).status, "invalid");
+});
+
+test("E-625: a kind of message this build does not list is reported as unsupported, with every other check still applied; signals stay ignored", () => {
+  const payload = fixture();
+  Object.assign(payload.data.object, { content: { type: "contact.card", name: "x" } });
+  const { bytes, headers } = delivery(payload as never);
+  const got = verify(bytes, headers);
+  assert.equal(got.status, "message");
+  if (got.status === "message") assert.deepEqual(got.content, { type: "unsupported", kind: "contact.card" });
+  const wrong = fixture();
+  Object.assign(wrong.data.object, { content: { type: "contact.card" } });
+  wrong.data.object.space.kind = "group"; // still refused: a group is not this line's route
+  const refused = delivery(wrong as never);
+  assert.equal(verify(refused.bytes, refused.headers).status, "ignored");
+  const reaction = fixture();
+  Object.assign(reaction.data.object, { content: { type: "reaction.added" } });
+  const sig = delivery(reaction as never);
+  assert.equal(verify(sig.bytes, sig.headers).status, "ignored");
 });

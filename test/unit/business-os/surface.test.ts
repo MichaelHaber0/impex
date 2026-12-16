@@ -32,6 +32,10 @@ test("dashboard api: the owner switches on, adds rules, approves the template, d
   assert.equal((first.data as { businesses: unknown[] }).businesses.length, 1);
   assert.equal((await api("/v1/business/acme/settings", { mode: "autonomous", permissions: { "marketing.send": true }, budget: { monthlyCents: 0 } })).status, 200);
   assert.equal(w.ctx.profile().mode, "autonomous");
+  const made = await api("/v1/business/create", { name: "Blue Door Bakery", website: "https://bluedoor.example.com" });
+  assert.equal(made.status, 200, "E-390: the page adds a business by name alone");
+  assert.equal((await api("/v1/business/create", { name: "Blue Door Bakery" })).status, 200, "the same name again gets its own id");
+  assert.ok(w.os.registry.get("blue-door-bakery-2"));
   assert.equal((await api("/v1/business/acme/settings", { id: "other" })).status, 400);
   assert.equal((await api("/v1/business/acme/settings", { leads: { markets: ["Tampa, FL"], segments: [{ name: "inns", keywords: ["inn"], points: 40 }] } })).status, 200);
   assert.deepEqual([w.ctx.profile().leads.markets, w.ctx.profile().leads.minScore], [["Tampa, FL"], 50], "the rest of the section is kept");
@@ -72,7 +76,7 @@ test("tools: the agent can read, stop and set up safely; it cannot resume, grant
   addSignups(w, 2);
   const tools = businessTools(w.os, { origin: () => "owner" });
   const names = tools.map((t) => t.name);
-  assert.deepEqual(names, ["business_overview", "business_report", "business_customers", "business_setup", "business_stop", "business_spend"]);
+  assert.deepEqual(names, ["business_overview", "business_report", "business_customers", "business_setup", "business_configure", "business_review", "business_stop", "business_spend"]);
   assert.ok(tools.every((t) => t.group === "business"));
   const run = (name: string, input: Record<string, unknown>) => {
     const t = tools.find((x) => x.name === name)!;
@@ -82,6 +86,9 @@ test("tools: the agent can read, stop and set up safely; it cannot resume, grant
   assert.equal(tools.find((t) => t.name === "business_customers")!.untrustedOutput, true);
   await run("business_setup", { id: "beta", name: "Beta Goods" });
   assert.deepEqual([w.os.registry.get("beta")!.enabled, w.os.registry.get("beta")!.mode], [false, "advisory"]);
+  // E-390: the id is optional; it is made from the name
+  assert.match(String(await run("business_setup", { name: "Blue Door Bakery" })), /id blue-door-bakery\)/);
+  assert.equal(w.os.registry.get("blue-door-bakery")!.enabled, false);
   await assert.rejects(async () => run("business_spend", { business: "acme", amountCents: 500, category: "ads", merchant: "adco", key: "k1", why: "try", benefitCents: 5000, alternatives: ["none"], freeAlternative: false, recurring: false }), /not an approved|\$0/);
   await run("business_stop", { reason: "he asked" });
   assert.ok(w.os.stop.stopped("acme"));

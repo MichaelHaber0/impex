@@ -13,7 +13,8 @@ export const manage = z
     id: z.string().min(1).max(100).optional(),
     preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
     hour: z.number().int().min(0).max(23).optional(),
-    sessions: z.number().int().min(1).max(100).optional(),
+    sessions: z.number().int().min(1).max(500).optional(),
+    hours: z.number().int().min(1).max(720).optional(),
     name: z.string().min(2).max(40).optional(),
     url: z.string().url().max(300).optional(),
     title: z.string().min(1).max(100).optional(),
@@ -57,7 +58,8 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
       const objective = need(m.prompt, "prompt").trim();
       if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
       const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
-      return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds }) } };
+      const maxHours = m.hours ? Math.min(m.hours, 720) : undefined;
+      return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds, ...(maxHours ? { maxHours } : {}) }) } };
     }
     if (m.kind === "goal") {
       const id = need(m.id, "id");

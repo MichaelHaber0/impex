@@ -184,7 +184,7 @@ test("config: a custom provider needs an address and a model, and can stand in f
   assert.deepEqual(sms.sms, { from: "+15550001111", to: "+15550002222" });
   assert.match(loadConfig({ GROQ_API_KEY: "gsk_x", TWILIO_AUTH_TOKEN: "t" }).warnings.join(" "), /SMS not connected/);
   assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_SMS_TO: "0501234567" }), /IMPEX_SMS_TO/);
-  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).goals, { maxRounds: 10, maxCostUsd: 2 });
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).goals, { maxRounds: 100, maxCostUsd: 2, maxHours: 72, sessionMs: 120 * 60_000, pingMs: 6 * 3_600_000, concurrency: 1 });
 });
 
 test("OpenAI-compatible wire format: tool calls, tool results, and pictures as image_url parts", () => {
@@ -314,7 +314,7 @@ test("the screen tools read without asking and ask before they act; speaking alo
   assert.match(p.scripts.at(-1)!, /\$s\.Speak\('Dinner is ready link'\)/);
   await p.call("clipboard", { action: "write", text: "it's" });
   assert.equal(p.scripts.at(-1), "Set-Clipboard -Value 'it''s'");
-  assert.match((await p.call("system_info", {})).text, /^$/);
+  assert.equal((await p.call("system_info", {})).text, "(the tool returned no output)"); // a tool that printed nothing says so, never an empty reply
   assert.match(p.scripts.at(-1)!, /Win32_OperatingSystem/);
 });
 

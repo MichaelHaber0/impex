@@ -142,7 +142,7 @@ test("state: what the window shows about IMPEX, and it marks the window as open"
   assert.equal(data.autonomy, "ask");
   assert.deepEqual(data.voice, { transcribe: true, speech: "groq", problem: null, chunk: 200 });
   assert.equal(data.vision, true);
-  assert.equal(data.counts.skills, 39); // 31 built-in skills and 8 business playbooks (ADR-0101)
+  assert.equal(data.counts.skills, 40); // 32 built-in skills and 8 business playbooks (ADR-0101)
   assert.ok(data.counts.lessons > 10);
   assert.match(data.report, /^Providers: Gemini ok/);
   assert.equal(JSON.stringify(data).includes("SECRET"), false);
@@ -159,12 +159,15 @@ test("a streamed message reports the plan and each step as it happens, then the 
   const res = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "Check the time and show your plan for obtaining it.", stream: true }) });
   assert.match(res.headers.get("content-type") ?? "", /application\/x-ndjson/);
   const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string; [k: string]: any }); // eslint-disable-line @typescript-eslint/no-explicit-any
-  assert.deepEqual(events.map((e) => e.type), ["session", "plan", "step", "reply"]);
+  // The model never closes its step and the call that would settle the plan has no answer (the script is spent): IMPEX closes the
+  // step from its own record (E-421) and says so with a second plan event.
+  assert.deepEqual(events.map((e) => e.type), ["session", "plan", "step", "plan", "reply"]);
   assert.match(events[0]!.session, /^[\w-]{8,}$/);
   assert.equal(events[1]!.plan.goal, "Know the time");
+  assert.equal(events[3]!.plan.steps[0].status, "done");
   assert.deepEqual([events[2]!.step.tool, events[2]!.step.ok], ["get_datetime", true]);
-  assert.equal(events[3]!.reply.text, "It is **noon**.");
-  assert.equal(events[3]!.session, events[0]!.session);
+  assert.equal(events[4]!.reply.text, "It is **noon**.");
+  assert.equal(events[4]!.session, events[0]!.session);
 });
 
 test("a streamed failure arrives as an error event, not a broken connection", async (t) => {
@@ -251,7 +254,7 @@ test("overview and manage: Michael's own changes from the window need no model a
   let o = (await get("/v1/overview")).data;
   assert.equal(o.memory[0].text, "Michael lives in Jerusalem");
   assert.equal(o.goals[0].title, "Archive");
-  assert.equal(o.skills.length, 39);
+  assert.equal(o.skills.length, 40);
   assert.ok(o.catalog.some((c: { id: string }) => c.id === "higgsfield"));
   assert.ok(o.groups.some((g: { name: string }) => g.name === "connections"));
 
@@ -276,7 +279,7 @@ test("overview and manage: Michael's own changes from the window need no model a
   assert.equal((await post("/v1/manage", { kind: "lesson", action: "delete", id: lesson.id })).status, 200);
   assert.equal((await post("/v1/manage", { kind: "skill", action: "delete", id: "tidy-a-folder" })).status, 200);
   o = (await get("/v1/overview")).data;
-  assert.deepEqual([o.memory.length, o.goals.length, o.skills.length], [0, 0, 38]);
+  assert.deepEqual([o.memory.length, o.goals.length, o.skills.length], [0, 0, 39]);
   assert.equal((await post("/v1/manage", { kind: "memory", action: "delete", id: "m_missing" })).status, 404);
   assert.equal((await post("/v1/manage", { kind: "memory", action: "resume", id: "x" })).status, 400);
   assert.equal((await post("/v1/manage", { kind: "nonsense", action: "delete" })).status, 400);
@@ -459,7 +462,7 @@ test("a job handed over from the computer (cloud_do) runs as unattended, never a
 
 test("a goal handed over from the PC is added on this machine once, within its session limit (ADR-0100)", async (t) => {
   const { post, app } = await server({}, t);
-  const add = (o: Record<string, unknown> = {}) => post("/v1/manage", { kind: "goal", action: "add", title: "Price watch", prompt: "Track the price of the blue kettle every day and report", sessions: 99, ...o });
+  const add = (o: Record<string, unknown> = {}) => post("/v1/manage", { kind: "goal", action: "add", title: "Price watch", prompt: "Track the price of the blue kettle every day and report", sessions: 500, ...o });
   const first = await add();
   assert.equal(first.status, 200);
   assert.match(first.data.text, /^Started goal \[g_[0-9a-f]{8}\]/);

@@ -16,7 +16,8 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
   accept: (phone: string, text?: string, linePhone?: string) => string | undefined = (phone, _text, linePhone) => linePhone !== line ? undefined : phone === "+12025550111" ? "acct_alice" : phone === "+12025550122" ? "acct_bob" : undefined,
   extra: { acceptsAttachments?: boolean; files?: Record<string, { name: string; type: string; bytes: Buffer }>;
     intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }>;
-    contactCard?: import("../../src/public/contact-card.ts").ContactCardOptions; failUploads?: number; failSendsAfter?: number } = {}) {
+    contactCard?: import("../../src/public/contact-card.ts").ContactCardOptions; failUploads?: number; failSendsAfter?: number;
+    session?: (account: string, event: import("../../src/sessionlog/events.ts").EventInput) => void } = {}) {
   let failing = extra.failUploads ?? 0;
   const failSends = { count: 0 };
   let okSends = 0;
@@ -64,6 +65,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
     ...(extra.acceptsAttachments ? { acceptsAttachments: true } : {}),
     ...(extra.intercept ? { intercept: extra.intercept } : {}),
     ...(extra.contactCard ? { contactCard: extra.contactCard } : {}),
+    ...(extra.session ? { session: extra.session } : {}),
     request: request as typeof fetch,
   });
   t.after(() => pub.close());
@@ -428,4 +430,26 @@ test("without a contact card option there is no welcome (the owner's own line ne
   ingest("+12025550111", { type: "text", text: "hi" });
   await settle();
   assert.deepEqual(types(sent), ["text"]);
+});
+
+// ADR-0185: the conversation review sees the line's turns as metadata only: lengths, timings, outcomes, never a message.
+test("the session hook gets one in and one outcome per turn, with lengths and no text; a failing hook never stops a turn", async (t) => {
+  const seen: Array<[string, Record<string, unknown>]> = [];
+  let boom = false;
+  const { ingest, settle, sent } = setup(t, async (_a, text) => { if (/explode/.test(text)) throw new Error("model down"); return { reply: "an answer" }; }, undefined,
+    { session: (account, event) => { seen.push([account, event as Record<string, unknown>]); if (boom) throw new Error("hook broke"); } });
+  ingest("+12025550111", { type: "text", text: "what is the capital of France" });
+  await settle();
+  ingest("+12025550111", { type: "text", text: "explode please" });
+  await settle();
+  boom = true;
+  ingest("+12025550111", { type: "text", text: "and once more" });
+  await settle();
+  const kinds = seen.map(([, e]) => e.t);
+  assert.deepEqual(kinds.slice(0, 4), ["in", "task", "in", "error"]);
+  assert.ok(seen.every(([account]) => account === "acct_alice"), "keyed by the account, never the phone number");
+  assert.equal(seen[0]![1].len, "what is the capital of France".length);
+  assert.equal(seen[1]![1].len, "an answer".length);
+  assert.doesNotMatch(JSON.stringify(seen), /capital|France|explode|\+1202|model down/);
+  assert.equal(sent.at(-1)!.content.text, "an answer", "the hook broke but the reply still went out");
 });

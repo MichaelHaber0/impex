@@ -7,7 +7,7 @@ import type { ModelRow, ProviderRow } from "../app.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export const MODELS_GROUP = "models";
-export const MODELS_DESCRIPTION = "your own AI models: which are in the rotation, their limits and what is used, refreshing the lists, finding more free ones";
+export const MODELS_DESCRIPTION = "your own AI models: the rotation, their limits and use, refreshing the lists, finding more free ones";
 export const MODELS_GRANTED = ["refresh_models"];
 
 export interface ModelToolsOptions {
@@ -125,6 +125,7 @@ export function modelTools(opts: ModelToolsOptions): Tool<any>[] {
     name: "add_model_key",
     description: "Switch a free model provider on with an API key you obtained for Michael on the provider's own page. The key is checked against the provider, kept in IMPEX's key store and never shown again. Never repeat a key in your reply or write it anywhere else.",
     risk: "consequential",
+    repeatSafe: true, // adding the same key again changes nothing
     group: MODELS_GROUP,
     input: keyInput,
     async run(i) {

@@ -22,6 +22,7 @@ import { readiness } from "../src/business-os/report.ts";
 import { Cycle } from "../src/business-os/workflow.ts";
 import { Leads } from "../src/business-os/leads.ts";
 import { Marketing, MockMarketing, fingerprint, listApprovals, type DispatchResult } from "../src/business-os/marketing.ts";
+import { isEntryPoint } from "../src/shared/entry.ts";
 
 export interface Gate { gate: string; holds: boolean; why: string; rule?: string }
 export interface WouldSend {
@@ -197,7 +198,7 @@ export function readoutText(r: Readout): string {
   ].join("\n");
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const dataDir = path.resolve(flag("--data") ?? process.env.IMPEX_DATA_DIR ?? "data");
