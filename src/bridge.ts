@@ -8,6 +8,7 @@ import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
+import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { ApprovalRequest } from "./brain/agent.ts";
@@ -256,7 +257,8 @@ export const OWN_CODE_REFUSAL =
   "Shell commands do not change IMPEX's own code (src/, test/): unchecked edits broke the app twice. Use edit_code (or write_code), then self_check and self_restart: " +
   "they work here on the server too, test the change and can undo it. Reading the files with the shell is fine.";
 
-export function serverShellTool(): Tool<any> {
+/** `guard`: IMPEX's own folder and data folder on this server, whose safety code and permission state no command changes (ADR-0281). */
+export function serverShellTool(guard: ProtectedOptions = {}): Tool<any> {
   // Free models often send the arguments as a JSON string, or call the command "cmd"; both are read as meant.
   const input = z.preprocess((v) => {
     if (typeof v === "string") {
@@ -283,9 +285,11 @@ export function serverShellTool(): Tool<any> {
     input,
     async run(i, ctx) {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
-      const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
-      const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
-      return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
+      return runGuarded(i.command, undefined, guard, async () => {
+        const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
+        const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
+        return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
+      });
     },
   };
 }

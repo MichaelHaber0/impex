@@ -10,13 +10,55 @@
 // one known to work locally (with its arguments), a script it runs uses no network, and it does not work in someone
 // else's place. Anything else, a program this file has never heard of included, counts as third-party.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|temp|tmp|attachments?|screenshots|workspace\/repos)(?:\/|$)/i;
+const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
+const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
+// The system's temporary folders, where browsers, mail and installers put what they fetch (E-326). A folder that is
+// merely named tmp or temp inside a project is the project's own.
+const TEMP_ROOTS = /^(?:\/tmp|\/var\/tmp|\/private\/tmp|\/private\/var\/folders|\/var\/folders|\/dev\/shm)(?:\/|$)|^[a-z]:\/(?:windows\/temp|temp|tmp)(?:\/|$)|\/appdata\/local\/temp(?:\/|$)/i;
 
-/** A path where text written by others lands: downloads, dependencies, cloned repositories, temporary files, attachments. */
+const slashed = (p: string) => p.replace(/\\/g, "/").replace(/(.)\/+$/, "$1");
+let ownPlaces: string[] = [];
+/** IMPEX's own folders (its program and its workspace): wherever they are, their parents' names say nothing about them (E-326). The app sets them once at start. */
+export function setOwnPlaces(places: readonly string[]): void {
+  ownPlaces = places.map((p) => slashed(/^(?:[A-Za-z]:)?[\\/]/.test(p) ? p : path.resolve(p)).toLowerCase());
+}
+
+/** What follows IMPEX's own folder that holds this absolute path, or undefined outside them. */
+function insideOwnPlace(p: string): string | undefined {
+  const lower = p.toLowerCase();
+  let best: string | undefined;
+  for (const root of ownPlaces) {
+    if (lower === root || lower.startsWith(root.endsWith("/") ? root : `${root}/`)) if (best === undefined || root.length < best.length) best = root;
+  }
+  return best === undefined ? undefined : p.slice(best.length);
+}
+
+function inSystemTemp(p: string): boolean {
+  if (TEMP_ROOTS.test(p)) return true;
+  const t = slashed(os.tmpdir()).toLowerCase();
+  const lower = p.toLowerCase();
+  return t.length > 3 && (lower === t || lower.startsWith(`${t}/`));
+}
+
+/** A path where text written by others lands: downloads, dependencies, cloned repositories, the system's temporary folders, attachments. */
 export function thirdPartyPath(p: string): boolean {
-  return LANDS_HERE.test(p.replace(/\\/g, "/"));
+  const s = slashed(p);
+  if (CLONES.test(s)) return true;
+  const rest = insideOwnPlace(s);
+  if (rest !== undefined) return LANDS_HERE.test(rest);
+  return LANDS_HERE.test(s) || inSystemTemp(s);
+}
+
+/** A word of a command that names a path where others' text lands. */
+function namesThirdPartyPath(command: string): boolean {
+  for (const m of command.matchAll(/[^\s"'`;|&<>()=,]+/g)) {
+    const w = m[0];
+    if (/[\\/]/.test(w) && !/^[a-z][\w+.-]*:\/\//i.test(w) && thirdPartyPath(w)) return true;
+  }
+  return false;
 }
 
 const FETCHES = /(?:^|[\s;|&(`"'])(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|gh|ssh|scp|sftp|ftp|nc|ncat|telnet|lynx|w3m|aria2c|yt-dlp)(?:\.exe)?(?=\s|$)|\bgit\s+(?:clone|pull|fetch|push|submodule|ls-remote)\b|https?:\/\/|\b(?:WebClient|DownloadString|DownloadFile|HttpClient|urllib|urlopen)\b|requests\.(?:get|post)\(|\bfetch\(/i;
@@ -186,21 +228,31 @@ export function thirdPartyPlace(p: string, o: TrustOptions = {}): boolean {
   return thirdPartyPath(p) || inForeignRepo(p, o);
 }
 
-/** Splits a command line into the simple commands in it, each a list of words, quotes kept on the words. */
-function segments(command: string): string[][] {
+/**
+ * Splits a command line into the simple commands in it, each a list of words, quotes kept on the words. `{}` (the
+ * placeholder of find and xargs) and `\;` (find's end) stay words of the command they belong to.
+ */
+export function commandSegments(command: string): string[][] {
   const out: string[][] = [];
   let words: string[] = [];
   let word = "";
   let quote: string | undefined;
   const endWord = () => { if (word) words.push(word); word = ""; };
   const endSegment = () => { endWord(); if (words.length) out.push(words); words = []; };
-  for (const c of command) {
+  for (let k = 0; k < command.length; k++) {
+    const c = command[k]!;
     if (quote) {
       word += c;
       if (c === quote) quote = undefined;
     } else if (c === "'" || c === '"') {
       quote = c;
       word += c;
+    } else if (c === "{" && command[k + 1] === "}") {
+      word += "{}";
+      k++;
+    } else if (c === "\\" && command[k + 1] === ";") {
+      word += "\\;";
+      k++;
     } else if (/[;|&\n\r{}()`]/.test(c)) endSegment();
     else if (/\s/.test(c)) endWord();
     else word += c;
@@ -208,6 +260,7 @@ function segments(command: string): string[][] {
   endSegment();
   return out;
 }
+const segments = commandSegments;
 
 const unquote = (w: string): string => w.replace(/^(["'])([\s\S]*)\1$/, "$2");
 const programName = (w: string): string => path.basename(unquote(w).replace(/\\/g, "/")).toLowerCase().replace(/\.(?:exe|com|cmd|bat)$/, "");
@@ -306,6 +359,7 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
   if (/^["']/.test(words[0]!) && !/[\\/]/.test(first)) return false; // a string value: an argument inside parentheses, or PowerShell output
   if (/^\[/.test(first)) return !/^\[\[?$|^\[(?:System\.)?(?:IO\.|Math\]|DateTime|String\]|Convert\]|Text\.|Environment\]|Guid\]|int\]|string\]|bool\]|regex\]|char\]|array\]|TimeSpan\])/i.test(first);
   if (first === ".") return args[0] ? scriptIsThirdParty(args[0], ctx) : false; // dot-sourcing a script
+  if (first === "\\;" || first === "+" || first === "{}") return false; // the end of find -exec, left on its own
   const program = programName(first);
   // A script named as the program: judged by its content.
   if (SCRIPT_EXT.test(unquote(first)) && (/[\\/]/.test(first) || first.startsWith("."))) return scriptIsThirdParty(first, ctx);
@@ -360,7 +414,148 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
     const items = args.map(unquote).filter((a) => !a.startsWith("-"));
     return items.some((a) => (program === "concurrently" ? judge(a, { ...ctx, depth: ctx.depth + 1 }) : runsPackageScript(a, ctx)));
   }
+  // Programs that run other programs or code (E-445): judged by what they run.
+  if (program === "find") return findIsThirdParty(args, ctx);
+  if (program === "xargs") return runsNext(skipOptions(args, XARGS_VALUE_FLAGS), ctx);
+  if (program === "timeout") return /^\//.test(unquote(args[0] ?? "")) ? false : runsNext(skipOptions(args, TIMEOUT_VALUE_FLAGS).slice(1), ctx); // cmd's timeout /t 5 only waits
+  if (program === "awk") return awkIsThirdParty(args, ctx);
+  if (program === "sed") return sedIsThirdParty(args, ctx);
+  if (program === "tar") return tarIsThirdParty(args);
+  if (program === "zip") return args.some((a) => /^(?:-TT|--unzip-command)(?:=|$)/.test(unquote(a)));
   return !LOCAL.has(program);
+}
+
+const XARGS_VALUE_FLAGS = new Set(["-I", "-i", "-L", "-l", "-n", "-P", "-d", "-E", "-e", "-s", "-a", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-lines", "--replace", "--eof", "--max-chars", "--process-slot-var"]);
+const TIMEOUT_VALUE_FLAGS = new Set(["-s", "-k", "--signal", "--kill-after"]);
+
+/** The words after a program's own options (`-x`, `-n 5`, `--opt=value`): the command it runs, then that command's arguments. */
+function skipOptions(args: string[], valueFlags: Set<string>): string[] {
+  let k = 0;
+  for (; k < args.length; k++) {
+    const a = unquote(args[k]!);
+    if (!a.startsWith("-") || a === "-") break;
+    if (a === "--") { k++; break; }
+    if (valueFlags.has(a)) k++;
+  }
+  return args.slice(k);
+}
+
+/** A command given as words to another program (xargs, timeout, find -exec): judged as a command of its own. */
+function runsNext(words: string[], ctx: Ctx): boolean {
+  if (!words.length) return false; // xargs alone runs echo
+  if (ctx.depth >= MAX_DEPTH) return true;
+  return segmentIsThirdParty(words, { ...ctx, depth: ctx.depth + 1 });
+}
+
+/** find: -exec, -execdir, -ok and -okdir run a command for each file. */
+function findIsThirdParty(args: string[], ctx: Ctx): boolean {
+  for (let k = 0; k < args.length; k++) {
+    if (!/^-(?:exec|execdir|ok|okdir)$/.test(unquote(args[k]!))) continue;
+    const words: string[] = [];
+    for (k++; k < args.length && !/^(?:\\?;|\+)$/.test(args[k]!); k++) words.push(args[k]!);
+    if (!words.length || runsNext(words, ctx)) return true;
+  }
+  return false;
+}
+
+/** awk programs that start other programs: system(), a pipe into or out of a command, the coprocess `|&`. */
+const AWK_RUNS = /\bsystem\s*\(|\|\s*&|\|\s*getline\b|\bprintf?\b[^;{}]*?\|(?!\|)/;
+function awkIsThirdParty(args: string[], ctx: Ctx): boolean {
+  const programs: string[] = [];
+  let inline = true;
+  for (let k = 0; k < args.length; k++) {
+    const a = unquote(args[k]!);
+    if (a === "-f" || a === "--file") {
+      const text = ctx.read(path.resolve(ctx.cwd, unquote(args[++k] ?? "")));
+      if (text === undefined) return true; // what cannot be read cannot be judged
+      programs.push(text);
+      inline = false;
+    } else if (a === "-F" || a === "-v" || a === "--assign" || a === "--field-separator") k++;
+    else if (a.startsWith("-")) continue;
+    else if (inline) { programs.push(a); break; }
+    else break;
+  }
+  return programs.some((p) => AWK_RUNS.test(p));
+}
+
+/** sed: GNU's `e` command and the `e` flag of `s` run the pattern space as a command. */
+function sedIsThirdParty(args: string[], ctx: Ctx): boolean {
+  const scripts: string[] = [];
+  let explicit = false;
+  for (let k = 0; k < args.length; k++) {
+    const a = unquote(args[k]!);
+    if (a === "-e" || a === "--expression") { scripts.push(unquote(args[++k] ?? "")); explicit = true; }
+    else if (a.startsWith("--expression=")) { scripts.push(a.slice(13)); explicit = true; }
+    else if (a === "-f" || a === "--file" || a.startsWith("--file=")) {
+      const file = a.startsWith("--file=") ? a.slice(7) : unquote(args[++k] ?? "");
+      const text = ctx.read(path.resolve(ctx.cwd, file));
+      if (text === undefined) return true;
+      scripts.push(text);
+      explicit = true;
+    } else if (a === "-l" || a === "--line-length") k++;
+    else if (a.startsWith("-")) continue;
+    else if (!explicit) { scripts.push(a); break; }
+    else break;
+  }
+  return scripts.some(sedExecutes);
+}
+
+/** Whether a sed script holds an `e` command or an `s` command with the `e` flag. */
+export function sedExecutes(script: string): boolean {
+  const s = script;
+  let k = 0;
+  const skipDelimited = (delim: string) => { // from just after an opening delimiter to just after the closing one
+    for (; k < s.length && s[k] !== delim; k++) if (s[k] === "\\") k++;
+    k++;
+  };
+  const skipAddress = () => {
+    if (/\d/.test(s[k] ?? "")) { while (/[\d~]/.test(s[k] ?? "")) k++; }
+    else if (s[k] === "$") k++;
+    else if (s[k] === "/") { k++; skipDelimited("/"); while (/[IM]/.test(s[k] ?? "")) k++; }
+    else if (s[k] === "\\" && k + 1 < s.length) { const d = s[k + 1]!; k += 2; skipDelimited(d); while (/[IM]/.test(s[k] ?? "")) k++; }
+  };
+  const toLineEnd = () => { while (k < s.length && s[k] !== "\n") k++; };
+  while (k < s.length) {
+    while (k < s.length && /[\s;{}!]/.test(s[k]!)) k++;
+    if (k >= s.length) break;
+    skipAddress();
+    if (s[k] === ",") { k++; skipAddress(); }
+    while (k < s.length && /[\s!]/.test(s[k]!)) k++;
+    const cmd = s[k];
+    if (cmd === undefined) break;
+    if (cmd === "e") return true;
+    if (cmd === "s" || cmd === "y") {
+      const d = s[k + 1];
+      if (d === undefined) break;
+      k += 2;
+      skipDelimited(d);
+      skipDelimited(d);
+      if (cmd === "s") {
+        const start = k;
+        while (k < s.length && /[a-zA-Z0-9]/.test(s[k]!)) k++;
+        const flags = s.slice(start, k);
+        if (flags.includes("e")) return true;
+        if (flags.includes("w")) toLineEnd(); // the rest of the line is a file name
+      }
+    } else if ("aicrRwWbtT:#".includes(cmd)) toLineEnd();
+    else k++;
+  }
+  return false;
+}
+
+/** tar: options that run a program, and an archive on another machine (`host:file`). */
+function tarIsThirdParty(args: string[]): boolean {
+  const remote = (v: string | undefined) => v !== undefined && /^[^/\\:]+:/.test(v) && !/^[A-Za-z]:[\\/]/.test(v);
+  for (let k = 0; k < args.length; k++) {
+    const a = unquote(args[k]!);
+    if (/^--(?:to-command|use-compress-program|checkpoint-action|info-script|new-volume-script|rsh-command|rmt-command)(?:=|$)/.test(a)) return true;
+    if (a === "--file" || a.startsWith("--file=")) { if (remote(a.includes("=") ? a.slice(7) : unquote(args[k + 1] ?? ""))) return true; continue; }
+    const bundle = /^-[A-Za-z]+$/.test(a) ? a.slice(1) : k === 0 && /^[A-Za-z]+$/.test(a) ? a : undefined;
+    if (bundle === undefined) continue;
+    if (/[IF]/.test(bundle)) return true;
+    if (bundle.endsWith("f") && remote(unquote(args[k + 1] ?? ""))) return true;
+  }
+  return false;
 }
 
 const GIT_NETWORK = new Set(["clone", "fetch", "pull", "push", "submodule", "ls-remote", "request-pull", "send-email", "svn", "p4", "daemon", "http-fetch"]);
@@ -383,7 +578,7 @@ function gitIsThirdParty(args: string[], ctx: Ctx): boolean {
 }
 
 function judge(command: string, ctx: Ctx): boolean {
-  if (fetchesRemote(command) || thirdPartyPath(command)) return true;
+  if (fetchesRemote(command) || namesThirdPartyPath(command)) return true;
   return segments(command).some((s) => segmentIsThirdParty(s, ctx));
 }
 

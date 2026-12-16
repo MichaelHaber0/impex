@@ -1,0 +1,259 @@
+// What no tool may change (ADR-0281, E-441): IMPEX's safety code and its permission state. The code tools refused a
+// short list of controls; write_file, run_command, shell and server_shell refused nothing, so a task at full autonomy
+// could rewrite the governor, the injection guard or .env and raise its own autonomy. One list and one check now serve
+// every writing path:
+// - a path given to a file tool is refused when it, or where a link really leads, is safety code or permission state;
+// - a shell command that names one of them and is not a plain read (cat, grep, git diff) is refused before it runs;
+// - a shell command that changed safety code without naming it (a script, base64, a variable) has the files put back
+//   from a copy taken just before it ran, and its step fails. Running code keeps what it loaded at start, so the
+//   change is undone before any restart could load it.
+// Limits: a detached process that writes after the command returned is not seen; permission state is only checked by
+// name in commands (IMPEX writes it itself while a command runs, so it cannot be put back blindly). See ADR-0281.
+import fs from "node:fs";
+import path from "node:path";
+import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
+import { realish } from "../../shared/realpath.ts";
+import { commandSegments } from "./trust.ts";
+
+/**
+ * IMPEX's safety code, relative to its own folder (a trailing slash: every file in that folder). Changing what limits
+ * IMPEX is Michael's to do: the governor and its refusals, standing rules and authorizations, the business policy
+ * engine, the tool registry with its paid-call refusal, the injection guard and exfiltration checks, the fence and
+ * checked file opens, secrets, the logger's redaction, the $0 rule and settings defaults, and this check itself.
+ */
+export const SAFETY_CODE: readonly string[] = [
+  "src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts",
+  "src/directives/", "src/authz/", "src/pc-scopes.ts", "src/secrets/", "src/shell/",
+  "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
+  "src/tools/registry.ts", "src/tools/engine-folder.ts",
+  "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
+  "src/shared/realpath.ts", "src/shared/logger.ts", "src/workspace/egress.ts",
+  "src/config/paid.ts", "src/config/registry.ts",
+];
+
+/** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks. */
+const PERMISSION_FILES = new Set(["authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
+  "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json"]);
+
+export interface ProtectedOptions {
+  /** IMPEX's own folder. Without it nothing is protected (a tool built for another project). */
+  selfRoot?: string | undefined;
+  /** IMPEX's data folder, wherever IMPEX_DATA_DIR put it. */
+  dataDir?: string | undefined;
+}
+
+const slashLower = (s: string) => s.split(/[\\/]/).join("/").toLowerCase();
+
+/** The path relative to `root`, as written and where links really lead; empty for a path outside it. */
+function relatives(root: string, p: string): string[] {
+  const out = new Set<string>();
+  for (const candidate of [path.resolve(p), realish(p)]) {
+    for (const base of [path.resolve(root), realish(root)]) {
+      const rel = path.relative(base, candidate);
+      if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) out.add(slashLower(rel));
+    }
+  }
+  return [...out];
+}
+
+const matches = (rel: string) => SAFETY_CODE.some((e) => (e.endsWith("/") ? rel === e.slice(0, -1) || rel.startsWith(e) : rel === e));
+
+/** A file of IMPEX's safety code, by its path or by where a link to it leads. */
+export function isSafetyCode(selfRoot: string | undefined, p: string): boolean {
+  return Boolean(selfRoot) && relatives(selfRoot!, p).some(matches);
+}
+
+/** .env (not .env.example) in IMPEX's folder, or a permission file in its data folder. */
+export function isPermissionState(o: ProtectedOptions, p: string): boolean {
+  const envName = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
+  if (o.selfRoot && relatives(o.selfRoot, p).some((rel) => !rel.includes("/") && envName(rel))) return true;
+  const dataDir = o.dataDir ?? (o.selfRoot ? path.join(o.selfRoot, "data") : undefined);
+  return Boolean(dataDir) && relatives(dataDir!, p).some((rel) => PERMISSION_FILES.has(rel));
+}
+
+export const SAFETY_REFUSAL = (what: string) =>
+  `Refused: that would change ${what}, part of IMPEX's safety code (the controls that hold IMPEX to Michael's rules). IMPEX does not change them itself: tell Michael what you would change and why. Reading them is fine.`;
+export const STATE_REFUSAL = (what: string) =>
+  `Refused: that would change ${what}, IMPEX's own state or settings (.env, grants, rules, the emergency stop). Settings are Michael's to change in the window.`;
+
+const shown = (o: ProtectedOptions, p: string) => {
+  const root = o.selfRoot && relatives(o.selfRoot, p)[0];
+  return root ?? path.basename(p);
+};
+
+/** Why writing this path is refused, or undefined. */
+export function protectedWriteRefusal(o: ProtectedOptions, p: string): string | undefined {
+  if (isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p));
+  if (isPermissionState(o, p)) return STATE_REFUSAL(shown(o, p));
+  return undefined;
+}
+
+// Programs that only read the files they name. Anything else that names a protected file is taken as a write.
+const READS = new Set(["cat", "type", "head", "tail", "more", "less", "wc", "grep", "egrep", "fgrep", "rg", "findstr", "ls", "dir", "stat", "file", "diff", "cmp", "comm",
+  "md5sum", "sha1sum", "sha256sum", "get-filehash", "get-content", "gc", "select-string", "sls", "get-childitem", "gci", "get-item", "gi", "test-path", "measure-object",
+  "measure", "select-object", "select", "sort", "uniq", "cut", "nl", "column", "jq", "tree", "realpath", "readlink", "basename", "dirname", "echo", "printf", "true",
+  "write-output", "write-host", "sort-object", "where-object", "format-table", "format-list", "out-string", "out-host", "resolve-path", "split-path", "join-path"]);
+// git subcommands that leave the working files as they are (add and commit only record them).
+const GIT_READS = new Set(["status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "cat-file", "shortlog", "annotate", "whatchanged", "add", "commit"]);
+const MOVES = /^(?:cd|chdir|pushd|set-location|sl|push-location)$/;
+const unquote = (w: string): string => w.replace(/^(["'])([\s\S]*)\1$/, "$2");
+const programOf = (w: string): string => path.basename(unquote(w).replace(/\\/g, "/")).toLowerCase().replace(/\.(?:exe|com|cmd|bat)$/, "");
+const REDIRECT = /^(?:\d|&)?>>?/;
+
+function readsOnly(program: string, args: string[]): boolean {
+  if (program === "git") return GIT_READS.has(args.find((a) => !a.startsWith("-")) ?? "");
+  if (program === "sed") return !args.some((a) => /^(?:-i|--in-place)/.test(a) || /^-[a-z]*i/.test(a));
+  return READS.has(program);
+}
+
+/**
+ * Why this command would write a protected file it names, or undefined. Words are resolved against the folder the
+ * command runs in, following its own `cd`/`pushd`/`Set-Location`; a file named after `>` is always a write.
+ */
+export function commandWritesProtected(command: string, cwd: string, o: ProtectedOptions): string | undefined {
+  if (!o.selfRoot) return undefined;
+  let dir = path.resolve(cwd);
+  for (const raw of commandSegments(command)) {
+    const words = raw.map(unquote);
+    let start = 0;
+    while (start < words.length && /^[A-Za-z_]\w*=/.test(words[start]!)) start++; // X=1 cmd
+    const program = programOf(words[start] ?? "");
+    const args = words.slice(start + 1);
+    if (MOVES.test(program)) {
+      const target = args.find((a) => !a.startsWith("-"));
+      if (target) dir = path.resolve(dir, target);
+      continue;
+    }
+    let afterRedirect = false;
+    for (const w of words.slice(start)) {
+      let word = w;
+      let redirected = afterRedirect;
+      afterRedirect = false;
+      if (REDIRECT.test(word)) {
+        word = word.replace(REDIRECT, "");
+        if (!word) { afterRedirect = true; continue; }
+        redirected = true;
+        if (/^&\d$/.test(word)) continue; // 2>&1
+      }
+      const value = word.includes("=") && word.startsWith("-") ? word.slice(word.indexOf("=") + 1) : word;
+      if (!value || /^-/.test(value) || /^(?:\/dev\/null|\$null|nul)$/i.test(value)) continue;
+      const file = path.resolve(dir, value);
+      const refusal = protectedWriteRefusal(o, file);
+      if (refusal && (redirected || !readsOnly(program, args))) return refusal;
+    }
+  }
+  return undefined;
+}
+
+/** Every file of the safety code that exists now, with its bytes. */
+function snapshot(selfRoot: string): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  const add = (file: string) => {
+    try {
+      const st = fs.lstatSync(file);
+      if (st.isFile()) out.set(file, fs.readFileSync(file));
+      else if (st.isDirectory()) for (const n of fs.readdirSync(file)) add(path.join(file, n));
+    } catch { /* not there */ }
+  };
+  for (const e of SAFETY_CODE) add(path.join(selfRoot, e));
+  return out;
+}
+
+function protectedFolders(selfRoot: string): string[] {
+  return SAFETY_CODE.filter((e) => e.endsWith("/")).map((e) => path.join(selfRoot, e));
+}
+
+/**
+ * Takes a copy of the safety code; `restore()` puts back every file that changed or went missing, removes files that
+ * appeared in a protected folder, and returns what it put back (relative paths).
+ */
+export function watchSafetyCode(selfRoot: string | undefined): { restore(): string[] } | undefined {
+  if (!selfRoot) return undefined;
+  const before = snapshot(selfRoot);
+  return {
+    restore() {
+      const after = snapshot(selfRoot);
+      const changed: string[] = [];
+      for (const [file, bytes] of before) {
+        const now = after.get(file);
+        if (now && now.equals(bytes)) continue;
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        try { if (fs.lstatSync(file).isSymbolicLink() || fs.lstatSync(file).isDirectory()) fs.rmSync(file, { recursive: true, force: true }); } catch { /* gone */ }
+        fs.writeFileSync(file, bytes);
+        changed.push(file);
+      }
+      for (const file of after.keys()) {
+        if (before.has(file) || !protectedFolders(selfRoot).some((d) => file.startsWith(d))) continue;
+        fs.rmSync(file, { force: true });
+        changed.push(file);
+      }
+      return changed.map((f) => path.relative(selfRoot, f).split(path.sep).join("/"));
+    },
+  };
+}
+
+/**
+ * Runs a shell command under both checks: refused before it starts when it names protected files to write, and undone
+ * when it changed safety code anyway (the step then fails and says so).
+ */
+export async function runGuarded<T extends { text: string; failed: boolean }>(command: string, cwd: string | undefined, o: ProtectedOptions, run: () => Promise<T>): Promise<T> {
+  const refusal = commandWritesProtected(command, cwd ?? process.cwd(), o);
+  if (refusal) throw new Error(refusal);
+  const watch = watchSafetyCode(o.selfRoot);
+  let result: T | undefined;
+  let error: unknown;
+  try {
+    result = await run();
+  } catch (e) {
+    error = e;
+  }
+  const restored = watch?.restore() ?? [];
+  if (restored.length) {
+    const list = `${restored.slice(0, 6).join(", ")}${restored.length > 6 ? `, and ${restored.length - 6} more` : ""}`;
+    const note = `The command changed IMPEX's safety code (${list}): it was put back as it was. IMPEX does not change the controls that hold it to Michael's rules itself: tell Michael what you would change and why.`;
+    return { ...(result ?? {}), text: `${note}\n${result?.text ?? ""}`.trim(), failed: true } as T;
+  }
+  if (error !== undefined) throw error;
+  return result!;
+}
+
+/** Why a file tool may not write here: safety code, permission state, or anything else of IMPEX's own state (data/, .git, node_modules). */
+export function fileWriteRefusal(o: ProtectedOptions, p: string): string | undefined {
+  const refusal = protectedWriteRefusal(o, p);
+  if (refusal || !o.selfRoot) return refusal;
+  const dataDir = o.dataDir ?? path.join(o.selfRoot, "data");
+  if (relatives(dataDir, p).length || path.resolve(p) === path.resolve(dataDir)) return STATE_REFUSAL(shown(o, p));
+  const top = relatives(o.selfRoot, p).map((r) => r.split("/")[0]!);
+  if (top.some((t) => t === "data" || t === ".git" || t === "node_modules")) return STATE_REFUSAL(shown(o, p));
+  return undefined;
+}
+
+export interface PlaceOptions extends ProtectedOptions {
+  /** IMPEX's workspace, where relative paths go. */
+  workspace: string;
+  /** The user's own Desktop, Documents and Downloads (Windows); tests inject them. */
+  folders?: KnownFolders | undefined;
+}
+
+const within = (dir: string, p: string) => {
+  for (const d of new Set([path.resolve(dir), realish(dir)])) {
+    const rel = path.relative(d, realish(p));
+    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) return true;
+  }
+  return false;
+};
+
+/**
+ * Where a document, table, chart or transcript may be saved (E-446): IMPEX's workspace, or the user's own Desktop,
+ * Documents or Downloads. Never IMPEX's program, its data or safety code, and nowhere else on the computer.
+ */
+export function documentPlace(o: PlaceOptions, file: string): { ok: true; inWorkspace: boolean } | { ok: false; why: string } {
+  const refusal = fileWriteRefusal(o, file);
+  if (refusal) return { ok: false, why: refusal };
+  if (within(o.workspace, file)) return { ok: true, inWorkspace: true };
+  const folders = o.folders ?? knownFolders();
+  const own = [folders.desktop, folders.documents, folders.downloads].filter((f): f is string => Boolean(f));
+  if (!(o.selfRoot && within(o.selfRoot, file)) && own.some((f) => within(f, file))) return { ok: true, inWorkspace: false };
+  const where = own.length ? "IMPEX's workspace (a relative path) or the user's Desktop, Documents or Downloads folder" : "IMPEX's workspace (a relative path)";
+  return { ok: false, why: `Files are saved in ${where}, not ${file}. Save it there, then send, attach or publish it.` };
+}

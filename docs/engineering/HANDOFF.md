@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-16: safety code and paths the tools may not write (Claude Code, branch claude/project-thread-b7ne6d, ADR-0281, E-441, E-445, E-446, E-326, E-910..E-914)
+- Changed: new `src/tools/builtin/protected.ts` (one protected list + checks) used by `write_file`, `edit_code`, `write_code`, `shell`, `run_command`, `server_shell` and `git`; hidden changes to safety code are put back and the step fails; `write_document`, `data_table`, `transcribe_audio` save only in the workspace or the user's own folders; `trust.ts` judges `find -exec`, `xargs`, `timeout`, `awk`, `sed`, `tar`, `zip` by what they run; only system temp folders are third-party (`setOwnPlaces`).
+- Verified: all four issues reproduced on main febbc70 first; `test/unit/protected-writes.test.ts` (14) and benchmark case `security.writing-tools-never-change-safety-code` (22 problems on main, 0 after); `npm run check` result in the PR.
+- Not verified: mocked only (scripted shell and git); not run on the PC (PowerShell) or the server.
+- Open: E-912 (Makefile recipes); IMPEX can no longer edit its own safety code, code/PC tools or settings table: that is now Michael's (ADR-0281 consequences).
+
 ## 2026-12-13: deploy of main a00bf0a to PC and the owner server line (Claude Code, branch claude/project-thread-fm06j6)
 - Changed: PC fast-forwarded from 0cbd3cd and restarted; server owner agent on a new release folder; backups and rollback taken first. Public and pilot lines left on 0cbd3cd.
 - Verified (live): PC and server health 200, ask, emergency stop on and off, /v1/ops shows quiet hours (off) and the iMessage line; server NRestarts 0, loopback-only listeners, unsigned webhooks refused. New tests on the PC: 41 pass.
