@@ -10,6 +10,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
 | Plan item 3: a free private-safe route that fits (small-window requests, ADR-0282, E-255, E-419, E-420; E-920..E-924) | Claude | review | branch `claude/project-thread-n9bpj6`, draft PR; `test/unit/small-window.test.ts`, `prompt-size.test.ts`, `eval:playbooks --small-window`; mocked only; next: Groq live check on the PC |
+| Coverage gate on four critical modules, dead files, settings rows (plan 2026-12-16 item 7: E-417, E-414, E-415) | Claude | review | branch `claude/project-thread-ukvbhc`, draft PR; four new test files, all four modules 95% or more branches; tests and deletions only |
 | Memory, research engine, business review package, lessons from fixed mistakes, cross-project links (ADR-0255..0259, E-790..E-817) | Claude | review | branch `claude/project-thread-s5fvmd`; `test/unit/{memory-topics,public-memory-lifecycle,research-engine,corrections,memory-links}.test.ts`, `test/unit/business-os/review-package.test.ts`; mocked only, not deployed |
 | Proactive missions, smart notifications, self-healing, standing authorizations (ADR-0240..0244, E-700..E-729) | Claude | review | branch `claude/project-thread-l0zegl`; `courier`, `missions`, `authz`, `recovery`, `proactive`, `notify-restart` tests incl. real SIGKILL; mocked, not deployed, not live-verified |
 | Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |
