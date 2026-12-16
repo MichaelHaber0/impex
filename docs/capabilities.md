@@ -257,6 +257,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Universal connect (ADR-0092): official API first (`src/connections/apis.ts`, key on the private setup page, probed before
   it is kept, money APIs always ask), OAuth and website sign-ins per computer in `data/connections.device.json` sealed with
   the vault key, `connections.json` synced with tombstones, `check_connection`.
+- Hardening (ADR-0284, mocked only): MCP input schemas are cleaned and capped (200 characters per text, 12 levels, 24,000
+  characters, else the tool is skipped); MCP and other children get no `*_PASS`, DSN, database URL, npm auth setting or URL
+  with a password; hosted-server OAuth never reaches a private address; the window and API answer 421 to unknown `Host`
+  names (`IMPEX_HTTP_HOSTS`), sign-in hashes off the event loop, doctor warns on a proxy without `IMPEX_TRUST_PROXY`;
+  compaction archives and the session store are always redacted (E-442, E-443, E-447, E-449, E-457).
 - Observers, watch-only connections (ADR-0186, `src/observer/`, group `observe`): Canvas (courses, grades, todo, due dates, missing work, assignments, announcements, inbox), GitHub, GitLab, Todoist, Microsoft Graph, Google APIs and any API by address and header; RSS, Atom and iCalendar feeds (a Canvas calendar link works); a read-only IMAP mailbox (EXAMINE and BODY.PEEK only, mail is never marked read); a page or JSON address; a webhook inbox. Read-only is enforced in code (GET only, https only, no redirect, no write verb anywhere in the folder, IMAP allow-list), tokens live in the vault, answers are untrusted and private. One-time setup page with a QR code made locally (a phone opens it) and a scan or paste of an `impex-observe://` pairing code. Mocked tests only: no live Canvas, mailbox or phone camera yet (E-384..E-387).
 
 ## Business

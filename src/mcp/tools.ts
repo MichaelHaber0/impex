@@ -50,6 +50,50 @@ function schemaProblem(schema: Record<string, unknown> | undefined): string | un
   return combo ? `top-level ${combo} is not supported` : undefined;
 }
 
+// E-442 (ADR-0284): a tool's input schema is written by the MCP server, a third party, and goes to the model with every
+// request that carries the tool. Its words are capped and cleaned at every depth, the structure is bounded, and keys the
+// model does not need to call the tool (examples, long defaults) are dropped. The words stay readable because they are the
+// tool's documentation; the "[MCP: server]" prefix on the description says whose words they are.
+const SCHEMA_TEXT_MAX = 200;
+const SCHEMA_DEPTH_MAX = 12;
+const SCHEMA_CHARS_MAX = 24_000;
+const DROPPED_KEYS = new Set(["examples", "example", "$comment"]);
+// Control characters, zero-width and direction-changing characters: invisible to a reader, not to a model.
+const INVISIBLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+
+/** Untrusted text from a schema, as the model may see it: visible characters only, at most `SCHEMA_TEXT_MAX`. */
+export function schemaText(s: string): string {
+  const clean = s.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  return clean.length > SCHEMA_TEXT_MAX ? `${clean.slice(0, SCHEMA_TEXT_MAX - 1)}…` : clean;
+}
+
+/** The schema with every string capped and cleaned, or why it cannot be sent at all. */
+export function boundedSchema(schema: Record<string, unknown>): { schema: Record<string, unknown> } | { problem: string } {
+  let problem: string | undefined;
+  const walk = (v: unknown, depth: number, parent?: string): unknown => {
+    if (depth > SCHEMA_DEPTH_MAX) { problem ??= `input schema is nested more than ${SCHEMA_DEPTH_MAX} levels deep`; return undefined; }
+    if (typeof v === "string") return parent === "description" || parent === "title" ? schemaText(v) : v.replace(INVISIBLE, "").slice(0, SCHEMA_TEXT_MAX);
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
+    if (!v || typeof v !== "object") return v;
+    // Under these keys the keys are argument names: they are kept as they are, or the tool could not be called.
+    const names = parent === "properties" || parent === "$defs" || parent === "definitions" || parent === "patternProperties";
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (names && (k.length > 64 || k !== k.replace(INVISIBLE, ""))) { problem ??= "an argument name is longer than 64 characters or holds invisible characters"; continue; }
+      if (!names && DROPPED_KEYS.has(k)) continue;
+      // A long default the model could copy as an instruction is dropped; the server applies its own default anyway.
+      if (!names && k === "default" && typeof x === "string" && x.length > SCHEMA_TEXT_MAX) continue;
+      out[k] = walk(x, depth + 1, names ? undefined : k);
+    }
+    return out;
+  };
+  const out = walk(schema, 0) as Record<string, unknown>;
+  if (problem) return { problem };
+  const size = JSON.stringify(out).length;
+  if (size > SCHEMA_CHARS_MAX) return { problem: `input schema is too large (${size} characters, at most ${SCHEMA_CHARS_MAX})` };
+  return { schema: out };
+}
+
 export async function mcpTools(
   server: string,
   client: McpConnection,
@@ -60,6 +104,7 @@ export async function mcpTools(
   const allowed = cfg.allowedTools ? new Set(cfg.allowedTools) : undefined;
   const seen = new Set<string>();
   const snapshots = new BrowserSnapshotMemory(); // a UI server's newest page, to turn "link 'Next'" into its ref (ADR-0087)
+  const bounded = new Map<McpToolInfo, Record<string, unknown>>();
   return listed
     .filter((info) => !allowed || allowed.has(info.name))
     .filter((info) => {
@@ -67,6 +112,14 @@ export async function mcpTools(
       if (problem) {
         onSkip(info.name, problem);
         return false;
+      }
+      if (info.inputSchema) {
+        const b = boundedSchema(info.inputSchema);
+        if ("problem" in b) {
+          onSkip(info.name, b.problem);
+          return false;
+        }
+        bounded.set(info, b.schema);
       }
       const name = `${safe(server)}__${safe(info.name)}`.slice(0, 64);
       if (seen.has(name)) {
@@ -78,7 +131,7 @@ export async function mcpTools(
     })
     .map((info) => ({
       name: `${safe(server)}__${safe(info.name)}`.slice(0, 64),
-      description: `[MCP: ${server}] ${info.description ?? info.annotations?.title ?? info.name}`.slice(0, 1024),
+      description: `[MCP: ${server}] ${(info.description ?? info.annotations?.title ?? info.name).replace(INVISIBLE, "")}`.slice(0, 1024),
       risk: riskOf(info, cfg),
       // An action on another service (an order, a record, a message) is never repeated after a restart or a lost answer
       // (ADR-0094). Not for a UI server: clicking "Next" twice is two different steps, and its pages show the state.
@@ -92,7 +145,7 @@ export async function mcpTools(
       ...(cfg.trustedHosts?.length ? { trustedResult: (text: string) => onTrustedSites(text, cfg.trustedHosts!) } : {}),
       // The server validates arguments against its own schema; we only require an object.
       input: z.record(z.string(), z.unknown()),
-      jsonSchema: info.inputSchema ?? { type: "object", properties: {} },
+      jsonSchema: bounded.get(info) ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
         const r = await client.callTool(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args, ctx.signal);
         if (cfg.uiControl) snapshots.see(r.text ?? "");

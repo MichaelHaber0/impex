@@ -338,3 +338,12 @@ Format:
 - Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.
 - Verified (mocked, no browser model): `npm run check`; the new tests failed before. NOT verified: a live free-model run with the new rule (do one after the deploy).
 - Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
+
+## 2026-12-16: MCP, child env, sign-in and archives (Claude Code, branch claude/project-thread-6yfglu, ADR-0284, E-442, E-443, E-447, E-449, E-457)
+- Why: plan item 5 of `next-work-2026-12-16` (planned on Fable 5.2): five audit findings of 2026-12-13 that were reported and never reproduced.
+- Reproduced first: `test/unit/hardening-e442-e457.test.ts`, 11 tests, all red on `main` febbc70 for the reason in each row (a 70,831-character schema, `SMTP_PASS` and `NPM_CONFIG__AUTHTOKEN` passed to children, OAuth discovery fetching 169.254.169.254, sync scrypt, `Host: evil.example` answered 200, the compaction archive written raw always).
+- Changed: `src/mcp/tools.ts` (`boundedSchema`), new `src/shared/child-env.ts` used by `src/tools/builtin/pc.ts` `childEnv` and `src/mcp/client.ts` `baseEnv`, `src/mcp/oauth.ts` (`fetchPublicFollowing`, `AuthServer.local`, `postTo`), `src/tools/builtin/fetch-url.ts` (`isRealFetch`), `src/http/server.ts` (async `checkLogin`, 421 Host check, `proxy_not_trusted` log), new `src/http/host-guard.ts`, `src/config/{index,registry}.ts` (`config.web`, new `IMPEX_HTTP_HOSTS`), `src/cli/doctor.ts` (`webFinding`), new `src/sessionlog/archive.ts`, `src/app.ts` (archive and session store always redacted).
+- Verified: mocked only (stub fetch, a local HTTP server on 127.0.0.1). `npm run check` result in the PR. Not verified: a real hosted MCP sign-in, the server behind Caddy.
+- Before deploying to the server: run `npm run doctor` there; it lists the names the window answers to. If the site is reached by a name that is not the `IMPEX_PUBLIC_URL` host, add it to `IMPEX_HTTP_HOSTS` or the window and API answer 421 (webhooks, `/health` and `/sites/` are not affected). Set `IMPEX_TRUST_PROXY=xff` there if Caddy is in front.
+- Next free in this block: E-940 (no new id was needed), ADR 0285 is item 6's.
+
