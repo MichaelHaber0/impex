@@ -26,7 +26,7 @@ export const SITE_DESCRIPTION = "website and web app builder";
 
 /** How to work when this group is loaded: short, because it is sent with every call of the task. */
 export const SITE_PROMPT = `Website or app work: ask nothing the request already answers; decide the kind, the look and the pages yourself.
-1. site_plan: what a complete one needs. Collect the real facts (name, offer, address, hours, prices, contact) from the request and from research; never invent them. Where you have none, mark the section sample: true so it says so on the page.
+1. site_plan: what a complete one needs. Collect the real facts (name, offer, address, hours, prices, contact) from the request and from research; never invent them; every contact detail says where it came from (contact.source: owner, research with sourceUrl, or sample). Where you have none, mark the section sample: true so it says so on the page.
 2. site_build from a spec (words and facts; the design system, layout, accessibility and security headers are generated). For an app, give the app part and the behaviour in assets/custom.css and assets/main.js.
 3. site_preview, then site_check with flows for every behaviour (click, type, expect). Read its findings, fix the cause, build again, check again until it passes with no blocker and no major finding.
 4. Say what the check measured and what it did not (the report says). A site tested only on its files, or with sample content left, is not finished: say so.
@@ -100,7 +100,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     risk: "reversible",
     contained: true,
     group: SITE_GROUP,
-    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }.") , removed: z.string().max(300).optional().describe("Only when the owner asked to take a page or the form out: say so in a sentence. Otherwise a build that loses a page or a form the last build had is flagged and site_check fails it until it is back.")}).strict(),
+    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }.") , removed: z.string().max(300).optional().describe("Only when the owner asked to take a page or the form out: say so in a sentence. Otherwise a build that loses a page or a form the last build had is flagged and site_check fails it until it is back.")}).strict(),
     async run(i): Promise<string | ToolOutput> {
       // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
       let given: unknown = i.spec;

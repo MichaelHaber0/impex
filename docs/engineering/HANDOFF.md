@@ -332,3 +332,9 @@ Format:
 - Independent fresh-subagent review: no P1; P2s fixed with tests (E-818, E-819). Left open on purpose (P3): sentence-initial capitalised words can create false links; a model-rewritten note keeps its old confirmation date; expired public notes are never purged; `research_claim` output counts as untrusted because it echoes page quotes.
 - The block E-790..E-819 and ADRs 0255..0259 are used up.
 
+
+## 2026-12-14: contact facts need a source (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-897)
+- Why: the live site test on the PC built a site with an invented phone, address and hours and `site_check` called it publish-ready.
+- Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.
+- Verified (mocked, no browser model): `npm run check`; the new tests failed before. NOT verified: a live free-model run with the new rule (do one after the deploy).
+- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.

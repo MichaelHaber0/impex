@@ -241,8 +241,12 @@ function pagesToNav(spec: SiteSpec, current: Page): string {
   return `<ul>${items.join("")}</ul>`;
 }
 
+/** Contact details the builder was told are an example (E-897). */
+const sampleContact = (spec: Spec): boolean => spec.contact?.source === "sample" && Boolean(spec.contact.email || spec.contact.phone || spec.contact.address || spec.contact.hours?.length);
+
 function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false): string {
   const k = spec.contact ?? {};
+  const sampleNote = sampleContact(spec) ? `<p class="notice" role="note"><strong>Sample content.</strong> The contact details on this site are examples. Replace them with the real ones before publishing.</p>` : "";
   const contact = [k.email ? `<li><a href="mailto:${esc(k.email)}">${esc(k.email)}</a></li>` : "", k.phone ? `<li><a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a></li>` : "", k.address ? `<li>${esc(k.address)}</li>` : ""].filter(Boolean).join("");
   const links = (spec.footer?.links ?? []).map((l) => `<li><a href="${href(l.href)}">${esc(l.label)}</a></li>`).join("");
   return `<footer class="site-footer">
@@ -253,6 +257,7 @@ ${pages ? `<nav aria-label="Pages"><h2>Pages</h2><ul>${pages.map((p) => `<li><a 
 ${contact ? `<div><h2>Contact</h2><ul>${contact}</ul></div>` : ""}
 ${links ? `<nav aria-label="More"><h2>More</h2><ul>${links}</ul></nav>` : ""}
 </div>
+${sampleNote}
 <p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name}. All rights reserved.`)}${credits ? ` <a href="credits.html">Picture credits</a>` : ""}</p>
 </div>
 </footer>`;
@@ -330,6 +335,8 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {
   }
 
   pages = spec.pages.map((p) => ({ file: pageFile(p.slug), title: p.title }));
+  const isSample = sampleContact(spec);
+  if (isSample) sample.push("Contact details (email, phone, address or hours made up as an example)");
   spec.pages.forEach((page, pageIndex) => {
     const ctx: Ctx = { spec, page, tokens, alt: { n: 0 }, sample, pageIndex };
     const first = page.sections[0];
@@ -340,9 +347,9 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {
     const needsH1 = first?.type !== "hero";
     const pageHead = needsH1 ? `<section class="section page-head" aria-label="Page title"><div class="wrap"><h1>${esc(page.title)}</h1>${page.description ? `<p class="lead">${rich(page.description)}</p>` : ""}</div></section>` : "";
     const ld: unknown[] = [];
-    const hasLocal = Boolean(spec.contact?.address || spec.contact?.phone);
+    const hasLocal = Boolean(!isSample && (spec.contact?.address || spec.contact?.phone));
     if (page.slug === "") {
-      ld.push({ "@context": "https://schema.org", "@type": hasLocal ? "LocalBusiness" : "Organization", name: spec.name, ...(baseUrl ? { url: baseUrl + "/" } : {}), ...(spec.contact?.phone ? { telephone: spec.contact.phone } : {}), ...(spec.contact?.email ? { email: spec.contact.email } : {}), ...(spec.contact?.address ? { address: spec.contact.address } : {}) });
+      ld.push({ "@context": "https://schema.org", "@type": hasLocal ? "LocalBusiness" : "Organization", name: spec.name, ...(baseUrl ? { url: baseUrl + "/" } : {}), ...(!isSample && spec.contact?.phone ? { telephone: spec.contact.phone } : {}), ...(!isSample && spec.contact?.email ? { email: spec.contact.email } : {}), ...(!isSample && spec.contact?.address ? { address: spec.contact.address } : {}) });
     }
     for (const s of page.sections) if (s.type === "faq") ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: s.items.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) });
     const ldHtml = ld.map((x) => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, "\\u003c")}</script>`).join("\n");

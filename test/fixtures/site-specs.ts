@@ -5,7 +5,7 @@ const action = (label: string, href: string) => ({ label, href });
 
 export const bistro = () => specSchema.parse({
   name: "Olive & Thyme", tagline: "Neighbourhood bistro", lang: "en", design: { mood: "warm" },
-  contact: { email: "hello@oliveandthyme.test", phone: "+1 206 555 0142", address: "88 Harbor Lane, Seattle", hours: ["Tue-Sat 11:00-22:00", "Sun 10:00-15:00"] },
+  contact: { email: "hello@oliveandthyme.test", phone: "+44 20 7946 0958", address: "88 Harbor Lane, Seattle", hours: ["Tue-Sat 11:00-22:00", "Sun 10:00-15:00"], source: "owner" },
   headerAction: action("Reserve", "contact.html"),
   pages: [
     { slug: "", title: "Home", description: "A neighbourhood bistro serving seasonal plates.", sections: [
@@ -20,7 +20,7 @@ export const bistro = () => specSchema.parse({
 
 export const saas = () => specSchema.parse({
   name: "Tallyfox", tagline: "Invoices that chase themselves", design: { mood: "technical", brand: "#2a6fdb" },
-  contact: { email: "team@tallyfox.test" },
+  contact: { email: "team@tallyfox.test", source: "owner" },
   headerAction: action("Start free", "pricing.html"),
   pages: [
     { slug: "", title: "Home", sections: [
@@ -35,7 +35,7 @@ export const saas = () => specSchema.parse({
 
 export const portfolio = () => specSchema.parse({
   name: "Mara Vance", tagline: "Illustrator", design: { mood: "elegant", fonts: "serif", scheme: "light" },
-  contact: { email: "mara@maravance.test" },
+  contact: { email: "mara@maravance.test", source: "owner" },
   pages: [
     { slug: "", title: "Work", sections: [
       { type: "hero", title: "Drawings for books and magazines", text: "Mara Vance is an illustrator in Lisbon.", actions: [action("Get in touch", "contact.html")] },
