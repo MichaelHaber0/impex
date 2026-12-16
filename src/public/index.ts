@@ -60,7 +60,7 @@ const verification = useBroker ? brokerVerificationEmail() : undefined;
 // end users AND IMPEX_PUBLIC_MODEL_BROKER=1 connects the model broker (ADR-0100), which checks every call again.
 const reviewed = loadPolicies(env.IMPEX_PUBLIC_PROVIDERS || undefined);
 const backupDir = env.IMPEX_PUBLIC_BACKUP_DIR ? resolve(env.IMPEX_PUBLIC_BACKUP_DIR) : undefined;
-// Native email (ADR-0171): off until IMPEX_MAIL=on. Inbound needs the Worker's bearer secret; sending needs the broker's Resend setup.
+// Native email (ADR-0171): off until IMPEX_MAIL=on. Inbound needs the Worker's bearer secret; sending needs the broker's Brevo mail setup.
 const mailOn = env.IMPEX_MAIL === "on";
 const mailSecrets = [env.IMPEX_MAIL_INBOUND_SECRET, env.IMPEX_MAIL_INBOUND_SECRET_NEXT].filter((x): x is string => Boolean(x));
 if (mailSecrets.some((x) => x.length < 32)) throw new Error("IMPEX_MAIL_INBOUND_SECRET must be at least 32 characters.");

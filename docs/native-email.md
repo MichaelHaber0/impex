@@ -5,7 +5,7 @@ Every public account gets a permanent private address `name@impex.dpdns.org`, a 
 
 | Transport | In | Out | State |
 |-|-|-|-|
-| Cloudflare (ADR-0171, merged) | Cloudflare Email Routing + Worker `impex-email` posts to `/api/email/inbound` | Resend through the broker (never set up) | live inbound; stays as the **rollback** |
+| Cloudflare (ADR-0171, merged) | Cloudflare Email Routing + Worker `impex-email` posts to `/api/email/inbound` | Brevo through the broker (ADR-0177; never set up, gated off) | live inbound; stays as the **rollback** |
 | Photon Beta (ADR-0178) on the subdomain `mail.impex.dpdns.org` | Photon webhook `POST /api/email/photon` (bounces, delivery results, mail to the subdomain) | Photon through the billing broker, Reply-To is the root address | mocked only, nothing live, sending off and budget 0 |
 
 Brevo is **not** used for user mail any more (ADR-0177's public sending stays disabled); Brevo sign-up codes are untouched.
@@ -21,7 +21,7 @@ Nothing here is live-verified until the owner's first real message in each direc
 | Send guard, draft/approve/send, notifications, delivery follow-up | `src/public/mail/service.ts`, `outbound.ts`, `tools.ts` |
 | Photon broker routes (the only code that holds the key or reaches Photon) | `src/billing/photon-mail.ts`, `photon-mail-api.ts`, routes in `broker.ts` |
 | Credit hard stop (money gate) | `src/billing/photon-credit.ts` |
-| Old Resend route (used only when no Photon key is configured) | `src/billing/mail-broker.ts` |
+| Brevo route (ADR-0177; used only when no Photon key is configured, and only with Brevo's terms confirmation) | `src/billing/mail-broker.ts`, `mail-store.ts`, `src/public/mail/send-limits.ts` |
 | Reference Cloudflare Worker (rollback) | `docs/cloudflare/impex-email-worker.js`, `deploy/impex-email-inbound.caddy` |
 
 The public service has no network and no keys (ADR-0100): it receives Photon's signed webhooks and asks the **broker**
@@ -221,3 +221,14 @@ Verified (mocked: in-memory SQLite, scripted Photon API, real Standard Webhooks 
 `test/unit/mail-photon-service.test.ts` (threaded replies, forwarding, status tool, delivery follow-up). **Not verified:** any real
 Photon call, the real credit balance, the key's permissions, webhook delivery from Photon, the receiving MX, real inbound or
 outbound mail, the kill switch against the real API. Do not report production success before checklist items 1 to 6 pass.
+
+## Brevo outbound (ADR-0177): kept, off
+
+Replaces the never-deployed Resend route. Off unless the broker has `IMPEX_BROKER_BREVO_MAIL=on` **and** `IMPEX_BROKER_BREVO_TERMS_REF` (a ticket id
+of Brevo's written confirmation that this public multi-user use is allowed: its terms, section 5.1 "non-sublicensable" and 5.4 "strictly personal ...
+not ... distributed ... to any third party", do not say so, E-335) **and** no Photon key. It reuses the sign-up Brevo key, account id and pin
+(`IMPEX_BROKER_BREVO_KEY`, `_ACCOUNT_ID`, `_KEY_SHA256`) unless `IMPEX_BROKER_BREVO_MAIL_KEY` and `_MAIL_KEY_SHA256` are given; also
+`IMPEX_BROKER_BREVO_MAIL_DOMAIN` and `IMPEX_BROKER_BREVO_MAIL_HEADROOM` (default 100). Evidence: `brevo/send-email` and `brevo/verify-email` in
+ONE pool (allowance 300, safety buffer 20, same `perUserLimit`), so 280 a day cover sign-up codes and user mail; the broker refuses otherwise. Before
+a send it asks Brevo: free plan, this account, daily credits above the buffer, domain authenticated. A key is given as a file path on the PC outside
+OneDrive that the deploy thread reads; never in chat. Sign-up codes through Brevo are not touched. Open: E-335..E-339.
