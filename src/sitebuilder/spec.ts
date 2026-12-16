@@ -61,7 +61,7 @@ const contactSchema = z.object({
   address: text(200).optional(),
   hours: z.array(text(80)).max(10).optional(),
   formEndpoint: z.string().url().startsWith("https://").max(300).optional().describe("An https address that receives the form (a free form service the owner has set up). Without it the form opens the visitor's email program."),
-  source: z.enum(["owner", "research", "sample"]).optional().describe("Where the email, phone, address and hours come from (required when any is given): owner = the owner wrote them in the request; research = found on the business's own real page (give sourceUrl); sample = you made them up as an example (the site then shows a Sample content notice and is not publish-ready). Never invent facts and call them the owner's."),
+  source: z.enum(["owner", "research", "sample"]).optional().describe("Where the email, phone, address and hours come from (required when any is given): owner = the owner wrote them in the request; research = found on the business's own real page (give sourceUrl); sample = you made them up as an example (the site then shows a Sample content notice and is not publish-ready; a sample email must be on example.com). Never invent facts and call them the owner's."),
   sourceUrl: z.string().url().startsWith("https://").max(300).optional().describe("The page the details were read from, when source is research."),
 }).strict();
 
@@ -123,6 +123,8 @@ export const inventedPhone = (phone: string): boolean => {
   if (d.length === 7 && /^555/.test(d)) return true;
   return /^(?:123456789\d?|1234567|0123456789|9876543210|0000000|1111111|0{3,}|(\d)\1{6,})$/.test(d) || /1234567/.test(d);
 };
+/** An address on a domain nobody owns: example.com/org/net, .test, .example, .invalid, .localhost. */
+export const exampleDomain = (email: string): boolean => /@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:test|example|invalid|localhost)|example|test|invalid|localhost)$/i.test(email.trim());
 export const placeholderIn = (s: string): string | undefined => PLACEHOLDERS.find(([re]) => re.test(s))?.[1];
 
 /** Every string the spec shows a visitor, with where it is. */
@@ -223,6 +225,7 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
   if (k && (k.email || k.phone || k.address || k.hours?.length)) {
     if (!k.source) add("contact", 'Say where the contact details come from: contact.source "owner" (the owner wrote them in the request), "research" (read on the business\'s own real page; add contact.sourceUrl) or "sample" (you made them up as an example: the site shows a Sample content notice and is not publish-ready). Never invent a phone number, address or hours and call them the owner\'s.');
     else if (k.source === "research" && !k.sourceUrl) add("contact", 'contact.source "research" needs contact.sourceUrl: the page the details were read from.');
+    if (k.source === "sample" && k.email && !exampleDomain(k.email)) add("contact.email", `A sample email must be on a reserved example domain (hello@example.com), not "${k.email}": a made-up address on a real domain can reach a real company.`);
     if (k.source !== "sample" && k.phone && inventedPhone(k.phone)) add("contact.phone", `The phone number "${k.phone}" looks made up (an example or fictional number). Use the real one from the owner, or set contact.source to "sample".`);
   }
   // Pictures: they must exist, and say what they show.
