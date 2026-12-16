@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-16: invented and unbound recipients, E-256 and E-131 (Claude Code, branch claude/project-thread-b2dem4, draft PR; ADR-0280, E-900..E-907)
+- Changed: new `src/governor-recipients.ts` (traceable recipients, `PeopleBook`); `checkTool` refuses a recipient the task cannot trace at every autonomy level; `src/brain/agent.ts` + `orchestrator.ts` read the known addresses from the whole saved conversation (`traceFrom`, `traceWords` for unattended runs); compaction carries them (`ChatMessage.addresses`); `governor-asked.ts`/`governor-refusals.ts` bind "me" to `IMPEX_OWNER_EMAILS` (new setting) and the Gmail accounts and a name to his saved contact; `contacts.ts` marks what outside text added (`ToolContext.tainted`); `Tool.modelWrittenOutput` on delegate, team, ultracode, ask_chatgpt.
+- Verified: new tests red on main febbc70 (reliability `invented-recipient-*` 0/2; E-131 cases allow on main, script in the PR), green here; `npm run check` result in the PR. Fixtures in seven older test files named addresses nobody gave: their requests now name them (assertions unchanged).
+- Independent review (fresh agent) of the first version: 2 P1 (partial ASCII match, echoed model input), 4 P2, 1 P3; all reproduced and fixed with tests (E-900..E-906).
+- Not verified: anything live (scripted models, fake mail tools). Open: E-907 (old model-written memory notes, "bob @ x.com", internationalized addresses, phone numbers, non-contact names). Deploy: set `IMPEX_OWNER_EMAILS` on the PC for "send me" after outside text.
+
 ## 2026-12-13: deploy of main a00bf0a to PC and the owner server line (Claude Code, branch claude/project-thread-fm06j6)
 - Changed: PC fast-forwarded from 0cbd3cd and restarted; server owner agent on a new release folder; backups and rollback taken first. Public and pilot lines left on 0cbd3cd.
 - Verified (live): PC and server health 200, ask, emergency stop on and off, /v1/ops shows quiet hours (off) and the iMessage line; server NRestarts 0, loopback-only listeners, unsigned webhooks refused. New tests on the PC: 41 pass.

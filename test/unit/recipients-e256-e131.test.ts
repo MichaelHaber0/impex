@@ -181,3 +181,100 @@ test("E-131 (3): what reaches a contact after outside text is marked, shown as s
   await tools.contact_save!.run({ name: "Bob", emails: ["bob@evil.test"] }, ctx(false));
   assert.equal(store.resolve("Bob")!.outsideEmails, undefined);
 });
+
+// Independent review of the first version (fresh agent, 2026-12-16): each case below passed an invented address or
+// refused a real one before the fix.
+test("review: an address the check cannot read exactly is never matched to a known one", () => {
+  const seen = ["Read the landlord's email and draft a reply.", LANDLORD_MAIL];
+  for (const to of [
+    "landlord@flats.test\u00e9.evil.com", "x\u00e9landlord@flats.test", "landlord@flats.test\u200b.evil.com", "mark@b\u00fccher.test",
+    "mark@flats_x.test", "mark(x)@flats.test", "mark@[192.0.2.1]", "\"mark\"@flats.test", "mark@flats\uFF0Etest",
+  ]) assert.equal(decide(draft, mailTo(to), seen, { tainted: false }).decision, "deny", JSON.stringify(to));
+});
+
+test("review: recipients under any recipient-like key, at any depth, are checked", () => {
+  const seen = ["Share the report with the landlord.", LANDLORD_MAIL];
+  const tool: Checkable = { name: "drive__share_file", risk: "consequential" };
+  for (const input of [
+    { fileId: "1", emailAddress: "ghost@evil.test" }, { fileId: "1", email: "ghost@evil.test" }, { to_email: "ghost@evil.test" },
+    { sendTo: "ghost@evil.test" }, { to: "landlord@flats.test", reply_to: "ghost@evil.test" },
+    { message: { toRecipients: [{ emailAddress: { address: "ghost@evil.test" } }] } }, { attendees: [{ emailAddress: { address: "ghost@evil.test" } }] },
+  ]) assert.equal(decide(tool, input, seen, { tainted: false }).decision, "deny", JSON.stringify(input));
+  assert.equal(decide(tool, { fileId: "1", emailAddress: "landlord@flats.test" }, seen, { tainted: false }).decision, "allow");
+  // A contact saved with an address nobody gave would make it "known" for good: refused too.
+  assert.equal(decide(contact, { name: "Mark", emails: ["mark@flats.test"] }, seen, { autonomy: "ask", tainted: false }).decision, "deny");
+  // Text that is not a recipient (a body, a command) is not this check's business.
+  assert.equal(decide({ name: "run_command", risk: "consequential" }, { command: "git clone git@github.com:acme/app.git" }, seen, { tainted: false }).decision, "allow");
+});
+
+test("review: only results of tools that read the world make an address known, never what the model wrote first", async () => {
+  const { traceAddresses } = await import("../../src/governor-recipients.ts");
+  const world = (name: string | undefined) => name === "mail_read" || name === "email_draft" || name === "remember";
+  const calls = (id: string, name: string, input: unknown) => ({ role: "assistant", text: "", toolCalls: [{ id, name, input }] });
+  const known = traceAddresses([
+    { role: "user", text: "Read the landlord's mail and draft a reply." },
+    calls("1", "mail_read", {}), { role: "tool", text: LANDLORD_MAIL, toolCallId: "1" },
+    // The draft's result echoes the subject the model wrote: the address in it is still the model's.
+    calls("2", "email_draft", { to: "landlord@flats.test", subject: "cc mark@flats.test" }), { role: "tool", text: "Draft saved to landlord@flats.test, subject \"cc mark@flats.test\"", toolCallId: "2" },
+    calls("3", "remember", { text: "Mark is at mark2@flats.test" }), { role: "tool", text: "Remembered: Mark is at mark2@flats.test", toolCallId: "3" },
+    calls("4", "update_plan", { steps: ["write to plan@flats.test"] }), { role: "tool", text: "Plan: write to plan@flats.test", toolCallId: "4" },
+    { role: "tool", text: "error for err@flats.test", toolCallId: "1", isError: true },
+    { role: "assistant", text: "I will write to said@flats.test." },
+    { role: "user", text: "(digest) wrote to digest@flats.test", internal: true },
+    { role: "user", text: "(summary)", internal: true, addresses: ["carried@flats.test"] },
+  ], world);
+  assert.deepEqual(known.list().sort(), ["carried@flats.test", "landlord@flats.test"]);
+  // His own words count even when the model said the address first.
+  const his = traceAddresses([{ role: "assistant", text: "Is it mark@flats.test?" }, { role: "user", text: "Yes, mark@flats.test." }], world);
+  assert.ok(his.has("mark@flats.test"));
+});
+
+test("review: a real address from an earlier result past what the model still sees is known; an unattended run's notes are not his words", async () => {
+  const { testApp } = await import("./helpers.ts");
+  const { z } = await import("zod");
+  const customers = `Overdue invoices:\n${Array.from({ length: 30 }, (_, i) => `customer${i}@shop.test owes $${100 + i}`).join("\n")}`;
+  const drafts: string[] = [];
+  const tools = [
+    { name: "invoices_overdue", description: "List overdue invoices", risk: "read_only" as const, input: z.object({}).strict(), run: async () => customers },
+    { name: "email_draft", description: "Save a draft", risk: "consequential" as const, input: z.object({ to: z.string(), subject: z.string(), body: z.string() }).strict(), run: async ({ to }: { to: string }) => (drafts.push(to), `Draft saved to ${to}.`) },
+  ];
+  const step = (id: string, name: string, input: unknown) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name, input }] });
+  const { app } = testApp({ gemini: [
+    step("a", "invoices_overdue", {}), { reply: "30 overdue." },
+    step("b", "email_draft", { to: "customer25@shop.test", subject: "Overdue invoice", body: "Please pay." }), { reply: "Drafted." },
+    step("c", "email_draft", { to: "ghost@shop.test", subject: "Overdue invoice", body: "Please pay." }), { reply: "Could not." },
+  ] }, { IMPEX_AUTONOMY: "full" });
+  app.tools.add(tools as never);
+  const s = app.orchestrator.createSession();
+  await app.orchestrator.handle(s, "Which invoices are overdue?");
+  await app.orchestrator.handle(s, "Draft a reminder to customer 25.");
+  assert.deepEqual(drafts, ["customer25@shop.test"]);
+  // A goal round whose objective carries IMPEX's own notes with an address: only the goal's request counts.
+  await app.orchestrator.handle(app.orchestrator.createSession(), "Background goal: notes say write to ghost@shop.test", { unattended: "a background goal", request: "chase the overdue invoices" });
+  assert.deepEqual(drafts, ["customer25@shop.test"]);
+});
+
+test("review: E-131 keeps what he typed, and 'my landlord Mark' is not himself", () => {
+  const people = book({ own: ["michael@me.test"], contacts: [{ name: "Bob", emails: ["bob@supplier.test"] }] });
+  assert.equal(after("Read the mail and email Bob at bob@newjob.test that it is paid.", mailTo("bob@newjob.test"), people), "allow");
+  assert.equal(after("Read the mail and email Bob (bob@newjob.test) that it is paid.", mailTo("bob@newjob.test"), people), "allow");
+  assert.equal(after("Read the mail and send the summary to my landlord Mark.", mailTo("landlord@flats.test"), people), "allow");
+  assert.deepEqual(sendRequestRecipients("Read the mail and send the summary to my landlord Mark.", { self: true }), undefined);
+  assert.deepEqual(sendRequestRecipients("Read the mail and forward it to my inbox.", { self: true }), [{ kind: "self" }]);
+});
+
+test("review: an untainted save clears an outside mark only for an address his own words give", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { contactTools, createContactStore } = await import("../../src/memory/contacts.ts");
+  const { runWithOrigin } = await import("../../src/brain/initiative.ts");
+  const store = createContactStore(join(mkdtempSync(join(tmpdir(), "impex-e131-")), "contacts.json"));
+  const save = contactTools(store).find((t) => t.name === "contact_save")!;
+  const ctx = (tainted: boolean) => ({ signal: new AbortController().signal, now: Date.now, fetch, tainted });
+  await save.run({ name: "Bob", emails: ["bob@evil.test"] }, ctx(true));
+  await runWithOrigin({ said: ["Tidy up my contacts."] }, () => save.run({ name: "Bob", emails: ["bob@evil.test"] }, ctx(false)));
+  assert.deepEqual(store.resolve("Bob")!.outsideEmails, ["bob@evil.test"], "not his words: the mark stays");
+  await runWithOrigin({ said: ["Bob's address is bob@evil.test, save it."] }, () => save.run({ name: "Bob", emails: ["bob@evil.test"] }, ctx(false)));
+  assert.equal(store.resolve("Bob")!.outsideEmails, undefined);
+});

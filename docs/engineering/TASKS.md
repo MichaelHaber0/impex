@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Invented and unbound recipients: E-256 (P1), E-131 (plan item 1 of 2026-12-16; ADR-0280, E-900..E-907) | Claude | review | branch `claude/project-thread-b2dem4`; `test/unit/recipients-e256-e131.test.ts`, reliability `invented-recipient-*`; mocked only; next: Codex review, owner merge |
 | Memory, research engine, business review package, lessons from fixed mistakes, cross-project links (ADR-0255..0259, E-790..E-817) | Claude | review | branch `claude/project-thread-s5fvmd`; `test/unit/{memory-topics,public-memory-lifecycle,research-engine,corrections,memory-links}.test.ts`, `test/unit/business-os/review-package.test.ts`; mocked only, not deployed |
 | Proactive missions, smart notifications, self-healing, standing authorizations (ADR-0240..0244, E-700..E-729) | Claude | review | branch `claude/project-thread-l0zegl`; `courier`, `missions`, `authz`, `recovery`, `proactive`, `notify-restart` tests incl. real SIGKILL; mocked, not deployed, not live-verified |
 | Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |

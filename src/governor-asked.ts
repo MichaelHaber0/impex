@@ -62,6 +62,8 @@ const NEGATION = new Set(["don't", "dont", "not", "never", "no", "cannot", "can'
 /** The word after a send word that makes it a noun: "message from Rita", "the answer is", "share price". */
 const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
 const SELF = new Set(["me", "us", "myself", "ourselves"]);
+/** "to my phone", "to my inbox": the things of his that a message to him goes to (E-131). */
+const MY_OWN = new Set(["phone", "cell", "mobile", "inbox", "email", "mail", "address", "account", "gmail", "outlook", "icloud", "own", "work", "personal"]);
 const PRONOUN = new Set(["him", "her", "them"]);
 /** Words that start a description of a person: "the sender", "my accountant". Not "your": a request he quotes says that. */
 const DETERMINER = new Set(["the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "each", "every", "all", "both", "any", "a", "an"]);
@@ -216,7 +218,8 @@ function objectThenTo(ws: string[], i: number): { who: Addressee[]; self: boolea
     if (SELF.has(next)) return { who: [], self: true, mine: true };
     const r = recipients(ws, k + 1);
     if (r.who.length) return { who: r.who, self: false };
-    if (DETERMINER.has(next) || next === "your") return { who: [], self: true, mine: next === "my" || next === "our" }; // "to my phone", "to the printer"
+    // "to my phone", "to my inbox": his own. "to the printer", "to my landlord Mark": somebody this reading cannot name.
+    if (DETERMINER.has(next) || next === "your") return { who: [], self: true, mine: (next === "my" || next === "our") && MY_OWN.has(ws[k + 2] ?? "") };
     return undefined; // "to say", "to confirm": the object was the person after all
   }
   return undefined;

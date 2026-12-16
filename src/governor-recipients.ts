@@ -27,31 +27,57 @@ export interface PeopleBook {
   addresses(): readonly string[];
 }
 
-/** Input keys that name whom a message, a draft or an invitation goes to. */
-const RECIPIENT_KEYS = new Set(["to", "cc", "bcc", "recipient", "recipients", "attendees"]);
-// Bounded like the guard's own reading (src/governor-asked.ts), so a long run of letters costs a fixed amount per position.
-const ADDRESS_IN_TEXT = /[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}/gi;
+/**
+ * Input keys that name whom a message, a draft, a share or an invitation goes to, compared without case or separators
+ * ("toRecipients", "send_to", "emailAddress"). Everything under such a key counts, at any depth: Graph's
+ * `toRecipients[].emailAddress.address`, a calendar's `attendees[].email`. Review 2026-12-16: a fixed list of six keys let
+ * `emailAddress`, `to_email`, `sendTo` and `reply_to` through.
+ */
+const RECIPIENT_KEYS = new Set([
+  "to", "cc", "bcc", "recipient", "recipients", "torecipients", "ccrecipients", "bccrecipients", "attendee", "attendees",
+  "invitee", "invitees", "guest", "guests", "participant", "participants", "email", "emails", "emailaddress", "emailaddresses",
+  "toemail", "toemails", "toaddress", "toaddresses", "sendto", "replyto", "sharewith", "member", "members", "address", "addresses",
+]);
+const keyOf = (k: string) => k.toLowerCase().replace(/[^a-z]/g, "");
+/** One full, plain ASCII address: what the check can compare exactly. */
+const STRICT = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}$/;
+/** A run of text around an "@": everything up to a space, a bracket, a quote or a list separator. */
+const AROUND_AT = /[^\s<>,;"'()[\]{}]*@[^\s<>,;"'()[\]{}]*/gu;
 
-/** Every email address in a text, lower case, trailing dots dropped ("write to bob@x.com." gives bob@x.com). */
-export function addressesInText(text: string): string[] {
-  return [...text.matchAll(ADDRESS_IN_TEXT)].map((m) => m[0].toLowerCase().replace(/\.+$/, "")).filter((a) => isEmailAddress(a));
+/** The token as an address: lower case, no "mailto:", no query, no closing punctuation. */
+const normal = (token: string) => token.toLowerCase().replace(/^mailto:/, "").replace(/[?#].*$/, "").replace(/[.!:]+$/, "");
+
+/**
+ * Every "@" token in a text, each as a plain address or, when it is not one exactly, as written (`exact: false`).
+ * Review 2026-12-16: an ASCII-only pattern read "landlord@flats.test" out of "landlord@flats.testé.evil.com" and skipped
+ * "mark@bücher.test" altogether; a token is now taken whole, so a look-alike is never matched to a known address.
+ */
+function atTokens(text: string): Array<{ value: string; exact: boolean }> {
+  return [...text.matchAll(AROUND_AT)].map((m) => normal(m[0])).filter((t) => t.includes("@")).map((t) => ({ value: t, exact: STRICT.test(t) }));
 }
 
-/** The addresses a call sends, drafts or invites to: every address under a recipient key, at any depth. */
+/** Every exact email address in a text, lower case ("write to bob@x.com." gives bob@x.com). Encoded "@" is read too. */
+export function addressesInText(text: string): string[] {
+  const plain = text.replace(/&#0*64;|&#x0*40;|&commat;/gi, "@").replace(/%40/g, "@");
+  return atTokens(plain).filter((t) => t.exact && isEmailAddress(t.value)).map((t) => t.value);
+}
+
+/**
+ * Whom a call sends, drafts, shares or invites to: every "@" token under a recipient key, at any depth. A token that is
+ * not one plain address ("mark@bücher.test", "x(y)@z.test") is returned as written, so it can never match a known one.
+ */
 export function outgoingAddresses(input: unknown): string[] {
   const out: string[] = [];
-  const walk = (v: unknown, key: string, depth: number): void => {
-    if (depth > 6 || v === null || v === undefined) return;
+  const walk = (v: unknown, inRecipients: boolean, depth: number): void => {
+    if (depth > 8 || v === null || v === undefined) return;
     if (typeof v === "string") {
-      if (!RECIPIENT_KEYS.has(key)) return;
-      // "Bob <bob@x.com>, amy@y.org" is read as the mail is built; any address inside a display name counts too.
-      for (const entry of splitAddresses(v)) out.push(...addressesInText(entry), ...addressesInText(mailboxAddress(entry)));
+      if (inRecipients) out.push(...atTokens(v).map((t) => t.value));
       return;
     }
-    if (Array.isArray(v)) return v.forEach((x) => walk(x, key, depth + 1));
-    if (typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, RECIPIENT_KEYS.has(key) && /^(email|address)$/i.test(k) ? key : k.toLowerCase(), depth + 1);
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, inRecipients, depth + 1));
+    if (typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, inRecipients || RECIPIENT_KEYS.has(keyOf(k)), depth + 1);
   };
-  walk(input, "", 0);
+  walk(input, false, 0);
   return [...new Set(out)];
 }
 
@@ -61,21 +87,68 @@ export interface KnownAddresses {
   has(address: string): boolean;
   /** The newest known addresses first, at most `max`. */
   newest(max: number): string[];
+  /** Addresses the model wrote before anything else gave them: a tool result that repeats one does not make it known. */
+  wroteFirst(text: string): void;
+  /** Like add, but leaves out what the model wrote first (a result that echoes the call, a plan, a note it saved). */
+  addResult(text: string): void;
+  list(): string[];
+  /** A copy that grows on its own. */
+  fork(): KnownAddresses;
 }
 
-export function knownAddresses(): KnownAddresses {
-  const seen = new Map<string, number>();
-  let n = 0;
+const KNOWN_MAX = 5000;
+
+export function knownAddresses(from?: { seen: ReadonlyMap<string, number>; byModel: ReadonlySet<string> }): KnownAddresses {
+  const seen = new Map<string, number>(from?.seen ?? []);
+  const byModel = new Set<string>(from?.byModel ?? []);
+  let n = seen.size ? Math.max(...seen.values()) + 1 : 0;
+  const put = (a: string) => {
+    seen.delete(a);
+    seen.set(a, n++);
+    if (seen.size > KNOWN_MAX) seen.delete(seen.keys().next().value!);
+  };
   return {
-    add(text) { for (const a of addressesInText(text)) seen.set(a, n++); },
+    add(text) { for (const a of addressesInText(text)) put(a); },
+    addResult(text) { for (const a of addressesInText(text)) if (!byModel.has(a)) put(a); },
+    wroteFirst(text) { for (const a of addressesInText(text)) if (!seen.has(a)) byModel.add(a); },
     has: (a) => seen.has(a.toLowerCase()),
-    newest: (max) => [...seen.entries()].sort((x, y) => y[1] - x[1]).slice(0, max).map(([a]) => a),
+    newest: (max) => [...seen.keys()].reverse().slice(0, max),
+    list: () => [...seen.keys()],
+    fork: () => knownAddresses({ seen, byModel }),
   };
 }
 
+/** What a tool message proves, for `traceAddresses`: a result of this tool that ran, not one a model wrote. */
+export type ResultSource = (toolName: string | undefined) => boolean;
+
+/**
+ * The addresses a conversation can trace, read in order (E-256): his own messages add theirs; an assistant message or
+ * call marks what it wrote first as the model's; a successful result of a tool that reads the world (`fromWorld`) adds
+ * what the model did not write first; IMPEX's own notes add only the addresses a compaction summary carries forward.
+ * Failed calls, refusals, plan echoes and sub-agent reports add nothing.
+ */
+export function traceAddresses(messages: ReadonlyArray<{ role: string; text: string; internal?: boolean; isError?: boolean; toolCallId?: string; toolCalls?: ReadonlyArray<{ id: string; name: string; input: unknown }>; addresses?: readonly string[] }>, fromWorld: ResultSource, into: KnownAddresses = knownAddresses()): KnownAddresses {
+  const calledAs = new Map<string, string>();
+  for (const m of messages) {
+    if (m.role === "assistant") {
+      into.wroteFirst(m.text);
+      for (const c of m.toolCalls ?? []) {
+        calledAs.set(c.id, c.name);
+        into.wroteFirst(JSON.stringify(c.input ?? ""));
+      }
+    } else if (m.role === "user") {
+      if (!m.internal) into.add(m.text);
+      else for (const a of m.addresses ?? []) into.add(a);
+    } else if (m.role === "tool" && !m.isError && fromWorld(calledAs.get(m.toolCallId ?? ""))) into.addResult(m.text);
+  }
+  return into;
+}
+
 /** Why this call is refused because a recipient appears nowhere the task can trace, or undefined: it may run. */
-export function inventedRecipient(tool: { name: string }, input: unknown, risk: Risk, known: KnownAddresses, people?: PeopleBook): string | undefined {
-  if (risk === "read_only") return undefined;
+export function inventedRecipient(tool: { name: string; contained?: boolean }, input: unknown, risk: Risk, known: KnownAddresses, people?: PeopleBook): string | undefined {
+  // Read-only, or a change that stays inside a sandboxed workspace (a site's sample contact address, ADR-0093): nothing
+  // reaches anyone.
+  if (risk === "read_only" || (tool.contained && risk === "reversible")) return undefined;
   const to = outgoingAddresses(input);
   if (!to.length) return undefined;
   let own: readonly string[] = [];

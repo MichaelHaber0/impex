@@ -124,6 +124,9 @@ export function refusalAfterOutsideText(
     }
     if (bySend !== undefined) {
       const to: Addressee[] = [...addressed, ...bySend];
+      // Every address he typed himself may receive it, whatever else his words bind (review 2026-12-16: "email Bob at
+      // bob@newjob.test" was refused because his saved Bob has another address).
+      if (to.length && !to.some((a) => a.kind === "someone")) to.push(...addressesInText(userText).map((value) => ({ kind: "address", value }) as const));
       if (to.length) {
         if (to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to, people)) return undefined;
         return to.some((a) => a.kind === "self") && !ownAddresses(people).length

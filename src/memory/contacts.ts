@@ -7,6 +7,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
+import { currentTaskOrigin } from "../brain/initiative.ts";
 
 export interface Contact {
   id: string;
@@ -41,6 +42,8 @@ export interface ContactInput {
   note?: string;
   /** Saved by a task that had read outside text (E-131): its new addresses and its note are marked as from outside. */
   outside?: boolean;
+  /** Addresses his own words give in this task: only these lose an outside mark when saved again. Unset: all given. */
+  confirmed?: string[];
 }
 
 export interface ContactStore {
@@ -110,7 +113,8 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       const given = uniq(i.emails ?? []);
       const fresh = given.filter((e) => !c.emails.some((x) => low(x) === low(e)));
       // From outside text: what is new is marked. From his own task: what he saves again is his now.
-      const marked = i.outside ? uniq([...(c.outsideEmails ?? []), ...fresh]) : (c.outsideEmails ?? []).filter((x) => !given.some((e) => low(e) === low(x)));
+      const mine = i.confirmed ? given.filter((e) => i.confirmed!.some((x) => low(x) === low(e))) : given;
+      const marked = i.outside ? uniq([...(c.outsideEmails ?? []), ...fresh]) : (c.outsideEmails ?? []).filter((x) => !mine.some((e) => low(e) === low(x)));
       if (marked.length) c.outsideEmails = marked; else delete c.outsideEmails;
       c.emails = uniq([...c.emails, ...given]);
       c.phones = uniq([...c.phones, ...(i.phones ?? [])]);
@@ -196,7 +200,10 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     privateOutput: true,
     input: saveInput,
     async run(i, ctx) {
-      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}) });
+      // A mark from outside text goes only when his own words in this task give the address (review 2026-12-16).
+      const origin = currentTaskOrigin();
+      const confirmed = origin ? (i.emails ?? []).filter((e) => origin.said.some((t) => t.toLowerCase().includes(e.trim().toLowerCase()))) : undefined;
+      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}) });
       return `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`;
     },
   };

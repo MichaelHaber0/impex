@@ -143,7 +143,7 @@ function tools() {
 }
 // The goal names whom it writes to: an address nobody gave is refused before any authorization is looked at (E-256).
 const GO = "go: the follow-ups to buyer@store.com, a@x.co, b@x.co and c@x.co";
-const goalRun = (mission: string) => ({ unattended: "a background goal", request: "send the follow-ups", mission });
+const goalRun = (mission: string) => ({ unattended: "a background goal", request: GO, mission });
 
 test("E-724: in a background mission, a covered send does not ask; every other case still does", async () => {
   const dataDir = tmp();
