@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-16: business analyses on real-shaped exports (Claude Code, branch claude/project-thread-9w33u6, draft PR)
+- Changed: `src/bizops/` (reader `readTable`: header aliases per analysis, `columns` maps, header below title lines, Debit/Credit as one amount, per-file month/day dates and `dateFormat`, shop line-item rows folded or filled; `ledgerSign`; cancelled orders; competitor JSON-LD, split and raised-cent prices, `$1,200`, renames; linear element stripping E-970); `readCsvRecords` in `src/business-os/csv.ts` (physical lines, E-852; `readCsv` contract kept). ADR-0270 amended.
+- Verified: `test/unit/bizops-exports.test.ts` on three synthetic shapes (bank debit/credit, a Shopify-layout orders export, an accounting "transaction detail" report) with exact numbers; old bizops tests kept (three expectations changed on purpose: `$1,200` now read, clearer error texts). `npm run check` result in the PR.
+- Not verified: any real export of the owner's (E-856) or a real shop page; mocked only.
+- Open: E-971 (shared `htmlToText` is quadratic on unclosed scripts, outside this area), E-972 (currency per line), E-973 (double listing). Next free in block: E-974.
+
 ## 2026-12-13: deploy of main a00bf0a to PC and the owner server line (Claude Code, branch claude/project-thread-fm06j6)
 - Changed: PC fast-forwarded from 0cbd3cd and restarted; server owner agent on a new release folder; backups and rollback taken first. Public and pilot lines left on 0cbd3cd.
 - Verified (live): PC and server health 200, ask, emergency stop on and off, /v1/ops shows quiet hours (off) and the iMessage line; server NRestarts 0, loopback-only listeners, unsigned webhooks refused. New tests on the PC: 41 pass.

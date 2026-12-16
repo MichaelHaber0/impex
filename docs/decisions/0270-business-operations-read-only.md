@@ -35,3 +35,19 @@ read the answer. Owners must export their data first; a connector that drops exp
 Live data connectors (shop, POS, bank, accounting APIs); any write, send, order, payment, price change or ledger post;
 demand forecasting or revenue effects from price elasticity; currency conversion; checking a supplier's `source_url`
 online; scheduled competitor runs (a scheduler can call the tool; none is wired here).
+
+## Amendment 2026-12-16: real export shapes (E-850, E-851, E-852, E-854, E-970)
+- Files are read as banks, shops and accounting programs write them (`src/bizops/table.ts`, `readTable`): each analysis's
+  column spec lists other header names (some only with a shop export's signature columns, so a plain `name` is never read as
+  an order number), and each tool takes a `columns` map for names it does not know. The header may sit below title lines.
+  Separate Debit and Credit columns make one signed amount (a bank's debit is money out; a ledger's debit is money in, as
+  books keep the bank account). Numeric dates are read month- or day-first only when a date in the file settles it, else
+  the tool asks for `dateFormat`; nothing is guessed. A shop's further line-item rows of one order are folded into it.
+- `readCsvRecords` (`src/business-os/csv.ts`) keeps each record's physical line; errors name it. `readCsv`'s contract is
+  unchanged for its other caller.
+- Reconciliation takes `ledgerSign`: `same`, `opposite`, or `auto` (default), which flips only when the flipped reading
+  matches at least two pairs and more than twice as many, and says so in the summary and the assumptions.
+- Competitor pages: products from JSON-LD and price meta tags, raised cents, `$`/`£` amounts with a thousands comma, a
+  `decimal` hint for other pages; a renamed item is paired by product code, or by name words and a close price ("probably
+  renamed"). Element stripping is a forward pass (E-970: a hostile page no longer costs seconds per unclosed tag).
+- Still not built: currency per line in reconciliation (E-972), a run on the owner's real exports (E-856).

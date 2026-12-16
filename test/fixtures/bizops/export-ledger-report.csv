@@ -1,0 +1,12 @@
+Example Trading Co
+Transaction Detail by Account
+"December 1-31, 2026"
+
+,Date,Transaction Type,Num,Name,Memo/Description,Split,Amount,Balance
+Checking,,,,,,,,
+,12/01/2026,Payment,1042,Customer A,,Accounts Receivable,1250.00,1250.00
+,12/03/2026,Expense,,Office Supply Store,Printer paper,Office Expenses,-84.20,1165.80
+,12/05/2026,Expense,,Software Co,Monthly subscription,Software,-49.00,1116.80
+,12/19/2026,Payment,1043,Customer B,,Accounts Receivable,"2,400.00","3,516.80"
+,12/28/2026,Check,2001,Landlord Co,December rent,Rent,-900.00,"2,616.80"
+Total for Checking,,,,,,,"$2,616.80",
