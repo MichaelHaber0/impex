@@ -28,6 +28,8 @@ interface Seen { n: number; req: AdapterRequest; results: Array<{ text: string; 
 const call = (name: string, input: unknown = {}): Turn => ({ call: [{ name, input }] });
 const say = (text: string): Turn => ({ say: text });
 
+const SMALL_WINDOW = process.argv.includes("--small-window");
+
 interface Scripted extends ProviderAdapter { calls: number; firstTools: string[]; firstSystem: string }
 function scripted(script: (s: Seen) => Turn): Scripted {
   let ids = 0;
@@ -72,6 +74,8 @@ function rig(script: (s: Seen) => Turn, tools: Tool<any>[], env: Record<string, 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-pb-data-"));
   const config = loadConfig({ GROQ_API_KEY: "gsk_eval_not_a_real_key", IMPEX_DATA_DIR: dataDir, IMPEX_AUTONOMY: "full", IMPEX_SELF_IMPROVE: "on", ...env });
   const model = scripted(script);
+  // --small-window (ADR-0282): the model takes 15,000 characters a request, as free Groq does, so it is sent the small-window form.
+  if (SMALL_WINDOW) (model as { maxRequestChars?: number }).maxRequestChars = 15_000;
   const app = createApp(config, { adapters: [model], stderr: { write: () => true }, sleep: async () => {}, extraTools: tools });
   return { app, model };
 }

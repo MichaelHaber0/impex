@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-16: private work fits free Groq: small-window requests (Claude Code, branch claude/project-thread-n9bpj6, draft PR; ADR-0282, E-255, E-419, E-420, E-920..E-924)
+- Changed: `ModelRequest.compact` (prompt and tool list in a small-window form, built by the task loop: `COMPACT_SYSTEM_PROMPT`, `compactMemoryBlock`, `SMALL_WINDOW_CORE` tools, the rest behind `load_tools basics`); the router picks the form per model (`formFor`, `TINY_BELOW` 24,000 characters; `tinyTools` drops parameter notes); size failures name the limit in numbers for every request (E-920); `usage.jsonl` lines carry `sent: {form, system, tools, messages}` (E-419); Groq's plan note (E-921); `eval:playbooks` runs a second pass with `--small-window`.
+- Measured (in-process, characters): plain question 19,203 whole, 7,441 small; mail step 26,942 whole, 12,107 small (about 4,700 tokens at Groq's 2.6 a token). Groq's free plan, read 2026-12-16: gpt-oss and qwen3.8 10 rpm, 100 rpd, 8,000 tpm, 200,000 tpd.
+- Verified: `test/unit/small-window.test.ts` (real GroqProvider + app, stub `fetch` playing Groq's token bucket with 413/429) failed on main (6,534-token requests; refused and waited at 2.6 characters a token) and passes; `prompt-size.test.ts` budgets for both forms; `eval:playbooks` 10/10 whole and 10/10 small-window; `npm run check` result in the PR. All mocked.
+- Not verified: anything live. Groq has no key in the cloud container. The PC command is in the PR.
+- Open: E-922 (coding and site tasks do not fit Groq even small), E-923 (some 429s right after a wait), E-924 (re-rate Groq in the private-route report after the live check), E-419's server ratio (read `sent` in the server's `usage.jsonl`).
+
 ## 2026-12-13: deploy of main a00bf0a to PC and the owner server line (Claude Code, branch claude/project-thread-fm06j6)
 - Changed: PC fast-forwarded from 0cbd3cd and restarted; server owner agent on a new release folder; backups and rollback taken first. Public and pilot lines left on 0cbd3cd.
 - Verified (live): PC and server health 200, ask, emergency stop on and off, /v1/ops shows quiet hours (off) and the iMessage line; server NRestarts 0, loopback-only listeners, unsigned webhooks refused. New tests on the PC: 41 pass.
