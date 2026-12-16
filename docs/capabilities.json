@@ -974,10 +974,7 @@
      "test/unit/voice-call.test.ts"
     ]
    },
-   "issues": [
-    "E-414"
-   ],
-   "gaps": "voice:smoke not run; phone and FaceTime calls to the shared line are impossible at $0; src/voice/wake.ts is dead code (E-414)."
+   "gaps": "voice:smoke not run; phone and FaceTime calls to the shared line are impossible at $0."
   },
   {
    "id": "native-email",
