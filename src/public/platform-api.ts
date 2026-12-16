@@ -166,7 +166,8 @@ export function platformApi(o: PlatformOptions) {
     if (working || control.settings().backgroundOff || control.settings().maintenance) return;
     const lvl = resources().level;
     if (lvl === "restrict" || lvl === "reject") return;
-    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>();
+    // Only the kinds this worker answers: the iMessage line's jobs ("imessage") go back through its own outbox.
+    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(["turn", REMINDER_KIND]);
     if (!job) return;
     if (job.kind === REMINDER_KIND) { void remind(job as unknown as Job<ReminderPayload>); return; }
     working = true;

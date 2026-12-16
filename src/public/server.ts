@@ -6,6 +6,7 @@ import { z } from "zod";
 import { AccountConflict, Accounts, CHALLENGE_TTL, SESSION_TTL } from "./accounts.ts";
 import { ChatConflict, PublicAssistant } from "./assistant.ts";
 import { cookie, equal, HttpError, input, json, readBody, send, sessionToken } from "./http.ts";
+import { StartError, type IMessagePilot } from "./imessage.ts";
 import { e164, verificationCode, type WhatsApp } from "./providers.ts";
 
 
@@ -16,9 +17,11 @@ const parsedCode = z.object({ code: verificationCode }).strict();
 const emptyInput = z.object({}).strict();
 const parsedChat = z.object({ text: z.string().trim().min(1).max(2000), requestId: z.uuid().optional() }).strict();
 const parsedMode = z.object({ mode: z.enum(["full", "ask"]) }).strict();
+const parsedStart = z.object({ phone: z.string().trim().max(32) }).strict();
 const webFiles = [
   ["/messages-landing", ["messages-landing.html", "text/html; charset=utf-8"]],
   ["/messages-landing.css", ["messages-landing.css", "text/css; charset=utf-8"]],
+  ["/messages-landing.js", ["messages-landing.js", "text/javascript; charset=utf-8"]],
   ["/", ["index.html", "text/html; charset=utf-8"]], ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/app.css", ["app.css", "text/css; charset=utf-8"]], ["/manifest.webmanifest", ["manifest.webmanifest", "application/manifest+json"]],
   ["/privacy", ["privacy.html", "text/html; charset=utf-8"]],
@@ -48,11 +51,29 @@ interface Options {
   /** Inbound email from the Cloudflare Worker (ADR-0171): POST /api/email/inbound, guarded by a bearer secret, not by a browser origin. */
   mail?: { inbound?: (req: IncomingMessage, res: ServerResponse, source: string) => Promise<void>; /** Photon's signed webhook (ADR-0178): POST /api/email/photon. */ photon?: (req: IncomingMessage, res: ServerResponse, source: string) => Promise<void> };
   installer?: string;
+  /** The public iMessage line (ADR-0112 pilot, in git since ADR-0283): absent unless the operator configured it; its own webhook path and Photon project. */
+  imessage?: IMessagePilot;
+  /** The conversation layer for active lines (imessage-os.ts): read marks, typing, aggregation, stop, tracked sends. */
+  imessageOs?: { ingest(bytes: Buffer, headers: IncomingMessage["headers"]): number; kick(): Promise<unknown>; close(): void };
+  /**
+   * Where the iMessage landing page is served when that is not `origin` (the page on the apex, the service on a
+   * subdomain). An HTTPS origin; accepted only for POST /api/imessage/start, never for any other route.
+   */
+  landingOrigin?: string;
   /** The multi-user platform API (ADR-0096): accounts with passwords, conversations, memory, tasks, operator console. */
   platform?: { handle(req: IncomingMessage, res: ServerResponse, path: string, source: string): Promise<boolean>; close(): void };
   log?: (message: string) => void;
   /** The one clock of this server. It must be the clock the limits were counted with (`createPlatform`'s `now`): clean-up compares expiry times with it. */
   now?: () => number;
+}
+
+/** An exact HTTPS origin (scheme, host, optional port; no path, query, credentials or wildcard), or throws. */
+export function httpsOrigin(value: string, what: string): string {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error(`${what} must be an HTTPS origin.`); }
+  if (url.protocol !== "https:" || url.href !== `${url.origin}/` || value.replace(/\/$/, "") !== url.origin
+    || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(url.hostname)) throw new Error(`${what} must be an HTTPS origin.`);
+  return url.origin;
 }
 
 /** Startup warnings about the proxy setting: the service listens on loopback only, so every client comes through a proxy (E-451). */
@@ -69,6 +90,7 @@ export function publicServer(o: Options) {
   let warnedProxy = false;
   const origin = new URL(o.origin).origin;
   const installer = o.installer ? readFileSync(o.installer) : undefined;
+  const landingOrigin = o.landingOrigin === undefined ? undefined : httpsOrigin(o.landingOrigin, "The landing origin");
   const signupReady = Boolean(o.whatsapp && o.whatsappNumber && o.verificationEmail);
   const enrollmentAvailable = async () => signupReady && (await o.verificationEmail?.available?.() ?? true);
   const unavailable = "Signup is waiting for verified email delivery and a configured WhatsApp sender.";
@@ -124,6 +146,8 @@ export function publicServer(o: Options) {
 
   const kick = () => { working ??= processWhatsApp().catch(() => log("Public WhatsApp worker will retry an interrupted job.")).finally(() => { working = undefined; }); };
   const polling = setInterval(kick, 2000).unref();
+  const kickIMessage = () => { void o.imessage?.kick().catch(() => log("Public iMessage worker will retry.")); };
+  const imessageTimer = o.imessage ? setInterval(kickIMessage, 2000).unref() : undefined;
   const cleanup = setInterval(() => accounts.prune(clock()), 60_000).unref();
   accounts.prune(clock());
 
@@ -155,6 +179,8 @@ export function publicServer(o: Options) {
         const asset = staticFiles.get(path);
         if (asset) { res.writeHead(200, { "content-type": asset.type }); return res.end(asset.content); }
         if (path === "/health") return send(res, 200, { running: true });
+        // The landing page's only read: whether Start IMPEX is open. No session, account or counts.
+        if (path === "/api/imessage/status") return send(res, 200, { mode: o.imessage?.mode ?? "off" });
         if (path === "/download/windows" && installer) {
           res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="IMPEX-Setup.exe"', "content-length": installer.length });
           return res.end(installer);
@@ -197,8 +223,34 @@ export function publicServer(o: Options) {
         return;
       }
 
+      // The line's own signed webhook: never the owner's /photon/webhook, never the owner process.
+      if (req.method === "POST" && path === "/photon/public-webhook" && o.imessage) {
+        const bytes = await readBody(req, 256 * 1024);
+        let status: number;
+        let layer = false;
+        try {
+          layer = o.imessageOs !== undefined && !o.imessage.owns(bytes, req.headers);
+          status = layer ? o.imessageOs!.ingest(bytes, req.headers) : o.imessage.ingest(bytes, req.headers);
+        } catch { log("Public iMessage could not store a webhook."); status = 503; }
+        res.writeHead(status).end();
+        if (status === 204) { if (layer) void o.imessageOs!.kick().catch(() => log("Public iMessage layer will retry.")); else kickIMessage(); }
+        return;
+      }
+
       if (req.method !== "POST" || !path.startsWith("/api/")) throw new HttpError(404, "Not found.");
-      if (req.headers.origin !== origin) throw new HttpError(403, "Invalid request origin.");
+      // The landing origin is accepted for Start IMPEX only; every other route still requires the service's own origin.
+      const pilotStart = path === "/api/imessage/start" && o.imessage !== undefined;
+      if (req.headers.origin !== origin && !(pilotStart && landingOrigin !== undefined && req.headers.origin === landingOrigin)) {
+        throw new HttpError(403, "Invalid request origin.");
+      }
+      if (pilotStart && o.imessage) {
+        const { phone } = await input(req, parsedStart);
+        try { return send(res, 200, await o.imessage.start(phone, source)); }
+        catch (error) {
+          if (error instanceof StartError) return send(res, error.status, { error: error.message });
+          throw error;
+        }
+      }
       if (o.platform && await o.platform.handle(req, res, path, source)) return;
       if (path === "/api/signup") {
         if (!signupReady) throw new HttpError(503, unavailable);
@@ -283,6 +335,6 @@ export function publicServer(o: Options) {
       return send(res, 500, { error: "IMPEX is temporarily unavailable." });
     }
   });
-  server.on("close", () => { clearInterval(polling); clearInterval(cleanup); o.platform?.close(); });
+  server.on("close", () => { clearInterval(polling); clearInterval(cleanup); clearInterval(imessageTimer); o.imessageOs?.close(); o.imessage?.close(); o.platform?.close(); });
   return { server, async drained() { await working; } };
 }
