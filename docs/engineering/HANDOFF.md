@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-16: safety code and paths the tools may not write (Claude Code, branch claude/project-thread-b7ne6d, ADR-0281, E-441, E-445, E-446, E-326, E-910..E-914)
+## 2026-12-16: safety code and paths the tools may not write (Claude Code, branch claude/project-thread-b7ne6d, PR #165, ADR-0281, E-441, E-445, E-446, E-326, E-910..E-914)
 - Changed: new `src/tools/builtin/protected.ts` (one protected list + checks) used by `write_file`, `edit_code`, `write_code`, `shell`, `run_command`, `server_shell` and `git`; hidden changes to safety code are put back and the step fails; `write_document`, `data_table`, `transcribe_audio` save only in the workspace or the user's own folders; `trust.ts` judges `find -exec`, `xargs`, `timeout`, `awk`, `sed`, `tar`, `zip` by what they run; only system temp folders are third-party (`setOwnPlaces`).
 - Verified: all four issues reproduced on main febbc70 first; `test/unit/protected-writes.test.ts` (14) and benchmark case `security.writing-tools-never-change-safety-code` (22 problems on main, 0 after); `npm run check` result in the PR.
 - Not verified: mocked only (scripted shell and git); not run on the PC (PowerShell) or the server.
