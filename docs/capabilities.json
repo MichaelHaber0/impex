@@ -1076,15 +1076,25 @@
    "name": "Public multi-tenant iMessage and web service",
    "status": "experimental",
    "paths": [
-    "src/public"
+    "src/public",
+    "src/public/imessage.ts",
+    "src/public/imessage-line.ts"
    ],
    "checks": {
     "units": [
      "test/unit/public-platform-api.test.ts",
-     "test/unit/public-tenant-store.test.ts"
+     "test/unit/public-tenant-store.test.ts",
+     "test/unit/public-imessage-line.test.ts",
+     "test/unit/public-line-hardening.test.ts"
     ]
    },
-   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve."
+   "issues": [
+    "E-213",
+    "E-930",
+    "E-931",
+    "E-932"
+   ],
+   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; mocked only."
   },
   {
    "id": "research-engine",

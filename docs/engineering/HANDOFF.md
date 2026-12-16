@@ -338,3 +338,11 @@ Format:
 - Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.
 - Verified (mocked, no browser model): `npm run check`; the new tests failed before. NOT verified: a live free-model run with the new rule (do one after the deploy).
 - Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
+
+## 2026-12-16: public iMessage line into git and hardened (Claude Code, branch claude/project-thread-qn2ums, ADR-0283)
+- Why: plan item 4 of 2026-12-16 (`/mnt/project-files/plans/next-work-2026-12-16.md`). Each issue reproduced on main first: 9 of the 10 new tests in `public-line-hardening.test.ts` failed before the fixes.
+- Fixed: E-214 (`model-gate.ts` outcome `rested`, `conversation.ts`), E-450 (`imessage-os.ts` `TurnInput.quoted`, `PlatformChat.turn` `quoted`), E-451 (`server.ts` refuses proxied requests without the setting + `proxyWarnings`, `platform-api.ts` known-browser reset key, `imessage-os.ts` inbound caps), E-452 (`platform-api.ts` `onAccountDeleted`, `platform.ts` `hooks.accountDeleted`).
+- E-213: the pilot's seat and pairing code came from a PC copy of the pilot tree (14826fe, `/mnt/project-files/pilot-snapshot.tgz`), not the server; `src/public/imessage.ts`, `sqlite-tx.ts`, `imessage-line.ts`, landing script, routes in `server.ts`, wiring in `index.ts`, eight registry rows. Server read refused by the PC check: parity unverified until the owner allows a read-only look at `/opt/impex-imessage-pilot-14826fe-main-0cbd3cd`.
+- Not verified: anything live (no phone, Photon project or deploy). Dropped on purpose: the pilot's Photon read/typing status logger.
+- Open: E-930 (owner line quote), E-931, E-932. Deploy steps for the deploy thread: `/mnt/project-files/public-imessage/deploy-steps.md`. Next free in this block: E-933, ADR 0284 is item 5's.
+
