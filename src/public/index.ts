@@ -14,11 +14,11 @@ import { brokerMailSender } from "./mail/outbound.ts";
 import { brokerPhoton, photonInbound } from "./mail/photon.ts";
 import { egressWarnings } from "./egress-check.ts";
 import { feedbackFromEnv } from "./feedback.ts";
-import { publicServer } from "./server.ts";
+import { proxyWarnings, publicServer } from "./server.ts";
 
 process.umask(0o077);
 const env = process.env;
-for (const warning of egressWarnings(env)) console.error(`WARNING: ${warning}`);
+for (const warning of [...egressWarnings(env), ...proxyWarnings(env)]) console.error(`WARNING: ${warning}`);
 const key = env.IMPEX_PUBLIC_ACCOUNT_KEY ?? "";
 if (!/^[a-f\d]{64}$/i.test(key)) throw new Error("Set IMPEX_PUBLIC_ACCOUNT_KEY to 64 hex digits and keep the key with encrypted backups.");
 const origin = new URL(env.IMPEX_PUBLIC_ORIGIN ?? "");

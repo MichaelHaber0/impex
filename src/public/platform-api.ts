@@ -101,6 +101,8 @@ export interface PlatformOptions {
   deliver?: (account: string, text: string) => Promise<boolean>;
   /** A verified email address is known for an account (sign-up, sign-in): the mailbox name is made from it (ADR-0171). Emails are stored blinded, so this is the only moment the plain address exists. */
   onEmail?: (account: string, email: string) => void;
+  /** An account was deleted: what other layers keep for it (the iMessage line's route, inbox and outbox) goes too (E-452). */
+  onAccountDeleted?: (account: string) => void;
 }
 
 export function platformApi(o: PlatformOptions) {
@@ -332,7 +334,15 @@ export function platformApi(o: PlatformOptions) {
     }
     if (path === "/api/password/forgot") {
       const b = await input(req, S.forgot);
-      limit([{ key: `forgot:source:${accounts.blind(source)}`, max: 10, window: 600_000 }, { key: `forgot:email:${accounts.blind(b.email)}`, max: 3, window: CHALLENGE_TTL }, { key: `forgot:email-day:${accounts.blind(b.email)}`, max: CODES_PER_DAY, window: 86_400_000 }], "Too many requests. Try again in 10 minutes.");
+      // E-451: the per-email ceilings bound how many codes strangers can send to someone (no email bombing), but they
+      // must not lock the owner out: a browser that already signed in to this email (its device cookie) is counted on
+      // its own key instead, the way sign-in treats it. A new browser of the owner's can still be held for a day.
+      const device = sessionToken(req, DEVICE_COOKIE);
+      const known = Boolean(device) && accounts.remembered(deviceKey(b.email, device!), now());
+      const perEmail = known
+        ? [{ key: `forgot:device:${accounts.blind(b.email)}:${accounts.blind(device!)}`, max: 3, window: CHALLENGE_TTL }]
+        : [{ key: `forgot:email:${accounts.blind(b.email)}`, max: 3, window: CHALLENGE_TTL }, { key: `forgot:email-day:${accounts.blind(b.email)}`, max: CODES_PER_DAY, window: 86_400_000 }];
+      limit([{ key: `forgot:source:${accounts.blind(source)}`, max: 10, window: 600_000 }, ...perEmail], "Too many requests. Try again in 10 minutes.");
       const browser = codeBrowser(res);
       if (accounts.accountForEmail(b.email)) deliver(b.email, accounts.issueCode("reset", b.email, {}, now(), browser), "reset");
       send(res, 200, { ok: true, next: "If that email has an account, a code is on its way." }); return true;
@@ -455,6 +465,7 @@ export function platformApi(o: PlatformOptions) {
       if (!pw || !await verifyPassword(b.password, String(pw.hash), { reserved: true })) throw new HttpError(401, "Wrong password.");
       accounts.delete(account); // cascades: sessions, conversations, messages, memory, search terms, jobs (usage counters expire within a day)
       provisioned.delete(account);
+      try { o.onAccountDeleted?.(account); } catch { o.log("An account's iMessage data could not be removed."); }
       res.setHeader("set-cookie", cookie("", 0));
       send(res, 200, { ok: true }); return true;
     }

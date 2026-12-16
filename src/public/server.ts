@@ -55,12 +55,18 @@ interface Options {
   now?: () => number;
 }
 
+/** Startup warnings about the proxy setting: the service listens on loopback only, so every client comes through a proxy (E-451). */
+export function proxyWarnings(env: Record<string, string | undefined>): string[] {
+  return env.IMPEX_PUBLIC_TRUST_PROXY === "1" ? [] : ["IMPEX_PUBLIC_TRUST_PROXY is not 1: requests forwarded by the HTTPS proxy are refused until it is set, so per-client limits never fall back to one shared address."];
+}
+
 export function publicServer(o: Options) {
   const { accounts, assistant } = o;
   const clock = o.now ?? Date.now;
   // Every limit in this file guards against guessing or abuse: count the last window, not a calendar window.
   const rate = (limits: readonly { key: string; max: number; window: number }[], now: number) => accounts.take(limits.map((l) => ({ ...l, sliding: true })), now);
   const log = o.log ?? (() => {});
+  let warnedProxy = false;
   const origin = new URL(o.origin).origin;
   const installer = o.installer ? readFileSync(o.installer) : undefined;
   const signupReady = Boolean(o.whatsapp && o.whatsappNumber && o.verificationEmail);
@@ -134,7 +140,14 @@ export function publicServer(o: Options) {
       if (o.billingAdmin?.(req, res, path, origin)) return;
       const forwarded = req.headers["x-impex-client-ip"];
       const peer = req.socket.remoteAddress ?? "unknown";
-      const source = o.trustProxy && (peer === "127.0.0.1" || peer === "::1") && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer;
+      const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+      // E-451: a request a proxy forwarded while the proxy setting is off would count every client as 127.0.0.1, one
+      // shared bucket for every per-source limit (sign-up, sign-in, reset). Refuse it instead of guessing.
+      if (loopback && !o.trustProxy && (forwarded !== undefined || req.headers["x-forwarded-for"] !== undefined) && req.method !== "GET" && req.method !== "HEAD") {
+        if (!warnedProxy) { warnedProxy = true; log("Refusing proxied requests: set IMPEX_PUBLIC_TRUST_PROXY=1 behind the HTTPS proxy so limits see each client's address."); }
+        throw new HttpError(503, "IMPEX is not set up to accept this request yet. Try again later.");
+      }
+      const source = o.trustProxy && loopback && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer;
       if (o.mail?.inbound && path === "/api/email/inbound") return await o.mail.inbound(req, res, source);
       if (o.mail?.photon && path === "/api/email/photon") return await o.mail.photon(req, res, source);
       if (o.platform && path.startsWith("/admin/")) { if (!await o.platform.handle(req, res, path, source)) throw new HttpError(404, "Not found."); return; }
