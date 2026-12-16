@@ -6,6 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
+import { knownAddresses, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
@@ -137,6 +138,8 @@ export interface TaskOptions {
   directives?: DirectiveGate;
   /** What Michael allowed in advance (ADR-0244): a call it covers does not ask. */
   standing?: StandingGate;
+  /** His own addresses and saved contacts (E-256, E-131): recipients are checked against them and what the task read. */
+  people?: PeopleBook;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -535,7 +538,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const now = opts.now ?? Date.now;
   const started = now();
   const signal = opts.signal ?? NEVER;
-  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId };
+  let taintedNow = (): boolean => false;
+  // `tainted` is read when a tool runs (E-131: a contact saved after outside text is marked so); it is set further down.
+  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, get tainted() { return taintedNow(); } };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
@@ -701,6 +706,18 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
+  taintedNow = () => tainted;
+  // Every email address the task can trace (E-256, ADR-0280): his words, the system prompt (his memory and rules), and what
+  // tools that ran gave back, in this task and earlier in the conversation. Never the model's own text: an answer, a call
+  // it made, a failed call's error (a refusal names the very address it refused), or a report another model wrote.
+  const addresses = knownAddresses();
+  addresses.add(opts.system);
+  const calledAs = new Map(history.flatMap((m) => (m.toolCalls ?? []).map((c) => [c.id, c.name] as const)));
+  const modelWrote = (id: string | undefined) => opts.tools.get(calledAs.get(id ?? "") ?? "")?.modelWrittenOutput === true;
+  for (const m of history) {
+    if (m.role === "user" || (m.role === "tool" && !m.isError && !modelWrote(m.toolCallId))) addresses.add(m.text);
+  }
+  addresses.add(objective);
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
@@ -713,6 +730,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     for (const t of got) {
       newMessages.push({ role: "user", text: STEER_PREFIX + t });
       userText += `\n${t}`;
+      addresses.add(t);
       for (const u of urlsIn(t)) knownUrls.add(u);
     }
     opts.logger.info("task_steered", { taskId: record.id, messages: got.length });
@@ -1207,7 +1225,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (risk !== "read_only") return false;
         if (opts.directives?.check({ tool: call.name, input: valid.input, risk, earlier: record.steps })) return false;
-        return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
+        return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, knownAddresses: addresses, ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
       };
       if (calls.length > 1 && calls.every(readOnly)) {
         // Bounded (ADR-0125): at most MAX_PARALLEL at once; the rest start as earlier ones finish.
@@ -1290,13 +1308,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
         let verdict: Verdict = review ? { decision: "ask", reason: review }
-          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, knownAddresses: addresses, ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
           const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps });
           if (standingId) {
-            const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, standing: true, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
+            const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, standing: true, knownAddresses: addresses, ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
             if (again.decision === "allow") {
               // A use that cannot be written down does not run on the strength of it.
               try { opts.standing.use(standingId, call.name); verdict = again; } catch { verdict = { decision: "ask", reason: `${call.name} is covered by a standing authorization, but its use could not be recorded, so it needs explicit approval.` }; }
@@ -1451,6 +1469,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate());
         if (privateResult) holdPrivate();
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
+        if (ran && !result.isError && !tool?.modelWrittenOutput) addresses.add(result.text);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay && settledAttempt ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
