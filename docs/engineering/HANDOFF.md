@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-10: outbound mail through Brevo instead of Resend, ADR-0177 (Claude Code, branch claude/project-thread-55eogb, draft PR)
+- Changed: `src/billing/mail-broker.ts` (Brevo `v3/smtp/email`, one pool with the sign-up codes capped at 280 a day, headroom for codes, free-plan and domain checks against Brevo itself, sender registration, per-account address binding, idempotency records), `mail-store.ts` (SQLite), `broker-index.ts`, `src/public/mail/send-limits.ts` (attachment types, safe names), `tools.ts` (`forward_id`), `store.ts` (a sent message takes Brevo's Message-ID so replies thread), caps 180/day 5,400/month, settings rows (Resend rows removed), `docs/native-email.md`, ADR-0177, issues E-335..E-340.
+- Verified: `mail-broker-brevo.test.ts` (10, request shape, 401/402/403/429/5xx/lost, quota pool, impersonation, injection, idempotency, registration) and `mail-service.test.ts` (forward, threading, guard) pass; typecheck clean; `npm test` 2,284 pass, all pass after merging main (E-340 was already fixed there); the offline evals ran green. All mocked.
+- Not verified / assumed: every Brevo behaviour (E-338), that `impex.dpdns.org` is authenticated in the account the broker holds (E-336: the connector's account lists only another domain), the "Sent with Brevo" sticker (E-337). **No email was sent to anyone.**
+- Open: public sending needs Brevo's written confirmation (E-335) in `IMPEX_BROKER_BREVO_TERMS_REF`; owner gives the key by file path (docs/native-email.md); deploy thread adds the shared-pool evidence (E-339) and deploys only on the owner's word.
+
 ## 2026-12-13: deploy of main a00bf0a to PC and the owner server line (Claude Code, branch claude/project-thread-fm06j6)
 - Changed: PC fast-forwarded from 0cbd3cd and restarted; server owner agent on a new release folder; backups and rollback taken first. Public and pilot lines left on 0cbd3cd.
 - Verified (live): PC and server health 200, ask, emergency stop on and off, /v1/ops shows quiet hours (off) and the iMessage line; server NRestarts 0, loopback-only listeners, unsigned webhooks refused. New tests on the PC: 41 pass.
@@ -343,3 +349,12 @@ Format:
 - Why: the live run after PR 161 labelled the invented details sample on the page, but the reply to the owner never said so.
 - Changed: `src/brain/deliverables.ts` (sample contact details in `unchecked`, so they reach the final answer), `src/sitebuilder/spec.ts` (`exampleDomain`: sample emails on example domains), tests in `sitebuilder-gate` and `sitebuilder-contact-facts`.
 - Verified (mocked): `npm run check`. NOT verified: a live run with this change. Next free: E-899, ADR 0275.
+
+- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
+
+## 2026-12-16: coverage gate and dead code (Claude Code, branch claude/project-thread-ukvbhc, draft PR; E-414, E-415, E-417, plan item 7)
+- Why: release gate "critical modules at 90% branch coverage" failed on four modules (E-417); three dead files (E-414); two key names reported without a settings row (E-415).
+- Changed: tests only, in four new files so the recipients (item 1) and protected-paths (item 2) threads can edit the old ones freely: `test/unit/{open-tasks-recovery,json-store-repair,governor-asked-reading,trust-commands}.test.ts`; one test in `settings-registry.test.ts`. Deleted `src/voice/wake.ts`, `src/public/zero-cost.ts`, `test/unit/server-tools.test.ts.disabled` (no importer: `git grep`). No application code changed.
+- Coverage (full `test/unit` suite, `--experimental-test-coverage`, Node 24.22, lcov per file), before febbc70 / after: open-tasks 76.5 / 100, json-store 80.0 / 96.8, governor-asked 87.7 / 95.6, trust 89.0 / 96.7 % branches; src overall 84.7 / 84.9 % branches, 95.7 % lines. Branch totals per file grow when more blocks run (V8 counts the blocks it saw), so "before" is the gentler number.
+- E-415 rejected: both rows exist, generated from `keyEnv` (also on a1ed6ad); pinned by a test. E-414: the `serve.ts` boot test is still open (needs a boot that provably makes no network call).
+- Left out on purpose: "me"/"cc me" cases (E-131, item 1) and `tmp` paths and `find -exec`/`awk system()` (E-326, E-445, item 2). No new defect found, so no id from E-960..E-969 was used.

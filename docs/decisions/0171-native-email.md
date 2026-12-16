@@ -1,6 +1,6 @@
 # ADR-0171: Native IMPEX email for every public account
 
-2026-12-09. Status proposed. Builds on ADR-0096 (multi-tenant platform), ADR-0100 (provider broker), ADR-0145 (public iMessage
+2026-12-09. Status proposed. **Outbound provider changed from Resend to Brevo by ADR-0177** (read that for sending; the Resend text below is history). Builds on ADR-0096 (multi-tenant platform), ADR-0100 (provider broker), ADR-0145 (public iMessage
 line), ADR-0170 (public abilities). Tested with mocks only (stub `fetch`, in-memory SQLite, scripted model); nothing here is
 live until the owner finishes the Cloudflare steps in `docs/native-email.md` and the deploy thread ships it.
 
