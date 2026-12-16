@@ -85,3 +85,12 @@ test("E-898: a sample email must be on a reserved example domain, so it can neve
   // The owner's own address is not touched.
   assert.equal(say(site({ email: "hello@emberroast.com", source: "owner" })), "");
 });
+
+test("E-899: a sample contact on an example domain does not fail site_check as placeholder text (it is the declared sample)", () => {
+  const spec = site({ email: "hello@example.com", phone: "(415) 555-0123", address: "1 Dock Rd", source: "sample" });
+  assert.equal(say(spec), "");
+  const f = new Findings();
+  checkStatic(filesOf(spec), f, {});
+  assert.deepEqual(f.list.filter((x) => x.id === "placeholder-text").map((x) => x.message), []);
+  assert.ok(f.list.some((x) => x.id === "sample-content"));
+});
