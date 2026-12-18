@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-280 settings in use, 19 retired. 125 are read once at start by `src/config/` (Loader: yes):
+288 settings in use, 19 retired. 125 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -283,6 +283,14 @@ IMPEX never shows, logs or sends.
 | `IMPEX_PUBLIC_FEEDBACK_DIGEST` | `first-then-daily` | first-then-daily \| daily \| each | .env.public | no | How often the owner is mailed: the first wish of the UTC day at once and the rest as one digest after midnight, only that digest, or one email per new wish. |
 | `IMPEX_PUBLIC_FEEDBACK_MAX_EMAILS` | `3` | an integer from 1 to 24 | .env.public | no | The most feedback emails the owner gets in a UTC day, whatever the digest mode. |
 | `IMPEX_PUBLIC_TRUST_PROXY` |  | 1 | .env.public | no | 1: believe the client address the proxy in front forwards. |
+| `IMPEX_PUBLIC_IMESSAGE` | `off` | off \| operator \| public | .env.public | no | The public iMessage line (ADR-0112, ADR-0283): operator admits only IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES, and public opens Start IMPEX to visitors. |
+| `IMPEX_PUBLIC_LANDING_ORIGIN` |  | an HTTPS origin | .env.public | no | Where the iMessage landing page is served when it is not IMPEX_PUBLIC_ORIGIN; accepted only for Start IMPEX (ADR-0112). |
+| `IMPEX_PUBLIC_IMESSAGE_VERIFIED` |  | 1 | .env.public | no | 1: the operator checked Photon billing, the fallback and a real round trip, and public iMessage refuses to start without it. |
+| `IMPEX_PUBLIC_IMESSAGE_CAPACITY` | `25` | an integer from 1 to 25 | .env.public | no | Seats the iMessage line may hold at once, unpaired ones included. |
+| `IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES` (secret) |  | comma-separated phone numbers with country code | .env.public | no | Operator mode: the only phones that may start the iMessage line. |
+| `IMPEX_PUBLIC_PHOTON_PROJECT_ID` |  | pho_prj_ followed by an id | .env.public | no | The iMessage line's own Photon Beta project, never the owner's project. |
+| `IMPEX_PUBLIC_PHOTON_API_KEY` (secret) |  | a project API key | .env.public | no | Key of the line's Photon project (assignments read and write, messages send). |
+| `IMPEX_PUBLIC_PHOTON_WEBHOOK_SECRET` (secret) |  | whsec_ followed by base64 | .env.public | no | Signing secret of the line project's webhook at /photon/public-webhook. |
 | `IMPEX_PUBLIC_INSTALLER` |  | a file path | .env.public | no | The Windows installer served at /download/windows. |
 | `IMPEX_PUBLIC_WA_SECRET` (secret) |  | the Meta app secret | .env.public | no | WhatsApp for the public service (Meta Cloud API): the app secret; set all five IMPEX_PUBLIC_WA_ settings or none. |
 | `IMPEX_PUBLIC_WA_VERIFY_TOKEN` (secret) |  | a token | .env.public | no | WhatsApp for the public service: the webhook verify token. |

@@ -54,12 +54,12 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
     }
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };
-  const turns: { account: string; text: string; attachments?: { kind: string; mime: string; size: number }[] }[] = [];
+  const turns: { account: string; text: string; attachments?: { kind: string; mime: string; size: number }[]; quoted?: string[] }[] = [];
   const pub = createPublicIMessage({
     projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "test-key", dbFile: path.join(dir, "imessage-os.sqlite"),
     accountFor: ({ phone, text, linePhone }) => accept(phone, text, linePhone),
     turn: (account, text, signal, input) => {
-      turns.push({ account, text, ...(input ? { attachments: input.attachments.map((a) => ({ kind: a.kind, mime: a.mime, size: a.bytes.length })) } : {}) });
+      turns.push({ account, text, ...(input?.attachments.length ? { attachments: input.attachments.map((a) => ({ kind: a.kind, mime: a.mime, size: a.bytes.length })) } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}) });
       return turn(account, text, signal);
     },
     ...(extra.acceptsAttachments ? { acceptsAttachments: true } : {}),
@@ -258,7 +258,9 @@ test("an inline reply to one of IMPEX's messages reaches the turn with the earli
   ingest("+12025550111", { type: "text", text: "make it red" }, { parentMessageId: "pho_msg_out1" });
   await settle();
   assert.equal(turns.length, 2);
-  assert.match(turns[1]!.text, /inline reply to IMPEX's earlier message: "Here is your chart, in blue\."\]\nmake it red$/);
+  // E-450: the quote travels apart from the person's words, so it can never count as something they said.
+  assert.equal(turns[1]!.text, "make it red");
+  assert.deepEqual(turns[1]!.quoted, ["[This message is an inline reply to IMPEX's earlier message: \"Here is your chart, in blue.\"]"]);
 });
 
 // ---- IMPEX contact card (a .vcf attachment, once per chat) ----

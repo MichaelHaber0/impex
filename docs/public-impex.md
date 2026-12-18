@@ -41,7 +41,16 @@ A new user should not have to type the line's number into Contacts. `createPubli
 
 What iOS supports: a vCard carries a contact photo (PNG/JPEG) and nothing else visual. It cannot carry a Contact Poster; iOS shows a poster only from a person's own Name and Photo Sharing, and a user can set any picture as a contact's photo/poster by hand (Contact > Edit > Contact Photo & Poster). So the poster is optional: `defaultContactCard({ url, poster: true })` sends `IMPEX-poster.jpg` as a second attachment right after the card (off by default, one extra bubble; a failed poster is logged, not retried). A transparent photo is drawn by iOS over its own contact background, so how it looks there is only visible on a phone.
 
-Wiring in the pilot (off git): pass `contactCard: defaultContactCard({ url: "https://<public host>" })` when it creates the layer; when the start phrase activates a seat, call `await pub.introduce({ phone, line, linePhone, spaceId }, accountId)` with the values from that message's binding, so the card arrives with the "you're in" reply (later messages that reach `pub.ingest` for the same chat send nothing more). The site's "Save IMPEX Contact" button stays as the fallback for anyone who skips the chat card. A shared line cannot text first, so the card always follows the person's first text.
+Wiring (in git since ADR-0283, `src/public/imessage-line.ts`): the line passes `contactCard: defaultContactCard({ url })` (the landing origin, else `IMPEX_PUBLIC_ORIGIN`) and calls `introduce(...)` when the start phrase activates a seat, so the card arrives with the "you're in" reply. The site's "Save IMPEX Contact" button stays as the fallback. A shared line cannot text first, so the card always follows the person's first text.
+
+## The iMessage line (ADR-0112, in git since ADR-0283)
+Off unless `IMPEX_PUBLIC_IMESSAGE` is `operator` (only `IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES` may start) or `public` (also needs
+`IMPEX_PUBLIC_IMESSAGE_VERIFIED=1`), with the line's own Photon project (`IMPEX_PUBLIC_PHOTON_PROJECT_ID`, `_API_KEY`,
+`_WEBHOOK_SECRET`). A visitor enters the iPhone number they text from on `/messages-landing`; IMPEX takes a Photon shared-line
+assignment for it (at most `IMPEX_PUBLIC_IMESSAGE_CAPACITY`, 25 on the free plan) and shows the line and a one-time phrase
+(10 minutes). Texting the phrase from that number makes a channel-only account; STOP releases the seat and deletes it.
+Webhook: `POST /photon/public-webhook`; Start: `POST /api/imessage/start` (also from `IMPEX_PUBLIC_LANDING_ORIGIN`).
+Set `IMPEX_PUBLIC_TRUST_PROXY=1` behind Caddy: proxied requests are refused without it (E-451).
 
 ## Feedback: wishes people text IMPEX (ADR-0172)
 Off until `IMPEX_PUBLIC_FEEDBACK=1` in `.env.public`. When someone texts a wish for something new ("IMPEX should...", "it would be great if...") the service
