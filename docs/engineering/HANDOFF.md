@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-18: taint for the lookups of E-175, tool input help for E-327, vault proposal for E-444 (Claude Code, branch claude/project-thread-q9lirj, draft PR; E-1030, E-1031, ADR-0289)
+- Changed: `data_table`, `list_dir`, `directions`, `air_quality`, `market_price` now mark their output untrusted (the two file tools by place, `thirdPartyIn` in `trust.ts`); four lookups stay trusted with the reason pinned in `taint-guard.test.ts`. `registry.ts`: a JSON text for an array or object is parsed on read-only tools; `Tool.inputExample` ends an invalid-input error (data_table has one). New `docs/decisions/0289-vault-hardening-proposal.md` (proposal only, no code).
+- Verified (mocked only): `taint-lookups.test.ts` fails 3 of 4 and `tool-input-help.test.ts` 3 of 5 without the fix; `npm run check` result is in the PR.
+- Not verified: whether free models now call `data_table` right; a live task that reads a downloaded table. PR 165 rewrites `thirdPartyPath` (temp folders) and edits the same files (`data.ts`, `pc.ts`, `trust.ts`) in other lines: expect a small merge, `thirdPartyIn` still holds after it.
+- Open: E-444 needs the owner's word on step A (KDF recorded in the vault file). E-907, E-453 left (E-453 sits in the files PR 163 changes). Next free: E-1032, ADR 0290 (this thread's block E-1030..E-1039).
+
 ## 2026-12-16: invented and unbound recipients, E-256 and E-131 (Claude Code, branch claude/project-thread-b2dem4, draft PR; ADR-0280, E-900..E-907)
 - Changed: new `src/governor-recipients.ts` (traceable recipients, `PeopleBook`); `checkTool` refuses a recipient the task cannot trace at every autonomy level; `src/brain/agent.ts` + `orchestrator.ts` read the known addresses from the whole saved conversation (`traceFrom`, `traceWords` for unattended runs); compaction carries them (`ChatMessage.addresses`); `governor-asked.ts`/`governor-refusals.ts` bind "me" to `IMPEX_OWNER_EMAILS` (new setting) and the Gmail accounts and a name to his saved contact; `contacts.ts` marks what outside text added (`ToolContext.tainted`); `Tool.modelWrittenOutput` on delegate, team, ultracode, ask_chatgpt.
 - Verified: new tests red on main febbc70 (reliability `invented-recipient-*` 0/2; E-131 cases allow on main, script in the PR), green here; `npm run check` result in the PR. Fixtures in seven older test files named addresses nobody gave: their requests now name them (assertions unchanged).

@@ -63,6 +63,7 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
     name: "directions",
     description: "Distance and travel time between two places (driving by default; also walking or cycling), with a Google Maps link for turn-by-turn directions. Times do not include live traffic.",
     risk: "read_only",
+    untrustedOutput: true, // prints names from OpenStreetMap or a stock listing that others can write (E-175, E-1030)
     vouchesForUrls: true,
     input: routeInput,
     async run({ from, to, mode = "driving" }, ctx): Promise<ToolOutput> {
@@ -253,6 +254,7 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
     name: "market_price",
     description: "The latest price of a stock, fund or cryptocurrency, with the day's change. Information only: IMPEX never buys, sells or gives investment advice.",
     risk: "read_only",
+    untrustedOutput: true, // prints names from OpenStreetMap or a stock listing that others can write (E-175, E-1030)
     input: priceInput,
     async run({ symbol, kind }, ctx) {
       const s = symbol.trim();
@@ -322,6 +324,7 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
     name: "air_quality",
     description: "Air quality now at a place: US AQI with what it means, fine particles (PM2.5), ozone and pollen where available, plus today's sunrise and sunset.",
     risk: "read_only",
+    untrustedOutput: true, // prints names from OpenStreetMap or a stock listing that others can write (E-175, E-1030)
     input: aqInput,
     async run({ place }, ctx) {
       const [p] = await geocode(ctx, place);
