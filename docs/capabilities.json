@@ -1324,6 +1324,32 @@
     "E-874"
    ],
    "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files. No browser check, no deploy (interface only), no live run."
+  },
+  {
+   "id": "live-verification-runbook",
+   "area": "operations",
+   "name": "One live-verification run for the owner's PC after a deploy: setup checks plus the three live acceptance tests against the running IMPEX, one pass/fail table (ADR-0288)",
+   "status": "partially-verified",
+   "paths": [
+    "scripts/live-verify.ts",
+    "scripts/live-verify-lib.ts",
+    "scripts/live-verify.ps1",
+    "docs/live-verification.md"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/live-verify.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1020",
+    "E-1021",
+    "E-1022",
+    "E-1023",
+    "E-1024",
+    "E-1025"
+   ],
+   "gaps": "Mocked: the run itself is tested against a stub IMPEX and recorded step lists; the node, owner-emails and doctor rows ran in a container. Never run on the PC. The PowerShell wrapper was never run. Not in the table: the phone, Groq's small-window form (PR 169), the server and public lines."
   }
  ]
 }
