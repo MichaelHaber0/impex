@@ -1,0 +1,30 @@
+# TEMPORARY (E-1040/E-1041): repeats the site-builder tests that failed on Windows. Removed before the PR is ready.
+name: win-stress-tmp
+on:
+  push:
+    branches: [claude/project-thread-eyo9zx]
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: new tests x3
+        shell: bash
+        run: |
+          for i in 1 2 3; do node --test test/unit/sitebuilder-e1040.test.ts || exit 1; done
+      - name: stop test x3 and agent test x2
+        shell: bash
+        run: |
+          for i in 1 2 3; do node --test --test-name-pattern="site_check stops" test/unit/sitebuilder-e741.test.ts || exit 1; done
+          for i in 1 2; do node --test test/unit/sitebuilder-agent.test.ts || exit 1; done
