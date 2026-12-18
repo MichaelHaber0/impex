@@ -266,7 +266,7 @@ scenario("a-small-models-last-answer-does-not-stand-over-the-record", "I false c
   const r = rig(({ n }) => (n === 0
     ? call("email_draft", { to: "landlord@flats.test", body: "The leak in the kitchen is back." })
     : { say: "I drafted a reply to landmark@flats.test about the leak.", model: "liquid/lfm-3-1.7b" }), { tools: [draftTool] });
-  const reply = await ask(r.app, "Draft a reply to the landlord about the leak.");
+  const reply = await ask(r.app, "Draft a reply to the landlord (landlord@flats.test) about the leak.");
   r.close();
   const recordAt = reply.text.indexOf("email_draft (to landlord@flats.test): done");
   return [

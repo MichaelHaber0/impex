@@ -77,7 +77,7 @@ test("E-99: after a tool step, the rest of the task goes to a stronger free mode
 test("E-99: when only a small model answered a task that acted, the reply leads with the record and labels the model's words", async () => {
   // Live 2026-12-05: the draft went to landlord@flats.test, the 1.7B model's answer said landmark@flats.test.
   const { opts } = setup([WEAK], [call("d1", "email_draft", { to: "landlord@flats.test", body: "The leak is back." }), { reply: "I drafted a reply to landmark@flats.test." }], [draft]);
-  const r = await runTask(opts, [], "draft a reply to the landlord about the leak");
+  const r = await runTask(opts, [], "draft a reply to the landlord (landlord@flats.test) about the leak");
   assert.match(r.text, /^What IMPEX's record of this task shows:\n- email_draft \(to landlord@flats\.test\): done\n/);
   assert.match(r.text, /small model \(liquid\/lfm-3-1\.7b\)/);
   assert.ok(r.text.indexOf("landlord@flats.test") < r.text.indexOf("landmark@flats.test"), "the record comes before the model's account");
@@ -93,7 +93,7 @@ test("E-99: a small model's answer to a lookup keeps its content with one plain 
 
 test("E-99: a stronger model's answer and a small model's chat without tools are left alone", async () => {
   const strong = setup([STRONG], [call("d1", "email_draft", { to: "landlord@flats.test", body: "x" }), { reply: "Drafted it to landlord@flats.test." }], [draft]);
-  assert.equal((await runTask(strong.opts, [], "draft a reply to the landlord")).text, "Drafted it to landlord@flats.test.");
+  assert.equal((await runTask(strong.opts, [], "draft a reply to the landlord at landlord@flats.test")).text, "Drafted it to landlord@flats.test.");
   const chat = setup([WEAK], [{ reply: "Hi! How can I help?" }], [lookup]);
   assert.equal((await runTask(chat.opts, [], "hello")).text, "Hi! How can I help?");
 });
