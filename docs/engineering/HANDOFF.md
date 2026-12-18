@@ -357,6 +357,12 @@ Format:
 
 - Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
 
+## 2026-12-16: weak models never give the last word (Claude Code, branch claude/project-thread-9n2kkm, ADR-0285, E-99, E-325, E-374)
+- Why: item 6 of the 2026-12-16 plan. Each issue reproduced first: `weak-last-word.test.ts` (routing, small-model reply, false "verified" leading) and `goal-program-check.test.ts` (a goal that only ran `Start-Process` ended `done`) failed on main, as did two new `eval:reliability` scenarios.
+- Changed: `src/brain/agent.ts` (`ACTS` in `effortFor`; `effort: "high"` after the first tool step; `draftBy`; `recordFirst` on the normal end, the limit exits and the failed-verification exit), `src/brain/evidence.ts` (`withoutPassClaims`, `recordAccount`, `recordFirst`, `smallModelNote`, `writesSource`), `src/brain/code-modes.ts` (`exercisesProgram`), `src/goals/acceptance.ts` (`programState`, `PROGRAM_UNEXERCISED`), `src/goals/worker.ts` (gate before the checklist gate), `src/goals/store.ts` (`program`, `programRefusals`). The router is not edited.
+- Verified (mocked: FakeProvider, scripted adapter, fake tools): `npm run check` exit 0, 3,161 pass, 0 fail, 6 skipped; `eval:reliability` 47/47, false completions 0 of 20; `eval:questions` habits 0, gaps 0. NOT verified: anything live; E-99's own acceptance (`eval:everyday:live` before and after) needs free keys on the PC.
+- Open: E-950 (the strong-first flag also raises reasoning effort: for item 3, the router owner), E-951 (shell-written source not seen; any clean run with output counts). Next free in this block: E-952, ADR 0286 is outside it.
+
 ## 2026-12-16: coverage gate and dead code (Claude Code, branch claude/project-thread-ukvbhc, draft PR; E-414, E-415, E-417, plan item 7)
 - Why: release gate "critical modules at 90% branch coverage" failed on four modules (E-417); three dead files (E-414); two key names reported without a settings row (E-415).
 - Changed: tests only, in four new files so the recipients (item 1) and protected-paths (item 2) threads can edit the old ones freely: `test/unit/{open-tasks-recovery,json-store-repair,governor-asked-reading,trust-commands}.test.ts`; one test in `settings-registry.test.ts`. Deleted `src/voice/wake.ts`, `src/public/zero-cost.ts`, `test/unit/server-tools.test.ts.disabled` (no importer: `git grep`). No application code changed.

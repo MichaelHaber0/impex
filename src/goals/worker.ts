@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
-import { acceptanceVerdict, auditPrompt, discoverDocs, diskReaders, MAX_AUDITS, mergeDocs, parseAudit, reopen, writtenDocs } from "./acceptance.ts";
+import { acceptanceVerdict, auditPrompt, discoverDocs, diskReaders, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, parseAudit, PROGRAM_UNEXERCISED, programState, reopen, writtenDocs } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -337,6 +337,21 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   let audits = app.goals.get(goal.id)?.audits ?? 0;
   let unproven = app.goals.get(goal.id)?.unproven;
   const readers = diskReaders([process.cwd(), path.join(process.cwd(), "workspace")]);
+  // E-374 (ADR-0285): a goal that wrote program source is not done until a test or a foreground run showed the program working
+  // after its last change (run 4: "verified" was a process still alive after Start-Process, and the exe went to GAME OVER).
+  const program = programState(app.goals.get(goal.id)?.program, reply.steps ?? []);
+  let programRefusals = app.goals.get(goal.id)?.programRefusals ?? 0;
+  if (out.state === "done" && program === "unexercised") {
+    if (programRefusals < MAX_PROGRAM_REFUSALS) {
+      programRefusals += 1;
+      refusal = `\n\nYour "GOAL: done" was refused. ${PROGRAM_UNEXERCISED}`;
+      out = { ...out, state: "continue" };
+    } else {
+      refusal = "\n\nNot verified: the program was never run in a way that shows it works after its last change.";
+      out = { ...out, state: "blocked", needs: "Work sessions finished, but the program was never tested or run to its end after its last change (starting it or seeing its process is not a check), so it is not known to work." };
+    }
+    app.logger.info("goal_done_program_unexercised", { goal: goal.id, round, refusals: programRefusals });
+  }
   if (out.state === "done") {
     const found = discoverDocs([path.join(process.cwd(), "workspace")], Date.parse(goal.createdAt));
     const verdict = acceptanceVerdict({ objective: goal.objective, docs: [...docs, ...found], ...readers });
@@ -371,7 +386,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       }
     }
   }
-  const base = { ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
+  const base = { ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, ...(program ? { program } : {}), programRefusals, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
   if (out.state === "done") {
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
     const told = tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id, filesIn(out.report ?? ""), { category: "mission", priority: "normal" });

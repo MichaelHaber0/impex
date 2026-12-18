@@ -171,7 +171,7 @@
   {
    "id": "evidence-based-completion",
    "area": "agent",
-   "name": "A task is done only on its step records, never on the model's say-so (ADR-0094, ADR-0206)",
+   "name": "A task is done only on its step records, never on the model's say-so; the record leads where they disagree (ADR-0094, ADR-0206, ADR-0285)",
    "status": "fully-tested",
    "paths": [
     "src/brain/evidence.ts",
@@ -186,9 +186,13 @@
     ],
     "suites": [
      "eval:reliability"
+    ],
+    "units": [
+     "test/unit/weak-last-word.test.ts"
     ]
    },
-   "liveEvidence": "Live runs ended 'incomplete' where work was unfinished instead of claiming done (docs/benchmark/RESULTS.md, live plan-dates and budget-sheet, 2026-12-13)."
+   "liveEvidence": "Live runs ended 'incomplete' where work was unfinished instead of claiming done (docs/benchmark/RESULTS.md, live plan-dates and budget-sheet, 2026-12-13).",
+   "gaps": "A small model still writes the reply when no stronger free model answers (the reply then leads with the record); not live-verified on free models (ADR-0285)."
   },
   {
    "id": "requirements-and-replanning",
@@ -810,7 +814,7 @@
   {
    "id": "goal-acceptance-audit",
    "area": "missions",
-   "name": "Acceptance gate and independent audit of a goal's 'done'",
+   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done' (ADR-0285)",
    "status": "partially-verified",
    "paths": [
     "src/goals/acceptance.ts"
@@ -820,10 +824,11 @@
      "autonomous-execution.acceptance-t13-an-incomplete-artifact-is-rejected"
     ],
     "units": [
-     "test/unit/goal-acceptance.test.ts"
+     "test/unit/goal-acceptance.test.ts",
+     "test/unit/goal-program-check.test.ts"
     ]
    },
-   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark."
+   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark. The program gate (E-374) is mocked only; it does not see source written by a shell command (E-951)."
   },
   {
    "id": "mission-object",
