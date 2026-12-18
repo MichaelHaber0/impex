@@ -150,6 +150,7 @@ export function assistantTools(o: { openaiApiKey?: string }): Tool<any>[] {
       risk: "reversible",
       paid: "openai",
       group: "world",
+      modelWrittenOutput: true,
       input,
       async run(i, ctx) {
         const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };

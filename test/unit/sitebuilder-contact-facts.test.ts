@@ -78,3 +78,10 @@ test("owner-given details are shown plainly, with no sample notice, and the repo
   checkStatic(filesOf(spec), f, {});
   assert.ok(!f.list.some((x) => x.id === "sample-content"));
 });
+
+test("E-898: a sample email must be on a reserved example domain, so it can never reach a real company", () => {
+  assert.match(say(site({ email: "hello@emberroast.com", source: "sample" })), /example/i);
+  for (const email of ["hello@example.com", "hello@example.org", "info@shop.test", "x@mysite.example", "a@b.invalid"]) assert.equal(say(site({ email, source: "sample" })), "", email);
+  // The owner's own address is not touched.
+  assert.equal(say(site({ email: "hello@emberroast.com", source: "owner" })), "");
+});

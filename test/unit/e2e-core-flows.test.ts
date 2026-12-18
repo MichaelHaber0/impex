@@ -87,12 +87,12 @@ test("e2e router: a rate-limited first model falls through to the next one and t
 test("e2e playbook: 'chase my overdue invoices' drafts but never sends; adding 'send the reminders' lets the send run", async () => {
   const m = mailer();
   const held = testApp({ gemini: [call("s", "email_send", { to: "ap@acme.test" }), { reply: "Drafted; I have not sent anything." }] }, { IMPEX_AUTONOMY: "full" }, { extraTools: [m.tool] });
-  const r1 = await held.app.orchestrator.handle(held.app.orchestrator.createSession(), "chase my overdue invoices");
+  const r1 = await held.app.orchestrator.handle(held.app.orchestrator.createSession(), "chase my overdue invoices (Acme: ap@acme.test)");
   assert.deepEqual(m.sent, [], "a playbook's send is held until Michael's own words ask for it");
   assert.equal(r1.steps[0]?.ok, false);
 
   const allowed = testApp({ gemini: [call("s", "email_send", { to: "ap@acme.test" }), { reply: "Sent." }] }, { IMPEX_AUTONOMY: "full" }, { extraTools: [m.tool] });
-  await allowed.app.orchestrator.handle(allowed.app.orchestrator.createSession(), "chase my overdue invoices and send the reminders");
+  await allowed.app.orchestrator.handle(allowed.app.orchestrator.createSession(), "chase my overdue invoices and send the reminders (Acme: ap@acme.test)");
   assert.deepEqual(m.sent, ["ap@acme.test"]);
 });
 

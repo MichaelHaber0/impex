@@ -116,7 +116,7 @@ not re-run here (shown with its date, and it may be stale); **C** = read from co
 | Windows CI | **Missing** | CI runs Linux only (E-06); a Windows runner is used ad hoc. |
 
 ## Obsolete or dead
-`src/voice/wake.ts`, `src/public/zero-cost.ts`, `test/unit/server-tools.test.ts.disabled` (E-414); the old Saunders outreach
+`src/voice/wake.ts`, `src/public/zero-cost.ts`, `test/unit/server-tools.test.ts.disabled` (E-414, deleted 2026-12-16); the old Saunders outreach
 engines (retired in ADR-0108; `src/app.ts:972` still hard-codes the id "saunders" in the business list).
 
 ## Undocumented in `docs/capabilities.md`
