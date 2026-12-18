@@ -5,6 +5,7 @@
 // (src/setup/chores.ts: a setting written twice in .env, the data folder in OneDrive, old saved credentials) would
 // change; only `--fix --apply` changes anything, with a backup where a backup cannot keep a secret.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import { loadEnvFile, readEnvText } from "../config/env-file.ts";
@@ -16,6 +17,7 @@ import { CHORE_IDS, dataDirFromRealEnv, findChores, fixChore, type Chore, type C
 import { scrubCredentials, secretValues } from "../setup/credentials.ts";
 import { redactRecord } from "../shared/logger.ts";
 import { isEntryPoint } from "../shared/entry.ts";
+import { allowedHosts } from "../http/host-guard.ts";
 
 export interface Finding {
   /** Which service this is about, for the status page (provider id, "telegram", "sms", ...). */
@@ -218,8 +220,29 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
     out.push({ level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
   }
   out.push(privateFinding(config, o.privateMode));
+  const behind = webFinding(config);
+  if (behind) out.push(behind);
   for (const c of o.chores ?? []) out.push(choreFinding(c));
   return out;
+}
+
+/**
+ * E-449: an https address that reaches this copy (IMPEX_PUBLIC_URL) means a proxy in front of it, since IMPEX itself
+ * serves plain http on 127.0.0.1. Without IMPEX_TRUST_PROXY every sign-in try then comes from 127.0.0.1, and five wrong
+ * tries by anyone lock everyone out. Also lists the names the window answers to (others get 421).
+ */
+export function webFinding(config: Config): Finding | undefined {
+  const { publicUrl, trustProxy, hosts, tunnel } = config.web;
+  if (!publicUrl || tunnel) return undefined;
+  const names = [...allowedHosts({ configured: hosts, tunnel, machine: os.hostname() }).names].join(", ");
+  if (!trustProxy) {
+    return {
+      id: "trust-proxy", level: "warn",
+      title: "IMPEX_TRUST_PROXY is not set, but IMPEX_PUBLIC_URL says a proxy is in front of this IMPEX",
+      detail: `Every sign-in try then counts as 127.0.0.1, so wrong tries by anyone lock out everyone. Set IMPEX_TRUST_PROXY=xff for Caddy or nginx, cloudflare for cloudflared, or none to keep it this way.\n      The window answers to: ${names}, and IP addresses (IMPEX_HTTP_HOSTS adds more).`,
+    };
+  }
+  return { id: "trust-proxy", level: "ok", title: `Sign-in lock-out believes the ${trustProxy} proxy; the window answers to: ${names}, and IP addresses` };
 }
 
 /** Michael's private-routing setting, read from the data folder without creating anything (`strict` when unset or unreadable). */

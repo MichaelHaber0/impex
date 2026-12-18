@@ -18,6 +18,8 @@ const input = z
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const REAL_FETCH = globalThis.fetch; // the platform's own fetch, taken at start: a test that replaces globalThis.fetch later is a stub, not the network
+/** Whether `f` is the platform's own fetch (the network), not a stub or a proxy-bound fetch a caller passed in. */
+export const isRealFetch = (f: typeof globalThis.fetch): boolean => f === REAL_FETCH;
 const MAX_BYTES = 2 * 1024 * 1024; // never buffer more than this, whatever the page size
 
 export async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {

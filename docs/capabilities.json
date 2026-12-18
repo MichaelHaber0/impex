@@ -490,10 +490,11 @@
      "tool-reliability.mcp-error-result-is-an-error"
     ],
     "units": [
-     "test/unit/mcp.test.ts"
+     "test/unit/mcp.test.ts",
+     "test/unit/hardening-e442-e457.test.ts"
     ]
    },
-   "gaps": "Fake MCP connections in tests; the 32-tool browser MCP started once by hand."
+   "gaps": "Fake MCP connections in tests; the 32-tool browser MCP started once by hand. Schema bounds, child env and private-address OAuth refusal (ADR-0284) are mocked only (stub fetch), not run against a real hosted MCP server."
   },
   {
    "id": "capability-acquisition",
