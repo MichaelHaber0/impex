@@ -120,6 +120,7 @@ export function ultracodeTool(deps: DelegateDeps): Tool<z.infer<typeof input>> {
     risk: "read_only",
     group: "code", // with the code tools: loaded for coding work, and always for Ultra code
     untrustedOutput: true,
+    modelWrittenOutput: true,
     input,
     async run({ goal, mode = "plan", path, parts }, ctx) {
       const where = path ? `\nThe project folder: ${path}` : "";

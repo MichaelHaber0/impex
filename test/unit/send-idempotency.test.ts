@@ -110,7 +110,7 @@ test("a restart in the middle of a task: the conversation already holds what ran
   const first = testApp({ gemini: [{ reply: "", stopReason: "tool_use", toolCalls: [{ id: "l1", name: "calculate", input: { expression: "2+2" } }] }, { reply: "", stopReason: "tool_use", toolCalls: [sendCall] }] }, { IMPEX_DATA_DIR: dataDir, IMPEX_AUTONOMY: "full" });
   first.app.tools.add([sendNote]);
   const session = first.app.orchestrator.createSession();
-  void first.app.orchestrator.handle(session, "work out 2+2 then send bob a note");
+  void first.app.orchestrator.handle(session, "work out 2+2 then send bob a note at bob@x.com");
   await started;
   // What a restart finds on disk: the finished step, and the send marked as attempted with its outcome unknown.
   const saved = first.app.sessions.load(session.id)!;
