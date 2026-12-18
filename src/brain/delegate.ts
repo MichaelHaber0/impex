@@ -51,6 +51,7 @@ export function delegateTool(deps: DelegateDeps): Tool<z.infer<typeof input>> {
       "Hand a self-contained research or reading task to a sub-agent with a fresh context and read-only tools (web search, page reading, files). " +
       "It returns a short report. Use it when a task needs many pages read, or for independent parts of a bigger job; not for a single lookup.",
     risk: "read_only",
+    modelWrittenOutput: true,
     untrustedOutput: true, // the report is written from web pages and other third-party text
     input,
     async run({ task }, ctx) {
@@ -122,6 +123,7 @@ export function teamTool(deps: DelegateDeps): Tool<z.infer<typeof teamInput>> {
       "Not for a simple task: one agent does those faster and cheaper.",
     risk: "read_only",
     untrustedOutput: true,
+    modelWrittenOutput: true,
     input: teamInput,
     async run({ goal, parts }, ctx) {
       let plan;

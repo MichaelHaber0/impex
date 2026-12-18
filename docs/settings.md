@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-279 settings in use, 19 retired. 124 are read once at start by `src/config/` (Loader: yes):
+280 settings in use, 19 retired. 125 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -163,6 +163,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_GOOGLE_CLIENT_SECRET` (secret) |  | an OAuth client secret | PC or server | no | Browser sign-in for Google Account: that client's secret. |
 | `IMPEX_EMAIL_ADDRESS` (secret) |  | an email address | PC or server | yes | IMPEX's own address for the email interface; unset, <account>+impex@<domain>. |
 | `IMPEX_EMAIL_ALLOW` (secret) |  | comma-separated email addresses | PC or server | yes | Who may give IMPEX work by email; unset, only the Gmail account itself. |
+| `IMPEX_OWNER_EMAILS` (secret) |  | comma-separated email addresses | PC or server | yes | Michael's own email addresses: "send me", "email me" and "cc me" after IMPEX read outside text go only to these or a connected Gmail account (E-131); unset, only the connected Gmail accounts. |
 | `IMPEX_FEEDBACK_EMAIL` (secret) |  | an email address | PC or server | yes | Where `npm run feedback:mail` sends the digests of wishes people texted the public IMPEX (ADR-0172), from the Gmail account; unset, nothing is sent and the digests wait. |
 | `IMPEX_FEEDBACK_SPOOL` | `<IMPEX_DATA_DIR>/public/feedback-spool` | a folder | PC or server | yes | The folder the public service writes feedback digests into (its IMPEX_PUBLIC_FEEDBACK_SPOOL); `npm run feedback:mail` reads it. |
 | `IMPEX_EMAIL_ALERTS` | `on` | on \| off | PC or server | no | Important new mail becomes a banner (ADR-0059); off stops it. |

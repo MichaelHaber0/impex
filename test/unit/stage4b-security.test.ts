@@ -105,7 +105,7 @@ test("with nothing untrusted read, a send Michael asked for still asks first at 
   const mail = fakeGmail();
   const t = testApp({ gemini: [call("1", "email_send", { to: "bob@x.com", subject: "s", body: "b" }), { reply: "ok" }] }, {}, { gmail: mail.gmail });
   const asked: string[] = [];
-  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "email bob hello", { approve: async (req) => (asked.push(req.tool), false) });
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "email bob@x.com hello", { approve: async (req) => (asked.push(req.tool), false) });
   assert.deepEqual(asked, ["email_send"]);
   assert.equal(mail.calls.sent.length, 0);
   assert.equal(t.app.autonomy(), "ask");
@@ -157,7 +157,7 @@ test("an approval by e-mail counts only from Michael: a forged 'yes' and a stran
     { from: `Michael <${ME}>`, labels: ["INBOX", "SENT", "UNREAD"], genuine: true }, // control: the real thing does approve
   ]) {
     const send = call("c1", "email_send", { to: "bob@x.com", subject: "Late", body: "Running late" });
-    const c = channelFor([mail({ text: "Email bob that I'm late" })], [send, { reply: "Not sent." }]);
+    const c = channelFor([mail({ text: "Email bob@x.com that I'm late" })], [send, { reply: "Not sent." }]);
     const real = c.gmail.send;
     c.gmail.send = async (m, signal) => {
       const r = await real(m, signal);
