@@ -122,13 +122,16 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
   }
 }
 
+/** A declared-sample contact value, marked so the page check knows it is the example the page says it is (E-899). */
+const mark = (spec: Spec, html: string): string => (sampleContact(spec) ? `<span data-impex-sample>${html}</span>` : html);
+
 function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: string): string {
   const k = c.spec.contact ?? {};
   const details: string[] = [];
-  if (k.email) details.push(`<dt>Email</dt><dd><a href="mailto:${esc(k.email)}">${esc(k.email)}</a></dd>`);
-  if (k.phone) details.push(`<dt>Phone</dt><dd><a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a></dd>`);
-  if (k.address) details.push(`<dt>Address</dt><dd>${esc(k.address)}</dd>`);
-  if (k.hours?.length) details.push(`<dt>Hours</dt>${k.hours.map((x) => `<dd>${esc(x)}</dd>`).join("")}`);
+  if (k.email) details.push(`<dt>Email</dt><dd>${mark(c.spec, `<a href="mailto:${esc(k.email)}">${esc(k.email)}</a>`)}</dd>`);
+  if (k.phone) details.push(`<dt>Phone</dt><dd>${mark(c.spec, `<a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a>`)}</dd>`);
+  if (k.address) details.push(`<dt>Address</dt><dd>${mark(c.spec, esc(k.address))}</dd>`);
+  if (k.hours?.length) details.push(`<dt>Hours</dt>${k.hours.map((x) => `<dd>${mark(c.spec, esc(x))}</dd>`).join("")}`);
   const list = details.length ? `<dl class="info">${details.join("")}</dl>` : "";
   if (s.form === false || (!k.email && !k.formEndpoint)) return `<div class="prose">${list}</div>`;
   const post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="mailto:${esc(k.email!)}" enctype="text/plain"`;
@@ -247,7 +250,7 @@ const sampleContact = (spec: Spec): boolean => spec.contact?.source === "sample"
 function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false): string {
   const k = spec.contact ?? {};
   const sampleNote = sampleContact(spec) ? `<p class="notice" role="note"><strong>Sample content.</strong> The contact details on this site are examples. Replace them with the real ones before publishing.</p>` : "";
-  const contact = [k.email ? `<li><a href="mailto:${esc(k.email)}">${esc(k.email)}</a></li>` : "", k.phone ? `<li><a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a></li>` : "", k.address ? `<li>${esc(k.address)}</li>` : ""].filter(Boolean).join("");
+  const contact = [k.email ? `<li>${mark(spec, `<a href="mailto:${esc(k.email)}">${esc(k.email)}</a>`)}</li>` : "", k.phone ? `<li>${mark(spec, `<a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a>`)}</li>` : "", k.address ? `<li>${mark(spec, esc(k.address))}</li>` : ""].filter(Boolean).join("");
   const links = (spec.footer?.links ?? []).map((l) => `<li><a href="${href(l.href)}">${esc(l.label)}</a></li>`).join("");
   return `<footer class="site-footer">
 <div class="wrap">
