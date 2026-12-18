@@ -82,7 +82,8 @@ export interface Config {
   voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
   telegramChats: number[];
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
-  email: { address?: string; allow: string[] };
+  /** `owner`: Michael's own addresses (E-131): "send me", "cc me" bind to them, with the connected mail accounts'. */
+  email: { address?: string; allow: string[]; owner: string[] };
   /** Feedback digests from the public service (ADR-0171): where `npm run feedback:mail` mails them and where it finds them. */
   feedback: { email?: string; spool: string };
   /** The record and review of each of Michael's own conversations (ADR-0185). */
@@ -308,6 +309,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (emailAddress && !isAddr(emailAddress)) problems.push("IMPEX_EMAIL_ADDRESS: expected an email address");
   const emailAllow = (clean(env.IMPEX_EMAIL_ALLOW) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (emailAllow.some((a) => !isAddr(a))) problems.push("IMPEX_EMAIL_ALLOW: expected comma-separated email addresses");
+  const ownerEmails = (clean(env.IMPEX_OWNER_EMAILS) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (ownerEmails.some((a) => !isAddr(a))) problems.push("IMPEX_OWNER_EMAILS: expected comma-separated email addresses");
   const feedbackEmail = clean(env.IMPEX_FEEDBACK_EMAIL)?.toLowerCase();
   if (feedbackEmail && !isAddr(feedbackEmail)) problems.push("IMPEX_FEEDBACK_EMAIL: expected an email address");
   const feedbackSpool = clean(env.IMPEX_FEEDBACK_SPOOL);
@@ -451,7 +454,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     sessionLog: Object.freeze({ enabled: sessionLogOn, idleMs: sessionIdleMin * 60_000, dir: sessionDir ? path.resolve(sessionDir) : path.join(path.resolve(dataDir), "session-reports") }),
     feedback: Object.freeze({ ...(feedbackEmail ? { email: feedbackEmail } : {}), spool: feedbackSpool ? path.resolve(feedbackSpool) : path.join(path.resolve(dataDir), "public", "feedback-spool") }),
-    email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
+    email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[], owner: Object.freeze(ownerEmails) as string[] }),
     // Michael never presses Continue (2026-11-18): the step budget extends itself until the time or cost limit.
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd, autoContinueMax }),
     ...(customUrl && customModel && !isClaudeModel(customModel)

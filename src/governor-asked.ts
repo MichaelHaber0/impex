@@ -13,13 +13,21 @@
 // holds the call's recipients to it (`recipientsNamed`); "her", "the sender" or "my accountant" name nobody his words
 // spell out, so they hold nothing, as "reply" never has. "me" and "us" are Michael himself: "tell me", "let me know",
 // "email me a summary" ask for no message to anyone else. This narrows; it does not prove intent (ADR-0099).
+//
+// E-131 (ADR-0280): with `{ self: true }` (the guard knows his own addresses), "send me", "email me", "cc me" and "forward it
+// to my phone" give `self`, which holds the call to his own addresses instead of letting anyone through; and a name he
+// wrote binds to the address saved for that contact (src/governor-recipients.ts), not to one a mail chose.
+import { contactAddresses, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import { isEmailAddress, mailboxAddress, splitAddresses } from "./shared/address.ts";
 
 export type Addressee =
   | { kind: "address"; value: string }
   | { kind: "phone"; value: string }
   | { kind: "name"; value: string }
+  | { kind: "self" }
   | { kind: "someone" };
+/** How a reading treats "me": `self: true` when his own addresses are known to the guard (E-131). */
+export interface Reading { self?: boolean }
 
 /** Verbs that ask for a message or a post with nobody named: the guard's original send words, now read as verbs. */
 export const SEND_VERBS: ReadonlySet<string> = new Set(["send", "reply", "respond", "answer", "forward", "publish", "post", "share", "message", "notify", "submit"]);
@@ -54,6 +62,8 @@ const NEGATION = new Set(["don't", "dont", "not", "never", "no", "cannot", "can'
 /** The word after a send word that makes it a noun: "message from Rita", "the answer is", "share price". */
 const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
 const SELF = new Set(["me", "us", "myself", "ourselves"]);
+/** "to my phone", "to my inbox": the things of his that a message to him goes to (E-131). */
+const MY_OWN = new Set(["phone", "cell", "mobile", "inbox", "email", "mail", "address", "account", "gmail", "outlook", "icloud", "own", "work", "personal"]);
 const PRONOUN = new Set(["him", "her", "them"]);
 /** Words that start a description of a person: "the sender", "my accountant". Not "your": a request he quotes says that. */
 const DETERMINER = new Set(["the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "each", "every", "all", "both", "any", "a", "an"]);
@@ -197,7 +207,7 @@ const unique = (list: Addressee[]): Addressee[] => [...new Map(list.map((a) => [
  * "email the invoice to books@x.com", "text it to her", "email the client list to me": the recipient after "to" when the
  * request reads that way. `self`: it goes to him or to a thing of his ("to me", "to my phone"), so nobody else is asked for.
  */
-function objectThenTo(ws: string[], i: number): { who: Addressee[]; self: boolean } | undefined {
+function objectThenTo(ws: string[], i: number): { who: Addressee[]; self: boolean; mine?: boolean } | undefined {
   const first = ws[i + 1];
   if (!first || !DETERMINER.has(first) && !["it", "this", "that", "these", "those", "them", "your"].includes(first)) return undefined;
   for (let k = i + 1; k < ws.length && k <= i + 9; k++) {
@@ -205,10 +215,11 @@ function objectThenTo(ws: string[], i: number): { who: Addressee[]; self: boolea
     if (BOUNDARY.test(w) || QUESTION.has(w) || ["and", "then", "but", "or", "so", "that", "saying", "about", "because"].includes(w) && k > i + 1) return undefined;
     if (w !== "to") continue;
     const next = ws[k + 1] ?? "";
-    if (SELF.has(next)) return { who: [], self: true };
+    if (SELF.has(next)) return { who: [], self: true, mine: true };
     const r = recipients(ws, k + 1);
     if (r.who.length) return { who: r.who, self: false };
-    if (DETERMINER.has(next) || next === "your") return { who: [], self: true }; // "to my phone", "to the printer"
+    // "to my phone", "to my inbox": his own. "to the printer", "to my landlord Mark": somebody this reading cannot name.
+    if (DETERMINER.has(next) || next === "your") return { who: [], self: true, mine: (next === "my" || next === "our") && MY_OWN.has(ws[k + 2] ?? "") };
     return undefined; // "to say", "to confirm": the object was the person after all
   }
   return undefined;
@@ -236,15 +247,17 @@ const ANSWERS_TO = new Set(["reply", "respond", "answer"]);
  * stays as it was: anyone (`someone`). "send me ..." asks for nobody else. Only a list that holds an address binds, so a
  * word read as a name by mistake ("send invoices to customers") never refuses a send he asked for.
  */
-function sendWordRecipients(ws: string[], i: number): Addressee[] {
+function sendWordRecipients(ws: string[], i: number, o: Reading = {}): Addressee[] {
   const w = ws[i]!;
   const next = ws[i + 1] ?? "";
-  if (SELF.has(next)) return [{ kind: "someone" }]; // "send me ...": his own address is not known here, so as before
+  // "send me ...": his own addresses when the guard knows them (E-131); otherwise, as before, anyone.
+  const me: Addressee[] = [o.self ? { kind: "self" } : { kind: "someone" }];
+  if (SELF.has(next)) return me;
   // Only the addresses: a word after one ("to books@x.com and archive the rest") is not read as a name (review 2026-12-09).
   const bound = (who: readonly Addressee[]): Addressee[] => (who.some((a) => a.kind === "address") ? who.filter((a) => a.kind === "address") : [{ kind: "someone" }]);
   if (SENDS_TO.has(w)) {
-    const o = objectThenTo(ws, i);
-    if (o) return o.self ? [{ kind: "someone" }] : bound(o.who);
+    const t = objectThenTo(ws, i);
+    if (t) return t.self ? (t.mine ? me : [{ kind: "someone" }]) : bound(t.who);
     // "forward Bob's invoice to books@x.com", "send invoices to a@x.com": any object, then "to" and an address.
     for (let k = i + 2; k < ws.length && k <= i + 9; k++) {
       const t = ws[k]!;
@@ -259,7 +272,7 @@ function sendWordRecipients(ws: string[], i: number): Addressee[] {
   }
   if (next === "to" || (next === "back" && ws[i + 2] === "to")) {
     const at = next === "to" ? i + 2 : i + 3;
-    if (SELF.has(ws[at] ?? "")) return [{ kind: "someone" }];
+    if (SELF.has(ws[at] ?? "")) return me;
     return bound(recipients(ws, at).who);
   }
   return [{ kind: "someone" }];
@@ -269,19 +282,79 @@ function sendWordRecipients(ws: string[], i: number): Addressee[] {
  * Whom his own send requests may go to (E-91): undefined when one of them names no address ("reply yes", "send it",
  * "send me", "cc me"), so any recipient runs as before; otherwise the addresses they hold. Empty: no message asked for.
  */
-export function sendRequestRecipients(text: string): Addressee[] | undefined {
+export function sendRequestRecipients(text: string, o: Reading = {}): Addressee[] | undefined {
   const ws = tokens(text);
-  // "cc me", "copy me in": a copy to him, and his own address is not known here.
-  if (ws.some((w, i) => ["cc", "bcc", "copy"].includes(w) && SELF.has(ws[i + 1] ?? ""))) return undefined;
   const out: Addressee[] = [];
+  // "cc me", "copy me in": a copy to him. Without his own addresses known here, anyone, as before.
+  if (ws.some((w, i) => ["cc", "bcc", "copy"].includes(w) && SELF.has(ws[i + 1] ?? ""))) {
+    if (!o.self) return undefined;
+    out.push({ kind: "self" });
+  }
+  const content = contentWords(ws);
   for (let i = 0; i < ws.length; i++) {
     const w = ws[i]!;
     // publish, post and notify ask for a post or a note to him, not a message to someone: they hold nothing here.
     if (!SENDS_TO.has(w) && !ANSWERS_TO.has(w)) continue;
-    if (!sendWordAsked(ws, i)) continue;
-    const who = sendWordRecipients(ws, i);
+    if (content.has(i) || !sendWordAsked(ws, i)) continue;
+    const who = sendWordRecipients(ws, i, o);
     if (who.some((a) => a.kind === "someone")) return undefined;
     out.push(...who);
+  }
+  return unique(out);
+}
+
+/**
+ * The words of what he asks to be said (E-131 (4)): "email bob@x.com that we can share the file" asks for one message, to
+ * Bob, and "share" is part of what it says, not a second request with nobody named. The span starts at "that" or "saying"
+ * after an addressed request and ends at a comma or full stop, "then", or "and" before another request word.
+ */
+function contentWords(ws: string[]): Set<number> {
+  const inside = new Set<number>();
+  ws.forEach((w, i) => {
+    if (!(ADDRESSED.has(w) || LEADS.has(w) || SENDS_TO.has(w) || ANSWERS_TO.has(w)) || !requested(ws, i)) return;
+    let k = i + 1;
+    while (k < ws.length && k <= i + 10 && ws[k] !== "that" && ws[k] !== "saying" && !BOUNDARY.test(ws[k]!)) k++;
+    if (ws[k] !== "that" && ws[k] !== "saying") return;
+    for (let j = k + 1; j < ws.length && j <= k + REACH; j++) {
+      const t = ws[j]!;
+      if (BOUNDARY.test(t) || t === "then") break;
+      if ((t === "and" || t === "also") && [ws[j + 1], ws[j + 2]].some((x) => x !== undefined && (SEND_VERBS.has(x) || ADDRESSED.has(x) || LEADS.has(x)))) break;
+      inside.add(j);
+    }
+  });
+  return inside;
+}
+
+/**
+ * Whom his send requests that name no address name instead (E-131 (4)): "reply yes to Rita" gives Rita. Undefined when one
+ * of them names nobody at all ("reply yes", "send it", "reply to the sender"): that one may go to anyone, as before.
+ */
+export function sendWordNames(text: string, o: Reading = {}): Addressee[] | undefined {
+  const ws = tokens(text);
+  const content = contentWords(ws);
+  const out: Addressee[] = [];
+  if (ws.some((w, i) => ["cc", "bcc", "copy"].includes(w) && SELF.has(ws[i + 1] ?? ""))) {
+    if (!o.self) return undefined; // a copy to him, and his own address is not known here
+    out.push({ kind: "self" });
+  }
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i]!;
+    if (!SENDS_TO.has(w) && !ANSWERS_TO.has(w)) continue;
+    if (content.has(i) || !sendWordAsked(ws, i)) continue;
+    const who = sendWordRecipients(ws, i, o);
+    if (!who.some((a) => a.kind === "someone")) { out.push(...who); continue; }
+    // "reply yes to Rita", "send the price to Bob": the recipient after "to", within the request.
+    let named: Addressee[] | undefined;
+    for (let k = i + 1; k < ws.length && k <= i + 9; k++) {
+      const t = ws[k]!;
+      if (BOUNDARY.test(t) || ["and", "then", "but", "or", "so", "that", "saying", "about", "because"].includes(t)) break;
+      if (t !== "to") continue;
+      const r = recipients(ws, k + 1).who;
+      if (r.length && !r.some((a) => a.kind === "someone")) named = r;
+      break;
+    }
+    if (!named) return undefined;
+    out.push(...named);
   }
   return unique(out);
 }
@@ -292,7 +365,7 @@ const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = 
 };
 
 /** Whom his own words ask IMPEX to write to: "email bob@x.com that", "tell her", "let the team know". Empty: nobody. */
-export function addressedSend(text: string): Addressee[] {
+export function addressedSend(text: string, reading: Reading = {}): Addressee[] {
   const ws = tokens(text);
   const out: Addressee[] = [];
   ws.forEach((w, i) => {
@@ -300,10 +373,12 @@ export function addressedSend(text: string): Addressee[] {
     if (!requested(ws, i)) return;
     let at: number | undefined;
     if (ADDRESSED.has(w)) {
-      if (SELF.has(ws[i + 1] ?? "")) return;
+      // "email me a summary", "cc me": a message to his own address (E-131), when the guard knows it. "tell me", "ask me"
+      // and "let me know" are about IMPEX's answer and ask for no message.
+      if (SELF.has(ws[i + 1] ?? "")) return void (reading.self && (TAKES_OBJECT.has(w) || w === "cc" || w === "bcc") && out.push({ kind: "self" }));
       if (TAKES_OBJECT.has(w)) {
         const o = objectThenTo(ws, i);
-        if (o) return void out.push(...o.who);
+        if (o) return void out.push(...(o.self ? (o.mine && reading.self ? [{ kind: "self" } as const] : []) : o.who));
       }
       at = ws[i + 1] === "back" ? i + 2 : i + 1;
     } else if (w === "let") {
@@ -369,9 +444,16 @@ const parts = (address: string) => address.split(/[^a-z0-9]+/).filter(Boolean);
  * address he wrote or holds a name he wrote; a display name proves nothing. A contact (`contact_save`): the record is
  * the person he named. Any other tool, or a call with no recipient: false.
  */
-export function recipientsNamed(tool: string, input: unknown, to: readonly Addressee[]): boolean {
+export function recipientsNamed(tool: string, input: unknown, to: readonly Addressee[], people?: PeopleBook): boolean {
   const names = to.flatMap((a) => (a.kind === "name" ? [a.value] : []));
   const addresses = new Set(to.flatMap((a) => (a.kind === "address" ? [a.value] : [])));
+  // E-131: "me" is his own addresses; a name that is one of his contacts is that contact's saved addresses, and only those.
+  if (to.some((a) => a.kind === "self")) for (const a of ownAddresses(people)) addresses.add(a);
+  const saved = new Map(names.map((n) => [n, contactAddresses(people, n)] as const));
+  const nameHolds = (address: string) => names.some((n) => {
+    const book = saved.get(n)!;
+    return book.length ? book.includes(address) : parts(address).includes(n);
+  });
   if (tool === "contact_save") {
     const values = CONTACT_FIELDS.flatMap((k) => field(input, k)).map((v) => v.toLowerCase());
     return values.some((v) => addresses.has(v.trim()) || parts(v).some((p) => names.includes(p)));
@@ -381,6 +463,6 @@ export function recipientsNamed(tool: string, input: unknown, to: readonly Addre
   const entries = fields.flatMap((k) => field(input, k)).flatMap((v) => splitAddresses(v));
   return entries.length > 0 && entries.every((e) => {
     const address = mailboxAddress(e).toLowerCase();
-    return isEmailAddress(address) && (addresses.has(address) || parts(address).some((p) => names.includes(p)));
+    return isEmailAddress(address) && (addresses.has(address) || nameHolds(address));
   });
 }

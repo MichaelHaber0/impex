@@ -125,3 +125,23 @@ test("E-881/E-861: a last build that lost the form, a stopped check, and a pictu
   const stock = deliverableStatus(ASK, [build(), chk({}, `${PASS}\nStock pictures: assets/img/beans.jpg come from Wikimedia Commons and are NOT photographs of the business.`)])[0]!;
   assert.ok(stock.unchecked.some((u) => /stock pictures/.test(u)), JSON.stringify(stock));
 });
+
+// E-898: the live site test (2026-12-16) built contact details marked sample, but IMPEX's reply never said they were made up.
+const withContact = (contact: Record<string, unknown>) => step("site_build", { spec: { name: "Roast", contact, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee" }] }] } }, "Built 3 page(s) of \"Roast\" in workspace w-aaaaaaaaaaaa");
+
+test("E-898: contact details marked sample are named in IMPEX's note as made up, in the owner's words", () => {
+  const s = deliverableStatus(ASK, [withContact({ email: "hello@example.com", phone: "(415) 555-0123", address: "1 Dock Rd", source: "sample" }), chk({}, PASS)])[0]!;
+  assert.ok(s.unchecked.some((u) => /contact details/.test(u) && /made up|example/.test(u) && /email, phone, address/.test(u)), JSON.stringify(s.unchecked));
+  assert.match(deliverableNote([s]), /made up/);
+});
+
+test("E-898: contact details the owner gave add no caveat line to a tested site", () => {
+  const s = deliverableStatus(ASK, [withContact({ phone: "+44 20 7946 0958", source: "owner" }), chk({}, PASS)])[0]!;
+  assert.ok(!s.unchecked.some((u) => /contact details/.test(u)), JSON.stringify(s.unchecked));
+  assert.equal(deliverableNote([s]), "");
+});
+
+test("E-898: a site with no contact details says nothing about them", () => {
+  const s = deliverableStatus(ASK, [build(), chk({}, PASS)])[0]!;
+  assert.ok(!s.unchecked.some((u) => /contact details/.test(u)));
+});

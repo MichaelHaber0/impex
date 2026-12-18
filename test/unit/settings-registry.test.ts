@@ -116,6 +116,18 @@ test("every other environment name the app reads is in the table or belongs to t
   assert.deepEqual([...missing].map(([n, f]) => `${n} (${f})`), [], `environment names the table lacks: ${FIX}, or add an OS variable to PLATFORM in this test`);
 });
 
+// E-415 (2026-12-16): ZAI_API_KEY and CLOUDFLARE_API_TOKEN were reported missing because a grep of registry.ts found no
+// literal; their rows are built from each provider's `keyEnv`. This names every provider key, so a key read only through
+// `keyEnv` can never lose its row unseen, whichever reader (loader, broker) stops reading it.
+test("every free provider's key name (keyEnv) and the broker's copy of it have a row", () => {
+  for (const p of FREE_PROVIDERS) {
+    if (!p.keyEnv) continue;
+    assert.equal(settingNamed(p.keyEnv)?.secret, true, `${p.id}: ${p.keyEnv}`);
+    if (!p.keyless && p.id !== "ollama") assert.ok(settingNamed(`IMPEX_BROKER_${p.keyEnv}`), `${p.id}: IMPEX_BROKER_${p.keyEnv}`);
+  }
+  for (const n of ["ZAI_API_KEY", "CLOUDFLARE_API_TOKEN"]) assert.ok(LOADER.has(n) && settingNamed(n), n);
+});
+
 test("every name the loader and the model broker read, also the ones built from a provider id, is in the table", () => {
   const missing = [...LOADER, ...BROKER].filter((n) => !settingNamed(n) && !/^(?:IMPEX_)?WHATSAPP_/.test(n));
   assert.deepEqual(missing, [], FIX);
