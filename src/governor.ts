@@ -10,6 +10,7 @@
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
 // - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
 import { refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
+import { inventedRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason: string };
@@ -102,13 +103,25 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
 export function checkTool(
   tool: Checkable,
   grants: ReadonlySet<string> = new Set(),
-  ctx: { input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string; standing?: boolean } = {},
+  ctx: {
+    input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string; standing?: boolean;
+    /** The addresses this task can trace (E-256): given, a recipient outside them is refused at every autonomy level. */
+    knownAddresses?: KnownAddresses;
+    /** His own addresses and saved contacts (E-131): "me" and a name he wrote bind to them. */
+    people?: PeopleBook;
+  } = {},
 ): Verdict {
   let risk: Risk = tool.risk;
   try {
     if (tool.riskFor && ctx.input !== undefined) risk = tool.riskFor(ctx.input);
   } catch {
     risk = "consequential";
+  }
+  // E-256 (ADR-0280): an address nobody gave is not a question for Michael and no grant, consent or autonomy level covers
+  // it: the call is refused and the model is told which addresses the task does know.
+  if (ctx.knownAddresses && ctx.input !== undefined) {
+    const invented = inventedRecipient(tool, ctx.input, risk, ctx.knownAddresses, ctx.people);
+    if (invented) return { decision: "deny", reason: invented };
   }
   const full = ctx.autonomy === "full";
   if (!full && ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {
@@ -136,7 +149,7 @@ export function checkTool(
     if (ctx.userText !== undefined && ctx.input !== undefined && callIsUsersOwn(tool, ctx.input, ctx.userText)) return { decision: "allow" };
     const why = ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls })
       ? "it would send data to a place chosen after reading outside text"
-      : refusalAfterOutsideText(tool, ctx.input, risk, ctx.userText ?? "", knownUrls);
+      : refusalAfterOutsideText(tool, ctx.input, risk, ctx.userText ?? "", knownUrls, ctx.people);
     return why ? { decision: "deny", reason: `Refused: ${tool.name} was not run because this task read outside text and ${why}, which Michael did not ask for. This is not a question to him and do not retry it. Finish the rest, then say what you left out; it runs if his own message asks for it.` } : { decision: "allow" };
   }
   if (risk === "read_only") return { decision: "allow" };

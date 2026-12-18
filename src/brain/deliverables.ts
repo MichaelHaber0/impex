@@ -260,6 +260,12 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
   if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
   if (/Stock pictures:/.test(last.s.output)) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
+  // Contact details say who gave them (E-897); made-up ones are named in the answer (E-898). The owner's own facts add no caveat line: a tested site needs none.
+  const contact = (buildIn.spec as { contact?: { email?: unknown; phone?: unknown; address?: unknown; hours?: unknown; source?: unknown } } | undefined)?.contact;
+  const given = contact ? (["email", "phone", "address", "hours"] as const).filter((f) => Array.isArray(contact[f]) ? contact[f].length > 0 : Boolean(contact[f])) : [];
+  if (contact && given.length) {
+    if (contact.source === "sample") status.unchecked.push(`the contact details (${given.join(", ")}) are made up as examples, not the business's real ones: they need the real facts before the site is published`);
+  }
   if (/"sample"\s*:\s*true/.test(JSON.stringify(buildIn.spec ?? ""))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
   return status;
 }

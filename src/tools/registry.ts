@@ -13,6 +13,8 @@ export interface ToolContext {
   fetch: typeof globalThis.fetch;
   /** The conversation the call belongs to (ADR-0095: background processes are kept per conversation). */
   sessionId?: string;
+  /** The task has read outside text before this call (E-131: what a contact gets then is marked as from outside). */
+  tainted?: boolean;
 }
 
 export interface Tool<I = unknown> {
@@ -105,6 +107,11 @@ export interface Tool<I = unknown> {
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
+  /**
+   * The output is written by a model (a sub-agent's report, another assistant's answer), not read from a mailbox, page or
+   * record: an email address in it proves nothing, so it never makes a recipient known to the task (E-256, ADR-0280).
+   */
+  modelWrittenOutput?: boolean;
   run(input: I, ctx: ToolContext): Promise<string | ToolOutput>;
 }
 

@@ -35,7 +35,9 @@ function fakeMailTools(inboxText = "") {
   };
   return { sent, tools: [sendEmail, readMail] };
 }
-const bulk = { to: "a@store1.com, b@store2.com, c@store3.com", subject: "Saunders Wholesale bedding", body: "Hello from Saunders Wholesale." };
+// Whom he writes to is in his words: an address nobody gave is refused before any rule is looked at (E-256).
+const STORES = "a@store1.com, b@store2.com, c@store3.com";
+const bulk = { to: STORES, subject: "Saunders Wholesale bedding", body: "Hello from Saunders Wholesale." };
 
 test("the owner's text sets a rule before any model runs; code then refuses bulk Saunders email at full autonomy", async () => {
   const dataDir = tmp();
@@ -48,7 +50,7 @@ test("the owner's text sets a rule before any model runs; code then refuses bulk
   assert.deepEqual([rule?.n, rule?.actions, rule?.business, rule?.until, rule?.said], [1, ["bulk_email"], "saunders", undefined, SAID]);
   assert.match(gemini.calls[0]!.system, /set standing rule 1/);
   assert.match(gemini.calls[0]!.system, /Michael's standing rules\. Code enforces them/);
-  const r = await app.orchestrator.handle(s, "email the three new stores about saunders bedding");
+  const r = await app.orchestrator.handle(s, "email the three new stores about saunders bedding: a@store1.com, b@store2.com, c@store3.com");
   assert.deepEqual(m.sent, []);
   assert.equal(r.steps[0]?.denied, true);
   assert.match(gemini.calls[2]!.messages.at(-1)!.text, /^Not run: this breaks a standing rule Michael set, rule 1/);
@@ -68,7 +70,7 @@ test("the rule survives a restart and a change of model; a one-to-one email and 
   ] }, { IMPEX_DATA_DIR: dataDir, IMPEX_AUTONOMY: "full", GEMINI_API_KEY: "" });
   second.app.tools.add(m.tools);
   assert.equal(second.app.directives.active().length, 1);
-  const r = await second.app.orchestrator.handle(second.app.orchestrator.createSession(), "send the emails");
+  const r = await second.app.orchestrator.handle(second.app.orchestrator.createSession(), `send the emails (${STORES} and owner@onestore.com)`);
   assert.ok(r.model && !/gemini/i.test(r.provider), "answered by another model");
   assert.deepEqual(m.sent, ["owner@onestore.com", bulk.to]);
   assert.deepEqual(r.steps.map((s) => s.ok), [false, true, true]);
@@ -109,7 +111,7 @@ test("Michael lifts it in plain words; then the send goes. Listing shows what is
   await app.orchestrator.handle(s, "ok you can bulk email for saunders again");
   assert.equal(app.directives.active().length, 0);
   assert.equal(app.directives.get(1)?.status, "lifted");
-  await app.orchestrator.handle(s, "send the saunders emails");
+  await app.orchestrator.handle(s, `send the saunders emails to ${STORES}`);
   assert.deepEqual(m.sent, [bulk.to]);
   const r = await app.orchestrator.handle(s, "what are my rules?");
   assert.match(r.steps[0]?.output ?? "", /No standing rules are in force\.[\s\S]*rule 1: "dont bulk email for saunders until i say so" \(lifted/);
