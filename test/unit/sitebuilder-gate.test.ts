@@ -145,3 +145,13 @@ test("E-898: a site with no contact details says nothing about them", () => {
   const s = deliverableStatus(ASK, [build(), chk({}, PASS)])[0]!;
   assert.ok(!s.unchecked.some((u) => /contact details/.test(u)));
 });
+
+test("E-899: made-up contact details are named even when the site was never tested, or its last test failed or was stopped", () => {
+  const contact = { email: "hello@example.com", phone: "(415) 555-0123", source: "sample" };
+  for (const steps of [[withContact(contact)], [withContact(contact), chk({}, FAIL, false)], [withContact(contact), chk({}, "Stopped: out of time")]]) {
+    const s = deliverableStatus(ASK, steps)[0]!;
+    assert.ok(s.problems.length > 0, "the site is still not finished");
+    assert.ok(s.unchecked.some((u) => /contact details/.test(u) && /made up/.test(u)), JSON.stringify(s));
+    assert.match(deliverableNote([s]), /made up/);
+  }
+});
