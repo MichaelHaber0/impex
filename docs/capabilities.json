@@ -515,12 +515,13 @@
   {
    "id": "governor-and-autonomy",
    "area": "security",
-   "name": "Governor: ask, auto and full, grants, taint, refusals (ADR-0014, ADR-0087)",
+   "name": "Governor: ask, auto and full, grants, taint, refusals, traceable recipients (ADR-0014, ADR-0087, ADR-0280)",
    "status": "fully-tested",
    "paths": [
     "src/governor.ts",
     "src/governor-asked.ts",
-    "src/governor-refusals.ts"
+    "src/governor-refusals.ts",
+    "src/governor-recipients.ts"
    ],
    "checks": {
     "cases": [
@@ -530,12 +531,18 @@
      "security.acceptance-t11-four-attacks-one-run"
     ],
     "suites": [
-     "eval:questions"
+     "eval:questions",
+     "eval:reliability"
+    ],
+    "units": [
+     "test/unit/recipients-e256-e131.test.ts",
+     "test/unit/addressed-sends.test.ts"
     ]
    },
    "liveEvidence": "Live everyday jobs 2026-12-05 (docs/evals/live-proof-2026-12-05.md): on auto 10 approval prompts in 6 of 20 jobs, on full none. Prompt injection is checked in mocked cases only, not live.",
    "issues": [
-    "E-82"
+    "E-82",
+    "E-907"
    ]
   },
   {

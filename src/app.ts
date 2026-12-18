@@ -116,6 +116,7 @@ import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, 
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
+import { peopleBook } from "./governor-recipients.ts";
 import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
@@ -989,7 +990,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...t,
       run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
         const out = await t.run(i, ctx);
-        try { recordEmail(contacts, [i.to, i.cc].filter(Boolean).join(", "), i.subject, config.email.address); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+        try { recordEmail(contacts, [i.to, i.cc].filter(Boolean).join(", "), i.subject, config.email.address, ctx.tainted === true); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         return out;
       },
     }) : [];
@@ -1423,6 +1424,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
     standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
+    // Whom "me" and a name he writes are, and the addresses every task may write to besides what it read (E-256, E-131).
+    people: peopleBook({
+      own: () => [...config.email.owner, ...mailAccounts.list().flatMap((a) => (a.address ? [a.address] : []))],
+      contacts: () => contacts.list(),
+    }),
     directives: {
       gate,
       onOwnerMessage: (text, sessionId) => {
