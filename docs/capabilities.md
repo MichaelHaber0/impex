@@ -379,6 +379,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   unless applied. E-362 (ADR-0184, `src/setup/autostart.ts`): on Windows two more chores put IMPEX and the local Ollama's
   tray app into the user's Startup folder so both come back after a reboot (a shortcut; delete it to undo). Mocked: the real
   Startup folder and a reboot are not exercised.
+- Live verification of a deploy (ADR-0288, `npm run live:verify`, `scripts/live-verify.ts`, `docs/live-verification.md`; draft PR, never run on the PC): nine
+  rows in one pass/fail table, Node >= 24.13, `IMPEX_OWNER_EMAILS` set, doctor, `/health`, the API token, Groq as a private route, and the three
+  live acceptance tests (research, one-shot website, notification) run against the RUNNING IMPEX over its HTTP API and judged from step records,
+  the goal's state and `data/notify-history.json`, never from the model's words. PASS only when observed; `????` (cannot be judged by code) and SKIP
+  never count as PASS; evidence is scrubbed. Mocked: `test/unit/live-verify.test.ts` (stub IMPEX, recorded step lists); the three setup rows that
+  can run in a container did. Not covered: the phone, Groq's small-window form (E-1022), the server and public lines; the PowerShell wrapper is untested (E-1025).
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 

@@ -21,6 +21,7 @@
     "setup": "node src/cli/setup.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
     "doctor": "node src/cli/doctor.ts",
+    "live:verify": "node scripts/live-verify.ts",
     "settings:docs": "node src/config/registry.ts",
     "models:scout": "node src/cli/model-scout.ts",
     "models:count": "node scripts/count-free-models.ts",
