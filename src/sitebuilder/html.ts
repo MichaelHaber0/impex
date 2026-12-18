@@ -67,11 +67,12 @@ export function parseHtml(src: string): Doc {
 export const byTag = (d: Doc, ...tags: string[]): El[] => d.all.filter((e) => tags.includes(e.tag));
 
 /** The visible text of an element: scripts, styles and hidden things left out. */
-export function textOf(el: El, skip = new Set(["script", "style", "noscript", "template", "title", "head"])): string {
+/** `dropSample`: leave out elements the builder marked data-impex-sample (declared example contact details, E-899). */
+export function textOf(el: El, skip = new Set(["script", "style", "noscript", "template", "title", "head"]), dropSample = false): string {
   let out = "";
   for (const c of el.children) {
     if (typeof c === "string") out += c;
-    else if (!skip.has(c.tag) && c.attrs.hidden === undefined && c.attrs["aria-hidden"] !== "true") out += " " + textOf(c, skip) + " ";
+    else if (!skip.has(c.tag) && c.attrs.hidden === undefined && c.attrs["aria-hidden"] !== "true") { if (!(dropSample && c.attrs["data-impex-sample"] !== undefined)) out += " " + textOf(c, skip, dropSample) + " "; }
   }
   return out.replace(/\s+/g, " ").trim();
 }
