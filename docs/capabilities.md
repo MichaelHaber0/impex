@@ -167,6 +167,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
   `fencedPlan` or `runProcess`; in-process tools refuse the same paths, `src/shell/hidden.ts`).
 - Credentials never enter memory and a restated fact retires the old note (`supersededBy`, ADR-0094).
+- Protected safety code and permission state (ADR-0281, `src/tools/builtin/protected.ts`): one list (governor, rules, grants,
+  trust, fence, secrets, logger, registry, $0 rule, settings table, the code and PC tools) refused by every writing tool;
+  `.env` and the grant/stop/rule files in `data/` too; a command that names one to write is refused, one that changes safety
+  code anyway is undone and fails. `write_document`, `data_table` and `transcribe_audio` save only in the workspace or the
+  user's Desktop/Documents/Downloads. Only the system's temp folders count as third-party (E-326). Mocked tests only.
 
 ## Memory and learning
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).

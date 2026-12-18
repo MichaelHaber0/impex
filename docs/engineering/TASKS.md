@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Plan item 2: safety code and paths the tools may not write (E-441, E-445, E-446, E-326; E-910..E-914; ADR-0281) | Claude | review | draft PR #165, branch `claude/project-thread-b7ne6d`; `test/unit/protected-writes.test.ts`, benchmark `security.writing-tools-never-change-safety-code`; mocked only, not deployed |
 | Invented and unbound recipients: E-256 (P1), E-131 (plan item 1 of 2026-12-16; ADR-0280, E-900..E-907) | Claude | review | branch `claude/project-thread-b2dem4`; `test/unit/recipients-e256-e131.test.ts`, reliability `invented-recipient-*`; mocked only; next: Codex review, owner merge |
 | Coverage gate on four critical modules, dead files, settings rows (plan 2026-12-16 item 7: E-417, E-414, E-415) | Claude | review | branch `claude/project-thread-ukvbhc`, draft PR; four new test files, all four modules 95% or more branches; tests and deletions only |
 | Memory, research engine, business review package, lessons from fixed mistakes, cross-project links (ADR-0255..0259, E-790..E-817) | Claude | review | branch `claude/project-thread-s5fvmd`; `test/unit/{memory-topics,public-memory-lifecycle,research-engine,corrections,memory-links}.test.ts`, `test/unit/business-os/review-package.test.ts`; mocked only, not deployed |
