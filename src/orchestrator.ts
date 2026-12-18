@@ -13,6 +13,7 @@ import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart, re
 import { ModelError } from "./models/errors.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import type { StandingGate } from "./authz/gate.ts";
+import type { PeopleBook } from "./governor-recipients.ts";
 export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
@@ -220,6 +221,8 @@ export interface OrchestratorOptions {
    */
   /** Standing authorizations (ADR-0244): what Michael allowed in advance. */
   standing?: StandingGate;
+  /** His own addresses and saved contacts: whom "me" and a name bind to, and addresses a task knows (E-256, E-131). */
+  people?: PeopleBook;
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
@@ -370,7 +373,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       if (opts.compactAboveChars && historyChars(session.messages) > opts.compactAboveChars) {
         try {
           const onDigest = (reason: string) => opts.logger.warn("compact_digest", { sessionId: session.id, detail: opts.logger.redact(reason).slice(0, 200) });
-          const shorter = await compactHistory({ router: opts.router, sessionId: session.id, onDigest, ...(h.signal ? { signal: h.signal } : {}) }, session.messages);
+          const shorter = await compactHistory({ router: opts.router, sessionId: session.id, onDigest, fromWorld: (name) => { const t = name ? opts.tools.get(name) : undefined; return Boolean(t && !t.modelWrittenOutput); }, ...(h.signal ? { signal: h.signal } : {}) }, session.messages);
           if (shorter) {
             opts.onCompact?.(session.id, [...session.messages]);
             session.messages.splice(0, session.messages.length, ...shorter);
@@ -424,6 +427,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
           ...(opts.standing ? { standing: opts.standing } : {}),
+          ...(opts.people ? { people: opts.people } : {}),
+          // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
+          traceFrom: session.messages,
+          ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;
