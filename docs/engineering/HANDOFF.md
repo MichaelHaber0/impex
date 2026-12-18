@@ -368,3 +368,9 @@ Format:
 - Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
 - Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
 - Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).
+
+## 2026-12-18: keyboard-trap false positive and intent by function (Claude Code, branch claude/project-thread-a3ik1d, ADR-0291, E-1050, E-1051)
+- Why: the owner asked for open P2 fixes outside PRs 163-178. Of the open P2 rows most sit in those PRs, need the owner or the PC (live runs, Photon billing, vault) or are by design; E-886 and E-492 were free and fixable in code.
+- Changed: `src/sitebuilder/audit-script.ts` + `runner.ts` (focus walk compares element numbers, E-886), `src/brain/deliverables.ts` (`SOMETHING_ASKED`, E-492); tests `test/unit/sitebuilder-keyboard-trap.test.ts` (real Chrome, red before for the repeated buttons) and `deliverables.test.ts`; ISSUES rows E-886/E-492; ADR-0291.
+- Verified (mocked, real headless Chrome): `npm run check`. NOT verified live. Left: E-492 other phrasings, E-333/E-334 (voice latency, Kokoro: ADR first), E-343 (needs a live Photon read), E-132 (PC measurement). Next free: E-1052, ADR 0292 in this block.
+
