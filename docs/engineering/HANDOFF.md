@@ -17,11 +17,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-16: memory cap on the server's IMPEX service after a freeze (Claude Code, branch claude/project-thread-5qey0s)
+- Changed: `deploy/impex-memory.conf` (600M RAM, 256M swap, OOMPolicy=continue), installed on the server as `impex.service.d/99-memory.conf`; owner said yes. Server owner agent and PC were deployed to a6de0c2 the same day.
+- Why: ffmpeg inside impex.service held about 450M RAM and 1G swap on the 956M server and froze it (~2026-12-16 01:30Z); OOM kills roughly nightly since 2026-12-13.
+- Verified on the server: cgroup limits applied, health 200, plain ask answered; a throwaway unit with the same policy and a 100M cap lost only its memory hog, its shell and sibling kept running.
+- Not verified: the real ffmpeg job has not run under the cap yet; which task starts that ffmpeg is unknown.
+- Open: find the ffmpeg caller and bound it in code (`src/public/media.ts` already uses prlimit; `src/telegram/bot.ts` and `src/photon/channel.ts` do not).
+
 ## 2026-12-16: invented and unbound recipients, E-256 and E-131 (Claude Code, branch claude/project-thread-b2dem4, draft PR; ADR-0280, E-900..E-907)
 - Changed: new `src/governor-recipients.ts` (traceable recipients, `PeopleBook`); `checkTool` refuses a recipient the task cannot trace at every autonomy level; `src/brain/agent.ts` + `orchestrator.ts` read the known addresses from the whole saved conversation (`traceFrom`, `traceWords` for unattended runs); compaction carries them (`ChatMessage.addresses`); `governor-asked.ts`/`governor-refusals.ts` bind "me" to `IMPEX_OWNER_EMAILS` (new setting) and the Gmail accounts and a name to his saved contact; `contacts.ts` marks what outside text added (`ToolContext.tainted`); `Tool.modelWrittenOutput` on delegate, team, ultracode, ask_chatgpt.
 - Verified: new tests red on main febbc70 (reliability `invented-recipient-*` 0/2; E-131 cases allow on main, script in the PR), green here; `npm run check` result in the PR. Fixtures in seven older test files named addresses nobody gave: their requests now name them (assertions unchanged).
 - Independent review (fresh agent) of the first version: 2 P1 (partial ASCII match, echoed model input), 4 P2, 1 P3; all reproduced and fixed with tests (E-900..E-906).
 - Not verified: anything live (scripted models, fake mail tools). Open: E-907 (old model-written memory notes, "bob @ x.com", internationalized addresses, phone numbers, non-contact names). Deploy: set `IMPEX_OWNER_EMAILS` on the PC for "send me" after outside text.
+
 ## 2026-12-10: outbound mail through Brevo instead of Resend, ADR-0177 (Claude Code, branch claude/project-thread-55eogb, draft PR)
 - Changed: `src/billing/mail-broker.ts` (Brevo `v3/smtp/email`, one pool with the sign-up codes capped at 280 a day, headroom for codes, free-plan and domain checks against Brevo itself, sender registration, per-account address binding, idempotency records), `mail-store.ts` (SQLite), `broker-index.ts`, `src/public/mail/send-limits.ts` (attachment types, safe names), `tools.ts` (`forward_id`), `store.ts` (a sent message takes Brevo's Message-ID so replies thread), caps 180/day 5,400/month, settings rows (Resend rows removed), `docs/native-email.md`, ADR-0177, issues E-335..E-340.
 - Verified: `mail-broker-brevo.test.ts` (10, request shape, 401/402/403/429/5xx/lost, quota pool, impersonation, injection, idempotency, registration) and `mail-service.test.ts` (forward, threading, guard) pass; typecheck clean; `npm test` 2,284 pass, all pass after merging main (E-340 was already fixed there); the offline evals ran green. All mocked.
@@ -356,13 +364,6 @@ Format:
 - Verified (mocked): `npm run check`. NOT verified: a live run with this change. Next free: E-899, ADR 0275.
 
 - Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
-
-## 2026-12-16: coverage gate and dead code (Claude Code, branch claude/project-thread-ukvbhc, draft PR; E-414, E-415, E-417, plan item 7)
-- Why: release gate "critical modules at 90% branch coverage" failed on four modules (E-417); three dead files (E-414); two key names reported without a settings row (E-415).
-- Changed: tests only, in four new files so the recipients (item 1) and protected-paths (item 2) threads can edit the old ones freely: `test/unit/{open-tasks-recovery,json-store-repair,governor-asked-reading,trust-commands}.test.ts`; one test in `settings-registry.test.ts`. Deleted `src/voice/wake.ts`, `src/public/zero-cost.ts`, `test/unit/server-tools.test.ts.disabled` (no importer: `git grep`). No application code changed.
-- Coverage (full `test/unit` suite, `--experimental-test-coverage`, Node 24.22, lcov per file), before febbc70 / after: open-tasks 76.5 / 100, json-store 80.0 / 96.8, governor-asked 87.7 / 95.6, trust 89.0 / 96.7 % branches; src overall 84.7 / 84.9 % branches, 95.7 % lines. Branch totals per file grow when more blocks run (V8 counts the blocks it saw), so "before" is the gentler number.
-- E-415 rejected: both rows exist, generated from `keyEnv` (also on a1ed6ad); pinned by a test. E-414: the `serve.ts` boot test is still open (needs a boot that provably makes no network call).
-- Left out on purpose: "me"/"cc me" cases (E-131, item 1) and `tmp` paths and `find -exec`/`awk system()` (E-326, E-445, item 2). No new defect found, so no id from E-960..E-969 was used.
 
 ## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
 - Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
