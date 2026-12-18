@@ -2,7 +2,8 @@
 // plain code unless Michael's own words ask for them. This is a narrower guard than a question: it names the
 // harms an injected page would aim for (secrets, sending, destroying, spending, planting instructions) and lets
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
-import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, type Addressee } from "./governor-asked.ts";
+import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, sendWordNames, type Addressee } from "./governor-asked.ts";
+import { addressesInText, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
@@ -57,6 +58,7 @@ export function refusalAfterOutsideText(
   risk: Risk,
   userText: string,
   knownUrls: ReadonlySet<string>,
+  people?: PeopleBook,
 ): string | undefined {
   const words = userText.toLowerCase();
   const values = strings(input);
@@ -108,11 +110,29 @@ export function refusalAfterOutsideText(
   // own send word ("forward the invoice to books@x.com"), unless another send request of his names nobody ("reply yes").
   if (guard.kind === SEND && parts.some((p) => DIRECTED.test(p)) && !parts.some((p) => PUBLIC.test(p))) {
     const asked = askedToSend(userText);
+    // E-131: with his own addresses known to the guard, "send me", "email me", "cc me" hold the call to them.
+    const reading = { self: people !== undefined };
+    const addressed = addressedSend(userText, reading);
     // Only on a tool whose recipients can be read (email_send): on another, his send word runs as before (review 2026-12-09).
-    const bySend = !asked ? [] : readsRecipients(tool.name) ? sendRequestRecipients(userText) : undefined;
+    let bySend = !asked ? [] : readsRecipients(tool.name) ? sendRequestRecipients(userText, reading) : undefined;
+    // E-131 (4): a second send word of his that names nobody by address ("and reply yes to Rita") no longer lifts the
+    // binding of a recipient he named: the name it gives binds too. Only one that names nobody at all ("reply yes") does.
+    if (bySend === undefined && asked && readsRecipients(tool.name)) {
+      const names = sendWordNames(userText, reading);
+      const binds = (list: readonly Addressee[]) => list.some((a) => a.kind === "address" || a.kind === "self");
+      if (names && (binds(names) || (addressed.length && !addressed.some((a) => a.kind === "someone")))) bySend = names;
+    }
     if (bySend !== undefined) {
-      const to: Addressee[] = [...addressedSend(userText), ...bySend];
-      if (to.length) return to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to) ? undefined : "it would send to someone his words do not name";
+      const to: Addressee[] = [...addressed, ...bySend];
+      // Every address he typed himself may receive it, whatever else his words bind (review 2026-12-16: "email Bob at
+      // bob@newjob.test" was refused because his saved Bob has another address).
+      if (to.length && !to.some((a) => a.kind === "someone")) to.push(...addressesInText(userText).map((value) => ({ kind: "address", value }) as const));
+      if (to.length) {
+        if (to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to, people)) return undefined;
+        return to.some((a) => a.kind === "self") && !ownAddresses(people).length
+          ? "it would send to someone his words do not name (his own address is not known: set IMPEX_OWNER_EMAILS)"
+          : "it would send to someone his words do not name";
+      }
     }
     if (asked) return undefined;
   }
@@ -124,8 +144,25 @@ export function refusalAfterOutsideText(
     const who = askedToAddContact(userText);
     const told = values.some(([k, t]) => (k === "note" && t.trim()) || (DESCRIBES.has(k) && !SHORT.test(t)));
     if (who.length && !told) {
+      // E-131 (3): a save merges into a contact of the same name. After outside text it may not add an address to a
+      // contact he already has unless his own words give that address: "email Bob" would bind to it later.
+      const merged = mergesInto(people, input, userText);
+      if (merged) return `it would add ${merged.address} to his existing contact ${merged.name}`;
       return who.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, who) ? undefined : "it would save a contact his words do not name";
     }
   }
   return `it would ${guard.kind}`;
+}
+
+/** The address a contact save would add to a contact he already has, by name, that his own words do not give (E-131). */
+function mergesInto(people: PeopleBook | undefined, input: unknown, userText: string): { name: string; address: string } | undefined {
+  const i = (input ?? {}) as { name?: unknown; emails?: unknown };
+  if (!people || typeof i.name !== "string" || !Array.isArray(i.emails)) return undefined;
+  let existing: ReturnType<PeopleBook["contact"]>;
+  try { existing = people.contact(i.name); } catch { return undefined; }
+  if (!existing) return undefined;
+  const his = new Set(addressesInText(userText));
+  const added = i.emails.filter((e): e is string => typeof e === "string").map((e) => e.trim().toLowerCase())
+    .find((e) => !existing!.emails.includes(e) && !his.has(e));
+  return added ? { name: existing.name, address: added } : undefined;
 }

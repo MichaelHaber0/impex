@@ -125,7 +125,7 @@ On Mon, 9 Nov 2026 at 09:00, IMPEX <${ME}> wrote:
 
 test("over email, a consequential action asks in the thread; 'yes' runs it", async () => {
   // After the send ran, its result (recipient, subject) is private data (S-02): Groq writes the last reply, not Gemini.
-  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob], [{ reply: "Sent." }]);
+  const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob], [{ reply: "Sent." }]);
   answerApprovals(g, "Yes");
   assert.equal(await g.channel.pollOnce(), 1);
   const [ask, toBob, final] = g.calls.sent;
@@ -140,14 +140,14 @@ test("over email, a consequential action asks in the thread; 'yes' runs it", asy
 });
 
 test("over email, 'no' declines", async () => {
-  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "OK, not sent." }]);
+  const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob, { reply: "OK, not sent." }]);
   answerApprovals(g, "no thanks");
   await g.channel.pollOnce();
   assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME]); // the question and the final reply; nothing to bob
 });
 
 test("over email, an approval from an unauthenticated sender does not count; silence declines after 10 minutes", async () => {
-  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "Not sent." }]);
+  const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob, { reply: "Not sent." }]);
   answerApprovals(g, "yes", { from: "michael@gmail.com", labels: ["INBOX"], authResults: "mx.google.com; dmarc=fail" });
   const start = g.clock.t;
   await g.channel.pollOnce();
@@ -183,7 +183,7 @@ test("a transient failure reading a message is retried on the next poll", async 
 });
 
 test("a request in another thread that arrives during an approval wait is answered afterwards, not lost", async () => {
-  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "Not sent." }, { reply: "Other answer." }]);
+  const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob, { reply: "Not sent." }, { reply: "Other answer." }]);
   const send = g.gmail.send;
   g.gmail.send = async (m, signal) => {
     const r = await send(m, signal);
