@@ -60,7 +60,11 @@ async function locate(p: PageSession, kind: "click" | "field", t: string): Promi
   return await p.evaluate<{ x: number; y: number; covered: boolean; name: string } | undefined>(`(() => { const find = ${FIND}; const el = find(${JSON.stringify(kind)}, ${JSON.stringify(t)}); if (!el) return undefined; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); window.__impexTarget = el; return { x, y, covered: !!hit && hit !== el && !el.contains(hit) && !hit.contains(el), name: (el.innerText || el.getAttribute('aria-label') || el.value || el.tagName).toString().replace(/\\s+/g, ' ').trim().slice(0, 40) }; })()`);
 }
 
-async function quiet(p: PageSession): Promise<void> { await sleep(120); }
+/** After a step that may have opened another page (E-1040): wait for that page to load, then give in-page changes a moment. */
+async function quiet(p: PageSession, mark: number): Promise<void> {
+  if (!await p.settle(mark)) throw new Error("The page this step opened did not finish loading in time.");
+  await sleep(120);
+}
 
 const KEY: Record<string, { code: string; vk: number; text?: string }> = {
   Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowUp: { code: "ArrowUp", vk: 38 },
@@ -78,6 +82,7 @@ async function click(p: PageSession, x: number, y: number): Promise<void> {
 }
 
 async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
+  const mark = p.navMark();
   switch (s.do) {
     case "goto": {
       const url = /^https?:/i.test(s.path) ? s.path : base + (s.path.startsWith("/") || s.path.startsWith("#") ? "" : "/") + s.path;
@@ -88,12 +93,12 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
       if (r.status >= 400) throw new Error(`The page answered ${r.status}.`);
       return `Opened ${s.path} (${r.status || 200}).`;
     }
-    case "reload": { await p.cdp.send("Page.reload"); await sleep(400); return "Reloaded."; }
+    case "reload": { await p.reload(); return "Reloaded."; }
     case "click": {
       const at = await locate(p, "click", s.target);
       if (!at) throw new Error(`No visible control named "${s.target}".`);
       if (at.covered) throw new Error(`Something covers "${at.name}" (an overlay or a layout bug): a visitor could not click it.`);
-      await click(p, at.x, at.y); await quiet(p);
+      await click(p, at.x, at.y); await quiet(p, mark);
       return `Clicked "${at.name}".`;
     }
     case "type": {
@@ -104,22 +109,22 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
       await p.evaluate(`(() => { const el = window.__impexTarget; el.focus(); if (el.select) el.select(); return true; })()`);
       if (s.text === "") await press(p, "Backspace"); else await p.cdp.send("Input.insertText", { text: s.text });
       if (s.submit) await press(p, "Enter");
-      await quiet(p);
+      await quiet(p, mark);
       return `Typed ${s.text.length} characters into "${s.target}"${s.submit ? " and pressed Enter" : ""}.`;
     }
     case "select": {
       const ok = await p.evaluate<string>(`(() => { const find = ${FIND}; const el = find('field', ${JSON.stringify(s.target)}); if (!el || el.tagName !== 'SELECT') return 'No list named "' + ${JSON.stringify(s.target)} + '".'; const want = ${JSON.stringify(s.option.toLowerCase())}; const o = Array.from(el.options).find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want) || Array.from(el.options).find((o) => o.text.toLowerCase().includes(want)); if (!o) return 'No option "' + ${JSON.stringify(s.option)} + '".'; el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return ''; })()`);
       if (ok) throw new Error(ok);
-      await quiet(p); return `Chose "${s.option}" in "${s.target}".`;
+      await quiet(p, mark); return `Chose "${s.option}" in "${s.target}".`;
     }
     case "check": {
       const at = await locate(p, "field", s.target) ?? await locate(p, "click", s.target);
       if (!at) throw new Error(`No checkbox named "${s.target}".`);
       const now = await p.evaluate<boolean>(`!!(window.__impexTarget && (window.__impexTarget.checked || (window.__impexTarget.control && window.__impexTarget.control.checked)))`);
-      if (now !== (s.on ?? true)) { await click(p, at.x, at.y); await quiet(p); }
+      if (now !== (s.on ?? true)) { await click(p, at.x, at.y); await quiet(p, mark); }
       return `${s.on === false ? "Unchecked" : "Checked"} "${s.target}".`;
     }
-    case "press": await press(p, s.key); await quiet(p); return `Pressed ${s.key}.`;
+    case "press": await press(p, s.key); await quiet(p, mark); return `Pressed ${s.key}.`;
     case "wait": {
       if (s.until) {
         const until = Date.now() + (s.ms ?? 3000);
