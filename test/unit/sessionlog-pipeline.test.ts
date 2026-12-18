@@ -162,7 +162,8 @@ test("the public iMessage line records metadata only: no message, no reply, no n
   const all = fs.readdirSync(path.join(dir, "closed")).map((f) => fs.readFileSync(path.join(dir, "closed", f), "utf8")).join("");
   // The wall-clock timestamps are not content: "17:30:43.555Z" matched /555/ one run in a thousand and failed CI (PR 153).
   // Nor is the session id, which carries a hash and the start time: "...-20261216T235552Z" failed Windows CI on PR 169 (E-925).
-  assert.doesNotMatch(all.replace(/"at":"[^"]*"/g, "").replace(/"id":"[^"]*"/g, ""), /wife|555|reply text|research|private|acct_alice/);
+  // Nor is `who`, a hex hash of the chat id: "00fb4bb3555f" matched /555/ at random (about 1 run in 300).
+  assert.doesNotMatch(all.replace(/"at":"[^"]*"/g, "").replace(/"id":"[^"]*"/g, "").replace(/"who":"[0-9a-f]+"/g, ""), /wife|555|reply text|research|private|acct_alice/);
   assert.match(all, /"level":"metadata"/);
   assert.match(all, /"len":22/);
 });
