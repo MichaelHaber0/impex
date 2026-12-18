@@ -364,6 +364,11 @@ Format:
 - E-415 rejected: both rows exist, generated from `keyEnv` (also on a1ed6ad); pinned by a test. E-414: the `serve.ts` boot test is still open (needs a boot that provably makes no network call).
 - Left out on purpose: "me"/"cc me" cases (E-131, item 1) and `tmp` paths and `find -exec`/`awk system()` (E-326, E-445, item 2). No new defect found, so no id from E-960..E-969 was used.
 
+## 2026-12-18: serve.ts boot test and start-up measurements (Claude Code, branch claude/project-thread-wi3f7z, draft PR; E-414)
+- Why: E-414 stayed open for one test: `src/cli/serve.ts` was never loaded by a test and a boot that provably makes no network call did not exist.
+- Changed: tests only. `test/unit/serve-boot.test.ts` (4 tests) and `test/unit/network-trap.ts` (preloaded into the child; refuses and logs every non-loopback fetch, socket connect and DNS lookup). No application code changed; no new E-id used (E-1000..E-1009 unused).
+- Finding while writing it: `IMPEX_KEYLESS=off` with no key refuses to start (by design, says so); the switch that stops start-up network calls is `IMPEX_DISCOVER=off`. By default start-up makes 5 model-list fetches, all to the keyless endpoints.
+- Measured (mocked network, Linux, Node 24.22.3, three runs): ready in 1.06 to 1.23 s; default request 18,121 characters, about 4,530 tokens (estimate). Numbers are in the E-414 row. NOT verified: a real answer through the booted server, Windows, the PC or server.
 ## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
 - Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
 - Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
