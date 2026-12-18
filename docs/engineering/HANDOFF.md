@@ -364,3 +364,8 @@ Format:
 - Verified (mocked): `npm run check`. NOT verified: a live run with this change. Next free: E-899, ADR 0275.
 
 - Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
+
+## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
+- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
+- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
+- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).
