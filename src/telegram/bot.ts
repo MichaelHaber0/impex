@@ -10,6 +10,7 @@ import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { App } from "../app.ts";
 import { createChatHub, splitMessage } from "../chat/hub.ts";
+import { holdForwarded } from "../chat/forwarded.ts";
 import { runDueJobs, reminderText } from "../scheduler/runner.ts";
 import { pause } from "../shared/sleep.ts";
 import { statusReport } from "../cli/commands.ts";
@@ -29,6 +30,8 @@ export interface TgUpdate {
     photo?: Array<{ file_id: string; width: number; height: number; file_size?: number }>;
     document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
     video?: { file_id: string; file_name?: string; mime_type?: string };
+    /** Set on a message Michael forwarded: its words are someone else's (E-456). Bot API 7+ sends `forward_origin`; older fields still come. */
+    forward_origin?: unknown; forward_from?: unknown; forward_from_chat?: unknown; forward_sender_name?: string; forward_date?: number; forward_signature?: string;
   };
   /** Someone changed their reaction to a message (needs "message_reaction" in allowed_updates). */
   message_reaction?: {
@@ -182,6 +185,14 @@ export interface BotOptions {
   /** Standby: how often to look for unread messages (default 20 s) and how many looks in a row mean the primary is gone (default 3). */
   standbyProbeMs?: number;
   standbyProbes?: number;
+  /** Where received files and held forwarded messages are saved (default `workspace/inbox`). */
+  inboxDir?: string;
+}
+
+/** A message Michael forwarded: Telegram marks it with a forward field, whichever Bot API version made it (E-456). */
+export function isForwarded(m: NonNullable<TgUpdate["message"]>): boolean {
+  return m.forward_origin !== undefined || m.forward_from !== undefined || m.forward_from_chat !== undefined
+    || m.forward_sender_name !== undefined || m.forward_date !== undefined || m.forward_signature !== undefined;
 }
 
 export type TelegramRole = "primary" | "standby";
@@ -265,7 +276,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     if (recentSent.size > 200) recentSent.delete(recentSent.keys().next().value!);
   }
   void opts.api.setCommands?.().catch((e) => logErr("telegram_commands_failed", e));
-  const inbox = path.join(path.resolve("workspace"), "inbox");
+  const inbox = opts.inboxDir ?? path.join(path.resolve("workspace"), "inbox");
   /** A photo is shown to the model; any other file is saved to workspace/inbox and its path handed to IMPEX. */
   async function received(chat: number, m: NonNullable<TgUpdate["message"]>): Promise<void> {
     try {
@@ -281,7 +292,9 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       fsm.writeFileSync(saved, file.data);
       const image = /^image\/(png|jpeg|webp|gif)$/.test(mime) && file.data.length < 5 * 1024 * 1024
         ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: file.data.toString("base64") } : undefined;
-      hub.onMessage(chat, m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved] }, m.message_id);
+      // A forwarded file's caption is someone else's words: held in a file, never the request (E-456).
+      const held = isForwarded(m) && m.caption?.trim() ? holdForwarded(inbox, m.caption.trim()) : undefined;
+      hub.onMessage(chat, held?.text ?? m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] }, m.message_id);
     } catch (e) {
       logErr("telegram_file_failed", e);
       await send(chat, `I could not get that file: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -465,12 +478,16 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
 
   /** A voice note becomes the text Michael spoke; he is shown what was heard, so a mishearing is visible. */
-  async function heard(chat: number, fileId: string, mime: string | undefined, messageId?: number): Promise<void> {
+  async function heard(chat: number, fileId: string, mime: string | undefined, messageId?: number, forwarded = false): Promise<void> {
     try {
       const file = await opts.api.getFile!(fileId, opts.signal);
       const type = mime ?? (file.path.endsWith(".oga") || file.path.endsWith(".ogg") ? "audio/ogg" : "audio/mpeg");
       const text = await app.voice.transcribe(file.data, type, opts.signal);
       if (!text) return void (await send(chat, "I could not make out any words in that recording."));
+      if (forwarded) { // someone else's voice note: what was said is held, not Michael's request (E-456)
+        const held = holdForwarded(inbox, text);
+        return hub.onMessage(chat, held.text, held.attachments, messageId);
+      }
       if (!(opts.api.sendVoice && app.voice.speechEngine())) await send(chat, `Heard: ${text}`);
       spokenChats.add(chat);
       voiceTalk.set(chat, Date.now());
@@ -580,6 +597,17 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       return;
     }
     const text = m.text?.trim();
+    // A forwarded message is someone else's words (E-456): never a command, an answer or the request. Held in a file.
+    if (isForwarded(m)) {
+      if (text) {
+        app.logger.info("telegram_forwarded_held", { chat });
+        const held = holdForwarded(inbox, text);
+        hub.onMessage(chat, held.text, held.attachments, m.message_id);
+        return;
+      }
+      const sound = m.voice ?? m.audio;
+      if (sound && opts.api.getFile && app.voice.canTranscribe()) return void heard(chat, sound.file_id, sound.mime_type, m.message_id, true);
+    }
     if (text && await privateCommand(chat, m, m.text ?? text)) return;
     if (text && await adminCommand(chat, text)) return;
     // A pasted API key never reaches the model or the logs: the message is deleted and Michael is shown /key.
