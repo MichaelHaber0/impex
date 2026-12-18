@@ -3,11 +3,19 @@
 // every quote without a source. It compares and ranks; it never contacts a supplier.
 import { formatMoney, parseMoney, parseNumber } from "./money.ts";
 import { clean, md, table, UNKNOWN, type Report, type Skipped } from "./report.ts";
-import type { Table } from "./table.ts";
+import type { ColumnSpec, Table } from "./table.ts";
 
-export const SUPPLIER_COLUMNS = {
+/** Supplier quotes (E-851), from a sheet the owner or a connector made; common other names are read too. */
+export const SUPPLIER_COLUMNS: ColumnSpec = {
   required: ["supplier", "item", "unit_price", "currency"],
   optional: ["moq", "lead_time_days", "shipping", "duties_pct", "payment_terms", "reliability", "source_url"],
+  aliases: {
+    supplier: ["vendor", "supplier_name", "vendor_name", "manufacturer", "factory"], item: ["product", "item_name", "product_name", "sku", "description"],
+    unit_price: ["price", "unit_cost", "price_per_unit", "cost", "fob_price"], currency: ["ccy", "currency_code"],
+    moq: ["minimum_order_quantity", "min_order_qty", "min_qty", "minimum_order", "min_order"], lead_time_days: ["lead_time", "lead_days"],
+    shipping: ["shipping_cost", "freight", "freight_cost", "delivery_cost"], duties_pct: ["duty_pct", "duties", "duty", "tariff_pct", "duty_rate"],
+    payment_terms: ["terms"], source_url: ["url", "link", "source", "quote_url"],
+  },
 };
 
 export interface SupplierOptions {
@@ -60,7 +68,7 @@ const median = (xs: number[]): number | undefined => {
 };
 
 export function analyseSuppliers(t: Table, o: SupplierOptions = {}): SupplierResult {
-  const skipped: Skipped[] = [];
+  const skipped: Skipped[] = [...t.skipped];
   const skip = (line: number, reason: string) => { skipped.push({ file: t.name, line, reason }); };
   const quotes: Quote[] = [];
   for (const { line, cells } of t.rows) {

@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-16: business analyses on real-shaped exports (Claude Code, branch claude/project-thread-9w33u6, draft PR)
+- Changed: `src/bizops/` (reader `readTable`: header aliases per analysis, `columns` maps, header below title lines, Debit/Credit as one amount, per-file month/day dates and `dateFormat`, shop line-item rows folded or filled; `ledgerSign`; cancelled orders; competitor JSON-LD, split and raised-cent prices, `$1,200`, renames; linear element stripping E-970); `readCsvRecords` in `src/business-os/csv.ts` (physical lines, E-852; `readCsv` contract kept). ADR-0270 amended.
+- Verified: `test/unit/bizops-exports.test.ts` on three synthetic shapes (bank debit/credit, a Shopify-layout orders export, an accounting "transaction detail" report) with exact numbers; old bizops tests kept (three expectations changed on purpose: `$1,200` now read, clearer error texts). `npm run check` result in the PR.
+- Not verified: any real export of the owner's (E-856) or a real shop page; mocked only.
+- Open: E-971 (shared `htmlToText` is quadratic on unclosed scripts, outside this area), E-972 (currency per line), E-973 (double listing). Next free in block: E-974.
+
 ## 2026-12-16: invented and unbound recipients, E-256 and E-131 (Claude Code, branch claude/project-thread-b2dem4, draft PR; ADR-0280, E-900..E-907)
 - Changed: new `src/governor-recipients.ts` (traceable recipients, `PeopleBook`); `checkTool` refuses a recipient the task cannot trace at every autonomy level; `src/brain/agent.ts` + `orchestrator.ts` read the known addresses from the whole saved conversation (`traceFrom`, `traceWords` for unattended runs); compaction carries them (`ChatMessage.addresses`); `governor-asked.ts`/`governor-refusals.ts` bind "me" to `IMPEX_OWNER_EMAILS` (new setting) and the Gmail accounts and a name to his saved contact; `contacts.ts` marks what outside text added (`ToolContext.tainted`); `Tool.modelWrittenOutput` on delegate, team, ultracode, ask_chatgpt.
 - Verified: new tests red on main febbc70 (reliability `invented-recipient-*` 0/2; E-131 cases allow on main, script in the PR), green here; `npm run check` result in the PR. Fixtures in seven older test files named addresses nobody gave: their requests now name them (assertions unchanged).

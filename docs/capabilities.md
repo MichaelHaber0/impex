@@ -314,7 +314,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):
   `bizops_competitors` (price and headline changes between two visits), `bizops_pricing`, `bizops_inventory`, `bizops_orders`,
   `bizops_suppliers`, `bizops_reconcile`: deterministic, integer cents, read a CSV or JSON in a workspace and write a report there; they
-  send, pay and change nothing; synthetic fixtures only so far (E-856).
+  send, pay and change nothing; synthetic fixtures only so far (E-856). Real export shapes (E-850..E-852, E-854): headers matched by
+  known other names (`Transaction Date`, `Qty Sold`, `Lineitem quantity`) or a `columns` map, title lines above the header skipped,
+  Debit/Credit made one amount, month/day dates settled per file (`dateFormat` when it cannot be), a shop's line-item rows folded,
+  `ledgerSign` (auto flips a ledger kept the other way round and says so), errors name the physical line; competitor prices from
+  JSON-LD, split elements and `$1,200`, renames paired by product code or name words.
 - Product maintenance (ADR-0273, `src/maintenance/`, group `maintenance`, `IMPEX_MAINTENANCE` on by default, `IMPEX_MAINTENANCE_MIN`):
   `maintenance_watch` / `maintenance_status`; a failure seen twice is investigated, one repair goal is created under the owner's standing
   permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying

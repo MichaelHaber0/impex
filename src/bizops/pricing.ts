@@ -3,9 +3,20 @@
 // nothing. Without elasticity data the effect on units sold is "unknown" and no revenue forecast is given.
 import { formatMoney, parseMoney, parseNumber, pct } from "./money.ts";
 import { md, pctText, table, UNKNOWN, type Report, type Skipped } from "./report.ts";
-import type { Table } from "./table.ts";
+import type { ColumnSpec, Table } from "./table.ts";
 
-export const PRICING_COLUMNS = { required: ["sku", "name", "cost", "price"], optional: ["competitor_price", "units_sold", "min_margin_pct"] };
+/** A products export (E-851), such as a shop's products export (Variant SKU, Title, Cost per item, Variant Price). */
+export const PRICING_COLUMNS: ColumnSpec = {
+  required: ["sku", "name", "cost", "price"], optional: ["competitor_price", "units_sold", "min_margin_pct"],
+  aliases: {
+    sku: ["variant_sku", "item_sku", "product_sku", "item_code", "product_code", "item_number"],
+    name: ["title", "product_name", "item_name", "product", "item"],
+    cost: ["cost_per_item", "unit_cost", "cost_price", "purchase_price", "cogs", "average_cost"],
+    price: ["variant_price", "sale_price", "selling_price", "retail_price", "unit_price", "list_price"],
+    competitor_price: ["competitor", "comp_price", "competitor_prices", "market_price"],
+    units_sold: ["qty_sold", "quantity_sold", "sold", "sales_qty", "units"], min_margin_pct: ["min_margin", "minimum_margin", "target_margin"],
+  },
+};
 
 export interface PricingOptions {
   /** The owner's minimum margin in percent of price, for rows without their own min_margin_pct. Undefined: unknown. */
@@ -38,7 +49,7 @@ const ceilDiv = (a: number, b: number) => Math.floor((a + b - 1) / b);
 
 export function analysePricing(t: Table, o: PricingOptions = {}): PricingResult {
   const maxChange = o.maxChangePct ?? 10;
-  const skipped: Skipped[] = [];
+  const skipped: Skipped[] = [...t.skipped];
   const items: PricedItem[] = [];
   const seen = new Set<string>();
   const skip = (line: number, reason: string) => { skipped.push({ file: t.name, line, reason }); };

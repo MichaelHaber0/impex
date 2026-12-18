@@ -104,12 +104,12 @@ test("hostile files: bad money names its line, duplicate headers and over-cap fi
   assert.match(bom.text, /in\/bom\.csv line 3 \(cost: "\$1,000" is ambiguous/);
   assert.match(ws.read("reports/bizops/pricing.md").toString(), /Cup, small/);
   ws.write("in/dup.csv", "sku,name,cost,price,price\nX1,a,1,2,3\n");
-  await assert.rejects(call("bizops_pricing", { workspace: ws.id, file: "in/dup.csv" }), /a column name appears twice/);
+  await assert.rejects(call("bizops_pricing", { workspace: ws.id, file: "in/dup.csv" }), /the column "price" twice/);
   ws.write("in/dup2.csv", "sku,name,cost,Price,price \nX1,a,1,2,3\n");
   await assert.rejects(call("bizops_pricing", { workspace: ws.id, file: "in/dup2.csv" }), /the column "price" twice/);
   ws.write("in/short.csv", "sku,name,cost,price\nX1,a,1\n");
-  await assert.rejects(call("bizops_pricing", { workspace: ws.id, file: "in/short.csv" }), /column count at data row 1 \(data row 1 is line 2\)/);
-  ws.write("in/missing.csv", "sku,title,cost\nX1,a,1\n");
+  await assert.rejects(call("bizops_pricing", { workspace: ws.id, file: "in/short.csv" }), /line 2 has 3 cells, the header \(line 1\) has 4/);
+  ws.write("in/missing.csv", "sku,label,cost\nX1,a,1\n");
   await assert.rejects(call("bizops_pricing", { workspace: ws.id, file: "in/missing.csv" }), /missing the column\(s\) name, price/);
   const big = ["date,amount,description", ...Array.from({ length: 20_001 }, (_, i) => `2026-12-01,${i + 1}.00,row ${i}`)].join("\n");
   ws.write("in/big.csv", big);
