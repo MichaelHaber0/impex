@@ -48,6 +48,30 @@ export function slimTools(tools: ToolSpec[], keep: ReadonlySet<string> = new Set
   return tools.map((t) => (keep.has(t.name) ? t : { name: t.name, description: firstSentence(t.description, 160), inputSchema: slimSchema(t.inputSchema) as Record<string, unknown> }));
 }
 
+function bareSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(bareSchema);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) {
+    // Only a schema's own notes go: a property may be called "description" or "examples" too (`properties` keeps every name).
+    if ((k === "description" || k === "examples") && (typeof v === "string" || Array.isArray(v))) continue;
+    out[k] = k === "properties" && v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).map(([name, s]) => [name, bareSchema(s)]))
+      : bareSchema(v);
+  }
+  return out;
+}
+
+/**
+ * The tool list for a model with a small per-minute window (ADR-0282): each tool's description cut to its first sentence
+ * (at most 100 characters), the parameter notes left out (names, types, enums and limits stay). Free Groq counts about
+ * one token per 2.6 characters of a tool list, and the full list of a mail step was about 22,000 characters. `keep`: tools
+ * sent as they are (the caller already made load_tools' group listing short).
+ */
+export function tinyTools(tools: ToolSpec[], keep: ReadonlySet<string> = new Set(["load_tools"])): ToolSpec[] {
+  return tools.map((t) => (keep.has(t.name) ? t : { name: t.name, description: firstSentence(t.description, 100), inputSchema: bareSchema(t.inputSchema) as Record<string, unknown> }));
+}
+
 export const TRIMMED ="[The rest of this earlier result was dropped to fit the model. Call the tool again if you need it.]";
 const KEEP_OLD = 300; // what stays of an older result: enough to remember what it was
 const KEEP_NEW = 1500; // the least a recent result is cut to

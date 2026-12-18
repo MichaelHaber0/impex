@@ -87,22 +87,28 @@
   {
    "id": "private-data-routing",
    "area": "models",
-   "name": "Private business data only to providers that do not train on it (ADR-0109, ADR-0221)",
+   "name": "Private business data only to providers that do not train on it (ADR-0109, ADR-0221, ADR-0282)",
    "status": "partially-verified",
    "paths": [
     "src/models/private-data.ts",
-    "src/models/private-routes.ts"
+    "src/models/private-routes.ts",
+    "src/models/providers/fit.ts"
    ],
    "checks": {
     "units": [
      "test/unit/private-routing.test.ts",
-     "test/unit/private-routes.test.ts"
+     "test/unit/private-routes.test.ts",
+     "test/unit/small-window.test.ts",
+     "test/unit/prompt-size.test.ts"
     ]
    },
    "issues": [
-    "E-420"
+    "E-420",
+    "E-255",
+    "E-922",
+    "E-924"
    ],
-   "gaps": "Switched off on the PC (owner's setting). With only keyless providers there is no private-safe model for business data, so playbooks stop early (E-420)."
+   "gaps": "Switched off on the PC (owner's setting). With only keyless providers there is no private-safe model for business data, so playbooks stop early (E-420). ADR-0282: requests now fit a free Groq key's 8,000 tokens a minute (small-window form), mocked only: no live run on Groq yet; coding and site tasks still do not fit (E-922)."
   },
   {
    "id": "zero-spend-guard",

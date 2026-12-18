@@ -61,6 +61,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Cerebras, which needs a card for new accounts). While strict routing is on and no route is usable or tight, a call to a mail,
   contact or customer-record tool is held before it reads anything, with the plain reason; nothing falls back to a provider that
   may train. Mocked only; no Ollama or keyed route was reachable to check live.
+- Small-window requests (ADR-0282, E-255, `docs/decisions/0282-small-window-requests.md`): every task call carries a
+  small-window form (`ModelRequest.compact`: a 1,028-character prompt with every guarding rule, fewer notes, the loaded groups
+  plus a core of tools, the rest behind `load_tools basics`), and the router sends it, parameter notes left out, to a model
+  with under 24,000 characters of room (free Groq: 8,000 tokens a minute). A mail step: 26,942 characters whole, 12,107 small.
+  A request that cannot fit even so fails at once with the limit in numbers; every `usage.jsonl` line has `sent` sizes by part.
+  Mocked only (stub `fetch` playing Groq's free tier); not run live on Groq.
 
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`

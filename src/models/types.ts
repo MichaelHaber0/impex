@@ -119,6 +119,13 @@ export interface ModelRequest {
   codeScore?: (key: string) => number;
   tools?: ToolSpec[];
   /**
+   * The same request in its small-window form (ADR-0282): a shorter prompt and the least tool list (the tools of the loaded
+   * groups, a few basics and load_tools, which can load the rest). The router sends it, with each tool's notes left out,
+   * to a model whose allowance per minute cannot hold the request's fixed part (free Groq: 8,000 tokens a minute). It
+   * must say the same rules as the full form; only what to leave out is the caller's choice.
+   */
+  compact?: { system?: string; tools?: ToolSpec[] };
+  /**
    * What is left of the task's cost limit, in USD (E-524). A paid model whose worst case for this request (the whole prompt
    * plus the most it may write) is more than this is not asked; free models are never held back by it. Absent: no limit.
    * How hard a request is goes through `effort` and `task`; there is no separate complexity field (it was never read).
@@ -179,4 +186,9 @@ export interface ModelResponse extends AdapterResult {
   attempts: Attempt[]; // every attempt in order, including the successful one
   /** Set when a model was passed over because of how much of its allowance it has used (ADR-0031): one sentence for Michael. */
   switched?: string;
+  /**
+   * What the request weighed by part, in characters, before the adapter fitted it (E-419), and which form went out
+   * (ADR-0282: "full", "slim" tool descriptions, or the "tiny" small-window form). Sizes only: never content.
+   */
+  sent?: { form: "full" | "slim" | "tiny"; system: number; tools: number; messages: number };
 }
