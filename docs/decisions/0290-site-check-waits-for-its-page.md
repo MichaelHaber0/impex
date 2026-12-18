@@ -30,7 +30,9 @@ The owner's rule is to fix causes, not to raise a timeout or skip a test.
   event, `frameStoppedLoading` or `navigatedWithinDocument`). `navMark()` before a step and `settle(mark)` after it wait for
   a navigation the step started (up to 15 s, then the step fails saying the page did not finish loading), then for a quiet
   network, and return at once when the step opened nothing. Click, type (with Enter), choose, check, press and reload use
-  it; the 120 ms stays only as the pause for changes inside the page. `reload` now waits for the load.
+  it; the 120 ms stays only as the pause for changes inside the page. `reload` now waits for the load. The browser's report that
+  a navigation was asked for can reach the runner after the click returns (the first version of this fix failed on Linux CI for
+  that reason), so a click on a link or submit button and Enter inside a form first wait up to 1.5 s for that report.
 - `navigate` and `settle` stop as soon as the page's connection is closed and throw "The browser tab closed.", which the
   check already turns into "stopped".
 - `windows.yml` runs on pull requests that touch `src/sitebuilder/**`, `src/browser/**` or `test/unit/sitebuilder-*.test.ts`.

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { runFlow } from "../../src/sitebuilder/flows.ts";
-import { DEFAULT_VIEWPORTS, SiteBrowser } from "../../src/sitebuilder/runner.ts";
+import { DEFAULT_VIEWPORTS, PageSession, SiteBrowser } from "../../src/sitebuilder/runner.ts";
 
 const have = SiteBrowser.available();
 const opts = { skip: have.ok ? false : `no browser here: ${have.reason}`, timeout: 120_000 };
@@ -61,6 +61,27 @@ test("E-1040: Enter in a form that opens another page, and a link to the same pa
     assert.equal(jump.ok, true, JSON.stringify(jump.steps));
     await page.closeAndWait();
   } finally { await browser.close(); await site.close(); }
+});
+
+test("E-1040: the browser's report that a link was followed may reach the runner late (a loaded computer): the step still waits for the page", opts, async () => {
+  // The CI run of the first fix failed here: it assumed the report came before the click returned. Delay it by half a second.
+  const proto = PageSession.prototype as unknown as { onEvent(method: string, p: unknown): void };
+  const real = proto.onEvent;
+  proto.onEvent = function (this: unknown, method: string, p: unknown) {
+    if (method === "Page.frameRequestedNavigation") setTimeout(() => real.call(this, method, p), 500); else real.call(this, method, p);
+  };
+  const site = await serve((req, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    if (req.url === "/menu.html") { res.write("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Menu page</title></head><body><h1>Menu</h1>"); setTimeout(() => res.end("<p>Roast carrots</p></body></html>"), 700); }
+    else res.end(html("<a href='/menu.html'>Menu</a>"));
+  });
+  const browser = await SiteBrowser.launch({ ports: [site.port] });
+  try {
+    const page = await browser.newPage({ isolated: true });
+    const r = await runFlow(page, site.url, { name: "late report", viewport: "desktop", steps: [{ do: "click", target: "Menu" }, { do: "expect", text: "Roast carrots" }] }, DEFAULT_VIEWPORTS);
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    await page.closeAndWait();
+  } finally { proto.onEvent = real; await browser.close(); await site.close(); }
 });
 
 test("E-1040: a reload step waits for the page to load again", opts, async () => {
