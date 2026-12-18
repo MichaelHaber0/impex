@@ -5,6 +5,7 @@ import { z } from "zod";
 import { BillingFirewall, parseFreeQuotaPolicies } from "./firewall.ts";
 import { billingBroker } from "./broker.ts";
 import { mailBroker } from "./mail-broker.ts";
+import { SqliteMailStore } from "./mail-store.ts";
 import { PhotonCreditLedger } from "./photon-credit.ts";
 import { photonMailBroker } from "./photon-mail.ts";
 import { photonMailApi } from "./photon-mail-api.ts";
@@ -26,11 +27,15 @@ const brevo = env.IMPEX_BROKER_BREVO_KEY ? z.object({
   key: env.IMPEX_BROKER_BREVO_KEY, sender: env.IMPEX_BROKER_BREVO_SENDER,
   account: env.IMPEX_BROKER_BREVO_ACCOUNT_ID, keySha256: env.IMPEX_BROKER_BREVO_KEY_SHA256,
 }) : undefined;
-// Outbound mail for public accounts (ADR-0171): Resend, with its own free-tier evidence in the policy file.
-const resend = env.IMPEX_BROKER_RESEND_KEY ? z.object({
-  key: z.string().min(16), account: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/), domain: z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/), keySha256: secret,
+// Outbound mail for public accounts (ADR-0171, Brevo by ADR-0177). It uses the same Brevo key, account and pin as the sign-up codes
+// unless a separate mail key is given, and shares their daily allowance. Off unless IMPEX_BROKER_BREVO_MAIL=on.
+const mailConfig = env.IMPEX_BROKER_BREVO_MAIL === "on" ? z.object({
+  key: z.string().min(16), account: numericId, domain: z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/), keySha256: secret,
+  headroom: z.coerce.number().int().min(0).max(280), termsAck: z.string().regex(/^[a-z0-9._:-]{8,128}$/i).optional(),
 }).parse({
-  key: env.IMPEX_BROKER_RESEND_KEY, account: env.IMPEX_BROKER_RESEND_ACCOUNT_ID, domain: env.IMPEX_BROKER_RESEND_DOMAIN, keySha256: env.IMPEX_BROKER_RESEND_KEY_SHA256,
+  key: env.IMPEX_BROKER_BREVO_MAIL_KEY ?? env.IMPEX_BROKER_BREVO_KEY, account: env.IMPEX_BROKER_BREVO_ACCOUNT_ID,
+  domain: env.IMPEX_BROKER_BREVO_MAIL_DOMAIN, keySha256: env.IMPEX_BROKER_BREVO_MAIL_KEY_SHA256 ?? env.IMPEX_BROKER_BREVO_KEY_SHA256,
+  headroom: env.IMPEX_BROKER_BREVO_MAIL_HEADROOM ?? "100", ...(env.IMPEX_BROKER_BREVO_TERMS_REF ? { termsAck: env.IMPEX_BROKER_BREVO_TERMS_REF } : {}),
 }) : undefined;
 // Mail through Photon Beta (ADR-0178). With it, the broker takes over the mail routes. Sending also needs IMPEX_BROKER_PHOTON_MAIL_SEND=on AND a
 // budget in cents: with either missing nothing is sent (inbound mail is still counted).
@@ -71,7 +76,6 @@ const billing = new BillingFirewall(file, () =>
   parseFreeQuotaPolicies(rootFile("/etc/impex-broker/free-quota-policies.json")).filter((p) => {
     const source = new URL(p.source);
     return p.service === "whatsapp" ? source.origin === "https://developers.facebook.com" :
-      p.service === "resend" ? source.origin === "https://resend.com" :
       p.service === "brevo" && ["https://developers.brevo.com", "https://help.brevo.com"].includes(source.origin);
   }));
 const receipts = new DatabaseSync(file);
@@ -87,7 +91,7 @@ const models = env.IMPEX_BROKER_MODELS === "1" && transports.size ? modelBroker(
   policies: () => providerPolicies(rootFile("/etc/impex-broker/model-providers.json")),
   transports, pool: new ModelPool(receipts), speech: speechTransports(env), speak: speakTransports(env),
 }) : undefined;
-const mail = resend && !photonMail && mailBroker({ billing, subjectKey, resend });
+const mail = mailConfig && !photonMail && mailBroker({ billing, subjectKey, brevo: mailConfig, store: new SqliteMailStore(receipts) });
 const photon = photonMail && photonMailBroker({
   api: photonMailApi({ apiKey: photonMail.key, projectId: photonMail.project, ...(photonMail.organization ? { organizationId: photonMail.organization } : {}) }),
   ledger: new PhotonCreditLedger(receipts, { budgetCents: photonMail.budget, reserveCents: photonMail.reserve, dayUnits: photonMail.dayUnits, userDayUnits: photonMail.userDayUnits }),

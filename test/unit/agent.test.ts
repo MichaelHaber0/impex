@@ -78,7 +78,7 @@ test("without an approval channel, consequential tools are denied and the model 
       { reply: "I can't send email yet." },
     ],
   });
-  const r = await runTask(opts, history, "email bob");
+  const r = await runTask(opts, history, "email bob at a@b.c");
   assert.deepEqual(steps, ["send_email:err"]);
   const toolMsg = anthropic.calls[1]?.messages.at(-1);
   assert.equal(toolMsg?.isError, true);
@@ -772,7 +772,7 @@ test("a write with an ambiguous outcome is never replayed within the task", asyn
     { reply: "", stopReason: "tool_use", toolCalls: [call("second", send.name, { text: "Hello", to: "palmer@example.test" })] },
     { reply: "The email outcome is unconfirmed." },
   ] }, { tools: createToolRegistry([send]), approve: async () => true });
-  const result = await runTask(opts, [], "Email Palmer once");
+  const result = await runTask(opts, [], "Email Palmer (palmer@example.test) once");
   assert.equal(runs, 1);
   assert.equal(result.record.status, "incomplete");
   assert.match(result.record.steps[1]!.output, /Verify the external state/);
