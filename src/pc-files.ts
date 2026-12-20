@@ -27,7 +27,10 @@ const OWN_DATA_DIR = /[\\/]impex[^\\/]*[\\/]data[\\/](?!screenshots[\\/])/i;
 /** A file that may never be sent to a phone, whatever asked (keys, credentials, browser stores, IMPEX's own state). */
 export function forbiddenPcFile(file: string): boolean {
   const norm = file.replace(/\//g, "\\");
-  return SECRET_NAME.test(path.win32.basename(norm)) || SECRET_DIR.test(norm + "\\") || OWN_DATA_DIR.test(norm) || /\.\.[\\/]/.test(norm);
+  // The spellings Windows folds into one file (E-1044): `data\.\x`, `data\\x`, `.env ` and `.env.` (trailing space or dot),
+  // `.env::$DATA` / `.env:stream` (alternate data stream). Judged as written and as Windows reads it.
+  const folded = path.win32.normalize(norm).split("\\").map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : seg.replace(/:.*$/, "").replace(/[. ]+$/, ""))).join("\\");
+  return [norm, folded].some((n) => SECRET_NAME.test(path.win32.basename(n)) || SECRET_DIR.test(n + "\\") || OWN_DATA_DIR.test(n)) || /\.\.[\\/]/.test(norm);
 }
 
 /** The bare name a file is saved under on the server: no folders, no odd characters. */
