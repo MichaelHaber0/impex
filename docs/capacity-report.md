@@ -33,3 +33,30 @@ The runs vary a lot between repetitions on the PC (OneDrive, antivirus and other
 At ~5 KB for a light account and the default 25 MB per-user quota, the binding limit is the server's free disk minus OS, updates, the database's own working space and 7 encrypted backups. Rule of thumb until the server is measured: data + 7 backups ≈ 8× the database size must stay under 50% of free disk.
 
 Re-run: `node scripts/load-public.ts 100 1000 10000 -- 10 25 50 100` (temporary folder, mocked model, no network).
+
+# The public iMessage line under load
+
+**Simulated, on a cloud container (4 processors, Linux, Node v24.22.3), 2026-12-21, `scripts/load-imessage.ts` (ADR-0305).** The line runs as its own process, as `index.ts` wires it, held to the service's 180 MB. Photon is a stand-in, the model is a fake that answers in 0.75 to 3 s. Each text carries a marker, so loss, repeats, order and mix-ups are counted. "Before" is the code of PR 163. More than 25 people needs a seat ceiling that only the load test sets.
+
+| Scenario | People | Before: answered | Before: silently lost | Before: p50 / p95 s | After: answered | After: silently lost | After: p50 / p95 s |
+|---|---|---|---|---|---|---|---|
+| One text a minute each | 100 | 66 of 135 | 22 | 3.5 / 4.3 | 133 of 133 | 0 | 3.3 / 4.3 |
+| Everybody at once, model without limits | 100 | 100 of 100 | 0 | 4.3 / 5.8 | 100 of 100 | 0 | 10.0 / 16.2 |
+| Everybody at once, two providers with 4 calls each (the real broker's shape) | 100 | 8 of 100 | 0 (92 told no) | 3.7 / 4.3 | 100 of 100 | 0 | 18.2 / 34.4 |
+| Same | 25 | 8 of 25 | 0 (17 told no) | 3.9 / 4.3 | 25 of 25 | 0 | 6.6 / 12.1 |
+| Everybody at once, 60 model calls a minute | 100 | 60 of 100 | 0 (40 told no) | 3.8 / 5.3 | 100 of 100 | 0 | 10.0 / 97.2 |
+| 10 people send two texts a second; the other 90 | 100 | 17 of 117 | 48 | 3.4 / 4.3 | 105 of 105 | 0 | 3.3 / 4.5 |
+| One person's files take 15 s each; the other 24 | 25 | 99 of 99 | 0 | 47.7 / 60.8 | 108 of 108 | 0 | 3.5 / 4.9 |
+| Process killed three times | 25 | 42 of 60 | 12 | 3.5 / 4.9 | 52 of 68 | 0 (16 told to resend) | 3.7 / 5.1 |
+| 16% of sends fail, 15% of events come twice | 25 | 62 of 64 | 0 (2 told) | 3.3 / 82.4 | 59 of 59 | 0 | 3.6 / 4.8 |
+| Three 9 MB voice notes each | 25 | 0 of 25, 57 out-of-memory kills in a row | 0 | none | 25 of 25, 1 kill (3 in another run) | 0 | 232 / 267 |
+| 200 s at four texts a minute each | 25 | 244 of 428 | 141 | 1.8 / 2.6 | 457 of 457 | 0 | 1.7 / 2.7 |
+
+- In every run, before and after: no text or reply reached another person, no text was answered twice, no message was sent twice. Two answers came out of order before (the run with failing sends), none after.
+- Memory: 118 to 135 MB of its own in the runs with text only. Over the 200 s the heap stayed at 42 to 43 MB, so nothing piles up at that scale; hours were not run.
+- Each text cost about 30 ms of processor time and 5 waits for the disk (before: about 115 ms and 26 at 25 people, 212 ms at 100).
+- "Everybody at once" with a model without limits got slower on purpose: 12 turns run at a time instead of 79.
+
+**Not shown:** Photon's real limits, delays and repeats; how fast the real free models answer and how many calls a day they give; a real phone; the 1 GB server's disk and processor; more than the free plan's 25 seats; anything longer than four minutes.
+
+Re-run: `npm run load:imessage -- steady flood kill --users 25 --rate 2 --seconds 45 --limit-mb 180` (local, $0; the memory limit needs Linux and root).

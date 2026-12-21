@@ -67,8 +67,9 @@ async function setup(t: TestContext, o: { mode?: "operator" | "public"; capacity
     return { status: res.status, body: await res.json() as { line?: string; phrase?: string; url?: string; error?: string } };
   };
   let seq = 0;
-  const text = async (phone: string, content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
-    const id = `pho_evt_${++seq}`;
+  const text = async (phone: string, content: Record<string, unknown>, extra: Record<string, unknown> = {}, again = false) => {
+    if (!again) seq++; // again: Photon delivers the last event once more
+    const id = `pho_evt_${seq}`;
     const common = { projectId, platform: "imessage" };
     const user = "pho_usr_" + phone.slice(-4);
     const body = JSON.stringify({ id, type: "message.received", data: { projectId, object: {
@@ -122,6 +123,18 @@ test("the phrase pairs the phone, the welcome goes out, and later texts are answ
   const before = s.sent.length;
   assert.equal(await s.text(friend, { type: "text", text: "hi" }), 204);
   await s.settle();
+  assert.equal(s.sent.length, before);
+});
+
+test("E-1166: the start phrase delivered twice is not answered as a request the second time", async (t) => {
+  const s = await setup(t);
+  const { body } = await s.start(me);
+  await s.text(me, { type: "text", text: body.phrase });
+  await s.settle();
+  const before = s.sent.length;
+  assert.equal(await s.text(me, { type: "text", text: body.phrase }, {}, true), 204);
+  await s.settle();
+  assert.equal(s.asked.length, 0, "the phrase never reaches a model");
   assert.equal(s.sent.length, before);
 });
 

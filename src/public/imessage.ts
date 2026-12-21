@@ -69,6 +69,8 @@ export interface PilotConfig {
   webhookSecret: string;
   /** Seats the pilot may hold at once, pending assignments included (Photon Free: 25). */
   capacity?: number;
+  /** Load tests only (scripts/load-imessage-server.ts): a line larger than the free plan's 25 seats. index.ts never sets it. */
+  seatCeiling?: number;
   /** Operator mode: the only handles that may start (the operator's own test phones). */
   testHandles?: readonly string[];
 }
@@ -125,7 +127,7 @@ export function createIMessagePilot(o: {
   const now = o.now ?? Date.now;
   const log = o.log ?? (() => {});
   const request = o.request ?? globalThis.fetch;
-  const capacity = Math.min(Math.max(1, config.capacity ?? FREE_CAPACITY), FREE_CAPACITY);
+  const capacity = Math.min(Math.max(1, config.capacity ?? FREE_CAPACITY), config.seatCeiling ?? FREE_CAPACITY);
   const pendingMax = Math.max(3, Math.ceil(capacity * 0.4)); // unpaired seats: a flood of strangers' numbers cannot take every seat
   if (config.mode !== "operator" && config.mode !== "public") throw new Error("Invalid iMessage pilot mode.");
   if (!/^[\x21-\x7e]{16,512}$/.test(config.apiKey)) throw new Error("Invalid public Photon API key.");
@@ -548,6 +550,9 @@ export function createIMessagePilot(o: {
       if (event.content.type === "message.read") return false;
       const row = line(handleOf(event.binding.senderPhone));
       if (!row || row.state !== "active") return true;
+      // Photon may deliver an event twice. The start phrase (or HELP) handled here comes back when the line is already
+      // active: it stays here, where its receipt is, instead of being answered as a request (E-1166).
+      if (seen(receiptScope(event.eventId, event.messageId))) return true;
       const command = event.content.type === "text" ? event.content.text.trim().toUpperCase() : "";
       return command === "STOP" || command === "HELP";
     },

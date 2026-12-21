@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
-const RETENTION_MS = 30 * 24 * 60 * 60_000;
-const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export const RETENTION_MS = 30 * 24 * 60 * 60_000;
+export const receiptDigest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export interface PhotonWork {
   chat: string;
@@ -12,16 +12,8 @@ export interface PhotonWork {
   parentMessageId?: string;
 }
 
-export type RecordPhotonReceipt = (scope: string, eventId: string, messageId: string, now: number, work?: PhotonWork) => boolean;
-
-
-/** Only verified owner events reach this ledger. It stores hashed identifiers and no message content. */
-export function photonReceipts(file: string): RecordPhotonReceipt {
-  return (scope, eventId, messageId, now, work) => {
-    const db = new DatabaseSync(file);
-    try {
-      db.exec(`
-        PRAGMA busy_timeout = 1000;
+/** The tables of a line's receipts and inbox: the owner's line below, the public line in src/public/imessage-inbox.ts. */
+export const RECEIPT_TABLES = `
         CREATE TABLE IF NOT EXISTS photon_receipts (
           event TEXT PRIMARY KEY,
           message TEXT NOT NULL UNIQUE,
@@ -30,12 +22,22 @@ export function photonReceipts(file: string): RecordPhotonReceipt {
         CREATE INDEX IF NOT EXISTS photon_receipts_received_at ON photon_receipts(received_at);
         CREATE TABLE IF NOT EXISTS photon_inbox (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, payload TEXT NOT NULL, received_at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS photon_inbox_chat ON photon_inbox(chat, id);
-      `);
+`;
+
+export type RecordPhotonReceipt = (scope: string, eventId: string, messageId: string, now: number, work?: PhotonWork) => boolean;
+
+
+/** Only verified owner events reach this ledger. It stores hashed identifiers and no message content. */
+export function photonReceipts(file: string): RecordPhotonReceipt {
+  return (scope, eventId, messageId, now, work) => {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("PRAGMA busy_timeout = 1000;" + RECEIPT_TABLES);
       db.prepare("DELETE FROM photon_receipts WHERE received_at < ?").run(now - RETENTION_MS);
       db.exec("BEGIN IMMEDIATE");
       db.prepare("DELETE FROM photon_inbox WHERE received_at < ?").run(now - RETENTION_MS);
       const accepted = db.prepare("INSERT OR IGNORE INTO photon_receipts VALUES (?, ?, ?)")
-        .run(digest([scope, eventId]), digest([scope, messageId]), now).changes === 1;
+        .run(receiptDigest([scope, eventId]), receiptDigest([scope, messageId]), now).changes === 1;
       if (accepted && work) db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, JSON.stringify(work), now);
       db.exec("COMMIT");
       return accepted;

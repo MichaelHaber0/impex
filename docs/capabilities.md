@@ -340,6 +340,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   exactly 0, owner-reviewed terms for end users in `IMPEX_PUBLIC_PROVIDERS`, atomic user + provider-account pools; no
   override), fair durable `JobQueue`, operator `/admin/*` with counts only, encrypted backups, `/app` UI,
   `scripts/load-public.ts`.
+- The public iMessage line under load (ADR-0305, simulated only): `scripts/load-imessage.ts` (`npm run load:imessage`) counts loss, duplicates,
+  order, mix-ups, waiting time and memory for up to 100 simulated people, with floods, faults, slow and large files and kills;
+  `src/public/imessage-inbox.ts` keeps a message until its answer is written; sending in order in `src/photon/delivery.ts` (`ordered`).
 - Native email (ADR-0171, `src/public/mail/`, `docs/native-email.md`): every public account gets a permanent private address on our
   domain, a mailbox (inbox, sent, drafts, trash, spam, archive, threads, blinded search, sealed bodies, per-account quota) and
   mail tools (read, search, summarize, organize, draft, send after the user's plain approval, follow-up reminders written by code).
