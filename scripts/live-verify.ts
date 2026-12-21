@@ -74,6 +74,14 @@ async function fetchSchedule(): Promise<unknown> {
 /** The address as a saved report may show it: this computer's, never a server's (the report lands in the repository). */
 export const shownBase = (base: string): string => (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(base) ? base : "another address (--url)");
 
+/** The rows of a saved report without the server they were asked of: an error text repeats its name or number. */
+export function withoutServer(text: string, base: string): string {
+  if (shownBase(base) === base) return text;
+  let host = "";
+  try { host = new URL(base).hostname; } catch { /* not an address: only the text itself goes */ }
+  return [base, host].filter(Boolean).reduce((t, x) => t.split(x).join("[server]"), text).replace(/\b(?!127\.)\d{1,3}(?:\.\d{1,3}){3}\b/g, "[address]");
+}
+
 /** What a test replaces: the clock of the notification wait, and where the official Node schedule comes from. */
 export interface Deps { pollMs?: number; settleMs?: number; limitMs?: number; schedule?: () => Promise<unknown>; log?: (line: string) => void }
 
@@ -143,10 +151,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
           if (goal && goal.status !== "active") break;
           await new Promise((r) => setTimeout(r, deps.pollMs ?? 10_000));
         }
-        if (goal?.status === "active") {
+        if (!goal || goal.status === "active") {
           // Its own test goal must not keep working, or notify him, after this run has given up on it.
           const stopped = await fetch(`${base}/v1/manage`, { method: "POST", headers, body: JSON.stringify({ kind: "goal", action: "cancel", id }), signal: AbortSignal.timeout(30_000) }).then((r) => r.ok, () => false);
-          return fail(`the goal was still working after ${opts.limitMin} minutes (${stopped ? "it was cancelled" : "it could not be cancelled: cancel it in the window"})`);
+          return fail(`the goal was ${goal ? "still working" : "not in IMPEX's list"} after ${opts.limitMin} minutes (${stopped ? "it was cancelled" : "it could not be cancelled: cancel it in the window"})`);
         }
         // The courier writes its history a moment after the goal ends.
         await new Promise((r) => setTimeout(r, deps.settleMs ?? 15_000));
@@ -178,7 +186,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
   if (opts.report) {
     const file = path.join(root, "docs", "evals", `live-verify-${new Date().toISOString().slice(0, 10)}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `# Live verification ${new Date().toISOString()}\n\nNode ${process.versions.node}, IMPEX at ${shownBase(base)}. Written by \`npm run live:verify -- --report\`; every row is something observed on this machine.\n\n${markdownTable(rows)}\n`);
+    fs.writeFileSync(file, `# Live verification ${new Date().toISOString()}\n\nNode ${process.versions.node}, IMPEX at ${shownBase(base)}. Written by \`npm run live:verify -- --report\`; every row is something observed on this machine.\n\n${withoutServer(markdownTable(rows), base)}\n`);
     log(`\nReport: ${file}`);
   }
   return exitCode(rows);

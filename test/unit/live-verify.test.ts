@@ -13,7 +13,7 @@ import {
   ask, apiFacts, assessDoctor, assessNotification, assessResearch, assessSite, compareVersions, currentLts, exitCode, findFile, groqCheck, healthCheck,
   nodeCheck, ownerEmailsCheck, renderTable, scrub, type Row,
 } from "../../scripts/live-verify-lib.ts";
-import { CHECK_IDS, main, parseArgs, runDoctor, shownBase } from "../../scripts/live-verify.ts";
+import { CHECK_IDS, main, parseArgs, runDoctor, shownBase, withoutServer } from "../../scripts/live-verify.ts";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 const step = (tool: string, o: Partial<StepRecord> = {}): StepRecord => ({ tool, input: {}, ok: true, output: "", latencyMs: 1, ...o });
@@ -311,7 +311,7 @@ async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => 
         fs.writeFileSync(path.join(dataDir, "notify-history.json"), JSON.stringify({ entries: [entry()] }));
         return send({ ok: true, text: 'Started goal [g_1] "Live verification". The first work session begins within a minute.' });
       }
-      if (req.url === "/v1/overview") return send({ goals: [{ id: "g_1", status: stub.goal ?? "done", notes: "done" }] });
+      if (req.url === "/v1/overview") return send({ goals: stub.goal === "unlisted" ? [] : [{ id: "g_1", status: stub.goal ?? "done", notes: "done" }] });
       return send({ error: "Not found." }, 404);
     });
   });
@@ -353,6 +353,9 @@ test("report: an address given with --url is not written into the repository's d
   assert.equal(shownBase("http://127.0.0.1:7700"), "http://127.0.0.1:7700");
   assert.equal(shownBase("http://localhost:7700"), "http://localhost:7700");
   assert.equal(shownBase("https://my-server.example.com"), "another address (--url)");
+  const rows = "https://my-server.example.com/health did not answer (getaddrinfo ENOTFOUND my-server.example.com); connect ECONNREFUSED 203.0.113.7:443";
+  assert.equal(withoutServer(rows, "https://my-server.example.com"), "[server]/health did not answer (getaddrinfo ENOTFOUND [server]); connect ECONNREFUSED [address]:443");
+  assert.equal(withoutServer("http://127.0.0.1:7700/health did not answer", "http://127.0.0.1:7700"), "http://127.0.0.1:7700/health did not answer");
 });
 
 test("run: a goal that does not end in time is cancelled, so nothing keeps working or notifies later (E-1186)", async () => {
@@ -362,6 +365,15 @@ test("run: a goal that does not end in time is cancelled, so nothing keeps worki
     assert.match(out, /^FAIL +live: notification .*still working.*cancelled/m);
     assert.equal(code, 1);
     assert.deepEqual(stub.managed!.map((m) => [m.action, m.id]), [["add", undefined], ["cancel", "g_1"]]);
+  });
+});
+
+test("run: a test goal IMPEX never lists is cancelled too (E-1186)", async () => {
+  const stub: Stub = { site: "good", headers: [], goal: "unlisted", managed: [] };
+  await withStubImpex(stub, async (url, dataDir) => {
+    const { out } = await runMain(["--only", "live-notify", "--url", url], dataDir, {}, 40);
+    assert.match(out, /^FAIL +live: notification/m);
+    assert.deepEqual(stub.managed!.map((m) => m.action), ["add", "cancel"]);
   });
 });
 
