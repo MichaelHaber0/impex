@@ -36,6 +36,7 @@ test("E-1030 review: data_table's guard never throws on odd steps and still read
   const table = find(dataTools({ workspace: ws }), "data_table");
   for (const steps of ['[{"op":"join","file":"x.csv"}]', null, 7, [null, 3, "x", { op: 5 }], { op: "join", file: "downloads/p.csv" }]) {
     assert.doesNotThrow(() => table.untrustedFor!({ file: "downloads/leads.csv", steps }));
+    assert.equal(table.untrustedFor!({ file: "customers.csv", steps: '[{"op":"join","file":"downloads/p.csv","on":"a"}]' }), true, "text steps are read by the guard itself");
     assert.equal(table.untrustedFor!({ file: "downloads/leads.csv", steps }), true);
     assert.equal(table.untrustedFor!({ file: "customers.csv", steps }), false);
   }
@@ -102,6 +103,9 @@ test("E-1030 review: through the real loop, a downloaded table taints the task a
     assert.equal(await run(path.join(base, "downloads", "leads.csv"), undefined), true);
     assert.equal(await run(path.join(base, "downloads", "leads.csv"), '[{"op":"limit","n":1}]'), true, "text steps do not hide the file");
     assert.equal(await run(path.join(base, "mine.csv"), '[{"op":"limit","n":1}]'), false);
+    const join = `[{"op":"join","file":${JSON.stringify(path.join(base, "downloads", "leads.csv"))},"on":"name"}]`;
+    assert.equal(await run(path.join(base, "mine.csv"), join), true, "his own table joined with a downloaded one, steps sent as text, is tainted");
+    assert.equal(await run(path.join(base, "mine.csv"), [{ op: "join", file: path.join(base, "downloads", "leads.csv"), on: "name" }]), true);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

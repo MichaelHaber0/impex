@@ -41,6 +41,8 @@ test("E-1030: the lookups left trusted by design are still in the app and still 
   try {
     for (const n of TRUSTED_BY_DESIGN) assert.ok(t.app.tools.get(n), `${n} is no longer a tool: update TRUSTED_BY_DESIGN`);
     assert.deepEqual(TRUSTED_BY_DESIGN.filter((n) => THIRD_PARTY.includes(n)), [], "a tool is in both lists");
+    const marked = TRUSTED_BY_DESIGN.filter((n) => t.app.tools.get(n)!.untrustedOutput === true);
+    assert.deepEqual(marked, [], "a lookup listed as trusted now taints: move it to THIRD_PARTY with its reason, or take the mark off");
   } finally {
     t.app.close();
   }

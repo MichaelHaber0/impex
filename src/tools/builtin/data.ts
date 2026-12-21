@@ -435,7 +435,9 @@ export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-
     untrustedOutput: true,
     untrustedFor: (i) => {
       // Whatever shape the model sent: this guard must never throw, and a doubt counts as outside text.
-      const steps: unknown[] = Array.isArray(i.steps) ? i.steps : [];
+      let raw: unknown = i.steps;
+      if (typeof raw === "string" && raw.length <= 200_000) { try { raw = JSON.parse(raw); } catch { /* not a list: no join file to read */ } }
+      const steps: unknown[] = Array.isArray(raw) ? raw : [];
       const joined = steps.map((s) => (s && typeof s === "object" && (s as { op?: unknown }).op === "join" ? (s as { file?: unknown }).file : undefined));
       return [i.file, ...joined].some((f) => typeof f === "string" && thirdPartyIn(opts.workspace, resolve(f)));
     },
