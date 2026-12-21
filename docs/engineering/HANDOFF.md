@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-18: drafts on auto, real data folder for phone files, honest search failure (Claude Code, branch claude/project-thread-96ydxr, draft PR; ADR-0287, E-1010..E-1012)
+- Changed: `Tool.draftOnly` + `governor.ts` + `email_draft` (E-97); `forbiddenPcFile`/`createPhoneFiles` `ownDirs` from `config.dataDir` in `src/pc-files.ts`, `src/http/server.ts` (E-448); `UNAVAILABLE` text in `web-search.ts` (E-95).
+- Verified: each new test failed first (`email-tools`, `pc-control`, `web-search` unit tests); `npm run check` result in the PR. Mocked only.
+- Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
+- Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
+
 ## 2026-12-18: red Windows site-builder tests on main (Claude Code, branch claude/project-thread-eyo9zx, draft PR; ADR-0290, E-1040..E-1042)
 - Changed: `src/sitebuilder/runner.ts` (`navMark`/`settle`/`reload`, `navigate` ends when the browser is gone), `flows.ts` (every step that can open a page waits for it), `.github/workflows/windows.yml` (site-builder paths), new `test/unit/sitebuilder-e1040.test.ts`.
 - Root causes (measured on Linux with a local server, no timeout raised, no test skipped): a click's next step read the new page half parsed; a stop that fell inside the 20/30 s load wait waited it out although Chrome was dead after 14 ms.

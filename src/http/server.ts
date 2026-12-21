@@ -223,7 +223,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const loginGuard = createLoginGuard(opts.loginGuard);
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
-  const phoneFiles = createPhoneFiles();
+  const phoneFiles = createPhoneFiles({ ownDirs: [path.resolve(app.config.dataDir)] });
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)

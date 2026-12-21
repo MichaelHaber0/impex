@@ -9,11 +9,11 @@ const EXT = "png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|m4a
 const WINDOWS_PATH = new RegExp(String.raw`(?<![A-Za-z0-9])[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n\x60]+\\)*[^\\/:*?"<>|\r\n\x60]+?\.(?:${EXT})(?![A-Za-z0-9])`, "gi");
 
 /** Full Windows paths of sendable files that a PC job's reply names (at most `max`, each once). */
-export function pcFilesIn(text: string, max = 3): string[] {
+export function pcFilesIn(text: string, max = 3, ownDirs: readonly string[] = []): string[] {
   const found = new Set<string>();
   for (const m of text.matchAll(WINDOWS_PATH)) {
     const p = m[0].trim();
-    if (!forbiddenPcFile(p)) found.add(p);
+    if (!forbiddenPcFile(p, ownDirs)) found.add(p);
     if (found.size >= max) break;
   }
   return [...found];
@@ -24,9 +24,21 @@ const SECRET_DIR = /[\\/](?:\.ssh|\.aws|\.azure|\.gnupg|\.git|node_modules|appda
 // IMPEX's own state folder: nothing in data\ travels, except the screenshots it takes for Michael.
 const OWN_DATA_DIR = /[\\/]impex[^\\/]*[\\/]data[\\/](?!screenshots[\\/])/i;
 
-/** A file that may never be sent to a phone, whatever asked (keys, credentials, browser stores, IMPEX's own state). */
-export function forbiddenPcFile(file: string): boolean {
+/** True when `file` lies inside `dir` (Windows rules: case and slash spelling do not matter). */
+function insideDir(file: string, dir: string): boolean {
+  const base = path.win32.normalize(dir).replace(/[\\/]+$/, "").toLowerCase();
+  if (!base || base === "." || /^[a-z]:$/.test(base)) return false; // a bare drive or nothing is not IMPEX's folder
+  return path.win32.normalize(file).toLowerCase().startsWith(base + "\\");
+}
+
+/**
+ * A file that may never be sent to a phone, whatever asked (keys, credentials, browser stores, IMPEX's own state).
+ * `ownDirs` are IMPEX's real state folders (IMPEX_DATA_DIR): the name rule below guesses a folder called `impex*\data`
+ * and misses one that was moved (E-448 / E-1011). Screenshots IMPEX took for Michael stay sendable.
+ */
+export function forbiddenPcFile(file: string, ownDirs: readonly string[] = []): boolean {
   const norm = file.replace(/\//g, "\\");
+  if (ownDirs.some((dir) => insideDir(norm, dir) && !insideDir(norm, path.win32.join(dir, "screenshots")))) return true;
   return SECRET_NAME.test(path.win32.basename(norm)) || SECRET_DIR.test(norm + "\\") || OWN_DATA_DIR.test(norm) || /\.\.[\\/]/.test(norm);
 }
 
@@ -43,6 +55,8 @@ export interface PhoneFilesOptions {
   now?: () => number;
   /** How long a file named in a report stays fetchable. */
   ttlMs?: number;
+  /** IMPEX's own state folders on this PC (its data folder): nothing inside them travels, even through a link. */
+  ownDirs?: readonly string[];
   realpath?: (file: string) => Promise<string>;
   stat?: (file: string) => Promise<{ isFile(): boolean; size: number }>;
   read?: (file: string) => Promise<Buffer>;
@@ -56,6 +70,7 @@ export type PhoneFileAnswer = { status: 200; bytes: Buffer } | { status: 403 | 4
  */
 export function createPhoneFiles(o: PhoneFilesOptions = {}) {
   const now = o.now ?? Date.now;
+  const own = o.ownDirs ?? [];
   const ttl = o.ttlMs ?? 30 * 60_000;
   const offered = new Map<string, number>();
   const realpath = o.realpath ?? ((file: string) => import("node:fs/promises").then((m) => m.realpath(file)));
@@ -65,7 +80,7 @@ export function createPhoneFiles(o: PhoneFilesOptions = {}) {
     /** Remember the files this report names; returns how many. */
     offer(text: string): number {
       for (const [key, until] of offered) if (until < now()) offered.delete(key);
-      const names = pcFilesIn(text, 5);
+      const names = pcFilesIn(text, 5, own);
       for (const name of names) offered.set(pathKey(name), now() + ttl);
       while (offered.size > 100) offered.delete(offered.keys().next().value!);
       return names.length;
@@ -73,10 +88,10 @@ export function createPhoneFiles(o: PhoneFilesOptions = {}) {
     async take(file: string): Promise<PhoneFileAnswer> {
       const until = offered.get(pathKey(file));
       if (!file || !until || until < now()) return { status: 404, error: "That file was not named in a phone job's report." };
-      if (forbiddenPcFile(file)) return { status: 403, error: "That file is never sent." };
+      if (forbiddenPcFile(file, own)) return { status: 403, error: "That file is never sent." };
       try {
         const real = await realpath(file);
-        if (forbiddenPcFile(real)) return { status: 403, error: "That file is never sent." };
+        if (forbiddenPcFile(real, own)) return { status: 403, error: "That file is never sent." };
         const info = await stat(real);
         if (!info.isFile()) return { status: 404, error: "That is not a file." };
         if (info.size > 10 * 1024 * 1024) return { status: 413, error: "That file is larger than 10 MB." };
