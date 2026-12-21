@@ -9,7 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
-| iPhone control over USB at $0 (owner 2026-12-21, ADR-0315, E-1200..E-1202) | Claude | review | branch `claude/project-thread-si791c`; `test/unit/iphone.test.ts`; mocked only; next: setup on the owner's phone, then a live check |
+| Lookups that print others' text taint the task (E-175 as E-1030), tool input help (E-327 as E-1031), vault hardening proposal (E-444, ADR-0289) | Claude | review | branch `claude/project-thread-q9lirj`, draft PR; `taint-lookups.test.ts`, `tool-input-help.test.ts`; mocked only; E-444 is words only, waits on the owner |
 | Invented and unbound recipients: E-256 (P1), E-131 (plan item 1 of 2026-12-16; ADR-0280, E-900..E-907) | Claude | review | branch `claude/project-thread-b2dem4`; `test/unit/recipients-e256-e131.test.ts`, reliability `invented-recipient-*`; mocked only; next: Codex review, owner merge |
 | Coverage gate on four critical modules, dead files, settings rows (plan 2026-12-16 item 7: E-417, E-414, E-415) | Claude | review | branch `claude/project-thread-ukvbhc`, draft PR; four new test files, all four modules 95% or more branches; tests and deletions only |
 | Memory, research engine, business review package, lessons from fixed mistakes, cross-project links (ADR-0255..0259, E-790..E-817) | Claude | review | branch `claude/project-thread-s5fvmd`; `test/unit/{memory-topics,public-memory-lifecycle,research-engine,corrections,memory-links}.test.ts`, `test/unit/business-os/review-package.test.ts`; mocked only, not deployed |
@@ -45,6 +45,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | E-85/E-89: paid tools (ask_chatgpt) never run unless `IMPEX_PAID_SERVICES` names them, whatever the budget; one paid-service rule | Claude | review | PR #69, branch `claude/project-thread-e133je`; `test/unit/paid-services-e85.test.ts`; next: Codex review, owner merge |
 | Adaptive user memory and communication (owner spec 2026-12-09; E-210 to E-212, ADR-0135) | Claude | review | branch `claude/project-thread-yf38iu`; `npm run eval:adaptive`, `test/unit/adaptive-memory.test.ts`; next: independent review, owner Merge |
 | Fix the live web-UI audit findings E-115 to E-120 (owner's request) | OpenCode | review (draft PR #86) | branch `opencode-qa-live-ui-fixes`; `docs/audit/2026-12-06-webui-live-audit.md` (EXP-1); `npm run check` in the PR; next: Claude/Codex review, owner restarts the app |
+| iPhone control over USB at $0 (owner 2026-12-21, ADR-0315, E-1200..E-1202) | Claude | review | branch `claude/project-thread-si791c`; `test/unit/iphone.test.ts`; mocked only; next: setup on the owner's phone, then a live check |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
 Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every

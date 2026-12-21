@@ -21,7 +21,7 @@ Format:
 - Changed: `src/iphone/` (USB service protocol, WebDriverAgent client, screen as text, link, three tools), `src/cli/iphone.ts` (`npm run iphone`), `Tool.interaction.requires`/`composes` in `src/governor*.ts`, scope `phone`, `IMPEX_IPHONE`, intent words, `docs/iphone-control.md`.
 - Verified (mocked): `test/unit/iphone.test.ts` against a pretend USB service and phone; `npm run check` result in the PR.
 - Not verified: anything on a real iPhone; the PC did not answer, so what is installed there is unknown.
-- Open: owner does the phone setup, then the live check (E-1200). Deploy the PC before the server (scope list). Feature freeze to 2026-12-25: do not merge before. Next free here: E-1203, ADR 0316.
+- Open: owner does the phone setup, then the live check (E-1200). Deploy the PC before the server (scope list). Feature freeze to 2026-12-25: do not merge before. Next free here: E-1204, ADR 0316.
 
 ## 2026-12-21: review fix for PR 175 phone-file rule, E-1013 (Claude Code, branch claude/project-thread-96ydxr-review, draft PR)
 - Changed: `ownDirSpellings` (data folder as configured and as the disk resolves it) in `src/pc-files.ts`, used in `src/http/server.ts`; the E-1011 test now uses `.json` and counts what `offer` returns (the first version passed vacuously).
@@ -48,6 +48,13 @@ Format:
 - Verified: each new test failed first (`email-tools`, `pc-control`, `web-search` unit tests); `npm run check` result in the PR. Mocked only.
 - Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
 - Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
+
+## 2026-12-18: taint for the lookups of E-175, tool input help for E-327, vault proposal for E-444 (Claude Code, branch claude/project-thread-q9lirj, draft PR; E-1030, E-1031, ADR-0289)
+- Changed: `data_table`, `list_dir`, `directions`, `air_quality`, `market_price` now mark their output untrusted (the two file tools by place, `thirdPartyIn` in `trust.ts`); four lookups stay trusted with the reason pinned in `taint-guard.test.ts`. `registry.ts`: a JSON text for an array or object is parsed on read-only tools; `Tool.inputExample` ends an invalid-input error (data_table has one). New `docs/decisions/0289-vault-hardening-proposal.md` (proposal only, no code).
+- Verified (mocked only): `taint-lookups.test.ts` fails 3 of 4 and `tool-input-help.test.ts` 3 of 5 without the fix; `npm run check` result is in the PR.
+- Not verified: whether free models now call `data_table` right; a live task that reads a downloaded table. PR 165 rewrites `thirdPartyPath` (temp folders) and edits the same files (`data.ts`, `pc.ts`, `trust.ts`) in other lines: expect a small merge, `thirdPartyIn` still holds after it.
+- Review fixes (OpenCode on 24485d4, all three real, tests failed before): `thirdPartyIn` for the root itself and for `..name` folders; the JSON-text repair reaches lists inside lists of records; data_table's taint guard never throws on odd `steps`. An integration test through the real loop is in `taint-lookups.test.ts`.
+- Open: E-444 needs the owner's word on step A (KDF recorded in the vault file). E-907, E-453 left (E-453 sits in the files PR 163 changes). Next free: E-1032, ADR 0290 (this thread's block E-1030..E-1039).
 
 ## 2026-12-18: forwarded chat text, sandbox Node gate, action-step evidence (Claude Code, branch claude/project-thread-onj3cl, draft PR; ADR-0286, E-980..E-983)
 - Changed: `src/chat/forwarded.ts` + Telegram and WhatsApp (forwarded text, caption, voice are held in `inbox/attachments/` and replaced by a note: never a command, approval answer or request, E-456); `src/workspace/sandbox.ts` `permissionModelPatched` (24.13.0, 25.3.0+, CVE-2025-55130) and a doctor warning (E-454); `src/brain/plan.ts` + `agent.ts` `okChanges`: a step "Send/Post/Publish/... the ..." needs a successful non-read-only tool step (E-194).
