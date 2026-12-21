@@ -96,6 +96,8 @@ export interface Tool<I = unknown> {
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
   untrustedFor?(input: I): boolean;
+  /** A worked example of the input (JSON text), shown only after a call with invalid input, never in the always-sent spec (E-1031). */
+  inputExample?: string;
   /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out).
    *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed. */
   askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string> }): boolean;
@@ -355,7 +357,19 @@ function repair(input: Record<string, unknown>, issues: z.core.$ZodIssue[], note
     return isPlainObject(o) ? o : undefined;
   };
   for (const i of issues) {
-    if (i.code === "unrecognized_keys") {
+    if (i.code === "invalid_type" && (i.expected === "array" || i.expected === "object") && i.path.length) {
+      // A list or object sent as JSON text (E-1031): only when the text parses to the shape the schema asks for.
+      const o = parentOf(i.path.slice(0, -1));
+      const key = i.path.at(-1) as string;
+      const text = o?.[key];
+      if (!o || typeof text !== "string" || text.length > 200_000) continue;
+      let v: unknown;
+      try { v = JSON.parse(text); } catch { continue; }
+      if (i.expected === "array" ? !Array.isArray(v) : !isPlainObject(v)) continue;
+      o[key] = v;
+      notes.push(`${i.path.join(".")} was text, read it as a ${i.expected === "array" ? "list" : "record"}`);
+      changed = true;
+    } else if (i.code === "unrecognized_keys") {
       const o = parentOf(i.path);
       if (!o) continue;
       for (const k of i.keys) delete o[k];
@@ -455,7 +469,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     if (parsed.success) return { ok: true, tool, data: parsed.data, ...(notes.length ? { note: `(${notes.join("; ")})` } : {}) };
     const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ");
     const accepted = describeInput(tool.jsonSchema ?? jsonSchema(tool.input));
-    return { ok: false, error: `Invalid input for ${tool.name}: ${issues}${accepted ? `. Accepted: ${accepted}` : ""}` };
+    return { ok: false, error: `Invalid input for ${tool.name}: ${issues}${accepted ? `. Accepted: ${accepted}` : ""}${tool.inputExample ? `. Example: ${tool.inputExample}` : ""}` };
   }
 
   const descriptions = new Map<string, string>();

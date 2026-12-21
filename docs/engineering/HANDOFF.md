@@ -31,6 +31,12 @@ Format:
 - Not verified / assumed: no model, PC, iMessage, Telegram, email, voice or public line was reached; nothing live; E-1045 not re-measured on the PC.
 - Open: owner runs `npm run live:verify` on the PC; deploy needs the owner's word. Next free: E-1046, ADR 0292.
 
+## 2026-12-18: taint for the lookups of E-175, tool input help for E-327, vault proposal for E-444 (Claude Code, branch claude/project-thread-q9lirj, draft PR; E-1030, E-1031, ADR-0289)
+- Changed: `data_table`, `list_dir`, `directions`, `air_quality`, `market_price` now mark their output untrusted (the two file tools by place, `thirdPartyIn` in `trust.ts`); four lookups stay trusted with the reason pinned in `taint-guard.test.ts`. `registry.ts`: a JSON text for an array or object is parsed on read-only tools; `Tool.inputExample` ends an invalid-input error (data_table has one). New `docs/decisions/0289-vault-hardening-proposal.md` (proposal only, no code).
+- Verified (mocked only): `taint-lookups.test.ts` fails 3 of 4 and `tool-input-help.test.ts` 3 of 5 without the fix; `npm run check` result is in the PR.
+- Not verified: whether free models now call `data_table` right; a live task that reads a downloaded table. PR 165 rewrites `thirdPartyPath` (temp folders) and edits the same files (`data.ts`, `pc.ts`, `trust.ts`) in other lines: expect a small merge, `thirdPartyIn` still holds after it.
+- Open: E-444 needs the owner's word on step A (KDF recorded in the vault file). E-907, E-453 left (E-453 sits in the files PR 163 changes). Next free: E-1032, ADR 0290 (this thread's block E-1030..E-1039).
+
 ## 2026-12-18: serve.ts boot test and start-up measurements (Claude Code, branch claude/project-thread-wi3f7z, draft PR; E-414)
 - Why: E-414 stayed open for one test: `src/cli/serve.ts` was never loaded by a test and a boot that provably makes no network call did not exist.
 - Changed: tests only. `test/unit/serve-boot.test.ts` (4 tests) and `test/unit/network-trap.ts` (preloaded into the child; refuses and logs every non-loopback fetch, socket connect and DNS lookup). No application code changed; no new E-id used (E-1000..E-1009 unused).

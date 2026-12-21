@@ -2,7 +2,7 @@
 // Off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor); the shell
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
-import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
+import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { spawn } from "node:child_process";
@@ -279,6 +279,8 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     name: "list_dir",
     description: `List a folder anywhere on ${where}: names, sizes, and which entries are folders.`,
     risk: "read_only",
+    untrustedOutput: true, // file names in a download or an unpacked archive are other people's text (E-175, E-1030)
+    untrustedFor: (i) => thirdPartyIn(opts.workspace, i.path),
     input: dirInput,
     async run({ path: p }) {
       const dir = path.resolve(p);

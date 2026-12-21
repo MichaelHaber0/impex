@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
 import { documentPlace, type PlaceOptions } from "./protected.ts";
+import { thirdPartyIn } from "./trust.ts";
 import { chartPage, chartSvg } from "./chart.ts";
 
 export type Cell = string | number | null;
@@ -437,6 +438,10 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
     risk: "read_only",
     riskFor: (i): Risk => ((i.file !== undefined && isSensitivePath(resolve(i.file))) || (i.save_as && isSensitivePath(resolve(i.save_as))) || (i.chart && isSensitivePath(resolve(i.chart.save_as))) ? "consequential" : i.save_as || i.chart ? "reversible" : "read_only"),
     group: DATA_GROUP,
+    inputExample: '{"file":"customers.csv","steps":[{"op":"dedupe","by":["email"]},{"op":"filter","column":"state","is":"=","value":"NY"},{"op":"sort","by":"revenue","desc":true}],"show":10}; ops: clean, filter, dedupe, select, drop, rename, sort, group, fill, join, limit, categorize; steps is a list, not text',
+    // Cells are text other people wrote when the file was downloaded or came from outside (E-175, E-1030); Michael's own files and csv text the model composed are not.
+    untrustedOutput: true,
+    untrustedFor: (i) => [i.file, ...(i.steps ?? []).map((s: { op: string; file?: string }) => (s.op === "join" ? s.file : undefined))].some((f) => typeof f === "string" && thirdPartyIn(opts.workspace, resolve(f))),
     input,
     async run(i) {
       // A list the model put together (seen live, 2026-12-03: with no file tool on the server, a lead list could not be saved).

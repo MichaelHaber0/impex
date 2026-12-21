@@ -223,6 +223,17 @@ export function inForeignRepo(p: string, o: TrustOptions = {}): boolean {
   return remotes.map(ownerOf).some((owner) => owner !== undefined && !own.includes(owner));
 }
 
+/**
+ * `thirdPartyPlace` for a path under a root IMPEX owns (its workspace): inside the root only the place within it counts
+ * (`downloads/...`), so a workspace that itself sits under a temp folder does not make all its files third-party (E-1030).
+ */
+export function thirdPartyIn(root: string, p: string, o: TrustOptions = {}): boolean {
+  const abs = path.resolve(p);
+  const rel = path.relative(path.resolve(root), abs);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return thirdPartyPlace(abs, o);
+  return thirdPartyPath(rel);
+}
+
 /** A place where others' text lands, or a repository cloned from someone else. */
 export function thirdPartyPlace(p: string, o: TrustOptions = {}): boolean {
   return thirdPartyPath(p) || inForeignRepo(p, o);

@@ -12,7 +12,17 @@ const THIRD_PARTY = [
   "read_file", "read_skill", "recall_past", "research_papers", "run_checks", "run_command", "run_tool", "search_skills",
   "shell", "team", "transcribe_audio", "translate", "ultracode", "web_act", "web_go", "web_read", "web_search",
   "wikipedia", "workspace_read", "workspace_run",
+  // E-1030 (E-175): other people's cells, file names and map or listing names
+  "data_table", "list_dir", "directions", "air_quality", "market_price",
 ];
+
+// E-1030 (E-175): lookups decided to stay trusted, each with the reason. A tool moves out of this list into THIRD_PARTY
+// the day it prints a field another person can write.
+//   get_weather      numbers and a weather code; the place printed is the one Michael asked for
+//   exchange_rate    numbers and currency codes he typed
+//   public_holidays  dates and names from a curated calendar (Nager.Date), no free-text field
+//   wayback          one archive.org address, shown to him and read with fetch_url (which taints)
+const TRUSTED_BY_DESIGN = ["get_weather", "exchange_rate", "public_holidays", "wayback"];
 
 test("E-174: every tool that returns third-party text still marks it untrusted (taints the task)", () => {
   const t = testApp({}, { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" });
@@ -21,6 +31,16 @@ test("E-174: every tool that returns third-party text still marks it untrusted (
     assert.deepEqual(missing, [], "a pinned tool is no longer in the app: rename it here, never drop it silently");
     const off = THIRD_PARTY.filter((n) => t.app.tools.get(n)!.untrustedOutput !== true);
     assert.deepEqual(off, [], "these tools return web, file, command or sub-agent text but no longer taint the task");
+  } finally {
+    t.app.close();
+  }
+});
+
+test("E-1030: the lookups left trusted by design are still in the app and still print no free text", () => {
+  const t = testApp({}, {});
+  try {
+    for (const n of TRUSTED_BY_DESIGN) assert.ok(t.app.tools.get(n), `${n} is no longer a tool: update TRUSTED_BY_DESIGN`);
+    assert.deepEqual(TRUSTED_BY_DESIGN.filter((n) => THIRD_PARTY.includes(n)), [], "a tool is in both lists");
   } finally {
     t.app.close();
   }
