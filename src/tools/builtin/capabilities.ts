@@ -16,7 +16,7 @@ export interface CapabilityFacts {
 
 /** Things Michael may ask for that need something only he can provide. */
 const NEEDS: Array<{ area: string; ready: (f: CapabilityFacts) => boolean; need: string }> = [
-  { area: "Email (read, send, watch, triggers)", ready: (f) => f.has.gmail, need: "Gmail access: run `npm run gmail-auth` on the PC once and sign in." },
+  { area: "Email (read, send, watch, triggers)", ready: (f) => f.has.gmail, need: "Gmail access: open Settings, Connectors, Google Account, Connect and sign in with Google (or say \"connect my Gmail\")." },
   { area: "Texts to your phone (SMS)", ready: (f) => f.has.sms, need: "A Twilio account (TWILIO_* keys)." },
   { area: "Telegram chats with IMPEX", ready: (f) => f.has.telegram, need: "A Telegram bot token (TELEGRAM_BOT_TOKEN)." },
   { area: "WhatsApp", ready: (f) => f.has.whatsapp, need: "Verified zero-cost messaging through the public WhatsApp service." },

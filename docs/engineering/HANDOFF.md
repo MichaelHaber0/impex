@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-21: IMPEX stops to wait for "continue" and other annoyances (Claude Code, branch claude/project-thread-0c1gje, draft PR; ADR-0300, E-1100..E-1103)
+- Changed: `src/brain/hesitation.ts` (coding verbs are work, `waitsForGoAhead`, `GO_AHEAD_NUDGE`), `src/brain/agent.ts` (go-ahead pauses sent back up to 3 times, limit stop says "say continue"), `src/http/web/app.js` + `app.css` (sign-in card takes the access key, no red bubble), Google tool error texts and the capability report (Settings, Connectors, not a terminal).
+- Verified: new tests `go-ahead-pause.test.ts` (scripted model; the two behaviour tests fail on main) and `signin-key.test.ts`; headless Chrome against `npm run serve` for the card (wrong key, right key, no page error); `npm run check` result in the PR. Mocked models only; nothing live, nothing deployed.
+- Not verified: that real free models now finish more jobs in one go (needs `eval:coding:live` on the PC). Open: interrupted tasks are not resumed by themselves after a restart (ADR-0300 says why). Next free: E-1104 in this block (E-1100..E-1139), ADR 0301 (block 0300..0309).
+
 ## 2026-12-21: review fixes for the merged QA pass (Claude Code, branch claude/qa-review-fixes-1221, draft PR; ADR-0291)
 - Why: the automated reviews of PR 180 arrived while it was merging. Real: `\\?\` prefix let a moved data folder's files through `forbiddenPcFile` (fixed, test failed before); probe used `URL.pathname` (Windows) and fetch folded `/../` (now `fileURLToPath` and a raw `http.request`); the junction symlink type on Windows; DEL/NEL address assertions; `.bak` assertion. Rejected with evidence: "late rejection crashes `settleWithin`" (Promise.race already handles it; test added, passes before and after).
 - Verified: tsc clean, qa-fuzz + boot-wait + pc-control tests, `qa:probe` 25/25. Not done: a boot-level test of `boot.ts` (the 72 s to 16 s real-boot measurement stands in; needs a refactor to test cheaply).

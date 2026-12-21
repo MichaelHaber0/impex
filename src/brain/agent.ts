@@ -18,7 +18,7 @@ import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvi
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
-import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
+import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
@@ -221,6 +221,7 @@ export function bounded(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
 /** Read-only calls of one turn that run at the same time (ADR-0125); a 1 GB server must not open 20 pages at once. */
 export const MAX_PARALLEL = 6;
 const MAX_NUDGES = 1; // verifier turns per task about the answer itself (a claim, a hand-back, a question)
+const MAX_GO_AHEAD_NUDGES = 3; // E-1101: sent back for stopping to wait for "continue", on top of MAX_NUDGES (a weak model does it again)
 // Open plan steps (E-128): sent back again each time the model made progress since the last such turn (a tool step
 // succeeded or a step was closed), at most once per possible step. One turn per task let a weak model that answers
 // early twice drop every step after the first ("IMPEX skips plan steps"). Without progress the task ends as before.
@@ -677,6 +678,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const deliverablesOf = () => (opts.unattended ? [] : deliverableStatus(objective, record.steps, canMakeFiles()));
   let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
+  let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
   let planNudges = 0; // verifier turns about open plan steps (E-128)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
@@ -1045,7 +1047,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           const led = report !== undefined ? ledBy(report, last) : undefined;
           text = report !== undefined
             ? `${led?.text ?? report}\n\n(Stopped at the ${limitHit}.${left})`
-            : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
+            : `Stopped: reached the ${limitHit} before finishing.${left} Say continue and I will pick it up where I left off.`;
           if (led) tail = led.note + uiTail();
         }
         text += tail;
@@ -1133,6 +1135,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
+        // E-1101: "Say continue and I'll do step 2" is the model's wish for a pause, not Michael's: back to work, up to three times,
+        // whatever else was sent back before (the shared nudge above is spent after one). Needs a tool that changes something.
+        const goAhead = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && goAheadNudges < MAX_GO_AHEAD_NUDGES && !limitReached()
+          && waitsForGoAhead(answer) && (canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; }))
+          ? GO_AHEAD_NUDGE : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepGate(record.steps) : undefined;
         if (gate && !gate.ok) {
@@ -1208,6 +1215,19 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           nudge = { role: "user", text: missingDeliverable, internal: true };
           newMessages.push(nudge);
           opts.logger.info("deliverable_gate", { taskId: record.id, nudge: deliverableNudges });
+          continue;
+        }
+        if (goAhead) {
+          newMessages.push({ ...assistant, internal: true }); // the pause is not shown in his conversation
+          draft = answer;
+          draftBy = r;
+          pieces.length = 0;
+          goAheadNudges += 1;
+          checking = "my answer";
+          record.nudged = true;
+          nudge = { role: "user", text: goAhead, internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("go_ahead_sent_back", { taskId: record.id, nudge: goAheadNudges });
           continue;
         }
         if (nudgeWith) {

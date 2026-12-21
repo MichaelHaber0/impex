@@ -24,7 +24,7 @@ test("the overview: groups, connections, sign-ins waiting, and only what is miss
 test("about one thing: what matches, and what is still needed", () => {
   assert.match(capabilityReport(facts(), "payments"), /Not yet: Payments, invoices, accounting, bank data/);
   assert.match(capabilityReport(facts(), "excel spreadsheet"), /I can: tables: CSV, Excel/);
-  assert.match(capabilityReport(facts({ gmail: false }), "email"), /Not yet: Email .*npm run gmail-auth/);
+  assert.match(capabilityReport(facts({ gmail: false }), "email"), /Not yet: Email .*Settings, Connectors, Google Account/);
   assert.match(capabilityReport(facts(), "juggling"), /build a tool for it/);
 });
 

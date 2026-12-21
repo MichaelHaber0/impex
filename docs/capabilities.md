@@ -154,6 +154,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   runnable step is sent back once (`handsBack`, ADR-0086).
 - A question about work his message already asks for (in the answer or an `ask_michael` pop-up) goes back to the model once;
   secrets, spending, deleting and, after outside text, addresses he never gave stay his (ADR-0110, `src/brain/hesitation.ts`).
+- An answer that stops to wait for him to say "continue" ("Say continue and I'll do step 2", "pausing here") goes back to the model
+  up to three times, coding verbs count as work requests, and the limit stop says "say continue" (ADR-0300, E-1100, E-1101).
+- The window's sign-in card takes the access key when no password exists (ADR-0300, E-1102); Google errors point to Settings, Connectors.
 - ADR-0087 (`docs/decisions/0087-user-directed-actions-are-not-asked-about.md`): on `auto`/`full` a call made after reading
   untrusted text still runs when everything it carries is in Michael's own words (UI clicks, key presses and navigation he
   asked for never prompt; page-written text, links, commands and sending/destroying controls he did not mention still ask;
