@@ -34,9 +34,10 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
      * Sends one whole reply. Each call is its own origin: the ledger's own retries reuse the stored key, so a reply is
      * never sent twice; a reply the hub sends again is a new reply. Throws only when Photon refused a part.
      */
-    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string } = {}): Promise<DeliveryState[]> {
+    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean } = {}): Promise<DeliveryState[]> {
       const origin = opts.origin ?? "reply:" + randomUUID();
-      let rendered = renderReply(text);
+      // `exact`: lines a shortcut on the phone reads (ADR-0316); nothing in them is Markdown.
+      let rendered: ReturnType<typeof renderReply> = opts.exact ? { messages: [text] } : renderReply(text);
       const contents: OutboundContent[] = [];
       if (rendered.file) {
         // Upload first: the opening says the full reply is attached, so it is only sent once the file exists.

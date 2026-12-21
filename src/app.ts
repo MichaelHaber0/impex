@@ -24,7 +24,7 @@ import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
-import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
+import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail, type Contact } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { deriveRecoveries } from "./memory/corrections.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
@@ -171,6 +171,8 @@ export interface App {
   config: Config;
   /** The owner's own iMessage line, once its channel runs (E-357): what the web chat can say about it. */
   imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
+  /** A saved contact by name, email or id: who a text from his iPhone goes to (ADR-0316). */
+  contactNamed(name: string): Contact | undefined;
   /** The record and review of Michael's own conversations (ADR-0185); absent when IMPEX_SESSION_LOG is off. */
   sessionLog?: SessionLog;
   /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
@@ -1675,7 +1677,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
-    mailAccounts, processes,
+    mailAccounts, processes, contactNamed: (name) => contacts.resolve(name),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
     get gmail() {

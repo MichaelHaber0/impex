@@ -1,0 +1,186 @@
+// What IMPEX can do on Michael's iPhone with nothing but the iPhone (ADR-0316). IMPEX texts one job to his own iMessage
+// line; a shortcut on the phone, started by that text, does it and texts "iPhone done <ref>" back. No computer, no app to
+// install, no key on the phone. iOS lets a shortcut run only the actions Apple offers, so this is a fixed list: it cannot
+// tap around inside other apps.
+//
+// A job is lines in fixed places, because a shortcut can split text by line and compare it, and little more:
+//   iPhone plan K7Q2M9        <- what the shortcut listens for; the code keeps anyone else's text from starting it
+//   alarm                     <- the action
+//   7:00 AM                   <- A
+//   Gym                       <- B
+//   -                         <- C
+//   H4TN                      <- the reference it sends back
+import { randomInt } from "node:crypto";
+import { z } from "zod";
+import { NotAttempted } from "../tools/outcome.ts";
+import { parseLocal } from "../scheduler/time.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
+
+export const PARTS = ["plan", "device", "reach"] as const;
+export type Part = (typeof PARTS)[number];
+
+export interface Job { part: Part; action: string; a?: string; b?: string; c?: string }
+
+/** What each shortcut can do, in Michael's words. */
+export const PART_ABOUT: Record<Part, string> = {
+  plan: "alarms, timers, reminders, calendar events and notes",
+  device: "Do Not Disturb, volume, brightness, flashlight, Low Power Mode, battery level and where the phone is",
+  reach: "texts from your own number and opening a link",
+};
+
+const STEPS: Record<Part, string[]> = {
+  plan: [
+    'alarm: create an alarm at the time in A, labeled B',
+    'timer: start a timer for A minutes',
+    'reminder: add a reminder titled A that alerts me at the date and time in B',
+    'event: add a calendar event titled A that starts at B and ends at C',
+    'note: create a note with the text A',
+  ],
+  device: [
+    'quiet: turn Do Not Disturb on if A is on, otherwise turn it off',
+    'volume: set the media volume to A percent',
+    'brightness: set the brightness to A percent',
+    'flashlight: turn the flashlight on if A is on, otherwise turn it off',
+    'power: turn Low Power Mode on if A is on, otherwise turn it off',
+    'battery: get the battery level and keep it as RESULT',
+    'where: get my current location and keep its address as RESULT',
+  ],
+  reach: [
+    'text: send the message B to the phone number A, without showing the compose sheet',
+    'open: open the URL A',
+  ],
+};
+
+/** The words Michael pastes into Shortcuts ("Describe a Shortcut", iOS 27): Apple's own builder makes the shortcut. */
+export function shortcutPrompt(part: Part, code: string): string {
+  const result = part === "device" ? ' followed by a space and RESULT if there is one' : "";
+  return [
+    `Make a shortcut named IMPEX ${part} that runs automatically, without asking, when I receive a message that contains "iPhone ${part} ${code}".`,
+    "Split the text of the received message by new lines. Line 2 is ACTION, line 3 is A, line 4 is B, line 5 is C, line 6 is REF.",
+    "Use If and Otherwise If on ACTION:",
+    ...STEPS[part].map((s) => `If ACTION is ${s}.`),
+    `For any other ACTION do nothing. After the If, always send the message "iPhone done" followed by a space and REF${result} to the sender of the received message, without showing the compose sheet.`,
+  ].join("\n");
+}
+
+const LETTERS = "ABCDEFGHJKMNPQRTUVWXYZ2346789"; // none that look alike in a text
+const letters = (n: number) => Array.from({ length: n }, () => LETTERS[randomInt(LETTERS.length)]!).join("");
+const oneLine = (s: string | undefined) => (s ?? "").replace(/[\s\u2028\u2029]+/g, " ").trim() || "-";
+
+export function jobText(job: Job, code: string, ref: string): string {
+  return [`iPhone ${job.part} ${code}`, job.action, oneLine(job.a), oneLine(job.b), oneLine(job.c), ref].join("\n");
+}
+
+const ANSWER = new RegExp(`^\\s*iPhone done ([${LETTERS}]{4})(?:[\\s:]+([\\s\\S]*))?$`, "i");
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const CLOCK = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const LOCAL = /^(\d{4})-(\d{2})-(\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** "17:05" as "5:05 PM": the form an iPhone reads whatever its 24-hour setting. */
+export function phoneClock(time: string): string {
+  const m = CLOCK.exec(time.trim());
+  if (!m) throw new NotAttempted(`"${time}" is not a time. Use 24-hour HH:MM, like 07:00.`);
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** "2026-12-22 17:00" (his local time) as "December 22, 2026 at 5:00 PM"; a date that does not exist or has passed is refused. */
+export function phoneDate(when: string, zone: string, now: number): string {
+  const m = LOCAL.exec(when.trim());
+  const [y, mo, d] = m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  const real = new Date(Date.UTC(y, mo - 1, d));
+  if (!m || real.getUTCMonth() !== mo - 1 || real.getUTCDate() !== d) throw new NotAttempted(`"${when}" is not a date and time. Use his local time as YYYY-MM-DD HH:MM.`);
+  if (parseLocal(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`, zone) < now) throw new NotAttempted(`${when} has already passed. Check the date and use a time that is still to come.`);
+  return `${MONTHS[mo - 1]} ${d}, ${y} at ${phoneClock(`${m[4]}:${m[5]}`)}`;
+}
+
+const stateSchema = z.object({
+  code: z.string().regex(/^[A-Z0-9]{6}$/).optional(),
+  parts: z.record(z.string(), z.object({ sentAt: z.string(), worksSince: z.string().optional() })).default({}),
+});
+type State = z.infer<typeof stateSchema>;
+
+export interface PhoneLink {
+  /** Where each part stands: never set up, words sent but nothing heard yet, or it has answered. */
+  state(part: Part): "none" | "sent" | "works";
+  /** Texts him the two setup messages for a part: what to do, then the words to copy on their own. */
+  setUp(part: Part): Promise<void>;
+  /** Sends one job and waits for the phone. `undefined`: it was sent and the phone has not said it is done. */
+  run(job: Job, signal?: AbortSignal): Promise<{ result: string } | undefined>;
+  /** An incoming text. True when it was the shortcut's answer, which is never a request to IMPEX. */
+  take(text: string): boolean;
+}
+
+export function createPhoneLink(o: { file: string; send: (text: string) => Promise<void>; now?: () => number; waitMs?: number }): PhoneLink {
+  const now = o.now ?? Date.now;
+  const store = jsonFile<State>(o.file, { parse: (d) => stateSchema.parse(objectOf(d)), empty: () => ({ parts: {} }), holds: "the iPhone shortcuts" });
+  const waiting = new Map<string, { part: Part; done?: (result: string) => void }>();
+  const code = () => {
+    const s = store.read();
+    if (s.code) return s.code;
+    const made = letters(6);
+    store.write({ ...s, code: made });
+    return made;
+  };
+  const state = (part: Part) => { const p = store.read().parts[part]; return !p ? "none" : p.worksSince ? "works" : "sent"; };
+  return {
+    state,
+    async setUp(part) {
+      const words = shortcutPrompt(part, code());
+      await o.send([
+        `This lets me use ${PART_ABOUT[part]} on your iPhone. You need iOS 27 with Apple Intelligence on.`,
+        "1. Touch and hold my next message and tap Copy.",
+        "2. Open Shortcuts, tap +, paste it where it says to describe a shortcut, and send it.",
+        "3. In the new shortcut, tap the first step and turn off Confirm Before Run.",
+        '4. Come back here and text me "test my iPhone". If your iPhone asks, tap Always Allow.',
+      ].join("\n"));
+      await o.send(words);
+      const s = store.read();
+      store.write({ ...s, parts: { ...s.parts, [part]: { sentAt: new Date(now()).toISOString() } } });
+    },
+    async run(job, signal) {
+      if (state(job.part) === "none") throw new NotAttempted(`The "${job.part}" shortcut is not on his iPhone yet, so nothing was sent. Call iphone_setup with part "${job.part}" first.`);
+      let ref = letters(4);
+      while (waiting.has(ref)) ref = letters(4);
+      const entry: { part: Part; done?: (result: string) => void } = { part: job.part };
+      waiting.set(ref, entry);
+      if (waiting.size > 200) waiting.delete(waiting.keys().next().value!);
+      let timer: NodeJS.Timeout | undefined;
+      let stop: (() => void) | undefined;
+      try {
+        const answered = new Promise<{ result: string } | undefined>((resolve) => {
+          entry.done = (result) => resolve({ result });
+          stop = () => resolve(undefined);
+          signal?.addEventListener("abort", stop, { once: true });
+        });
+        await o.send(jobText(job, code(), ref));
+        if (signal?.aborted) return undefined;
+        timer = setTimeout(() => stop!(), o.waitMs ?? 30_000);
+        return await answered;
+      } catch (e) {
+        waiting.delete(ref);
+        throw e;
+      } finally {
+        clearTimeout(timer);
+        if (stop) signal?.removeEventListener("abort", stop);
+        delete entry.done; // a late answer is still recognised, and still proves the shortcut works
+      }
+    },
+    take(text) {
+      // Setup done a second time: the words he pastes hold the start phrase too, so the shortcut he has answers them.
+      if (/^\s*iPhone done (?:If ACTION is|For any other ACTION)/.test(text)) return true;
+      const m = ANSWER.exec(text);
+      if (!m) return false;
+      const ref = m[1]!.toUpperCase();
+      const entry = waiting.get(ref);
+      if (!entry) return true; // from before a restart, or a repeat: still not a request
+      waiting.delete(ref);
+      const s = store.read();
+      const p = s.parts[entry.part];
+      if (p && !p.worksSince) store.write({ ...s, parts: { ...s.parts, [entry.part]: { ...p, worksSince: new Date(now()).toISOString() } } });
+      entry.done?.(oneLine(m[2]).slice(0, 300));
+      return true;
+    },
+  };
+}

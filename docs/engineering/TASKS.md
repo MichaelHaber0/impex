@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| The owner's iPhone through Shortcuts, no computer (ADR-0316, E-1203..E-1205; replaces closed PR 186) | Claude | review | branch `claude/project-thread-si791c`, draft PR; `test/unit/iphone-jobs.test.ts`; pretend iPhone only; next: merge and deploy on the owner's word, then the live check E-1204 |
 | Interrupted tasks go on by themselves after a restart, nothing outside done twice (ADR-0301, E-1140..E-1146) | Claude | review | branch `claude/project-thread-q903fk`, contains PR 182; `test/unit/resume.test.ts`, `failure-injection.test.ts` (real kills); not live, not deployed |
 | Live-verification runbook for the PC after a deploy: one table, three live acceptance tests again (ADR-0288, E-1020..E-1025) | Claude | review | branch `claude/project-thread-r43f5h`, draft PR; `test/unit/live-verify.test.ts`; `npm run live:verify -- --quick` ran in a container; never run on the PC, needs the owner's deploy word |
 | Business analyses on real-shaped exports: column names and map, title lines, Debit/Credit, dates, shop line items, `ledgerSign`, competitor prices and renames (plan item 8, E-850..E-852, E-854, E-970..E-973) | Claude | review | branch `claude/project-thread-9w33u6`; `test/unit/bizops-exports.test.ts`; synthetic fixtures only, no real export (E-856 stays owner-side) |
