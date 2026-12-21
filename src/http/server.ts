@@ -24,7 +24,7 @@
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
 import { opsSnapshot } from "../ops/snapshot.ts";
-import { createPhoneFiles } from "../pc-files.ts";
+import { createPhoneFiles, ownDirSpellings } from "../pc-files.ts";
 import { startPhotonChannel } from "../photon/channel.ts";
 import { acceptRemoteReview } from "../sessionlog/index.ts";
 import { photonReceipts } from "../photon/receipts.ts";
@@ -223,7 +223,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const loginGuard = createLoginGuard(opts.loginGuard);
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
-  const phoneFiles = createPhoneFiles();
+  const phoneFiles = createPhoneFiles({ ownDirs: ownDirSpellings(path.resolve(app.config.dataDir)) });
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)

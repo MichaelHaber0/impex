@@ -6,6 +6,7 @@ import path from "node:path";
 // load config, build the app, work out which interfaces are configured, start them, stop on Ctrl+C.
 import { connectMcp, createApp, type App } from "../app.ts";
 import { writeSessionPointer } from "../sessionlog/index.ts";
+import { MCP_BOOT_WAIT_MS, settleWithin } from "./boot-wait.ts";
 import { loadEnvFile } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
@@ -329,23 +330,32 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       if (!part) throw new ConfigError(SETUP[only]);
       parts = { [only]: part };
     }
-    const mcp = await connectMcp(a, config.mcpConfigFile).catch((e: unknown) => {
+    const mcpWork = connectMcp(a, config.mcpConfigFile).catch((e: unknown) => {
       warn(a.logger.redact(e instanceof Error ? e.message : String(e)));
       return { connected: [], failed: [] };
     });
+    const report = (m: { connected: { name: string; tools: number }[]; failed: { name: string; error: string }[] }) => {
+      for (const s of m.connected) console.error(`MCP: ${s.name} (${s.tools} tools)`);
+      for (const f of m.failed) warn(`MCP server ${f.name} unavailable: ${f.error}`);
+    };
+    // E-1045: a slow tool server does not hold the HTTP API, the chat channels and the schedulers back.
+    const mcp = await settleWithin(mcpWork, MCP_BOOT_WAIT_MS);
+    if (!mcp) {
+      warn(`MCP servers are still connecting after ${MCP_BOOT_WAIT_MS / 1000} s: IMPEX starts now and gets their tools when they answer.`);
+      void mcpWork.then(report);
+    }
     // Model lists change (new free models, retired ones): look again every six hours while IMPEX runs.
     const rediscover = setInterval(() => void a.discoverModels().catch(() => {}), 6 * 3_600_000);
     rediscover.unref();
     a.onClose(() => clearInterval(rediscover));
-    for (const s of mcp.connected) console.error(`MCP: ${s.name} (${s.tools} tools)`);
-    for (const f of mcp.failed) warn(`MCP server ${f.name} unavailable: ${f.error}`);
+    if (mcp) report(mcp);
     const { running, done } = await startAgent(a, {
       ...parts, signal: ac.signal,
       onError: (name, e) => warn(`${name} stopped: ${a.logger.redact(e instanceof Error ? e.message : String(e))}`),
     });
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
     // Once the window is up, so a carried-on task takes its turn there, shows as busy and can be stopped (ADR-0095).
-    if (resumeLater.length) void resumeInterrupted(a, resumeLater, ac.signal).catch(() => {});
+    if (resumeLater.length) void mcpWork.then(() => resumeInterrupted(a, resumeLater, ac.signal)).catch(() => {}); // after the tool servers answered, as before (E-1045)
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
     if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());
