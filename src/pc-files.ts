@@ -25,11 +25,14 @@ const SECRET_DIR = /[\\/](?:\.ssh|\.aws|\.azure|\.gnupg|\.git|node_modules|appda
 // IMPEX's own state folder: nothing in data\ travels, except the screenshots it takes for Michael.
 const OWN_DATA_DIR = /[\\/]impex[^\\/]*[\\/]data[\\/](?!screenshots[\\/])/i;
 
+/** The path without the extended-length / device prefix (`\\?\C:\x` is `C:\x`), normalised. */
+const plain = (p: string) => path.win32.normalize(p).replace(/^\\\\[?.]\\/, "");
+
 /** True when `file` lies inside `dir` (Windows rules: case and slash spelling do not matter). */
 function insideDir(file: string, dir: string): boolean {
-  const base = path.win32.normalize(dir).replace(/[\\/]+$/, "").toLowerCase();
+  const base = plain(dir).replace(/[\\/]+$/, "").toLowerCase();
   if (!base || base === "." || /^[a-z]:$/.test(base)) return false; // a bare drive or nothing is not IMPEX's folder
-  return path.win32.normalize(file).toLowerCase().startsWith(base + "\\");
+  return plain(file).toLowerCase().startsWith(base + "\\");
 }
 
 /**

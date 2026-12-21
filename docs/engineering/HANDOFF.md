@@ -21,6 +21,10 @@ Format:
 - Changed: `ownDirSpellings` (data folder as configured and as the disk resolves it) in `src/pc-files.ts`, used in `src/http/server.ts`; the E-1011 test now uses `.json` and counts what `offer` returns (the first version passed vacuously).
 - Verified: new test failed first (missing export); `pc-control`, typecheck, docs test here; `npm run check` in the PR. Not verified: a real junction on the PC.
 
+## 2026-12-21: review fixes for the merged QA pass (Claude Code, branch claude/qa-review-fixes-1221, draft PR; ADR-0291)
+- Why: the automated reviews of PR 180 arrived while it was merging. Real: `\\?\` prefix let a moved data folder's files through `forbiddenPcFile` (fixed, test failed before); probe used `URL.pathname` (Windows) and fetch folded `/../` (now `fileURLToPath` and a raw `http.request`); the junction symlink type on Windows; DEL/NEL address assertions; `.bak` assertion. Rejected with evidence: "late rejection crashes `settleWithin`" (Promise.race already handles it; test added, passes before and after).
+- Verified: tsc clean, qa-fuzz + boot-wait + pc-control tests, `qa:probe` 25/25. Not done: a boot-level test of `boot.ts` (the 72 s to 16 s real-boot measurement stands in; needs a refactor to test cheaply).
+
 ## 2026-12-20: QA and audit pass, fuzz + real-server probe, E-1043..E-1045 (Claude Code, branch claude/project-thread-ce8hl3, draft PR; ADR-0291)
 - Changed: `test/unit/qa-fuzz.test.ts` (6 seeded properties), `scripts/qa-http-probe.ts` (`npm run qa:probe`, `qa:fuzz`), `src/shared/address.ts` (control characters), `src/pc-files.ts` (Windows folding), `src/cli/boot.ts` + `boot-wait.ts` (15 s tool-server budget), `docs/qa.md`, `.claude/skills/impex-verify`, `IMPEX_QA_REPORT.md`.
 - Verified (mocked/local): `npm run check` 3,230 tests, 3,224 pass, 0 fail, 6 skipped; probe 25/25; boot to /health 72 s to 16 s on a real server with a stalled `npx`.

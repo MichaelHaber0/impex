@@ -20,3 +20,15 @@ test("a tool server that stalls is not waited for: start-up goes on, the work ke
 test("the boot budget stays well under the 90 s the relauncher waits for /health", () => {
   assert.ok(MCP_BOOT_WAIT_MS <= 20_000);
 });
+
+test("a tool server that fails after the budget does not crash the process (Promise.race already handles the late rejection)", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const failing = new Promise<string>((_, reject) => setTimeout(() => reject(new Error("late failure")), 40));
+    assert.equal(await settleWithin(failing, 5), undefined);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(unhandled, []);
+  } finally { process.off("unhandledRejection", onUnhandled); }
+});

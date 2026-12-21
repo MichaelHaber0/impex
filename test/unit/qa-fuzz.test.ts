@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { buildRawMessage } from "../../src/email/gmail.ts";
 import { forbiddenPcFile } from "../../src/pc-files.ts";
 import { photonWebhook } from "../../src/photon/webhook.ts";
+import { isEmailAddress } from "../../src/shared/address.ts";
 import { jsonFile, objectOf } from "../../src/shared/json-store.ts";
 import { redact, redactRecord } from "../../src/shared/logger.ts";
 import { isOwnState } from "../../src/tools/builtin/code.ts";
@@ -54,6 +55,8 @@ test("fuzz: outgoing mail never grows a header or a recipient the caller did not
     assert.equal(lines.filter((l) => /^to:/i.test(l)).length, 1, `seed ${SEED} case ${i}: more than one To header`);
     assert.equal(/[\0]/.test(head), false, "a NUL byte reached a header");
   }
+  for (const c of ["\0", "\x01", "\x7f", "\u0085", "\u2028", " "]) assert.equal(isEmailAddress(`a${c}@b.test`), false, `an address with ${JSON.stringify(c)} was accepted`);
+  assert.equal(isEmailAddress("a@b.test"), true);
   assert.ok(built > N / 10, `too few messages built to mean anything (${built}/${N})`);
 });
 
@@ -110,11 +113,18 @@ test("fuzz: a secret file is refused for the phone in every spelling of its path
   assert.deepEqual(leaks, [], `these spellings of a secret path are NOT refused:\n${leaks.join("\n")}`);
 });
 
+test("a moved data folder stays private in the extended-length spelling too (ownDirs, \\\\?\\ prefix)", () => {
+  const own = [String.raw`D:\MyState\data`];
+  for (const f of [String.raw`D:\MyState\data\x.txt`, String.raw`\\?\D:\MyState\data\x.txt`, String.raw`\\.\D:\MyState\data\x.txt`, String.raw`d:/mystate/DATA/./x.txt`]) assert.equal(forbiddenPcFile(f, own), true, f);
+  assert.equal(forbiddenPcFile(String.raw`\\?\D:\MyState\data\screenshots\s.png`, own), false, "screenshots stay sendable");
+  assert.equal(forbiddenPcFile(String.raw`D:\Other\notes.txt`, own), false);
+});
+
 test("fuzz: IMPEX's own state is never writable by the code tools, however the path is spelled", () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "impex-qa-root-")));
   for (const d of ["data", "src", "node_modules", ".git"]) fs.mkdirSync(path.join(root, d));
   fs.writeFileSync(path.join(root, ".env"), "KEY=1");
-  fs.symlinkSync(path.join(root, "data"), path.join(root, "src", "innocent"));
+  fs.symlinkSync(path.join(root, "data"), path.join(root, "src", "innocent"), process.platform === "win32" ? "junction" : "dir");
   fs.symlinkSync(path.join(root, ".env"), path.join(root, "notes.txt"));
   const spells = [
     "data/x.json", "DATA/x.json", "./data/x.json", "src/../data/x.json", "data//x.json", "data/./sub/../x.json", "data\\x.json",
@@ -146,6 +156,7 @@ test("fuzz: a damaged state file always gives a usable value, never throws, neve
     assert.doesNotThrow(() => { v = store.read(); }, `seed ${SEED} case ${i}: read() threw on ${JSON.stringify(damage).slice(0, 80)}`);
     assert.ok(v && Array.isArray(v.items) && v.items.every((x) => typeof x === "string"), `case ${i}: unusable value`);
     store.write({ items: [...v!.items, "z"] });
+    if (fs.existsSync(`${f}.bak`)) assert.doesNotThrow(() => objectOf(JSON.parse(fs.readFileSync(`${f}.bak`, "utf8"))), `case ${i}: the backup is not a JSON object`);
     assert.doesNotThrow(() => JSON.parse(fs.readFileSync(f, "utf8")), `case ${i}: the file after the next save is not JSON`);
   }
 });
