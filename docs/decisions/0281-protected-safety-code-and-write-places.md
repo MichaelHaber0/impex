@@ -27,6 +27,9 @@ One list and one check, `src/tools/builtin/protected.ts`, used by every writing 
 - Commands (`shell`, `run_command`, `server_shell`, the `git` tool): a command that names a protected file and is not a
   plain read (`cat`, `grep`, `sed` without `-i`, `git diff`/`log`/`show`, `Get-Content`...) or that redirects into one is
   refused before it runs. Words are resolved against the command's folder and its own `cd`/`pushd`/`Set-Location`.
+  A nested command (`bash -c "..."`, `powershell -Command "..."`) is judged the same way, inline interpreter code that
+  names a protected file is a write, readers that write (`sort -o`, `uniq IN OUT`, `git diff --output`) are writes, and the
+  data folder itself cannot be removed or renamed (E-1181).
 - Backstop: the safety code is copied just before a command runs; whatever changed or went missing is put back after it,
   files that appeared in a protected folder are removed, and the step fails with the list. Running code keeps the
   modules it loaded at start, so a change is undone before any restart could load it. Permission state is not in the
@@ -52,6 +55,8 @@ One list and one check, `src/tools/builtin/protected.ts`, used by every writing 
   file (`grep x src/governor.ts | tee out.txt` is fine, `sed -i ... src/governor.ts` is not) may be refused: use `read_code`.
 
 ## Limits
+- The backstop cannot tell IMPEX's command from somebody else's change made meanwhile: an update of the checkout (a deploy)
+  while a command runs has its safety files put back to the old version. Stop IMPEX before updating its folder.
 - A detached process that writes after the command returned is not seen by the backstop.
 - Permission state is checked by name only; a command that writes `.env` without naming it (a script) is not caught.
 - `make`, `cmake` and `ninja` still count as local although their recipes run commands (E-912).
