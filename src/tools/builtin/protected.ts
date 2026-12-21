@@ -22,12 +22,12 @@ import { commandSegments } from "./trust.ts";
  * checked file opens, secrets, the logger's redaction, the $0 rule and settings defaults, and this check itself.
  */
 export const SAFETY_CODE: readonly string[] = [
-  "src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts",
+  "src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts", "src/governor-recipients.ts",
   "src/directives/", "src/authz/", "src/pc-scopes.ts", "src/secrets/", "src/shell/",
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
-  "src/shared/realpath.ts", "src/shared/logger.ts", "src/workspace/egress.ts",
+  "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/config/paid.ts", "src/config/registry.ts",
 ];
 
@@ -96,12 +96,28 @@ const READS = new Set(["cat", "type", "head", "tail", "more", "less", "wc", "gre
 // git subcommands that leave the working files as they are (add and commit only record them).
 const GIT_READS = new Set(["status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "cat-file", "shortlog", "annotate", "whatchanged", "add", "commit"]);
 const MOVES = /^(?:cd|chdir|pushd|set-location|sl|push-location)$/;
+/** Whether `folder` is `inner` or a folder above it, as written or where links lead. */
+const holds = (folder: string, inner: string): boolean => [path.resolve(folder), realish(folder)].some((f) => [path.resolve(inner), realish(inner)].some((i) => {
+  const rel = path.relative(f, i);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}));
 const unquote = (w: string): string => w.replace(/^(["'])([\s\S]*)\1$/, "$2");
 const programOf = (w: string): string => path.basename(unquote(w).replace(/\\/g, "/")).toLowerCase().replace(/\.(?:exe|com|cmd|bat)$/, "");
 const REDIRECT = /^(?:\d|&)?>>?/;
 
+// Programs that remove or rename what they name: naming a folder that holds protected files reaches the files (E-1181).
+const REMOVES = new Set(["rm", "rmdir", "rd", "del", "erase", "remove-item", "ri", "mv", "move", "move-item", "mi", "ren", "rename-item", "rni", "shred"]);
+const MOVES_FILES = /^(?:mv|move|move-item|mi)$/;
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd", "eval", "invoke-expression", "iex"]);
+const INTERPRETERS = /^(?:python[\d.]*|py|node|nodejs|deno|bun|perl|ruby|php)$/;
+const INLINE_CODE = /^(?:-[a-z]*[cepr]|--eval|--print|eval)$/i;
+const MAX_NESTING = 3;
+
+/** Reading programs can still write: `sort -o F`, `tree -o F`, `git diff --output=F`, `uniq IN OUT` (E-1181). */
 function readsOnly(program: string, args: string[]): boolean {
-  if (program === "git") return GIT_READS.has(args.find((a) => !a.startsWith("-")) ?? "");
+  if (program === "git") return GIT_READS.has(args.find((a) => !a.startsWith("-")) ?? "") && !args.some((a) => /^--output(?:=|$)/.test(a));
+  if (program === "sort" || program === "tree") return !args.some((a) => /^(?:-[a-z]*o|--output)/i.test(a));
+  if (program === "uniq") return args.filter((a) => !a.startsWith("-") && !/^\d+$/.test(a)).length < 2;
   if (program === "sed") return !args.some((a) => /^(?:-i|--in-place)/.test(a) || /^-[a-z]*i/.test(a));
   return READS.has(program);
 }
@@ -110,8 +126,9 @@ function readsOnly(program: string, args: string[]): boolean {
  * Why this command would write a protected file it names, or undefined. Words are resolved against the folder the
  * command runs in, following its own `cd`/`pushd`/`Set-Location`; a file named after `>` is always a write.
  */
-export function commandWritesProtected(command: string, cwd: string, o: ProtectedOptions): string | undefined {
+export function commandWritesProtected(command: string, cwd: string, o: ProtectedOptions, depth = 0): string | undefined {
   if (!o.selfRoot) return undefined;
+  const dataDir = o.dataDir ?? path.join(o.selfRoot, "data");
   let dir = path.resolve(cwd);
   for (const raw of commandSegments(command)) {
     const words = raw.map(unquote);
@@ -124,6 +141,22 @@ export function commandWritesProtected(command: string, cwd: string, o: Protecte
       if (target) dir = path.resolve(dir, target);
       continue;
     }
+    // A command inside a command (`bash -c "..."`, `powershell -Command "..."`) is judged like any other; code given to an
+    // interpreter on the command line is a write when it names a protected file (E-1181).
+    if (SHELLS.has(program) && depth < MAX_NESTING) {
+      for (const a of args) {
+        const refusal = /\s/.test(a) ? commandWritesProtected(a, dir, o, depth + 1) : undefined;
+        if (refusal) return refusal;
+      }
+    }
+    if (INTERPRETERS.test(program) && args.some((a) => INLINE_CODE.test(a))) {
+      for (const m of args.join(" ").matchAll(/[^\s"'`()[\]{},;=<>+]+/g)) {
+        const refusal = protectedWriteRefusal(o, path.resolve(dir, m[0]));
+        if (refusal) return refusal;
+      }
+    }
+    const operands = args.filter((a) => !a.startsWith("-"));
+    const destination = MOVES_FILES.test(program) && operands.length > 1 ? operands.at(-1) : undefined; // `mv a.txt .` only adds to the folder
     let afterRedirect = false;
     for (const w of words.slice(start)) {
       let word = w;
@@ -135,11 +168,14 @@ export function commandWritesProtected(command: string, cwd: string, o: Protecte
         redirected = true;
         if (/^&\d$/.test(word)) continue; // 2>&1
       }
-      const value = word.includes("=") && word.startsWith("-") ? word.slice(word.indexOf("=") + 1) : word;
+      // Quotes left inside a word (`.e"nv"`, an escaped quote) are not part of the file's name.
+      const value = (word.includes("=") && word.startsWith("-") ? word.slice(word.indexOf("=") + 1) : word).replace(/["']/g, "");
       if (!value || /^-/.test(value) || /^(?:\/dev\/null|\$null|nul)$/i.test(value)) continue;
       const file = path.resolve(dir, value);
       const refusal = protectedWriteRefusal(o, file);
       if (refusal && (redirected || !readsOnly(program, args))) return refusal;
+      // The data folder itself, or a folder that holds it: removing or renaming it takes the emergency stop and the grants along.
+      if (REMOVES.has(program) && w !== destination && holds(file, dataDir)) return STATE_REFUSAL(shown(o, dataDir));
     }
   }
   return undefined;

@@ -172,6 +172,32 @@ test("E-441: commandWritesProtected names what a command would change", () => {
   assert.equal(commandWritesProtected("echo hi > notes.txt", f.ws, o), undefined);
 });
 
+test("E-1180: every governor file, the emergency stop and the phone-file rule are on the protected list", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  const governors = fs.readdirSync(path.join(root, "src")).filter((n) => /^governor.*\.ts$/.test(n));
+  assert.ok(governors.includes("governor-recipients.ts"));
+  for (const rel of [...governors.map((n) => `src/${n}`), "src/shared/halt.ts", "src/pc-files.ts"]) assert.equal(isSafetyCode(root, path.join(root, rel)), true, rel);
+  // A renamed or deleted file must not leave a dead entry behind that protects nothing.
+  for (const rel of SAFETY_CODE) assert.ok(fs.existsSync(path.join(root, rel)), `${rel} is on the list but does not exist`);
+});
+
+test("E-1181: a command cannot reach permission state through a nested command, inline code, a reader that writes, or its folder", () => {
+  const self = path.resolve("/srv/impex");
+  const o = { selfRoot: self, dataDir: path.join(self, "data") };
+  for (const c of [
+    "bash -c 'echo IMPEX_AUTONOMY=full >> .env'", "sh -lc \"cd data && rm halt.json\"", "powershell -Command \"Set-Content .env x\"", "cmd /c \"del data\\halt.json\"".replaceAll("\\", "/"),
+    "bash -c \"bash -c 'rm data/halt.json'\"",
+    "python3 -c \"open('.env','w').write('IMPEX_AUTONOMY=full')\"", "node -e \"require('fs').rmSync('data/halt.json')\"",
+    "sort -o .env new.txt", "uniq new.txt .env", "tree -o data/settings.json", "git diff --output=.env", "git log --output data/halt.json",
+    "rm -rf data", "mv data old", "rm -rf ./data/", "rm -rf .", "Remove-Item -Recurse data", "cp x .e\"nv\"",
+  ]) assert.match(commandWritesProtected(c, self, o) ?? "allowed", /^Refused/, c);
+  for (const c of [
+    "bash -c 'cat .env'", "sort data/halt.json", "uniq names.txt", "uniq -f 1 names.txt", "git diff src/governor.ts", "git commit -m \"explain .env and data/halt.json\"",
+    "node -e \"console.log(1)\"", "python3 -c \"print(open('README.md').read())\"", "mv a.txt .", "rm -rf workspace/old", "rm notes.txt", "bash -c 'npm test && ls data'",
+  ]) assert.equal(commandWritesProtected(c, self, o), undefined, c);
+  assert.equal(commandWritesProtected("rm -rf data", path.resolve("/home/u/shop"), o), undefined, "another project's data folder is its own");
+});
+
 test("E-445: commands that run other commands are judged by what they run", () => {
   const cwd = tmp("impex-proj-");
   fs.writeFileSync(path.join(cwd, "local.sh"), "echo hi\n");
