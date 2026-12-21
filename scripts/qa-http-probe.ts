@@ -5,8 +5,10 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import http from "node:http";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-qa-probe-"));
 const port = 20000 + Math.floor(Math.random() * 20000);
 const token = "qa-probe-token-0123456789abcdef";
@@ -18,6 +20,12 @@ const child = spawn(process.execPath, [path.join(root, "src/cli/serve.ts")], {
 });
 const rows: Array<[string, boolean, string]> = [];
 const check = (name: string, ok: boolean, detail = "") => rows.push([name, ok, detail]);
+child.on("error", (e) => check("the server process started", false, e.message));
+// The path exactly as written: fetch() would fold `/../` away before sending it.
+const rawGet = (p: string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+  const req = http.request({ host: "127.0.0.1", port, path: p, method: "GET", timeout: 10_000 }, (res) => { let t = ""; res.on("data", (c) => (t += c)); res.on("end", () => resolve({ status: res.statusCode ?? 0, text: t })); });
+  req.on("error", reject); req.on("timeout", () => req.destroy(new Error("timeout"))); req.end();
+});
 const call = async (p: string, init: RequestInit & { raw?: boolean } = {}) => {
   const r = await fetch(base + p, { ...init, signal: AbortSignal.timeout(15_000) });
   const text = await r.text();
@@ -43,7 +51,7 @@ try {
 
   const traversal = ["/../../etc/passwd", "/sites/..%2f..%2f..%2fetc/passwd", "/sites/../../package.json", "/%2e%2e/%2e%2e/etc/passwd", "/sites//etc/passwd", "/sites/.env", "/sites/..%5c..%5cpackage.json"];
   for (const p of traversal) {
-    const r = await call(p);
+    const r = await rawGet(p);
     check(`path ${p} serves no file`, r.status === 404 && !/root:|"name"/.test(r.text), String(r.status));
   }
   check("a 200 KB body is refused (413)", (await call("/v1/messages", { method: "POST", headers: auth, body: "a".repeat(200_000) })).status === 413);
