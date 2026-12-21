@@ -126,6 +126,7 @@ import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts
 import { createEngine, type Engine, type Signal } from "./proactive/engine.ts";
 import { proactiveTools } from "./proactive/tools.ts";
 import { createRecovery, type Recovery } from "./recovery/store.ts";
+import type { ResumeDesk } from "./cli/resume.ts";
 import { createStandingStore, type StandingStore } from "./authz/store.ts";
 import { standingGate } from "./authz/gate.ts";
 import { authzTools, applyAuthMessage, revokedNote } from "./authz/tools.ts";
@@ -314,6 +315,8 @@ export interface App {
   processes?: ProcessManager;
   /** Set by the HTTP server while it runs: work in a conversation takes its turn there, shows as busy and Stop ends it (ADR-0095). */
   sessionRunner?: <T>(sessionId: string, work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
+  /** Tasks a restart cut off that IMPEX carries on by itself (ADR-0301); set by the long-running entry point. */
+  resumes?: ResumeDesk;
 }
 
 export interface AppOverrides {

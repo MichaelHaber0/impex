@@ -124,8 +124,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `STEER_PREFIX`/`withoutSteer` in `src/brain/steer.ts`; late ones come back as `unanswered`); conversations can be renamed,
   searched, archived, deleted (to `sessions/deleted/`) and forked (`_threads.json`), and a goal is its own named thread under
   the one that started it; background processes (`process_*` in `src/tools/builtin/processes.ts`, ended by Stop, delete,
-  lifetime and exit); read-only tasks Michael started are carried on after a restart through the window's own turn
-  (`src/cli/resume.ts`, `app.sessionRunner`; unattended ones never); lifecycle hooks in `data/hooks.json`
+  lifetime and exit); tasks Michael started are carried on after a restart (now ADR-0301; unattended ones never); lifecycle hooks in `data/hooks.json`
   (`src/hooks/hooks.ts`, exit 2 blocks); repository AGENTS.md/CLAUDE.md added to code tool results
   (`project-instructions.ts`, never untainted from a downloaded repo).
 
@@ -261,6 +260,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
+- Interrupted tasks go on by themselves (ADR-0301, `src/cli/resume.ts`, `src/brain/carry-on.ts`; mocked model, real process kills,
+  not deployed): his own recent task continues in the chat, window or email thread it came from; finished steps are not repeated, a
+  cut-off email is looked up in SENT, and an action nobody can settle is left and named to him. The emergency stop, /stop, model
+  outages (with pauses) and a task that keeps bringing IMPEX down are handled; `/ops` lists what waits.
 - Computer use or cloud (ADR-0097, `src/execution/`): both machines' specs measured (the server over the SSH link with
   `src/cli/cloud.ts`, the PC through `GET /v1/machine`), deterministic advice per kind of work (`execution_plan`, group
   `machines`), Michael's `executionMode` setting (both | computer | cloud, Settings "Where work runs") enforced in the registry

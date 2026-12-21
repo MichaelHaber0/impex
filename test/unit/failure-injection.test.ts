@@ -14,6 +14,11 @@ import { recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
 import { createSchedule } from "../../src/scheduler/store.ts";
 import { testApp } from "./helpers.ts";
+import { fakeGmail } from "./fake-gmail.ts";
+import { recoverInterrupted } from "../../src/brain/open-tasks.ts";
+import { createResumeDesk } from "../../src/cli/resume.ts";
+import type { AppOverrides } from "../../src/app.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-inject-"));
 const CHILD = path.resolve("test/fixtures/inject-child.ts");
@@ -175,4 +180,71 @@ test("E-468: a model that answers only with malformed tool calls is stopped by a
   assert.equal(g.status, "active");
   assert.equal(g.running, undefined);
   assert.match(g.notes, /progress guard|Stopped/);
+});
+
+// ------------------------------------------------------------------ an ordinary task goes on by itself (ADR-0301)
+
+function runChild(mode: string, dir: string): Promise<{ code: number | null; signal: string | null; out: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CHILD, mode, dir], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    child.on("exit", (code, signal) => resolve({ code, signal, out }));
+    child.on("error", reject);
+  });
+}
+/** The next start on the same folder: what boot.ts does, with this model script. Returns what Michael was told. */
+async function nextStart(dir: string, gemini: FakeStep[], extra: AppOverrides, now: () => number = Date.now, groq: FakeStep[] = []) {
+  const { app } = testApp({ gemini, groq }, { IMPEX_DATA_DIR: dir, IMPEX_AUTONOMY: "full" }, { ...extra, now });
+  const told: string[] = [];
+  app.notifier.notify = async (text) => { told.push(text); return { delivered: [], failed: [] } as never; };
+  const desk = createResumeDesk(app, { signal: new AbortController().signal, now });
+  recoverInterrupted(path.join(dir, "tasks.jsonl"), { keep: (r) => { desk.take(r); }, now });
+  desk.start();
+  await desk.idle();
+  await new Promise((r) => setTimeout(r, 20));
+  return { app, desk, told };
+}
+const use = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
+
+test("E-1140: IMPEX killed (SIGKILL) while a task's order went out finishes the task by itself and orders nothing twice", async () => {
+  const dir = tmp();
+  assertKilledItself(await runChild("order", dir), dir, "the child died in the middle of the second order");
+  const orders = () => fs.readFileSync(path.join(dir, "orders.log"), "utf8").trim().split("\n");
+  assert.deepEqual(orders(), ["paper", "toner"]);
+  const order = { name: "place_order", description: "Order goods (test).", risk: "consequential", input: z.object({ item: z.string() }).strict(), run: async ({ item }: { item: string }) => { fs.appendFileSync(path.join(dir, "orders.log"), `${item}\n`); return `Ordered ${item}.`; } } as never;
+  const { desk, told } = await nextStart(dir, [use("1", "place_order", { item: "toner" }), use("2", "place_order", { item: "pens" }), { reply: "Paper and pens are ordered." }], { extraTools: [order] });
+  assert.deepEqual(orders(), ["paper", "toner", "pens"], "the rest was done, the order nobody can be sure of was not repeated");
+  assert.equal(told.length, 1);
+  assert.match(told[0]!, /Paper and pens are ordered\.[\s\S]*place_order: outcome unknown/);
+  assert.deepEqual(desk.waiting(), []);
+});
+
+test("IMPEX killed right after Gmail took an email: the SENT folder says so, the email is not sent again and he is not asked", async () => {
+  const dir = tmp();
+  assertKilledItself(await runChild("mail", dir), dir, "the child died after the send");
+  const { gmail, calls } = fakeGmail(); // its search finds a mail: SENT has it
+  const again = use("1", "email_send", { to: "bob@x.com", subject: "Friday", body: "See you on Friday." });
+  const reworded = use("2", "email_send", { to: "bob@x.com", subject: "This Friday", body: "Looking forward to Friday!" });
+  const { told, app } = await nextStart(dir, [again, reworded, { reply: "Bob has the email." }], { gmail });
+  assert.equal(calls.sent.length, 0);
+  assert.match(told[0] ?? "", /Bob has the email\./);
+  assert.doesNotMatch(told[0]!, /Please check/);
+  assert.ok(app.sessions.load("s1")!.messages.some((m) => /Checked after the restart: this email_send did happen/.test(m.text)));
+});
+
+test("IMPEX killed just before an email went: it waits until SENT can be trusted, then sends it once", async () => {
+  const dir = tmp();
+  assertKilledItself(await runChild("mail-before", dir), dir, "the child died before the send");
+  const { gmail, calls } = fakeGmail();
+  gmail.listIds = async () => []; // SENT does not have it
+  const send = use("1", "email_send", { to: "bob@x.com", subject: "Friday", body: "See you on Friday." });
+  const early = await nextStart(dir, [], { gmail });
+  assert.equal(calls.sent.length, 0);
+  assert.equal(early.desk.waiting().length, 1, "too early to be sure: it waits by itself");
+  assert.deepEqual(early.told, []);
+  const late = await nextStart(dir, [send], { gmail }, () => Date.now() + 11 * 60_000,
+    [{ reply: "I emailed Bob that you see him on Friday." }]); // after his mail was used, only the provider that keeps it private answers (S-02)
+  assert.equal(calls.sent.length, 1);
+  assert.match(late.told[0] ?? "", /I emailed Bob/);
 });

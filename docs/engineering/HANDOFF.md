@@ -17,12 +17,18 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-21: open pull requests reviewed and combined (Claude Code, branch claude/project-thread-0a6reh, draft PR; E-1180..E-1183)
-- Changed: PRs 170, 173, 163, 164, 165, 177, 174, 169, 167, 182, 166, 176, 179 merged in that order on one branch; each of those branches also has main merged in.
+## 2026-12-21: interrupted tasks go on by themselves (Claude Code, branch claude/project-thread-q903fk, draft PR, contains PR 182; ADR-0301, E-1140..E-1146)
+- Changed: `src/cli/resume.ts` (resume desk, `data/task-resume.json`), `src/brain/carry-on.ts` (what may run twice), `Tool.settle` (email), `src/shared/stopping.ts`, `open-tasks.ts`, `agent.ts`, `orchestrator.ts`, `hub.ts`, `email/channel.ts`, `boot.ts`, `server.ts`.
+- Verified: E-1140 to E-1142 reproduced on the base first; `npm run check` result in the PR; real processes killed (SIGKILL) and stopped (SIGTERM), the real server too, with a scripted local model.
+- Not verified: the Windows PC (offline), live chats, Gmail, real models. Nothing merged or deployed.
+- Open: more tools could get `settle` (calendar, connectors); a cut-off script it cannot read is left to the owner. Next free: E-1147, ADR 0302.
+
+## 2026-12-21: open pull requests reviewed and combined (Claude Code, branch claude/project-thread-0a6reh, PR 184; E-1180..E-1184)
+- Changed: PRs 170, 173, 163, 164, 165, 177, 174, 169, 167, 182, 166, 176, 179 and 185 merged in that order on one branch; each of those branches also has main merged in.
 - Found in review and fixed on the PR's own branch: protected list gaps and nested commands (E-1180, E-1181, PR 165), clones inside the workspace (E-1182, PR 177), forwarded files (E-1183, PR 174); PR 179's decision is ADR-0310 because main took 0291.
-- Only in the combination: `src/shared/child-env.ts`, `src/http/host-guard.ts` and `login-guard.ts` (PR 164) are on PR 165's protected list; in `agent.ts` PR 182's go-ahead branch also records which model wrote the draft, which PR 167 needs.
+- Only in the combination: `src/shared/child-env.ts`, `src/http/host-guard.ts` and `login-guard.ts` (PR 164) are on PR 165's protected list; in `agent.ts` PR 182's go-ahead branch also records which model wrote the draft, which PR 167 needs; the files PR 185 resumes from are protected state (E-1184).
 - Verified (mocked): typecheck, the full test suite and the seven evals on the combination; result in the PR. Nothing live, nothing deployed.
-- Before a deploy: Node 24.13 or newer on the PC (PR 174), `IMPEX_PUBLIC_TRUST_PROXY=1` only where a proxy forwards to the public line (PR 163), and stop IMPEX before its folder is updated (PR 165 puts changed safety files back). Next free: E-1184, ADR 0311.
+- Before a deploy: Node 24.13 or newer on the PC (PR 174), `IMPEX_PUBLIC_TRUST_PROXY=1` only where a proxy forwards to the public line (PR 163), and stop IMPEX before its folder is updated (PR 165 puts changed safety files back). Next free: E-1185, ADR 0311.
 
 ## 2026-12-21: IMPEX stops to wait for "continue" and other annoyances (Claude Code, branch claude/project-thread-0c1gje, draft PR; ADR-0300, E-1100..E-1103)
 - Changed: `src/brain/hesitation.ts` (coding verbs are work, `waitsForGoAhead`, `GO_AHEAD_NUDGE`), `src/brain/agent.ts` (go-ahead pauses sent back up to 3 times, limit stop says "say continue"), `src/http/web/app.js` + `app.css` (sign-in card takes the access key, no red bubble), Google tool error texts and the capability report (Settings, Connectors, not a terminal).
@@ -482,4 +488,3 @@ Format:
 - Why: the owner asked for open P2 fixes outside PRs 163-178. Of the open P2 rows most sit in those PRs, need the owner or the PC (live runs, Photon billing, vault) or are by design; E-886 and E-492 were free and fixable in code.
 - Changed: `src/sitebuilder/audit-script.ts` + `runner.ts` (focus walk compares element numbers, E-886), `src/brain/deliverables.ts` (`SOMETHING_ASKED`, E-492); tests `test/unit/sitebuilder-keyboard-trap.test.ts` (real Chrome, red before for the repeated buttons) and `deliverables.test.ts`; ISSUES rows E-886/E-492; ADR-0310.
 - Verified (mocked, real headless Chrome): `npm run check`. NOT verified live. Left: E-492 other phrasings, E-333/E-334 (voice latency, Kokoro: ADR first), E-343 (needs a live Photon read), E-132 (PC measurement). Next free: E-1052, ADR 0292 in this block.
-

@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
+import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
+import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
@@ -110,8 +112,17 @@ export interface TaskRecord {
   private?: boolean;
   /** Not started by Michael (a schedule, a watch, a goal): its request is not his words, and it is never re-run by itself (ADR-0095). */
   unattended?: string;
+  /** IMPEX carried it on by itself after a restart, how it was asked for, and its last sign of life (ADR-0301). */
+  carriedOn?: boolean;
+  mode?: TaskMode;
+  lastAt?: string;
+  /** Not to be carried on by itself: its limits lived only as long as the process (a scoped job on the PC). */
+  noResume?: boolean;
   error?: string;
 }
+
+/** The mode Michael asked for with the message; a task carried on after a restart keeps it. */
+export type TaskMode = "ultracode" | "deepcode";
 
 export interface TaskOptions {
   /** Spoken: ask the fastest models (ADR-0060). */
@@ -173,6 +184,12 @@ export interface TaskOptions {
   initialPlan?: Plan;
   /** This task carries on the one at the end of the history: what that task changed counts as done here too. */
   continues?: boolean;
+  /** IMPEX stopped in the middle of that task: an action it did or may have done is not done again in other words (ADR-0301). */
+  afterStop?: boolean;
+  /** IMPEX goes on by itself, no message from Michael: the note that starts the run is kept out of his conversation. */
+  carriedOn?: boolean;
+  mode?: TaskMode;
+  noResume?: boolean;
   /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
   askedFor?: string;
   now?: () => number;
@@ -601,7 +618,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   let compactSpecs: { of: ToolSpec[]; list: ToolSpec[] } | undefined;
   const compactTools = () => (compactSpecs?.of === specs ? compactSpecs.list : (compactSpecs = { of: specs, list: buildCompact() }).list);
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
@@ -613,7 +630,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     tokens: { input: 0, output: 0 }, costUsd: 0, steps: [], ...(opts.unattended ? { unattended: opts.unattended } : {}),
   };
   // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
-  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}) });
+  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}), ...(opts.carriedOn ? { carriedOn: true } : {}), ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.noResume || opts.images?.length ? { noResume: true } : {}) }); // his pictures are not kept, so a task about them cannot go on
   // The plan goes into the journal redacted, as tasks.jsonl gets it (titles and notes may quote what was read).
   const journalPlan = (p: Plan) => { try { openTask.plan(redactValue(p, (t) => opts.logger.redact(t))); } catch { /* the journal is a safety net */ } };
   const addStep = (step: StepRecord) => {
@@ -643,7 +660,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }
   };
 
+  let unsaved = false; // an action ran whose result is not in the saved conversation yet
   const checkpoint = (inFlight?: ToolCall) => {
+    unsaved = false;
     if (inFlight) openTask.inflight(inFlight.name); // a restart now leaves "outcome unknown" for this action (ADR-0094)
     if (!opts.onCheckpoint) return;
     try {
@@ -827,10 +846,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const attempted = new Map<string, ToolResult>();
   const actionSignature = (name: string, input: unknown) => name + " " + JSON.stringify(input, (_key, value: unknown) =>
     isPlainObject(value) ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value);
+  // What the task did, or may have done, before IMPEX stopped: held against the same thing in other words (ADR-0301).
+  const beforeStop = opts.afterStop ? priorActions(continuedTask, opts.tools) : [];
+  for (const a of beforeStop) if (a.state === "unknown") attempted.set(actionSignature(a.tool, a.input), { text: a.result.text, isError: true });
+  if (opts.carriedOn) newMessages.push({ role: "user", internal: true, text: afterRestartNote(beforeStop.filter((a) => a.state === "unknown")) });
   for (const message of continuedTask) {
     for (const call of message.toolCalls ?? []) {
       if (!opts.tools.get(call.name)?.noReplay) continue;
       const valid = opts.tools.validate(call);
+      if (opts.afterStop && valid.ok && mayRepeat(opts.tools.get(call.name), call.name, valid.input)) continue; // a dev server ended with IMPEX
       const prior = continuedTask.find((result) => result.role === "tool" && result.toolCallId === call.id);
       if (valid.ok && prior && (!prior.isError || prior.actionAttempted)) {
         attempted.set(actionSignature(call.name, valid.input), { text: prior.text, isError: Boolean(prior.isError) });
@@ -1432,12 +1456,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         let result: ToolResult;
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = actionSignature(call.name, valid.ok ? valid.input : call.input);
-        const priorAttempt = tool?.noReplay ? attempted.get(signature) : undefined;
+        const priorAttempt = attempted.get(signature); // noReplay tools, and after a stop every action whose outcome is unknown
+        const twin = !priorAttempt && !steered && valid.ok ? beforeStop.find((a) => sameActionAgain(a, call.name, valid.input, tool)) : undefined;
         const blockedWhy = failedCalls.blocked(signature);
         if (priorAttempt) {
           result = priorAttempt.isError
             ? { text: "Not run again: the earlier attempt did not confirm its outcome, so running it again could do it twice. Verify the external state before trying the action again.", isError: true, unknown: true }
             : { ...priorAttempt, text: "Previously completed in this task. " + priorAttempt.text };
+        } else if (twin) {
+          result = { text: REPEAT_REFUSED[twin.state](call.name), isError: true, ...(twin.state === "unknown" ? { unknown: true } : {}) };
+          opts.logger.info("repeat_after_stop_refused", { taskId: record.id, tool: call.name, state: twin.state });
         } else if ((actionRuns.get(signature) ?? 0) >= ACTION_REPEAT_LIMIT) {
           result = {
             text: `Not run: you already ran this exact call ${actionRuns.get(signature)} times in a row with nothing else changed in between. Use the result you have, do the next step of the plan, or give your answer.`,
@@ -1474,13 +1502,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
-              if (tool.noReplay) checkpoint(call);
+              if (risk !== "read_only") checkpoint(call);
               ran = true;
               result = await opts.tools.execute(call, toolCtx);
             }
           }
         } else {
-          if (tool?.noReplay && !started) checkpoint(call);
+          // Before every call that changes something, not only a noReplay one (E-1140): a command running when IMPEX died left
+          // no trace, so the task was taken for one that had only looked, and the command ran again.
+          if (!started && risk !== "read_only") checkpoint(call);
+          else if (!started && unsaved) checkpoint(); // a long read must not leave the action before it looking unfinished
           ran = true;
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
@@ -1489,7 +1520,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // (ADR-0094); any other error, including one the classifier does not know, counts as attempted.
         const settledAttempt = !result.isError || result.unknown === true || !certainlyNotDone(result.errorClass);
         if (ran && tool?.noReplay && settledAttempt) attempted.set(signature, result);
-        const denied = !priorAttempt && !blockedWhy && (Boolean(held) || verdict.decision === "deny" || (verdict.decision === "ask" && approved !== true));
+        // Cut short by a stop, or its answer lost: it may have happened, whatever kind of tool it is.
+        const lost = ran && risk !== "read_only" && result.isError && (result.unknown === true || signal.aborted);
+        const denied = !priorAttempt && !twin && !blockedWhy && (Boolean(held) || verdict.decision === "deny" || (verdict.decision === "ask" && approved !== true));
         if (result.isError && !denied && !blockedWhy) {
           const n = failedCalls.failed(signature, result.text);
           if (n === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run again until something else has changed.]` };
@@ -1507,7 +1540,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           output: result.text.slice(0, 500), latencyMs: now() - t0,
           ...(result.source && !result.isError ? { source: result.source } : {}),
           ...(tool ? { risk } : {}),
-          ...(result.isError && result.unknown ? { unknown: true } : {}),
+          ...(result.isError && (result.unknown || lost) ? { unknown: true } : {}),
           ...(result.isError && result.errorClass ? { errorClass: result.errorClass } : {}),
           ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
@@ -1577,7 +1610,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay && settledAttempt ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        if (ran && risk !== "read_only") unsaved = true;
       }
       checkpoint();
       // A playbook's research budget (E-45): at the budget the model is told once to make the result; at twice it, no more reads.
@@ -1647,7 +1681,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       if (messages.at(-1)?.text === CUT_OFF) messages.pop();
       return { text: withDownloads(UNFINISHED + checked(pieces.join(""))) + ownNote(), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
-    finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
+    // IMPEX is going down, he did not stop it: the task stays open in the journal and the next start carries it on (E-1141).
+    if (cancelled && stoppedByRestart(opts.signal)) openTask.leave();
+    else finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
     // Actions that already ran must stay in history, or the model may plan to repeat them.
     if (record.steps.length > 0 && err instanceof Error) {

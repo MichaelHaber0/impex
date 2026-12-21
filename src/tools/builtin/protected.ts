@@ -32,9 +32,10 @@ export const SAFETY_CODE: readonly string[] = [
   "src/config/paid.ts", "src/config/registry.ts",
 ];
 
-/** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks. */
+/** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
+ *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184). */
 const PERMISSION_FILES = new Set(["authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
-  "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json"]);
+  "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl"]);
 
 export interface ProtectedOptions {
   /** IMPEX's own folder. Without it nothing is protected (a tool built for another project). */

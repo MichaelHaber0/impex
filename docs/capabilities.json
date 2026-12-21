@@ -842,6 +842,28 @@
    "gaps": "No goal has run for hours in a real deployment on record; recovery is tested by a marker file, not by killing a real process mid-action."
   },
   {
+   "id": "interrupted-task-resume",
+   "area": "missions",
+   "name": "A task cut off by a restart goes on by itself without repeating an outside action (ADR-0301)",
+   "status": "partially-verified",
+   "paths": [
+    "src/cli/resume.ts",
+    "src/brain/carry-on.ts",
+    "src/brain/open-tasks.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/resume.test.ts",
+     "test/unit/failure-injection.test.ts",
+     "test/unit/open-tasks-recovery.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1140"
+   ],
+   "gaps": "Real processes killed on Linux with a scripted model; not yet on the owner's PC, a live chat or a live mailbox. Only email can be looked up afterwards; other unknown actions are left to him."
+  },
+  {
    "id": "goal-acceptance-audit",
    "area": "missions",
    "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done' (ADR-0285)",

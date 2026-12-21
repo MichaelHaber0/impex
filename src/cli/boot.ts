@@ -25,9 +25,10 @@ import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 import { createGuard } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
-import { describeInterrupted, recoverInterrupted } from "../brain/open-tasks.ts";
+import { describeInterrupted, journalAsService, recoverInterrupted } from "../brain/open-tasks.ts";
 import type { TaskRecord } from "../brain/agent.ts";
-import { resumeInterrupted, splitResumable } from "./resume.ts";
+import { createResumeDesk } from "./resume.ts";
+import { RESTARTING } from "../shared/stopping.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "http";
@@ -285,8 +286,9 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
   let app: App | undefined;
   let release: (() => void) | undefined;
   const ac = new AbortController();
-  process.once("SIGINT", () => ac.abort());
-  process.once("SIGTERM", () => ac.abort()); // how a container host or service manager asks us to stop
+  // A stop of IMPEX itself: what runs is interrupted, not cancelled, and the next start carries it on (E-1141).
+  process.once("SIGINT", () => ac.abort(RESTARTING));
+  process.once("SIGTERM", () => ac.abort(RESTARTING)); // how a container host or service manager asks us to stop
   try {
     const config = loadConfig(process.env);
     release = takeLock(config.dataDir);
@@ -301,15 +303,21 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       a.notifier.addChannel(desktopChannel({ logger: a.logger, windowOpen: () => a.windowOpen(), speak: () => a.settings.get().speakNotifications === true }));
     }
     for (const w of config.warnings) warn(w);
-    // Tasks the last run was cut off in (B-10): recorded as interrupted. One that only looked is carried on once the
-    // tools are connected (ADR-0095); one that may have changed something is told, never run again.
-    let resumeLater: TaskRecord[] = [];
+    // Tasks the last run was cut off in (B-10): recorded as interrupted, and carried on once the tools are connected
+    // (ADR-0301). Before the interfaces start, so a chat finds the task of its own conversation waiting for it.
+    journalAsService();
+    const desk = createResumeDesk(a, { signal: ac.signal });
+    a.resumes = desk;
     try {
-      const cut = recoverInterrupted(path.join(config.dataDir, "tasks.jsonl"), { redact: (t) => a.logger.redact(t) });
-      if (cut.length) {
-        a.logger.warn("tasks_interrupted", { count: cut.length, ids: cut.map((r) => r.id).slice(0, 10) });
-        const { resume, report } = splitResumable(cut, a.tools);
-        resumeLater = resume;
+      let report: TaskRecord[] = [];
+      const cut = recoverInterrupted(path.join(config.dataDir, "tasks.jsonl"), {
+        redact: (t) => a.logger.redact(t),
+        keep: (records) => { report = desk.take(records); },
+        alive: (pid, startedAt) => Date.parse(startedAt) > Date.now() - os.uptime() * 1000 && impexAlive(pid),
+      });
+      if (!cut.length) desk.take([]);
+      else {
+        a.logger.warn("tasks_interrupted", { count: cut.length, ids: cut.map((r) => r.id).slice(0, 10), carriedOn: desk.waiting().length });
         if (report.length) void a.notifier.notify(describeInterrupted(report, (tool) => (a.tools.get(tool)?.risk ?? "consequential") !== "read_only"), { title: "IMPEX: a task was cut off by a restart", kind: "message" }).catch(() => {});
       }
     } catch { /* never in the way of starting */ }
@@ -355,10 +363,10 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     });
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
     // Once the window is up, so a carried-on task takes its turn there, shows as busy and can be stopped (ADR-0095).
-    if (resumeLater.length) void mcpWork.then(() => resumeInterrupted(a, resumeLater, ac.signal)).catch(() => {}); // after the tool servers answered, as before (E-1045)
+    void mcpWork.then(() => desk.start()); // after the tool servers answered, as before (E-1045)
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
-    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());
+    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING));
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
     nightlyTests(a);
     dailyModelScout(a);
@@ -445,7 +453,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     if (!(e instanceof ConfigError)) console.error(`  (Technical detail: ${(app?.logger.redact(e instanceof Error ? e.message : String(e)) ?? (e instanceof Error ? e.message : String(e))).split("\n")[0]!.slice(0, 300)})`);
     process.exitCode = 1;
   } finally {
-    ac.abort(); // stop anything that did start
+    ac.abort(RESTARTING); // stop anything that did start
     app?.close();
     release?.();
   }

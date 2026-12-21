@@ -121,7 +121,15 @@ export interface Tool<I = unknown> {
    */
   modelWrittenOutput?: boolean;
   run(input: I, ctx: ToolContext): Promise<string | ToolOutput>;
+  /**
+   * Whether this call, cut off by a restart, happened (ADR-0301): looked up where its effect would show (the SENT folder),
+   * reading only. "not_done" lets the task do it again, so answer it only when that is certain. Without this, or when it
+   * cannot tell, the action is never repeated and Michael is told. `retryInMs`: ask again then, it may be clear by that time.
+   */
+  settle?(input: I, ctx: ToolContext): Promise<Settled>;
 }
+
+export type Settled = "done" | "not_done" | { unknown: true; retryInMs?: number };
 
 /** Structured tool output. `urls`: links the tool vouches for (search-engine result URLs), never scraped from text. */
 export interface ToolOutput {

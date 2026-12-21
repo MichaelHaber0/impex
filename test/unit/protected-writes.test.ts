@@ -11,7 +11,7 @@ import { codeTools } from "../../src/tools/builtin/code.ts";
 import { documentTools, transcribeTool } from "../../src/tools/builtin/docs.ts";
 import { dataTools } from "../../src/tools/builtin/data.ts";
 import { pcTools, type PcExec } from "../../src/tools/builtin/pc.ts";
-import { SAFETY_CODE, commandWritesProtected, isSafetyCode } from "../../src/tools/builtin/protected.ts";
+import { SAFETY_CODE, commandWritesProtected, isSafetyCode, protectedWriteRefusal } from "../../src/tools/builtin/protected.ts";
 import { commandIsThirdParty, setOwnPlaces, thirdPartyPath } from "../../src/tools/builtin/trust.ts";
 
 const tmp = (n: string) => fs.mkdtempSync(path.join(os.tmpdir(), n));
@@ -196,6 +196,16 @@ test("E-1181: a command cannot reach permission state through a nested command, 
     "node -e \"console.log(1)\"", "python3 -c \"print(open('README.md').read())\"", "mv a.txt .", "rm -rf workspace/old", "rm notes.txt", "bash -c 'npm test && ls data'",
   ]) assert.equal(commandWritesProtected(c, self, o), undefined, c);
   assert.equal(commandWritesProtected("rm -rf data", path.resolve("/home/u/shop"), o), undefined, "another project's data folder is its own");
+});
+
+test("E-1184: what IMPEX carries on after a restart is not a tool's to write: a forged request there would run as Michael's own words", () => {
+  const self = path.resolve("/srv/impex");
+  const o = { selfRoot: self, dataDir: path.join(self, "data") };
+  for (const f of ["task-resume.json", "tasks-open.jsonl"]) {
+    assert.match(protectedWriteRefusal(o, path.join(self, "data", f)) ?? "allowed", /^Refused/, f);
+    assert.match(commandWritesProtected(`echo x > data/${f}`, self, o) ?? "allowed", /^Refused/, f);
+    assert.equal(commandWritesProtected(`cat data/${f}`, self, o), undefined, "reading stays fine");
+  }
 });
 
 test("E-445: commands that run other commands are judged by what they run", () => {
