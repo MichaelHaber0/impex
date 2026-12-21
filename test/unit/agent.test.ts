@@ -938,3 +938,28 @@ test("E-128: plan verifier turns stop at 12 even while each brings something new
   assert.equal(r.text, "Draft 12");
   assert.equal(r.record.status, "incomplete");
 });
+
+test("E-194: a read does not back a step that sends something; a changing tool does", async () => {
+  const postNote: Tool<{ text: string }> = {
+    name: "post_note", description: "Post a note", risk: "reversible",
+    input: z.object({ text: z.string() }).strict(),
+    run: async () => "posted",
+  };
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("Send the update to the team", "in_progress")], [call("t1", "lookup", { q: "team" })]),
+      planTurn("p2", [planStep("Send the update to the team", "done", "sent")]), // refused: only a read ran
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t2", "post_note", { text: "update" })] },
+      planTurn("p3", [planStep("Send the update to the team", "done", "posted")]),
+      { reply: "The update is posted." },
+    ],
+  }, { tools: createToolRegistry([lookup, postNote]), grants: new Set(["post_note"]) });
+  const r = await runTask(opts, history, "tell the team");
+  const refused = anthropic.calls[2]?.messages.at(-1);
+  assert.equal(refused?.isError, true);
+  assert.match(refused?.text ?? "", /Step 1 cannot be marked done/);
+  assert.match(refused?.text ?? "", /a read does not count/);
+  const accepted = anthropic.calls[4]?.messages.at(-1);
+  assert.notEqual(accepted?.isError, true, accepted?.text);
+  assert.equal(r.record.plan?.steps[0]?.status, "done");
+});

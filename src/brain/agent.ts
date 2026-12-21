@@ -670,11 +670,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // "Done" means verified (audit P4): successful tool steps so far, and that count when each plan step first opened.
   let okSteps = continuedTask.reduce((n, m) => n + (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS
     && continuedTask.some((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError)).length, 0);
+  // The same for successful tool steps that change something (E-194): a read does not back "Send the update".
+  let okChanges = continuedTask.reduce((n, m) => n + (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS
+    && continuedTask.some((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError) && callChanges(opts.tools, c.name, c.input)).length, 0);
   const openedAt = new Map<string, number>();
-  const noteOpened = (p: Plan | undefined, at: number) => {
-    for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedAt.has(s.title.toLowerCase())) openedAt.set(s.title.toLowerCase(), at);
+  const changeOpenedAt = new Map<string, number>();
+  const noteOpened = (p: Plan | undefined, at: number, changesAt = okChanges) => {
+    for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedAt.has(s.title.toLowerCase())) { openedAt.set(s.title.toLowerCase(), at); changeOpenedAt.set(s.title.toLowerCase(), changesAt); }
   };
-  noteOpened(plan, 0);
+  noteOpened(plan, 0, 0);
   // Where in the step records each plan step first opened, and the windows of the steps later superseded (ADR-0125):
   // a clear failure inside such a window is the reason for the replan, said in the note but not held against "done".
   const openedIdx = new Map<string, number>();
@@ -695,7 +699,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // (the caller has checked the answer and the evidence; an action left unsettled keeps the steps open). Returns what is still open.
   const closeStepsFromRecord = (open: number[]): number[] => {
     if (!open.length || !plan || unconfirmedActionNow()) return open;
-    const closure = closeFromEvidence(plan, { okSteps, openedAt });
+    const closure = closeFromEvidence(plan, { okSteps, openedAt, okChanges, changeOpenedAt });
     if (!closure.closed.length) return open;
     plan = closure.plan;
     record.plan = plan;
@@ -1264,7 +1268,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
-          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt });
+          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt, okChanges, changeOpenedAt });
           if (u.ok) {
             for (const st of u.plan.steps) {
               const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;
@@ -1421,6 +1425,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           sourceExcerpts.set(url.href, JSON.stringify({ ...step.source, excerpt: result.text.slice(0, 2400) }));
         }
         if (step.ok && !priorAttempt) okSteps += 1;
+        if (step.ok && !priorAttempt && callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input)) okChanges += 1;
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) });
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
