@@ -7,9 +7,9 @@ import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
 import { createLedger, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
-import { SLIM_BELOW, slimTools } from "./providers/fit.ts";
+import { SLIM_BELOW, slimTools, tinyTools } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
-import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId } from "./types.ts";
+import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
 
 /** no_credit: a paid provider held as out of credit (audit B-19); the free models keep answering. */
 export type ProviderHealth = "ok" | "disabled" | "cooling" | "no_credit";
@@ -98,6 +98,14 @@ export interface RouterOptions {
   /** What is known about each model's allowance (ADR-0028). Without one the router keeps its own, in memory. */
   ledger?: Ledger;
 }
+
+/** How much of a request a model is sent (ADR-0282): all of it, short tool descriptions, or the small-window form. */
+type Form = "full" | "slim" | "tiny";
+/**
+ * Below this many characters of room a model is sent the small-window form of a request (ADR-0282): free Groq's 8,000
+ * tokens a minute come to about 15,000 characters for one request (the ledger's 70% share at 2.7 characters a token).
+ */
+export const TINY_BELOW = 24_000;
 
 /** The skip of a model whose whole per-minute allowance is smaller than the request (never waited for). */
 const OVER_ALLOWANCE = "the request is larger than this model's allowance";
@@ -339,39 +347,49 @@ export function createRouter(opts: RouterOptions): Router {
    */
   const broke = (e: CatalogEntry, req?: ModelRequest) =>
     (syncAdapter(e.provider), req?.onlyProvider === e.provider) ? undefined : isFree(e) ? ledger.held(freeHoldKey(e.provider)) : ledger.held(e.provider);
-  const sizes = new WeakMap<object, number>();
-  const sizeOf = (req: ModelRequest): number => {
-    let n = sizes.get(req);
-    if (n === undefined) sizes.set(req, (n = requestChars(req)));
-    return n;
-  };
-  const fixedSizes = new WeakMap<object, { slim?: number; full?: number }>();
-  /** The part of a request no fitting can shrink: the prompt, the tool list as the model gets it, and Michael's newest turn. */
-  const fixedOf = (req: ModelRequest, slim: boolean): number => {
-    const known = fixedSizes.get(req) ?? {};
-    const slot = slim ? "slim" : "full";
-    let n = known[slot];
-    if (n === undefined) {
-      const tools = req.tools?.length ? JSON.stringify(slim ? slimTools(req.tools) : req.tools).length : 0;
+  /** The prompt and tool list a model is sent in a form: "tiny" is the request's small-window form (ADR-0282). */
+  const parts = (req: ModelRequest, form: Form): { system: string; tools: ToolSpec[] | undefined } =>
+    form === "tiny"
+      // A call made without tools stays without them, whatever its small-window form lists.
+      ? { system: req.compact?.system ?? req.system, tools: req.tools?.length ? tinyTools(req.compact?.tools ?? req.tools) : req.tools }
+      : { system: req.system, tools: req.tools };
+  const sizes = new WeakMap<object, Partial<Record<Form, { total: number; fixed: number }>>>();
+  /**
+   * What a request weighs in a form: all of it (`total`), and the part no fitting can shrink (`fixed`): the prompt, the
+   * tool list as the model gets it (short descriptions below SLIM_BELOW), and Michael's newest turn.
+   */
+  const sizeOf = (req: ModelRequest, form: Form): { total: number; fixed: number } => {
+    const known = sizes.get(req) ?? {};
+    let n = known[form];
+    if (!n) {
+      const { system, tools } = parts(req, form);
+      const shown = tools?.length ? JSON.stringify(form === "full" ? tools : slimTools(tools)).length : 0;
       const last = req.messages.findLast((m) => m.role === "user" && !m.internal);
       const turn = last ? last.text.length + JSON.stringify(last.toolCalls ?? "").length : 0;
-      n = known[slot] = req.system.length + tools + Math.max(2_000, turn);
-      fixedSizes.set(req, known);
+      n = known[form] = { total: requestChars({ system, tools, messages: req.messages }), fixed: system.length + shown + Math.max(2_000, turn) };
+      sizes.set(req, known);
     }
     return n;
   };
+  /**
+   * Which form of a request a model with this much room is sent: whole; with short tool descriptions (below SLIM_BELOW);
+   * or, below TINY_BELOW or when even the short form's fixed part leaves the conversation no room, the small-window form.
+   */
+  const formFor = (req: ModelRequest, cap: number): Form =>
+    cap >= SLIM_BELOW ? "full" : cap >= TINY_BELOW && cap >= sizeOf(req, "slim").fixed ? "slim" : "tiny";
   /**
    * What this request would weigh for this model once fitted to it, in characters and in the model's tokens. Never
    * less than its fixed part (`floor`): a budget smaller than that is not what the model would receive (seen live:
    * Groq was offered turns far over its allowance and refused each one).
    */
-  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; floor: number; tokens: number; budget: number | undefined } {
+  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; floor: number; tokens: number; budget: number | undefined; form: Form } {
     const budget = ledger.budgetChars(key(e));
     const cap = budget ?? opts.registry.get(e.provider).maxRequestChars ?? Infinity;
-    const total = sizeOf(req);
-    const floor = Math.min(total, fixedOf(req, cap < SLIM_BELOW));
+    const form = formFor(req, cap);
+    const { total, fixed } = sizeOf(req, form);
+    const floor = Math.min(total, fixed);
     const chars = Math.max(Math.min(total, cap), floor);
-    return { chars, floor, tokens: ledger.estimate(key(e), chars), budget };
+    return { chars, floor, tokens: ledger.estimate(key(e), chars), budget, form };
   }
   interface PerRequest {
     id: number;
@@ -484,7 +502,9 @@ export function createRouter(opts: RouterOptions): Router {
     const tpm = ledger.limitsOf(k).tpm;
     const least = isFree(entry) && !(tpm !== undefined && tpm < 20_000) ? FREE_MIN_OUTPUT : 0;
     const maxTokens = Math.min(entry.maxOutputTokens, Math.max(req.maxTokens, least));
-    const system = maxTokens > req.maxTokens ? `${req.system}\n\nKeep your reply within about ${req.maxTokens} tokens.` : req.system;
+    // A model with a small window gets the request's small-window form (ADR-0282): shorter prompt, least tool list.
+    const sent = parts(req, w.form);
+    const system = maxTokens > req.maxTokens ? `${sent.system}\n\nKeep your reply within about ${req.maxTokens} tokens.` : sent.system;
 
     let result;
     try {
@@ -494,7 +514,7 @@ export function createRouter(opts: RouterOptions): Router {
         messages: entry.vision ? req.messages : withoutImages(req.messages),
         maxTokens,
         signal,
-        ...(req.tools ? { tools: req.tools } : {}),
+        ...(sent.tools ? { tools: sent.tools } : {}),
         ...(effort ? { effort } : {}),
         ...(w.budget !== undefined ? { budgetChars: w.budget } : {}),
       });
@@ -700,6 +720,8 @@ export function createRouter(opts: RouterOptions): Router {
       priceEstimated: price.estimated,
       latencyMs,
       attempts: [...attempts, { ...base, model, outcome: "ok", latencyMs }],
+      // What the request weighed by part, before the adapter fitted it (E-419): sizes only, never content.
+      sent: { form: w.form, system: sent.system.length, tools: sent.tools?.length ? JSON.stringify(sent.tools).length : 0, messages: requestChars({ system: "", messages: req.messages }) },
     };
     safely("usage record", () => usage.record(response, req.sessionId));
     safely("log", () => {
@@ -1001,14 +1023,21 @@ export function createRouter(opts: RouterOptions): Router {
     // first, and then that another model rests (a bench after failures is not a limit; seen live: "1334 minutes").
     const lastFailure = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
     const lastTry = new Map(attempts.map((a) => [`${a.provider}/${a.model}`, a]));
-    const tooLong = privateOnly ? candidates.filter((c) => lastFailure.get(key(c)) === "TOO_LARGE") : [];
+    const tooLong = candidates.filter((c) => lastFailure.get(key(c)) === "TOO_LARGE");
     // Skipped without a call: the request is more than the model's whole minute (seen live: Groq's free 8,000 tokens a
     // minute against a 13,500-token mail step). Silent until now, so the failure only said "try again".
-    const overAllowance = privateOnly ? candidates.filter((c) => lastTry.get(key(c))?.detail === OVER_ALLOWANCE) : [];
+    // Said for every request (E-255): which limit was hit, in numbers, is the only thing that tells Michael what to change.
+    const overAllowance = candidates.filter((c) => lastTry.get(key(c))?.detail === OVER_ALLOWANCE);
+    /** " (it needs about 9,800 tokens; the limit is 8,000 a minute)": the smallest need against the largest minute among them. */
+    const allowanceNumbers = (list: CatalogEntry[]): string => {
+      const need = Math.min(...list.map((c) => weight(c, req).tokens));
+      const limit = Math.max(...list.map((c) => ledger.limitsOf(key(c)).tpm ?? 0));
+      return limit > 0 && Number.isFinite(need) ? ` (it needs about ${need.toLocaleString("en-US")} tokens; the limit is ${limit.toLocaleString("en-US")} a minute)` : "";
+    };
     const byProvider = (list: CatalogEntry[]) =>
       listed([...new Set(list.map((c) => c.provider))].map((p) => `${providerName(p)} (${listed(list.filter((c) => c.provider === p).map((c) => c.id))})`));
     // Said as what happened: a model still shrinking when the tries ran out was not shown unable to take it.
-    const sizeNote = `${tooLong.length ? ` ${byProvider(tooLong)} refused this request as too long.` : ""}${overAllowance.length ? ` ${byProvider(overAllowance)} cannot take a request this long within ${overAllowance.length === 1 ? "its" : "their"} free allowance per minute.` : ""}`;
+    const sizeNote = `${tooLong.length ? ` ${byProvider(tooLong)} refused this request as too long${allowanceNumbers(tooLong)}.` : ""}${overAllowance.length ? ` ${byProvider(overAllowance)} cannot take a request this long within ${overAllowance.length === 1 ? "its" : "their"} free allowance per minute${allowanceNumbers(overAllowance)}.` : ""}`;
     const span = (ms: number) => (ms < 90_000 ? `${Math.ceil(ms / 1000)} seconds` : ms <= 180 * 60_000 ? `${Math.ceil(ms / 60_000)} minutes` : `${Math.round(ms / 3_600_000)} hours`);
     const back = soonestMs !== undefined && Number.isFinite(soonestMs) && soonestMs > 0
       ? sizeNote ? ` Another model is free again in about ${span(soonestMs)}.` : ` Every model is at its limit; the first is free again in about ${span(soonestMs)}.`

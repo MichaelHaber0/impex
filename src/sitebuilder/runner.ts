@@ -34,7 +34,7 @@ export interface Capture {
   bytes: number;
 }
 
-export interface FocusStep { sel: string; name: string; visibleIndicator: boolean; focusVisible: boolean; inView: boolean; tag: string }
+export interface FocusStep { /** The element itself, counted in the order it was first reached: two controls that look alike (same class and label) differ. */ id: number; sel: string; name: string; visibleIndicator: boolean; focusVisible: boolean; inView: boolean; tag: string }
 
 export interface Visit {
   url: string;
@@ -110,7 +110,7 @@ export class SiteBrowser {
       return new SiteBrowser(proc, port, browser, profile, o.ports ?? []);
     } catch (e) {
       try { proc.kill("SIGKILL"); } catch { /* gone */ }
-      fs.rmSync(profile, { recursive: true, force: true });
+      await dropProfile(profile);
       throw e;
     }
   }
@@ -154,8 +154,17 @@ export class SiteBrowser {
     if (this.proc.exitCode === null && this.proc.signalCode === null) {
       await new Promise<void>((r) => { const t = setTimeout(() => { try { this.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); this.proc.once("exit", () => { clearTimeout(t); r(); }); });
     }
-    fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    await dropProfile(this.profile);
   }
+}
+
+/**
+ * Removes a browser's throwaway profile. On Windows its helper processes hold files a moment after the browser itself has
+ * ended (EPERM), so this tries for some seconds; a folder that still cannot go is left in the temp folder. A finished check
+ * never fails over its cleaning up (E-1187).
+ */
+async function dropProfile(profile: string): Promise<void> {
+  try { await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); } catch { /* the system clears its temp folder */ }
 }
 
 export class PageSession {
@@ -364,15 +373,15 @@ export class PageSession {
   async focusWalk(n = 25): Promise<{ controls: number; steps: FocusStep[]; trapped: boolean }> {
     const controls = await this.evaluate<number>(FOCUS_BASELINE);
     const steps: FocusStep[] = [];
-    let last = "", same = 0, trapped = false;
+    let last = 0, same = 0, trapped = false;
     for (let i = 0; i < Math.min(n, controls + 1); i++) {
       await this.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
       await this.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
       await sleep(40);
       const s = await this.evaluate<FocusStep | null>(FOCUS_NOW);
-      if (!s) continue;
-      same = s.sel + s.name === last ? same + 1 : 0;
-      last = s.sel + s.name;
+      if (!s) { last = 0; same = 0; continue; } // focus left the page (the browser's own controls): not a trap
+      same = s.id === last ? same + 1 : 0; // the same element, not one that looks alike (E-886)
+      last = s.id;
       if (same >= 2) { trapped = true; break; }
       steps.push(s);
     }

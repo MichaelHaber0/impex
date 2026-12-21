@@ -23,6 +23,10 @@ const WORK = new Set([
   "submit", "subscribe", "unsubscribe", "accept", "decline", "rsvp", "order", "pay", "buy", "fix", "build", "organize",
   "organise", "sort", "label", "tag", "copy", "merge", "sync", "import", "export", "convert", "print", "transfer", "mute",
   "unmute", "block", "unblock", "tick", "check off", "reschedule", "connect", "disconnect", "attach",
+  // Building and coding (E-1100): "implement the login", "refactor the parser", "finish the app" are work requests too,
+  // so a model that stops to ask whether to carry on is sent back like one that asks whether to send.
+  "implement", "refactor", "code", "develop", "finish", "complete", "continue", "debug", "rewrite", "port", "migrate", "integrate",
+  "optimize", "optimise", "scaffold", "patch", "wire", "configure", "resolve", "solve", "upgrade", "ship", "launch", "generate",
 ]);
 /** Verbs that only ask for a change when they name something a tool makes: "make a QR code", not "make it shorter". */
 const MAKE = new Set(["create", "make", "generate", "draft", "write", "prepare", "produce", "compose"]);
@@ -95,6 +99,39 @@ export function namesOutside(question: string, said: string): boolean {
 export function hesitates(question: string, o: { said: string; pending: boolean; canAct: boolean; tainted?: boolean }): boolean {
   return o.canAct && o.pending && asksHim(question) && !onlyHis(question) && !(o.tainted && namesOutside(question, o.said)) && asksForWork(o.said);
 }
+
+/**
+ * E-1101: the answer stops half way and waits for Michael to say "continue": "Say continue and I'll do step 2", "I'm pausing
+ * here", "I'll do the rest in my next message", "ready for the next step whenever you are". He never asked for a pause:
+ * IMPEX's own limits end a task, not the model's wish for a go-ahead. Wording only; whether anything is left to do is the
+ * caller's call (some tool exists that changes something), and what only he has or decides stays his (`onlyHis`).
+ */
+const GO_AHEAD_WORD = String.raw`(?:continue|go on|go ahead|keep going|carry on|proceed|next|go|resume)`;
+const WAITS = new RegExp([
+  // "say continue", "reply 'go'", "type next", "tell me to keep going", "just say the word"
+  String.raw`\b(?:say|type|reply(?: with)?|respond(?: with)?|tell me(?: to)?|prompt me(?: with)?)\s+(?:me\s+)?(?:just\s+)?["“'‘\`]?${GO_AHEAD_WORD}\b`,
+  String.raw`\bjust (?:say|tell me|give me) the word\b`,
+  // "I'll pause here", "I'm stopping here for now", "let me stop here"
+  String.raw`\b(?:I(?:['’]ll| will| am|['’]m)?|let me|let['’]s|we(?:['’]ll| will)?)\s+(?:pause|stop|halt|break|leave it)\s+(?:here|there|for now|at this point)\b`,
+  String.raw`\b(?:pausing|stopping|halting) (?:here|there|for now|at this point)\b`,
+  // "the rest in my next message", "I'll continue in the next reply"
+  String.raw`\b(?:continue|finish|do|cover|add|complete|pick up|handle|write|build|implement)\b.{0,60}\b(?:in|for|during) (?:the|my|a) (?:next|following) (?:message|reply|response|turn|session|round|part)\b`,
+  // "when you're ready", "whenever you like", "ready for the next step"
+  String.raw`\b(?:when(?:ever)? you(?:['’]re| are| would| want|['’]d)(?: ready| like| prefer)?|if you(?:['’]d| would)? (?:like|want|prefer))\b.{0,50}\b(?:continue|next (?:step|part|phase)|proceed|the rest|remaining|keep going|carry on)\b`,
+  String.raw`\bready for the next (?:step|part|phase|task)\b`,
+].join("|"), "i");
+
+/** The answer stops to wait for a go-ahead to carry on with work it has not finished. */
+export function waitsForGoAhead(answer: string): boolean {
+  const t = answer.length > 4000 ? answer.slice(-4000) : answer; // a pause sits at the end; a long text is read once, from its tail
+  return WAITS.test(t) && !onlyHis(t);
+}
+
+export const GO_AHEAD_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your answer stops half way and waits for Michael to say \"continue\". He did not ask for a pause and will not type it: " +
+  "IMPEX's own limits end a task, not you. Carry on now with your tools until everything he asked for is done, then give one final answer that says what you did. Do nothing he did not ask for. " +
+  "Stop early only for something that only he has (a password, a sign-in, a code, a payment) or that no tool can do: say exactly what is missing, once. " +
+  "If your answer already did everything he asked, reply with just: OK";
 
 export const HESITATION_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer stops to ask Michael about work his message already asks for. " +

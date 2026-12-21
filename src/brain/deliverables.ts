@@ -61,6 +61,13 @@ const KINDS: Array<{ kind: DeliverableKind; label: string; noun: string; exts: r
     finished: "every section the request implies, readable headings and formatting, no placeholder text, a real file that opens" },
 ];
 
+// E-1051 (E-492): a request that names no artifact but asks for one by what it does: "I want something to track my habits",
+// "make me a little tool that converts my receipts". A handful of verbs that only an app does; a lookup ("track my package",
+// "something to eat"), a question and a request for advice are not one. Deterministic words only, a miss costs the note, not a wrong answer.
+const SOMETHING = "(?:something|a (?:(?:little|small|simple|quick|custom|handy) )?tool|a program|a thing)";
+const DOES = "(?:keeps? track of|tracks?|manages?|organi[sz]es?|calculates?|converts?|logs?|counts?|monitors?|automates?|budgets?)";
+const SOMETHING_ASKED = new RegExp(`\\b(?:${NEED}|${MAKE})\\b\\s+(?:me\\s+|us\\s+)?${SOMETHING}\\s+(?:to|that|which|for)\\s+(?:(?:help|helps|let|lets) (?:me|us)\\s+)?${DOES}\\b(?!\\s+(?:my |the |a )?(?:package|parcel|shipment|delivery|flight|order|bus|train|stock|price|weather)s?\\b)`, "i");
+
 const FORMAT_EXTS: Array<[RegExp, string[]]> = [
   [/\b(?:word|docx)\b/i, ["docx", "doc"]], [/\bpdf\b/i, ["pdf"]], [/\b(?:excel|xlsx)\b/i, ["xlsx", "xls"]], [/\bcsv\b/i, ["csv"]],
   [/\b(?:powerpoint|pptx)\b/i, ["pptx"]],
@@ -82,6 +89,10 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     const formats = FORMAT_EXTS.filter(([re]) => re.test(text)).flatMap(([, e]) => e);
     const narrowed = k.kind === "document" || k.kind === "spreadsheet" ? formats.filter((e) => k.exts.includes(e) || k.kind === "document" && ["docx", "pdf", "doc"].includes(e)) : [];
     out.push({ kind: k.kind, label: k.label, exts: narrowed.length ? narrowed : k.exts, requiresFile: k.fileByDefault || k.named.test(text), finished: k.finished });
+  }
+  if (!out.length && SOMETHING_ASKED.test(text.replace(NOT_MAKE, " ")) && !/\b(?:recommend|suggest|which|best|should|idea|ideas)\b/i.test(text)) {
+    const k = KINDS.find((x) => x.kind === "app")!;
+    out.push({ kind: "app", label: k.label, exts: k.exts, requiresFile: true, finished: k.finished });
   }
   // "a pdf of the spreadsheet": the file kind that is named last is the thing made; keep it simple: both kinds stay requested.
   return out;

@@ -748,6 +748,8 @@ details.trace summary:hover { color: var(--text); }
 .login-card input { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2, #ccc); background: var(--bg); color: var(--text, inherit); }
 .login-card button { width: 100%; font: inherit; font-size: 16px; font-weight: 600; padding: 12px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 .login-card button:disabled { opacity: .6; }
+.login-card input[hidden] { display: none; }
+.login-card .login-key-toggle { background: none; color: var(--muted, #888); font-size: 14px; font-weight: 500; padding: 6px; text-decoration: underline; }
 
 /* Pop-ups (ADR-0051) */
 .pop { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .28); }

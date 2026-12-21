@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
+import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
+import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
@@ -18,11 +20,12 @@ import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvi
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
-import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
+import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, deepGate, evidenceNote, taskEvidence } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
+import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
@@ -109,8 +112,17 @@ export interface TaskRecord {
   private?: boolean;
   /** Not started by Michael (a schedule, a watch, a goal): its request is not his words, and it is never re-run by itself (ADR-0095). */
   unattended?: string;
+  /** IMPEX carried it on by itself after a restart, how it was asked for, and its last sign of life (ADR-0301). */
+  carriedOn?: boolean;
+  mode?: TaskMode;
+  lastAt?: string;
+  /** Not to be carried on by itself: its limits lived only as long as the process (a scoped job on the PC). */
+  noResume?: boolean;
   error?: string;
 }
+
+/** The mode Michael asked for with the message; a task carried on after a restart keeps it. */
+export type TaskMode = "ultracode" | "deepcode";
 
 export interface TaskOptions {
   /** Spoken: ask the fastest models (ADR-0060). */
@@ -122,6 +134,11 @@ export interface TaskOptions {
   tools: ToolRegistry;
   logger: Logger;
   system: string;
+  /**
+   * The same prompt in its small-window form (ADR-0282): the router sends it to a model whose allowance per minute cannot
+   * hold the whole one (free Groq). Same rules, fewer words; unset, that model gets `system`.
+   */
+  compactSystem?: string;
   maxTokens: number;
   sessionId: string;
   limits: TaskLimits;
@@ -167,6 +184,12 @@ export interface TaskOptions {
   initialPlan?: Plan;
   /** This task carries on the one at the end of the history: what that task changed counts as done here too. */
   continues?: boolean;
+  /** IMPEX stopped in the middle of that task: an action it did or may have done is not done again in other words (ADR-0301). */
+  afterStop?: boolean;
+  /** IMPEX goes on by itself, no message from Michael: the note that starts the run is kept out of his conversation. */
+  carriedOn?: boolean;
+  mode?: TaskMode;
+  noResume?: boolean;
   /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
   askedFor?: string;
   now?: () => number;
@@ -215,6 +238,7 @@ export function bounded(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
 /** Read-only calls of one turn that run at the same time (ADR-0125); a 1 GB server must not open 20 pages at once. */
 export const MAX_PARALLEL = 6;
 const MAX_NUDGES = 1; // verifier turns per task about the answer itself (a claim, a hand-back, a question)
+const MAX_GO_AHEAD_NUDGES = 3; // E-1101: sent back for stopping to wait for "continue", on top of MAX_NUDGES (a weak model does it again)
 // Open plan steps (E-128): sent back again each time the model made progress since the last such turn (a tool step
 // succeeded or a step was closed), at most once per possible step. One turn per task let a weak model that answers
 // early twice drop every step after the first ("IMPEX skips plan steps"). Without progress the task ends as before.
@@ -341,8 +365,12 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
   // A business playbook (ADR-0101) is many tool steps with exact figures: seen live on free models (2026-12-03), a
   // 1.7B "lightning" model given it skipped steps and made up its own numbers, so it goes to the stronger models first.
   if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => p.when.test(objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
+  // E-99 (ADR-0285): a job that sends, schedules or notifies goes to the stronger free models first. Live 2026-12-05, a 1.7B
+  // model saved a draft instead of sending, made and cancelled a stray schedule, and notified twice unasked.
+  if (ACTS.test(objective)) return "high";
   return "medium";
 }
+const ACTS = /\b(?:send|reply|respond to|forward|draft|remind|schedule|reschedule|notify|book|pay|publish|post (?:it|this|that|on|to)|delete|cancel)\b|^\s*(?:please\s+)?(?:e-?mail|text|message)\b/i;
 
 // Greetings and thanks only, alone or a few together ("Thanks a lot!", "hey there", "hi, how are you?"): "ok", "cool" or "great" are
 // usually a go-ahead to an offer, which needs tools. Any other word makes it a request (E-408: only the one-word forms were
@@ -508,26 +536,41 @@ const GROUP_LINE_MAX = 160;
 
 /** What a group is for, in about a line: every call carries the whole listing (E-419), and an MCP connection brings its own long text.
  *  The built-in groups are already short; this only cuts at a word, with the brackets closed, what exceeds the cap. */
-export function shortGroup(description: string): string {
+export function shortGroup(description: string, max = GROUP_LINE_MAX): string {
   const d = description.replace(/\s+/g, " ").trim();
-  if (d.length <= GROUP_LINE_MAX) return d;
-  let cut = d.slice(0, GROUP_LINE_MAX);
+  if (d.length <= max) return d;
+  let cut = d.slice(0, max);
   const space = cut.lastIndexOf(" ");
-  if (space > 40) cut = cut.slice(0, space);
+  if (space > Math.min(40, max / 2)) cut = cut.slice(0, space);
   cut = cut.replace(/[\s,;:]+$/, "");
   const open = (cut.match(/\(/g) ?? []).length - (cut.match(/\)/g) ?? []).length;
   return `${cut}${")".repeat(Math.max(0, open))}...`;
 }
 
-function loadToolsSpec(groups: ToolGroup[]): ToolSpec {
+function loadToolsSpec(groups: ToolGroup[], lineMax = GROUP_LINE_MAX): ToolSpec {
   return {
     name: LOAD_TOOLS,
     description:
       "Load a group of extra tools before you need them; they are not available until loaded. Groups: " +
-      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "))})`).join("; "),
+      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "), lineMax)})`).join("; "),
     inputSchema: { type: "object", properties: { group: { type: "string", enum: groups.map((g) => g.name) } }, required: ["group"], additionalProperties: false },
   };
 }
+
+/**
+ * The tools a small-window request always carries (ADR-0282), when they are set up: a calculation, the clock, the web,
+ * memory, mail and the one way to ask Michael. Every other tool with no group of its own goes into `basics`, which load_tools
+ * loads like any group. A model may still call a tool it was not shown; the registry runs any tool that exists.
+ */
+export const SMALL_WINDOW_CORE: ReadonlySet<string> = new Set([
+  "calculate", "get_datetime", "web_search", "fetch_url", "remember", "recall", "ask_michael",
+  // The prompt names the mail tools wherever Gmail is set up (systemPromptFor), so they are never left out.
+  "email_search", "email_read", "email_draft", "email_send",
+]);
+/** The group of the small-window form that holds the ungrouped tools it leaves out. */
+export const BASICS_GROUP = "basics";
+/** How long a group's line is in the small-window form's load_tools listing. */
+const SMALL_GROUP_LINE = 44;
 
 /**
  * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
@@ -563,7 +606,19 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return [...opts.tools.specsFor(active), PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups)] : [])];
   };
   let specs = buildSpecs();
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.images?.length ? { images: opts.images } : {}) }];
+  // The small-window form of the tool list (ADR-0282): the loaded groups, the core tools and load_tools with one short line
+  // a group; the other ungrouped tools wait in `basics`. Built when the full list changes, sent only when the router picks it.
+  let basicsLoaded = false;
+  const buildCompact = (): ToolSpec[] => {
+    const base = opts.tools.specsFor(new Set());
+    const left = base.filter((t) => !SMALL_WINDOW_CORE.has(t.name));
+    const groups = [...opts.tools.groups(), ...(left.length && !basicsLoaded ? [{ name: BASICS_GROUP, description: left.map((t) => t.name).join(", "), tools: left.map((t) => t.name) }] : [])];
+    const kept = opts.tools.specsFor(active).filter((t) => basicsLoaded || SMALL_WINDOW_CORE.has(t.name) || !base.some((b) => b.name === t.name));
+    return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, SMALL_GROUP_LINE)] : [])];
+  };
+  let compactSpecs: { of: ToolSpec[]; list: ToolSpec[] } | undefined;
+  const compactTools = () => (compactSpecs?.of === specs ? compactSpecs.list : (compactSpecs = { of: specs, list: buildCompact() }).list);
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
@@ -575,7 +630,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     tokens: { input: 0, output: 0 }, costUsd: 0, steps: [], ...(opts.unattended ? { unattended: opts.unattended } : {}),
   };
   // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
-  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}) });
+  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}), ...(opts.carriedOn ? { carriedOn: true } : {}), ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.noResume || opts.images?.length ? { noResume: true } : {}) }); // his pictures are not kept, so a task about them cannot go on
   // The plan goes into the journal redacted, as tasks.jsonl gets it (titles and notes may quote what was read).
   const journalPlan = (p: Plan) => { try { openTask.plan(redactValue(p, (t) => opts.logger.redact(t))); } catch { /* the journal is a safety net */ } };
   const addStep = (step: StepRecord) => {
@@ -605,7 +660,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }
   };
 
+  let unsaved = false; // an action ran whose result is not in the saved conversation yet
   const checkpoint = (inFlight?: ToolCall) => {
+    unsaved = false;
     if (inFlight) openTask.inflight(inFlight.name); // a restart now leaves "outcome unknown" for this action (ADR-0094)
     if (!opts.onCheckpoint) return;
     try {
@@ -640,6 +697,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const deliverablesOf = () => (opts.unattended ? [] : deliverableStatus(objective, record.steps, canMakeFiles()));
   let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
+  let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
   let planNudges = 0; // verifier turns about open plan steps (E-128)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
@@ -649,6 +707,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let researchClosed = false; // past twice the budget: web reads are not run
   let codeNudges = 0; // the code check (any task that changed code) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
+  let draftBy: ModelResponse | undefined; // the call that wrote it (ADR-0285: who has the last word)
   let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
   let nudge: ChatMessage | undefined;
   const unconfirmedActionNow = () => [...attempted.values()].some((result) => result.isError);
@@ -787,10 +846,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const attempted = new Map<string, ToolResult>();
   const actionSignature = (name: string, input: unknown) => name + " " + JSON.stringify(input, (_key, value: unknown) =>
     isPlainObject(value) ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value);
+  // What the task did, or may have done, before IMPEX stopped: held against the same thing in other words (ADR-0301).
+  const beforeStop = opts.afterStop ? priorActions(continuedTask, opts.tools) : [];
+  for (const a of beforeStop) if (a.state === "unknown") attempted.set(actionSignature(a.tool, a.input), { text: a.result.text, isError: true });
+  if (opts.carriedOn) newMessages.push({ role: "user", internal: true, text: afterRestartNote(beforeStop.filter((a) => a.state === "unknown")) });
   for (const message of continuedTask) {
     for (const call of message.toolCalls ?? []) {
       if (!opts.tools.get(call.name)?.noReplay) continue;
       const valid = opts.tools.validate(call);
+      if (opts.afterStop && valid.ok && mayRepeat(opts.tools.get(call.name), call.name, valid.input)) continue; // a dev server ended with IMPEX
       const prior = continuedTask.find((result) => result.role === "tool" && result.toolCallId === call.id);
       if (valid.ok && prior && (!prior.isError || prior.actionAttempted)) {
         attempted.set(actionSignature(call.name, valid.input), { text: prior.text, isError: Boolean(prior.isError) });
@@ -836,7 +900,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
   // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
-  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
+  const uiTail = () => (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
+  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + uiTail();
+  // ADR-0285 on the other ways out (a limit, a failed verification call): an answer that passes the claim checks still goes
+  // out with the record ahead of a contradicted "checks passed" and of a small model's words. Undefined when the answer
+  // failed those checks (`checked` then replaces it whole).
+  const smallOf = (x: ModelResponse | undefined) => (x && x.costUsd === 0 && isWeakModel(x.model) ? x.model : undefined);
+  const ledBy = (text: string, by: ModelResponse | undefined) =>
+    evidenceProblem(text) ? undefined : recordFirst(text, taskEvidence(record.steps, text, replanned), record.steps, smallOf(by));
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
   const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
@@ -850,7 +921,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   const complete = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
     ...(opts.fast ? { fast: true } : {}),
-    effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
+    // ADR-0285 (E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
+    // models first; a small model stays the fallback. "high" is the flag the router already reads for that (router.ts `hard`).
+    effort: opts.deep || (!opts.fast && record.steps.length > 0) ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
     messages: newestPictures(messages),
     maxTokens: opts.maxTokens,
@@ -862,6 +935,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     category: taskCategory,
     ...(withTools ? { tools: specs } : {}),
+    // The small-window form (ADR-0282): the router sends it only to a model whose allowance cannot hold the whole request.
+    ...(opts.compactSystem !== undefined || withTools ? { compact: { ...(opts.compactSystem !== undefined ? { system: opts.compactSystem } : {}), ...(withTools ? { tools: compactTools() } : {}) } } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
     onWait: (provider, ms) => {
@@ -984,16 +1059,22 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         let text: string;
-        if (draft !== undefined) text = `${checked(draft)}\n\n(Note: I stopped at the ${limitHit} while checking ${checking}.${stillOpen(openSteps())})`;
-        else {
+        let tail = ownNote();
+        if (draft !== undefined) {
+          const led = ledBy(draft, draftBy);
+          text = `${led?.text ?? checked(draft)}\n\n(Note: I stopped at the ${limitHit} while checking ${checking}.${stillOpen(openSteps())})`;
+          if (led) tail = led.note + uiTail();
+        } else {
           // The cost limit is a hard stop: no further paid call, not even for the report.
           const report = limitHit.startsWith("cost limit") ? undefined : await finalReport();
           const left = stillOpen(openSteps());
+          const led = report !== undefined ? ledBy(report, last) : undefined;
           text = report !== undefined
-            ? `${checked(report)}\n\n(Stopped at the ${limitHit}.${left})`
-            : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
+            ? `${led?.text ?? report}\n\n(Stopped at the ${limitHit}.${left})`
+            : `Stopped: reached the ${limitHit} before finishing.${left} Say continue and I will pick it up where I left off.`;
+          if (led) tail = led.note + uiTail();
         }
-        text += ownNote();
+        text += tail;
         finish("limit");
         return { text: withDownloads(text), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
@@ -1078,11 +1159,17 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
+        // E-1101: "Say continue and I'll do step 2" is the model's wish for a pause, not Michael's: back to work, up to three times,
+        // whatever else was sent back before (the shared nudge above is spent after one). Needs a tool that changes something.
+        const goAhead = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && goAheadNudges < MAX_GO_AHEAD_NUDGES && !limitReached()
+          && waitsForGoAhead(answer) && (canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; }))
+          ? GO_AHEAD_NUDGE : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepGate(record.steps) : undefined;
         if (gate && !gate.ok) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           deepNudges += 1;
           checking = "that the tests pass";
@@ -1098,6 +1185,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (codeGate && !codeGate.ok) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           codeNudges += 1;
           checking = "that the tests pass";
@@ -1112,6 +1200,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (appGate && !appGate.ok) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           uiNudges += 1;
           checking = "that the app works";
@@ -1126,6 +1215,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (missingResult) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           playbookNudged = true;
           checking = "the playbook's result";
@@ -1141,6 +1231,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (missingDeliverable) {
           newMessages.push(assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           deliverableNudges += 1;
           checking = "the file you asked for";
@@ -1150,11 +1241,25 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("deliverable_gate", { taskId: record.id, nudge: deliverableNudges });
           continue;
         }
+        if (goAhead) {
+          newMessages.push({ ...assistant, internal: true }); // the pause is not shown in his conversation
+          draft = answer;
+          draftBy = r;
+          pieces.length = 0;
+          goAheadNudges += 1;
+          checking = "my answer";
+          record.nudged = true;
+          nudge = { role: "user", text: goAhead, internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("go_ahead_sent_back", { taskId: record.id, nudge: goAheadNudges });
+          continue;
+        }
         if (nudgeWith) {
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
           newMessages.push(candidateProblem ? { ...assistant, internal: true } : held ?? assistant);
           draft = answer;
+          draftBy = r;
           pieces.length = 0;
           if (planNudge) {
             planNudges += 1;
@@ -1170,14 +1275,21 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
         // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
         const evidence = taskEvidence(record.steps, proposed, replanned);
-        const note = evidenceNote(evidence);
-        if (evidence.falseClaim) notices.push("The answer says checks passed; IMPEX's record of this task says otherwise (see the note under it).");
+        // ADR-0285: where the record and the answer disagree, the record leads (E-325), and a small model's answer to a task
+        // that used tools never stands alone (E-99). The model that wrote the words is the one whose answer is proposed.
+        const writer = proposed === answer ? r : (draftBy ?? r);
+        const smallModel = smallOf(writer);
+        const led = problem ? undefined : recordFirst(proposed, evidence, record.steps, smallModel);
+        const note = led ? led.note : evidenceNote(evidence);
+        if (evidence.falseClaim) notices.push("The answer said checks passed; IMPEX's record of this task says otherwise, so that sentence was taken out.");
+        if (led?.small === "acted") notices.push(`The last answer came from a small model (${smallModel}); the reply leads with IMPEX's own record.`);
+        if (led?.small) opts.logger.info("small_model_answer", { taskId: record.id, model: smallModel, acted: led.small === "acted" });
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
         const deliverables = deliverablesOf();
-        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note + deliverableNote(deliverables);
+        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text))
+        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || (led && led.text !== proposed)
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) {
@@ -1290,6 +1402,17 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
           continue;
         }
+        if (call.name === LOAD_TOOLS && (call.input as { group?: unknown } | null)?.group === BASICS_GROUP && !opts.tools.groups().some((x) => x.name === BASICS_GROUP)) {
+          // The small-window form's own group (ADR-0282): the ungrouped tools it left out.
+          basicsLoaded = true;
+          compactSpecs = undefined;
+          const names = opts.tools.specsFor(new Set()).map((t) => t.name).filter((n) => !SMALL_WINDOW_CORE.has(n));
+          const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: true, output: "", latencyMs: 0 };
+          addStep(step);
+          opts.onStep?.(step);
+          newMessages.push({ role: "tool", text: `Loaded ${BASICS_GROUP}. You can now call: ${names.join(", ")}.`, toolCallId: call.id });
+          continue;
+        }
         if (call.name === LOAD_TOOLS) {
           const g = (call.input as { group?: unknown } | null)?.group;
           const group = opts.tools.groups().find((x) => x.name === g);
@@ -1333,12 +1456,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         let result: ToolResult;
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = actionSignature(call.name, valid.ok ? valid.input : call.input);
-        const priorAttempt = tool?.noReplay ? attempted.get(signature) : undefined;
+        const priorAttempt = attempted.get(signature); // noReplay tools, and after a stop every action whose outcome is unknown
+        const twin = !priorAttempt && !steered && valid.ok ? beforeStop.find((a) => sameActionAgain(a, call.name, valid.input, tool)) : undefined;
         const blockedWhy = failedCalls.blocked(signature);
         if (priorAttempt) {
           result = priorAttempt.isError
             ? { text: "Not run again: the earlier attempt did not confirm its outcome, so running it again could do it twice. Verify the external state before trying the action again.", isError: true, unknown: true }
             : { ...priorAttempt, text: "Previously completed in this task. " + priorAttempt.text };
+        } else if (twin) {
+          result = { text: REPEAT_REFUSED[twin.state](call.name), isError: true, ...(twin.state === "unknown" ? { unknown: true } : {}) };
+          opts.logger.info("repeat_after_stop_refused", { taskId: record.id, tool: call.name, state: twin.state });
         } else if ((actionRuns.get(signature) ?? 0) >= ACTION_REPEAT_LIMIT) {
           result = {
             text: `Not run: you already ran this exact call ${actionRuns.get(signature)} times in a row with nothing else changed in between. Use the result you have, do the next step of the plan, or give your answer.`,
@@ -1375,13 +1502,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
-              if (tool.noReplay) checkpoint(call);
+              if (risk !== "read_only") checkpoint(call);
               ran = true;
               result = await opts.tools.execute(call, toolCtx);
             }
           }
         } else {
-          if (tool?.noReplay && !started) checkpoint(call);
+          // Before every call that changes something, not only a noReplay one (E-1140): a command running when IMPEX died left
+          // no trace, so the task was taken for one that had only looked, and the command ran again.
+          if (!started && risk !== "read_only") checkpoint(call);
+          else if (!started && unsaved) checkpoint(); // a long read must not leave the action before it looking unfinished
           ran = true;
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
@@ -1390,7 +1520,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // (ADR-0094); any other error, including one the classifier does not know, counts as attempted.
         const settledAttempt = !result.isError || result.unknown === true || !certainlyNotDone(result.errorClass);
         if (ran && tool?.noReplay && settledAttempt) attempted.set(signature, result);
-        const denied = !priorAttempt && !blockedWhy && (Boolean(held) || verdict.decision === "deny" || (verdict.decision === "ask" && approved !== true));
+        // Cut short by a stop, or its answer lost: it may have happened, whatever kind of tool it is.
+        const lost = ran && risk !== "read_only" && result.isError && (result.unknown === true || signal.aborted);
+        const denied = !priorAttempt && !twin && !blockedWhy && (Boolean(held) || verdict.decision === "deny" || (verdict.decision === "ask" && approved !== true));
         if (result.isError && !denied && !blockedWhy) {
           const n = failedCalls.failed(signature, result.text);
           if (n === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run again until something else has changed.]` };
@@ -1408,7 +1540,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           output: result.text.slice(0, 500), latencyMs: now() - t0,
           ...(result.source && !result.isError ? { source: result.source } : {}),
           ...(tool ? { risk } : {}),
-          ...(result.isError && result.unknown ? { unknown: true } : {}),
+          ...(result.isError && (result.unknown || lost) ? { unknown: true } : {}),
           ...(result.isError && result.errorClass ? { errorClass: result.errorClass } : {}),
           ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
@@ -1478,7 +1610,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay && settledAttempt ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        if (ran && risk !== "read_only") unsaved = true;
       }
       checkpoint();
       // A playbook's research budget (E-45): at the budget the model is told once to make the result; at twice it, no more reads.
@@ -1536,7 +1669,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       finish(settled ? "done" : "incomplete", settled ? undefined : detail);
       const messages = withoutPictures(pairUp(newMessages));
       if (nudge && messages.at(-1) === nudge) messages.pop();
-      const text = withDownloads(checked(draft)) + ownNote();
+      const led = ledBy(draft, draftBy);
+      const text = led ? withDownloads(led.text) + led.note + uiTail() : withDownloads(checked(draft)) + ownNote();
       if (messages.at(-1)?.internal && messages.at(-1)?.role === "assistant") messages.push({ role: "assistant", text });
       return { text, messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
@@ -1547,7 +1681,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       if (messages.at(-1)?.text === CUT_OFF) messages.pop();
       return { text: withDownloads(UNFINISHED + checked(pieces.join(""))) + ownNote(), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
-    finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
+    // IMPEX is going down, he did not stop it: the task stays open in the journal and the next start carries it on (E-1141).
+    if (cancelled && stoppedByRestart(opts.signal)) openTask.leave();
+    else finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
     // Actions that already ran must stay in history, or the model may plan to repeat them.
     if (record.steps.length > 0 && err instanceof Error) {

@@ -121,6 +121,18 @@ function changesSource(s: StepRecord): boolean {
   return p !== undefined && SOURCE.test(p);
 }
 
+const WRITES = /(?:write|edit|create|append|overwrite|replace|save|patch)/i;
+/**
+ * A step that wrote program source by any write tool (write_file on the PC as well as the code tools), for a goal's check
+ * that its program was exercised after its last change (E-374). Writes made inside a shell command are not seen.
+ */
+export function writesSource(s: Pick<StepRecord, "tool" | "input" | "ok" | "denied">): boolean {
+  if (!s.ok || s.denied || !(CHANGES_CODE.has(s.tool) || WRITES.test(s.tool))) return false;
+  const i = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
+  const p = [i.path, i.file_path, i.file, i.filename].find((v): v is string => typeof v === "string");
+  return p !== undefined && SOURCE.test(p);
+}
+
 // ---------------------------------------------------------------- what a passing check exercised (E-122)
 // Build 1 of the 2026-12-07 exercise: verify.cjs copied the page's recalc() and grepped the HTML for strings. It passed,
 // the reply said "Checks passed", and the page still took "12abc" as $12. The rule: a passing workspace check counts for
@@ -283,4 +295,83 @@ export function evidenceNote(e: Evidence): string {
   const head = !e.ok ? "Not done, from IMPEX's own record of this task"
     : e.unsettled.every((u) => u.state === "replaced") ? "Changed along the way, from IMPEX's own record of this task" : "Not done, as Michael decided";
   return `\n\n${head}:\n${lines.join("\n")}`;
+}
+
+// ---------------------------------------------------------------- the record leads (ADR-0285, E-325, E-99)
+
+/**
+ * The answer without the sentences (and list lines) that say checks or tests passed. Used only when the record
+ * contradicts such a claim (E-325): a correction appended under a false "Verified: npm test passed" left the false
+ * sentence first in the reply. Lines that become empty go; paragraph breaks stay single.
+ */
+export function withoutPassClaims(answer: string): string {
+  const claims = (s: string) => CLAIMS_PASSED.test(s) && !DENIES.test(s);
+  const lines = answer.split("\n").map((line) => {
+    if (!claims(line)) return line;
+    const kept = line.split(/(?<=[.!?])\s+/).filter((s) => !claims(s)).join(" ");
+    return /^\s*(?:[-*+]|\d+[.)])\s*$/.test(kept) || !kept.trim() ? undefined : kept;
+  });
+  return lines.filter((l): l is string => l !== undefined).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** The value an action acted on, for a reader: "to a@b.test", "path notes.txt". Third-party text is never quoted. */
+function targetWords(s: StepRecord): string {
+  const input = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
+  const k = TARGET_KEYS.find((key) => typeof input[key] === "string" || (Array.isArray(input[key]) && (input[key] as unknown[]).every((v) => typeof v === "string")));
+  if (!k) return "";
+  const v = Array.isArray(input[k]) ? (input[k] as string[]).join(", ") : (input[k] as string);
+  return ` (${k} ${v.replace(/\s+/g, " ").slice(0, 120)})`;
+}
+
+/**
+ * IMPEX's own account of what a task did, one line per action (anything not read-only), each with what it acted on and
+ * its newest outcome. Deterministic, from step records only (E-99: a 1.7B model's answer named landmark@flats.test while
+ * the draft went to landlord@flats.test). Check runs are left out: the code check says what they showed.
+ */
+export function recordAccount(steps: readonly StepRecord[]): string[] {
+  const latest = new Map<string, { s: StepRecord; at: number }>();
+  steps.forEach((s, i) => {
+    if (!s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
+    const key = `${s.tool}${targetWords(s)}`;
+    const prior = latest.get(key);
+    latest.set(key, { s, at: prior?.at ?? i });
+  });
+  return [...latest.entries()].sort((a, b) => a[1].at - b[1].at).map(([key, { s }]) => {
+    const outcome = s.ok ? "done" : s.unknown ? "outcome unknown" : s.approved === false ? "not run (Michael declined it)" : s.denied ? `not run (${reason(s)})` : `failed (${reason(s)})`;
+    return `- ${key}: ${outcome}`;
+  });
+}
+
+/** Said under a small model's answer to a task that only read things: its content stays, the reader is told who wrote it. */
+export const smallModelNote = (model: string) =>
+  `\n\n(Answered by a small model (${model}) because no stronger model was available for this task: check names and numbers before relying on them.)`;
+
+/**
+ * The reply as it goes out, with IMPEX's record ahead of the model's words wherever they disagree (ADR-0285):
+ * - a "checks passed" sentence the record contradicts is taken out and the record's finding leads (E-325);
+ * - an answer written by a small model (`smallModel`, the id) to a task that acted leads with `recordAccount`, and the
+ *   model's words follow under a label; to a task that only read, it keeps its content with one plain line (E-99).
+ * `note` is the evidence note for under the reply, without the line the lead already says.
+ */
+export function recordFirst(answer: string, e: Evidence, steps: readonly StepRecord[], smallModel?: string): { text: string; note: string; small?: "acted" | "read" } {
+  const leads: string[] = [];
+  let body = answer;
+  let shown: Evidence = e;
+  let small: "acted" | "read" | undefined;
+  if (smallModel && steps.length) {
+    const account = recordAccount(steps);
+    small = account.length ? "acted" : "read";
+    if (account.length) leads.push(`What IMPEX's record of this task shows:\n${account.join("\n")}`);
+  }
+  if (e.falseClaim) {
+    body = withoutPassClaims(body);
+    leads.push(`IMPEX's record of this task: ${e.falseClaim.replace(/^The answer says the checks passed, but /, "")} The sentence in the answer that said otherwise was taken out.`);
+    // The lead says it: the note under the reply does not say it again (nor the code check's reason when the claim ends with it).
+    const { falseClaim: _said, unverifiedCode, ...rest } = e;
+    shown = unverifiedCode && !e.falseClaim.endsWith(`${unverifiedCode}.`) ? { ...rest, unverifiedCode } : rest;
+  }
+  if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel}) because no stronger model was available for this task. Where it differs from the list above, the list is right:\n\n${body}`;
+  if (small === "read" && body.trim()) body += smallModelNote(smallModel!);
+  const note = evidenceNote(shown) || (e.falseClaim ? "\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply)." : "");
+  return { text: [...leads, body].filter((s) => s.trim()).join("\n\n"), note, ...(small ? { small } : {}) };
 }

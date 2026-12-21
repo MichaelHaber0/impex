@@ -2,9 +2,27 @@
 // suspicious rows and customers with repeated problems. `today` is an input, so a report is reproducible.
 import { dayToIso, formatMoney, parseDate, parseMoney } from "./money.ts";
 import { md, table, type Report, type Skipped } from "./report.ts";
-import type { Table } from "./table.ts";
+import type { ColumnSpec, Table } from "./table.ts";
 
-export const ORDER_COLUMNS = { required: ["order_id", "date", "customer", "status", "total"], optional: ["promised_date", "shipped_date", "refund", "status_date"] };
+/** A shop's orders export (E-851); a Shopify-style export's further line-item rows of an order are folded into it. */
+export const ORDER_COLUMNS: ColumnSpec = {
+  required: ["order_id", "date", "customer", "status", "total"], optional: ["promised_date", "shipped_date", "refund", "status_date", "cancelled_date"],
+  aliases: {
+    // A shop export names the order number "Name" (#1001); only read so when it also has line-item columns.
+    order_id: ["order_number", "order_no", "order", "order_name", "order_reference", "order_ref", { name: "name", when: "lineitem_name" }, "id"],
+    date: ["created_at", "order_date", "date_created", "created", "placed_at", "purchase_date", "ordered_at"],
+    customer: ["customer_name", "customer_email", "email", "billing_name", "buyer", "client", "shipping_name"],
+    status: ["fulfillment_status", "order_status", "state", "financial_status"],
+    total: ["order_total", "grand_total", "total_amount", "total_price", "amount"],
+    promised_date: ["promised_at", "ship_by", "ship_by_date", "due_date", "expected_ship_date", "estimated_delivery_date"],
+    shipped_date: ["fulfilled_at", "shipped_at", "ship_date", "date_shipped", "dispatched_at", "dispatch_date"],
+    refund: ["refunded_amount", "refund_amount", "refunded", "refunds", "amount_refunded"],
+    status_date: ["updated_at", "status_updated_at", "last_updated"],
+    cancelled_date: ["canceled_at", "cancelled_at", "cancel_date", "canceled_date", "cancellation_date"],
+  },
+  dates: ["date", "promised_date", "shipped_date", "status_date", "cancelled_date"],
+  continuation: { key: "order_id", whenEmpty: ["total", "status"], fold: true },
+};
 
 export interface OrderOptions { today: number; stuckDays?: number }
 
@@ -27,7 +45,7 @@ export interface OrderResult {
 
 export function analyseOrders(t: Table, o: OrderOptions): OrderResult {
   const stuckDays = o.stuckDays ?? 7;
-  const skipped: Skipped[] = [];
+  const skipped: Skipped[] = [...t.skipped];
   const skip = (line: number, reason: string) => { skipped.push({ file: t.name, line, reason }); };
   const orders: OrderRow[] = [];
   const firstSeen = new Map<string, { line: number; key: string }>();
@@ -61,7 +79,7 @@ export function analyseOrders(t: Table, o: OrderOptions): OrderResult {
     firstSeen.set(id, { line, key });
     const customer = cells.customer || "(no customer)";
     const row: OrderRow = {
-      line, id, date: date.value, customer, status: (cells.status ?? "").toLowerCase() || "(no status)", total: total.value,
+      line, id, date: date.value, customer, status: cells.cancelled_date ? "cancelled" : (cells.status ?? "").toLowerCase() || "(no status)", total: total.value,
       ...(extra.promised !== undefined ? { promised: extra.promised } : {}),
       ...(extra.shipped !== undefined ? { shipped: extra.shipped } : {}),
       ...(refund.kind === "ok" ? { refund: refund.value } : {}),
@@ -130,7 +148,7 @@ export function ordersReport(r: OrderResult): Report {
     ],
     skipped: r.skipped,
     assumptions: [
-      "Shipped means status shipped/delivered/completed/fulfilled/closed/dispatched or a shipped_date; cancelled/refunded/void/returned orders are never late or stuck.",
+      "Shipped means status shipped/delivered/completed/fulfilled/closed/dispatched or a shipped_date; cancelled/refunded/void/returned orders (or a cancelled date) are never late or stuck.",
       `Stuck: an open status unchanged for more than ${r.stuckDays} days, counted from status_date, or from the order date where there is none.`,
       "The first row of a repeated order_id is analysed; the others are listed as duplicates.",
       "Totals are in the file's own currency; statuses are compared without case.",

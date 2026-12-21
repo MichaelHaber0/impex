@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ChatMessage, ToolCall } from "../models/types.ts";
 import { seal, unseal } from "./seal.ts";
+import { immediate } from "./sqlite-tx.ts";
 
 export type Access = "full" | "ask";
 export interface Account {
@@ -103,17 +104,7 @@ export class Accounts {
     return account;
   }
 
-  private transaction<T>(work: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = work();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
+  private transaction<T>(work: () => T): T { return immediate(this.db, work); }
 
   /** What a limit counts at `now`: this window, plus (for `sliding`) the part of the previous one still inside the last `window`. */
   private counted(key: string, window: number, now: number, sliding: boolean | undefined): number {
@@ -234,6 +225,17 @@ export class Accounts {
   }
 
   /** The account and password hash for an email; both undefined when there is none (the caller still hashes). */
+  /**
+   * An account reached only through one verified messaging conversation (the iMessage line, ADR-0112/0283). It has no
+   * email, password, session or phone index: knowing a phone number never opens it, and it never joins a web account.
+   */
+  createChannelAccount(): string {
+    const id = randomUUID();
+    const account: Account = { id, mode: "ask", messages: [], notes: {} };
+    this.db.prepare("INSERT INTO accounts (id, phone, data) VALUES (?, ?, ?)").run(id, this.blind(`channel-only:${id}`), this.seal(account, `account:${id}`));
+    return id;
+  }
+
   passwordFor(email: string): { account?: string; hash?: string } {
     const row = this.db.prepare(`SELECT account_emails.account AS account, hash FROM account_emails JOIN passwords ON passwords.account = account_emails.account
       WHERE account_emails.email = ?`).get(this.blind(`email:${email.trim().toLowerCase()}`));
