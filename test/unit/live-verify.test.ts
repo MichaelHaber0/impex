@@ -13,7 +13,7 @@ import {
   ask, apiFacts, assessDoctor, assessNotification, assessResearch, assessSite, compareVersions, currentLts, exitCode, findFile, groqCheck, healthCheck,
   nodeCheck, ownerEmailsCheck, renderTable, scrub, type Row,
 } from "../../scripts/live-verify-lib.ts";
-import { CHECK_IDS, main, parseArgs } from "../../scripts/live-verify.ts";
+import { CHECK_IDS, main, parseArgs, runDoctor, shownBase } from "../../scripts/live-verify.ts";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 const step = (tool: string, o: Partial<StepRecord> = {}): StepRecord => ({ tool, input: {}, ok: true, output: "", latencyMs: 1, ...o });
@@ -281,7 +281,7 @@ test("ask: reads the last reply of a streamed answer and reports an error line o
 
 // ------------------------------------------------------------------------------------------------ the whole run against a stub IMPEX
 
-interface Stub { site: "good" | "formDropped"; headers: string[] }
+interface Stub { site: "good" | "formDropped"; headers: string[]; goal?: string; managed?: Array<{ action?: string; id?: string }> }
 async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => Promise<void>): Promise<void> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "live-verify-data-"));
   const server = http.createServer((req, res) => {
@@ -303,12 +303,15 @@ async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => 
         return void res.end(`${JSON.stringify({ type: "session", session: "s" })}\n${JSON.stringify({ type: "reply", session: "s", reply })}\n`);
       }
       if (req.url === "/v1/manage") {
+        const asked = JSON.parse(body) as { action?: string; id?: string };
+        stub.managed?.push(asked);
+        if (asked.action === "cancel") return send({ ok: true });
         const file = /impex-live-verify-\d+\.txt/.exec(body)?.[0] ?? "";
         fs.writeFileSync(path.join(dataDir, file), "IMPEX-LIVE-VERIFY\n");
         fs.writeFileSync(path.join(dataDir, "notify-history.json"), JSON.stringify({ entries: [entry()] }));
         return send({ ok: true, text: 'Started goal [g_1] "Live verification". The first work session begins within a minute.' });
       }
-      if (req.url === "/v1/overview") return send({ goals: [{ id: "g_1", status: "done", notes: "done" }] });
+      if (req.url === "/v1/overview") return send({ goals: [{ id: "g_1", status: stub.goal ?? "done", notes: "done" }] });
       return send({ error: "Not found." }, 404);
     });
   });
@@ -316,13 +319,13 @@ async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => 
   try { await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, dataDir); } finally { server.close(); }
 }
 
-async function runMain(argv: string[], dataDir: string, env: Record<string, string | undefined>): Promise<{ code: number; out: string }> {
+async function runMain(argv: string[], dataDir: string, env: Record<string, string | undefined>, limitMs?: number): Promise<{ code: number; out: string }> {
   const keep = { cwd: process.cwd(), env: { ...process.env } };
   const lines: string[] = [];
   for (const k of ["GROQ_API_KEY", "IMPEX_OWNER_EMAILS", "IMPEX_API_PORT"]) delete process.env[k];
   Object.assign(process.env, { IMPEX_DATA_DIR: dataDir, IMPEX_API_TOKEN: "stub-token-0123456789abcdef0123", ...env });
   try {
-    const code = await main(argv, { pollMs: 5, settleMs: 5, schedule: async () => schedule, log: (l) => lines.push(l) });
+    const code = await main(argv, { pollMs: 5, settleMs: 5, schedule: async () => schedule, log: (l) => lines.push(l), ...(limitMs ? { limitMs } : {}) });
     return { code, out: lines.join("\n") };
   } finally {
     process.chdir(keep.cwd);
@@ -330,6 +333,37 @@ async function runMain(argv: string[], dataDir: string, env: Record<string, stri
     Object.assign(process.env, keep.env);
   }
 }
+
+test("ask: a character split across two chunks of the stream arrives whole (E-1186)", async () => {
+  const line = Buffer.from(`${JSON.stringify({ type: "reply", reply: { status: "done", text: "Café 24 \u20ac", steps: [] } })}\n`);
+  const at = line.indexOf(Buffer.from("é")) + 1;
+  const body = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(line.subarray(0, at)); c.enqueue(line.subarray(at)); c.close(); } });
+  assert.equal((await ask({ base: "http://x", token: "t" }, "hello", 5000, (async () => new Response(body)) as unknown as typeof fetch)).text, "Café 24 \u20ac");
+});
+
+test("doctor: one that never ends is reported as timed out, even when a program it started keeps its output open (E-1186)", async () => {
+  const child = "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }); setTimeout(() => {}, 4000)";
+  const t0 = Date.now();
+  const r = await runDoctor(os.tmpdir(), 700, ["-e", child]);
+  assert.equal(r.timedOut, true);
+  assert.ok(Date.now() - t0 < 3000, "it did not wait for the output to close");
+});
+
+test("report: an address given with --url is not written into the repository's documents (E-1186)", () => {
+  assert.equal(shownBase("http://127.0.0.1:7700"), "http://127.0.0.1:7700");
+  assert.equal(shownBase("http://localhost:7700"), "http://localhost:7700");
+  assert.equal(shownBase("https://my-server.example.com"), "another address (--url)");
+});
+
+test("run: a goal that does not end in time is cancelled, so nothing keeps working or notifies later (E-1186)", async () => {
+  const stub: Stub = { site: "good", headers: [], goal: "active", managed: [] };
+  await withStubImpex(stub, async (url, dataDir) => {
+    const { code, out } = await runMain(["--only", "live-notify", "--url", url], dataDir, {}, 40);
+    assert.match(out, /^FAIL +live: notification .*still working.*cancelled/m);
+    assert.equal(code, 1);
+    assert.deepEqual(stub.managed!.map((m) => [m.action, m.id]), [["add", undefined], ["cancel", "g_1"]]);
+  });
+});
 
 test("run: against a stub IMPEX the live tests pass end to end and the table says so", async () => {
   const stub: Stub = { site: "good", headers: [] };

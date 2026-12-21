@@ -48,15 +48,18 @@ export function parseArgs(argv: string[]): Options {
 }
 
 /** `npm run doctor` as a child process, the way the owner would run it. */
-function runDoctor(root: string, timeoutMs = 180_000): Promise<DoctorRun> {
+export function runDoctor(root: string, timeoutMs = 180_000, args: string[] = ["src/cli/doctor.ts"]): Promise<DoctorRun> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ["src/cli/doctor.ts"], { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    const child = spawn(process.execPath, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: process.env });
     let out = "";
-    let timedOut = false;
     child.stdout.on("data", (d: Buffer) => { out += d.toString("utf8"); });
     child.stderr.on("data", (d: Buffer) => { out += d.toString("utf8"); });
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code, out, timedOut }); });
+    const timer = setTimeout(() => {
+      // Answers now: a program doctor started may hold its output open long after doctor itself is gone.
+      child.kill("SIGKILL"); child.stdout.destroy(); child.stderr.destroy(); child.unref();
+      resolve({ code: null, out, timedOut: true });
+    }, timeoutMs);
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code, out, timedOut: false }); });
     child.on("error", (e) => { clearTimeout(timer); resolve({ code: null, out: String(e.message) }); });
   });
 }
@@ -68,8 +71,11 @@ async function fetchSchedule(): Promise<unknown> {
   } catch { return undefined; }
 }
 
+/** The address as a saved report may show it: this computer's, never a server's (the report lands in the repository). */
+export const shownBase = (base: string): string => (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(base) ? base : "another address (--url)");
+
 /** What a test replaces: the clock of the notification wait, and where the official Node schedule comes from. */
-export interface Deps { pollMs?: number; settleMs?: number; schedule?: () => Promise<unknown>; log?: (line: string) => void }
+export interface Deps { pollMs?: number; settleMs?: number; limitMs?: number; schedule?: () => Promise<unknown>; log?: (line: string) => void }
 
 export async function main(argv: string[] = process.argv.slice(2), deps: Deps = {}): Promise<number> {
   const log = deps.log ?? ((line: string) => console.log(line));
@@ -85,7 +91,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
   try { config = loadConfig(process.env); } catch (e) { configProblem = e instanceof ConfigError ? e.message : String(e); }
   const base = (opts.url ?? `http://127.0.0.1:${config?.apiPort ?? 7700}`).replace(/\/+$/, "");
   const api: Api = { base, token: config?.secrets.apiToken ?? process.env.IMPEX_API_TOKEN };
-  const limitMs = opts.limitMin * 60_000;
+  const limitMs = deps.limitMs ?? opts.limitMin * 60_000;
   let facts: ApiFacts | undefined;
   const results = new Map<Id, Verdict>();
   const live = (id: Id): Verdict | undefined => {
@@ -137,7 +143,11 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
           if (goal && goal.status !== "active") break;
           await new Promise((r) => setTimeout(r, deps.pollMs ?? 10_000));
         }
-        if (goal?.status === "active") return fail(`the goal was still working after ${opts.limitMin} minutes (it was left running: cancel it in the window)`);
+        if (goal?.status === "active") {
+          // Its own test goal must not keep working, or notify him, after this run has given up on it.
+          const stopped = await fetch(`${base}/v1/manage`, { method: "POST", headers, body: JSON.stringify({ kind: "goal", action: "cancel", id }), signal: AbortSignal.timeout(30_000) }).then((r) => r.ok, () => false);
+          return fail(`the goal was still working after ${opts.limitMin} minutes (${stopped ? "it was cancelled" : "it could not be cancelled: cancel it in the window"})`);
+        }
         // The courier writes its history a moment after the goal ends.
         await new Promise((r) => setTimeout(r, deps.settleMs ?? 15_000));
         let entries: NoteEntry[] = [];
@@ -168,7 +178,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
   if (opts.report) {
     const file = path.join(root, "docs", "evals", `live-verify-${new Date().toISOString().slice(0, 10)}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `# Live verification ${new Date().toISOString()}\n\nNode ${process.versions.node}, IMPEX at ${base}. Written by \`npm run live:verify -- --report\`; every row is something observed on this machine.\n\n${markdownTable(rows)}\n`);
+    fs.writeFileSync(file, `# Live verification ${new Date().toISOString()}\n\nNode ${process.versions.node}, IMPEX at ${shownBase(base)}. Written by \`npm run live:verify -- --report\`; every row is something observed on this machine.\n\n${markdownTable(rows)}\n`);
     log(`\nReport: ${file}`);
   }
   return exitCode(rows);
