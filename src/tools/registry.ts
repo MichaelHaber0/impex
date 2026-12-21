@@ -112,13 +112,6 @@ export interface Tool<I = unknown> {
     trustedHosts?: readonly string[];
     /** The names the UI itself gives the controls this call acts on (from the newest snapshot), checked like `descriptive`. */
     labelsOf?(input: I): readonly string[];
-    /** What this call does that Michael's own words must ask for, each with its own reading of them (ADR-0315: "text Mom hi" asks for a tap on Send). */
-    requires?(input: I): ReadonlyArray<{ what: string; said(userText: string): boolean }>;
-    /**
-     * At full access: the typed text is one IMPEX words for him because his message asks for it ("text Mom that I'm late"),
-     * into a place where typing alone sends nothing. Without this only his own words are typed after outside text.
-     */
-    composes?(input: I, userText: string): boolean;
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
@@ -128,7 +121,15 @@ export interface Tool<I = unknown> {
    */
   modelWrittenOutput?: boolean;
   run(input: I, ctx: ToolContext): Promise<string | ToolOutput>;
+  /**
+   * Whether this call, cut off by a restart, happened (ADR-0301): looked up where its effect would show (the SENT folder),
+   * reading only. "not_done" lets the task do it again, so answer it only when that is certain. Without this, or when it
+   * cannot tell, the action is never repeated and Michael is told. `retryInMs`: ask again then, it may be clear by that time.
+   */
+  settle?(input: I, ctx: ToolContext): Promise<Settled>;
 }
+
+export type Settled = "done" | "not_done" | { unknown: true; retryInMs?: number };
 
 /** Structured tool output. `urls`: links the tool vouches for (search-engine result URLs), never scraped from text. */
 export interface ToolOutput {
@@ -326,9 +327,6 @@ const DESKTOP_ONLY: Record<string, string> = {
   clipboard: "To give Michael text to copy, put it in your reply.",
   speak: "To be heard here, reply in words: a voice note is sent when Michael spoke to you.",
   spotify: "",
-  iphone_look: "",
-  iphone_go: "",
-  iphone_act: "",
 };
 
 export function levenshtein(a: string, b: string): number {

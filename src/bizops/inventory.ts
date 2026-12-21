@@ -3,10 +3,32 @@
 // orders nothing. Velocity that was never measured is "unknown", never zero.
 import { dayToIso, formatMoney, parseDate, parseMoney, parseNumber } from "./money.ts";
 import { md, table, UNKNOWN, type Report, type Skipped } from "./report.ts";
-import type { Table } from "./table.ts";
+import type { ColumnSpec, Table } from "./table.ts";
 
-export const STOCK_COLUMNS = { required: ["sku", "name", "on_hand"], optional: ["reorder_point", "lead_time_days", "unit_cost", "on_order", "units_per_day"] };
-export const SALES_COLUMNS = { required: ["sku", "date", "qty"], optional: [] as string[] };
+const SKU_ALIASES = ["variant_sku", "item_sku", "product_sku", "item_code", "product_code", "item_number", "item_no", "part_number"];
+/** A stock export (E-851), such as a shop's inventory export (SKU, Title, On hand, Incoming). */
+export const STOCK_COLUMNS: ColumnSpec = {
+  required: ["sku", "name", "on_hand"], optional: ["reorder_point", "lead_time_days", "unit_cost", "on_order", "units_per_day"],
+  aliases: {
+    sku: SKU_ALIASES, name: ["title", "product_name", "item_name", "product", "item", "description"],
+    on_hand: ["quantity_on_hand", "qty_on_hand", "on_hand_qty", "in_stock", "stock", "available", "quantity", "qty", "inventory"],
+    reorder_point: ["reorder_level", "min_stock", "minimum_stock", "reorder_at"], lead_time_days: ["lead_time", "lead_days"],
+    unit_cost: ["cost", "cost_per_item", "average_cost", "avg_cost", "cost_price"], on_order: ["incoming", "on_order_qty", "qty_on_order"],
+  },
+};
+/** A sales export (E-851): sku, date, quantity per row; a shop's orders export works (Lineitem SKU, Created at, Lineitem quantity). */
+export const SALES_COLUMNS: ColumnSpec = {
+  required: ["sku", "date", "qty"], optional: ["order_id", "cancelled_date"],
+  aliases: {
+    sku: ["lineitem_sku", ...SKU_ALIASES], date: ["created_at", "order_date", "sale_date", "sold_at", "date_sold", "transaction_date", "paid_at"],
+    qty: ["lineitem_quantity", "quantity", "qty_sold", "units_sold", "quantity_sold", "units", "sold"],
+    order_id: [{ name: "name", when: "lineitem_name" }, "order_number", "order_no", "order"],
+    cancelled_date: ["canceled_at", "cancelled_at", "cancel_date", "canceled_date", "cancellation_date"],
+  },
+  dates: ["date", "cancelled_date"],
+  // Further line items of one order may leave the order's date (and cancellation) blank: they take them from the row above.
+  continuation: { key: "order_id", whenEmpty: [], fill: ["date", "cancelled_date"] },
+};
 
 export interface InventoryOptions {
   /** Day number (days since 1970-01-01 UTC) of "today"; the window ends on it, inclusive. */
@@ -44,7 +66,7 @@ const ceilQty = (x: number) => Math.ceil(x - 1e-9);
 
 export function analyseInventory(stock: Table, sales: Table | undefined, o: InventoryOptions): InventoryResult {
   const windowDays = o.windowDays ?? 30, reviewDays = o.reviewDays ?? 7, safetyDays = o.safetyDays ?? 7, defLead = o.defaultLeadTimeDays ?? 14;
-  const skipped: Skipped[] = [];
+  const skipped: Skipped[] = [...stock.skipped, ...(sales?.skipped ?? [])]; // rows the reader could not use come first
   const impossible: InventoryResult["impossible"] = [];
   const skip = (file: string, line: number, reason: string) => { skipped.push({ file, line, reason }); };
   const first = o.today - windowDays + 1;
@@ -57,6 +79,7 @@ export function analyseInventory(stock: Table, sales: Table | undefined, o: Inve
     for (const { line, cells } of sales.rows) {
       const sku = (cells.sku ?? "").toLowerCase();
       if (!sku) { skip(sales.name, line, "no sku"); continue; }
+      if (cells.cancelled_date) { skip(sales.name, line, "the order was cancelled; not counted as a sale"); continue; }
       const d = parseDate(cells.date);
       if (d.kind !== "ok") { skip(sales.name, line, `date: ${d.kind === "empty" ? "missing" : d.reason}`); continue; }
       const q = parseNumber(cells.qty);

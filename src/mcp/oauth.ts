@@ -3,8 +3,15 @@
 // the service's own sign-in page in his browser, and receives the result on this computer
 // (http://127.0.0.1:<port>/oauth/callback). IMPEX never sees his password; it keeps only the tokens the
 // service hands back, in data/connections.json.
+//
+// E-447 (ADR-0284): every address here except the MCP server's own comes from documents that server (or one it names)
+// wrote, so a malicious server could point IMPEX at 169.254.169.254 or a machine on Michael's network. For a hosted
+// server, discovery reads through `fetchPublicFollowing` (each redirect hop checked, and the real network connects only to
+// addresses that passed) and a private sign-in address is never taken, registered with or posted a code to. A server on
+// this machine (http://127.0.0.1, Michael's own) may use local addresses; that is recorded as `local` on its sign-in.
 import { createHash, randomBytes } from "node:crypto";
 import { isAllowedRemote } from "./http.ts";
+import { fetchPublic, fetchPublicFollowing, isBlockedHost, isRealFetch } from "../tools/builtin/fetch-url.ts";
 
 export interface AuthServer {
   authorizationEndpoint: string;
@@ -13,6 +20,16 @@ export interface AuthServer {
   scopes?: string[];
   /** The address the tokens are for (RFC 8707). */
   resource: string;
+  /** The MCP server runs on this machine: its sign-in may use local addresses too (E-447). */
+  local?: boolean;
+}
+
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$/i;
+const isLoopbackUrl = (url: string): boolean => { try { return LOOPBACK_HOST.test(new URL(url).hostname); } catch { return false; } };
+/** An address IMPEX may send a sign-in request to: https anywhere public, or this machine when the server is local. */
+function reachable(url: string, local: boolean): boolean {
+  if (!isAllowedRemote(url)) return false;
+  try { return local || !isBlockedHost(new URL(url).hostname); } catch { return false; }
 }
 
 export interface OAuthClient {
@@ -37,10 +54,15 @@ export class OAuthTokenError extends Error {
 
 type Fetch = typeof globalThis.fetch;
 
-async function getJson(fetchFn: Fetch, url: string): Promise<Record<string, unknown> | undefined> {
-  if (!isAllowedRemote(url)) return undefined;
+async function getJson(fetchFn: Fetch, url: string, local: boolean): Promise<Record<string, unknown> | undefined> {
+  if (!reachable(url, local)) return undefined;
   try {
-    const res = await fetchFn(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+    const headers = { accept: "application/json" };
+    const signal = AbortSignal.timeout(15_000);
+    // A local server's documents are read directly (no redirects followed); a hosted one's through the public fetch.
+    const res = local && isLoopbackUrl(url)
+      ? await fetchFn(url, { headers, signal, redirect: "error" })
+      : (await fetchPublicFollowing(new URL(url), { fetch: fetchFn, signal, headers, maxRedirects: 3 })).res;
     if (!res.ok) return undefined;
     const data = (await res.json()) as unknown;
     return data && typeof data === "object" ? (data as Record<string, unknown>) : undefined;
@@ -54,15 +76,16 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v 
 /** Where to sign in for the MCP server at `mcpUrl`. `hint`: the resource_metadata address from its 401. */
 export async function discoverAuth(mcpUrl: string, fetchFn: Fetch = globalThis.fetch, hint?: string): Promise<AuthServer> {
   const u = new URL(mcpUrl);
+  const local = isLoopbackUrl(mcpUrl);
   const path = u.pathname.replace(/\/+$/, "");
   // 1. The protected-resource document names the authorization server.
   let issuer = u.origin;
   let resource = mcpUrl;
   let scopes: string[] | undefined;
   for (const candidate of [hint, `${u.origin}/.well-known/oauth-protected-resource${path}`, `${u.origin}/.well-known/oauth-protected-resource`]) {
-    const doc = candidate ? await getJson(fetchFn, candidate) : undefined;
+    const doc = candidate ? await getJson(fetchFn, candidate, local) : undefined;
     const servers = doc?.authorization_servers;
-    if (doc && Array.isArray(servers) && typeof servers[0] === "string") {
+    if (doc && Array.isArray(servers) && typeof servers[0] === "string" && reachable(servers[0], local)) {
       issuer = servers[0];
       resource = str(doc.resource) ?? mcpUrl;
       if (Array.isArray(doc.scopes_supported)) scopes = doc.scopes_supported.filter((s): s is string => typeof s === "string");
@@ -73,27 +96,42 @@ export async function discoverAuth(mcpUrl: string, fetchFn: Fetch = globalThis.f
   //    front a third-party identity provider with their own endpoints (and registration) there.
   const tried = new Set<string>();
   for (const base of [issuer, u.origin]) {
-    const b = new URL(base);
+    let b: URL;
+    try { b = new URL(base); } catch { continue; }
     const p = b.pathname.replace(/\/+$/, "");
     for (const candidate of [`${b.origin}/.well-known/oauth-authorization-server${p}`, `${b.origin}/.well-known/openid-configuration${p}`, `${b.origin}${p}/.well-known/openid-configuration`]) {
       if (tried.has(candidate)) continue;
       tried.add(candidate);
-      const doc = await getJson(fetchFn, candidate);
+      const doc = await getJson(fetchFn, candidate, local);
       const authorizationEndpoint = str(doc?.authorization_endpoint);
       const tokenEndpoint = str(doc?.token_endpoint);
-      if (!doc || !authorizationEndpoint || !tokenEndpoint || !isAllowedRemote(authorizationEndpoint) || !isAllowedRemote(tokenEndpoint)) continue;
+      if (!doc || !authorizationEndpoint || !tokenEndpoint || !reachable(authorizationEndpoint, local) || !reachable(tokenEndpoint, local)) continue;
       const registrationEndpoint = str(doc.registration_endpoint);
       if (!scopes && Array.isArray(doc.scopes_supported)) scopes = doc.scopes_supported.filter((s): s is string => typeof s === "string");
       return {
         authorizationEndpoint, tokenEndpoint, resource,
-        ...(registrationEndpoint && isAllowedRemote(registrationEndpoint) ? { registrationEndpoint } : {}),
+        ...(registrationEndpoint && reachable(registrationEndpoint, local) ? { registrationEndpoint } : {}),
         ...(scopes?.length ? { scopes } : {}),
+        ...(local ? { local: true } : {}),
       };
     }
   }
   // 3. Servers from before the metadata documents: fixed paths on the MCP server's origin.
-  return { authorizationEndpoint: `${u.origin}/authorize`, tokenEndpoint: `${u.origin}/token`, registrationEndpoint: `${u.origin}/register`, resource };
+  return { authorizationEndpoint: `${u.origin}/authorize`, tokenEndpoint: `${u.origin}/token`, registrationEndpoint: `${u.origin}/register`, resource, ...(local ? { local: true } : {}) };
 }
+
+/** A sign-in POST: refused before sending when the address is private and the MCP server is not on this machine (E-447). */
+async function postTo(fetchFn: Fetch, auth: AuthServer, url: string, headers: Record<string, string>, body: string, timeoutMs: number): Promise<Response> {
+  const local = auth.local === true;
+  if (!reachable(url, local)) throw new Error(`refused to send the sign-in to ${safeHost(url)}: it is a private or local address, or not https`);
+  const signal = AbortSignal.timeout(timeoutMs);
+  // On the real network a hosted service is reached through the checked connect (a name that resolves to a private
+  // address is refused at connect time); a stub fetch (tests) is called as given.
+  if (!local && isRealFetch(fetchFn)) return fetchPublic(new URL(url), signal, { method: "POST", headers, body });
+  return fetchFn(url, { method: "POST", headers, body, signal, redirect: "error" });
+}
+
+const safeHost = (url: string): string => { try { return new URL(url).host; } catch { return "an invalid address"; } };
 
 /** Register IMPEX with the service as a public client (RFC 7591). */
 export async function registerClient(auth: AuthServer, redirectUri: string, fetchFn: Fetch = globalThis.fetch): Promise<OAuthClient> {
@@ -102,18 +140,13 @@ export async function registerClient(auth: AuthServer, redirectUri: string, fetc
   }
   let res: Response;
   try {
-    res = await fetchFn(auth.registrationEndpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
-        client_name: "IMPEX",
-        redirect_uris: [redirectUri],
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-      }),
-      signal: AbortSignal.timeout(20_000), redirect: "error",
-    });
+    res = await postTo(fetchFn, auth, auth.registrationEndpoint, { "content-type": "application/json", accept: "application/json" }, JSON.stringify({
+      client_name: "IMPEX",
+      redirect_uris: [redirectUri],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }), 20_000);
   } catch (e) {
     throw new Error(`Could not register with the service: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -152,15 +185,10 @@ async function tokenRequest(auth: AuthServer, client: OAuthClient, form: Record<
   const body = new URLSearchParams({ ...form, client_id: client.clientId, resource: auth.resource });
   let res: Response;
   try {
-    res = await fetchFn(auth.tokenEndpoint, {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded", accept: "application/json",
-        ...(client.clientSecret ? { authorization: `Basic ${Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`).toString("base64")}` } : {}),
-      },
-      body: body.toString(),
-      signal: AbortSignal.timeout(20_000), redirect: "error",
-    });
+    res = await postTo(fetchFn, auth, auth.tokenEndpoint, {
+      "content-type": "application/x-www-form-urlencoded", accept: "application/json",
+      ...(client.clientSecret ? { authorization: `Basic ${Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`).toString("base64")}` } : {}),
+    }, body.toString(), 20_000);
   } catch (e) {
     throw new Error(`The sign-in service could not be reached: ${e instanceof Error ? e.message : String(e)}`);
   }

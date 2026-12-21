@@ -102,17 +102,48 @@ function signInPage(note) {
     <input id="login-email" name="email" type="email" autocomplete="username" placeholder="Email" required>
     <input id="login-pass" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
     <button type="submit">Sign in</button>
+    <button type="button" class="login-key-toggle">Use my access key instead</button>
   </form>`;
   addWebLogo(wrap.querySelector("form"), 72);
   wrap.querySelector(".login-note").textContent = note || "This device will stay signed in.";
-  wrap.querySelector("form").onsubmit = async (e) => {
+  // E-1102: a fresh IMPEX has no email and password, only its access key (the link IMPEX texts you, or IMPEX_API_TOKEN in .env).
+  // The form used to be a dead end there: it said to sign in with something that does not exist. The key is checked against
+  // the server before it is kept, so a typo shows here and not as "Not signed in" on the next screen.
+  const form = wrap.querySelector("form");
+  let byKey = false;
+  const toggle = wrap.querySelector(".login-key-toggle");
+  const setMode = (key) => {
+    byKey = key;
+    $("login-email").hidden = key;
+    $("login-email").required = !key;
+    $("login-pass").placeholder = key ? "Access key" : "Password";
+    $("login-pass").type = key ? "text" : "password";
+    $("login-pass").autocomplete = key ? "off" : "current-password";
+    form.querySelector("button[type=submit]").textContent = key ? "Open IMPEX" : "Sign in";
+    toggle.textContent = key ? "Use email and password instead" : "Use my access key instead";
+    if (key) wrap.querySelector(".login-note").textContent = "Paste the access key from the link IMPEX texted you, or IMPEX_API_TOKEN in its .env file.";
+    setTimeout(() => (key ? $("login-pass") : $("login-email")).focus(), 0);
+  };
+  toggle.onclick = () => setMode(!byKey);
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const btn = wrap.querySelector("button");
+    const btn = form.querySelector("button[type=submit]");
     btn.disabled = true;
     try {
+      if (byKey) {
+        const key = $("login-pass").value.trim().replace(/^bearer\s+/i, "");
+        const probe = await fetch("/v1/state", { headers: { authorization: `Bearer ${key}` } });
+        if (!probe.ok) throw new Error(probe.status === 401 ? "That access key is not right. Copy it again, whole." : "Could not reach IMPEX. Is it running?");
+        store.set("impex.token", key);
+        location.reload();
+        return;
+      }
       const res = await fetch("/v1/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: $("login-email").value, password: $("login-pass").value }) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.token) throw new Error(data.error || "Could not sign in.");
+      if (!res.ok || !data.token) {
+        if (/not set up/i.test(data.error || "")) setMode(true); // no password exists on this IMPEX: go straight to the key
+        throw new Error(/not set up/i.test(data.error || "") ? "There is no password on this IMPEX yet. Use your access key." : data.error || "Could not sign in.");
+      }
       store.set("impex.token", data.token);
       location.reload();
     } catch (err) {
@@ -2545,8 +2576,8 @@ if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {
 };
 
 if (!token) {
+  // The sign-in card is already on screen: no red error behind it that tells him to run a command (E-1102).
   showHello(false);
-  addAssistant({ working: false }).fail("Not signed in. Open IMPEX from its desktop icon (or run: npm run app).");
   $("status-text").textContent = "Not signed in";
   $("status-dot").className = "dot bad";
 } else {

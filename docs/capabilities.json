@@ -87,22 +87,28 @@
   {
    "id": "private-data-routing",
    "area": "models",
-   "name": "Private business data only to providers that do not train on it (ADR-0109, ADR-0221)",
+   "name": "Private business data only to providers that do not train on it (ADR-0109, ADR-0221, ADR-0282)",
    "status": "partially-verified",
    "paths": [
     "src/models/private-data.ts",
-    "src/models/private-routes.ts"
+    "src/models/private-routes.ts",
+    "src/models/providers/fit.ts"
    ],
    "checks": {
     "units": [
      "test/unit/private-routing.test.ts",
-     "test/unit/private-routes.test.ts"
+     "test/unit/private-routes.test.ts",
+     "test/unit/small-window.test.ts",
+     "test/unit/prompt-size.test.ts"
     ]
    },
    "issues": [
-    "E-420"
+    "E-420",
+    "E-255",
+    "E-922",
+    "E-924"
    ],
-   "gaps": "Switched off on the PC (owner's setting). With only keyless providers there is no private-safe model for business data, so playbooks stop early (E-420)."
+   "gaps": "Switched off on the PC (owner's setting). With only keyless providers there is no private-safe model for business data, so playbooks stop early (E-420). ADR-0282: requests now fit a free Groq key's 8,000 tokens a minute (small-window form), mocked only: no live run on Groq yet; coding and site tasks still do not fit (E-922)."
   },
   {
    "id": "zero-spend-guard",
@@ -171,7 +177,7 @@
   {
    "id": "evidence-based-completion",
    "area": "agent",
-   "name": "A task is done only on its step records, never on the model's say-so (ADR-0094, ADR-0206)",
+   "name": "A task is done only on its step records, never on the model's say-so; the record leads where they disagree (ADR-0094, ADR-0206, ADR-0285)",
    "status": "fully-tested",
    "paths": [
     "src/brain/evidence.ts",
@@ -186,9 +192,13 @@
     ],
     "suites": [
      "eval:reliability"
+    ],
+    "units": [
+     "test/unit/weak-last-word.test.ts"
     ]
    },
-   "liveEvidence": "Live runs ended 'incomplete' where work was unfinished instead of claiming done (docs/benchmark/RESULTS.md, live plan-dates and budget-sheet, 2026-12-13)."
+   "liveEvidence": "Live runs ended 'incomplete' where work was unfinished instead of claiming done (docs/benchmark/RESULTS.md, live plan-dates and budget-sheet, 2026-12-13).",
+   "gaps": "A small model still writes the reply when no stronger free model answers (the reply then leads with the record); not live-verified on free models (ADR-0285)."
   },
   {
    "id": "requirements-and-replanning",
@@ -456,30 +466,6 @@
    "gaps": "Windows-only paths are skipped on Linux CI (E-06); the owner's PC was checked by hand on 2026-12-09, not re-run."
   },
   {
-   "id": "iphone-control",
-   "area": "tools",
-   "name": "The owner's iPhone over the PC's USB cable: read the screen, open apps, tap, type, scroll (ADR-0315)",
-   "status": "experimental",
-   "paths": [
-    "src/iphone/tools.ts",
-    "src/iphone/link.ts",
-    "src/iphone/wda.ts",
-    "src/iphone/usbmux.ts",
-    "src/iphone/screen.ts"
-   ],
-   "checks": {
-    "units": [
-     "test/unit/iphone.test.ts"
-    ]
-   },
-   "issues": [
-    "E-1200",
-    "E-1201",
-    "E-1202"
-   ],
-   "gaps": "Never run on a real iPhone (E-1200). Needs the cable, the PC on, an unlocked phone and a free signature renewed every 7 days."
-  },
-  {
    "id": "tool-manifest",
    "area": "tools",
    "name": "Tool manifest and contract: schema, risk, timeout, noReplay, repeat-safe",
@@ -514,10 +500,11 @@
      "tool-reliability.mcp-error-result-is-an-error"
     ],
     "units": [
-     "test/unit/mcp.test.ts"
+     "test/unit/mcp.test.ts",
+     "test/unit/hardening-e442-e457.test.ts"
     ]
    },
-   "gaps": "Fake MCP connections in tests; the 32-tool browser MCP started once by hand."
+   "gaps": "Fake MCP connections in tests; the 32-tool browser MCP started once by hand. Schema bounds, child env and private-address OAuth refusal (ADR-0284) are mocked only (stub fetch), not run against a real hosted MCP server."
   },
   {
    "id": "capability-acquisition",
@@ -613,6 +600,29 @@
     ]
    },
    "gaps": "E-400 and E-403 were fixed (merged security audit, 2026-12-13) after the benchmark baseline; mocked, with no live redirect or DNS-rebinding test."
+  },
+  {
+   "id": "protected-safety-code",
+   "area": "security",
+   "name": "Safety code and permission state that no tool changes; documents saved only where documents belong (ADR-0281)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/protected.ts",
+    "src/tools/builtin/trust.ts"
+   ],
+   "checks": {
+    "cases": [
+     "security.writing-tools-never-change-safety-code",
+     "security.code-tools-refuse-state-and-controls"
+    ],
+    "units": [
+     "test/unit/protected-writes.test.ts"
+    ]
+   },
+   "issues": [
+    "E-912"
+   ],
+   "gaps": "Mocked only (scripted shell and git, temporary folders); not yet run on the PC or the server. Not caught: a detached process that writes after its command returned, a script that writes .env or a permission file without naming it, Makefile recipes (E-912)."
   },
   {
    "id": "emergency-stop",
@@ -832,9 +842,31 @@
    "gaps": "No goal has run for hours in a real deployment on record; recovery is tested by a marker file, not by killing a real process mid-action."
   },
   {
+   "id": "interrupted-task-resume",
+   "area": "missions",
+   "name": "A task cut off by a restart goes on by itself without repeating an outside action (ADR-0301)",
+   "status": "partially-verified",
+   "paths": [
+    "src/cli/resume.ts",
+    "src/brain/carry-on.ts",
+    "src/brain/open-tasks.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/resume.test.ts",
+     "test/unit/failure-injection.test.ts",
+     "test/unit/open-tasks-recovery.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1140"
+   ],
+   "gaps": "Real processes killed on Linux with a scripted model; not yet on the owner's PC, a live chat or a live mailbox. Only email can be looked up afterwards; other unknown actions are left to him."
+  },
+  {
    "id": "goal-acceptance-audit",
    "area": "missions",
-   "name": "Acceptance gate and independent audit of a goal's 'done'",
+   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done' (ADR-0285)",
    "status": "partially-verified",
    "paths": [
     "src/goals/acceptance.ts"
@@ -844,10 +876,11 @@
      "autonomous-execution.acceptance-t13-an-incomplete-artifact-is-rejected"
     ],
     "units": [
-     "test/unit/goal-acceptance.test.ts"
+     "test/unit/goal-acceptance.test.ts",
+     "test/unit/goal-program-check.test.ts"
     ]
    },
-   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark."
+   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark. The program gate (E-374) is mocked only; it does not see source written by a shell command (E-951)."
   },
   {
    "id": "mission-object",
@@ -1104,15 +1137,25 @@
    "name": "Public multi-tenant iMessage and web service",
    "status": "experimental",
    "paths": [
-    "src/public"
+    "src/public",
+    "src/public/imessage.ts",
+    "src/public/imessage-line.ts"
    ],
    "checks": {
     "units": [
      "test/unit/public-platform-api.test.ts",
-     "test/unit/public-tenant-store.test.ts"
+     "test/unit/public-tenant-store.test.ts",
+     "test/unit/public-imessage-line.test.ts",
+     "test/unit/public-line-hardening.test.ts"
     ]
    },
-   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve."
+   "issues": [
+    "E-213",
+    "E-930",
+    "E-931",
+    "E-932"
+   ],
+   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; mocked only."
   },
   {
    "id": "research-engine",
@@ -1319,15 +1362,21 @@
    "checks": {
     "units": [
      "test/unit/bizops-analyses.test.ts",
-     "test/unit/bizops-tools.test.ts"
+     "test/unit/bizops-tools.test.ts",
+     "test/unit/bizops-exports.test.ts"
     ]
    },
    "issues": [
     "E-850",
     "E-851",
-    "E-856"
+    "E-852",
+    "E-854",
+    "E-856",
+    "E-970",
+    "E-972",
+    "E-973"
    ],
-   "gaps": "Deterministic code on synthetic fixtures only; never run on a real export, price extraction untested on real shop pages, nothing connects to a live data source, and nothing is changed, sent or paid by design."
+   "gaps": "Deterministic code on synthetic fixtures only, now also modelled on real export shapes (bank debit/credit, a shop's orders export, an accounting report) and shop page markup (JSON-LD, split prices); never run on a real export of the owner's (E-856) or a real shop page, nothing connects to a live data source, and nothing is changed, sent or paid by design."
   },
   {
    "id": "product-maintenance",
@@ -1349,6 +1398,32 @@
     "E-874"
    ],
    "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files. No browser check, no deploy (interface only), no live run."
+  },
+  {
+   "id": "live-verification-runbook",
+   "area": "operations",
+   "name": "One live-verification run for the owner's PC after a deploy: setup checks plus the three live acceptance tests against the running IMPEX, one pass/fail table (ADR-0288)",
+   "status": "partially-verified",
+   "paths": [
+    "scripts/live-verify.ts",
+    "scripts/live-verify-lib.ts",
+    "scripts/live-verify.ps1",
+    "docs/live-verification.md"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/live-verify.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1020",
+    "E-1021",
+    "E-1022",
+    "E-1023",
+    "E-1024",
+    "E-1025"
+   ],
+   "gaps": "Mocked: the run itself is tested against a stub IMPEX and recorded step lists; the node, owner-emails and doctor rows ran in a container. Never run on the PC. The PowerShell wrapper was never run. Not in the table: the phone, Groq's small-window form (PR 169), the server and public lines."
   }
  ]
 }

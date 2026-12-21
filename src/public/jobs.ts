@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
+import { immediate } from "./sqlite-tx.ts";
 
 export type JobStatus = "queued" | "running" | "done" | "dead" | "cancelled";
 export interface Job<P = unknown> { id: string; account: string; kind: string; payload: P; attempts: number; lease: string; leaseUntil: number }
@@ -39,10 +40,7 @@ export class JobQueue {
     db.exec(SCHEMA);
   }
 
-  private tx<T>(work: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try { const r = work(); this.db.exec("COMMIT"); return r; } catch (e) { this.db.exec("ROLLBACK"); throw e; }
-  }
+  private tx<T>(work: () => T): T { return immediate(this.db, work); }
 
   enqueue(account: string, kind: string, payload: unknown, o: { key?: string; priority?: number; runAt?: number; maxAttempts?: number } = {}): string {
     return this.tx(() => {
@@ -72,17 +70,23 @@ export class JobQueue {
     });
   }
 
-  /** The next job by priority and fairness, within the running limits; undefined when there is none or no room. */
-  claim<P = unknown>(): Job<P> | undefined {
+  /**
+   * The next job by priority and fairness, within the running limits; undefined when there is none or no room.
+   * `kinds` keeps a worker to the jobs it knows how to finish (the web worker and the iMessage worker share the queue
+   * and its limits, but a reply must go back the way its message came).
+   */
+  claim<P = unknown>(kinds?: readonly string[]): Job<P> | undefined {
     this.recover();
     const now = this.now();
     return this.tx(() => {
       const running = Number(this.db.prepare("SELECT COUNT(*) n FROM jobs WHERE status = 'running'").get()!.n);
       if (running >= this.limits.global) return undefined;
+      if (kinds && !kinds.length) return undefined;
+      const only = kinds ? ` AND j.kind IN (${kinds.map(() => "?").join(", ")})` : "";
       const row = this.db.prepare(`SELECT j.* FROM jobs j LEFT JOIN job_fairness f ON f.account = j.account
-        WHERE j.status = 'queued' AND j.run_at <= ?
+        WHERE j.status = 'queued' AND j.run_at <= ?${only}
           AND (SELECT COUNT(*) FROM jobs r WHERE r.account = j.account AND r.status = 'running') < ?
-        ORDER BY j.priority DESC, COALESCE(f.served, 0) ASC, j.run_at ASC LIMIT 1`).get(now, this.limits.perAccount);
+        ORDER BY j.priority DESC, COALESCE(f.served, 0) ASC, j.run_at ASC LIMIT 1`).get(now, ...(kinds ?? []), this.limits.perAccount);
       if (!row) return undefined;
       const lease = randomUUID();
       const leaseUntil = now + this.limits.leaseMs;
@@ -91,6 +95,12 @@ export class JobQueue {
       const account = String(row.account), id = String(row.id);
       return { id, account, kind: String(row.kind), payload: unseal<P>(this.key, String(row.payload), `job:${account}:${id}`), attempts: Number(row.attempts) + 1, lease, leaseUntil };
     });
+  }
+
+  /** A job's state without its content (the iMessage outbox waits on it); undefined once it is gone. */
+  status(account: string, id: string): JobStatus | undefined {
+    const r = this.db.prepare("SELECT status FROM jobs WHERE id = ? AND account = ?").get(id, account);
+    return r ? String(r.status) as JobStatus : undefined;
   }
 
   heartbeat(job: Job): boolean {

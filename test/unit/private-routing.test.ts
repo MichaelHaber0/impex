@@ -693,7 +693,8 @@ test("S-02: a private step bigger than Groq's whole free minute is named in the 
   const big: ModelRequest = { ...withLongMail(), system: "s".repeat(6_000) };
   await assert.rejects(router.complete(big), (e: unknown) => {
     assert.ok(e instanceof ModelError);
-    assert.match(e.message, /Groq \(openai\/gpt-oss-120b\) cannot take a request this long within its free allowance per minute\./);
+    // E-255 (ADR-0282): with the limit that was hit, in numbers.
+    assert.match(e.message, /Groq \(openai\/gpt-oss-120b\) cannot take a request this long within its free allowance per minute \(it needs about [\d,]+ tokens; the limit is 800 a minute\)\./);
     assert.match(e.message, /switch private routing off on the Models page/);
     return true;
   });

@@ -105,6 +105,14 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
     },
   };
 
+  const keyOf = (input: Outgoing, from: string, mail: OutgoingMail) => mailKey({ from, to: input.to, ...(input.cc ? { cc: input.cc } : {}), subject: input.subject, body: input.body, ...(mail.replyTo ? { thread: mail.replyTo.threadId } : {}) });
+  /** A mail to the first recipient with this subject, in SENT or among the drafts. */
+  const lookUp = (account: MailAccount, input: Outgoing, where: "sent" | "drafts", when: string, signal: AbortSignal) => {
+    const first = (input.to.toLowerCase().match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/) ?? [""])[0];
+    return account.client.listIds(`in:${where} to:${first} ${when} subject:"${input.subject.replace(/["\\]/g, "").slice(0, 100)}"`, 1, signal);
+  };
+  const since = (at: string) => `after:${Math.floor(Date.parse(at) / 1000) - 120}`;
+
   const emailDraft: Tool<Outgoing> = {
     name: "email_draft",
     description: "Save an email as a draft in one of Michael's Gmail accounts (nothing is sent; he can review and send it). Prefer this over email_send only when Michael asked for a draft or the wording is his to review; when he said to email, send or tell someone, use email_send.",
@@ -118,6 +126,10 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
       const d = await account.client.createDraft(mail, ctx.signal);
       return `Draft saved in the ${accounts.describe(account)} Gmail (draft id ${d.id}) to ${input.to}, subject "${input.subject}": not sent.`;
     },
+    async settle(input, ctx) {
+      const { account } = await compose(input, ctx.signal);
+      return (await lookUp(account, input, "drafts", "newer_than:1d", ctx.signal)).length ? "done" : "not_done"; // at worst a second draft, never a second mail
+    },
   };
 
   const emailSend: Tool<SendInput> = {
@@ -130,14 +142,12 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
     async run({ resend, ...input }, ctx) {
       const { account, from, mail } = await compose(input, ctx.signal);
       const ledger = opts.ledger;
-      const key = mailKey({ from, to: input.to, ...(input.cc ? { cc: input.cc } : {}), subject: input.subject, body: input.body, ...(mail.replyTo ? { thread: mail.replyTo.threadId } : {}) });
+      const key = keyOf(input, from, mail);
       let prior = ledger?.get(key);
       if (prior && ctx.now() - Date.parse(prior.at) >= DUPLICATE_WINDOW_MS) prior = undefined;
       if (ledger && prior?.state === "sending") {
         // An earlier identical send whose outcome was never recorded: the SENT folder decides (as for the Saunders outreach).
-        const first = (input.to.toLowerCase().match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/) ?? [""])[0];
-        const since = Math.floor(Date.parse(prior.at) / 1000) - 120;
-        const found = await account.client.listIds(`in:sent to:${first} after:${since} subject:"${input.subject.replace(/["\\]/g, "").slice(0, 100)}"`, 1, ctx.signal);
+        const found = await lookUp(account, input, "sent", since(prior.at), ctx.signal);
         if (found.length) {
           ledger.sent(key, found[0]!);
           prior = { ...prior, state: "sent", id: found[0]! };
@@ -163,6 +173,23 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
       ledger?.sent(key, s.id);
       // Gmail accepting a message is not the recipient getting it (audit P28): say "sent", never "delivered" or "received".
       return `Sent from ${account.label} <${from}>: Gmail accepted the email to ${input.to}, subject "${input.subject}" (message id ${accounts.showId(account, s.id)}). Delivery to their inbox is not confirmed; a bounce would arrive later in that account's inbox.`;
+    },
+    async settle({ resend, ...input }, ctx) {
+      const ledger = opts.ledger;
+      if (!ledger) return { unknown: true };
+      const { account, from, mail } = await compose(input, ctx.signal);
+      const key = keyOf(input, from, mail);
+      const entry = ledger.get(key);
+      if (entry?.state === "sent") return resend ? { unknown: true } : "done";
+      const found = await lookUp(account, input, "sent", entry ? since(entry.at) : "newer_than:1d", ctx.signal);
+      // The ledger is written before the mail goes, so no entry means it never went. A mail like it in SENT says otherwise:
+      // a damaged ledger, or another mail with that subject. Then nobody can tell.
+      if (!entry) return found.length ? { unknown: true } : "not_done";
+      if (found.length) { ledger.sent(key, found[0]!); return "done"; }
+      const waitMs = UNCLEAR_FOR_MS - (ctx.now() - Date.parse(entry.at));
+      if (waitMs > 0) return { unknown: true, retryInMs: waitMs }; // SENT can lag behind a send
+      ledger.drop(key);
+      return "not_done";
     },
   };
 

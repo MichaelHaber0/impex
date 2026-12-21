@@ -51,12 +51,6 @@ function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array
   return out;
 }
 
-/** What this UI call does that his words do not ask for (`interaction.requires`), or undefined. A check that fails counts as not asked. */
-export function unaskedRequirement(ui: Tool<any>["interaction"], input: unknown, userText: string): string | undefined {
-  if (!ui?.requires || !input || typeof input !== "object") return undefined;
-  try { return ui.requires(input).find((r) => !r.said(userText))?.what; } catch { return "do something that could not be checked"; }
-}
-
 /** Why this call is refused at full access after outside text, or undefined: it runs. */
 export function refusalAfterOutsideText(
   tool: Pick<Tool<any>, "name" | "risk" | "interaction">,
@@ -84,7 +78,7 @@ export function refusalAfterOutsideText(
       if (unasked) return `it would ${unasked} something`;
     }
     // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed.
-    if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !words.includes(text.trim().toLowerCase()) && !tool.interaction.composes?.(input as never, userText)) {
+    if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !words.includes(text.trim().toLowerCase())) {
       return "it would type text he did not give into a page";
     }
     if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !words.includes(text.toLowerCase())) {
@@ -96,9 +90,7 @@ export function refusalAfterOutsideText(
     try { labels = tool.interaction.labelsOf && input && typeof input === "object" ? tool.interaction.labelsOf(input as never) : []; } catch { labels = []; }
     if ((input as { action?: unknown } | null)?.action === "upload" && !/\b(upload|attach|send|submit)\b/.test(words)) return "it would upload a file to a website";
     const unasked = labels.flatMap((l) => [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase())).find((w) => !said(words, w));
-    if (unasked) return `the control would ${unasked} something`;
-    const needs = unaskedRequirement(tool.interaction, input, userText);
-    return needs ? `it would ${needs}` : undefined;
+    return unasked ? `the control would ${unasked} something` : undefined;
   }
   if (risk === "read_only") return undefined;
   const api = /^(.+)__(write|request)$/.exec(tool.name.toLowerCase());

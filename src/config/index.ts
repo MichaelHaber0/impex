@@ -95,6 +95,12 @@ export interface Config {
   /** Git account names, besides the owner of IMPEX's own repository, whose repositories count as his (E-03). */
   ownGitOwners: string[];
   apiPort: number;
+  /**
+   * Who may reach the window and the local API by name (E-449, ADR-0284): IMPEX_HTTP_HOSTS plus the hosts of
+   * IMPEX_PUBLIC_URL, IMPEX_SITES_URL and IMPEX_WEB_PUBLISH_URL; whether IMPEX's quick tunnel is on; the trusted proxy
+   * setting as written (unset: undefined); the server's public address.
+   */
+  web: { hosts: string[]; tunnel: boolean; trustProxy?: string; publicUrl?: string };
   /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
   modelEffort: Effort;
   groq: { model: string };
@@ -108,8 +114,6 @@ export interface Config {
   compactChars: number;
   /** PC control tools (ADR-0018): IMPEX_PC_CONTROL=on. Off by default. */
   pcControl: boolean;
-  /** The iPhone on this PC's USB cable (ADR-0315): IMPEX_IPHONE=off removes its tools. Needs PC control. */
-  iphone: boolean;
   /** `recall` also shows notes about other parts of the owner's work that share a name with what it found (ADR-0259). Off by default. */
   crossProjectLinks: boolean;
   /** Reflection after tasks, the improve-yourself skill and self-written tools (ADR-0019): IMPEX_SELF_IMPROVE=on. */
@@ -142,7 +146,6 @@ const FIELDS = {
   IMPEX_LOG_LEVEL: z.enum(LOG_LEVELS),
   IMPEX_SELF_IMPROVE: onOff,
   IMPEX_PC_CONTROL: onOff,
-  IMPEX_IPHONE: onOff,
   IMPEX_CROSS_PROJECT_LINKS: onOff,
   IMPEX_AUTONOMY: z.enum(AUTONOMY_LEVELS),
   IMPEX_COMPACT_CHARS: int(10_000, 2_000_000),
@@ -295,6 +298,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const dataDir = read("IMPEX_DATA_DIR");
   const mcpConfigFile = read("IMPEX_MCP_CONFIG");
   const apiPort = read("IMPEX_API_PORT");
+  const httpHosts = (clean(env.IMPEX_HTTP_HOSTS) ?? "").split(",").map((h) => h.trim()).filter(Boolean);
+  const publicUrl = clean(env.IMPEX_PUBLIC_URL);
+  for (const u of [publicUrl, clean(env.IMPEX_SITES_URL), clean(env.IMPEX_WEB_PUBLISH_URL)]) if (u) httpHosts.push(u);
+  const trustProxySetting = clean(env.IMPEX_TRUST_PROXY);
   const telegramToken = clean(env.TELEGRAM_BOT_TOKEN);
   // Empty unless set (ADR-0103): a new install must not allow someone else's chat. Until set, the bot only tells each sender their own chat id.
   const chatIdsRaw = clean(env.IMPEX_TELEGRAM_CHAT_IDS) ?? "";
@@ -334,7 +341,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const logLevel = read("IMPEX_LOG_LEVEL");
   const autonomy = read("IMPEX_AUTONOMY");
   const pcControl = read("IMPEX_PC_CONTROL") === "on";
-  const iphone = read("IMPEX_IPHONE") !== "off";
   const crossProjectLinks = read("IMPEX_CROSS_PROJECT_LINKS") === "on";
   const selfImprove = read("IMPEX_SELF_IMPROVE") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS");
@@ -452,6 +458,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dataDir: path.resolve(dataDir),
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
+    web: Object.freeze({ hosts: Object.freeze(httpHosts) as string[], tunnel: clean(env.IMPEX_TUNNEL)?.toLowerCase() === "on", ...(trustProxySetting ? { trustProxy: trustProxySetting } : {}), ...(publicUrl ? { publicUrl } : {}) }),
     telegramChats: Object.freeze(telegramChats) as number[],
     autonomy,
     ownGitOwners: Object.freeze(ownGitOwners) as string[],
@@ -488,7 +495,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,
-    iphone,
     crossProjectLinks,
     selfImprove,
     logLevel,

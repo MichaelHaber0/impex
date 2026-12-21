@@ -66,7 +66,6 @@ test("a tool belongs to a scope by name; tools that do not touch the computer be
   assert.equal(scopeOf("read_file"), "files");
   assert.equal(scopeOf("screenshot"), "screen");
   assert.equal(scopeOf("browser__navigate"), "browser");
-  assert.equal(scopeOf("iphone_act"), "phone");
   assert.equal(scopeOf("web_search"), undefined);
   assert.equal(scopeOf("remember"), undefined);
   assert.equal(scopeRefusal(undefined, "run_command"), undefined, "no scopes sent: as before");
@@ -103,9 +102,9 @@ test("every scope on: nothing new is sent (an older PC keeps working); some off:
   assert.equal("scopes" in a.bodies[0]!, false);
   control.command("revoke pc shell");
   await tool.run({ task: "list my downloads" }, ctx());
-  assert.deepEqual(a.bodies[1]!.scopes, ["files", "apps", "input", "screen", "browser", "phone"]);
+  assert.deepEqual(a.bodies[1]!.scopes, ["files", "apps", "input", "screen", "browser"]);
   const last = control.recent(1)[0]!;
-  assert.deepEqual(last.scopes, ["files", "apps", "input", "screen", "browser", "phone"]);
+  assert.deepEqual(last.scopes, ["files", "apps", "input", "screen", "browser"]);
   assert.ok(!JSON.stringify(last).includes("downloads"), "the audit keeps no words");
 });
 

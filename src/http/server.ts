@@ -39,6 +39,8 @@ import { timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type TrustedProxy } from "./login-guard.ts";
+import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
+import os from "node:os";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
@@ -63,7 +65,10 @@ import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
+import { RESTARTING, stoppedByRestart } from "../shared/stopping.ts";
 export { nextAt };
+
+const LOOPBACK_PEER = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/;
 
 export interface HttpServer {
   port: number;
@@ -206,12 +211,15 @@ export function spokenText(s: string): string {
   return out || "Done.";
 }
 
-/** Email and password against IMPEX_LOGIN_EMAIL and IMPEX_LOGIN_HASH ("scrypt$salt$hash", base64url). */
-export function checkLogin(email: string, password: string, env: NodeJS.ProcessEnv = process.env): boolean {
+/**
+ * Email and password against IMPEX_LOGIN_EMAIL and IMPEX_LOGIN_HASH ("scrypt$salt$hash", base64url). Async (E-449): scrypt
+ * runs on the thread pool, so a burst of sign-in tries no longer stops every other request while each hash is worked out.
+ */
+export async function checkLogin(email: string, password: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const want = (env.IMPEX_LOGIN_EMAIL ?? "").trim().toLowerCase();
   const [kind, salt, hash] = (env.IMPEX_LOGIN_HASH ?? "").trim().split("$");
   if (!want || kind !== "scrypt" || !salt || !hash || !password) return false;
-  const got = crypto.scryptSync(password, Buffer.from(salt, "base64url"), 32);
+  const got = await new Promise<Buffer>((resolve, reject) => crypto.scrypt(password, Buffer.from(salt, "base64url"), 32, (e, key) => (e ? reject(e) : resolve(key))));
   const expected = Buffer.from(hash, "base64url");
   const emailOk = email.trim().toLowerCase() === want;
   return got.length === expected.length && crypto.timingSafeEqual(got, expected) && emailOk;
@@ -221,6 +229,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   // Wrong sign-in tries (B-22, review F-1): per client, a slow-down across all clients, and forwarded headers only from a named proxy.
   const trust = opts.trustProxy === "none" ? undefined : opts.trustProxy ?? trustedProxy();
   const loginGuard = createLoginGuard(opts.loginGuard);
+  const hosts = allowedHosts({ configured: app.config.web.hosts, tunnel: app.config.web.tunnel, machine: os.hostname() });
+  let warnedProxy = false;
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const phoneFiles = createPhoneFiles({ ownDirs: ownDirSpellings(path.resolve(app.config.dataDir)) });
@@ -358,6 +368,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (serveSite(path.join(app.config.dataDir, "sites"), route, res)) return;
         return send(res, 404, { error: "No such page." });
       }
+      // E-449: the window, the API, sign-in and the OAuth callback answer only to this machine's names and the configured
+      // ones (DNS rebinding). The webhooks, health and published sites above are checked by their own secret or are public.
+      if (!hostAllowed(req.headers.host, hosts)) {
+        app.logger.warn("http_host_refused", { host: hostName(String(req.headers.host ?? "")).slice(0, 80) });
+        return send(res, 421, { error: `This IMPEX does not answer to the name ${hostName(String(req.headers.host ?? "")).slice(0, 80) || "(none)"}. If it is yours, add it to IMPEX_HTTP_HOSTS in .env and restart.` });
+      }
+      if (!trust && !warnedProxy && LOOPBACK_PEER.test(req.socket.remoteAddress ?? "") && (req.headers["x-forwarded-for"] || req.headers["cf-connecting-ip"])) {
+        // A proxy on this machine forwards requests but none is trusted: every sign-in try then counts against one
+        // shared 127.0.0.1 lock-out (E-449). Said once per start; npm run doctor says it too when IMPEX_PUBLIC_URL is set.
+        warnedProxy = true;
+        app.logger.warn("proxy_not_trusted", { hint: "set IMPEX_TRUST_PROXY=xff (Caddy, nginx) or cloudflare (cloudflared)" });
+      }
       const file = req.method === "GET" ? files.get(route) : undefined;
       if (file) {
         res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
@@ -385,7 +407,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try {
           body = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof body;
         } catch { /* empty */ }
-        if (checkLogin(String(body.email ?? ""), String(body.password ?? ""))) { loginGuard.succeeded(who); return send(res, 200, { token: opts.token }); }
+        if (await checkLogin(String(body.email ?? ""), String(body.password ?? ""))) { loginGuard.succeeded(who); return send(res, 200, { token: opts.token }); }
         loginGuard.failed(who);
         app.logger.warn("login_failed", {}); // never the email or password tried
         await new Promise((r) => setTimeout(r, 800));
@@ -700,9 +722,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
         const a = running.get(sid);
         a?.abort();
+        // A task that waits to be carried on after a restart is stopped too (ADR-0301).
+        const waiting = !a && sid ? app.resumes?.cancel(sid) : undefined;
         // Stop ends what the task started in the background too (ADR-0095).
         const processes = sid ? app.processes?.stopOwner(sid) ?? 0 : 0;
-        return send(res, 200, { stopped: Boolean(a), processes });
+        return send(res, 200, { stopped: Boolean(a) || waiting !== undefined, processes });
       }
       // A message for a conversation IMPEX is working on (ADR-0095): it joins the running task at its next step.
       if (route === "/v1/steer" && post) {
@@ -978,6 +1002,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         app.pcScopes.set(sessionId, parsed.scopes);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
+          // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
+          // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
+          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
@@ -1032,7 +1059,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!parsed.stream) throw e;
         const kind = e instanceof ModelError ? e.kind : "INTERNAL";
         if (!(e instanceof ModelError)) app.logger.error("http_error", { detail: e instanceof Error ? e.message : String(e) });
-        emit({ type: "error", kind, error: e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
+        emit({ type: "error", kind, error: stoppedByRestart(ac.signal) ? "IMPEX is restarting. It goes on with this by itself when it is back." : e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
         res.end();
       } finally {
         clearInterval(ping);
@@ -1075,6 +1102,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     port,
     close: () =>
       new Promise((resolve) => {
+        for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;

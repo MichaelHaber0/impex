@@ -9,7 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import { OUTCOME_UNKNOWN } from "../../src/brain/agent.ts";
 import { recoverInterrupted, openTasksFile } from "../../src/brain/open-tasks.ts";
-import { splitResumable } from "../../src/cli/resume.ts";
+import { createResumeDesk } from "../../src/cli/resume.ts";
 import { createGoalStore, GOAL_RUN, interruptedWait, MAX_INTERRUPTED } from "../../src/goals/store.ts";
 import { endsInRound, errorWaitMs, goalPrompt, inertCommand, parseOutcome, recoverGoals, resumePrompt, runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
@@ -239,10 +239,10 @@ test("a goal's session cut off by a restart is not reported as 'not run again': 
     { t: "start", id: "mine", sessionId: "s2", objective: "email Bob", startedAt: new Date().toISOString(), pid: 1 },
     { t: "step", id: "mine", tool: "email_send", ok: true },
   ].map((l) => JSON.stringify(l)).join("\n") + "\n");
-  const split = splitResumable(recoverInterrupted(tasksFile), app.tools);
-  assert.deepEqual(split.goals.map((r) => r.id), ["goal"]);
-  assert.deepEqual(split.report.map((r) => r.id), ["mine"]);
-  assert.deepEqual(split.resume, []);
+  const desk = createResumeDesk(app, { signal: new AbortController().signal });
+  const report = desk.take(recoverInterrupted(tasksFile));
+  assert.deepEqual(report, []);
+  assert.deepEqual(desk.waiting().map((e) => e.id), ["mine"], "his own task goes on by the desk, the goal by the goal worker");
 });
 
 test("a call that ignores its signal still ends when its task is stopped; an action's outcome is then unknown", async () => {

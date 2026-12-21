@@ -239,7 +239,7 @@ export const FOCUS_BASELINE = String.raw`(() => {
   const map = new WeakMap();
   const items = Array.from(document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,summary,[tabindex]:not([tabindex="-1"])')).filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; });
   for (const e of items) map.set(e, sig(e));
-  window.__impexFocus = { map, sig, items: items.length };
+  window.__impexFocus = { map, sig, items: items.length, ids: new WeakMap(), next: 1 };
   return items.length;
 })()`;
 
@@ -247,10 +247,11 @@ export const FOCUS_NOW = String.raw`(() => {
   const f = window.__impexFocus, el = document.activeElement;
   if (!f || !el || el === document.body) return null;
   const was = f.map.get(el), now = f.sig(el);
+  let id = f.ids.get(el); if (!id) { id = f.next++; f.ids.set(el, id); }
   const s = getComputedStyle(el);
   const outline = s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0;
   const r = el.getBoundingClientRect();
   const name = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('name') || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 30);
   const parts = []; for (let n = el, i = 0; n && n.nodeType === 1 && i < 2; n = n.parentElement, i++) { let t = n.tagName.toLowerCase(); if (n.id) { parts.unshift(t + '#' + n.id); break; } const c = (typeof n.className === 'string' ? n.className : '').trim().split(/\s+/)[0]; if (c) t += '.' + c; parts.unshift(t); }
-  return { sel: parts.join(' > '), name, visibleIndicator: outline || was !== now, focusVisible: el.matches(':focus-visible'), inView: r.bottom > 0 && r.top < innerHeight, tag: el.tagName };
+  return { id, sel: parts.join(' > '), name, visibleIndicator: outline || was !== now, focusVisible: el.matches(':focus-visible'), inView: r.bottom > 0 && r.top < innerHeight, tag: el.tagName };
 })()`;

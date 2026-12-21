@@ -38,6 +38,7 @@ import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./schedu
 import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshTransport, type ScheduleService } from "./scheduler/remote.ts";
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
+import { writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
@@ -58,7 +59,7 @@ import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunn
 import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
-import { setOwnGitOwners } from "./tools/builtin/trust.ts";
+import { setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -71,8 +72,6 @@ import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
-import { createIphoneLink, type IphoneLink } from "./iphone/link.ts";
-import { IPHONE_DESCRIPTION, IPHONE_GROUP, iphoneTools } from "./iphone/tools.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
@@ -127,6 +126,7 @@ import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts
 import { createEngine, type Engine, type Signal } from "./proactive/engine.ts";
 import { proactiveTools } from "./proactive/tools.ts";
 import { createRecovery, type Recovery } from "./recovery/store.ts";
+import type { ResumeDesk } from "./cli/resume.ts";
 import { createStandingStore, type StandingStore } from "./authz/store.ts";
 import { standingGate } from "./authz/gate.ts";
 import { authzTools, applyAuthMessage, revokedNote } from "./authz/tools.ts";
@@ -315,6 +315,8 @@ export interface App {
   processes?: ProcessManager;
   /** Set by the HTTP server while it runs: work in a conversation takes its turn there, shows as busy and Stop ends it (ADR-0095). */
   sessionRunner?: <T>(sessionId: string, work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
+  /** Tasks a restart cut off that IMPEX carries on by itself (ADR-0301); set by the long-running entry point. */
+  resumes?: ResumeDesk;
 }
 
 export interface AppOverrides {
@@ -356,8 +358,6 @@ export interface AppOverrides {
   openUrl?: (url: string) => void;
   /** Which computer this is; tests set it to check the PC and the server tool sets on any host. */
   platform?: NodeJS.Platform;
-  /** The link to his iPhone (ADR-0315); tests pass one that talks to a pretend phone. */
-  iphone?: IphoneLink;
 }
 
 /** One model of the rotation for the Models page. */
@@ -420,6 +420,9 @@ export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: s
 const FREE_PRICE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 /** The most models of one provider the scout puts in the rotation. */
 const MAX_SCOUTED = 40;
+/** The small-window prompt's memory (ADR-0282): at most this many notes (standing instructions first) in this many characters. */
+const COMPACT_MEMORY_NOTES = 8;
+const COMPACT_MEMORY_CHARS = 1_200;
 
 function entry(provider: ProviderId, id: string): CatalogEntry {
   const e = findModel(provider, id);
@@ -552,6 +555,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     defaults: (key) => {
       const id = key.slice(0, key.indexOf("/"));
       // Measured: tool lists are token-dense there. Groq states its daily token allowance in no header: its published figure is the first guess.
+      // Its free plan's 8,000 tokens a minute (console.groq.com/docs/rate-limits, read 2026-12-16) is not set here: the first
+      // reply's headers say it, and the Groq adapter's own 15,000-character cap already sends the small-window form (ADR-0282).
       if (id === "groq") return { charsPerToken: 2.7, limits: { tpd: 200_000 } };
       const limits = freeProvider(id)?.limits;
       return limits ? { limits } : undefined;
@@ -947,13 +952,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let mailPrimary: GmailClient | undefined = legacyGmail;
   const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary });
   const pc = hostOn
-    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell })
+    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell, selfRoot: ownRoot, dataDir: config.dataDir })
     : [];
-  // The iPhone on this PC's cable (ADR-0315): nothing is started until a task uses it.
-  const iphone = config.iphone && (pcOn || overrides.iphone) ? overrides.iphone ?? createIphoneLink() : undefined;
   // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
   // change IMPEX's own source, every changed file journalled first so it can be put back.
   const selfRoot = ownRoot;
+  // IMPEX's own folders are never "where others' text lands", whatever their parents are called (E-326).
+  setOwnPlaces([selfRoot, path.resolve("workspace")]);
   const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
   const code = hostOn
@@ -1132,7 +1137,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
-    ...dataTools({ workspace: path.resolve("workspace") }), ...playbookTools({ workspace: path.resolve("workspace") }),
+    ...dataTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir }), ...playbookTools({ workspace: path.resolve("workspace") }),
     ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
     ...(config.selfImprove ? insightTools(insights) : []),
@@ -1149,12 +1154,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
       ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
     })] : []),
-    ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
+    ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool({ selfRoot, dataDir: config.dataDir })] : []),
     // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
-    ...(iphone ? iphoneTools({ link: iphone }) : []),
     ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
@@ -1168,7 +1172,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
-  tools.describeGroup(IPHONE_GROUP, IPHONE_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
@@ -1507,15 +1510,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
+    compactMemoryBlock: (objective, sessionId) => [clockLine(now()), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
       // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
-      const dir = path.join(config.dataDir, "sessions", "archive");
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, `${id}-${now()}.json`), JSON.stringify({ id, messages: replaced }), "utf8");
+      // Redacted by pattern even with no secrets list (E-457).
+      writeSessionArchive(path.join(config.dataDir, "sessions", "archive"), id, now(), replaced, (t) => logger.redact(t));
     },
-    onSessionUpdated: (s) => sessions.save(secrets.length ? redactValue(s, (t) => logger.redact(t)) : s),
+    onSessionUpdated: (s) => sessions.save(redactValue(s, (t) => logger.redact(t))),
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
@@ -1552,10 +1556,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
-  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll(), () => iphone?.close()];
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
-  tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
-  tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
+  tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
+  tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
   async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
     const key = rawKey.trim();
     if (providerId === "pollinations") {

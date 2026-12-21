@@ -15,6 +15,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
 import { doubts, topicOf } from "../shared/memory-topics.ts";
+import { immediate } from "./sqlite-tx.ts";
 
 export type Layer = "fact" | "preference" | "instruction" | "rule" | "decision" | "project" | "business";
 const ALWAYS: readonly Layer[] = ["rule", "instruction", "preference"];
@@ -158,10 +159,7 @@ export class Tenant {
     this.db = db; this.key = key; this.index = index; this.account = account; this.limits = limits;
   }
 
-  private tx<T>(work: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try { const r = work(); this.db.exec("COMMIT"); return r; } catch (e) { this.db.exec("ROLLBACK"); throw e; }
-  }
+  private tx<T>(work: () => T): T { return immediate(this.db, work); }
 
   /** Inside a transaction: reserve bytes for this account, or throw. */
   private charge(bytes: number) {

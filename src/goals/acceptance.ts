@@ -5,6 +5,9 @@
 // must have turned it into a checklist first. Deterministic: it reads files, never the model's answer.
 import fs from "node:fs";
 import path from "node:path";
+import type { StepRecord } from "../brain/agent.ts";
+import { exercisesProgram } from "../brain/code-modes.ts";
+import { writesSource } from "../brain/evidence.ts";
 
 export interface ChecklistItem { text: string; done: boolean; file: string; /** Nearest heading above it. */ section: string }
 
@@ -189,3 +192,27 @@ export function reopen(text: string, failed: readonly string[]): { text: string;
   });
   return { text: lines.join(text.includes("\r\n") ? "\r\n" : "\n"), reopened };
 }
+
+// ---------------------------------------------------------------- the program was run, not only started (E-374, ADR-0285)
+
+/** `unexercised`: the goal wrote program source and nothing since showed the program working; `exercised`: something did. */
+export type ProgramState = "unexercised" | "exercised";
+
+/** The goal's program state after one work session's steps, carried across sessions on the goal. */
+export function programState(prev: ProgramState | undefined, steps: readonly StepRecord[]): ProgramState | undefined {
+  let state = prev;
+  for (const s of steps) {
+    if (writesSource(s)) state = "unexercised";
+    else if (state === "unexercised" && exercisesProgram(s)) state = "exercised";
+  }
+  return state;
+}
+
+/** Times a goal's "done" is refused for a program never exercised before the goal ends as blocked instead. */
+export const MAX_PROGRAM_REFUSALS = 2;
+
+export const PROGRAM_UNEXERCISED =
+  "The program was changed and never run in a way that shows it works since: starting it (Start-Process, start, a background run) " +
+  "or seeing its process alive is not a check. Run its tests, or run the program itself in the foreground to its end and read its exit code " +
+  "and output. For a window or game, add a test or a headless self-test mode (for pygame: SDL_VIDEODRIVER=dummy and a scripted few frames " +
+  "past the first screen) and run that. Then say \"GOAL: done\" again.";
