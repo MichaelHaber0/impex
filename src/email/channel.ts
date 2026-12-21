@@ -17,6 +17,8 @@ import type { ApprovalRequest } from "../orchestrator.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { approvalQuestion, isYes } from "../shared/approval.ts";
 import { pause } from "../shared/sleep.ts";
+import { stoppedByRestart } from "../shared/stopping.ts";
+import type { Claim, Outcome } from "../cli/resume.ts";
 import type { GmailClient, Mail } from "./gmail.ts";
 
 export interface EmailChannelOptions {
@@ -103,7 +105,10 @@ interface State {
   processed: string[]; // message ids already handled (answered, used as an approval, or ignored)
   since?: number; // start of the last poll that left nothing waiting (ms)
   outbox?: Unsent[];
+  /** Commands being worked on, so an answer after a restart still goes to the thread that asked (ADR-0301). */
+  working?: Working[];
 }
+interface Working { sessionId: string; sender: string; mail: Pick<Mail, "id" | "threadId" | "subject"> & { messageId?: string; references?: string } }
 
 function loadState(file: string, warn: (detail: string) => void): State {
   if (!fs.existsSync(file)) return { threads: {}, processed: [] };
@@ -113,6 +118,7 @@ function loadState(file: string, warn: (detail: string) => void): State {
       return {
         threads: { ...s.threads }, processed: s.processed.filter((x) => typeof x === "string"), ...(typeof s.since === "number" ? { since: s.since } : {}),
         ...(Array.isArray(s.outbox) ? { outbox: s.outbox } : {}),
+        ...(Array.isArray(s.working) ? { working: s.working.filter((w) => w && typeof w.sessionId === "string" && typeof w.mail?.id === "string" && typeof w.mail.threadId === "string") } : {}),
       };
     }
   } catch {
@@ -186,7 +192,7 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     return run;
   }
 
-  async function send(to: string, subject: string, body: string, replyTo?: Mail): Promise<string> {
+  async function send(to: string, subject: string, body: string, replyTo?: Working["mail"]): Promise<string> {
     const r = await opts.gmail.send({
       from: `IMPEX <${opts.account}>`, replyToAddress: opts.address, to, subject, body,
       ...(replyTo ? { replyTo: { threadId: replyTo.threadId, ...(replyTo.messageId ? { messageId: replyTo.messageId } : {}), ...(replyTo.references ? { references: replyTo.references } : {}) } } : {}),
@@ -194,7 +200,7 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     return r.threadId;
   }
 
-  const reSubject = (mail: Mail) => {
+  const reSubject = (mail: Pick<Mail, "subject">) => {
     const subject = mail.subject.trim() || "IMPEX";
     return /^re:/i.test(subject) ? subject : `Re: ${subject}`;
   };
@@ -232,29 +238,58 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       stripQuoted(mail.text),
       mail.attachments.length ? `(Attachments not read: ${mail.attachments.join(", ")})` : "",
     ].filter(Boolean);
-    let reply: string;
-    try {
-      const r = await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", {
-        signal: opts.signal,
-        approve: async (req) => {
-          const asked = now();
-          await send(sender, reSubject(mail), approvalQuestion(req), mail);
-          return awaitAnswer(mail.threadId, asked);
-        },
-      });
-      reply = [r.text, r.notices.map((n) => `! ${n}`).join("\n")].filter(Boolean).join("\n\n") || "(no reply)";
-    } catch (e) {
-      reply = app.logger.redact(formatError(e));
-    }
-    const unsent: Unsent = {
-      to: sender, subject: reSubject(mail), body: reply, mailId: mail.id, tries: 0,
-      replyTo: { threadId: mail.threadId, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) },
-    };
-    await deliver(unsent);
+    const work: Working = { sessionId: session.id, sender, mail: { id: mail.id, threadId: mail.threadId, subject: mail.subject, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) } };
+    state.working = [...(state.working ?? []), work];
+    save();
+    await reply(work, async (approve) => ({ reply: await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", { signal: opts.signal, approve }) }));
   }
 
+  /** Does the work and answers in its thread. IMPEX going down in the middle leaves it noted for the next start. */
+  async function reply(work: Working, run: (approve: (req: ApprovalRequest) => Promise<boolean>) => Promise<Outcome>): Promise<void> {
+    const { sender, mail } = work;
+    let text: string;
+    try {
+      const r = await run(async (req) => {
+        const asked = now();
+        await send(sender, reSubject(mail), approvalQuestion(req), mail);
+        return awaitAnswer(mail.threadId, asked);
+      });
+      if (!r.reply && !r.say) { if (r.again === undefined && !stoppedByRestart(opts.signal)) finished(work); return; }
+      text = r.reply ? [r.reply.text, r.reply.notices.map((n) => `! ${n}`).join("\n")].filter(Boolean).join("\n\n") || "(no reply)" : r.say!;
+    } catch (e) {
+      if (stoppedByRestart(opts.signal)) return;
+      text = app.logger.redact(formatError(e));
+    }
+    const unsent: Unsent = {
+      to: sender, subject: reSubject(mail), body: text, mailId: mail.id, tries: 0,
+      replyTo: { threadId: mail.threadId, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) },
+    };
+    (state.outbox ??= []).push(unsent); // kept before it goes: a restart in between sends it at the next start
+    finished(work);
+    await deliver(unsent);
+  }
+  function finished(work: Working): void {
+    state.working = (state.working ?? []).filter((w) => w !== work);
+    save();
+  }
+
+  // Commands the last run was cut off in: carried on by the resume desk, answered here (ADR-0301).
+  const resumed: Array<{ work: Working; claim: Claim }> = [];
+  for (const work of state.working ?? []) {
+    let claim: Claim | undefined;
+    claim = app.resumes?.claim(work.sessionId, () => resumed.push({ work, claim: claim! }));
+    if (claim) resumed.push({ work, claim });
+  }
+  if (state.working?.length) state.working = state.working.filter((w) => resumed.some((r) => r.work === w)); // the others were reported
+
   /** Sends an answer; a failure keeps it in the saved outbox for the next polls instead of losing it. */
+  const delivering = new Set<Unsent>();
   async function deliver(u: Unsent): Promise<boolean> {
+    if (delivering.has(u)) return false; // the poll and a carried-on task work side by side: one of them sends it
+    delivering.add(u);
+    try { return await deliverOnce(u); } finally { delivering.delete(u); }
+  }
+  async function deliverOnce(u: Unsent): Promise<boolean> {
     try {
       await opts.gmail.send({ from: `IMPEX <${opts.account}>`, replyToAddress: opts.address, to: u.to, subject: u.subject, body: u.body, replyTo: u.replyTo }, opts.signal);
     } catch (e) {
@@ -284,6 +319,8 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       if (opts.signal.aborted) break;
       await deliver(u);
     }
+    // Alongside the mail: a task that goes on may take hours, or wait for a model.
+    for (const { work, claim } of resumed.splice(0)) void reply(work, (approve) => claim.run({ signal: opts.signal, approve })).catch((e: unknown) => app.logger.warn("email_resume_failed", { detail: why(e) }));
     await scan(Math.max(state.since ?? startedAt, pollStart - LOOKBACK_MS) - OVERLAP_MS);
     let answered = 0;
     for (let next = queue.shift(); next && !opts.signal.aborted; next = queue.shift()) {

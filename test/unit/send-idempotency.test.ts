@@ -127,3 +127,29 @@ test("a restart in the middle of a task: the conversation already holds what ran
   assert.match(told.text, /did not confirm its outcome/);
   assert.equal(r.steps[0]?.ok, false);
 });
+
+test("a send or draft cut off by a restart is looked up: done, not done, or not known yet (ADR-0301)", async () => {
+  const s = setup();
+  const [draft, send] = emailTools(s.gmail, { ledger: s.ledger }).filter((t) => t.settle).sort((a, b) => a.name.localeCompare(b.name));
+  const ctx = { signal: new AbortController().signal, now: () => s.now.t, fetch: globalThis.fetch };
+  const key = mailKey({ from: "michael@gmail.com", to: mail.to, subject: mail.subject, body: mail.body });
+  const find = (ids: string[]) => { s.gmail.listIds = async (q) => { s.calls.search.push([q, 1]); return ids; }; };
+  find([]);
+  assert.equal(await send!.settle!(mail, ctx), "not_done", "the ledger is written before a mail goes: no entry, no mail");
+  find(["m9"]);
+  assert.deepEqual(await send!.settle!(mail, ctx), { unknown: true }, "a mail like it is there and the ledger does not know it: nobody can tell");
+  s.ledger.begin(key);
+  find([]);
+  assert.deepEqual(await send!.settle!(mail, ctx), { unknown: true, retryInMs: UNCLEAR_FOR_MS });
+  s.now.t += UNCLEAR_FOR_MS;
+  assert.equal(await send!.settle!(mail, ctx), "not_done");
+  s.ledger.begin(key);
+  find(["m9"]);
+  assert.equal(await send!.settle!(mail, ctx), "done");
+  assert.equal(s.ledger.get(key)?.state, "sent");
+  assert.equal(await draft!.settle!(mail, ctx), "done");
+  assert.match(s.calls.search.at(-1)![0], /^in:drafts to:store@shop\.com newer_than:1d subject:/);
+  find([]);
+  assert.equal(await draft!.settle!(mail, ctx), "not_done");
+  assert.equal(s.calls.sent.length + s.calls.drafts.length, 0, "looking changes nothing");
+});

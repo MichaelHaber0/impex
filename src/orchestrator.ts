@@ -1,6 +1,6 @@
 import { runWithOrigin, saidIn } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
-import { runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
@@ -18,6 +18,8 @@ export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { STEER_PREFIX } from "./brain/agent.ts";
+import { withoutSteer } from "./brain/steer.ts";
+import { settleActions, wasCutOff } from "./brain/carry-on.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
@@ -178,6 +180,13 @@ export interface HandleOptions {
    * ADR-0094 sees them), its plan is carried and its taint stays.
    */
   resume?: boolean;
+  /**
+   * With `resume`: IMPEX goes on by itself after a restart (ADR-0301). No message from Michael started this run, but the task
+   * is his: his words in it still count, and the text that starts the run is kept out of his conversation.
+   */
+  carriedOn?: boolean;
+  /** Never carry this task on by itself after a restart: its limits live only as long as the process (a scoped PC job). */
+  noResume?: boolean;
 }
 
 export interface Orchestrator {
@@ -352,7 +361,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
       // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
       let ruleNote: string | undefined;
-      if (!h.unattended) {
+      if (!h.unattended && !h.carriedOn) {
         try {
           ruleNote = opts.directives?.onOwnerMessage?.(text, session.id);
         } catch (e) {
@@ -360,7 +369,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
       }
       const system = [base, AUTONOMY_PROMPT[autonomy], opts.groupPrompt?.([...groups]) ?? "", h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
-      try {
+      if (!h.carriedOn) try {
         opts.onUserTurn?.(session.id, text);
       } catch (e) {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
@@ -405,7 +414,16 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
       });
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
-      const origin = { said: h.unattended ? [] : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
+      const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
+      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
+      const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
+      const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
+      if (afterStop) {
+        const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: globalThis.fetch, sessionId: session.id });
+        if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
+      }
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
@@ -419,6 +437,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.images?.length ? { images: h.images } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
+          ...(afterStop ? { afterStop: true } : {}),
+          ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
+          ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : {}),
+          ...(h.noResume ? { noResume: true } : {}),
           ...(h.spoken || chit ? { fast: true } : {}),
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),

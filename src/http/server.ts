@@ -63,6 +63,7 @@ import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
+import { RESTARTING, stoppedByRestart } from "../shared/stopping.ts";
 export { nextAt };
 
 export interface HttpServer {
@@ -700,9 +701,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
         const a = running.get(sid);
         a?.abort();
+        // A task that waits to be carried on after a restart is stopped too (ADR-0301).
+        const waiting = !a && sid ? app.resumes?.cancel(sid) : undefined;
         // Stop ends what the task started in the background too (ADR-0095).
         const processes = sid ? app.processes?.stopOwner(sid) ?? 0 : 0;
-        return send(res, 200, { stopped: Boolean(a), processes });
+        return send(res, 200, { stopped: Boolean(a) || waiting !== undefined, processes });
       }
       // A message for a conversation IMPEX is working on (ADR-0095): it joins the running task at its next step.
       if (route === "/v1/steer" && post) {
@@ -978,6 +981,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         app.pcScopes.set(sessionId, parsed.scopes);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
+          // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
+          // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
+          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
@@ -1032,7 +1038,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!parsed.stream) throw e;
         const kind = e instanceof ModelError ? e.kind : "INTERNAL";
         if (!(e instanceof ModelError)) app.logger.error("http_error", { detail: e instanceof Error ? e.message : String(e) });
-        emit({ type: "error", kind, error: e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
+        emit({ type: "error", kind, error: stoppedByRestart(ac.signal) ? "IMPEX is restarting. It goes on with this by itself when it is back." : e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
         res.end();
       } finally {
         clearInterval(ping);
@@ -1075,6 +1081,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     port,
     close: () =>
       new Promise((resolve) => {
+        for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;

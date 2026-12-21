@@ -43,7 +43,7 @@ export function codeModes(text: string): CodeModes {
 export const CHANGES_CODE = new Set(["edit_code", "write_code", "workspace_write", "workspace_edit"]);
 /** The tools that run a command line and answer "exit code N ...": the code group's shell, and the PC/server group's run_command (E-323). */
 export const COMMAND_TOOLS: ReadonlySet<string> = new Set(["shell", "run_command"]);
-const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha)|node --test|tsc\b|pytest|python3? -m (pytest|unittest|py_compile|compileall)|cargo (test|check|clippy|build)|go (test|vet|build)|dotnet (test|build)|mvn |gradle|make (test|check)|deno (test|check)|bun test|ruff|mypy|eslint)\b/i;
+export const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha)|node --test|tsc\b|pytest|python3? -m (pytest|unittest|py_compile|compileall)|cargo (test|check|clippy|build)|go (test|vet|build)|dotnet (test|build)|mvn |gradle|make (test|check)|deno (test|check)|bun test|ruff|mypy|eslint)\b/i;
 
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
@@ -84,6 +84,9 @@ function commandsOf(line: string): Part[] {
   }
   return out;
 }
+
+/** The commands of a line, each without what runs it unchanged; text in quotes is blanked out. */
+export const commandParts = (line: string): string[] => commandsOf(line).map((p) => p.words);
 
 /** What a "set" command turns on or off: "set -e", "set -euo pipefail", "set +o pipefail", "set -o errexit". */
 function setOptions(words: string, on: Set<string>): void {
