@@ -24,6 +24,17 @@ test("E-1030: thirdPartyIn judges a path inside a root by its place there, so a 
   assert.equal(thirdPartyIn(ws, "/home/me/reports/x.csv"), false);
 });
 
+test("E-1182: a cloned repository inside the workspace is its author's text, also for data_table and list_dir", () => {
+  assert.equal(thirdPartyIn(ws, path.join(ws, "repos", "their-project", "leads.csv")), true);
+  assert.equal(thirdPartyIn(ws, path.join(ws, "repos")), true);
+  assert.equal(thirdPartyIn(ws, path.join(ws, "reports", "leads.csv")), false);
+  const clone = path.join(ws, "their-app");
+  fs.mkdirSync(path.join(clone, ".git"), { recursive: true });
+  fs.writeFileSync(path.join(clone, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/someone-else/their-app.git\n');
+  assert.equal(thirdPartyIn(ws, path.join(clone, "data.csv"), { ownOwners: ["me"] }), true);
+  assert.equal(thirdPartyIn(ws, path.join(clone, "data.csv"), { ownOwners: ["someone-else"] }), false);
+});
+
 test("E-1030: data_table taints the task when it reads a downloaded file (cells are other people's text), not Michael's own", () => {
   const table = find(dataTools({ workspace: ws }), "data_table");
   assert.equal(taints(table, { file: "downloads/leads.csv" }), true);
