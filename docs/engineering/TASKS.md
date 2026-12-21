@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Public iMessage line into git and hardened (plan item 4, ADR-0283, E-213, E-214, E-450..E-452, E-930..E-932) | Claude | review | branch `claude/project-thread-qn2ums`; `test/unit/public-{line-hardening,imessage-line}.test.ts`; mocked only; parity with the server folder unverified |
 | Boot test for `serve.ts` with no network, start-up time and default request size (E-414) | Claude | review | branch `claude/project-thread-wi3f7z`, draft PR; `test/unit/serve-boot.test.ts`, tests only; numbers in the E-414 row |
 | Invented and unbound recipients: E-256 (P1), E-131 (plan item 1 of 2026-12-16; ADR-0280, E-900..E-907) | Claude | review | branch `claude/project-thread-b2dem4`; `test/unit/recipients-e256-e131.test.ts`, reliability `invented-recipient-*`; mocked only; next: Codex review, owner merge |
 | Coverage gate on four critical modules, dead files, settings rows (plan 2026-12-16 item 7: E-417, E-414, E-415) | Claude | review | branch `claude/project-thread-ukvbhc`, draft PR; four new test files, all four modules 95% or more branches; tests and deletions only |

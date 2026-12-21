@@ -34,7 +34,7 @@ export interface PublicIMessageOptions {
   accountFor: (sender: { phone: string; line: string; linePhone: string; spaceId: string; text?: string }) => string | undefined;
   /** One turn of the account's conversation (PlatformChat.turn), cancelled by `signal`. Files it returns are sent
    *  after the reply (at most 3, 5 MB in all). */
-  turn: (account: string, text: string, signal: AbortSignal, input?: { attachments: TurnAttachment[] }) => Promise<{ reply: string; files?: TurnFile[] }>;
+  turn: (account: string, text: string, signal: AbortSignal, input?: TurnInput) => Promise<{ reply: string; files?: TurnFile[] }>;
   /** True when `turn` reads attachments: photos, files and voice notes are then checked and passed to it. Otherwise
    *  they get a short note that this line reads text only. */
   acceptsAttachments?: boolean;
@@ -52,6 +52,12 @@ export interface PublicIMessageOptions {
    * message, a reply, a phone number or a file. `account` is the IMPEX account id. Absent: nothing is recorded.
    */
   session?: (account: string, event: EventInput) => void;
+  /**
+   * Caps on inbound messages, checked before the account lookup (E-451): per sender (a phone number) a minute and an
+   * hour, and for the whole line a minute. Over a cap a message is dropped (the webhook still answers 204, so Photon
+   * does not resend it); a known chat gets one short note an hour. Defaults: 15, 150, 120.
+   */
+  inboundLimits?: { perSenderPerMinute?: number; perSenderPerHour?: number; linePerMinute?: number };
   request?: typeof fetch;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
@@ -61,6 +67,12 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 /** A checked incoming attachment: voice notes are "audio", pictures "image", anything else that passed the checks "file". */
 export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
 export interface TurnFile { name: string; mime: string; bytes: Buffer }
+/**
+ * What a turn gets besides the person's own words. `quoted` holds IMPEX's earlier messages this one is an inline reply
+ * to, as context lines: they are NOT the person's words and must never authorize an action, name a recipient or count
+ * as "in the user's own words" (E-450). Pass them to PlatformChat.turn as `quoted`.
+ */
+export interface TurnInput { attachments: TurnAttachment[]; quoted?: string[] }
 const AUDIO_MAX = 10 * 1024 * 1024, IMAGE_MAX = 4 * 1024 * 1024, IMAGES_PER_TURN = 2, FILES_OUT = 3, FILES_OUT_BYTES = 5 * 1024 * 1024;
 const IMAGE_KINDS = new Set(["png", "jpeg", "gif", "webp", "heic"]);
 const AUDIO_KINDS = new Set(["m4a", "mp3", "wav", "caf"]);
@@ -210,7 +222,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     }
   }
 
-  async function answer(chat: string, account: string, text: string, asked?: string, attachments: TurnAttachment[] = []) {
+  async function answer(chat: string, account: string, text: string, asked?: string, attachments: TurnAttachment[] = [], quoted: string[] = []) {
     const control = new AbortController();
     running.set(chat, control);
     void typing(chat);
@@ -234,7 +246,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           return;
         }
       }
-      const result = attachments.length ? await o.turn(account, text, signal, { attachments }) : await o.turn(account, text, signal);
+      const result = attachments.length || quoted.length
+        ? await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}) }) : await o.turn(account, text, signal);
       if (control.signal.aborted) { answered = true; note({ t: "stopped" }); return; }
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
       const turnMs = Math.round((o.now ?? Date.now)() - began);
@@ -264,7 +277,6 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         const account = routeOf(chat)?.account;
         const context = replyContexts.get(chat) ?? [];
         replyContexts.delete(chat);
-        if (context.length && text.trim() && text !== "/stop") text = [...new Set(context)].join("\n") + "\n" + text;
         if (text === "/stop") {
           const lineStop = () => {
             outbox.cancelQueued(chat);
@@ -279,12 +291,40 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           } else lineStop();
         } else if (account && (text.trim() || files.length)) {
           if (running.has(chat)) void delivery.sendText(chat, "I'm still on your last message. Send stop to cancel it.").catch(() => {});
-          else void answer(chat, account, text, meta?.messageIds.at(-1), files);
+          else void answer(chat, account, text, meta?.messageIds.at(-1), files, text.trim() ? [...new Set(context)] : []);
         }
         ackPhotonWork(o.dbFile, ids);
       } catch { log("public_imessage_handover_failed"); }
     },
   });
+
+  // Inbound caps (E-451): timestamps of accepted messages, per sender and for the line. Memory stays bounded: the line
+  // cap limits how many new senders can be added a minute, and senders quiet for an hour are dropped.
+  const caps = { sender: o.inboundLimits?.perSenderPerMinute ?? 15, senderHour: o.inboundLimits?.perSenderPerHour ?? 150, line: o.inboundLimits?.linePerMinute ?? 120 };
+  const senders = new Map<string, number[]>();
+  let lineTimes: number[] = [];
+  const floodNoted = new Map<string, number>();
+  let lastSweep = 0;
+  function admit(sender: string, at: number): boolean {
+    lineTimes = lineTimes.filter((t) => t > at - 60_000);
+    if (at - lastSweep > 600_000) {
+      lastSweep = at;
+      for (const [k, v] of senders) if (!v.length || v.at(-1)! <= at - 3_600_000) senders.delete(k);
+      for (const [k, v] of floodNoted) if (v <= at - 3_600_000) floodNoted.delete(k);
+    }
+    const mine = (senders.get(sender) ?? []).filter((t) => t > at - 3_600_000);
+    const lastMinute = mine.filter((t) => t > at - 60_000).length;
+    if (lineTimes.length >= caps.line || lastMinute >= caps.sender || mine.length >= caps.senderHour) { senders.set(sender, mine); return false; }
+    mine.push(at);
+    senders.set(sender, mine);
+    lineTimes.push(at);
+    return true;
+  }
+  function floodNote(chat: string, at: number) {
+    if (!routeOf(chat) || (floodNoted.get(chat) ?? 0) > at - 3_600_000) return;
+    floodNoted.set(chat, at);
+    void delivery.sendText(chat, "You're sending messages faster than I can read them. I skipped some; send your request again in a minute.").catch(() => {});
+  }
 
   const checked = new Set<string>();
   let draining = false;
@@ -375,6 +415,12 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       if (event.status === "invalid") return 400;
       if (event.status !== "message") return 204;
       const { spaceId, senderPhone, lineId, linePhone } = event.binding;
+      const at = now();
+      if (!admit(digest([o.projectId, senderPhone]), at)) {
+        log("public_imessage_inbound_capped");
+        floodNote(digest([o.projectId, spaceId, senderPhone]), at);
+        return 204; // dropped on purpose: a non-2xx answer would only make Photon send it again
+      }
       const text = event.content.type === "text" ? event.content.text : undefined;
       const account = event.content.type === "message.read" ? routeOf(digest([o.projectId, spaceId, senderPhone]))?.account
         : o.accountFor({ phone: senderPhone, line: lineId, linePhone, spaceId, ...(text !== undefined ? { text } : {}) });

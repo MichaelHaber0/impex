@@ -66,7 +66,8 @@ export function createPlatform(c: PlatformConfig) {
     settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders), unlimitedAccounts: new Set(control.settings().unlimitedAccounts) }),
   });
   const feedback = c.feedback ? c.accounts.attach((db, key) => new Feedback(db, key, c.accounts, { ...c.feedback!, ...(c.now ? { now: c.now } : {}) })) : undefined;
-  const hooks: { deliver?: (account: string, text: string) => Promise<boolean> } = c.deliver ? { deliver: c.deliver } : {};
+  // Set by the layers wired after the platform (the iMessage line): reminders out, account deletion in (E-452).
+  const hooks: { deliver?: (account: string, text: string) => Promise<boolean>; accountDeleted?: (account: string) => void } = c.deliver ? { deliver: c.deliver } : {};
   const mail = c.mail ? new MailService({
     store: c.accounts.attach((db, key) => new MailStore(db, key, { ...(c.mail!.domain ? { domain: c.mail!.domain } : {}), ...(c.mail!.limits ? { limits: c.mail!.limits } : {}) })),
     accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.photon ? { photon: c.mail.photon } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.mail.sendAccounts ? { sendAccounts: c.mail.sendAccounts } : {}), ...(c.now ? { now: c.now } : {}),
@@ -79,6 +80,7 @@ export function createPlatform(c: PlatformConfig) {
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
     ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false),
+    onAccountDeleted: (account) => hooks.accountDeleted?.(account),
     ...(mail ? { onEmail: (account: string, email: string) => { mail.store.ensureAddress(account, (c.now ?? Date.now)(), email.split("@")[0] ?? ""); } } : {}),
   });
   return { store, jobs, control, gate, chat, api, hooks, mail, feedback };
