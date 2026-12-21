@@ -10,6 +10,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { App } from "../app.ts";
 import { createChatHub, splitMessage } from "../chat/hub.ts";
+import { holdForwarded, inboxFor } from "../chat/forwarded.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 
 export interface WhatsAppApi {
@@ -97,6 +98,8 @@ export interface WhatsAppOptions {
   port: number;
   host?: string;
   signal: AbortSignal;
+  /** Where received files and held forwarded messages are saved (default `workspace/inbox`). */
+  inboxDir?: string;
 }
 
 export interface WhatsAppServer {
@@ -123,7 +126,7 @@ function sameText(a: string, b: string): boolean {
 }
 
 interface WaMedia { id?: string; mime_type?: string; caption?: string; filename?: string }
-interface WaMessage { from?: string; id?: string; type?: string; text?: { body?: string }; image?: WaMedia; document?: WaMedia; audio?: WaMedia; video?: WaMedia }
+interface WaMessage { from?: string; id?: string; type?: string; text?: { body?: string }; context?: { forwarded?: boolean; frequently_forwarded?: boolean }; image?: WaMedia; document?: WaMedia; audio?: WaMedia; video?: WaMedia }
 interface WaCall { id?: string; from?: string; event?: string; direction?: string; session?: { sdp?: string; sdp_type?: string } }
 interface WaPayload { entry?: Array<{ changes?: Array<{ value?: { metadata?: { phone_number_id?: string }; messages?: WaMessage[]; calls?: WaCall[] } }> }> }
 
@@ -135,6 +138,9 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     ...(opts.api.sendFile ? { sendFile: (to: string, file: string, caption?: string) => opts.api.sendFile!(to, file, caption) } : {}),
   });
+  const inbox = opts.inboxDir ?? path.join(path.resolve("workspace"), "inbox");
+  /** Forwarded by Michael: the words are someone else's (E-456). */
+  const forwarded = (m: WaMessage): boolean => m.context?.forwarded === true || m.context?.frequently_forwarded === true;
   /** A voice note becomes text; a photo is shown to the model; any other file is saved to workspace/inbox. */
   async function received(from: string, m: WaMessage): Promise<void> {
     const media = m.image ?? m.document ?? m.audio ?? m.video;
@@ -143,16 +149,19 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
       if (m.type === "audio") {
         if (!app.voice.canTranscribe()) return void (await hub.send(from, "I cannot listen to voice notes in this setup. Please type it."));
         const text = await app.voice.transcribe(data, mime.split(";")[0]!, opts.signal);
-        return text ? hub.onMessage(from, text) : void (await hub.send(from, "I could not make out any words in that recording."));
+        if (!text) return void (await hub.send(from, "I could not make out any words in that recording."));
+        if (forwarded(m)) { const held = holdForwarded(inbox, text); return hub.onMessage(from, held.text, held.attachments); }
+        return hub.onMessage(from, text);
       }
       const fsm = await import("node:fs");
-      const inbox = path.join(path.resolve("workspace"), "inbox");
-      fsm.mkdirSync(inbox, { recursive: true });
+      const folder = inboxFor(inbox, forwarded(m));
+      fsm.mkdirSync(folder, { recursive: true });
       const ext = mime.split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg") ?? "bin";
-      const saved = path.join(inbox, `${Date.now().toString(36)}-${(media!.filename ?? `file.${ext}`).replace(/[^\w.\- ]/g, "_")}`);
+      const saved = path.join(folder, `${Date.now().toString(36)}-${(media!.filename ?? `file.${ext}`).replace(/[^\w.\- ]/g, "_")}`);
       fsm.writeFileSync(saved, data);
       const image = /^image\/(png|jpeg|webp)$/.test(mime) && data.length < 5 * 1024 * 1024 ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp", data: data.toString("base64") } : undefined;
-      hub.onMessage(from, media!.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved] });
+      const held = forwarded(m) && media!.caption?.trim() ? holdForwarded(inbox, media!.caption.trim()) : undefined;
+      hub.onMessage(from, held?.text ?? media!.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] });
     } catch (e) {
       app.logger.warn("whatsapp_media_failed", { detail: e instanceof Error ? e.message : String(e) });
       await hub.send(from, "I could not get that file. Please try again.");
@@ -219,7 +228,11 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
             else void hub.send(m.from, "I can't open that kind of message. Send text, a voice note, a photo or a file.");
             continue;
           }
-          hub.onMessage(m.from, text);
+          if (forwarded(m)) {
+            app.logger.info("whatsapp_forwarded_held", {});
+            const held = holdForwarded(inbox, text);
+            hub.onMessage(m.from, held.text, held.attachments);
+          } else hub.onMessage(m.from, text);
         }
       }
     }

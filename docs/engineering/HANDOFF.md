@@ -49,6 +49,17 @@ Format:
 - Not verified: everything live. The three live rows never ran against real IMPEX or free models; `live-verify.ps1` never ran (no PowerShell here); the owner-emails row reads `.env`, not the running process.
 - Open: the deploy thread runs it on the PC after the owner's deploy word and records results by hand in `live-results.json` / `tests.json` (the script writes neither). E-1022 (Groq small-window form needs PR 169), E-1023 (phone not confirmed), E-1024 (goal file location), E-1025 (ps1).
 
+## 2026-12-18: forwarded chat text, sandbox Node gate, action-step evidence (Claude Code, branch claude/project-thread-onj3cl, draft PR; ADR-0286, E-980..E-983)
+- Changed: `src/chat/forwarded.ts` + Telegram and WhatsApp (forwarded text, caption, voice are held in `inbox/attachments/` and replaced by a note: never a command, approval answer or request, E-456); `src/workspace/sandbox.ts` `permissionModelPatched` (24.13.0, 25.3.0+, CVE-2025-55130) and a doctor warning (E-454); `src/brain/plan.ts` + `agent.ts` `okChanges`: a step "Send/Post/Publish/... the ..." needs a successful non-read-only tool step (E-194).
+- Verified: each new test red on main 592145b and green here (`forwarded-e456`, `sandbox-node-gate-e454`, `plan-action-evidence-e194`, `agent.test.ts` "E-194"); `npm run check` result in the PR. Fix versions read on nodejs.org (security release 2026-01-13).
+- Not verified: anything live (no real Telegram or WhatsApp, scripted models). Check `node -v` on the PC and the server before deploying: below 24.13 `workspace_run` now says unsupported.
+- Open: E-983 (`--permission` is not a security boundary; forwarded files keep the sender's name; the action rule only sees titles that start with the verb).
+
+## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
+- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
+- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
+- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).
+
 ## 2026-12-16: invented and unbound recipients, E-256 and E-131 (Claude Code, branch claude/project-thread-b2dem4, draft PR; ADR-0280, E-900..E-907)
 - Changed: new `src/governor-recipients.ts` (traceable recipients, `PeopleBook`); `checkTool` refuses a recipient the task cannot trace at every autonomy level; `src/brain/agent.ts` + `orchestrator.ts` read the known addresses from the whole saved conversation (`traceFrom`, `traceWords` for unattended runs); compaction carries them (`ChatMessage.addresses`); `governor-asked.ts`/`governor-refusals.ts` bind "me" to `IMPEX_OWNER_EMAILS` (new setting) and the Gmail accounts and a name to his saved contact; `contacts.ts` marks what outside text added (`ToolContext.tainted`); `Tool.modelWrittenOutput` on delegate, team, ultracode, ask_chatgpt.
 - Verified: new tests red on main febbc70 (reliability `invented-recipient-*` 0/2; E-131 cases allow on main, script in the PR), green here; `npm run check` result in the PR. Fixtures in seven older test files named addresses nobody gave: their requests now name them (assertions unchanged).
@@ -402,8 +413,3 @@ Format:
 - Coverage (full `test/unit` suite, `--experimental-test-coverage`, Node 24.22, lcov per file), before febbc70 / after: open-tasks 76.5 / 100, json-store 80.0 / 96.8, governor-asked 87.7 / 95.6, trust 89.0 / 96.7 % branches; src overall 84.7 / 84.9 % branches, 95.7 % lines. Branch totals per file grow when more blocks run (V8 counts the blocks it saw), so "before" is the gentler number.
 - E-415 rejected: both rows exist, generated from `keyEnv` (also on a1ed6ad); pinned by a test. E-414: the `serve.ts` boot test is still open (needs a boot that provably makes no network call).
 - Left out on purpose: "me"/"cc me" cases (E-131, item 1) and `tmp` paths and `find -exec`/`awk system()` (E-326, E-445, item 2). No new defect found, so no id from E-960..E-969 was used.
-
-## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
-- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
-- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
-- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).

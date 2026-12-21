@@ -191,10 +191,23 @@ export type PlanUpdate = { ok: true; plan: Plan; text: string } | { ok: false; e
 export interface PlanEvidence {
   okSteps: number;
   openedAt: ReadonlyMap<string, number>;
+  /**
+   * Successful tool steps that change something (not read-only) so far, and that number when each step opened (E-194).
+   * Absent for a caller that does not count them (a saved plan replayed): then no step is held to it.
+   */
+  okChanges?: number;
+  changeOpenedAt?: ReadonlyMap<string, number>;
 }
 
 /** A step whose result is the answer itself ("Summarize", "Report back"): the reply is its evidence, not a tool. */
 const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|explain|tell|write[- ]?up|present|conclu(?:de|sion))\b/i;
+
+/**
+ * A step that sends, posts or changes something outside the task: "Send the update", "Delete the old files". Narrow on purpose
+ * (E-194): it starts with the verb and a determiner, so "Check the inbox", "Order the results by date" and "Post office hours"
+ * are not held to it. A miss only keeps the older rule (any successful tool step backs the step).
+ */
+const CHANGING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:send|post|publish|book|pay|buy|purchase|submit|forward|deploy|delete|invite|notify|cancel|refund|transfer|charge|upload)\s+(?:the|a|an|my|our|his|her|their|this|that|these|those|it|them|all|each|every|your|me|us|out)\b/i;
 
 /**
  * Which steps newly marked done have no tool result of their own behind them (1-based numbers).
@@ -211,7 +224,16 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
     return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
   });
   claims.sort((a, b) => b.opened - a.opened || a.number - b.number);
-  return claims.filter((c, rank) => evidence.okSteps - c.opened < rank + 1).map((c) => c.number).sort((a, b) => a - b);
+  const unbacked = new Set(claims.filter((c, rank) => evidence.okSteps - c.opened < rank + 1).map((c) => c.number));
+  // E-194: a step that sends or changes something also needs a successful tool step that changes something since it opened;
+  // one such result backs one step.
+  if (evidence.okChanges !== undefined) {
+    const changing = claims.filter((c) => CHANGING_STEP.test(steps[c.number - 1]!.title))
+      .map((c) => ({ number: c.number, opened: evidence.changeOpenedAt?.get(steps[c.number - 1]!.title.toLowerCase()) ?? 0 }))
+      .sort((a, b) => b.opened - a.opened || a.number - b.number);
+    changing.forEach((c, rank) => { if (evidence.okChanges! - c.opened < rank + 1) unbacked.add(c.number); });
+  }
+  return [...unbacked].sort((a, b) => a - b);
 }
 
 /** A title that names an action on someone or something outside the task: the model's own evidence is needed, never the runtime's. */
@@ -347,7 +369,7 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
     if (unbacked.length) {
       return {
         ok: false,
-        error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result of its own since ${unbacked.length === 1 ? "it" : "they"} started shows it happened (one tool result backs one step). ` +
+        error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result of its own since ${unbacked.length === 1 ? "it" : "they"} started shows it happened (one tool result backs one step; a step that sends, posts or changes something needs a tool that does that, a read does not count). ` +
           "Do it with a tool first and mark it done with what the result showed, or mark it skipped or failed with the reason. The plan was not changed.",
       };
     }
