@@ -27,7 +27,8 @@ export const SAFETY_CODE: readonly string[] = [
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
-  "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/workspace/egress.ts", "src/pc-files.ts",
+  "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
+  "src/http/login-guard.ts", "src/http/host-guard.ts",
   "src/config/paid.ts", "src/config/registry.ts",
 ];
 
