@@ -592,6 +592,29 @@
    "gaps": "E-400 and E-403 were fixed (merged security audit, 2026-12-13) after the benchmark baseline; mocked, with no live redirect or DNS-rebinding test."
   },
   {
+   "id": "protected-safety-code",
+   "area": "security",
+   "name": "Safety code and permission state that no tool changes; documents saved only where documents belong (ADR-0281)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/protected.ts",
+    "src/tools/builtin/trust.ts"
+   ],
+   "checks": {
+    "cases": [
+     "security.writing-tools-never-change-safety-code",
+     "security.code-tools-refuse-state-and-controls"
+    ],
+    "units": [
+     "test/unit/protected-writes.test.ts"
+    ]
+   },
+   "issues": [
+    "E-912"
+   ],
+   "gaps": "Mocked only (scripted shell and git, temporary folders); not yet run on the PC or the server. Not caught: a detached process that writes after its command returned, a script that writes .env or a permission file without naming it, Makefile recipes (E-912)."
+  },
+  {
    "id": "emergency-stop",
    "area": "security",
    "name": "Emergency stop: one switch that halts tools, background goals and scheduled runs (ADR-0200)",

@@ -49,6 +49,12 @@ Format:
 - Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
 - Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
 
+## 2026-12-16: safety code and paths the tools may not write (Claude Code, branch claude/project-thread-b7ne6d, PR #165, ADR-0281, E-441, E-445, E-446, E-326, E-910..E-914)
+- Changed: new `src/tools/builtin/protected.ts` (one protected list + checks) used by `write_file`, `edit_code`, `write_code`, `shell`, `run_command`, `server_shell` and `git`; hidden changes to safety code are put back and the step fails; `write_document`, `data_table`, `transcribe_audio` save only in the workspace or the user's own folders; `trust.ts` judges `find -exec`, `xargs`, `timeout`, `awk`, `sed`, `tar`, `zip` by what they run; only system temp folders are third-party (`setOwnPlaces`).
+- Verified: all four issues reproduced on main febbc70 first; `test/unit/protected-writes.test.ts` (14) and benchmark case `security.writing-tools-never-change-safety-code` (22 problems on main, 0 after); `npm run check` result in the PR.
+- Not verified: mocked only (scripted shell and git); not run on the PC (PowerShell) or the server.
+- Open: E-912 (Makefile recipes); IMPEX can no longer edit its own safety code, code/PC tools or settings table: that is now Michael's (ADR-0281 consequences).
+
 ## 2026-12-16: MCP, child env, sign-in and archives (Claude Code, branch claude/project-thread-6yfglu, ADR-0284, E-442, E-443, E-447, E-449, E-457)
 - Why: plan item 5 of `next-work-2026-12-16` (planned on Fable 5.2): five audit findings of 2026-12-13 that were reported and never reproduced.
 - Reproduced first: `test/unit/hardening-e442-e457.test.ts`, 11 tests, all red on `main` febbc70 for the reason in each row (a 70,831-character schema, `SMTP_PASS` and `NPM_CONFIG__AUTHTOKEN` passed to children, OAuth discovery fetching 169.254.169.254, sync scrypt, `Host: evil.example` answered 200, the compaction archive written raw always).

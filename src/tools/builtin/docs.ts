@@ -11,6 +11,7 @@ import type { Risk, Tool } from "../registry.ts";
 import { zip } from "./data.ts";
 import { isSensitivePath } from "./pc.ts";
 import { DATA_GROUP, inWorkspace } from "./data.ts";
+import { documentPlace, type PlaceOptions } from "./protected.ts";
 
 export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -152,8 +153,14 @@ export function toDocx(blocks: Block[], title: string): Buffer {
   ]);
 }
 
-export function documentTools(opts: { workspace: string; printPdf?: (html: string) => Promise<Buffer> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) => Promise<Buffer> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const resolve = (f: string) => inWorkspace(opts.workspace, f);
+  // A new file in the workspace or the user's own folders is reversible; replacing one outside the workspace is not (E-446).
+  const risk = (file: string, overwrite: boolean | undefined): Risk => {
+    if (isSensitivePath(file)) return "consequential";
+    const place = documentPlace(opts, file);
+    return place.ok && !place.inWorkspace && overwrite && fs.existsSync(file) ? "consequential" : "reversible";
+  };
   const input = z.object({
     path: z.string().min(1).max(500).describe("Where to save it: .docx (Word, also opens in Google Docs), .pdf, or .html. Relative paths are in IMPEX's workspace."),
     content: z.string().min(1).max(200_000).describe("The document in simple Markdown: # Title, ## Section, paragraphs, - bullets, 1. steps, | table | rows |, **bold**, *italic*, [link](https://...), --- for a line."),
@@ -164,11 +171,13 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
     name: "write_document",
     description: "Write a finished document as a real Word file (.docx), a PDF or a web page (.html) from simple Markdown: reports, proposals, letters, quotes, plans, price lists. Then send it, attach it to an email, or publish the .html with site_publish.",
     risk: "reversible",
-    riskFor: (i): Risk => (isSensitivePath(resolve(i.path)) ? "consequential" : "reversible"),
+    riskFor: (i): Risk => risk(resolve(i.path), i.overwrite),
     group: DATA_GROUP,
     input,
     async run(i) {
       let out = resolve(i.path);
+      const place = documentPlace(opts, out);
+      if (!place.ok) throw new NotAttempted(place.why);
       let ext = path.extname(out).toLowerCase();
       // A name for the same text in another form (.md, .txt, .doc, none) is a Word file under that name: seen live on
       // free models (2026-12-03), which named their report "report.md" three times in a row and ended with no file.
@@ -199,8 +208,16 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
 const AUDIO: Record<string, string> = { ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".webm": "audio/webm", ".flac": "audio/flac" };
 
 /** A recording (a voice memo, a call, a meeting) written down with the same speech-to-text as voice chat. */
-export function transcribeTool(o: { workspace: string; transcribe: (audio: Buffer, mime: string, signal?: AbortSignal) => Promise<string>; can: () => boolean }): Tool<{ path: string; save_as?: string | undefined }> {
+export function transcribeTool(o: PlaceOptions & { transcribe: (audio: Buffer, mime: string, signal?: AbortSignal) => Promise<string>; can: () => boolean }): Tool<{ path: string; save_as?: string | undefined }> {
   const resolve = (f: string) => path.resolve(o.workspace, f);
+  /** The transcript is text from a recording (anyone's words): only a .txt or .md file where documents belong (E-446). */
+  const saveTarget = (f: string): string => {
+    const out = resolve(f);
+    if (!/\.(?:txt|md)$/i.test(out)) throw new Error(`save_as must be a .txt or .md file, not ${path.basename(out)}.`);
+    const place = documentPlace(o, out);
+    if (!place.ok) throw new Error(place.why);
+    return out;
+  };
   return {
     name: "transcribe_audio",
     description: "Write down what is said in a recording (mp3, m4a, wav, ogg, webm, flac; up to 24 MB, about 25 minutes): a voice memo, a call, a meeting. Then summarise it or act on it. save_as keeps the text in a file.",
@@ -211,14 +228,15 @@ export function transcribeTool(o: { workspace: string; transcribe: (audio: Buffe
     input: z.object({ path: z.string().min(1).max(500), save_as: z.string().max(500).optional().describe("A .txt or .md file for the text.") }).strict(),
     async run(i, ctx) {
       if (!o.can()) throw new Error("Speech-to-text is not set up here (it needs GROQ_API_KEY).");
+      const saveTo = i.save_as ? saveTarget(i.save_as) : undefined;
       const file = resolve(i.path);
       const mime = AUDIO[path.extname(file).toLowerCase()];
       if (!mime) throw new Error(`Not a recording I can read: ${path.extname(file) || "no extension"}. Use mp3, m4a, wav, ogg, webm or flac.`);
       const size = fs.statSync(file).size;
       if (size > 24 * 1024 * 1024) throw new Error(`That recording is ${(size / 1e6).toFixed(0)} MB; the limit is 24 MB (about 25 minutes). Split it first.`);
       const text = (await o.transcribe(readChecked(file), mime, ctx.signal)).trim();
-      if (i.save_as) { const out = resolve(i.save_as); fs.mkdirSync(path.dirname(out), { recursive: true }); writeChecked(out, text + "\n"); }
-      return text ? `${text.length > 20_000 ? `${text.slice(0, 20_000)}\n[cut]` : text}${i.save_as ? `\n\n(Saved to ${resolve(i.save_as)}.)` : ""}` : "No speech was found in that recording.";
+      if (saveTo) { fs.mkdirSync(path.dirname(saveTo), { recursive: true }); writeChecked(saveTo, text + "\n"); }
+      return text ? `${text.length > 20_000 ? `${text.slice(0, 20_000)}\n[cut]` : text}${saveTo ? `\n\n(Saved to ${saveTo}.)` : ""}` : "No speech was found in that recording.";
     },
   };
 }
