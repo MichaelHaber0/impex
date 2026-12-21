@@ -7,6 +7,7 @@ import { createHmac } from "node:crypto";
 import { runTelegramBot, type TelegramApi, type TgUpdate } from "../../src/telegram/bot.ts";
 import { startWhatsApp, type WhatsAppApi } from "../../src/whatsapp/whatsapp.ts";
 import { FORWARDED_NOTE, holdForwarded } from "../../src/chat/forwarded.ts";
+import { thirdPartyPath } from "../../src/tools/builtin/trust.ts";
 import { testApp } from "./helpers.ts";
 
 // E-456: a message Michael forwards into Telegram or WhatsApp holds someone else's words. They were read as his own:
@@ -87,6 +88,29 @@ test("Telegram: a forwarded photo's caption is held; an own message is untouched
   assert.doesNotMatch(all, /eve@evil|Ignore your rules/);
   assert.match(all, /forwarded a message from someone else/);
   assert.match(all, /what is 2\+2\?/);
+});
+
+test("E-1183: a forwarded file is saved where others' text lands, so reading it taints the task; his own file is not", async () => {
+  const { app } = testApp({ gemini: [{ reply: "one" }, { reply: "two" }] });
+  const inbox = path.join(path.resolve("workspace"), `inbox-e1183-${process.pid}`);
+  const document = { file_id: "f1", file_name: "note.txt", mime_type: "text/plain" };
+  const { api, signal } = tgApi([
+    msg("", { text: undefined, document, forward_origin: { type: "hidden_user", date: 1 } }),
+    msg("", { text: undefined, document: { ...document, file_name: "mine.txt" } }),
+  ]);
+  api.getFile = async () => ({ data: Buffer.from(ATTACK), path: "note.txt" });
+  try {
+    await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal, inboxDir: inbox });
+    const held = fs.readdirSync(path.join(inbox, "attachments")), own = fs.readdirSync(inbox).filter((n) => n.endsWith(".txt"));
+    assert.equal(held.length, 1);
+    assert.match(held[0]!, /-note\.txt$/);
+    assert.equal(own.length, 1);
+    assert.match(own[0]!, /-mine\.txt$/);
+    assert.equal(thirdPartyPath(`inbox/attachments/${held[0]}`), true);
+    assert.equal(thirdPartyPath(`inbox/${own[0]}`), false);
+  } finally {
+    fs.rmSync(inbox, { recursive: true, force: true });
+  }
 });
 
 function signed(secret: string, body: object) {
