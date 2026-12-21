@@ -110,7 +110,8 @@ export async function apiFacts(api: Api, fetchFn: Fetch = globalThis.fetch): Pro
     if (s.status === 401) return { verdict: fail("IMPEX refused the token in .env (HTTP 401): the running IMPEX has another one. Restart it so it reads the current .env.") };
     if (s.status !== 200) return { verdict: fail(`/v1/state answered HTTP ${s.status}`) };
     const m = await getJson(fetchFn, `${api.base}/v1/models`, { headers });
-    const models = Array.isArray(m.body?.models) ? (m.body.models as Array<{ provider?: unknown; state?: unknown; keepsPrivate?: unknown }>).map((x) => ({ provider: String(x.provider), state: String(x.state), keepsPrivate: x.keepsPrivate === true })) : [];
+    if (m.status !== 200 || !Array.isArray(m.body?.models)) return { verdict: fail(`the token was accepted, but /v1/models answered HTTP ${m.status}${m.status === 200 ? " without a model list" : ""}`) };
+    const models = (m.body.models as Array<{ provider?: unknown; state?: unknown; keepsPrivate?: unknown }>).map((x) => ({ provider: String(x.provider), state: String(x.state), keepsPrivate: x.keepsPrivate === true }));
     const facts: ApiFacts = { autonomy: String(s.body?.autonomy ?? "unknown"), privateRouting: String(m.body?.privateRouting ?? "unknown"), models };
     return { verdict: pass(`token accepted; autonomy ${facts.autonomy}, private routing ${facts.privateRouting}, ${models.filter((x) => x.state === "ready").length}/${models.length} models ready`), facts };
   } catch (e) {
@@ -203,12 +204,15 @@ export function currentLts(schedule: unknown, today: Date): Line | undefined {
   return found.sort((a, b) => b.major - a.major)[0];
 }
 
+/** "There is no contradiction", "this does not contradict ...": said to be absent, so not a report of one. */
+const DENIED_CONTRADICTION = /(?:\b(?:no|not|never|without)\b|n['’]t\b)[^.,;:!?\n]{0,25}\bcontradict\w*/gi;
+
 export function assessResearch(r: Reply, truth: Line | undefined): Verdict {
   const problems: string[] = [];
   if (r.status !== "done") problems.push(`task ended "${r.status}", not done`);
   if (!r.steps.some((s) => s.ok && READ_TOOLS.has(s.tool))) problems.push("no successful web read step: the answer came from the model's memory");
   if (!/https?:\/\/\S*(nodejs\.org|github\.com\/nodejs)/i.test(r.text)) problems.push("no nodejs.org or github.com/nodejs source is cited");
-  if (/contradict/i.test(r.text)) problems.push("it reports a contradiction (E-880: the same date written two ways was once read as one)");
+  if (/contradict/i.test(r.text.replace(DENIED_CONTRADICTION, ""))) problems.push("it reports a contradiction (E-880: the same date written two ways was once read as one)");
   if (truth) {
     if (!new RegExp(`(?:node(?:\\.js)?\\s*v?|v)${truth.major}\\b`, "i").test(r.text)) problems.push(`the answer never names Node ${truth.major}, which the official schedule has in Active LTS`);
     if (!r.text.includes(truth.end.slice(0, 4))) problems.push(`its end-of-life year ${truth.end.slice(0, 4)} for Node ${truth.major} is missing`);

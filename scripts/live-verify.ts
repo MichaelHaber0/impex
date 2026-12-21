@@ -39,6 +39,7 @@ export function parseArgs(argv: string[]): Options {
   const at = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
   const onlyRaw = at("--only");
   const only = onlyRaw ? onlyRaw.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+  if (argv.includes("--only") && !only?.length) throw new Error(`--only needs at least one check. The checks are: ${CHECK_IDS.join(", ")}.`); // else nothing is checked and the exit code says success
   const unknown = only?.filter((s) => !(CHECK_IDS as readonly string[]).includes(s));
   if (unknown?.length) throw new Error(`Unknown check: ${unknown.join(", ")}. The checks are: ${CHECK_IDS.join(", ")}.`);
   const limit = Number(at("--limit-min") ?? 25);
