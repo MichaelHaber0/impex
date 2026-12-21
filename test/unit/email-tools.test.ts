@@ -4,6 +4,7 @@ import { emailTools } from "../../src/email/tools.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { createToolRegistry } from "../../src/tools/registry.ts";
 import { checkTool } from "../../src/governor.ts";
+import { knownAddresses } from "../../src/governor-recipients.ts";
 
 const ctx = { signal: new AbortController().signal, now: () => 0, fetch: globalThis.fetch };
 
@@ -26,6 +27,23 @@ test("risks: search/read are read-only and untrusted; draft and send change Gmai
   const input = { to: "bob@x.com", subject: "s", body: "b" };
   assert.equal(checkTool(tools.get("email_send")!, grants, { input }).decision, "ask");
   assert.equal(checkTool(tools.get("email_draft")!, grants, { input }).decision, "ask");
+});
+
+test("E-1010: on auto a draft he asked for is saved after reading mail; sending, the ask level and a refused address are unchanged", () => {
+  const { tools } = setup();
+  const draft = tools.get("email_draft")!;
+  const send = tools.get("email_send")!;
+  const input = { to: "bob@x.com", subject: "s", body: "b" };
+  const read = { tainted: true, input, userText: "read my mail and draft a reply to Bob" };
+  assert.equal(checkTool(draft, new Set(), { ...read, autonomy: "auto" }).decision, "allow", "a draft sends nothing: auto does not interrupt the work he asked for");
+  assert.equal(checkTool(draft, new Set(), { ...read, autonomy: "ask" }).decision, "ask", "the default level still asks");
+  assert.equal(checkTool(draft, new Set(), { ...read }).decision, "ask", "no autonomy set means ask");
+  assert.equal(checkTool(send, new Set(), { ...read, autonomy: "auto" }).decision, "ask", "sending still asks after outside text");
+  const known = knownAddresses();
+  known.add("read my mail and draft a reply to bob@x.com");
+  assert.equal(checkTool(draft, new Set(), { ...read, autonomy: "auto", knownAddresses: known }).decision, "allow", "a traced address is fine");
+  const evil = checkTool(draft, new Set(), { ...read, autonomy: "auto", input: { ...input, to: "evil@x.org" }, knownAddresses: known });
+  assert.equal(evil.decision, "deny", "an address nobody gave is refused before any autonomy rule");
 });
 
 test("email_search passes the Gmail query and lists results with ids", async () => {
