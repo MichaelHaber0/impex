@@ -1,5 +1,6 @@
 // The one email-address check used everywhere (config, outgoing mail, sender matching): a bare addr-spec.
-export const EMAIL_ADDRESS = /^[^\s<>@,;"]+@[^\s<>@,;"]+\.[^\s<>@,;"]+$/;
+// No control character either (QA 2026-12-20, E-1043): a NUL or DEL in an address went into a header unchanged.
+export const EMAIL_ADDRESS = /^[^\s<>@,;"\x00-\x1f\x7f\u0085]+@[^\s<>@,;"\x00-\x1f\x7f\u0085]+\.[^\s<>@,;"\x00-\x1f\x7f\u0085]+$/;
 
 export function isEmailAddress(text: string): boolean {
   return EMAIL_ADDRESS.test(text);
