@@ -167,6 +167,10 @@ export class PageSession {
   private mainUrl = "";
   private types = new Map<string, string>();
   private urls = new Map<string, string>();
+  // Navigations the page itself started (a clicked link, a submitted form) and how many of them have finished (E-1040).
+  private mainFrame = "";
+  private navAsked = 0;
+  private navDone = 0;
 
   readonly cdp: Cdp;
   private id: string;
@@ -179,6 +183,7 @@ export class PageSession {
     const c = this.cdp;
     c.on((method, p) => this.onEvent(method, p));
     await c.send("Page.enable"); await c.send("Network.enable"); await c.send("Runtime.enable"); await c.send("Log.enable");
+    this.mainFrame = String((await c.send("Page.getFrameTree") as { frameTree?: { frame?: { id?: string } } }).frameTree?.frame?.id ?? "");
     await c.send("Network.setBypassServiceWorker", { bypass: true });
     await c.send("Network.setCacheDisabled", { cacheDisabled: true });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: PERF_INIT });
@@ -197,7 +202,10 @@ export class PageSession {
         void this.cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: "AccessDenied" }).catch(() => {});
         break;
       }
-      case "Page.loadEventFired": this.loaded = true; break;
+      case "Page.loadEventFired": this.loaded = true; this.navDone = this.navAsked; break;
+      // The page started a navigation of its own (a link, a form, a script): a later step must wait for it (E-1040).
+      case "Page.frameRequestedNavigation": if (p.frameId === this.mainFrame && (p.disposition ?? "currentTab") === "currentTab") this.navAsked++; break;
+      case "Page.navigatedWithinDocument": case "Page.frameStoppedLoading": if (p.frameId === this.mainFrame) this.navDone = this.navAsked; break;
       case "Network.requestWillBeSent": {
         const url = String(p.request?.url ?? "");
         this.inflight.add(p.requestId); this.types.set(p.requestId, String(p.type ?? "")); this.urls.set(p.requestId, url);
@@ -258,13 +266,51 @@ export class PageSession {
     const nav = await this.cdp.send("Page.navigate", { url }, 30_000);
     if (nav.errorText) return { status: 0, loadMs: Date.now() - t0, error: `The page did not load: ${nav.errorText}` };
     const until = t0 + (o.timeoutMs ?? 20_000);
-    while (!this.loaded && Date.now() < until) await sleep(40);
+    // A browser that was killed (a stopped task) never finishes a load: end the wait at once instead of at the time limit (E-1041).
+    while (!this.loaded && !this.cdp.closed && Date.now() < until) await sleep(40);
+    this.assertOpen();
     const loadMs = Date.now() - t0;
     if (!this.loaded) return { status: this.mainStatus, loadMs, error: "The page did not finish loading in time." };
     // quiet network for a moment (late images, fetches)
     let quiet = 0;
-    while (quiet < 300 && Date.now() < until) { await sleep(60); quiet = this.inflight.size === 0 ? quiet + 60 : 0; }
+    while (quiet < 300 && !this.cdp.closed && Date.now() < until) { await sleep(60); quiet = this.inflight.size === 0 ? quiet + 60 : 0; }
+    this.assertOpen();
     return { status: this.mainStatus, loadMs };
+  }
+
+  private assertOpen(): void { if (this.cdp.closed) throw new SiteBrowserError("The browser tab closed."); }
+
+  /** Reload the page and wait until it has loaded again (E-1040), keeping what was captured so far. */
+  async reload(): Promise<void> {
+    const mark = this.navAsked;
+    this.navAsked++; // a reload is a navigation the page did not ask for: count it so settle waits for its load
+    await this.cdp.send("Page.reload");
+    if (!await this.settle(mark)) throw new SiteBrowserError("The page did not finish loading again in time.");
+  }
+
+  /** A mark to take before an action (a click, Enter): pass it to `settle` afterwards (E-1040). */
+  navMark(): number { return this.navAsked; }
+
+  /**
+   * After an action: when the page started a navigation of its own since `mark` (a clicked link, a submitted form, a script),
+   * wait until that page has loaded and its network is quiet, so the next step reads the finished page, not the half of it
+   * that was there when the browser committed it. An action that opened nothing returns at once. false: the page did not
+   * finish loading in time.
+   */
+  async settle(mark: number, o: { timeoutMs?: number } = {}): Promise<boolean> {
+    if (this.navAsked === mark) return true;
+    const until = Date.now() + (o.timeoutMs ?? 15_000);
+    for (;;) {
+      while (this.navDone < this.navAsked && !this.cdp.closed && Date.now() < until) await sleep(30);
+      this.assertOpen();
+      if (this.navDone < this.navAsked) return false;
+      const asked = this.navAsked;
+      let quiet = 0;
+      const quietUntil = Math.min(until, Date.now() + 3000);
+      while (quiet < 300 && !this.cdp.closed && Date.now() < quietUntil) { await sleep(60); quiet = this.inflight.size === 0 ? quiet + 60 : 0; }
+      this.assertOpen();
+      if (this.navAsked === asked) return true; // no script redirected it again
+    }
   }
 
   /** A load under emulated Slow 4G and a 4x slower CPU: the figure a phone on a poor connection would see. */
