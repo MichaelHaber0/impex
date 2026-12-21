@@ -50,3 +50,11 @@ test("E-1031: data_table takes steps written as JSON text, and an unknown op get
   assert.equal(bad.isError, true);
   assert.match(bad.text, /Example: \{"file":"customers.csv"/);
 });
+
+test("E-1031 review: a list sent as text inside a list of records is read too (data_table steps[0].by)", async () => {
+  const reg = createToolRegistry(dataTools({ workspace: "/nonexistent-e1031" }));
+  const r = await reg.execute({ id: "1", name: "data_table", input: { csv: "email,n\na@x.test,1\na@x.test,2\nb@x.test,3", steps: [{ op: "dedupe", by: '["email"]' }] } }, ctx());
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.text, /dedupe: 3 → 2 rows/);
+  assert.match(r.text, /steps\.0\.by was text, read it as a list/);
+});

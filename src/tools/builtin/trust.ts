@@ -188,7 +188,8 @@ export function inForeignRepo(p: string, o: TrustOptions = {}): boolean {
 export function thirdPartyIn(root: string, p: string, o: TrustOptions = {}): boolean {
   const abs = path.resolve(p);
   const rel = path.relative(path.resolve(root), abs);
-  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return thirdPartyPlace(abs, o);
+  if (rel === "") return inForeignRepo(abs, o); // the root itself: where it sits says nothing about its files
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return thirdPartyPlace(abs, o);
   // `repos/` in the workspace holds cloned projects, and a clone anywhere in it is its author's text (E-1182).
   return thirdPartyPath(rel) || /^repos(?:[\\/]|$)/i.test(rel) || inForeignRepo(abs, o);
 }
