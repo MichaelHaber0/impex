@@ -274,6 +274,26 @@ test("paths in a report: spaces inside, a sentence after, never a key or a crede
   assert.ok(forbiddenPcFile("C:\\a\\..\\b.png"));
 });
 
+test("E-1011: IMPEX's own data folder is forbidden by where it is, not by what its parent is called", async () => {
+  // The rule by name (`impex*\\data\\`) missed a data folder moved elsewhere (IMPEX_DATA_DIR, the S-06 "off OneDrive" move).
+  const own = ["D:\\Stores\\agent-state"];
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-state\\tasks.jsonl"), "name rule alone cannot know the folder");
+  assert.ok(forbiddenPcFile("D:\\Stores\\agent-state\\tasks.jsonl", own));
+  assert.ok(forbiddenPcFile("d:/stores/Agent-State/sub/notes.txt".replace(/\//g, "\\"), own), "case and slash spelling do not matter");
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-state\\screenshots\\a.png", own), "screenshots stay sendable");
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-state-old\\a.png", own), "a folder that only starts with the same letters is not inside it");
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-statement.pdf", own));
+  const files = createPhoneFiles({
+    ownDirs: own,
+    realpath: async (p) => p.includes("shortcut") ? "D:\\Stores\\agent-state\\vault.json" : p,
+    stat: async () => ({ isFile: () => true, size: 5 }),
+    read: async () => Buffer.from("x"),
+  });
+  files.offer("see D:\\Stores\\agent-state\\tasks.jsonl and D:\\Desk\\shortcut.txt");
+  assert.equal((await files.take("D:\\Stores\\agent-state\\tasks.jsonl")).status, 404, "never even offered");
+  assert.equal((await files.take("D:\\Desk\\shortcut.txt")).status, 403, "a link into the data folder is refused");
+});
+
 test("the PC gives only a file its report named, only for a while, and never a forbidden or a huge one", async () => {
   let now = 1_000_000;
   const reads: string[] = [];

@@ -61,6 +61,7 @@ test("transient provider network failure takes one bounded fallback", async () =
 test("web_search reports no results and HTTP errors clearly", async () => {
   const empty = await webSearch.run({ query: "zzzz" }, ctx("<html></html>"));
   assert.match(typeof empty === "string" ? empty : empty.text, /No results/);
+  assert.match(typeof empty === "string" ? empty : empty.text, /Do not guess page addresses.*tell Michael/s, "an empty page is search being down as often as no answer: say so, do not invent URLs");
   await assert.rejects(webSearch.run({ query: "x" }, ctx("", 503)), /HTTP 503/);
 });
 
@@ -94,9 +95,9 @@ test("web_search retries a 202 exactly once, as the HTML form's POST with a brow
   assert.deepEqual(typeof res === "string" ? [] : res.urls, ["https://nodejs.org/en/blog/release/v24.0.0", "https://versionlog.com/nodejs/24/"]);
 });
 
-test("web_search gives up after the POST retry and Bing, and points to fetch_url", async () => {
+test("web_search gives up after the POST retry and Bing, and says plainly not to guess addresses (E-95, E-1012)", async () => {
   const seen: string[] = [];
-  await assert.rejects(webSearch.run({ query: "x" }, ctx("", 202, seen)), /rate-limiting this server\). Use fetch_url/);
+  await assert.rejects(webSearch.run({ query: "x" }, ctx("", 202, seen)), /rate-limiting this server\)\. Do not guess page addresses/);
   assert.equal(seen.length, 3);
   assert.match(seen[2]!, /^https:\/\/www\.bing\.com\/search\?q=x/);
 });
