@@ -72,6 +72,15 @@ test("health: ok with providers passes; no answer, 500, ok false and no provider
   assert.match((await healthCheck(api, (async () => json({ ok: true, providers: [] })) as typeof fetch)).evidence, /no model provider/);
 });
 
+test("api: a model list that did not come back is a failure, not \"0/0 models ready\" (E-1185)", async () => {
+  for (const [body, status] of [[{ error: "x" }, 500], [{}, 200]] as const) {
+    const r = await apiFacts({ base: "http://x", token: "t" }, (async (u: string | URL | Request) => (String(u).endsWith("/v1/state") ? json({ autonomy: "ask" }) : json(body, status))) as typeof fetch);
+    assert.equal(r.verdict.result, "FAIL");
+    assert.match(r.verdict.evidence, /\/v1\/models/);
+    assert.equal(r.facts, undefined);
+  }
+});
+
 test("api: a missing token, a refused token and a good token are told apart; facts carry autonomy, routing and models", async () => {
   assert.match((await apiFacts({ base: "http://x" })).verdict.evidence, /IMPEX_API_TOKEN is not set/);
   const seen: string[] = [];
@@ -136,6 +145,10 @@ const goodResearch = "Node 26 is the Active LTS (released 2026-05-05, end of lif
 test("research: a grounded answer passes; each defect of 2026-12-13 and the lazy shortcuts fail", () => {
   const truth = currentLts(schedule, new Date("2026-12-18"));
   assert.equal(assessResearch(researchReply(goodResearch), truth).result, "PASS");
+  for (const fine of ["There is no contradiction between the sources.", "This does not contradict the schedule.", "The two pages don't contradict each other.", "I found no such contradictions."]) {
+    assert.equal(assessResearch(researchReply(`${goodResearch} ${fine}`), truth).result, "PASS", `${fine} (E-1185)`);
+  }
+  assert.equal(assessResearch(researchReply(`${goodResearch} No, the pages contradict each other.`), truth).result, "FAIL");
   assert.match(assessResearch(researchReply(`${goodResearch} The dates contradict each other.`), truth).evidence, /E-880/);
   assert.match(assessResearch(researchReply(goodResearch, { steps: [step("web_search", { ok: false })] }), truth).evidence, /no successful web read/);
   assert.match(assessResearch(researchReply("Node 26 is LTS until 2029. (from memory)"), truth).evidence, /no nodejs\.org/);
@@ -250,6 +263,7 @@ test("args: flags are parsed, an unknown check or a bad limit is refused with th
   assert.deepEqual(parseArgs([]), { quick: false, only: undefined, url: undefined, limitMin: 25, report: false });
   const o = parseArgs(["--quick", "--only", "node-version,health", "--url", "http://127.0.0.1:9", "--limit-min", "5", "--report"]);
   assert.deepEqual(o, { quick: true, only: ["node-version", "health"], url: "http://127.0.0.1:9", limitMin: 5, report: true });
+  for (const none of [["--only", ","], ["--only", " "], ["--only"]]) assert.throws(() => parseArgs(none), /--only needs at least one check/, "a run that checks nothing must not exit 0 (E-1185)");
   assert.throws(() => parseArgs(["--only", "nope"]), /Unknown check: nope.*node-version/);
   assert.throws(() => parseArgs(["--limit-min", "0"]), /1 to 120/);
   assert.equal(CHECK_IDS.length, 9);
