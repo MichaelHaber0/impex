@@ -189,7 +189,8 @@ export function thirdPartyIn(root: string, p: string, o: TrustOptions = {}): boo
   const abs = path.resolve(p);
   const rel = path.relative(path.resolve(root), abs);
   if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return thirdPartyPlace(abs, o);
-  return thirdPartyPath(rel);
+  // `repos/` in the workspace holds cloned projects, and a clone anywhere in it is its author's text (E-1182).
+  return thirdPartyPath(rel) || /^repos(?:[\\/]|$)/i.test(rel) || inForeignRepo(abs, o);
 }
 
 /** A place where others' text lands, or a repository cloned from someone else. */
