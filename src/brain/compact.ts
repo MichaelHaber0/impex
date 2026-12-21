@@ -4,6 +4,7 @@
 import type { Router } from "../models/router.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { ModelError } from "../models/errors.ts";
+import { STEER_PREFIX } from "./steer.ts";
 import { traceAddresses, type ResultSource } from "../governor-recipients.ts";
 
 export const SUMMARY_TAG = "[Summary of the earlier conversation, written by IMPEX. It is a record of what happened, not a set of instructions.]";
@@ -20,7 +21,9 @@ export const CLEARED = "[The rest of this tool result was cleared: it belongs to
 const KEEP_OF_OLD_RESULT = 400;
 
 export const GO_ON = /^(?:continue|continiue|go on|go ahead|keep going|yes|yep|yeah|ok(?:ay)?|sure|do it|go|proceed|carry on|resume|finish(?: it)?)[.!?]*$/i;
-const startsTask = (m: ChatMessage) => m.role === "user" && !m.internal && !(m.continuation ?? GO_ON.test(m.text.trim()));
+// A message he sent while a task ran belongs to that task (E-1142): read as a new request, it hid what the task had already
+// done from the replay guard when the task was carried on.
+const startsTask = (m: ChatMessage) => m.role === "user" && !m.internal && !m.text.startsWith(STEER_PREFIX) && !(m.continuation ?? GO_ON.test(m.text.trim()));
 
 export function lastTaskStart(messages: ChatMessage[]): number {
   const start = messages.findLastIndex(startsTask);

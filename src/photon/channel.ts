@@ -20,6 +20,7 @@ import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
 import { toPlainText } from "./render.ts";
 import { createLineView } from "./line-view.ts";
+import { RESTARTING } from "../shared/stopping.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -412,6 +413,6 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     /** Hands over anything the aggregator still holds, then waits for the hub (tests, shutdown). */
     async idle() { aggregator.flushAll(); await hub.idle(); },
     outbox,
-    close() { clearInterval(timer); aggregator.flushAll(); stop.abort(); leave?.(); delete app.imessage; },
+    close() { clearInterval(timer); aggregator.flushAll(); stop.abort(RESTARTING); leave?.(); delete app.imessage; },
   };
 }

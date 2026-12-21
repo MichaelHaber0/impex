@@ -60,6 +60,8 @@ export interface OpsSnapshot {
   recovery?: string[];
   /** Standing authorizations in force (ADR-0244), as short lines. */
   authorizations?: string[];
+  /** Tasks a restart cut off that IMPEX is carrying on or waiting to (ADR-0301), as short lines. */
+  resuming?: string[];
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -87,7 +89,7 @@ export function buildSnapshot(i: {
   now: number; halt: HaltState; goals: Goal[]; jobs: Job[]; tasks: Array<{ id: string; objective?: string; status: string; startedAt?: string }>;
   todayUsd: number; dailyBudgetUsd: number; defaultHours: number; uptimeS: number; rssBytes: number; pid: number;
   imessage?: OpsSnapshot["imessage"]; quiet?: OpsSnapshot["quiet"];
-  courier?: OpsSnapshot["courier"]; proactive?: OpsSnapshot["proactive"]; recovery?: string[]; authorizations?: string[];
+  courier?: OpsSnapshot["courier"]; proactive?: OpsSnapshot["proactive"]; recovery?: string[]; authorizations?: string[]; resuming?: string[];
 }): OpsSnapshot {
   const count = (s: Goal["status"]) => i.goals.filter((g) => g.status === s).length;
   const open = i.goals.filter((g) => g.status === "active" || g.status === "blocked");
@@ -124,6 +126,7 @@ export function buildSnapshot(i: {
     ...(i.proactive ? { proactive: i.proactive } : {}),
     ...(i.recovery?.length ? { recovery: i.recovery } : {}),
     ...(i.authorizations?.length ? { authorizations: i.authorizations } : {}),
+    ...(i.resuming?.length ? { resuming: i.resuming } : {}),
   };
 }
 
@@ -138,6 +141,7 @@ export function opsSnapshot(app: App, now: () => number = Date.now): OpsSnapshot
     quiet: { hours: app.quiet.describe(), held: app.notifier.heldCount() },
     ...(app.notifier.courier ? { courier: app.notifier.courier.counts() } : {}),
     proactive: app.proactive.stats(), recovery: app.recovery.lines(), authorizations: app.standing.lines(),
+    resuming: app.resumes?.waiting().map((e) => `${clip(e.objective.replace(/\s+/g, " "), 80)}: ${e.running ? "going on now" : e.notBefore ? `tries again ${new Date(e.notBefore).toISOString()}` : "waits its turn"}`) ?? [],
   }), app.logger.redact);
 }
 
@@ -156,6 +160,7 @@ export function describeOps(o: OpsSnapshot): string {
     ...(o.courier ? [`Notifications: ${o.courier.pending} waiting for a retry, ${o.courier.failed} gave up, ${o.courier.digest} waiting for a summary, ${o.courier.held} held; ${o.courier.last24h} in the last 24 h.`] : []),
     ...(o.proactive ? [`Proactive: ${o.proactive.open} open opportunit${o.proactive.open === 1 ? "y" : "ies"}, ${o.proactive.toldToday} told today, ${o.proactive.dropped} weak or unrelated signals set aside.`] : []),
     ...(o.recovery ? [`Recovering: ${o.recovery.length}.`, ...o.recovery.map((l) => `  ${l}`)] : []),
+    ...(o.resuming ? [`Going on after a restart: ${o.resuming.length}.`, ...o.resuming.map((l) => `  ${l}`)] : []),
     ...(o.authorizations ? [`Standing authorizations: ${o.authorizations.length}.`, ...o.authorizations.map((l) => `  ${l}`)] : []),
     `Process: up ${o.process.uptimeS} s, ${o.process.rssMb} MB.`,
   ];

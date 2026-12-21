@@ -176,7 +176,7 @@ const scenarios: Scenario[] = [
       checks: [contains("inventory", "inventory.js", "stock: 1")],
     }, [
       { fail: { status: 503 } }, understand,
-      tool("workspace_read", { path: reference }), tool("workspace_list", {}), { fail: { status: 413 } },
+      tool("workspace_read", { path: reference }), tool("workspace_list", {}), { fail: { status: 413 } }, { fail: { status: 413 } },
       reply({ findings: [{ path: reference, finding: "Initial stock is one." }] }),
       one("inventory"), approvePlan, write("inventory.js", "export const initial = { stock: 1 };\n"), edited, diff("inventory.js"), approveChange, deliver,
     ]),
@@ -191,7 +191,11 @@ const scenarios: Scenario[] = [
     verify(job, h) {
       assert.equal(job.files["inventory.js"], "export const initial = { stock: 1 };\n");
       const rejected = h.provider.calls[4]!;
-      const recovered = h.provider.calls[5]!;
+      const recovered = h.provider.calls[6]!;
+      // ADR-0282: the router first sends the same conversation in its small-window form (call 5, refused again here); only
+      // then does the engineering model's own recovery drop an old tool exchange.
+      assert.equal(h.provider.calls[5]!.messages.length, rejected.messages.length, "the small-window resend keeps the conversation");
+      assert.ok(JSON.stringify(h.provider.calls[5]!.tools ?? []).length < JSON.stringify(rejected.tools ?? []).length, "and sends a smaller tool list");
       assert.ok(recovered.messages.length < rejected.messages.length, "Context recovery should discard an old tool exchange.");
       assert.equal(recovered.messages[0]?.text, rejected.messages[0]?.text, "Context recovery should keep the durable objective.");
     },

@@ -9,6 +9,7 @@
   <link rel="icon" href="/favicon.ico?v=mascot-fit" type="image/vnd.microsoft.icon">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=phone-mascot-2">
   <link rel="stylesheet" href="/messages-landing.css">
+  <script src="/messages-landing.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -22,7 +23,25 @@
         <div class="hero-copy">
           <h1 id="hero-title">Off your<br><em>list.</em></h1>
           <p class="lede">Meet IMPEX, an AI assistant for your business to-dos.</p>
-          <p class="availability">Public iMessage signups are closed.</p>
+          <p class="availability" id="availability">Public iMessage signups are closed.</p>
+          <div id="start" hidden>
+            <button type="button" class="start-button with-icon" id="start-open"><svg class="imsg-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><rect width="24" height="24" rx="5.5" fill="#34c759"/><path fill="#fff" d="M12 5.2c-4.3 0-7.8 2.8-7.8 6.3 0 2 1.1 3.7 2.9 4.9-.2 1-.7 2-1.5 2.7 1.6-.1 3-.7 4-1.5.8.2 1.6.3 2.4.3 4.3 0 7.8-2.8 7.8-6.3S16.3 5.2 12 5.2z"/></svg>Start IMPEX</button>
+            <form id="start-form" class="start-panel" hidden novalidate>
+              <label for="start-phone">The iPhone number you text from</label>
+              <input id="start-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+1 555 555 0123" required maxlength="32">
+              <p class="fine">IMPEX gives you a line to text in Messages. Send from this number as a blue iMessage. By starting you agree to the <a href="/privacy">privacy notice</a>.</p>
+              <button type="submit" class="start-button" id="start-submit">Get my IMPEX line</button>
+              <p class="start-error" id="start-error" role="alert" hidden></p>
+            </form>
+            <div id="start-result" class="start-panel" hidden aria-live="polite">
+              <p>Send this message from <strong id="result-from"></strong> to IMPEX as a blue iMessage:</p>
+              <p class="copy-row"><span>To</span> <code id="result-line"></code> <button type="button" data-copy="result-line">Copy</button></p>
+              <p class="copy-row"><span>Message</span> <code id="result-phrase"></code> <button type="button" data-copy="result-phrase">Copy</button></p>
+              <p class="result-actions"><a class="start-button with-icon" id="result-open" href="#"><svg class="imsg-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><rect width="24" height="24" rx="5.5" fill="#34c759"/><path fill="#fff" d="M12 5.2c-4.3 0-7.8 2.8-7.8 6.3 0 2 1.1 3.7 2.9 4.9-.2 1-.7 2-1.5 2.7 1.6-.1 3-.7 4-1.5.8.2 1.6.3 2.4.3 4.3 0 7.8-2.8 7.8-6.3S16.3 5.2 12 5.2z"/></svg>Text IMPEX in Messages</a></p>
+              <p class="fine">IMPEX sends you its contact card in the chat: tap it, then Add to Contacts.</p>
+              <p class="fine">If Messages opens without the text, paste it. The message works once and expires in 10 minutes. IMPEX never sends SMS.</p>
+            </div>
+          </div>
         </div>
         <figure class="scene" role="img" aria-label="The IMPEX mascot crossing a follow-up off a handwritten to-do list">
           <div class="paper" aria-hidden="true"><b>To do</b><span>Follow up</span><span>Plan Monday</span><span>Sort inbox</span></div>

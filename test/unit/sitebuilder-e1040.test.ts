@@ -1,8 +1,9 @@
 // E-1040..E-1042: two timing defects of the site builder's browser that only a slow computer (the Windows CI runner) shows.
 // Each test makes the slow case deterministic with a local server that answers late or never, so it fails before its fix on
 // any computer. They need Chrome, Edge or Chromium and skip where none is installed; nothing reaches the network.
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { runFlow } from "../../src/sitebuilder/flows.ts";
@@ -115,4 +116,18 @@ test("E-1041: a stopped task does not wait out a page load: kill() ends a load t
     assert.ok(took < 5000, `navigate went on for ${took} ms after the browser was killed at 0.5 s`);
     assert.ok("e" in r || r.v.error, "the result says the browser is gone, not that the page loaded");
   } finally { await browser.close(); await site.close(); }
+});
+
+test("E-1187: a profile folder Windows still holds does not make a finished check fail", opts, async () => {
+  // Seen on the Windows runner: Chrome was gone, a helper process still held a file, and close() threw EPERM.
+  const held = () => { throw Object.assign(new Error("EPERM, Permission denied"), { code: "EPERM" }); };
+  const browser = await SiteBrowser.launch({ ports: [] });
+  const profile = (browser as unknown as { profile: string }).profile;
+  const sync = mock.method(fs, "rmSync", held), later = mock.method(fs.promises, "rm", async () => held());
+  try { await browser.close(); } finally { sync.mock.restore(); later.mock.restore(); }
+  assert.ok(fs.existsSync(profile), "it really was held");
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  const other = await SiteBrowser.launch({ ports: [] });
+  await other.close();
+  assert.equal(fs.existsSync((other as unknown as { profile: string }).profile), false, "a folder nobody holds is removed");
 });

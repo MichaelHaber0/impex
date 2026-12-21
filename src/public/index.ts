@@ -14,11 +14,13 @@ import { brokerMailSender } from "./mail/outbound.ts";
 import { brokerPhoton, photonInbound } from "./mail/photon.ts";
 import { egressWarnings } from "./egress-check.ts";
 import { feedbackFromEnv } from "./feedback.ts";
-import { publicServer } from "./server.ts";
+import { FREE_CAPACITY, type PilotMode } from "./imessage.ts";
+import { createIMessageLine } from "./imessage-line.ts";
+import { httpsOrigin, proxyWarnings, publicServer } from "./server.ts";
 
 process.umask(0o077);
 const env = process.env;
-for (const warning of egressWarnings(env)) console.error(`WARNING: ${warning}`);
+for (const warning of [...egressWarnings(env), ...proxyWarnings(env)]) console.error(`WARNING: ${warning}`);
 const key = env.IMPEX_PUBLIC_ACCOUNT_KEY ?? "";
 if (!/^[a-f\d]{64}$/i.test(key)) throw new Error("Set IMPEX_PUBLIC_ACCOUNT_KEY to 64 hex digits and keep the key with encrypted backups.");
 const origin = new URL(env.IMPEX_PUBLIC_ORIGIN ?? "");
@@ -100,7 +102,27 @@ if (backupDir) setInterval(() => {
   platform.jobs.prune();
   accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
 }, 86_400_000).unref();
-const { server, drained } = publicServer({ platform: platform.api,
+// The public iMessage line (ADR-0112 pilot, in git since ADR-0283): off unless the operator names a mode and a separate
+// Photon project. "operator" admits only the operator's test phones; "public" also needs IMPEX_PUBLIC_IMESSAGE_VERIFIED=1,
+// the operator's word that Photon billing, the fallback and a real round trip were checked.
+const imessageMode = env.IMPEX_PUBLIC_IMESSAGE?.trim() || "off";
+if (!["off", "operator", "public"].includes(imessageMode)) throw new Error("IMPEX_PUBLIC_IMESSAGE must be off, operator or public.");
+const photon = imessageMode === "off" ? undefined : settings(["IMPEX_PUBLIC_PHOTON_PROJECT_ID", "IMPEX_PUBLIC_PHOTON_API_KEY", "IMPEX_PUBLIC_PHOTON_WEBHOOK_SECRET"]);
+if (imessageMode !== "off" && !photon) throw new Error("Set the IMPEX_PUBLIC_PHOTON_ settings for the iMessage line's own Photon project.");
+if (imessageMode === "public" && env.IMPEX_PUBLIC_IMESSAGE_VERIFIED !== "1") {
+  throw new Error("Public iMessage stays closed until IMPEX_PUBLIC_IMESSAGE_VERIFIED=1 records that Photon billing, fallback and a real round trip were checked.");
+}
+// The landing page may live on another HTTPS origin (the apex) than the service; it is accepted for Start IMPEX only.
+const landingOrigin = env.IMPEX_PUBLIC_LANDING_ORIGIN?.trim() ? httpsOrigin(env.IMPEX_PUBLIC_LANDING_ORIGIN.trim(), "IMPEX_PUBLIC_LANDING_ORIGIN") : undefined;
+const line = photon ? createIMessageLine({
+  mode: imessageMode as PilotMode, projectId: photon[0]!, apiKey: photon[1]!, webhookSecret: photon[2]!,
+  capacity: integer("IMPEX_PUBLIC_IMESSAGE_CAPACITY", FREE_CAPACITY, FREE_CAPACITY),
+  testHandles: (env.IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES ?? "").split(",").map((h) => h.trim()).filter(Boolean),
+  accounts, platform, dbFile: resolve(accountPath, "..", "imessage-os.sqlite"), cardUrl: landingOrigin ?? origin.origin,
+  log: (event, data) => console.error(event, data ? JSON.stringify(data).slice(0, 120) : ""),
+}) : undefined;
+const imessage = line?.imessage, imessageOs = line?.imessageOs;
+const { server, drained } = publicServer({ platform: platform.api, ...(imessage ? { imessage } : {}), ...(imessageOs ? { imessageOs } : {}), ...(landingOrigin ? { landingOrigin } : {}),
   accounts, assistant, origin: origin.origin, trustProxy: env.IMPEX_PUBLIC_TRUST_PROXY === "1",
   log: console.error,
   ...(mail && (mailSecrets.length || (photonBroker && photonProject)) ? { mail: {

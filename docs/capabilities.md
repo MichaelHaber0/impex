@@ -25,7 +25,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   all rest); several models per provider chosen from its own list; usage-based switching before the limit
   (`IMPEX_SWITCH_AT`, ADR-0031); keyless endpoints (OVHcloud, LLM7, Pollinations; `IMPEX_KEYLESS`); keys pasted on the
   Models page (`data/model-keys.json`); the `models` tools, `add_model_key` and the `get-a-free-api-key` skill.
-- Hard requests go to the stronger free models first (`isWeakModel`, ADR-0086).
+- Hard requests go to the stronger free models first (`isWeakModel`, ADR-0086); so do a task's calls after its first tool step and
+  jobs that send, schedule or notify (ADR-0285, E-99; mocked only).
 - Model scout (ADR-0089, `src/models/scout.ts`, `IMPEX_MODEL_SCOUT`, `npm run models:scout`): every free provider's list is
   judged (free, terms, chat, tools, context), new models get a live tool-call test within a per-provider budget, verified ones
   become the rotation, dead ones leave; NVIDIA and NVIDIA-hosted free models are excluded as evaluation-only
@@ -61,6 +62,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Cerebras, which needs a card for new accounts). While strict routing is on and no route is usable or tight, a call to a mail,
   contact or customer-record tool is held before it reads anything, with the plain reason; nothing falls back to a provider that
   may train. Mocked only; no Ollama or keyed route was reachable to check live.
+- Small-window requests (ADR-0282, E-255, `docs/decisions/0282-small-window-requests.md`): every task call carries a
+  small-window form (`ModelRequest.compact`: a 1,028-character prompt with every guarding rule, fewer notes, the loaded groups
+  plus a core of tools, the rest behind `load_tools basics`), and the router sends it, parameter notes left out, to a model
+  with under 24,000 characters of room (free Groq: 8,000 tokens a minute). A mail step: 26,942 characters whole, 12,107 small.
+  A request that cannot fit even so fails at once with the limit in numbers; every `usage.jsonl` line has `sent` sizes by part.
+  Mocked only (stub `fetch` playing Groq's free tier); not run live on Groq.
 
 ## Agent loop, planning and evidence
 - Forwarded chat text (ADR-0286, E-456): a message forwarded into Telegram or WhatsApp is held in `inbox/attachments/` and never read as a command, an approval answer or Michael's request; the sandbox runs only on a patched Node (24.13.0 or 25.3.0+, E-454); a plan step that sends or posts something needs a successful non-read-only tool step before the model may mark it done (E-194). Mocked tests only.
@@ -81,12 +88,14 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   and one of them was a whole check, not a run of only some tests, run so that a failure shows in its exit code (E-130);
   a workspace's writes are code changes and its sandbox runs are checks, and a passing run whose script, written in the task,
   never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
-  `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
+  `src/brain/evidence.ts`); an answer that says checks passed against that record loses that sentence and the reply opens with
+  what the record shows (E-123, E-325, `recordFirst`, ADR-0285); a small model's reply to a task that acted opens with the
+  record's one-line-per-action account (E-99); a
   reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
   an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `NotAttempted`:
   no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
   wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
-  never replay; `npm run eval:reliability` (45 scenarios).
+  never replay; `npm run eval:reliability` (47 scenarios).
 - Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
   from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
   not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps
@@ -115,8 +124,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `STEER_PREFIX`/`withoutSteer` in `src/brain/steer.ts`; late ones come back as `unanswered`); conversations can be renamed,
   searched, archived, deleted (to `sessions/deleted/`) and forked (`_threads.json`), and a goal is its own named thread under
   the one that started it; background processes (`process_*` in `src/tools/builtin/processes.ts`, ended by Stop, delete,
-  lifetime and exit); read-only tasks Michael started are carried on after a restart through the window's own turn
-  (`src/cli/resume.ts`, `app.sessionRunner`; unattended ones never); lifecycle hooks in `data/hooks.json`
+  lifetime and exit); tasks Michael started are carried on after a restart (now ADR-0301; unattended ones never); lifecycle hooks in `data/hooks.json`
   (`src/hooks/hooks.ts`, exit 2 blocks); repository AGENTS.md/CLAUDE.md added to code tool results
   (`project-instructions.ts`, never untainted from a downloaded repo).
 
@@ -145,6 +153,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   runnable step is sent back once (`handsBack`, ADR-0086).
 - A question about work his message already asks for (in the answer or an `ask_michael` pop-up) goes back to the model once;
   secrets, spending, deleting and, after outside text, addresses he never gave stay his (ADR-0110, `src/brain/hesitation.ts`).
+- An answer that stops to wait for him to say "continue" ("Say continue and I'll do step 2", "pausing here") goes back to the model
+  up to three times, coding verbs count as work requests, and the limit stop says "say continue" (ADR-0300, E-1100, E-1101).
+- The window's sign-in card takes the access key when no password exists (ADR-0300, E-1102); Google errors point to Settings, Connectors.
 - ADR-0087 (`docs/decisions/0087-user-directed-actions-are-not-asked-about.md`): on `auto`/`full` a call made after reading
   untrusted text still runs when everything it carries is in Michael's own words (UI clicks, key presses and navigation he
   asked for never prompt; page-written text, links, commands and sending/destroying controls he did not mention still ask;
@@ -168,6 +179,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
   `fencedPlan` or `runProcess`; in-process tools refuse the same paths, `src/shell/hidden.ts`).
 - Credentials never enter memory and a restated fact retires the old note (`supersededBy`, ADR-0094).
+- Protected safety code and permission state (ADR-0281, `src/tools/builtin/protected.ts`): one list (governor, rules, grants,
+  trust, fence, secrets, logger, registry, $0 rule, settings table, the code and PC tools) refused by every writing tool;
+  `.env` and the grant/stop/rule files in `data/` too; a command that names one to write is refused, one that changes safety
+  code anyway is undone and fails. `write_document`, `data_table` and `transcribe_audio` save only in the workspace or the
+  user's Desktop/Documents/Downloads. Only the system's temp folders count as third-party (E-326). Mocked tests only.
 
 ## Memory and learning
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).
@@ -234,7 +250,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   continuation of the same task (`HandleOptions.resume`), so the replay guard sees what it did; three deaths in a row stop the
   goal; waits grow (5 to 60 min); done needs a successful step and no unknown outcome; a tool
   call ends when its task is stopped even if it ignores its signal; goals.json is flushed and keeps `goals.json.bak`.
-- Goal acceptance (ADR-0183, `src/goals/acceptance.ts`, `worker.ts`; draft PR, not merged): a goal whose objective points at a specification file cannot end `done` until the project holds a checklist covering the spec's requirement count with every box ticked (checklists are found by file change time, so a shell-written one counts); a fresh audit session then re-checks the ticks and can only reopen them; if the audits are used up with refutations standing, the goal is `blocked` with "Not verified: ...", never done. `shared/known-folders.ts` resolves "the Desktop" through the shell (OneDrive-redirected). Evidence: game benchmark runs 1 to 5 (`docs/evals/game-benchmark/`); verified live on free models, mocked in `goal-acceptance.test.ts`. Not verified: that the audit catches a program that runs but misbehaves (E-374).
+- Goal acceptance (ADR-0183, `src/goals/acceptance.ts`, `worker.ts`; draft PR, not merged): a goal whose objective points at a specification file cannot end `done` until the project holds a checklist covering the spec's requirement count with every box ticked (checklists are found by file change time, so a shell-written one counts); a fresh audit session then re-checks the ticks and can only reopen them; if the audits are used up with refutations standing, the goal is `blocked` with "Not verified: ...", never done. `shared/known-folders.ts` resolves "the Desktop" through the shell (OneDrive-redirected). Evidence: game benchmark runs 1 to 5 (`docs/evals/game-benchmark/`); verified live on free models, mocked in `goal-acceptance.test.ts`. A goal that wrote program source is also not done until a test or a foreground run of the program exercised it after its last change; a program only started (`Start-Process`) or seen in the process list never counts; two refusals, then `blocked` (E-374, ADR-0285, `goal-program-check.test.ts`, mocked only). Not verified: that the run's output was the right one (E-951).
 - Recovery proof, emergency stop and ops view (ADR-0200, `docs/decisions/0200-durable-missions-recovery-and-the-emergency-stop.md`; mocked model, real process kills, not deployed): `test/unit/failure-injection.test.ts` kills real child processes with SIGKILL (ledger and goal-store writes, a goal's payment, a reminder's delivery) and shows nothing acknowledged is lost and a paid action is not repeated after the restart. The sent-mail ledger now survives a damaged file (E-460); a one-off plain reminder is delivered at least once (E-462). Emergency stop (`src/shared/halt.ts`, `data/halt.json`, `POST /v1/halt`, `/halt`, `/unhalt`): refuses every tool that is not read-only at the tool boundary, starts no goal session or scheduled model run, cuts a running goal session off (carried on after the resume), fails closed when its file is damaged. `GET /v1/ops` and `/ops`: missions, queue, dead letters, cost, stop. Log lines inside a goal session or scheduled run carry `goal`/`round`/`job`. `node scripts/perf-baseline.ts` times the local state code. Not verified: a real 24-hour goal, the deployed PC process killed, the emergency stop from iMessage.
 - Goals that last a day or more (ADR-0182, `docs/decisions/0182-goals-that-last-a-day.md`; mocked tests only, not deployed):
   100 sessions (`IMPEX_GOAL_ROUNDS`, up to 500), a wall-clock allowance (`IMPEX_GOAL_HOURS` default 72, or `max_hours` on
@@ -244,6 +260,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
+- Interrupted tasks go on by themselves (ADR-0301, `src/cli/resume.ts`, `src/brain/carry-on.ts`; mocked model, real process kills,
+  not deployed): his own recent task continues in the chat, window or email thread it came from; finished steps are not repeated, a
+  cut-off email is looked up in SENT, and an action nobody can settle is left and named to him. The emergency stop, /stop, model
+  outages (with pauses) and a task that keeps bringing IMPEX down are handled; `/ops` lists what waits.
 - Computer use or cloud (ADR-0097, `src/execution/`): both machines' specs measured (the server over the SSH link with
   `src/cli/cloud.ts`, the PC through `GET /v1/machine`), deterministic advice per kind of work (`execution_plan`, group
   `machines`), Michael's `executionMode` setting (both | computer | cloud, Settings "Where work runs") enforced in the registry
@@ -262,6 +282,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Universal connect (ADR-0092): official API first (`src/connections/apis.ts`, key on the private setup page, probed before
   it is kept, money APIs always ask), OAuth and website sign-ins per computer in `data/connections.device.json` sealed with
   the vault key, `connections.json` synced with tombstones, `check_connection`.
+- Hardening (ADR-0284, mocked only): MCP input schemas are cleaned and capped (200 characters per text, 12 levels, 24,000
+  characters, else the tool is skipped); MCP and other children get no `*_PASS`, DSN, database URL, npm auth setting or URL
+  with a password; hosted-server OAuth never reaches a private address; the window and API answer 421 to unknown `Host`
+  names (`IMPEX_HTTP_HOSTS`), sign-in hashes off the event loop, doctor warns on a proxy without `IMPEX_TRUST_PROXY`;
+  compaction archives and the session store are always redacted (E-442, E-443, E-447, E-449, E-457).
 - Observers, watch-only connections (ADR-0186, `src/observer/`, group `observe`): Canvas (courses, grades, todo, due dates, missing work, assignments, announcements, inbox), GitHub, GitLab, Todoist, Microsoft Graph, Google APIs and any API by address and header; RSS, Atom and iCalendar feeds (a Canvas calendar link works); a read-only IMAP mailbox (EXAMINE and BODY.PEEK only, mail is never marked read); a page or JSON address; a webhook inbox. Read-only is enforced in code (GET only, https only, no redirect, no write verb anywhere in the folder, IMAP allow-list), tokens live in the vault, answers are untrusted and private. One-time setup page with a QR code made locally (a phone opens it) and a scan or paste of an `impex-observe://` pairing code. Mocked tests only: no live Canvas, mailbox or phone camera yet (E-384..E-387).
 
 ## Business
@@ -316,7 +341,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):
   `bizops_competitors` (price and headline changes between two visits), `bizops_pricing`, `bizops_inventory`, `bizops_orders`,
   `bizops_suppliers`, `bizops_reconcile`: deterministic, integer cents, read a CSV or JSON in a workspace and write a report there; they
-  send, pay and change nothing; synthetic fixtures only so far (E-856).
+  send, pay and change nothing; synthetic fixtures only so far (E-856). Real export shapes (E-850..E-852, E-854): headers matched by
+  known other names (`Transaction Date`, `Qty Sold`, `Lineitem quantity`) or a `columns` map, title lines above the header skipped,
+  Debit/Credit made one amount, month/day dates settled per file (`dateFormat` when it cannot be), a shop's line-item rows folded,
+  `ledgerSign` (auto flips a ledger kept the other way round and says so), errors name the physical line; competitor prices from
+  JSON-LD, split elements and `$1,200`, renames paired by product code or name words.
 - Product maintenance (ADR-0273, `src/maintenance/`, group `maintenance`, `IMPEX_MAINTENANCE` on by default, `IMPEX_MAINTENANCE_MIN`):
   `maintenance_watch` / `maintenance_status`; a failure seen twice is investigated, one repair goal is created under the owner's standing
   permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying
@@ -381,6 +410,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   unless applied. E-362 (ADR-0184, `src/setup/autostart.ts`): on Windows two more chores put IMPEX and the local Ollama's
   tray app into the user's Startup folder so both come back after a reboot (a shortcut; delete it to undo). Mocked: the real
   Startup folder and a reboot are not exercised.
+- Live verification of a deploy (ADR-0288, `npm run live:verify`, `scripts/live-verify.ts`, `docs/live-verification.md`; draft PR, never run on the PC): nine
+  rows in one pass/fail table, Node >= 24.13, `IMPEX_OWNER_EMAILS` set, doctor, `/health`, the API token, Groq as a private route, and the three
+  live acceptance tests (research, one-shot website, notification) run against the RUNNING IMPEX over its HTTP API and judged from step records,
+  the goal's state and `data/notify-history.json`, never from the model's words. PASS only when observed; `????` (cannot be judged by code) and SKIP
+  never count as PASS; evidence is scrubbed. Mocked: `test/unit/live-verify.test.ts` (stub IMPEX, recorded step lists); the three setup rows that
+  can run in a container did. Not covered: the phone, Groq's small-window form (E-1022), the server and public lines; the PowerShell wrapper is untested (E-1025).
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 

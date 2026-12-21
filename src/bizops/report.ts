@@ -67,6 +67,7 @@ export function renderBrief(r: Report, o: { reportPath: string; workspace: strin
     if (body.length > per + 1) lines.push(`...and ${body.length - per - 1} more in the report.`);
   }
   if (r.assumptions.length) lines.push(`Assumptions: ${r.assumptions.join(" ")}`);
+  if (r.notes.length) lines.push(`Notes: ${r.notes.slice(0, 6).join(" ")}${r.notes.length > 6 ? " (more in the report)" : ""}`);
   lines.push(r.skipped.length ? `Skipped ${r.skipped.length} row(s): ${r.skipped.slice(0, 5).map((s) => `${s.file} line ${s.line} (${clean(s.reason, 90)})`).join("; ")}${r.skipped.length > 5 ? "; the rest are listed in the report" : ""}.` : "No row was skipped.");
   const text = lines.join("\n");
   const max = o.max ?? 6000;

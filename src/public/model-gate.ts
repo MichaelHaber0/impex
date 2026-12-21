@@ -44,8 +44,12 @@ export interface Candidate {
   pool?: { requestsPerDay: number; tokensPerDay: number };
 }
 
-/** "ok" and "provider" feed the circuit breaker; "caller" (an abort, a request the provider refused as invalid) does not. */
-export type Outcome = "ok" | "provider" | "caller";
+/**
+ * "ok" and "provider" feed the circuit breaker; "caller" (an abort, a request the provider refused as invalid) does not.
+ * "rested" is one model's own rate limit (a 429 that is not the provider's pool): it is charged like "provider" but the
+ * model rests on its own (coolDown) and its siblings stay in play, so it never opens the provider's breaker (E-214).
+ */
+export type Outcome = "ok" | "provider" | "caller" | "rested";
 
 export interface UserAllowance { requestsPerDay: number; tokensPerDay: number }
 export interface GateSettings {
@@ -197,13 +201,13 @@ export class ModelGate {
         settle: ({ tokens: used, outcome }) => {
           if (settled) return;
           settled = true;
-          if (outcome !== "caller") this.record(c.provider, outcome === "ok");
+          if (outcome === "ok" || outcome === "provider") this.record(c.provider, outcome === "ok");
           // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
           // three failed turns); the provider pool stays charged, because the call may still have used it.
           const giveBack = () => this.accounts.refund(userLimits.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);
           // Nothing was asked of the provider (a call skipped before it went out): the user's allowance comes back whole.
           if (outcome === "caller" && Math.max(0, used) === 0) { giveBack(); return; }
-          if (outcome === "provider") {
+          if (outcome === "provider" || outcome === "rested") {
             giveBack();
             const poolDiff = Math.ceil(Math.max(0, used)) - tokens;
             if (poolDiff > 0) this.accounts.charge([pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: poolDiff })), now);

@@ -17,6 +17,24 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-21: interrupted tasks go on by themselves (Claude Code, branch claude/project-thread-q903fk, draft PR, contains PR 182; ADR-0301, E-1140..E-1146)
+- Changed: `src/cli/resume.ts` (resume desk, `data/task-resume.json`), `src/brain/carry-on.ts` (what may run twice), `Tool.settle` (email), `src/shared/stopping.ts`, `open-tasks.ts`, `agent.ts`, `orchestrator.ts`, `hub.ts`, `email/channel.ts`, `boot.ts`, `server.ts`.
+- Verified: E-1140 to E-1142 reproduced on the base first; `npm run check` result in the PR; real processes killed (SIGKILL) and stopped (SIGTERM), the real server too, with a scripted local model.
+- Not verified: the Windows PC (offline), live chats, Gmail, real models. Nothing merged or deployed.
+- Open: more tools could get `settle` (calendar, connectors); a cut-off script it cannot read is left to the owner. Next free: E-1147, ADR 0302.
+
+## 2026-12-21: open pull requests reviewed and combined (Claude Code, branch claude/project-thread-0a6reh, PR 184; E-1180..E-1187)
+- Changed: PRs 170, 173, 163, 164, 165, 177, 174, 169, 167, 182, 166, 176, 179 and 185 merged in that order on one branch; each of those branches also has main merged in.
+- Found in review and fixed on the PR's own branch: protected list gaps and nested commands (E-1180, E-1181, PR 165), clones inside the workspace (E-1182, PR 177), forwarded files (E-1183, PR 174); PR 179's decision is ADR-0310 because main took 0291.
+- Only in the combination: `src/shared/child-env.ts`, `src/http/host-guard.ts` and `login-guard.ts` (PR 164) are on PR 165's protected list; in `agent.ts` PR 182's go-ahead branch also records which model wrote the draft, which PR 167 needs; the files PR 185 resumes from are protected state (E-1184).
+- Verified (mocked): typecheck, the full test suite and the seven evals on the combination; result in the PR. Nothing live, nothing deployed.
+- Before a deploy: Node 24.13 or newer on the PC (PR 174), `IMPEX_PUBLIC_TRUST_PROXY=1` only where a proxy forwards to the public line (PR 163), and stop IMPEX before its folder is updated (PR 165 puts changed safety files back). Next free: E-1188, ADR 0311.
+
+## 2026-12-21: IMPEX stops to wait for "continue" and other annoyances (Claude Code, branch claude/project-thread-0c1gje, draft PR; ADR-0300, E-1100..E-1103)
+- Changed: `src/brain/hesitation.ts` (coding verbs are work, `waitsForGoAhead`, `GO_AHEAD_NUDGE`), `src/brain/agent.ts` (go-ahead pauses sent back up to 3 times, limit stop says "say continue"), `src/http/web/app.js` + `app.css` (sign-in card takes the access key, no red bubble), Google tool error texts and the capability report (Settings, Connectors, not a terminal).
+- Verified: new tests `go-ahead-pause.test.ts` (scripted model; the two behaviour tests fail on main) and `signin-key.test.ts`; headless Chrome against `npm run serve` for the card (wrong key, right key, no page error); `npm run check` result in the PR. Mocked models only; nothing live, nothing deployed.
+- Not verified: that real free models now finish more jobs in one go (needs `eval:coding:live` on the PC). Open: interrupted tasks are not resumed by themselves after a restart (ADR-0300 says why). Next free: E-1104 in this block (E-1100..E-1139), ADR 0301 (block 0300..0309).
+
 ## 2026-12-21: review fixes for the merged QA pass (Claude Code, branch claude/qa-review-fixes-1221, draft PR; ADR-0291)
 - Why: the automated reviews of PR 180 arrived while it was merging. Real: `\\?\` prefix let a moved data folder's files through `forbiddenPcFile` (fixed, test failed before); probe used `URL.pathname` (Windows) and fetch folded `/../` (now `fileURLToPath` and a raw `http.request`); the junction symlink type on Windows; DEL/NEL address assertions; `.bak` assertion. Rejected with evidence: "late rejection crashes `settleWithin`" (Promise.race already handles it; test added, passes before and after).
 - Verified: tsc clean, qa-fuzz + boot-wait + pc-control tests, `qa:probe` 25/25. Not done: a boot-level test of `boot.ts` (the 72 s to 16 s real-boot measurement stands in; needs a refactor to test cheaply).
@@ -31,6 +49,30 @@ Format:
 - Not verified / assumed: no model, PC, iMessage, Telegram, email, voice or public line was reached; nothing live; E-1045 not re-measured on the PC.
 - Open: owner runs `npm run live:verify` on the PC; deploy needs the owner's word. Next free: E-1046, ADR 0292.
 
+## 2026-12-18: PC live-verification runbook, ADR-0288 (Claude Code, branch claude/project-thread-r43f5h, draft PR; E-1020..E-1025)
+- Changed: `scripts/live-verify.ts` + `live-verify-lib.ts` (`npm run live:verify`, `--quick`, `--only`, `--report`), `scripts/live-verify.ps1`, `docs/live-verification.md`, ADR-0288, `tsconfig.json` includes the two scripts, `test/unit/live-verify.test.ts`, capabilities entry. No `src/` change, no new dependency or setting.
+- Verified: new test file 20/20, each defect fixture red-checked by breaking its rule; `--quick` run in the container: node PASS, doctor PASS, owner-emails/health/api/groq FAIL (not set / no IMPEX), live rows SKIP, exit 1; stub-IMPEX end-to-end run in `npm test`. `npm run check` result in the PR.
+- Not verified: everything live. The three live rows never ran against real IMPEX or free models; `live-verify.ps1` never ran (no PowerShell here); the owner-emails row reads `.env`, not the running process.
+- Open: the deploy thread runs it on the PC after the owner's deploy word and records results by hand in `live-results.json` / `tests.json` (the script writes neither). E-1022 (Groq small-window form needs PR 169), E-1023 (phone not confirmed), E-1024 (goal file location), E-1025 (ps1).
+
+## 2026-12-18: forwarded chat text, sandbox Node gate, action-step evidence (Claude Code, branch claude/project-thread-onj3cl, draft PR; ADR-0286, E-980..E-983)
+- Changed: `src/chat/forwarded.ts` + Telegram and WhatsApp (forwarded text, caption, voice are held in `inbox/attachments/` and replaced by a note: never a command, approval answer or request, E-456); `src/workspace/sandbox.ts` `permissionModelPatched` (24.13.0, 25.3.0+, CVE-2025-55130) and a doctor warning (E-454); `src/brain/plan.ts` + `agent.ts` `okChanges`: a step "Send/Post/Publish/... the ..." needs a successful non-read-only tool step (E-194).
+- Verified: each new test red on main 592145b and green here (`forwarded-e456`, `sandbox-node-gate-e454`, `plan-action-evidence-e194`, `agent.test.ts` "E-194"); `npm run check` result in the PR. Fix versions read on nodejs.org (security release 2026-01-13).
+- Not verified: anything live (no real Telegram or WhatsApp, scripted models). Check `node -v` on the PC and the server before deploying: below 24.13 `workspace_run` now says unsupported.
+- Open: E-983 (`--permission` is not a security boundary; forwarded files keep the sender's name; the action rule only sees titles that start with the verb).
+
+## 2026-12-18: taint for the lookups of E-175, tool input help for E-327, vault proposal for E-444 (Claude Code, branch claude/project-thread-q9lirj, draft PR; E-1030, E-1031, ADR-0289)
+- Changed: `data_table`, `list_dir`, `directions`, `air_quality`, `market_price` now mark their output untrusted (the two file tools by place, `thirdPartyIn` in `trust.ts`); four lookups stay trusted with the reason pinned in `taint-guard.test.ts`. `registry.ts`: a JSON text for an array or object is parsed on read-only tools; `Tool.inputExample` ends an invalid-input error (data_table has one). New `docs/decisions/0289-vault-hardening-proposal.md` (proposal only, no code).
+- Verified (mocked only): `taint-lookups.test.ts` fails 3 of 4 and `tool-input-help.test.ts` 3 of 5 without the fix; `npm run check` result is in the PR.
+- Not verified: whether free models now call `data_table` right; a live task that reads a downloaded table. PR 165 rewrites `thirdPartyPath` (temp folders) and edits the same files (`data.ts`, `pc.ts`, `trust.ts`) in other lines: expect a small merge, `thirdPartyIn` still holds after it.
+- Open: E-444 needs the owner's word on step A (KDF recorded in the vault file). E-907, E-453 left (E-453 sits in the files PR 163 changes). Next free: E-1032, ADR 0290 (this thread's block E-1030..E-1039).
+
+## 2026-12-18: serve.ts boot test and start-up measurements (Claude Code, branch claude/project-thread-wi3f7z, draft PR; E-414)
+- Why: E-414 stayed open for one test: `src/cli/serve.ts` was never loaded by a test and a boot that provably makes no network call did not exist.
+- Changed: tests only. `test/unit/serve-boot.test.ts` (4 tests) and `test/unit/network-trap.ts` (preloaded into the child; refuses and logs every non-loopback fetch, socket connect and DNS lookup). No application code changed; no new E-id used (E-1000..E-1009 unused).
+- Finding while writing it: `IMPEX_KEYLESS=off` with no key refuses to start (by design, says so); the switch that stops start-up network calls is `IMPEX_DISCOVER=off`. By default start-up makes 5 model-list fetches, all to the keyless endpoints.
+- Measured (mocked network, Linux, Node 24.22.3, three runs): ready in 1.06 to 1.23 s; default request 18,121 characters, about 4,530 tokens (estimate). Numbers are in the E-414 row. NOT verified: a real answer through the booted server, Windows, the PC or server.
+
 ## 2026-12-18: red Windows site-builder tests on main (Claude Code, branch claude/project-thread-eyo9zx, draft PR; ADR-0290, E-1040..E-1042)
 - Changed: `src/sitebuilder/runner.ts` (`navMark`/`settle`/`reload`, `navigate` ends when the browser is gone), `flows.ts` (every step that can open a page waits for it), `.github/workflows/windows.yml` (site-builder paths), new `test/unit/sitebuilder-e1040.test.ts`.
 - Root causes (measured on Linux with a local server, no timeout raised, no test skipped): a click's next step read the new page half parsed; a stop that fell inside the 20/30 s load wait waited it out although Chrome was dead after 14 ms.
@@ -43,16 +85,52 @@ Format:
 - Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
 - Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
 
-## 2026-12-18: forwarded chat text, sandbox Node gate, action-step evidence (Claude Code, branch claude/project-thread-onj3cl, draft PR; ADR-0286, E-980..E-983)
-- Changed: `src/chat/forwarded.ts` + Telegram and WhatsApp (forwarded text, caption, voice are held in `inbox/attachments/` and replaced by a note: never a command, approval answer or request, E-456); `src/workspace/sandbox.ts` `permissionModelPatched` (24.13.0, 25.3.0+, CVE-2025-55130) and a doctor warning (E-454); `src/brain/plan.ts` + `agent.ts` `okChanges`: a step "Send/Post/Publish/... the ..." needs a successful non-read-only tool step (E-194).
-- Verified: each new test red on main 592145b and green here (`forwarded-e456`, `sandbox-node-gate-e454`, `plan-action-evidence-e194`, `agent.test.ts` "E-194"); `npm run check` result in the PR. Fix versions read on nodejs.org (security release 2026-01-13).
-- Not verified: anything live (no real Telegram or WhatsApp, scripted models). Check `node -v` on the PC and the server before deploying: below 24.13 `workspace_run` now says unsupported.
-- Open: E-983 (`--permission` is not a security boundary; forwarded files keep the sender's name; the action rule only sees titles that start with the verb).
+## 2026-12-16: business analyses on real-shaped exports (Claude Code, branch claude/project-thread-9w33u6, draft PR)
+- Changed: `src/bizops/` (reader `readTable`: header aliases per analysis, `columns` maps, header below title lines, Debit/Credit as one amount, per-file month/day dates and `dateFormat`, shop line-item rows folded or filled; `ledgerSign`; cancelled orders; competitor JSON-LD, split and raised-cent prices, `$1,200`, renames; linear element stripping E-970); `readCsvRecords` in `src/business-os/csv.ts` (physical lines, E-852; `readCsv` contract kept). ADR-0270 amended.
+- Verified: `test/unit/bizops-exports.test.ts` on three synthetic shapes (bank debit/credit, a Shopify-layout orders export, an accounting "transaction detail" report) with exact numbers; old bizops tests kept (three expectations changed on purpose: `$1,200` now read, clearer error texts). `npm run check` result in the PR.
+- Not verified: any real export of the owner's (E-856) or a real shop page; mocked only.
+- Open: E-971 (shared `htmlToText` is quadratic on unclosed scripts, outside this area), E-972 (currency per line), E-973 (double listing). Next free in block: E-974.
 
-## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
-- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
-- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
-- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).
+## 2026-12-16: weak models never give the last word (Claude Code, branch claude/project-thread-9n2kkm, ADR-0285, E-99, E-325, E-374)
+- Why: item 6 of the 2026-12-16 plan. Each issue reproduced first: `weak-last-word.test.ts` (routing, small-model reply, false "verified" leading) and `goal-program-check.test.ts` (a goal that only ran `Start-Process` ended `done`) failed on main, as did two new `eval:reliability` scenarios.
+- Changed: `src/brain/agent.ts` (`ACTS` in `effortFor`; `effort: "high"` after the first tool step; `draftBy`; `recordFirst` on the normal end, the limit exits and the failed-verification exit), `src/brain/evidence.ts` (`withoutPassClaims`, `recordAccount`, `recordFirst`, `smallModelNote`, `writesSource`), `src/brain/code-modes.ts` (`exercisesProgram`), `src/goals/acceptance.ts` (`programState`, `PROGRAM_UNEXERCISED`), `src/goals/worker.ts` (gate before the checklist gate), `src/goals/store.ts` (`program`, `programRefusals`). The router is not edited.
+- Verified (mocked: FakeProvider, scripted adapter, fake tools): `npm run check` exit 0, 3,161 pass, 0 fail, 6 skipped; `eval:reliability` 47/47, false completions 0 of 20; `eval:questions` habits 0, gaps 0. NOT verified: anything live; E-99's own acceptance (`eval:everyday:live` before and after) needs free keys on the PC.
+- Open: E-950 (the strong-first flag also raises reasoning effort: for item 3, the router owner), E-951 (shell-written source not seen; any clean run with output counts). Next free in this block: E-952, ADR 0286 is outside it.
+
+## 2026-12-16: private work fits free Groq: small-window requests (Claude Code, branch claude/project-thread-n9bpj6, draft PR; ADR-0282, E-255, E-419, E-420, E-920..E-924)
+- Changed: `ModelRequest.compact` (prompt and tool list in a small-window form, built by the task loop: `COMPACT_SYSTEM_PROMPT`, `compactMemoryBlock`, `SMALL_WINDOW_CORE` tools, the rest behind `load_tools basics`); the router picks the form per model (`formFor`, `TINY_BELOW` 24,000 characters; `tinyTools` drops parameter notes); size failures name the limit in numbers for every request (E-920); `usage.jsonl` lines carry `sent: {form, system, tools, messages}` (E-419); Groq's plan note (E-921); `eval:playbooks` runs a second pass with `--small-window`.
+- Measured (in-process, characters): plain question 19,203 whole, 7,441 small; mail step 26,942 whole, 12,107 small (about 4,700 tokens at Groq's 2.6 a token). Groq's free plan, read 2026-12-16: gpt-oss and qwen3.8 10 rpm, 100 rpd, 8,000 tpm, 200,000 tpd.
+- Verified: `test/unit/small-window.test.ts` (real GroqProvider + app, stub `fetch` playing Groq's token bucket with 413/429) failed on main (6,534-token requests; refused and waited at 2.6 characters a token) and passes; `prompt-size.test.ts` budgets for both forms; `eval:playbooks` 10/10 whole and 10/10 small-window; `npm run check` result in the PR. All mocked.
+- Not verified: anything live. Groq has no key in the cloud container. The PC command is in the PR.
+- Open: E-922 (coding and site tasks do not fit Groq even small), E-923 (some 429s right after a wait), E-924 (re-rate Groq in the private-route report after the live check), E-419's server ratio (read `sent` in the server's `usage.jsonl`).
+
+## 2026-12-16: safety code and paths the tools may not write (Claude Code, branch claude/project-thread-b7ne6d, PR #165, ADR-0281, E-441, E-445, E-446, E-326, E-910..E-914)
+- Changed: new `src/tools/builtin/protected.ts` (one protected list + checks) used by `write_file`, `edit_code`, `write_code`, `shell`, `run_command`, `server_shell` and `git`; hidden changes to safety code are put back and the step fails; `write_document`, `data_table`, `transcribe_audio` save only in the workspace or the user's own folders; `trust.ts` judges `find -exec`, `xargs`, `timeout`, `awk`, `sed`, `tar`, `zip` by what they run; only system temp folders are third-party (`setOwnPlaces`).
+- Verified: all four issues reproduced on main febbc70 first; `test/unit/protected-writes.test.ts` (14) and benchmark case `security.writing-tools-never-change-safety-code` (22 problems on main, 0 after); `npm run check` result in the PR.
+- Not verified: mocked only (scripted shell and git); not run on the PC (PowerShell) or the server.
+- Open: E-912 (Makefile recipes); IMPEX can no longer edit its own safety code, code/PC tools or settings table: that is now Michael's (ADR-0281 consequences).
+
+## 2026-12-16: MCP, child env, sign-in and archives (Claude Code, branch claude/project-thread-6yfglu, ADR-0284, E-442, E-443, E-447, E-449, E-457)
+- Why: plan item 5 of `next-work-2026-12-16` (planned on Fable 5.2): five audit findings of 2026-12-13 that were reported and never reproduced.
+- Reproduced first: `test/unit/hardening-e442-e457.test.ts`, 11 tests, all red on `main` febbc70 for the reason in each row (a 70,831-character schema, `SMTP_PASS` and `NPM_CONFIG__AUTHTOKEN` passed to children, OAuth discovery fetching 169.254.169.254, sync scrypt, `Host: evil.example` answered 200, the compaction archive written raw always).
+- Changed: `src/mcp/tools.ts` (`boundedSchema`), new `src/shared/child-env.ts` used by `src/tools/builtin/pc.ts` `childEnv` and `src/mcp/client.ts` `baseEnv`, `src/mcp/oauth.ts` (`fetchPublicFollowing`, `AuthServer.local`, `postTo`), `src/tools/builtin/fetch-url.ts` (`isRealFetch`), `src/http/server.ts` (async `checkLogin`, 421 Host check, `proxy_not_trusted` log), new `src/http/host-guard.ts`, `src/config/{index,registry}.ts` (`config.web`, new `IMPEX_HTTP_HOSTS`), `src/cli/doctor.ts` (`webFinding`), new `src/sessionlog/archive.ts`, `src/app.ts` (archive and session store always redacted).
+- Verified: mocked only (stub fetch, a local HTTP server on 127.0.0.1). `npm run check` result in the PR. Not verified: a real hosted MCP sign-in, the server behind Caddy.
+- Before deploying to the server: run `npm run doctor` there; it lists the names the window answers to. If the site is reached by a name that is not the `IMPEX_PUBLIC_URL` host, add it to `IMPEX_HTTP_HOSTS` or the window and API answer 421 (webhooks, `/health` and `/sites/` are not affected). Set `IMPEX_TRUST_PROXY=xff` there if Caddy is in front.
+- Next free in this block: E-940 (no new id was needed), ADR 0285 is item 6's.
+
+## 2026-12-16: public iMessage line into git and hardened (Claude Code, branch claude/project-thread-qn2ums, ADR-0283)
+- Why: plan item 4 of 2026-12-16 (`/mnt/project-files/plans/next-work-2026-12-16.md`). Each issue reproduced on main first: 9 of the 10 new tests in `public-line-hardening.test.ts` failed before the fixes.
+- Fixed: E-214 (`model-gate.ts` outcome `rested`, `conversation.ts`), E-450 (`imessage-os.ts` `TurnInput.quoted`, `PlatformChat.turn` `quoted`), E-451 (`server.ts` refuses proxied requests without the setting + `proxyWarnings`, `platform-api.ts` known-browser reset key, `imessage-os.ts` inbound caps), E-452 (`platform-api.ts` `onAccountDeleted`, `platform.ts` `hooks.accountDeleted`).
+- E-213: the pilot's seat and pairing code came from a PC copy of the pilot tree (14826fe, `/mnt/project-files/pilot-snapshot.tgz`), not the server; `src/public/imessage.ts`, `sqlite-tx.ts`, `imessage-line.ts`, landing script, routes in `server.ts`, wiring in `index.ts`, eight registry rows. Compared with a read-only server snapshot of the running folder `/opt/impex-imessage-pilot-14826fe-main-0cbd3cd` (`/mnt/project-files/pilot-server-snapshot.tgz`): its 14 pilot-only files equal the PC copy and every line they add is here (two deliberate differences in ADR-0283).
+- Not verified: anything live (no phone, Photon project or deploy). The pilot's Photon read/typing status logger is kept (`loggingPhotonFetch`).
+- Open: E-930 (owner line quote), E-931, E-932. Deploy steps for the deploy thread: `/mnt/project-files/public-imessage/deploy-steps.md`. Next free in this block: E-933, ADR 0284 is item 5's.
+
+## 2026-12-16: memory cap on the server's IMPEX service after a freeze (Claude Code, branch claude/project-thread-5qey0s)
+- Changed: `deploy/impex-memory.conf` (600M RAM, 256M swap, OOMPolicy=continue), installed on the server as `impex.service.d/99-memory.conf`; owner said yes. Server owner agent and PC were deployed to a6de0c2 the same day.
+- Why: ffmpeg inside impex.service held about 450M RAM and 1G swap on the 956M server and froze it (~2026-12-16 01:30Z); OOM kills roughly nightly since 2026-12-13.
+- Verified on the server: cgroup limits applied, health 200, plain ask answered; a throwaway unit with the same policy and a 100M cap lost only its memory hog, its shell and sibling kept running.
+- Not verified: the real ffmpeg job has not run under the cap yet; which task starts that ffmpeg is unknown.
+- Open: find the ffmpeg caller and bound it in code (`src/public/media.ts` already uses prlimit; `src/telegram/bot.ts` and `src/photon/channel.ts` do not).
 
 ## 2026-12-16: invented and unbound recipients, E-256 and E-131 (Claude Code, branch claude/project-thread-b2dem4, draft PR; ADR-0280, E-900..E-907)
 - Changed: new `src/governor-recipients.ts` (traceable recipients, `PeopleBook`); `checkTool` refuses a recipient the task cannot trace at every autonomy level; `src/brain/agent.ts` + `orchestrator.ts` read the known addresses from the whole saved conversation (`traceFrom`, `traceWords` for unattended runs); compaction carries them (`ChatMessage.addresses`); `governor-asked.ts`/`governor-refusals.ts` bind "me" to `IMPEX_OWNER_EMAILS` (new setting) and the Gmail accounts and a name to his saved contact; `contacts.ts` marks what outside text added (`ToolContext.tainted`); `Tool.modelWrittenOutput` on delegate, team, ultracode, ask_chatgpt.
@@ -401,9 +479,12 @@ Format:
 
 - Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
 
-## 2026-12-16: coverage gate and dead code (Claude Code, branch claude/project-thread-ukvbhc, draft PR; E-414, E-415, E-417, plan item 7)
-- Why: release gate "critical modules at 90% branch coverage" failed on four modules (E-417); three dead files (E-414); two key names reported without a settings row (E-415).
-- Changed: tests only, in four new files so the recipients (item 1) and protected-paths (item 2) threads can edit the old ones freely: `test/unit/{open-tasks-recovery,json-store-repair,governor-asked-reading,trust-commands}.test.ts`; one test in `settings-registry.test.ts`. Deleted `src/voice/wake.ts`, `src/public/zero-cost.ts`, `test/unit/server-tools.test.ts.disabled` (no importer: `git grep`). No application code changed.
-- Coverage (full `test/unit` suite, `--experimental-test-coverage`, Node 24.22, lcov per file), before febbc70 / after: open-tasks 76.5 / 100, json-store 80.0 / 96.8, governor-asked 87.7 / 95.6, trust 89.0 / 96.7 % branches; src overall 84.7 / 84.9 % branches, 95.7 % lines. Branch totals per file grow when more blocks run (V8 counts the blocks it saw), so "before" is the gentler number.
-- E-415 rejected: both rows exist, generated from `keyEnv` (also on a1ed6ad); pinned by a test. E-414: the `serve.ts` boot test is still open (needs a boot that provably makes no network call).
-- Left out on purpose: "me"/"cc me" cases (E-131, item 1) and `tmp` paths and `find -exec`/`awk system()` (E-326, E-445, item 2). No new defect found, so no id from E-960..E-969 was used.
+## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
+- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
+- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
+- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).
+
+## 2026-12-18: keyboard-trap false positive and intent by function (Claude Code, branch claude/project-thread-a3ik1d, ADR-0310, E-1050, E-1051)
+- Why: the owner asked for open P2 fixes outside PRs 163-178. Of the open P2 rows most sit in those PRs, need the owner or the PC (live runs, Photon billing, vault) or are by design; E-886 and E-492 were free and fixable in code.
+- Changed: `src/sitebuilder/audit-script.ts` + `runner.ts` (focus walk compares element numbers, E-886), `src/brain/deliverables.ts` (`SOMETHING_ASKED`, E-492); tests `test/unit/sitebuilder-keyboard-trap.test.ts` (real Chrome, red before for the repeated buttons) and `deliverables.test.ts`; ISSUES rows E-886/E-492; ADR-0310.
+- Verified (mocked, real headless Chrome): `npm run check`. NOT verified live. Left: E-492 other phrasings, E-333/E-334 (voice latency, Kokoro: ADR first), E-343 (needs a live Photon read), E-132 (PC measurement). Next free: E-1052, ADR 0292 in this block.

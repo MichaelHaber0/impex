@@ -550,8 +550,9 @@ test("a built page checked only by a copy of its logic is sent back once, then r
   const r = await runTask(opts, history, "build a tip splitter page and check it");
   assert.equal(anthropic.calls.length, 5);
   assert.match(anthropic.calls[4]!.messages.at(-1)!.text, /^\[IMPEX code check.*never ran or loaded tip-splitter\.html.*loads the real file/s);
-  assert.match(r.text, /^Built tip-splitter\.html\. Checks passed \(19\)\.\n\nNot done, from IMPEX's own record of this task:\n- The answer says the checks passed, but the only check that passed \(verify\.cjs\) never ran or loaded tip-splitter\.html/);
-  assert.ok(r.notices.some((n) => /says checks passed; IMPEX's record/.test(n)));
+  // E-325 (ADR-0285): the contradicted "Checks passed" sentence is taken out and the record's finding leads, said once.
+  assert.equal(r.text, "IMPEX's record of this task: the only check that passed (verify.cjs) never ran or loaded tip-splitter.html, so it tested a copy of the logic or the file's text. The sentence in the answer that said otherwise was taken out.\n\nBuilt tip-splitter.html.\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply).");
+  assert.ok(r.notices.some((n) => /said checks passed; IMPEX's record/.test(n)));
   assert.equal(r.record.status, "incomplete");
 });
 

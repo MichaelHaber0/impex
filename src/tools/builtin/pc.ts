@@ -2,7 +2,8 @@
 // Off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor); the shell
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
-import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
+import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
+import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -12,6 +13,7 @@ import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
+import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
 
 export interface PcExecResult {
@@ -36,6 +38,9 @@ export interface PcOptions {
   now?: () => number;
   /** A model that can look at pictures is available: screenshots are then attached, not only saved. */
   canSee?: () => boolean;
+  /** IMPEX's own folder and data folder: their safety code and state are never written by these tools (ADR-0281). */
+  selfRoot?: string;
+  dataDir?: string;
 }
 
 const MAX_CAPTURE = 200_000;
@@ -108,6 +113,7 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: Readon
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined || fromFiles.has(k) || /^GIT_CONFIG_/i.test(k) || /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i.test(k) || k.startsWith("IMPEX_")) continue;
+    if (CREDENTIAL_NAME.test(k) || URL_WITH_PASSWORD.test(v)) continue; // E-443
     out[k] = v;
   }
   return out;
@@ -196,6 +202,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const now = opts.now ?? Date.now;
   const where = desktop ? "the PC" : "this server";
+  const guarded = { selfRoot: opts.selfRoot, dataDir: opts.dataDir };
 
   const commandInput = z.object({
     command: z.string().min(1).max(8000).describe(`A ${hostShell(platform)} command or script.`),
@@ -213,11 +220,14 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     untrustedFor: (i) => commandIsThirdParty(i.command, i.cwd),
     input: commandInput,
     async run({ command, cwd, timeout_s }, ctx) {
-      const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
-      const parts = [`exit code ${r.code}`];
-      if (r.stdout.trim()) parts.push(r.stdout.trim());
-      if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
-      return { text: parts.join("\n"), failed: r.code !== 0 };
+      // Safety code and permission state are never changed by a command (ADR-0281).
+      return runGuarded(command, cwd, guarded, async () => {
+        const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
+        const parts = [`exit code ${r.code}`];
+        if (r.stdout.trim()) parts.push(r.stdout.trim());
+        if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
+        return { text: parts.join("\n"), failed: r.code !== 0 };
+      });
     },
   };
 
@@ -256,6 +266,8 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: writeInput,
     async run({ path: p, content, append }) {
       const file = path.resolve(p);
+      const refusal = fileWriteRefusal(guarded, file);
+      if (refusal) throw new Error(refusal);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeChecked(file, content, { append: Boolean(append) });
       return `${append ? "Appended" : "Wrote"} ${content.length} characters to ${file}.`;
@@ -267,6 +279,8 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     name: "list_dir",
     description: `List a folder anywhere on ${where}: names, sizes, and which entries are folders.`,
     risk: "read_only",
+    untrustedOutput: true, // file names in a download or an unpacked archive are other people's text (E-175, E-1030)
+    untrustedFor: (i) => thirdPartyIn(opts.workspace, i.path),
     input: dirInput,
     async run({ path: p }) {
       const dir = path.resolve(p);

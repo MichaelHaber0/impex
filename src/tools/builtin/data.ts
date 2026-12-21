@@ -9,6 +9,8 @@ import zlib from "node:zlib";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
+import { documentPlace, type PlaceOptions } from "./protected.ts";
+import { thirdPartyIn } from "./trust.ts";
 import { chartPage, chartSvg } from "./chart.ts";
 
 export type Cell = string | number | null;
@@ -403,8 +405,15 @@ export function preview(t: Table, n: number): string {
 }
 
 // ---------------------------------------------------------------- the tool
-export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const resolve = (f: string) => inWorkspace(opts.workspace, f);
+  /** A table or chart is saved only where documents belong (E-446): reading a file may be anywhere. */
+  const saveTarget = (f: string): string => {
+    const out = resolve(f);
+    const place = documentPlace(opts, out);
+    if (!place.ok) throw new Error(place.why);
+    return out;
+  };
   const input = z.object({
     file: z.string().min(1).max(500).optional().describe("A .csv, .tsv, .xlsx, .json or .jsonl file (relative paths are in IMPEX's workspace). Give this or csv."),
     csv: z.string().min(1).max(200_000).optional().describe("The table itself as CSV text with a header row, instead of a file: a list you put together (leads, prices, a plan). Save it with save_as."),
@@ -429,6 +438,10 @@ export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-
     risk: "read_only",
     riskFor: (i): Risk => ((i.file !== undefined && isSensitivePath(resolve(i.file))) || (i.save_as && isSensitivePath(resolve(i.save_as))) || (i.chart && isSensitivePath(resolve(i.chart.save_as))) ? "consequential" : i.save_as || i.chart ? "reversible" : "read_only"),
     group: DATA_GROUP,
+    inputExample: '{"file":"customers.csv","steps":[{"op":"dedupe","by":["email"]},{"op":"filter","column":"state","is":"=","value":"NY"},{"op":"sort","by":"revenue","desc":true}],"show":10}; ops: clean, filter, dedupe, select, drop, rename, sort, group, fill, join, limit, categorize; steps is a list, not text',
+    // Cells are text other people wrote when the file was downloaded or came from outside (E-175, E-1030); Michael's own files and csv text the model composed are not.
+    untrustedOutput: true,
+    untrustedFor: (i) => [i.file, ...(i.steps ?? []).map((s: { op: string; file?: string }) => (s.op === "join" ? s.file : undefined))].some((f) => typeof f === "string" && thirdPartyIn(opts.workspace, resolve(f))),
     input,
     async run(i) {
       // A list the model put together (seen live, 2026-12-03: with no file tool on the server, a lead list could not be saved).
@@ -455,13 +468,13 @@ export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-
         lines.push(`${s.op}: ${before} → ${t.rows.length} rows`);
       }
       if (i.save_as) {
-        const out = resolve(i.save_as);
+        const out = saveTarget(i.save_as);
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         saveTable(t, out);
         lines.push(`Saved ${t.rows.length} rows to ${out}.`);
       }
       if (i.chart) {
-        const out = resolve(i.chart.save_as);
+        const out = saveTarget(i.chart.save_as);
         if (!/\.(svg|html?)$/i.test(out)) throw new Error("Save a chart as .svg or .html.");
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         const svg = chartSvg(t, i.chart);

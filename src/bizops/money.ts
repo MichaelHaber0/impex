@@ -11,8 +11,10 @@ const MAX_MINOR = 1e15; // far above any real amount, far below Number.MAX_SAFE_
  * An amount as integer minor units at `scale` decimals. Accepts `12.50`, `$1,200.00`, `-12.5`, `(12.50)`, `12,50`
  * (comma decimal, unambiguous with one or two decimals) and `1.234,56`. Refuses `1,200` and `1.200` (ambiguous),
  * more decimals than `scale`, two separators of one kind in the decimals, and anything that is not a number.
+ * With `decimal` known (E-850: a page or export that says which mark it uses) the other mark is only a thousands
+ * separator, so `1,200` with "." is 1200 and `1.200` with "," is 1200; a value that breaks the stated style is refused.
  */
-export function parseMoney(raw: string | undefined, scale: 2 | 4 = 2): Parsed<number> {
+export function parseMoney(raw: string | undefined, scale: 2 | 4 = 2, o: { decimal?: "." | "," } = {}): Parsed<number> {
   let s = (raw ?? "").replace(/[\u00a0\u202f]/g, " ").trim();
   if (!s) return { kind: "empty" };
   const shown = s.length > 30 ? `${s.slice(0, 30)}...` : s;
@@ -25,7 +27,12 @@ export function parseMoney(raw: string | undefined, scale: 2 | 4 = 2): Parsed<nu
   if (signs > 1) return { kind: "bad", reason: `"${shown}" has more than one sign` };
   let whole: string; let frac = "";
   let m: RegExpExecArray | null;
-  if ((m = /^(\d+)(?:\.(\d+))?$/.exec(s))) {
+  if (o.decimal) {
+    const [t, d] = o.decimal === "." ? [",", "\\."] : ["\\.", ","];
+    m = new RegExp(`^(\\d+|\\d{1,3}(?:${t}\\d{3})+)(?:${d}(\\d+))?$`).exec(s);
+    if (!m) return { kind: "bad", reason: `"${shown}" is not a money amount written with "${o.decimal}" as the decimal mark` };
+    whole = m[1]!.replace(/[,.]/g, ""); frac = m[2] ?? "";
+  } else if ((m = /^(\d+)(?:\.(\d+))?$/.exec(s))) {
     whole = m[1]!; frac = m[2] ?? "";
     if (frac.length === 3 && !/^0\./.test(s)) return { kind: "bad", reason: `"${shown}" is ambiguous (thousands separator or three decimals?)` };
   } else if ((m = /^(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/.exec(s))) {
@@ -76,13 +83,63 @@ export function parseDate(raw: string | undefined): Parsed<number> {
   const s = (raw ?? "").trim();
   if (!s) return { kind: "empty" };
   const shown = s.length > 30 ? `${s.slice(0, 30)}...` : s;
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(s);
+  // A time and zone after the date are allowed and ignored: `2026-12-01 10:15:32 -0500` (a shop export) is 2026-12-01.
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ][\d:.]+\s?(?:Z|UTC|[+-]\d{2}:?\d{2})?)?$/i.exec(s);
   if (!m) return { kind: "bad", reason: `"${shown}" is not an ISO date (YYYY-MM-DD)` };
   const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
   const t = Date.UTC(y, mo - 1, d);
   const back = new Date(t);
   if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return { kind: "bad", reason: `"${shown}" is not a real calendar date` };
   return { kind: "ok", value: Math.round(t / DAY) };
+}
+
+export type DateOrder = "mdy" | "dmy";
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** A month written as a word: its first three letters at least, `Sept` and a trailing dot allowed. */
+const month = (w: string): number | undefined => {
+  const k = w.toLowerCase().replace(/\.$/, "");
+  const i = k.length >= 3 ? MONTHS.findIndex((m) => m.startsWith(k)) : -1;
+  return i < 0 ? undefined : i + 1;
+};
+const year = (y: string): number => (y.length === 2 ? (Number(y) <= 69 ? 2000 : 1900) + Number(y) : Number(y));
+const iso = (y: number, m: number, d: number): string => `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+const TIME = String.raw`(?:[ T,]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[ap]\.?m\.?)?(?:\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2}))?)?`;
+const NUMERIC = new RegExp(String.raw`^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})${TIME}$`, "i");
+
+/**
+ * A date as an export writes it (E-851), as YYYY-MM-DD: ISO dates and timestamps, `2026/12/03`, `3 Dec 2026`,
+ * `Dec 3, 2026`, and the numeric `12/03/2026` or `03.12.26` forms when `order` says whether the month or the day comes
+ * first. A numeric date that only `order` can settle without it is `ambiguous`, never guessed; a two-digit year is
+ * 2000-2069 or 1970-1999. A time after the date is ignored.
+ */
+export function readDate(raw: string | undefined, order?: DateOrder): { kind: "ok"; iso: string } | { kind: "empty" } | { kind: "ambiguous"; a: number; b: number } | { kind: "bad" } {
+  const s = (raw ?? "").trim();
+  if (!s) return { kind: "empty" };
+  if (parseDate(s).kind === "ok") return { kind: "ok", iso: s.slice(0, 10) };
+  let m: RegExpExecArray | null;
+  const real = (y: number, mo: number, d: number) => {
+    const v = parseDate(iso(y, mo, d));
+    return v.kind === "ok" ? { kind: "ok" as const, iso: iso(y, mo, d) } : { kind: "bad" as const };
+  };
+  if ((m = new RegExp(String.raw`^(\d{4})[/.](\d{1,2})[/.](\d{1,2})${TIME}$`, "i").exec(s))) return real(Number(m[1]), Number(m[2]), Number(m[3]));
+  if ((m = NUMERIC.exec(s))) {
+    const a = Number(m[1]), b = Number(m[2]), y = year(m[3]!);
+    if (order === "mdy") return real(y, a, b);
+    if (order === "dmy") return real(y, b, a);
+    if (a > 12 && b <= 12) return real(y, b, a);
+    if (b > 12 && a <= 12) return real(y, a, b);
+    if (a === b && a <= 12) return real(y, a, b);
+    return a <= 12 && b <= 12 ? { kind: "ambiguous", a, b } : { kind: "bad" };
+  }
+  if ((m = new RegExp(String.raw`^(\d{1,2})(?:st|nd|rd|th)?[ -]([a-z]{3,9}\.?)[-, ]*(\d{4}|\d{2})${TIME}$`, "i").exec(s))) {
+    const mo = month(m[2]!);
+    return mo ? real(year(m[3]!), mo, Number(m[1])) : { kind: "bad" };
+  }
+  if ((m = new RegExp(String.raw`^(?:[a-z]{3,9},? )?([a-z]{3,9}\.?) (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})${TIME}$`, "i").exec(s))) {
+    const mo = month(m[1]!);
+    return mo ? real(Number(m[3]), mo, Number(m[2])) : { kind: "bad" };
+  }
+  return { kind: "bad" };
 }
 
 export function dayToIso(day: number): string { return new Date(day * DAY).toISOString().slice(0, 10); }

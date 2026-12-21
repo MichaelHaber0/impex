@@ -41,7 +41,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
   const fetchFn = o.fetch ?? globalThis.fetch;
   const api = async (url: string, signal: AbortSignal) => {
     const res = await fetchFn(url, { headers: { authorization: `Bearer ${await token(signal)}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-    if (res.status === 403) throw new Error("Google Drive refused: run npm run gmail:auth again so the sign-in includes the required Drive scope.");
+    if (res.status === 403) throw new Error("Google Drive refused: reconnect Google in Settings, Connectors (Google Account, Connect) so the sign-in includes Drive access.");
     if (!res.ok) throw new Error(`Google Drive answered HTTP ${res.status}.`);
     return res;
   };
@@ -103,7 +103,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
       const found = await fetchFn(`https://www.googleapis.com/drive/v3/files?pageSize=10&fields=files(id,name)&q=${encodeURIComponent(q)}`, {
         headers, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]),
       });
-      if (found.status === 403) throw new Error("Google Drive backup needs the drive.file permission. Run npm run gmail:auth again, then reconnect Gmail.");
+      if (found.status === 403) throw new Error("Google Drive backup needs the drive.file permission. Reconnect Google in Settings, Connectors (Google Account, Connect) and allow Drive.");
       if (!found.ok) throw new Error(`Google Drive could not check for the existing backup (HTTP ${found.status}).`);
       const existing = ((await found.json()) as { files?: Array<{ id: string }> }).files?.[0];
       let saved: Response;
@@ -125,7 +125,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
           signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]),
         });
       }
-      if (saved.status === 403) throw new Error("Google Drive refused the encrypted backup. Reauthorize with npm run gmail:auth and the drive.file scope.");
+      if (saved.status === 403) throw new Error("Google Drive refused the encrypted backup. Reconnect Google in Settings, Connectors (Google Account, Connect) and allow Drive file access.");
       if (!saved.ok) throw new Error(`Google Drive could not save the encrypted vault (HTTP ${saved.status}).`);
       return `The encrypted IMPEX vault is backed up in your private Google Drive file “${name}”. The passphrase is not backed up; keep it safe.`;
     },
@@ -177,7 +177,7 @@ export function assistantTools(o: { openaiApiKey?: string }): Tool<any>[] {
 export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<string>, fetchFn = globalThis.fetch): Tool<any>[] {
   const api = async (url: string, signal: AbortSignal, init: RequestInit = {}) => {
     const res = await fetchFn(url, { ...init, headers: { authorization: `Bearer ${await token(signal)}`, "content-type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-    if (res.status === 403) throw new Error("Google Calendar refused: run npm run gmail:auth again so the sign-in includes Calendar.");
+    if (res.status === 403) throw new Error("Google Calendar refused: reconnect Google in Settings, Connectors (Google Account, Connect) so the sign-in includes Calendar.");
     if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}.`);
     return res.json() as Promise<any>;
   };
