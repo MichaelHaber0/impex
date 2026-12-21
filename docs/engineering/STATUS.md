@@ -32,6 +32,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 
 ## Acceptance tests and capability inventory (2026-12-13, draft PR, mocked only)
 - `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 10 partial (1, 2, 3, 4, 5, 6, 7, 9, 10, 12), 1 pending (15). None is live-verified: the first live runs on the owner's PC (2026-12-13, `docs/evals/live-pc-2026-12-13.md`) gave research PASS, site build FAIL, notification PARTIAL; the defects they showed are fixed (E-880..E-885), no second run yet. `docs/acceptance/RESULTS.md`.
+- Live verification of a deploy (2026-12-18, ADR-0288, draft PR, mocked + container only): `npm run live:verify` (`docs/live-verification.md`) is the repeatable second run of the three live acceptance tests plus the setup checks; it has NOT been run on the PC, so every live column above is unchanged.
 - `docs/capabilities.json`: 67 capabilities in five classes, checked by `test/unit/acceptance.test.ts`. Defect found and fixed by test 14: cancelling a goal did not stop its running session (E-820).
 
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)

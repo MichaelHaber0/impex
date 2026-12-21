@@ -36,6 +36,12 @@ Format:
 - Not verified / assumed: no model, PC, iMessage, Telegram, email, voice or public line was reached; nothing live; E-1045 not re-measured on the PC.
 - Open: owner runs `npm run live:verify` on the PC; deploy needs the owner's word. Next free: E-1046, ADR 0292.
 
+## 2026-12-18: PC live-verification runbook, ADR-0288 (Claude Code, branch claude/project-thread-r43f5h, draft PR; E-1020..E-1025)
+- Changed: `scripts/live-verify.ts` + `live-verify-lib.ts` (`npm run live:verify`, `--quick`, `--only`, `--report`), `scripts/live-verify.ps1`, `docs/live-verification.md`, ADR-0288, `tsconfig.json` includes the two scripts, `test/unit/live-verify.test.ts`, capabilities entry. No `src/` change, no new dependency or setting.
+- Verified: new test file 20/20, each defect fixture red-checked by breaking its rule; `--quick` run in the container: node PASS, doctor PASS, owner-emails/health/api/groq FAIL (not set / no IMPEX), live rows SKIP, exit 1; stub-IMPEX end-to-end run in `npm test`. `npm run check` result in the PR.
+- Not verified: everything live. The three live rows never ran against real IMPEX or free models; `live-verify.ps1` never ran (no PowerShell here); the owner-emails row reads `.env`, not the running process.
+- Open: the deploy thread runs it on the PC after the owner's deploy word and records results by hand in `live-results.json` / `tests.json` (the script writes neither). E-1022 (Groq small-window form needs PR 169), E-1023 (phone not confirmed), E-1024 (goal file location), E-1025 (ps1).
+
 ## 2026-12-18: forwarded chat text, sandbox Node gate, action-step evidence (Claude Code, branch claude/project-thread-onj3cl, draft PR; ADR-0286, E-980..E-983)
 - Changed: `src/chat/forwarded.ts` + Telegram and WhatsApp (forwarded text, caption, voice are held in `inbox/attachments/` and replaced by a note: never a command, approval answer or request, E-456); `src/workspace/sandbox.ts` `permissionModelPatched` (24.13.0, 25.3.0+, CVE-2025-55130) and a doctor warning (E-454); `src/brain/plan.ts` + `agent.ts` `okChanges`: a step "Send/Post/Publish/... the ..." needs a successful non-read-only tool step (E-194).
 - Verified: each new test red on main 592145b and green here (`forwarded-e456`, `sandbox-node-gate-e454`, `plan-action-evidence-e194`, `agent.test.ts` "E-194"); `npm run check` result in the PR. Fix versions read on nodejs.org (security release 2026-01-13).
