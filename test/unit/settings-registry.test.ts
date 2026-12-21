@@ -197,7 +197,7 @@ test("no behaviour change: the loader's defaults are the ones it had before the 
   assert.equal(c.ntfyTopic, undefined);
   assert.equal(c.custom, undefined);
   assert.deepEqual(c.goals, { maxRounds: 100, maxCostUsd: 2, maxHours: 72, sessionMs: 120 * 60_000, pingMs: 6 * 3_600_000, concurrency: 1 });
-  assert.deepEqual(c.voice, { enabled: true, sttModel: "whisper-large-v3", ttsModel: "canopylabs/orpheus-v1-english", ttsVoice: "troy" });
+  assert.deepEqual(c.voice, { enabled: true, calls: true, sttModel: "whisper-large-v3", ttsModel: "canopylabs/orpheus-v1-english", ttsVoice: "troy" });
   assert.deepEqual(c.modelOrder, [...DEFAULT_MODEL_ORDER]);
   const custom = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CUSTOM_BASE_URL: "http://127.0.0.1:1234/v1", IMPEX_CUSTOM_MODEL: "m" }).custom;
   assert.deepEqual(custom, { baseUrl: "http://127.0.0.1:1234/v1", model: "m", name: "Custom", vision: false, priceIn: 0, priceOut: 0, maxOutputTokens: 8192, historyChars: 200_000 });

@@ -21,8 +21,12 @@ import { createPhotonSignals } from "./signals.ts";
 import { toPlainText } from "./render.ts";
 import { createLineView } from "./line-view.ts";
 import { RESTARTING } from "../shared/stopping.ts";
+import { createVoiceMode } from "../call/voice-mode.ts";
+import { splitCallReply, VOICE_NOTE_HINT } from "../call/words.ts";
+import { speakWhole } from "../voice/speak-long.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
+const VOICE_NOTE_PREFIX = "I sent this voice note. Its transcription is: ";
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const mediaTypes: Record<string, string> = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
@@ -51,9 +55,9 @@ export async function wavToM4a(wav: Buffer): Promise<Buffer> {
 }
 
 /** A voice reply is spoken only when it is short enough to listen to and has no links or code to read. */
-export function speakableReply(text: string): string | undefined {
+export function speakableReply(text: string, max = 600): string | undefined {
   const plain = toPlainText(text);
-  if (plain.length > 600 || /https?:\/\/|```|\n\s*\n.*\n\s*\n/s.test(text)) return undefined;
+  if (plain.length > max || /https?:\/\/|```|\n\s*\n.*\n\s*\n/s.test(text)) return undefined;
   return plain;
 }
 
@@ -170,13 +174,17 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     const ext = path.extname(resolved).toLowerCase();
     await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
   }
-  const hub = createChatHub(app, {
+  // Requests to be answered out loud (ADR-0321), by request number; the standing wish is in its own file.
+  const voiceMode = createVoiceMode(path.join(app.config.dataDir, "voice-replies.json"));
+  const asVoiceNote = new Set<number>();
+  const hub = createChatHub<string>(app, {
     ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "photon", signal: stop.signal, maxLength: 3000,
     mapFile: chatMap,
     // Kept on disk until answered (B-10): a restart resumes what never started and reports what was running.
     queueFile: path.join(app.config.dataDir, "photon-queue.json"),
-    taskInstructions: photonCapabilityBrief(),
+    taskInstructions: (_chat, n) => photonCapabilityBrief() + (n !== undefined && asVoiceNote.has(n) && app.voice.speechEngine() ? "\n\n" + VOICE_NOTE_HINT : ""),
+    callInvite: () => app.calls.invite(),
     // The PC kill switch and its status, only from the owner's own chat (ADR-0181).
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
@@ -192,6 +200,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       await signals.typing(spaceId, senderId); // optional indicator: a failure is only logged
     },
   });
+  // Live calls (ADR-0320) belong to the paired chat and run through the same hub.
+  const leaveCalls = app.calls.useLine({ chat: () => connector.currentChat(), attachCall: hub.attachCall, onSpoken: hub.onSpoken, sendText: (chat, text) => delivery.sendText(chat, text).then(() => {}) });
   let leave: (() => void) | undefined;
   let activeChat: string | undefined;
   const welcomeFile = path.join(app.config.dataDir, "photon-welcomed.json");
@@ -247,16 +257,24 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     // A native reply only when newer messages came in since: then it shows which one this answers. Otherwise plain
     // (Michael asked for no quote in front of answers, 2026-11-26).
     const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
-    if (spoken.delete(chat) && app.voice.speechEngine()) {
-      const words = speakableReply(text);
+    const wished = answer !== undefined && asVoiceNote.delete(answer);
+    if (spoken.delete(chat) || wished) {
+      const parts = splitCallReply(text);
+      const words = app.voice.speechEngine() ? speakableReply(parts.say, wished ? 1500 : 600) : undefined;
       if (words) {
         try {
-          const { audio } = await app.voice.speak(words, stop.signal);
+          const { audio } = await speakWhole(app.voice, words, stop.signal);
           const m4a = await (options.encodeVoice ?? wavToM4a)(audio);
           const attachmentId = await uploadBytes(chat, m4a, "IMPEX.m4a", "audio/mp4");
-          if (await delivery.sendAttachment(chat, "voice", attachmentId, replyTo) !== "failed") return;
+          // Photon refuses a voice note sent as a reply (docs, 2026-12-21; E-1220), so it never quotes his message.
+          if (await delivery.sendAttachment(chat, "voice", attachmentId) !== "failed") {
+            if (parts.text) await delivery.sendText(chat, parts.text);
+            return;
+          }
         } catch { app.logger.warn("photon_voice_reply_failed"); }
       }
+      text = [parts.say, parts.text].filter(Boolean).join("\n\n");
+      if (wished) text = `(I couldn't make a voice note of this one, so here it is in writing.)\n\n${text}`;
     }
     await delivery.sendText(chat, text, replyTo ? { replyTo } : {});
   }
@@ -271,6 +289,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         const ids = held.get(chat) ?? [];
         held.delete(chat);
         const context = replyContexts.get(chat) ?? [];
+        const said = text.replaceAll(VOICE_NOTE_PREFIX, ""); // his own words only, without what is added below
         replyContexts.delete(chat);
         if (context.length && text.trim() && !text.startsWith("/")) text = [...new Set(context)].join("\n") + "\n" + text;
         if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
@@ -279,7 +298,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
             const n = ++requestSeq;
             const last = meta?.messageIds.at(-1);
             if (last) { answers.set(n, last); if (answers.size > 500) answers.delete(answers.keys().next().value!); }
-            if (meta?.voice) spoken.add(chat); else if (!text.startsWith("/")) spoken.delete(chat);
+            const heard: ReturnType<typeof voiceMode.hear> = text.startsWith("/") ? { speak: false } : voiceMode.hear(said);
+            if (heard.confirm) { void hub.send(chat, heard.confirm).catch(() => {}); ackPhotonWork(receiptFile, ids); return; }
+            if (meta?.voice && heard.wish !== "never") spoken.add(chat); else if (!text.startsWith("/")) spoken.delete(chat);
+            if (heard.speak) { asVoiceNote.add(n); if (asVoiceNote.size > 100) asVoiceNote.delete(asVoiceNote.values().next().value!); }
             hub.onMessage(chat, text, attachments, n);
           }
         } else app.logger.warn("photon_message_dropped_unpaired");
@@ -358,7 +380,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
               const transcript = await app.voice.transcribe(bytes, file.type || info.contentType, stop.signal);
               if (!transcript) throw new Error("Voice transcription unavailable.");
               // Transcription is quoted as data so a misheard slash command cannot run directly.
-              text = "I sent this voice note. Its transcription is: " + transcript;
+              text = VOICE_NOTE_PREFIX + transcript;
             } else {
               // Untrusted: typed by its bytes, programs and unsafe archives refused, never run (ADR-0145).
               const inspected = inspectAttachment(bytes, info.filename ?? "attachment", info.contentType);
@@ -413,6 +435,6 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     /** Hands over anything the aggregator still holds, then waits for the hub (tests, shutdown). */
     async idle() { aggregator.flushAll(); await hub.idle(); },
     outbox,
-    close() { clearInterval(timer); aggregator.flushAll(); stop.abort(RESTARTING); leave?.(); delete app.imessage; },
+    close() { leaveCalls(); clearInterval(timer); aggregator.flushAll(); stop.abort(RESTARTING); leave?.(); delete app.imessage; },
   };
 }

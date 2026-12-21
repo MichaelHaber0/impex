@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Project Omni, first part: live call from an iMessage link, voice notes on request, capability, Photon, competitor and voice documents (ADR-0320, ADR-0321, E-1220..E-1222) | Claude | review | branch `claude/project-thread-wdb1oq`, draft PR; `call-desk`, `call-words`, `photon-voice-wish`, `speak-long` tests; real browser and speech, scripted model; next: deploy on the owner's word, one real call |
 | Interrupted tasks go on by themselves after a restart, nothing outside done twice (ADR-0301, E-1140..E-1146) | Claude | review | branch `claude/project-thread-q903fk`, contains PR 182; `test/unit/resume.test.ts`, `failure-injection.test.ts` (real kills); not live, not deployed |
 | Live-verification runbook for the PC after a deploy: one table, three live acceptance tests again (ADR-0288, E-1020..E-1025) | Claude | review | branch `claude/project-thread-r43f5h`, draft PR; `test/unit/live-verify.test.ts`; `npm run live:verify -- --quick` ran in a container; never run on the PC, needs the owner's deploy word |
 | Business analyses on real-shaped exports: column names and map, title lines, Debit/Credit, dates, shop line items, `ledgerSign`, competitor prices and renames (plan item 8, E-850..E-852, E-854, E-970..E-973) | Claude | review | branch `claude/project-thread-9w33u6`; `test/unit/bizops-exports.test.ts`; synthetic fixtures only, no real export (E-856 stays owner-side) |

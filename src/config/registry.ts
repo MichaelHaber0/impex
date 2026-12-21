@@ -212,6 +212,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Voice
   { name: "IMPEX_VOICE", section: "voice", where: "any", type: "switch", values: ON_OFF, default: "on", about: "Speech in and out: Groq's Whisper and speech model, or the browser's voice." },
+  { name: "IMPEX_CALLS", section: "voice", where: "any", type: "switch", values: ON_OFF, default: "on", about: "Live voice calls: \"call me\" on the owner's iMessage line gets a one-time link to a call page on IMPEX_PUBLIC_URL, and works only where that address is set (ADR-0320)." },
   { name: "IMPEX_STT_MODEL", section: "voice", where: "any", type: "text", values: "a speech-to-text model id", default: "whisper-large-v3", about: "Groq's speech-to-text model." },
   { name: "IMPEX_TTS_MODEL", section: "voice", where: "any", type: "text", values: "a text-to-speech model id", default: "canopylabs/orpheus-v1-english", about: "Groq's speech model; accept its terms once in the Groq console." },
   { name: "IMPEX_TTS_VOICE", section: "voice", where: "any", type: "text", values: "a voice name", default: "troy", about: "The voice of Groq's speech model." },
