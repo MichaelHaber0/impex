@@ -18,6 +18,7 @@ import { scrubCredentials, secretValues } from "../setup/credentials.ts";
 import { redactRecord } from "../shared/logger.ts";
 import { isEntryPoint } from "../shared/entry.ts";
 import { allowedHosts } from "../http/host-guard.ts";
+import { permissionModelPatched } from "../workspace/sandbox.ts";
 
 export interface Finding {
   /** Which service this is about, for the status page (provider id, "telegram", "sms", ...). */
@@ -190,6 +191,9 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
   const out: Finding[] = [];
   const node = Number((o.nodeVersion ?? process.versions.node).split(".")[0]);
   out.push(node >= 24 ? { level: "ok", title: `Node.js ${o.nodeVersion ?? process.versions.node}` } : { level: "fail", title: `Node.js ${o.nodeVersion ?? process.versions.node} is too old`, detail: "IMPEX needs Node.js 24 or newer (nodejs.org)." });
+  if (node >= 24 && !permissionModelPatched(o.nodeVersion ?? process.versions.node)) {
+    out.push({ level: "warn", title: `Node.js ${o.nodeVersion ?? process.versions.node} has a known sandbox escape (CVE-2025-55130)`, detail: "IMPEX will not run code in its workspace sandbox until Node.js is 24.13.0 or newer (nodejs.org)." });
+  }
   for (const name of commentedOut(o.envText ?? "")) {
     out.push({ level: "warn", title: `${name} has a value in .env, but its line starts with "#"`, detail: 'So IMPEX ignores it. Delete the "# " at the start of that line to switch it on.' });
   }
