@@ -10,7 +10,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { App } from "../app.ts";
 import { createChatHub, splitMessage } from "../chat/hub.ts";
-import { holdForwarded } from "../chat/forwarded.ts";
+import { holdForwarded, inboxFor } from "../chat/forwarded.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 
 export interface WhatsAppApi {
@@ -154,9 +154,10 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
         return hub.onMessage(from, text);
       }
       const fsm = await import("node:fs");
-      fsm.mkdirSync(inbox, { recursive: true });
+      const folder = inboxFor(inbox, forwarded(m));
+      fsm.mkdirSync(folder, { recursive: true });
       const ext = mime.split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg") ?? "bin";
-      const saved = path.join(inbox, `${Date.now().toString(36)}-${(media!.filename ?? `file.${ext}`).replace(/[^\w.\- ]/g, "_")}`);
+      const saved = path.join(folder, `${Date.now().toString(36)}-${(media!.filename ?? `file.${ext}`).replace(/[^\w.\- ]/g, "_")}`);
       fsm.writeFileSync(saved, data);
       const image = /^image\/(png|jpeg|webp)$/.test(mime) && data.length < 5 * 1024 * 1024 ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp", data: data.toString("base64") } : undefined;
       const held = forwarded(m) && media!.caption?.trim() ? holdForwarded(inbox, media!.caption.trim()) : undefined;

@@ -10,7 +10,7 @@ import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { App } from "../app.ts";
 import { createChatHub, splitMessage } from "../chat/hub.ts";
-import { holdForwarded } from "../chat/forwarded.ts";
+import { holdForwarded, inboxFor } from "../chat/forwarded.ts";
 import { runDueJobs, reminderText } from "../scheduler/runner.ts";
 import { pause } from "../shared/sleep.ts";
 import { statusReport } from "../cli/commands.ts";
@@ -286,9 +286,10 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const fileId = photo?.file_id ?? doc!.file_id;
       const file = await opts.api.getFile!(fileId, opts.signal);
       const mime = photo ? "image/jpeg" : (doc?.mime_type ?? "");
-      fsm.mkdirSync(inbox, { recursive: true });
+      const folder = inboxFor(inbox, isForwarded(m));
+      fsm.mkdirSync(folder, { recursive: true });
       const name = (doc && "file_name" in doc && doc.file_name ? doc.file_name : path.basename(file.path)).replace(/[^\w.\- ]/g, "_");
-      const saved = path.join(inbox, `${Date.now().toString(36)}-${name}`);
+      const saved = path.join(folder, `${Date.now().toString(36)}-${name}`);
       fsm.writeFileSync(saved, file.data);
       const image = /^image\/(png|jpeg|webp|gif)$/.test(mime) && file.data.length < 5 * 1024 * 1024
         ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: file.data.toString("base64") } : undefined;
