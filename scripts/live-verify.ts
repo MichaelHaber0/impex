@@ -42,6 +42,10 @@ export function parseArgs(argv: string[]): Options {
   if (argv.includes("--only") && !only?.length) throw new Error(`--only needs at least one check. The checks are: ${CHECK_IDS.join(", ")}.`); // else nothing is checked and the exit code says success
   const unknown = only?.filter((s) => !(CHECK_IDS as readonly string[]).includes(s));
   if (unknown?.length) throw new Error(`Unknown check: ${unknown.join(", ")}. The checks are: ${CHECK_IDS.join(", ")}.`);
+  for (const flag of ["--url", "--limit-min"]) {
+    const value = at(flag);
+    if (argv.includes(flag) && (!value || value.startsWith("--"))) throw new Error(`${flag} needs a value.`); // else the default is used without a word: this computer's copy, not the server's
+  }
   const limit = Number(at("--limit-min") ?? 25);
   if (!Number.isFinite(limit) || limit < 1 || limit > 120) throw new Error("--limit-min takes a number of minutes from 1 to 120.");
   return { quick: argv.includes("--quick"), only: only as Id[] | undefined, url: at("--url"), limitMin: limit, report: argv.includes("--report") };
