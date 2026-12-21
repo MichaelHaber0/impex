@@ -90,6 +90,8 @@ export function createUsageTracker(opts: { file: string; logger: Logger; now?: (
         latencyMs: r.latencyMs,
         stopReason: r.stopReason,
         fallbackFrom,
+        // E-419: the request's size by part (characters, no content), so a booted server's large first call is explained.
+        ...(r.sent ? { sent: r.sent } : {}),
       };
       fs.appendFileSync(opts.file, JSON.stringify(rec) + "\n", "utf8");
       add(todayTotals, r.tokens.input, r.tokens.output, r.costUsd);

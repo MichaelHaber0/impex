@@ -43,7 +43,7 @@
     "sync": "node src/cli/sync.ts",
     "changelog": "node src/cli/changelog.ts",
     "eval:reliability": "node --import ./test/temp-sandbox.ts evals/reliability.ts",
-    "eval:playbooks": "node --import ./test/temp-sandbox.ts evals/playbooks.ts",
+    "eval:playbooks": "node --import ./test/temp-sandbox.ts evals/playbooks.ts && node --import ./test/temp-sandbox.ts evals/playbooks.ts --small-window",
     "eval:questions": "node --import ./test/temp-sandbox.ts evals/questions.ts",
     "eval:planning": "node --import ./test/temp-sandbox.ts evals/planning.ts",
     "eval:adaptive": "node --import ./test/temp-sandbox.ts evals/adaptive.ts",

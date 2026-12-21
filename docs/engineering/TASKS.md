@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Plan item 3: a free private-safe route that fits (small-window requests, ADR-0282, E-255, E-419, E-420; E-920..E-924) | Claude | review | branch `claude/project-thread-n9bpj6`, draft PR; `test/unit/small-window.test.ts`, `prompt-size.test.ts`, `eval:playbooks --small-window`; mocked only; next: Groq live check on the PC |
 | Lookups that print others' text taint the task (E-175 as E-1030), tool input help (E-327 as E-1031), vault hardening proposal (E-444, ADR-0289) | Claude | review | branch `claude/project-thread-q9lirj`, draft PR; `taint-lookups.test.ts`, `tool-input-help.test.ts`; mocked only; E-444 is words only, waits on the owner |
 | Plan item 2: safety code and paths the tools may not write (E-441, E-445, E-446, E-326; E-910..E-914; ADR-0281) | Claude | review | draft PR #165, branch `claude/project-thread-b7ne6d`; `test/unit/protected-writes.test.ts`, benchmark `security.writing-tools-never-change-safety-code`; mocked only, not deployed |
 | Plan item 5: MCP schemas, child env, MCP OAuth private addresses, sign-in (async scrypt, Host allow-list, proxy warning), redacted session archives (ADR-0284, E-442, E-443, E-447, E-449, E-457) | Claude | review | branch `claude/project-thread-6yfglu`; `test/unit/hardening-e442-e457.test.ts` 11 tests, red on febbc70; mocked only; next: Codex review, owner merges |

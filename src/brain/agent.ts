@@ -122,6 +122,11 @@ export interface TaskOptions {
   tools: ToolRegistry;
   logger: Logger;
   system: string;
+  /**
+   * The same prompt in its small-window form (ADR-0282): the router sends it to a model whose allowance per minute cannot
+   * hold the whole one (free Groq). Same rules, fewer words; unset, that model gets `system`.
+   */
+  compactSystem?: string;
   maxTokens: number;
   sessionId: string;
   limits: TaskLimits;
@@ -508,26 +513,41 @@ const GROUP_LINE_MAX = 160;
 
 /** What a group is for, in about a line: every call carries the whole listing (E-419), and an MCP connection brings its own long text.
  *  The built-in groups are already short; this only cuts at a word, with the brackets closed, what exceeds the cap. */
-export function shortGroup(description: string): string {
+export function shortGroup(description: string, max = GROUP_LINE_MAX): string {
   const d = description.replace(/\s+/g, " ").trim();
-  if (d.length <= GROUP_LINE_MAX) return d;
-  let cut = d.slice(0, GROUP_LINE_MAX);
+  if (d.length <= max) return d;
+  let cut = d.slice(0, max);
   const space = cut.lastIndexOf(" ");
-  if (space > 40) cut = cut.slice(0, space);
+  if (space > Math.min(40, max / 2)) cut = cut.slice(0, space);
   cut = cut.replace(/[\s,;:]+$/, "");
   const open = (cut.match(/\(/g) ?? []).length - (cut.match(/\)/g) ?? []).length;
   return `${cut}${")".repeat(Math.max(0, open))}...`;
 }
 
-function loadToolsSpec(groups: ToolGroup[]): ToolSpec {
+function loadToolsSpec(groups: ToolGroup[], lineMax = GROUP_LINE_MAX): ToolSpec {
   return {
     name: LOAD_TOOLS,
     description:
       "Load a group of extra tools before you need them; they are not available until loaded. Groups: " +
-      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "))})`).join("; "),
+      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "), lineMax)})`).join("; "),
     inputSchema: { type: "object", properties: { group: { type: "string", enum: groups.map((g) => g.name) } }, required: ["group"], additionalProperties: false },
   };
 }
+
+/**
+ * The tools a small-window request always carries (ADR-0282), when they are set up: a calculation, the clock, the web,
+ * memory, mail and the one way to ask Michael. Every other tool with no group of its own goes into `basics`, which load_tools
+ * loads like any group. A model may still call a tool it was not shown; the registry runs any tool that exists.
+ */
+export const SMALL_WINDOW_CORE: ReadonlySet<string> = new Set([
+  "calculate", "get_datetime", "web_search", "fetch_url", "remember", "recall", "ask_michael",
+  // The prompt names the mail tools wherever Gmail is set up (systemPromptFor), so they are never left out.
+  "email_search", "email_read", "email_draft", "email_send",
+]);
+/** The group of the small-window form that holds the ungrouped tools it leaves out. */
+export const BASICS_GROUP = "basics";
+/** How long a group's line is in the small-window form's load_tools listing. */
+const SMALL_GROUP_LINE = 44;
 
 /**
  * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
@@ -563,6 +583,18 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return [...opts.tools.specsFor(active), PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups)] : [])];
   };
   let specs = buildSpecs();
+  // The small-window form of the tool list (ADR-0282): the loaded groups, the core tools and load_tools with one short line
+  // a group; the other ungrouped tools wait in `basics`. Built when the full list changes, sent only when the router picks it.
+  let basicsLoaded = false;
+  const buildCompact = (): ToolSpec[] => {
+    const base = opts.tools.specsFor(new Set());
+    const left = base.filter((t) => !SMALL_WINDOW_CORE.has(t.name));
+    const groups = [...opts.tools.groups(), ...(left.length && !basicsLoaded ? [{ name: BASICS_GROUP, description: left.map((t) => t.name).join(", "), tools: left.map((t) => t.name) }] : [])];
+    const kept = opts.tools.specsFor(active).filter((t) => basicsLoaded || SMALL_WINDOW_CORE.has(t.name) || !base.some((b) => b.name === t.name));
+    return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, SMALL_GROUP_LINE)] : [])];
+  };
+  let compactSpecs: { of: ToolSpec[]; list: ToolSpec[] } | undefined;
+  const compactTools = () => (compactSpecs?.of === specs ? compactSpecs.list : (compactSpecs = { of: specs, list: buildCompact() }).list);
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
@@ -862,6 +894,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     category: taskCategory,
     ...(withTools ? { tools: specs } : {}),
+    // The small-window form (ADR-0282): the router sends it only to a model whose allowance cannot hold the whole request.
+    ...(opts.compactSystem !== undefined || withTools ? { compact: { ...(opts.compactSystem !== undefined ? { system: opts.compactSystem } : {}), ...(withTools ? { tools: compactTools() } : {}) } } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
     onWait: (provider, ms) => {
@@ -1288,6 +1322,17 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
           newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
+          continue;
+        }
+        if (call.name === LOAD_TOOLS && (call.input as { group?: unknown } | null)?.group === BASICS_GROUP && !opts.tools.groups().some((x) => x.name === BASICS_GROUP)) {
+          // The small-window form's own group (ADR-0282): the ungrouped tools it left out.
+          basicsLoaded = true;
+          compactSpecs = undefined;
+          const names = opts.tools.specsFor(new Set()).map((t) => t.name).filter((n) => !SMALL_WINDOW_CORE.has(n));
+          const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: true, output: "", latencyMs: 0 };
+          addStep(step);
+          opts.onStep?.(step);
+          newMessages.push({ role: "tool", text: `Loaded ${BASICS_GROUP}. You can now call: ${names.join(", ")}.`, toolCallId: call.id });
           continue;
         }
         if (call.name === LOAD_TOOLS) {

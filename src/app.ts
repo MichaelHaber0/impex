@@ -417,6 +417,9 @@ export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: s
 const FREE_PRICE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 /** The most models of one provider the scout puts in the rotation. */
 const MAX_SCOUTED = 40;
+/** The small-window prompt's memory (ADR-0282): at most this many notes (standing instructions first) in this many characters. */
+const COMPACT_MEMORY_NOTES = 8;
+const COMPACT_MEMORY_CHARS = 1_200;
 
 function entry(provider: ProviderId, id: string): CatalogEntry {
   const e = findModel(provider, id);
@@ -549,6 +552,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     defaults: (key) => {
       const id = key.slice(0, key.indexOf("/"));
       // Measured: tool lists are token-dense there. Groq states its daily token allowance in no header: its published figure is the first guess.
+      // Its free plan's 8,000 tokens a minute (console.groq.com/docs/rate-limits, read 2026-12-16) is not set here: the first
+      // reply's headers say it, and the Groq adapter's own 15,000-character cap already sends the small-window form (ADR-0282).
       if (id === "groq") return { charsPerToken: 2.7, limits: { tpd: 200_000 } };
       const limits = freeProvider(id)?.limits;
       return limits ? { limits } : undefined;
@@ -1502,6 +1507,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
+    compactMemoryBlock: (objective, sessionId) => [clockLine(now()), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
