@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-20: QA and audit pass, fuzz + real-server probe, E-1043..E-1045 (Claude Code, branch claude/project-thread-ce8hl3, draft PR; ADR-0291)
+- Changed: `test/unit/qa-fuzz.test.ts` (6 seeded properties), `scripts/qa-http-probe.ts` (`npm run qa:probe`, `qa:fuzz`), `src/shared/address.ts` (control characters), `src/pc-files.ts` (Windows folding), `src/cli/boot.ts` + `boot-wait.ts` (15 s tool-server budget), `docs/qa.md`, `.claude/skills/impex-verify`, `IMPEX_QA_REPORT.md`.
+- Verified (mocked/local): `npm run check` 3,230 tests, 3,224 pass, 0 fail, 6 skipped; probe 25/25; boot to /health 72 s to 16 s on a real server with a stalled `npx`.
+- Not verified / assumed: no model, PC, iMessage, Telegram, email, voice or public line was reached; nothing live; E-1045 not re-measured on the PC.
+- Open: owner runs `npm run live:verify` on the PC; deploy needs the owner's word. Next free: E-1046, ADR 0292.
+
+
 ## 2026-12-18: drafts on auto, real data folder for phone files, honest search failure (Claude Code, branch claude/project-thread-96ydxr, draft PR; ADR-0287, E-1010..E-1012)
 - Changed: `Tool.draftOnly` + `governor.ts` + `email_draft` (E-97); `forbiddenPcFile`/`createPhoneFiles` `ownDirs` from `config.dataDir` in `src/pc-files.ts`, `src/http/server.ts` (E-448); `UNAVAILABLE` text in `web-search.ts` (E-95).
 - Verified: each new test failed first (`email-tools`, `pc-control`, `web-search` unit tests); `npm run check` result in the PR. Mocked only.
