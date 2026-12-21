@@ -177,13 +177,13 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   // Requests to be answered out loud (ADR-0321), by request number; the standing wish is in its own file.
   const voiceMode = createVoiceMode(path.join(app.config.dataDir, "voice-replies.json"));
   const asVoiceNote = new Set<number>();
-  const hub = createChatHub<string>(app, {
+  const hub = createChatHub(app, {
     ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "photon", signal: stop.signal, maxLength: 3000,
     mapFile: chatMap,
     // Kept on disk until answered (B-10): a restart resumes what never started and reports what was running.
     queueFile: path.join(app.config.dataDir, "photon-queue.json"),
-    taskInstructions: (_chat, n) => photonCapabilityBrief() + (n !== undefined && asVoiceNote.has(n) && app.voice.speechEngine() ? "\n\n" + VOICE_NOTE_HINT : ""),
+    taskInstructions: (_chat: string, n?: number) => photonCapabilityBrief() + (n !== undefined && asVoiceNote.has(n) && app.voice.speechEngine() ? "\n\n" + VOICE_NOTE_HINT : ""),
     callInvite: () => app.calls.invite(),
     // The PC kill switch and its status, only from the owner's own chat (ADR-0181).
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
