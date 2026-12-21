@@ -34,6 +34,11 @@ on:
       - "test/unit/env-file.test.ts"
       - "test/unit/failure-injection.test.ts"
       - "test/fixtures/inject-child.ts"
+      # The site builder's real-browser tests are the slowest Windows tests; a change to them or to the browser code
+      # they drive must be seen on Windows before main (E-1042: main went red there with no pull request run).
+      - "src/sitebuilder/**"
+      - "src/browser/**"
+      - "test/unit/sitebuilder-*.test.ts"
 
 permissions:
   contents: read
