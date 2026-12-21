@@ -38,6 +38,10 @@ Format:
 - Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
 - Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
 
+## 2026-12-21: IMPEX stops to wait for "continue" and other annoyances (Claude Code, branch claude/project-thread-0c1gje, draft PR; ADR-0300, E-1100..E-1103)
+- Changed: `src/brain/hesitation.ts` (coding verbs are work, `waitsForGoAhead`, `GO_AHEAD_NUDGE`), `src/brain/agent.ts` (go-ahead pauses sent back up to 3 times, limit stop says "say continue"), `src/http/web/app.js` + `app.css` (sign-in card takes the access key, no red bubble), Google tool error texts and the capability report (Settings, Connectors, not a terminal).
+- Verified: new tests `go-ahead-pause.test.ts` (scripted model; the two behaviour tests fail on main) and `signin-key.test.ts`; headless Chrome against `npm run serve` for the card (wrong key, right key, no page error); `npm run check` result in the PR. Mocked models only; nothing live, nothing deployed.
+- Not verified: that real free models now finish more jobs in one go (needs `eval:coding:live` on the PC). Open: interrupted tasks are not resumed by themselves after a restart (ADR-0300 says why). Next free: E-1104 in this block (E-1100..E-1139), ADR 0301 (block 0300..0309).
 ## 2026-12-18: red Windows site-builder tests on main (Claude Code, branch claude/project-thread-eyo9zx, draft PR; ADR-0290, E-1040..E-1042)
 - Changed: `src/sitebuilder/runner.ts` (`navMark`/`settle`/`reload`, `navigate` ends when the browser is gone), `flows.ts` (every step that can open a page waits for it), `.github/workflows/windows.yml` (site-builder paths), new `test/unit/sitebuilder-e1040.test.ts`.
 - Root causes (measured on Linux with a local server, no timeout raised, no test skipped): a click's next step read the new page half parsed; a stop that fell inside the 20/30 s load wait waited it out although Chrome was dead after 14 ms.
