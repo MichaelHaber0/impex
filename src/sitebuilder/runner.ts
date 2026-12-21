@@ -110,7 +110,7 @@ export class SiteBrowser {
       return new SiteBrowser(proc, port, browser, profile, o.ports ?? []);
     } catch (e) {
       try { proc.kill("SIGKILL"); } catch { /* gone */ }
-      fs.rmSync(profile, { recursive: true, force: true });
+      await dropProfile(profile);
       throw e;
     }
   }
@@ -154,8 +154,17 @@ export class SiteBrowser {
     if (this.proc.exitCode === null && this.proc.signalCode === null) {
       await new Promise<void>((r) => { const t = setTimeout(() => { try { this.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); this.proc.once("exit", () => { clearTimeout(t); r(); }); });
     }
-    fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    await dropProfile(this.profile);
   }
+}
+
+/**
+ * Removes a browser's throwaway profile. On Windows its helper processes hold files a moment after the browser itself has
+ * ended (EPERM), so this tries for some seconds; a folder that still cannot go is left in the temp folder. A finished check
+ * never fails over its cleaning up (E-1187).
+ */
+async function dropProfile(profile: string): Promise<void> {
+  try { await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); } catch { /* the system clears its temp folder */ }
 }
 
 export class PageSession {
