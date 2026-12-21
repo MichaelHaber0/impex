@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pcBridgeTool } from "../../src/bridge.ts";
 import { createPcControl, CONSENT_BASIS } from "../../src/pc-control.ts";
-import { createPhoneFiles, forbiddenPcFile, pcFilesIn } from "../../src/pc-files.ts";
+import { createPhoneFiles, forbiddenPcFile, ownDirSpellings, pcFilesIn } from "../../src/pc-files.ts";
 import { NotAttempted } from "../../src/tools/outcome.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-pc-control-"));
@@ -272,6 +272,38 @@ test("paths in a report: spaces inside, a sentence after, never a key or a crede
   assert.ok(forbiddenPcFile("C:\\Users\\M\\OneDrive\\Desktop\\impex-core\\data\\log.jsonl"));
   assert.ok(!forbiddenPcFile("C:\\Users\\M\\OneDrive\\Desktop\\impex-core\\data\\screenshots\\a.png"));
   assert.ok(forbiddenPcFile("C:\\a\\..\\b.png"));
+});
+
+test("E-1011: IMPEX's own data folder is forbidden by where it is, not by what its parent is called", async () => {
+  // The rule by name (`impex*\\data\\`) missed a data folder moved elsewhere (IMPEX_DATA_DIR, the S-06 "off OneDrive" move).
+  const own = ["D:\\Stores\\agent-state"];
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-state\\tasks.jsonl"), "name rule alone cannot know the folder");
+  assert.ok(forbiddenPcFile("D:\\Stores\\agent-state\\tasks.jsonl", own));
+  assert.ok(forbiddenPcFile("d:/stores/Agent-State/sub/notes.txt".replace(/\//g, "\\"), own), "case and slash spelling do not matter");
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-state\\screenshots\\a.png", own), "screenshots stay sendable");
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-state-old\\a.png", own), "a folder that only starts with the same letters is not inside it");
+  assert.ok(!forbiddenPcFile("D:\\Stores\\agent-statement.pdf", own));
+  const files = createPhoneFiles({
+    ownDirs: own,
+    realpath: async (p) => p.includes("shortcut") ? "D:\\Stores\\agent-state\\vault.json" : p,
+    stat: async () => ({ isFile: () => true, size: 5 }),
+    read: async () => Buffer.from("x"),
+  });
+  // `.json` is an extension a report's path can carry (`.jsonl` is not matched at all), so this really tests the folder rule.
+  assert.equal(files.offer("see D:\\Stores\\agent-state\\tasks.json and D:\\Desk\\shortcut.txt and D:\\Desk\\fine.txt"), 2, "the own-folder file is not offered, the other two are");
+  assert.equal((await files.take("D:\\Stores\\agent-state\\tasks.json")).status, 404, "never even offered");
+  assert.equal((await files.take("D:\\Desk\\fine.txt")).status, 200);
+  assert.equal((await files.take("D:\\Desk\\shortcut.txt")).status, 403, "a link into the data folder is refused");
+});
+
+test("E-1013: a data folder reached through a junction is forbidden under both spellings", async () => {
+  // `ownDirSpellings` gives the folder as configured and as the disk resolves it (a leftover OneDrive link, a junction).
+  const resolved = ownDirSpellings("C:\\Users\\M\\impex\\data", () => "D:\\Stores\\agent-state");
+  assert.deepEqual(resolved, ["C:\\Users\\M\\impex\\data", "D:\\Stores\\agent-state"]);
+  assert.deepEqual(ownDirSpellings("C:\\x\\data", () => { throw new Error("gone"); }), ["C:\\x\\data"], "an unreadable folder keeps the configured spelling");
+  assert.deepEqual(ownDirSpellings("C:\\x\\data", (d) => d), ["C:\\x\\data"], "no duplicate when both are the same");
+  assert.ok(forbiddenPcFile("D:\\Stores\\agent-state\\notes.txt", resolved), "the real path is forbidden although the config names the link");
+  assert.ok(forbiddenPcFile("C:\\Users\\M\\impex\\data\\notes.txt", resolved));
 });
 
 test("the PC gives only a file its report named, only for a while, and never a forbidden or a huge one", async () => {
