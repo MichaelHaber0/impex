@@ -1132,7 +1132,8 @@
      "test/unit/sitebuilder-images.test.ts",
      "test/unit/sitebuilder-e741.test.ts",
      "test/unit/sitebuilder-live-fixes.test.ts",
-     "test/unit/sitebuilder-quality-loop.test.ts"
+     "test/unit/sitebuilder-quality-loop.test.ts",
+     "test/unit/sitebuilder-e1040.test.ts"
     ]
    },
    "gaps": "Built, mocked model plus real headless Chrome. The first live run on the owner's PC FAILED (docs/evals/live-pc-2026-12-13.md): the free model could not finish a small shop in 18 minutes; four tool-side defects it exposed are fixed. No generated backend or database, no deploy, no Lighthouse (E-734), pictures only by stub-tested Commons code, accessibility is automated (accessibility tree, link-purpose check and a screen-reader style readout of the first page), not a real screen reader. Picture credits are hash-sealed against model rewrites.",

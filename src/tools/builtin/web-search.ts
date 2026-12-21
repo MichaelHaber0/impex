@@ -76,7 +76,9 @@ const input = z
 export const searchTiming = { gapMs: 1500, retryDelayMs: 2000 };
 
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const UNAVAILABLE = "Use fetch_url on a known site (e.g. wikipedia.org, hebcal.com) instead of searching again.";
+// E-95 (E-1012): the old text sent the model to "a known site", and live it guessed a dozen page addresses that answered 404.
+// Say what is true: search is down, a page can be read only from an address Michael gave or one a result showed.
+const UNAVAILABLE = "Do not guess page addresses and do not search again for now. Read only an address Michael gave or one a search result showed; if none is left, tell Michael plainly that web search is not working from this computer and name what you could not look up.";
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
