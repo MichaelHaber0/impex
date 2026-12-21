@@ -165,6 +165,7 @@ export async function ask(api: Api, text: string, limitMs: number, fetchFn: Fetc
   });
   if (res.status !== 200 || !res.body) throw new Error(`/v1/messages answered HTTP ${res.status}`);
   let buffer = "";
+  const utf8 = new TextDecoder(); // keeps a character that is split between two chunks
   let reply: Reply | undefined;
   let error: string | undefined;
   const take = (line: string) => {
@@ -175,7 +176,7 @@ export async function ask(api: Api, text: string, limitMs: number, fetchFn: Fetc
     if (ev.type === "error") error = String(ev.error ?? "error");
   };
   for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-    buffer += Buffer.from(chunk).toString("utf8");
+    buffer += utf8.decode(chunk, { stream: true });
     let nl;
     while ((nl = buffer.indexOf("\n")) >= 0) { take(buffer.slice(0, nl)); buffer = buffer.slice(nl + 1); }
   }
