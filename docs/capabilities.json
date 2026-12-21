@@ -1340,15 +1340,21 @@
    "checks": {
     "units": [
      "test/unit/bizops-analyses.test.ts",
-     "test/unit/bizops-tools.test.ts"
+     "test/unit/bizops-tools.test.ts",
+     "test/unit/bizops-exports.test.ts"
     ]
    },
    "issues": [
     "E-850",
     "E-851",
-    "E-856"
+    "E-852",
+    "E-854",
+    "E-856",
+    "E-970",
+    "E-972",
+    "E-973"
    ],
-   "gaps": "Deterministic code on synthetic fixtures only; never run on a real export, price extraction untested on real shop pages, nothing connects to a live data source, and nothing is changed, sent or paid by design."
+   "gaps": "Deterministic code on synthetic fixtures only, now also modelled on real export shapes (bank debit/credit, a shop's orders export, an accounting report) and shop page markup (JSON-LD, split prices); never run on a real export of the owner's (E-856) or a real shop page, nothing connects to a live data source, and nothing is changed, sent or paid by design."
   },
   {
    "id": "product-maintenance",

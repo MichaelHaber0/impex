@@ -164,11 +164,11 @@ test("competitor page extraction and diff: prices by name, ranked changes, quote
   const page = extractPage(html);
   assert.equal(page.title, "Shop & Co");
   assert.deepEqual(page.headlines, ["Spring sale"]);
-  assert.deepEqual(page.items.map((i) => [i.name, i.price]), [["Blue mug", 1200], ["Red mug", 1350], ["Teapot", 2490]]); // $1,200 is ambiguous: left out
+  assert.deepEqual(page.items.map((i) => [i.name, i.price]), [["Blue mug", 1200], ["Red mug", 1350], ["Teapot", 2490], ["Big box", 120_000]]); // E-850: with $ the comma separates thousands
   const prev: Snapshot = { url: "https://shop.example/", host: "shop.example", fetchedAt: "2026-12-01T00:00:00.000Z", ok: true, title: "Shop & Co", headlines: ["Spring sale"], items: page.items };
   const next: Snapshot = { ...prev, fetchedAt: "2026-12-08T00:00:00.000Z", title: "Shop & Co - Winter", headlines: ["Winter sale"], items: [{ name: "Blue mug", price: 1500, raw: "$15.00" }, { name: "Teapot", price: 2490, raw: "" }, { name: "Kettle", price: 3000, raw: "" }] };
   const changes = diffSnapshots(prev, next);
-  assert.deepEqual(changes.map((c) => c.kind), ["price", "removed", "added", "title", "headline added", "headline removed"]);
+  assert.deepEqual(changes.map((c) => c.kind), ["price", "removed", "removed", "added", "title", "headline added", "headline removed"]);
   assert.equal(changes[0]!.pctChange, 25); assert.equal(changes[0]!.score, 75);
   assert.equal(changes[0]!.text, `price of "Blue mug": 12.00 -> 15.00 (+25.0%)`);
   assert.equal(diffSnapshots(prev, { ...next, ok: false, error: "HTTP 503" })[0]!.kind, "unreachable");

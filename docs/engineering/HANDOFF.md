@@ -66,6 +66,12 @@ Format:
 - Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
 - Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
 
+## 2026-12-16: business analyses on real-shaped exports (Claude Code, branch claude/project-thread-9w33u6, draft PR)
+- Changed: `src/bizops/` (reader `readTable`: header aliases per analysis, `columns` maps, header below title lines, Debit/Credit as one amount, per-file month/day dates and `dateFormat`, shop line-item rows folded or filled; `ledgerSign`; cancelled orders; competitor JSON-LD, split and raised-cent prices, `$1,200`, renames; linear element stripping E-970); `readCsvRecords` in `src/business-os/csv.ts` (physical lines, E-852; `readCsv` contract kept). ADR-0270 amended.
+- Verified: `test/unit/bizops-exports.test.ts` on three synthetic shapes (bank debit/credit, a Shopify-layout orders export, an accounting "transaction detail" report) with exact numbers; old bizops tests kept (three expectations changed on purpose: `$1,200` now read, clearer error texts). `npm run check` result in the PR.
+- Not verified: any real export of the owner's (E-856) or a real shop page; mocked only.
+- Open: E-971 (shared `htmlToText` is quadratic on unclosed scripts, outside this area), E-972 (currency per line), E-973 (double listing). Next free in block: E-974.
+
 ## 2026-12-16: weak models never give the last word (Claude Code, branch claude/project-thread-9n2kkm, ADR-0285, E-99, E-325, E-374)
 - Why: item 6 of the 2026-12-16 plan. Each issue reproduced first: `weak-last-word.test.ts` (routing, small-model reply, false "verified" leading) and `goal-program-check.test.ts` (a goal that only ran `Start-Process` ended `done`) failed on main, as did two new `eval:reliability` scenarios.
 - Changed: `src/brain/agent.ts` (`ACTS` in `effortFor`; `effort: "high"` after the first tool step; `draftBy`; `recordFirst` on the normal end, the limit exits and the failed-verification exit), `src/brain/evidence.ts` (`withoutPassClaims`, `recordAccount`, `recordFirst`, `smallModelNote`, `writesSource`), `src/brain/code-modes.ts` (`exercisesProgram`), `src/goals/acceptance.ts` (`programState`, `PROGRAM_UNEXERCISED`), `src/goals/worker.ts` (gate before the checklist gate), `src/goals/store.ts` (`program`, `programRefusals`). The router is not edited.
