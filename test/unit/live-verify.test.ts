@@ -266,6 +266,9 @@ test("args: flags are parsed, an unknown check or a bad limit is refused with th
   for (const none of [["--only", ","], ["--only", " "], ["--only"]]) assert.throws(() => parseArgs(none), /--only needs at least one check/, "a run that checks nothing must not exit 0 (E-1185)");
   assert.throws(() => parseArgs(["--only", "nope"]), /Unknown check: nope.*node-version/);
   assert.throws(() => parseArgs(["--limit-min", "0"]), /1 to 120/);
+  // A forgotten value would check this computer's copy while the owner believes the server was checked.
+  for (const none of [["--url"], ["--url", "--report"], ["--url", ""]]) assert.throws(() => parseArgs(none), /--url needs a value/);
+  for (const none of [["--limit-min"], ["--limit-min", "--quick"]]) assert.throws(() => parseArgs(none), /--limit-min needs a value/);
   assert.equal(CHECK_IDS.length, 9);
 });
 

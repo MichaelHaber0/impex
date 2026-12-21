@@ -441,7 +441,14 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
     inputExample: '{"file":"customers.csv","steps":[{"op":"dedupe","by":["email"]},{"op":"filter","column":"state","is":"=","value":"NY"},{"op":"sort","by":"revenue","desc":true}],"show":10}; ops: clean, filter, dedupe, select, drop, rename, sort, group, fill, join, limit, categorize; steps is a list, not text',
     // Cells are text other people wrote when the file was downloaded or came from outside (E-175, E-1030); Michael's own files and csv text the model composed are not.
     untrustedOutput: true,
-    untrustedFor: (i) => [i.file, ...(i.steps ?? []).map((s: { op: string; file?: string }) => (s.op === "join" ? s.file : undefined))].some((f) => typeof f === "string" && thirdPartyIn(opts.workspace, resolve(f))),
+    untrustedFor: (i) => {
+      // Whatever shape the model sent: this guard must never throw, and a doubt counts as outside text.
+      let raw: unknown = i.steps;
+      if (typeof raw === "string" && raw.length <= 200_000) { try { raw = JSON.parse(raw); } catch { /* not a list: no join file to read */ } }
+      const steps: unknown[] = Array.isArray(raw) ? raw : [];
+      const joined = steps.map((s) => (s && typeof s === "object" && (s as { op?: unknown }).op === "join" ? (s as { file?: unknown }).file : undefined));
+      return [i.file, ...joined].some((f) => typeof f === "string" && thirdPartyIn(opts.workspace, resolve(f)));
+    },
     input,
     async run(i) {
       // A list the model put together (seen live, 2026-12-03: with no file tool on the server, a lead list could not be saved).
