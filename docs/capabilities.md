@@ -307,6 +307,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   no blocker or major finding; with no browser it reads files only and says so; the browser refuses downloads and can reach only the preview), `site_package`
   (refuses an untested, partial, files-only or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
   The deliverable gate reads its record. Tested with a real Chrome and scripted models; no live model, no deployment (E-733, E-737).
+  A flow step that opens another page waits for it to load, and a stop ends the check at once, not after the load time limit (ADR-0290, E-1040, E-1041).
 
 ## Public service for other people (off)
   Added after the first live run (ADR-0271, ADR-0272, E-736, E-739, E-741, E-860, E-881..E-885): an automatic crawl (dead links, dead buttons, errors
