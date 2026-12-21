@@ -307,3 +307,33 @@ export const UI_GATE_MAX = 4;
 
 /** Said at the end of the answer when the app check still had not passed after UI_GATE_MAX tries. */
 export const UI_UNVERIFIED = "\n\n(Not verified in the app: ui_check has not passed since the last change, so this may not work yet.)";
+
+// ---------------------------------------------------------------- a run that exercised the program (E-374, ADR-0285)
+// Run 4 of the game benchmark: the packaged exe went straight to GAME OVER while the goal's report said "verified", and the
+// verification was that the process was still alive a few seconds after Start-Process. Starting a program, or seeing it in a
+// process list, proves nothing about what it does. What counts: a test runner that passed, or the program run in the
+// foreground to its end with exit code 0, something printed and no crash text in what came back.
+const TEST_RUNNER = /\b(?:npm (?:run )?(?:test|t)\b|npx (?:vitest|jest|mocha)\b|node --test\b|pytest\b|python3? -m (?:pytest|unittest)\b|cargo test\b|go test\b|dotnet test\b|make (?:test|check)\b|deno test\b|bun test\b)/i;
+/** Starts a program and returns at once, or only looks at the process list. */
+const DETACHES = /\b(?:Start-Process|saps|Invoke-Item|nohup|setsid|disown|Get-Process|gps|tasklist|pgrep|pidof|Wait-Process)\b|(?:^|[;|\n]\s*|&&\s*)(?:cmd(?:\.exe)?\s+\/c\s+)?start\s|[^&\s]\s*&\s*(?:$|\n|;)|\bps\s+(?:aux|-e)/i;
+const PROGRAM = /(?:^|[;|(\n]\s*|&&\s*)(?:&\s*)?(?:python3?|py|node|deno(?:\s+run)?|bun|ruby|php|java\s+-jar|bash|sh|pwsh|powershell(?:\.exe)?)\s+(?:--?[\w-]+(?:=\S+)?\s+)*["']?[^\s"';|&]+\.(?:py|[cm]?[jt]s|rb|php|jar|sh|ps1)\b|\b(?:dotnet|cargo|go)\s+run\b|(?:^|[;|\n]\s*|&&\s*)(?:&\s*)?["']?(?:[\w.:\\/~ -]*[\\/])?[\w.-]+\.exe\b|(?:^|[;|\n]\s*|&&\s*)\.\/[\w.-]+/i;
+const CRASHED = /\bTraceback \(most recent call last\)|\bUnhandled\b|\bException\b|\bError:|\bpanic:|\bSegmentation fault\b|\bfatal error\b/i;
+
+/**
+ * A step whose result shows the program itself ran and behaved: a passing test run (run_checks kind test, self_check, a
+ * workspace run, a test runner command), or a foreground run of the program that exited 0 and printed something without a
+ * crash. Not: a typecheck, a build, a syntax check, a program started in the background, a process list.
+ */
+export function exercisesProgram(s: StepRecord): boolean {
+  if (!s.ok || s.denied || s.approved === false) return false;
+  const i = inputOf(s);
+  if (s.tool === "run_checks") return String(i.kind ?? "test") === "test" && /^PASSED/.test(s.output);
+  if (s.tool === "self_check") return /^PASSED/.test(s.output);
+  if (s.tool === "workspace_run") return true;
+  if (!COMMAND_TOOLS.has(s.tool) || !/^exit code 0\b/.test(s.output)) return false;
+  const command = shellCommand(s);
+  if (DETACHES.test(command)) return false;
+  if (TEST_RUNNER.test(command) && isTestCommand(command)) return true;
+  const printed = s.output.replace(/^exit code 0\b[^\n]*\n?/, "").trim();
+  return PROGRAM.test(command) && printed.length > 0 && !CRASHED.test(printed);
+}

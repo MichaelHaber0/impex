@@ -25,7 +25,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   all rest); several models per provider chosen from its own list; usage-based switching before the limit
   (`IMPEX_SWITCH_AT`, ADR-0031); keyless endpoints (OVHcloud, LLM7, Pollinations; `IMPEX_KEYLESS`); keys pasted on the
   Models page (`data/model-keys.json`); the `models` tools, `add_model_key` and the `get-a-free-api-key` skill.
-- Hard requests go to the stronger free models first (`isWeakModel`, ADR-0086).
+- Hard requests go to the stronger free models first (`isWeakModel`, ADR-0086); so do a task's calls after its first tool step and
+  jobs that send, schedule or notify (ADR-0285, E-99; mocked only).
 - Model scout (ADR-0089, `src/models/scout.ts`, `IMPEX_MODEL_SCOUT`, `npm run models:scout`): every free provider's list is
   judged (free, terms, chat, tools, context), new models get a live tool-call test within a per-provider budget, verified ones
   become the rotation, dead ones leave; NVIDIA and NVIDIA-hosted free models are excluded as evaluation-only
@@ -87,12 +88,14 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   and one of them was a whole check, not a run of only some tests, run so that a failure shows in its exit code (E-130);
   a workspace's writes are code changes and its sandbox runs are checks, and a passing run whose script, written in the task,
   never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
-  `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
+  `src/brain/evidence.ts`); an answer that says checks passed against that record loses that sentence and the reply opens with
+  what the record shows (E-123, E-325, `recordFirst`, ADR-0285); a small model's reply to a task that acted opens with the
+  record's one-line-per-action account (E-99); a
   reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
   an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `NotAttempted`:
   no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
   wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
-  never replay; `npm run eval:reliability` (45 scenarios).
+  never replay; `npm run eval:reliability` (47 scenarios).
 - Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
   from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
   not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps
@@ -245,7 +248,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   continuation of the same task (`HandleOptions.resume`), so the replay guard sees what it did; three deaths in a row stop the
   goal; waits grow (5 to 60 min); done needs a successful step and no unknown outcome; a tool
   call ends when its task is stopped even if it ignores its signal; goals.json is flushed and keeps `goals.json.bak`.
-- Goal acceptance (ADR-0183, `src/goals/acceptance.ts`, `worker.ts`; draft PR, not merged): a goal whose objective points at a specification file cannot end `done` until the project holds a checklist covering the spec's requirement count with every box ticked (checklists are found by file change time, so a shell-written one counts); a fresh audit session then re-checks the ticks and can only reopen them; if the audits are used up with refutations standing, the goal is `blocked` with "Not verified: ...", never done. `shared/known-folders.ts` resolves "the Desktop" through the shell (OneDrive-redirected). Evidence: game benchmark runs 1 to 5 (`docs/evals/game-benchmark/`); verified live on free models, mocked in `goal-acceptance.test.ts`. Not verified: that the audit catches a program that runs but misbehaves (E-374).
+- Goal acceptance (ADR-0183, `src/goals/acceptance.ts`, `worker.ts`; draft PR, not merged): a goal whose objective points at a specification file cannot end `done` until the project holds a checklist covering the spec's requirement count with every box ticked (checklists are found by file change time, so a shell-written one counts); a fresh audit session then re-checks the ticks and can only reopen them; if the audits are used up with refutations standing, the goal is `blocked` with "Not verified: ...", never done. `shared/known-folders.ts` resolves "the Desktop" through the shell (OneDrive-redirected). Evidence: game benchmark runs 1 to 5 (`docs/evals/game-benchmark/`); verified live on free models, mocked in `goal-acceptance.test.ts`. A goal that wrote program source is also not done until a test or a foreground run of the program exercised it after its last change; a program only started (`Start-Process`) or seen in the process list never counts; two refusals, then `blocked` (E-374, ADR-0285, `goal-program-check.test.ts`, mocked only). Not verified: that the run's output was the right one (E-951).
 - Recovery proof, emergency stop and ops view (ADR-0200, `docs/decisions/0200-durable-missions-recovery-and-the-emergency-stop.md`; mocked model, real process kills, not deployed): `test/unit/failure-injection.test.ts` kills real child processes with SIGKILL (ledger and goal-store writes, a goal's payment, a reminder's delivery) and shows nothing acknowledged is lost and a paid action is not repeated after the restart. The sent-mail ledger now survives a damaged file (E-460); a one-off plain reminder is delivered at least once (E-462). Emergency stop (`src/shared/halt.ts`, `data/halt.json`, `POST /v1/halt`, `/halt`, `/unhalt`): refuses every tool that is not read-only at the tool boundary, starts no goal session or scheduled model run, cuts a running goal session off (carried on after the resume), fails closed when its file is damaged. `GET /v1/ops` and `/ops`: missions, queue, dead letters, cost, stop. Log lines inside a goal session or scheduled run carry `goal`/`round`/`job`. `node scripts/perf-baseline.ts` times the local state code. Not verified: a real 24-hour goal, the deployed PC process killed, the emergency stop from iMessage.
 - Goals that last a day or more (ADR-0182, `docs/decisions/0182-goals-that-last-a-day.md`; mocked tests only, not deployed):
   100 sessions (`IMPEX_GOAL_ROUNDS`, up to 500), a wall-clock allowance (`IMPEX_GOAL_HOURS` default 72, or `max_hours` on

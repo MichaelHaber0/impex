@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Weak models never give the last word: record-led reply, strong-first after a tool step, goal program gate (plan item 6, ADR-0285, E-99, E-325, E-374, E-950, E-951) | Claude | review | branch `claude/project-thread-9n2kkm`; `test/unit/{weak-last-word,goal-program-check}.test.ts`, 2 `eval:reliability` scenarios; mocked only, not deployed |
 | Plan item 3: a free private-safe route that fits (small-window requests, ADR-0282, E-255, E-419, E-420; E-920..E-924) | Claude | review | branch `claude/project-thread-n9bpj6`, draft PR; `test/unit/small-window.test.ts`, `prompt-size.test.ts`, `eval:playbooks --small-window`; mocked only; next: Groq live check on the PC |
 | Lookups that print others' text taint the task (E-175 as E-1030), tool input help (E-327 as E-1031), vault hardening proposal (E-444, ADR-0289) | Claude | review | branch `claude/project-thread-q9lirj`, draft PR; `taint-lookups.test.ts`, `tool-input-help.test.ts`; mocked only; E-444 is words only, waits on the owner |
 | Plan item 2: safety code and paths the tools may not write (E-441, E-445, E-446, E-326; E-910..E-914; ADR-0281) | Claude | review | draft PR #165, branch `claude/project-thread-b7ne6d`; `test/unit/protected-writes.test.ts`, benchmark `security.writing-tools-never-change-safety-code`; mocked only, not deployed |
