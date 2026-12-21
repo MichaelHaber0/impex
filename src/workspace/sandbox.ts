@@ -150,18 +150,34 @@ export function sandboxArgs(o: { filesDir: string; memoryMb: number; kind: "node
   return [...base, "--", o.entry!, ...(o.args ?? [])];
 }
 
+/**
+ * Whether this Node has the fix for CVE-2025-55130 (crafted relative symlinks escape `--allow-fs-read`/`--allow-fs-write`):
+ * 24.13.0, 25.3.0 or newer (nodejs.org, security release of 2026-01-13). Older Node lines have no stable permission model
+ * for IMPEX's purposes. Anything unreadable counts as unpatched (E-454).
+ */
+export function permissionModelPatched(version: string): boolean {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!m) return false;
+  const major = Number(m[1]), minor = Number(m[2]);
+  if (major === 24) return minor >= 13;
+  if (major === 25) return minor >= 3;
+  return major > 25;
+}
+
 export class NodePermissionBackend implements SandboxBackend {
   readonly id = "node-permission";
   readonly cost = "free" as const;
   private readonly node: string;
+  private readonly nodeVersion: string;
   private readonly limiter: RunLimiter;
   private readonly memory: MemoryProbe;
   private readonly pollMs: number;
   private readonly quotaBytes: (ws: Workspace) => number;
   private checked?: BackendStatus;
 
-  constructor(o: { limiter?: RunLimiter; memoryProbe?: MemoryProbe; pollMs?: number; node?: string; quotaBytes?: (ws: Workspace) => number } = {}) {
+  constructor(o: { limiter?: RunLimiter; memoryProbe?: MemoryProbe; pollMs?: number; node?: string; quotaBytes?: (ws: Workspace) => number; nodeVersion?: string } = {}) {
     this.node = o.node ?? process.execPath;
+    this.nodeVersion = o.nodeVersion ?? process.versions.node;
     this.limiter = o.limiter ?? new RunLimiter();
     this.memory = o.memoryProbe ?? defaultMemoryProbe;
     this.pollMs = o.pollMs ?? 500;
@@ -170,8 +186,7 @@ export class NodePermissionBackend implements SandboxBackend {
 
   status(): BackendStatus {
     if (this.checked) return this.checked;
-    const [major, minor] = process.versions.node.split(".").map(Number) as [number, number];
-    if (major < 24 || (major === 24 && minor < 0)) return (this.checked = { state: "unsupported", reason: `Node ${process.versions.node} has no stable permission model; Node 24 or newer is needed.` });
+    if (!permissionModelPatched(this.nodeVersion)) return (this.checked = { state: "unsupported", reason: `Node ${this.nodeVersion} is not safe for the permission sandbox (CVE-2025-55130: crafted symlinks escape it, fixed in 24.13.0 and 25.3.0); update Node to 24.13.0 or newer.` });
     if (!fs.existsSync(PRELOAD)) return (this.checked = { state: "failed", reason: "The sandbox preload file is missing." });
     // One real probe: a sandboxed process must be refused a read outside its folder.
     const probe = spawnSync(this.node, ["--permission", `--allow-fs-read=${path.dirname(PRELOAD)}`, "-e", "try{require('fs').readdirSync(require('path').parse(process.cwd()).root);process.exit(3)}catch(e){process.exit(e.code==='ERR_ACCESS_DENIED'?0:4)}"], { env: process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}, windowsHide: true, timeout: 15_000 });
