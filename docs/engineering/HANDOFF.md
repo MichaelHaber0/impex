@@ -17,6 +17,32 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-21: review fixes for the merged QA pass (Claude Code, branch claude/qa-review-fixes-1221, draft PR; ADR-0291)
+- Why: the automated reviews of PR 180 arrived while it was merging. Real: `\\?\` prefix let a moved data folder's files through `forbiddenPcFile` (fixed, test failed before); probe used `URL.pathname` (Windows) and fetch folded `/../` (now `fileURLToPath` and a raw `http.request`); the junction symlink type on Windows; DEL/NEL address assertions; `.bak` assertion. Rejected with evidence: "late rejection crashes `settleWithin`" (Promise.race already handles it; test added, passes before and after).
+- Verified: tsc clean, qa-fuzz + boot-wait + pc-control tests, `qa:probe` 25/25. Not done: a boot-level test of `boot.ts` (the 72 s to 16 s real-boot measurement stands in; needs a refactor to test cheaply).
+
+## 2026-12-21: review fix for PR 175 phone-file rule, E-1013 (Claude Code, branch claude/project-thread-96ydxr-review, draft PR)
+- Changed: `ownDirSpellings` (data folder as configured and as the disk resolves it) in `src/pc-files.ts`, used in `src/http/server.ts`; the E-1011 test now uses `.json` and counts what `offer` returns (the first version passed vacuously).
+- Verified: new test failed first (missing export); `pc-control`, typecheck, docs test here; `npm run check` in the PR. Not verified: a real junction on the PC.
+
+## 2026-12-20: QA and audit pass, fuzz + real-server probe, E-1043..E-1045 (Claude Code, branch claude/project-thread-ce8hl3, draft PR; ADR-0291)
+- Changed: `test/unit/qa-fuzz.test.ts` (6 seeded properties), `scripts/qa-http-probe.ts` (`npm run qa:probe`, `qa:fuzz`), `src/shared/address.ts` (control characters), `src/pc-files.ts` (Windows folding), `src/cli/boot.ts` + `boot-wait.ts` (15 s tool-server budget), `docs/qa.md`, `.claude/skills/impex-verify`, `IMPEX_QA_REPORT.md`.
+- Verified (mocked/local): `npm run check` 3,230 tests, 3,224 pass, 0 fail, 6 skipped; probe 25/25; boot to /health 72 s to 16 s on a real server with a stalled `npx`.
+- Not verified / assumed: no model, PC, iMessage, Telegram, email, voice or public line was reached; nothing live; E-1045 not re-measured on the PC.
+- Open: owner runs `npm run live:verify` on the PC; deploy needs the owner's word. Next free: E-1046, ADR 0292.
+
+## 2026-12-18: red Windows site-builder tests on main (Claude Code, branch claude/project-thread-eyo9zx, draft PR; ADR-0290, E-1040..E-1042)
+- Changed: `src/sitebuilder/runner.ts` (`navMark`/`settle`/`reload`, `navigate` ends when the browser is gone), `flows.ts` (every step that can open a page waits for it), `.github/workflows/windows.yml` (site-builder paths), new `test/unit/sitebuilder-e1040.test.ts`.
+- Root causes (measured on Linux with a local server, no timeout raised, no test skipped): a click's next step read the new page half parsed; a stop that fell inside the 20/30 s load wait waited it out although Chrome was dead after 14 ms.
+- Verified: the four new tests fail on main (Windows message, 30 s) and pass; stop sweep at twelve moments under 200 ms; `npm run check` and the Windows workflow results are in the PR. Real headless Chrome, no model.
+- Not verified: the owner's PC; `crawl.ts` clicks and reads after a fixed 220 ms (not seen failing).
+
+## 2026-12-18: drafts on auto, real data folder for phone files, honest search failure (Claude Code, branch claude/project-thread-96ydxr, draft PR; ADR-0287, E-1010..E-1012)
+- Changed: `Tool.draftOnly` + `governor.ts` + `email_draft` (E-97); `forbiddenPcFile`/`createPhoneFiles` `ownDirs` from `config.dataDir` in `src/pc-files.ts`, `src/http/server.ts` (E-448); `UNAVAILABLE` text in `web-search.ts` (E-95).
+- Verified: each new test failed first (`email-tools`, `pc-control`, `web-search` unit tests); `npm run check` result in the PR. Mocked only.
+- Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
+- Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
+
 ## 2026-12-18: taint for the lookups of E-175, tool input help for E-327, vault proposal for E-444 (Claude Code, branch claude/project-thread-q9lirj, draft PR; E-1030, E-1031, ADR-0289)
 - Changed: `data_table`, `list_dir`, `directions`, `air_quality`, `market_price` now mark their output untrusted (the two file tools by place, `thirdPartyIn` in `trust.ts`); four lookups stay trusted with the reason pinned in `taint-guard.test.ts`. `registry.ts`: a JSON text for an array or object is parsed on read-only tools; `Tool.inputExample` ends an invalid-input error (data_table has one). New `docs/decisions/0289-vault-hardening-proposal.md` (proposal only, no code).
 - Verified (mocked only): `taint-lookups.test.ts` fails 3 of 4 and `tool-input-help.test.ts` 3 of 5 without the fix; `npm run check` result is in the PR.
@@ -28,6 +54,7 @@ Format:
 - Verified: new tests red on main febbc70 (reliability `invented-recipient-*` 0/2; E-131 cases allow on main, script in the PR), green here; `npm run check` result in the PR. Fixtures in seven older test files named addresses nobody gave: their requests now name them (assertions unchanged).
 - Independent review (fresh agent) of the first version: 2 P1 (partial ASCII match, echoed model input), 4 P2, 1 P3; all reproduced and fixed with tests (E-900..E-906).
 - Not verified: anything live (scripted models, fake mail tools). Open: E-907 (old model-written memory notes, "bob @ x.com", internationalized addresses, phone numbers, non-contact names). Deploy: set `IMPEX_OWNER_EMAILS` on the PC for "send me" after outside text.
+
 ## 2026-12-10: outbound mail through Brevo instead of Resend, ADR-0177 (Claude Code, branch claude/project-thread-55eogb, draft PR)
 - Changed: `src/billing/mail-broker.ts` (Brevo `v3/smtp/email`, one pool with the sign-up codes capped at 280 a day, headroom for codes, free-plan and domain checks against Brevo itself, sender registration, per-account address binding, idempotency records), `mail-store.ts` (SQLite), `broker-index.ts`, `src/public/mail/send-limits.ts` (attachment types, safe names), `tools.ts` (`forward_id`), `store.ts` (a sent message takes Brevo's Message-ID so replies thread), caps 180/day 5,400/month, settings rows (Resend rows removed), `docs/native-email.md`, ADR-0177, issues E-335..E-340.
 - Verified: `mail-broker-brevo.test.ts` (10, request shape, 401/402/403/429/5xx/lost, quota pool, impersonation, injection, idempotency, registration) and `mail-service.test.ts` (forward, threading, guard) pass; typecheck clean; `npm test` 2,284 pass, all pass after merging main (E-340 was already fixed there); the offline evals ran green. All mocked.
@@ -111,27 +138,32 @@ Format:
 - Root cause (measured on a Windows runner): a child that kills itself is reported as `code=1 signal=null`; only a kill by the parent reports `SIGKILL`. The tests asserted the POSIX signal.
 - Verified: Linux `failure-injection.test.ts` 8/8; Windows result in the PR (workflow `windows`). Mocked, no live service.
 - Open: nothing. Do not merge or deploy without the owner.
+
 ## 2026-12-13: tools, routing, memory, skills, cost (Claude Code, branch claude/project-thread-x4ypqb, ADR-0210..0214, E-520..E-544)
 - Changed: `src/tools/manifest.ts` + registry (output check, manifest, alternatives), router per-task cost cap, memory expiry and export, skill checks (`skill-check.ts`), `src/models/cost-report.ts`, `docs/cost-architecture.md`, tools `memory_export` and `cost_report`, routes `/v1/memory/export` and `/v1/costs`.
 - Verified: new tests tool-contract (22), router-task-budget (4), memory-lifecycle (7), skill-validation (9), cost-report (8), Saunders walkthrough (8); `npm run check` result in the PR. All MOCKED; nothing live, nothing sent.
 - Not verified: any live provider or customer send; paid-model cap on a real paid call; multi-agent was not added (no measurement).
 - Test changes (deliberate): `agent.test.ts` "hitting a limit while verifying" now triggers on the step limit (a paid call can no longer overshoot the cost limit); new E-524 test covers the cost stop. `learning.test.ts` knows the real `browser__` names; `senses.test.ts` expects the "(the tool returned no output)" text.
 - Open: E-532 (model notes rank confirmed), sensitivity field, skill availability per machine. Do not merge or deploy without the owner.
+
 ## 2026-12-11: conversation recorder and review (Claude Code, branch claude/project-thread-mj2lkz, ADR-0185, E-380..E-383)
 - Changed: `src/sessionlog/` (events, recorder, analyze, findings, facade), hub/Photon/Telegram/WhatsApp wiring, `publicLineHook` + optional `session` option in `src/public/imessage-os.ts`, `selfdirect.ts` + `controller.ts` (`sessionFindings`: `SR:` tasks, report section), `src/cli/session-review.ts`, three settings.
 - Verified: `npm run check` (numbers in the PR). New tests: recorder privacy and lifecycle, 12 analyzer rules, hub end to end, findings store, public hook, controller pickup and acceptance. All mocked.
 - Not verified: a real chat, a real Photon delivery, a real controller cycle; the rules' false-positive rate on real conversations (E-382).
 - Follow-up (owner: merge and deploy): `app.sessionLog` was never returned from `createApp`, so no real chat was recorded; fixed with a test that failed before. Server findings go to the PC over the bridge (`ship.ts`, `POST /v1/session-findings`), the controller finds the folder by a pointer file. Open: pilot wiring of `publicLineHook`, a live bridge run. Not deployed.
+
 ## 2026-12-06: Public landing page (Codex, branch codex/public-landing-page, PR #84)
 - Changed: Light paper-and-pencil landing page introducing IMPEX as free, with the IMPEX mascot and “Hand it over” enrollment link.
 - Verified: Chromium at 1440 and 390 pixels, signup navigation and mocked verification email. `npm run check` passed with 1,922 passes, 0 failures, 9 skips and five offline evaluations.
 - Open: Draft review and deployment. Live enrollment was not tested.
+
 ## 2026-12-09 (night): free voice calls, web call page + free Cloudflare voice (Claude Code, branch claude/project-thread-wy0ty6, draft PR)
 - Why: owner asked to call IMPEX from the public number with a good free voice. A real phone call to the shared iMessage number is not possible at $0 (ADR-0176 has the table, E-332).
 - Changed: `src/public/call.ts`, `/api/call/{config,turn,speak}` in `platform-api.ts`, `PlatformChat.listen/speak/callAbilities` and a `voice` turn style, `web/call*.js` + Call view in `platform.html`, `/app` may use the microphone, broker `/v1/speech/synthesize` (`speakTransports`, 40% pool share), `src/voice/cloudflare-tts.ts`, Cloudflare engine in `createVoice`, settings `IMPEX_BROKER_TTS_MODEL/_VOICE`, `npm run voice:smoke`.
 - Verified: 29 new tests (`call-vad`, `voice-call`); headless Chromium + fake microphone against a local HTTPS server: worklet loads under the CSP, an utterance becomes a turn, the reply is spoken sentence by sentence, talking over it starts the next turn; npm run check below.
 - Not verified: anything against live Groq or Cloudflare (no keys here): run `npm run voice:smoke`; real voice quality and latency (E-333, E-334); iPhone Safari; the public line replying by voice note.
 - Open: owner decides on a separate LiveKit number or a paid line (E-332). Deploy: broker needs `IMPEX_BROKER_CLOUDFLARE_API_TOKEN` + `_ACCOUNT_ID` and a `cloudflare` row in its reviewed provider file (endUsers allowed); the public pilot already uses `brokerSpeech()`.
+
 ## 2026-12-09: Windows app controlled from iMessage, ADR-0180, E-300..E-305 (Claude Code, branch claude/project-thread-cd0p62, PR #104)
 - Changed: `src/devicelink/` (relay, client, device runtime), `src/cli/device.ts`, `src/desktop/device/DeviceApp.cs` (installer +
   tray, csc.exe), `scripts/build-device-windows.ps1` (build + secret scan), `scripts/sign-device-release.ps1`, `device-relay-dev.ts`.
@@ -140,6 +172,7 @@ Format:
   file, Yes deleted it, a texted "I approve" did nothing), "disconnect" by text, update in place, uninstall with wipe.
 - Not verified: the real relay on the server, real iMessage (waits for PR 95's intercept/deliver), the GitHub update path.
 - Open: wire relay.handle into PR 95's intercept; owner's word for server deploy, release and the Download button; E-301, E-304.
+
 ## 2026-12-03: trust.ts allow-list (E-03) and checked opens (E-11) (Claude Code, branch claude/project-thread-6853ig)
 - E-03: `commandIsThirdParty` now taints anything it does not know. Local: a list of programs (files, text, build/test/lint,
   PowerShell cmdlets), package managers only for run/test/build-type subcommands (their package.json scripts are followed),
@@ -153,6 +186,7 @@ Format:
   key file). Node 24 `npm run check`: 1673 tests, 0 fail, 7 skipped; all five evaluations pass.
 - Behaviour change: at `auto`, commands with unknown programs (ffmpeg, docker, rsync, …) now taint the task, so later risky
   steps ask; at `full` nothing more asks (ADR-0099). Not verified on Windows; `mkdir -p` and hard links are not covered.
+
 ## 2026-12-11: land open draft PRs, flaky Photon webhook test E-376 (Claude Code, branch claude/project-thread-tze22x)
 - Landing: merged main into PRs 100, 121, 104, 44, 84 (docs-only conflicts, no force push) and 97 (merged by the owner). Real fixes the merge needed: coding eval and `device.ts` still used `import.meta.main` (E-104 test), `IMPEX_OWN_GIT_OWNERS` moved into `loadConfig` and the settings table (PR 44). `npm run check` green on each head; CI green on 100, 104, 44, 84, 121. PR 122 (Brevo) is superseded by ADR-0178; PR 83 (operator restart) has 17 code conflicts: rework or close.
 - E-376: `photon-webhook.test.ts` read the clock at file load; now read per call, stale offsets ±303 s. Old test fails with a 2.1 s stall, new passes.
@@ -168,6 +202,7 @@ Format:
   New tests red on 6969f43 (E-87: 2, E-91: 2). Independent adversarial review agent on E-91: 3 regressions + 2 gaps, all fixed.
 - Not verified: Node 24.0 itself (E-104); E-88 test is structural; no Codex review (limit); all model calls mocked.
 - Open: E-131 (send-to-self, name binding, contacts); owner's word to merge.
+
 ## 2026-12-09: Test, performance and token audit: E-170 to E-175 (Claude Code, branch claude/project-thread-pm0xpd, draft PR)
 - Changed: `src/http/ui-check.ts` + last line of `src/http/web/app.js` (E-170 Windows flake), `coding.test.ts` skips (E-171),
   `src/shared/tail.ts` used by `src/memory/tasks.ts` and `experience.ts` (E-172), `web_act` taints and asks before a new tab with a
@@ -184,7 +219,6 @@ Format:
 - Verified: 21 new Node tests, each failed before its fix; npm run check earlier green, full npm test 2291 pass / 1 fail (`public-feedback`, fails on main too); VOIDLINE exe 60 FPS at 1080p, save, crash dialog, 63 tests. IMPEX-only result: no playable game from free models (runs 4 and 5), run 5 ended blocked with 10 refuted claims.
 - Not verified: engine-folder guard in a live goal run; human 20-minute playthrough; unseen-task baseline on main.
 - Open: owner's merge decision (not deployed, nothing on the server); cost per goal (E-375); free models still ship software they never ran (E-374).
-
 
 ## 2026-12-10: iMessage messaging bugs (Claude Code, branch claude/project-thread-nhz3im, draft PR)
 - Why: owner: "fix messaging, look at previous messaging in Photon, fix bugs". A read-only look at the PC found the real history is on the server, not the PC (E-358); bugs found from code plus the PC's data are E-355, E-356, E-346.
@@ -229,6 +263,7 @@ Format:
   Each fix has a test that failed without it.
 - Not verified: variance (one run each), t4's reminder step (private-safe models were all at their limit), any run on the PC.
 - Open: E-325, E-326, E-327, E-330 (plan step never closed: `incomplete` on finished work); rerun on a machine with a free Groq key.
+
 ## 2026-12-09 (late): welcome sequence for a new person's first messages (Claude Code, branch claude/project-thread-ai0kbe)
 - Why: owner wants the very first thing IMPEX sends to be a cool welcome ("Founded by Michael Haber"), then the banner picture and how to add the contact and set its poster.
 - Changed: `src/public/contact-card.ts` (`welcome`/`howTo` options, `DEFAULT_WELCOME`, `defaultHowTo()`; `defaultContactCard()` now returns the welcome sequence with the portrait poster on, `welcome: false` / `poster: false` opt out), `src/public/imessage-os.ts` (`sendCard` is a resumable sequence: welcome text, poster, .vcf, steps; files uploaded before anything is sent; a `step` column records each bubble so none repeats; with `welcome` set it goes before the first answer, so it works with or without `introduce`), tests in `public-contact-card.test.ts` (+2) and `public-imessage-os.test.ts` (+5). Fixed text, no model call, $0. The owner's own line does not use this layer: no variant.
@@ -274,7 +309,6 @@ Format:
 - Verified: five new test files, mocked/temp files only. Not verified: a real Startup folder or reboot, the PC's git slowness, a real iMessage line, the server's old outreach files.
 - Owner steps after deploy: press "Start IMPEX with Windows" and "Start Ollama with Windows" on the status page; run `npm run business -- import-optouts saunders` (dry run), then `--apply`, on the server's data before Saunders goes live; run `node scripts/measure-git.ts` on the PC and note the numbers in E-132.
 - Next free: E-376 (E-362 used here; check open PRs), ADR 0185.
-
 
 ## 2026-12-11: review fixes on the backlog sweep (PR 132, Claude Code)
 - OpenCode on PR 132: fixed `scripts/measure-git.ts` (credential.*/protocol.* values hidden, P1) and the legacy opt-out import (a ledger complaint is imported as `complained`; an old unsubscribe never softens a customer already marked `complained`; new test). Rejected P2 on `imessage_status`: `photon-chats.json` maps only the owner's paired chat (hub pairing), the tool already returns nothing when any message is `privateData`, and the texts are the owner's own.
@@ -348,7 +382,6 @@ Format:
 - Not built: competitor monitoring, pricing, inventory, orders, supplier research, reconciliation (E-817). Not measured: whether lessons change behaviour; the research engine on the real web (do after a deploy: research one real question and read `research_report`).
 - Independent fresh-subagent review: no P1; P2s fixed with tests (E-818, E-819). Left open on purpose (P3): sentence-initial capitalised words can create false links; a model-rewritten note keeps its old confirmation date; expired public notes are never purged; `research_claim` output counts as untrusted because it echoes page quotes.
 - The block E-790..E-819 and ADRs 0255..0259 are used up.
-
 
 ## 2026-12-14: contact facts need a source (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-897)
 - Why: the live site test on the PC built a site with an invented phone, address and hours and `site_check` called it publish-ready.

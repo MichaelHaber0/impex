@@ -79,6 +79,12 @@ export interface Tool<I = unknown> {
    * because nothing outside the workspace changes; consequential inputs (riskFor) still ask.
    */
   contained?: boolean;
+  /**
+   * The call saves a draft in Michael's own mailbox and sends nothing to anyone (E-97, E-1010): on the auto level it does not
+   * ask even after outside text, because the effect is a note he reads before anything leaves. It carries no file and no
+   * address a person receives; recipients must still be traceable (E-256), and `ask` keeps asking.
+   */
+  draftOnly?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**
