@@ -71,6 +71,8 @@ import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
+import { createIphoneLink, type IphoneLink } from "./iphone/link.ts";
+import { IPHONE_DESCRIPTION, IPHONE_GROUP, iphoneTools } from "./iphone/tools.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
@@ -354,6 +356,8 @@ export interface AppOverrides {
   openUrl?: (url: string) => void;
   /** Which computer this is; tests set it to check the PC and the server tool sets on any host. */
   platform?: NodeJS.Platform;
+  /** The link to his iPhone (ADR-0315); tests pass one that talks to a pretend phone. */
+  iphone?: IphoneLink;
 }
 
 /** One model of the rotation for the Models page. */
@@ -945,6 +949,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const pc = hostOn
     ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell })
     : [];
+  // The iPhone on this PC's cable (ADR-0315): nothing is started until a task uses it.
+  const iphone = config.iphone && (pcOn || overrides.iphone) ? overrides.iphone ?? createIphoneLink() : undefined;
   // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
   // change IMPEX's own source, every changed file journalled first so it can be put back.
   const selfRoot = ownRoot;
@@ -1148,6 +1154,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
+    ...(iphone ? iphoneTools({ link: iphone }) : []),
     ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
@@ -1161,6 +1168,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
+  tools.describeGroup(IPHONE_GROUP, IPHONE_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
@@ -1544,7 +1552,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
-  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll(), () => iphone?.close()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));

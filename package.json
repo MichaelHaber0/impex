@@ -20,6 +20,7 @@
     "app": "node src/cli/app.ts",
     "setup": "node src/cli/setup.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
+    "iphone": "node src/cli/iphone.ts",
     "doctor": "node src/cli/doctor.ts",
     "settings:docs": "node src/config/registry.ts",
     "models:scout": "node src/cli/model-scout.ts",

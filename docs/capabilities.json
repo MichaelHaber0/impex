@@ -456,6 +456,30 @@
    "gaps": "Windows-only paths are skipped on Linux CI (E-06); the owner's PC was checked by hand on 2026-12-09, not re-run."
   },
   {
+   "id": "iphone-control",
+   "area": "tools",
+   "name": "The owner's iPhone over the PC's USB cable: read the screen, open apps, tap, type, scroll (ADR-0315)",
+   "status": "experimental",
+   "paths": [
+    "src/iphone/tools.ts",
+    "src/iphone/link.ts",
+    "src/iphone/wda.ts",
+    "src/iphone/usbmux.ts",
+    "src/iphone/screen.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/iphone.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1200",
+    "E-1201",
+    "E-1202"
+   ],
+   "gaps": "Never run on a real iPhone (E-1200). Needs the cable, the PC on, an unlocked phone and a free signature renewed every 7 days."
+  },
+  {
    "id": "tool-manifest",
    "area": "tools",
    "name": "Tool manifest and contract: schema, risk, timeout, noReplay, repeat-safe",

@@ -117,7 +117,7 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
   const gate = (): string | undefined => {
     const s = load();
     if (!s.enabled) return "Computer control from the phone is switched off (Michael said disconnect). Nothing was done on the PC. Tell him it is off; only he can switch it on again, by saying \"turn on computer control\" himself.";
-    if (!activeScopes().length) return "Every part of computer control is switched off (files, apps, input, screen, commands, browser). Nothing was done on the PC. Tell him; he allows one from his own chat, e.g. \"allow pc files\", or all with \"turn on computer control\".";
+    if (!activeScopes().length) return "Every part of computer control is switched off (files, apps, input, screen, commands, browser, phone). Nothing was done on the PC. Tell him; he allows one from his own chat, e.g. \"allow pc files\", or all with \"turn on computer control\".";
     return undefined;
   };
   const activeScopes = (): Scope[] => {

@@ -67,7 +67,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
     name: "pc_do",
     timeoutMs: 21 * 60_000, // it waits up to 20 minutes for the PC itself and reports that as unknown
     description:
-      "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen (a screenshot of it), a file stored only there, or its signed-in browser session. " +
+      "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen (a screenshot of it), a file stored only there, its signed-in browser session, or his iPhone, which it operates over a cable. " +
       "Do not use this as a general task runner or for work the always-on IMPEX server can do, including web/API requests, image or media generation, and creating files. Run those directly with the server's tools and send results back in the requesting chat. " +
       "The server has its own code, file, command and self-edit tools (read_code, code_search, edit_code, shell, git, read_file, run_command, self_check, self_restart): use those for IMPEX's own code and the server's files, never pc_do. " +
       "The PC's IMPEX carries out PC-only work and reports back; anything destructive it asks Michael about in this chat. Files and screenshots it names come back and are sent to him with your reply. " +

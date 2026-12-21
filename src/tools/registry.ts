@@ -110,6 +110,13 @@ export interface Tool<I = unknown> {
     trustedHosts?: readonly string[];
     /** The names the UI itself gives the controls this call acts on (from the newest snapshot), checked like `descriptive`. */
     labelsOf?(input: I): readonly string[];
+    /** What this call does that Michael's own words must ask for, each with its own reading of them (ADR-0315: "text Mom hi" asks for a tap on Send). */
+    requires?(input: I): ReadonlyArray<{ what: string; said(userText: string): boolean }>;
+    /**
+     * At full access: the typed text is one IMPEX words for him because his message asks for it ("text Mom that I'm late"),
+     * into a place where typing alone sends nothing. Without this only his own words are typed after outside text.
+     */
+    composes?(input: I, userText: string): boolean;
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
@@ -317,6 +324,9 @@ const DESKTOP_ONLY: Record<string, string> = {
   clipboard: "To give Michael text to copy, put it in your reply.",
   speak: "To be heard here, reply in words: a voice note is sent when Michael spoke to you.",
   spotify: "",
+  iphone_look: "",
+  iphone_go: "",
+  iphone_act: "",
 };
 
 export function levenshtein(a: string, b: string): number {

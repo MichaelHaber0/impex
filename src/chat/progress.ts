@@ -13,6 +13,7 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^(?:email|mail|gmail|inbox)/, "checking mail"],
   [/^(?:calendar|schedule)/, "checking the calendar"],
   [/^(?:memory|remember|recall|notes)/, "checking what I know about you"],
+  [/^iphone/, "working on your iPhone"],
   [/^(?:screenshot|screen|pc_do|computer)/, "working on the computer"],
   [/^(?:image|vision|ocr)/, "looking at an image"],
   [/^(?:spreadsheet|xlsx|csv|docx|pdf|pptx|document)/, "working on a document"],

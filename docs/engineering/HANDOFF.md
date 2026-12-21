@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-21: IMPEX operates the owner's iPhone over USB, free (Claude Code, branch claude/project-thread-si791c, draft PR; ADR-0315, E-1200..E-1202)
+- Changed: `src/iphone/` (USB service protocol, WebDriverAgent client, screen as text, link, three tools), `src/cli/iphone.ts` (`npm run iphone`), `Tool.interaction.requires`/`composes` in `src/governor*.ts`, scope `phone`, `IMPEX_IPHONE`, intent words, `docs/iphone-control.md`.
+- Verified (mocked): `test/unit/iphone.test.ts` against a pretend USB service and phone; `npm run check` result in the PR.
+- Not verified: anything on a real iPhone; the PC did not answer, so what is installed there is unknown.
+- Open: owner does the phone setup, then the live check (E-1200). Deploy the PC before the server (scope list). Feature freeze to 2026-12-25: do not merge before. Next free here: E-1203, ADR 0316.
+
 ## 2026-12-21: review fix for PR 175 phone-file rule, E-1013 (Claude Code, branch claude/project-thread-96ydxr-review, draft PR)
 - Changed: `ownDirSpellings` (data folder as configured and as the disk resolves it) in `src/pc-files.ts`, used in `src/http/server.ts`; the E-1011 test now uses `.json` and counts what `offer` returns (the first version passed vacuously).
 - Verified: new test failed first (missing export); `pc-control`, typecheck, docs test here; `npm run check` in the PR. Not verified: a real junction on the PC.
@@ -389,8 +395,3 @@ Format:
 - Coverage (full `test/unit` suite, `--experimental-test-coverage`, Node 24.22, lcov per file), before febbc70 / after: open-tasks 76.5 / 100, json-store 80.0 / 96.8, governor-asked 87.7 / 95.6, trust 89.0 / 96.7 % branches; src overall 84.7 / 84.9 % branches, 95.7 % lines. Branch totals per file grow when more blocks run (V8 counts the blocks it saw), so "before" is the gentler number.
 - E-415 rejected: both rows exist, generated from `keyEnv` (also on a1ed6ad); pinned by a test. E-414: the `serve.ts` boot test is still open (needs a boot that provably makes no network call).
 - Left out on purpose: "me"/"cc me" cases (E-131, item 1) and `tmp` paths and `find -exec`/`awk system()` (E-326, E-445, item 2). No new defect found, so no id from E-960..E-969 was used.
-
-## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
-- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
-- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
-- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).

@@ -94,3 +94,4 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0108](../decisions/0108-retire-old-outreach-engines.md) | The two older Saunders outreach engines are retired; the Business OS is the one business system |
 | [0184](../decisions/0184-backlog-sweep-2026-12-11.md) | Backlog sweep: start with Windows, private memory notes, old opt-outs carried over, hermetic git tests, iMessage status in the web chat |
 | [0190](../decisions/0190-benchmark-and-inventory.md) | The IMPEX benchmark: 12 weighted categories, unmeasured counts as unverified, mocked and live kept apart, a capability inventory by evidence |
+| [0315](../decisions/0315-iphone-over-usb.md) | The owner's iPhone is operated over USB with WebDriverAgent and a free signature; no listening port, no blind touches |
