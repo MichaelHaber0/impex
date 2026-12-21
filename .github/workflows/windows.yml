@@ -34,6 +34,8 @@ on:
       - "test/unit/env-file.test.ts"
       - "test/unit/failure-injection.test.ts"
       - "test/fixtures/inject-child.ts"
+      - "test/unit/serve-boot.test.ts"
+      - "test/unit/network-trap.ts"
       # The site builder's real-browser tests are the slowest Windows tests; a change to them or to the browser code
       # they drive must be seen on Windows before main (E-1042: main went red there with no pull request run).
       - "src/sitebuilder/**"
