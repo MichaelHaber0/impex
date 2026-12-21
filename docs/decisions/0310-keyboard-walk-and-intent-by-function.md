@@ -1,4 +1,4 @@
-# ADR-0291: The keyboard walk compares elements, and a request by what it does is an app request
+# ADR-0310: The keyboard walk compares elements, and a request by what it does is an app request
 
 Status: accepted (2026-12-18). Closes E-886 (E-1050) and part of E-492 (E-1051).
 
