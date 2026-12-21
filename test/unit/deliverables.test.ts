@@ -175,3 +175,25 @@ test("a spreadsheet saved by data_table counts as made; reading one with data_ta
   const read = deliverableStatus(ask, [step("data_table", { file: "budget.xlsx", steps: [] }, "3 rows")]);
   assert.match(deliverableNudge(read) ?? "", /no tool made a spreadsheet/);
 });
+
+test("E-492: a request that names no artifact but asks for one by what it does gets the app acceptance note; lookups and advice do not", () => {
+  for (const t of [
+    "I want something to track my habits",
+    "I need something that keeps track of my receipts and adds them up",
+    "Make me a little tool that converts my receipts to a spreadsheet",
+    "Can you build me something to manage my Airbnb bookings?",
+    "get me a simple tool to organize my recipes",
+    "i'd like something that helps me budget each month",
+  ]) assert.deepEqual(kinds(t), ["app"], t);
+  assert.match(acceptanceNote("I want something to track my habits") ?? "", /This asks for an app/);
+  for (const t of [
+    "I want something to eat",
+    "I want something to track my package from Amazon",
+    "I need something to track my flight",
+    "What is a good tool to track habits?",
+    "Which tool should I use to track my habits? I want something to manage them",
+    "Suggest something to help me track my habits",
+    "I need something for my headache",
+    "Is there something to convert pdf to word?",
+  ]) assert.deepEqual(kinds(t), [], t);
+});
