@@ -109,6 +109,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
     name: "email_draft",
     description: "Save an email as a draft in one of Michael's Gmail accounts (nothing is sent; he can review and send it). Prefer this over email_send only when Michael asked for a draft or the wording is his to review; when he said to email, send or tell someone, use email_send.",
     risk: "consequential", // changes external state (his mailbox), even though nothing is sent
+    draftOnly: true, // E-1010: auto does not ask for it after reading mail; ask still does
     noReplay: true,
     privateOutput: true, // recipients and subject
     input: outgoing,
