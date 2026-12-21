@@ -359,10 +359,11 @@ const SAFE = Number.MAX_SAFE_INTEGER;
 function repair(input: Record<string, unknown>, issues: z.core.$ZodIssue[], notes: string[]): Record<string, unknown> | undefined {
   const out = structuredClone(input);
   let changed = false;
+  // The record or list that holds the value at `p` (a list inside a list of records too, E-1031).
   const parentOf = (p: PropertyKey[]): Record<string, unknown> | undefined => {
     let o: unknown = out;
-    for (const k of p) o = isPlainObject(o) ? o[k as string] : undefined;
-    return isPlainObject(o) ? o : undefined;
+    for (const k of p) o = isPlainObject(o) || Array.isArray(o) ? (o as Record<string, unknown>)[k as string] : undefined;
+    return isPlainObject(o) || Array.isArray(o) ? (o as Record<string, unknown>) : undefined;
   };
   for (const i of issues) {
     if (i.code === "invalid_type" && (i.expected === "array" || i.expected === "object") && i.path.length) {
