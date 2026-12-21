@@ -17,6 +17,9 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-21: review fix for PR 175 phone-file rule, E-1013 (Claude Code, branch claude/project-thread-96ydxr-review, draft PR)
+- Changed: `ownDirSpellings` (data folder as configured and as the disk resolves it) in `src/pc-files.ts`, used in `src/http/server.ts`; the E-1011 test now uses `.json` and counts what `offer` returns (the first version passed vacuously).
+- Verified: new test failed first (missing export); `pc-control`, typecheck, docs test here; `npm run check` in the PR. Not verified: a real junction on the PC.
 ## 2026-12-18: drafts on auto, real data folder for phone files, honest search failure (Claude Code, branch claude/project-thread-96ydxr, draft PR; ADR-0287, E-1010..E-1012)
 - Changed: `Tool.draftOnly` + `governor.ts` + `email_draft` (E-97); `forbiddenPcFile`/`createPhoneFiles` `ownDirs` from `config.dataDir` in `src/pc-files.ts`, `src/http/server.ts` (E-448); `UNAVAILABLE` text in `web-search.ts` (E-95).
 - Verified: each new test failed first (`email-tools`, `pc-control`, `web-search` unit tests); `npm run check` result in the PR. Mocked only.

@@ -1,6 +1,7 @@
 // Files that travel from Michael's PC to his phone (ADR-0181). A PC job's reply names a file by its full Windows path;
 // the server asks the PC for exactly those files and puts them in the chat. Both ends use the same two rules below:
 // which paths a reply names, and which files may never travel (keys, credentials, IMPEX's own state).
+import fs from "node:fs";
 import path from "node:path";
 
 const EXT = "png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|m4a|ogg|mp4|html?|json|ics|log";
@@ -29,6 +30,19 @@ function insideDir(file: string, dir: string): boolean {
   const base = path.win32.normalize(dir).replace(/[\\/]+$/, "").toLowerCase();
   if (!base || base === "." || /^[a-z]:$/.test(base)) return false; // a bare drive or nothing is not IMPEX's folder
   return path.win32.normalize(file).toLowerCase().startsWith(base + "\\");
+}
+
+/**
+ * IMPEX's data folder as configured and as the disk resolves it (a junction, a leftover OneDrive link): a report can name
+ * either spelling, so both are forbidden (E-1013). An unreadable folder keeps the configured spelling.
+ */
+export function ownDirSpellings(dir: string, real: (d: string) => string = (d) => fs.realpathSync(d)): string[] {
+  const spellings = [dir];
+  try {
+    const r = real(dir);
+    if (r && path.win32.normalize(r).toLowerCase() !== path.win32.normalize(dir).toLowerCase()) spellings.push(r);
+  } catch { /* the folder is not readable now: the configured spelling still counts */ }
+  return spellings;
 }
 
 /**
