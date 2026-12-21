@@ -12,6 +12,7 @@ import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
+import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
 
 export interface PcExecResult {
@@ -108,6 +109,7 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: Readon
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined || fromFiles.has(k) || /^GIT_CONFIG_/i.test(k) || /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i.test(k) || k.startsWith("IMPEX_")) continue;
+    if (CREDENTIAL_NAME.test(k) || URL_WITH_PASSWORD.test(v)) continue; // E-443
     out[k] = v;
   }
   return out;

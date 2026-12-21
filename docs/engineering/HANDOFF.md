@@ -49,6 +49,14 @@ Format:
 - Not verified: live `auto` question counts, live search success rate, a real PC phone-file fetch.
 - Open: E-97 file-in-workspace asks (after E-446, PR 165); E-95 rate; E-444 left (vault format, see the ADR).
 
+## 2026-12-16: MCP, child env, sign-in and archives (Claude Code, branch claude/project-thread-6yfglu, ADR-0284, E-442, E-443, E-447, E-449, E-457)
+- Why: plan item 5 of `next-work-2026-12-16` (planned on Fable 5.2): five audit findings of 2026-12-13 that were reported and never reproduced.
+- Reproduced first: `test/unit/hardening-e442-e457.test.ts`, 11 tests, all red on `main` febbc70 for the reason in each row (a 70,831-character schema, `SMTP_PASS` and `NPM_CONFIG__AUTHTOKEN` passed to children, OAuth discovery fetching 169.254.169.254, sync scrypt, `Host: evil.example` answered 200, the compaction archive written raw always).
+- Changed: `src/mcp/tools.ts` (`boundedSchema`), new `src/shared/child-env.ts` used by `src/tools/builtin/pc.ts` `childEnv` and `src/mcp/client.ts` `baseEnv`, `src/mcp/oauth.ts` (`fetchPublicFollowing`, `AuthServer.local`, `postTo`), `src/tools/builtin/fetch-url.ts` (`isRealFetch`), `src/http/server.ts` (async `checkLogin`, 421 Host check, `proxy_not_trusted` log), new `src/http/host-guard.ts`, `src/config/{index,registry}.ts` (`config.web`, new `IMPEX_HTTP_HOSTS`), `src/cli/doctor.ts` (`webFinding`), new `src/sessionlog/archive.ts`, `src/app.ts` (archive and session store always redacted).
+- Verified: mocked only (stub fetch, a local HTTP server on 127.0.0.1). `npm run check` result in the PR. Not verified: a real hosted MCP sign-in, the server behind Caddy.
+- Before deploying to the server: run `npm run doctor` there; it lists the names the window answers to. If the site is reached by a name that is not the `IMPEX_PUBLIC_URL` host, add it to `IMPEX_HTTP_HOSTS` or the window and API answer 421 (webhooks, `/health` and `/sites/` are not affected). Set `IMPEX_TRUST_PROXY=xff` there if Caddy is in front.
+- Next free in this block: E-940 (no new id was needed), ADR 0285 is item 6's.
+
 ## 2026-12-16: public iMessage line into git and hardened (Claude Code, branch claude/project-thread-qn2ums, ADR-0283)
 - Why: plan item 4 of 2026-12-16 (`/mnt/project-files/plans/next-work-2026-12-16.md`). Each issue reproduced on main first: 9 of the 10 new tests in `public-line-hardening.test.ts` failed before the fixes.
 - Fixed: E-214 (`model-gate.ts` outcome `rested`, `conversation.ts`), E-450 (`imessage-os.ts` `TurnInput.quoted`, `PlatformChat.turn` `quoted`), E-451 (`server.ts` refuses proxied requests without the setting + `proxyWarnings`, `platform-api.ts` known-browser reset key, `imessage-os.ts` inbound caps), E-452 (`platform-api.ts` `onAccountDeleted`, `platform.ts` `hooks.accountDeleted`).

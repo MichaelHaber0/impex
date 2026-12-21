@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-288 settings in use, 19 retired. 125 are read once at start by `src/config/` (Loader: yes):
+289 settings in use, 19 retired. 131 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -134,14 +134,15 @@ IMPEX never shows, logs or sends.
 | `IMPEX_API_PORT` | `7700` | a port number from 1 to 65535 | PC or server | yes | The port of the window and the local API, on 127.0.0.1. |
 | `IMPEX_LOGIN_EMAIL` (secret) |  | an email address | server | no | Email-and-password sign-in to the hosted window: the address. |
 | `IMPEX_LOGIN_HASH` (secret) |  | scrypt$salt$hash (base64url) | server | no | Email-and-password sign-in to the hosted window: the password's scrypt hash. |
-| `IMPEX_TRUST_PROXY` |  | cloudflare \| xff \| none | PC or server | no | Which proxy in front of this machine to believe for the sign-in lock-out's client address; unset, none (IMPEX_TUNNEL=on means cloudflare). |
-| `IMPEX_TUNNEL` | `off` | on \| off | PC or server | no | on: a Cloudflare quick tunnel gives this copy a public address for the phone when it has no fixed one (ADR-0035). |
+| `IMPEX_TRUST_PROXY` |  | cloudflare \| xff \| none | PC or server | yes | Which proxy in front of this machine to believe for the sign-in lock-out's client address; unset, none (IMPEX_TUNNEL=on means cloudflare). |
+| `IMPEX_HTTP_HOSTS` |  | comma-separated host names, or * | PC or server | yes | More names the window and API answer to (E-449, against DNS rebinding); this computer's name, IP addresses and the IMPEX_PUBLIC_URL host always work; * turns the check off. |
+| `IMPEX_TUNNEL` | `off` | on \| off | PC or server | yes | on: a Cloudflare quick tunnel gives this copy a public address for the phone when it has no fixed one (ADR-0035). |
 | `IMPEX_APP_BROWSER` |  | chrome | PC | no | chrome: show the window in Chrome instead of Edge. |
 | `IMPEX_DESKTOP_APP` | `on` | on \| off | PC | no | off: open IMPEX in a browser window instead of the desktop app. |
 | `IMPEX_DESKTOP_NOTIFY` | `on` | on \| off | PC | yes | A Windows notification when IMPEX has something to say and its window is closed. |
 | `IMPEX_AUTO_RESTART` | `off` | on \| off | PC | no | on: the desktop app restarts IMPEX on new code by itself, instead of on Check for updates. |
 | `IMPEX_NODE` | `node` | a path to node | PC | no | The Node.js the desktop app starts IMPEX with. |
-| `IMPEX_WEB_PUBLISH_URL` |  | an HTTPS origin | PC | no | The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY. |
+| `IMPEX_WEB_PUBLISH_URL` |  | an HTTPS origin | PC | yes | The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY. |
 | `IMPEX_WEB_PUBLISH_DIR` | `/home/ubuntu/impex` | a folder on the server | PC | no | Where IMPEX lives on that server. |
 
 ## Telegram, email, SMS and push
@@ -224,8 +225,8 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SYNC_HOST` (secret) |  | an SSH destination, user@host | PC | no | The server, for memory sync, its schedule, cloud_do, cloud goals and the bridge. |
 | `IMPEX_SYNC_KEY` |  | a path to an SSH key file | PC | no | The SSH private key file on this PC for that link. |
 | `IMPEX_SYNC_DIR` | `/home/ubuntu/impex/data` | a folder on the server | PC | no | IMPEX's data folder on the server. |
-| `IMPEX_PUBLIC_URL` |  | an HTTPS origin | server | no | The server's own public address; set only on the always-on server, it marks that copy as the server. |
-| `IMPEX_SITES_URL` |  | an HTTPS origin | PC | no | The address websites published from the PC appear under; unset, the server's built-in address. |
+| `IMPEX_PUBLIC_URL` |  | an HTTPS origin | server | yes | The server's own public address; set only on the always-on server, it marks that copy as the server. |
+| `IMPEX_SITES_URL` |  | an HTTPS origin | PC | yes | The address websites published from the PC appear under; unset, the server's built-in address. |
 | `IMPEX_PC_TOKEN` (secret) |  | the PC's API token | server | no | Lets the server reach the PC through the bridge (pc_do, ADR-0057). |
 | `IMPEX_BRIDGE` | `on` | on \| off | PC | no | off: the PC does not open the SSH tunnel through which the server reaches it. |
 | `IMPEX_SCHEDULE_ON_SERVER` | `on` | on \| off | PC | no | off: this PC keeps its own schedule instead of the server's. |

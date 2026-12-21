@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Plan item 5: MCP schemas, child env, MCP OAuth private addresses, sign-in (async scrypt, Host allow-list, proxy warning), redacted session archives (ADR-0284, E-442, E-443, E-447, E-449, E-457) | Claude | review | branch `claude/project-thread-6yfglu`; `test/unit/hardening-e442-e457.test.ts` 11 tests, red on febbc70; mocked only; next: Codex review, owner merges |
 | Public iMessage line into git and hardened (plan item 4, ADR-0283, E-213, E-214, E-450..E-452, E-930..E-932) | Claude | review | branch `claude/project-thread-qn2ums`; `test/unit/public-{line-hardening,imessage-line}.test.ts`; mocked only; parity with the server folder unverified |
 | Boot test for `serve.ts` with no network, start-up time and default request size (E-414) | Claude | review | branch `claude/project-thread-wi3f7z`, draft PR; `test/unit/serve-boot.test.ts`, tests only; numbers in the E-414 row |
 | Invented and unbound recipients: E-256 (P1), E-131 (plan item 1 of 2026-12-16; ADR-0280, E-900..E-907) | Claude | review | branch `claude/project-thread-b2dem4`; `test/unit/recipients-e256-e131.test.ts`, reliability `invented-recipient-*`; mocked only; next: Codex review, owner merge |

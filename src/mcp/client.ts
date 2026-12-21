@@ -7,6 +7,7 @@ import { planSpawn } from "./spawn.ts";
 import os from "node:os";
 import path from "node:path";
 import { browserNeeds, fencedPlan, type FenceExtra } from "../shell/fence.ts";
+import { URL_WITH_PASSWORD } from "../shared/child-env.ts";
 
 /** What a server needs beyond a shell inside the fence: a browser's profile and settings folders. */
 function fenceNeeds(args: string[], cwd = process.cwd()): FenceExtra {
@@ -67,11 +68,13 @@ interface RpcMessage {
 
 // MCP servers are third-party code: they get only what they need to run, never IMPEX's keys or
 // token (READ.md §7). Server-specific secrets go in that server's "env" in impex.mcp.json.
-const PASS_THROUGH = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|USERNAME|USER|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|LANG|LC_ALL|TERM|SHELL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|NODE_EXTRA_CA_CERTS|NPM_CONFIG_.*|HTTPS?_PROXY|NO_PROXY)$/i;
+// E-443 (ADR-0284): of npm's settings only the ones npx needs to fetch and cache a package, never `_auth`, `_authToken`
+// or a user config file that may hold them; no value that is a URL with a user and password (a proxy with a login).
+const PASS_THROUGH = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|USERNAME|USER|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|LANG|LC_ALL|TERM|SHELL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|NODE_EXTRA_CA_CERTS|NPM_CONFIG_(CACHE|PREFIX|REGISTRY|STRICT_SSL|CAFILE|UPDATE_NOTIFIER|FUND|AUDIT|YES)|HTTPS?_PROXY|NO_PROXY)$/i;
 
 export function baseEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) if (v !== undefined && PASS_THROUGH.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && PASS_THROUGH.test(k) && !URL_WITH_PASSWORD.test(v)) out[k] = v;
   return out;
 }
 
