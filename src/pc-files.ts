@@ -52,8 +52,12 @@ export function ownDirSpellings(dir: string, real: (d: string) => string = (d) =
  */
 export function forbiddenPcFile(file: string, ownDirs: readonly string[] = []): boolean {
   const norm = file.replace(/\//g, "\\");
-  if (ownDirs.some((dir) => insideDir(norm, dir) && !insideDir(norm, path.win32.join(dir, "screenshots")))) return true;
-  return SECRET_NAME.test(path.win32.basename(norm)) || SECRET_DIR.test(norm + "\\") || OWN_DATA_DIR.test(norm) || /\.\.[\\/]/.test(norm);
+  // The spellings Windows folds into one file (E-1044): `data\.\x`, `data\\x`, `.env ` and `.env.` (trailing space or dot),
+  // `.env::$DATA` / `.env:stream` (alternate data stream). Judged as written and as Windows reads it.
+  const folded = path.win32.normalize(norm).split("\\").map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : seg.replace(/:.*$/, "").replace(/[. ]+$/, ""))).join("\\");
+  const spellings = [norm, folded];
+  if (ownDirs.some((dir) => spellings.some((n) => insideDir(n, dir) && !insideDir(n, path.win32.join(dir, "screenshots"))))) return true;
+  return spellings.some((n) => SECRET_NAME.test(path.win32.basename(n)) || SECRET_DIR.test(n + "\\") || OWN_DATA_DIR.test(n)) || /\.\.[\\/]/.test(norm);
 }
 
 /** The bare name a file is saved under on the server: no folders, no odd characters. */
