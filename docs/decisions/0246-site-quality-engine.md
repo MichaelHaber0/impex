@@ -56,3 +56,10 @@ A check with flows reuses the page visits, accessibility tree and crawl of the l
 same content (SHA-256), that part had no blocker or major finding, and it is under an hour old. File checks and flows always run. It is
 kept in memory only, never read from the workspace (a model could write there), and the report says so. A page part with a serious
 finding is always measured again.
+
+## 2026-12-22: a page's time limit starts when the browser asks for it (E-1393)
+Measured on a GitHub Windows runner: in 3 of 567 fresh Chrome starts the first request was known to the browser after 8 ms and left it
+only after 18.7 to 23 s; the server answered at once when asked. So the limit (20 s) and the reported load time count from the first
+`Fetch.requestPaused`; the browser gets 60 s more for its own start, and if it never asks, the result says the computer is the problem. The
+check opens `/robots.txt` once, unmeasured, before the first page, so the phone figure does not contain the browser's start either. A page
+that is stuck still fails at its limit, now naming what it waits for.

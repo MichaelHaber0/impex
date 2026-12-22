@@ -31,6 +31,12 @@ finding was left in the last 16 checks: the wholesale form was never tested, bec
 ("Send Message", "Submit Inquiry", "textarea", an option) and the refusal did not say which ones it has (E-1299); each guess cost a whole
 check (E-1390). The reply then called the site "fully built, tested, and verified" (E-1391). IMPEX's own record said incomplete.
 
+## The container again, with the second part (4dfe009a)
+Website **PASS** (976 s, keyless free models, `auto`): one build, 4 site checks, the last PASS, 58 model calls, zip delivered. The reply was
+honest (sample content; the form was filled in, not sent anywhere). No pictures, so IMPEX's own record says "incomplete" (E-1298). An earlier
+start of this run was stopped by hand after 10 minutes: the first wording of the new hints sent the model building things nobody asked for
+(fixed in 4dfe009a). The quick recheck (E-1390) did not come up in this run; only its Chrome test shows it.
+
 ## What it says
 - The faults were IMPEX's own in every failed run, not only weak models: refusals that did not say what was accepted, a check that
   repeated itself, an error word read as proof, a right answer discarded.

@@ -218,6 +218,10 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
       browser = await SiteBrowser.launch({ ...(o.chrome ? { chrome: o.chrome } : {}), ports: [preview.port] });
       halt();
       const page = await browser.newPage();
+      // A small unmeasured load first: what a just-started browser needs before its first request goes out (20 s and more on a
+      // busy Windows computer, E-1393) must not count as the site's speed on a phone.
+      const ready = await page.navigate(`${preview.url}/robots.txt`);
+      if (!ready.status) throw new Error(ready.error ?? "The browser could not open the preview.");
       verification = "browser";
       const was = o.measured;
       if (was) {

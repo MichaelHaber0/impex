@@ -50,6 +50,8 @@ export interface Visit {
   error?: string;
 }
 
+/** How long a browser may take to send out the first request of a load, on top of the page's own time limit (E-1393). */
+const BROWSER_START_MS = 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class SiteBrowser {
@@ -172,6 +174,7 @@ export class PageSession {
   private origin = "";
   private inflight = new Set<string>();
   private loaded = false;
+  private handedOver = 0; // when the browser first gave a request of this load to the network (E-1393)
   private mainStatus = 0;
   private mainUrl = "";
   private types = new Map<string, string>();
@@ -206,6 +209,7 @@ export class PageSession {
     const addUnique = (list: string[], s: string) => { const t = s.replace(/\s+/g, " ").slice(0, 240); if (t && !list.includes(t) && list.length < 30) list.push(t); };
     switch (method) {
       case "Fetch.requestPaused": {
+        this.handedOver ||= Date.now();
         let ok = false;
         try { const u = new URL(String(p.request?.url ?? "")); ok = /^(?:data|blob|about):$/.test(u.protocol) || (/^https?:$/.test(u.protocol) && /^(?:127\.0\.0\.1|localhost)$/.test(u.hostname) && this.allow.includes(Number(u.port || (u.protocol === "https:" ? 443 : 80)))); } catch { ok = false; }
         void this.cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: "AccessDenied" }).catch(() => {});
@@ -267,19 +271,30 @@ export class PageSession {
     await this.cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: o.dark ? "dark" : "light" }, { name: "prefers-reduced-motion", value: "reduce" }] });
   }
 
-  /** Open a page and wait until it has loaded and the network is quiet. */
+  /**
+   * Open a page and wait until it has loaded and the network is quiet. The time limit is the page's: a browser that has just
+   * started can hold its first request back for 20 s and more on Windows, before any server was asked (measured, E-1393), so
+   * the limit counts from the moment the request leaves the browser, which itself gets `BROWSER_START_MS` for that.
+   */
   async navigate(url: string, o: { timeoutMs?: number } = {}): Promise<{ status: number; loadMs: number; error?: string }> {
-    this.capture = emptyCapture(); this.inflight.clear(); this.loaded = false; this.mainStatus = 0; this.mainUrl = url; this.types.clear(); this.urls.clear();
+    this.capture = emptyCapture(); this.inflight.clear(); this.loaded = false; this.handedOver = 0; this.mainStatus = 0; this.mainUrl = url; this.types.clear(); this.urls.clear();
     this.origin = new URL(url).origin;
     const t0 = Date.now();
     const nav = await this.cdp.send("Page.navigate", { url }, 30_000);
     if (nav.errorText) return { status: 0, loadMs: Date.now() - t0, error: `The page did not load: ${nav.errorText}` };
-    const until = t0 + (o.timeoutMs ?? 20_000);
+    const limit = o.timeoutMs ?? 20_000;
+    const held = () => !this.handedOver && this.inflight.size > 0; // the browser knows the request and has not let it out yet
+    const deadline = () => held() ? t0 + limit + BROWSER_START_MS : (this.handedOver || t0) + limit;
     // A browser that was killed (a stopped task) never finishes a load: end the wait at once instead of at the time limit (E-1041).
-    while (!this.loaded && !this.cdp.closed && Date.now() < until) await sleep(40);
+    while (!this.loaded && !this.cdp.closed && Date.now() < deadline()) await sleep(40);
     this.assertOpen();
-    const loadMs = Date.now() - t0;
-    if (!this.loaded) return { status: this.mainStatus, loadMs, error: "The page did not finish loading in time." };
+    const loadMs = Date.now() - (this.handedOver || t0);
+    if (!this.loaded && held()) return { status: 0, loadMs, error: "The browser on this computer never asked for the page (the computer is too busy, or the browser hangs): this says nothing about the site. Run the check again." };
+    if (!this.loaded) {
+      const waiting = [...this.inflight].map((id) => this.rel(this.urls.get(id) ?? "")).filter(Boolean).slice(0, 3);
+      return { status: this.mainStatus, loadMs, error: `The page did not finish loading in time.${waiting.length ? ` Still waiting for: ${waiting.join(", ")}` : ""}` };
+    }
+    const until = deadline();
     // quiet network for a moment (late images, fetches)
     let quiet = 0;
     while (quiet < 300 && !this.cdp.closed && Date.now() < until) { await sleep(60); quiet = this.inflight.size === 0 ? quiet + 60 : 0; }
