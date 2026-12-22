@@ -49,6 +49,10 @@ const did = (step: { tool: string; input: unknown }): string => {
   return typeof action === "string" ? `iphone_${action}` : step.tool;
 };
 
+/** "I've set your alarm for 7", "I added a reminder to call Dana": not "the timer interval" or "a timer component" (E-1190). */
+const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
+const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
+
 export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
   const has = (tool: RegExp) => successfulSteps.some((step) => tool.test(did(step)));
@@ -59,6 +63,7 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
       if (claim.test(match[1]!) && !has(tool)) return true;
     }
   }
+  if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK)) return true;
   if (/\bemail (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
   if (/\bmessage (?:was |has been )?sent\b/i.test(answer) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {

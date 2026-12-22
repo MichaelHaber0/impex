@@ -65,6 +65,8 @@ const OWN_WORDS: Record<string, RegExp> = {
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
   lookup: /\b(directions?|translat\w*|dictionary|synonyms?|holidays?|qr ?codes?|whois|stocks?|bitcoin|ethereum|crypto\w*|air quality|wayback|research|papers?|books?)\b/i,
   goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
+  // A timer, an alarm screen or an iPhone app is what the code is about; only a job for his own phone loads its tools (E-1190).
+  iphone: /\b((?:on|from|to|with) my (?:i ?phone|phone|cell)|connect my i ?phone|do not disturb|flash ?light|low power|(?:set|start) (?:an? |the |my )?(?:alarm|timer) (?:for|at))\b(?!['’]s| app)/i,
   machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
   // Not checkout, login or sign up: in a coding request those name a function or a bug (E-407); a site's own name still loads it.
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,

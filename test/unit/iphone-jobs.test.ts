@@ -193,3 +193,25 @@ test("over the real iMessage channel: he asks, the phone gets the job, its answe
   kit.channel.close();
   assert.equal(kit.app.tools.get("iphone_do"), undefined, "no line, no iPhone tools");
 });
+
+test("E-1190: an alarm, reminder or timer IMPEX says it set needs the step that set it", () => {
+  const did = (action: string) => [{ tool: "iphone_do", input: { action }, changes: true }];
+  const other = [{ tool: "remember", input: {}, changes: true }];
+  for (const said of ["I've set your alarm for 7.", "I set an alarm for 7:00 AM.", "I've added a reminder to call Dana.", "I created a dentist reminder for Friday.", "I set a timer for 10 minutes.", "I have set the 7 AM alarm."]) {
+    assert.equal(missingActionEvidence(said, other), true, said);
+  }
+  assert.equal(missingActionEvidence("I've set your alarm for 7.", did("alarm")), false);
+  assert.equal(missingActionEvidence("I've set your alarm for 7.", did("note")), true);
+  assert.equal(missingActionEvidence("I set a timer for 10 minutes.", did("timer")), false);
+  assert.equal(missingActionEvidence("I've added a reminder to call Dana.", [{ tool: "schedule_task", input: {} }]), false);
+  assert.equal(missingActionEvidence("I've added a reminder for Friday.", [{ tool: "google__create_event", input: {} }]), false);
+  // Work on code that is about alarms, and offers, are not such claims.
+  assert.equal(missingActionEvidence("I added a reminder for users to the page.", [{ tool: "edit_code", input: {} }]), false);
+  for (const fine of ["I set the timer interval to 500 ms.", "I can set an alarm for 7 if you like.", "I added a timer component."]) assert.equal(missingActionEvidence(fine, other), false, fine);
+});
+
+test("E-1190: a coding request that says timer or iPhone does not load the iPhone tools", () => {
+  const groups = [{ name: "code", tools: [], description: "" }, { name: "iphone", tools: [], description: "" }] as unknown as Parameters<typeof groupsFor>[1];
+  for (const text of ["fix the timer function in app.ts", "fix the bug in the code of my iPhone app's alarm screen", "refactor the brightness code in src/theme.ts"]) assert.deepEqual(groupsFor(text, groups), ["code"], text);
+  assert.deepEqual(groupsFor("fix the bug in app.ts and set an alarm for 7 on my phone", groups), ["code", "iphone"]);
+});
