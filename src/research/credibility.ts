@@ -33,6 +33,20 @@ export function registrableDomain(host: string): string {
   return SECOND_LEVEL.has(tail2) || SHARED_HOSTS.has(tail2) || countrySecond ? labels.slice(-3).join(".") : tail2;
 }
 
+/**
+ * Who published a page: the registered domain, or on GitHub the account the repository belongs to, because anybody can
+ * have one there. `github.com/nodejs/...` and its raw copy are one publisher, not two independent sites (E-1292).
+ */
+export function publisherOf(url: string): string {
+  const host = hostOf(url);
+  if (!host) return url;
+  if (host === "github.com" || host === "raw.githubusercontent.com") {
+    const owner = /^\/([a-z0-9][a-z0-9-]*)\/[^/]/i.exec(new URL(url).pathname)?.[1];
+    if (owner) return `github.com/${owner.toLowerCase()}`;
+  }
+  return registrableDomain(host);
+}
+
 const hostIn = (host: string, list: readonly string[]) => list.some((d) => host === d || host.endsWith(`.${d}`));
 
 const STANDARDS = ["w3.org", "ietf.org", "rfc-editor.org", "iso.org", "ecma-international.org", "iana.org", "unicode.org", "who.int", "un.org", "europa.eu", "oecd.org", "imf.org", "worldbank.org"];
@@ -68,7 +82,8 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 export function isPrimaryFor(url: string, about: string | undefined): boolean {
   const host = hostOf(url);
   if (!host || !about) return false;
-  const label = norm(registrableDomain(host).split(".")[0] ?? "");
+  const publisher = publisherOf(url);
+  const label = norm(publisher.startsWith("github.com/") ? publisher.slice(11) : registrableDomain(host).split(".")[0] ?? "");
   const target = hostOf(/^https?:\/\//i.test(about) ? about : `https://${about}`);
   if (target && /\./.test(about) && registrableDomain(target) === registrableDomain(host)) return true;
   const name = norm(about);

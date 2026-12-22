@@ -30,6 +30,7 @@ function nextStep(c: Claim, e: Evaluated, s: LedgerSource | undefined): string {
   if (!s || !c.quote || !c.quoteFound) return " Do not state it as fact. File it once more with words copied exactly from the page, or leave it out.";
   if (c.value && e.why.some((w) => w.startsWith("the value"))) return " Do not state it as fact. File it once more with a quote that holds the value, or with the value as the page writes it.";
   if (e.contradicts.length) return " Do not state it as fact.";
+  if (c.primary) return ` State it with its source and day: "according to ${s.host}, read ${s.retrievedAt.slice(0, 10)}". Nothing more needs filing for it.`;
   // The site whose name the claim itself uses may be the subject's own: only then is `about` worth another call.
   const own = !c.about && c.claim.split(/\s+/).some((_w, i, all) => isPrimaryFor(s.url, all.slice(i, i + 3).join(" ")));
   return ` Do not state it as fact: write "according to ${s.host}", ${own ? `or, if ${s.host} is the subject's own site, file it once more with about, ` : ""}or confirm it on one other site with the same key. Filing it again unchanged does not help.`;
@@ -117,12 +118,13 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
     async run(i, ctx: ToolContext): Promise<ToolOutput> {
       const ledger = ledgerFor(ctx.sessionId);
       const fact = (i.kind ?? "fact") === "fact";
-      if (fact && i.source !== undefined && !ledger.source(i.source)) return { text: `No source [${i.source}] in this research: read it with research_read first.`, failed: true };
-      // A fact that names no source: its quote says which page it is from, or nothing is filed.
-      const source = i.source ?? (fact && i.quote ? ledger.sourceHolding(i.quote)?.n : undefined);
+      // A fact that names no source, or a number that does not exist: its quote says which page it is from, or nothing is filed.
+      const known = i.source !== undefined && ledger.source(i.source) !== undefined;
+      const source = known || !fact ? i.source : i.quote ? ledger.sourceHolding(i.quote)?.n : undefined;
       if (fact && source === undefined) {
         const read = ledger.sources.slice(-8).map((s) => `${s.n} (${s.host})`).join(", ");
-        return { text: read ? `Not filed: say which source it is from. Sources read: ${read}. Pass source (the number) and quote (words copied from that page).` : "Not filed: no source has been read yet. Read a page with research_read first.", failed: true };
+        const why = i.source === undefined ? "say which source it is from" : `there is no source [${i.source}]`;
+        return { text: read ? `Not filed: ${why}. Sources read: ${read}. Pass source (the number) and quote (words copied from that page); a page read with fetch_url is a source only after research_read.` : "Not filed: no source has been read yet. Read a page with research_read first.", failed: true };
       }
       const { claim: c, evaluation, again } = ledger.addClaim({
         claim: i.claim, ...(i.kind ? { kind: i.kind } : {}), ...(source ? { source } : {}), ...(i.quote ? { quote: i.quote } : {}),

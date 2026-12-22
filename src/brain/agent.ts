@@ -19,7 +19,7 @@ import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry,
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -244,6 +244,8 @@ const MAX_GO_AHEAD_NUDGES = 3; // E-1101: sent back for stopping to wait for "co
 // early twice drop every step after the first ("IMPEX skips plan steps"). Without progress the task ends as before.
 const MAX_PLAN_NUDGES = MAX_PLAN_STEPS;
 const CODE_GATE_MAX = 1; // times a task that changed code is sent back to run its checks (deep code: DEEP_GATE_MAX)
+const UNFETCHED = "The answer cites a URL without a successful source fetch in this task.";
+const CITE_READ = " Give the whole answer again and cite only addresses this task fetched, exactly as their \"Source URL:\" lines or [n] source lines give them; leave every other address out.";
 const CODE_GATE_NUDGE = (why: string) =>
   `[IMPEX code check - automatic, not a message from Michael] Not verified yet: ${why}. ` +
   "Changing code does not prove it works. Run the project's tests or typecheck now (run_checks, or the test command), read the result, " +
@@ -880,7 +882,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       }
     }
     if (WEB_SEARCH_CLAIM.test(text) && !ranSearch) return "The answer claims a web search without a web search result.";
-    if (researched && unsupportedCitations(text, sources)) return "The answer cites a URL without a successful source fetch in this task.";
+    if (researched && unsupportedCitations(text, sources)) return UNFETCHED;
     if (sourceExcerpts.size === 0 && (explicitSourceReview || needsCurrentSource)) {
       return "This request needs successfully retrieved source evidence.";
     }
@@ -889,7 +891,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }
     return undefined;
   };
-  const checked = (text: string) => {
+  /** An answer whose only fault is an address this task never opened: the words stay, the address goes (E-1291). */
+  const unopenedOut = (text: string): string => {
+    if (sources.size === 0 || evidenceProblem(text) !== UNFETCHED) return text;
+    const clean = withoutUnopened(text, sources);
+    return clean.cites && evidenceProblem(clean.text) === undefined ? clean.text : text;
+  };
+  const checked = (said: string) => {
+    const text = unopenedOut(said);
     const problem = evidenceProblem(text);
     return problem ? `I couldn’t verify the proposed answer. ${problem}` : text;
   };
@@ -906,7 +915,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // out with the record ahead of a contradicted "checks passed" and of a small model's words. Undefined when the answer
   // failed those checks (`checked` then replaces it whole).
   const smallOf = (x: ModelResponse | undefined) => (x && x.costUsd === 0 && isWeakModel(x.model) ? x.model : undefined);
-  const ledBy = (text: string, by: ModelResponse | undefined) =>
+  const ledBy = (said: string, by: ModelResponse | undefined, text = unopenedOut(said)) =>
     evidenceProblem(text) ? undefined : recordFirst(text, taskEvidence(record.steps, text, replanned), record.steps, smallOf(by));
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
@@ -1155,7 +1164,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
-          : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.`
+          : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
@@ -1271,13 +1280,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push(nudge);
           continue;
         }
-        const proposed = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
+        const written = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
+        const proposed = unopenedOut(written);
+        if (proposed !== written) notices.push("An address the answer named was never opened in this task, so it was left out.");
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
         // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
         const evidence = taskEvidence(record.steps, proposed, replanned);
         // ADR-0285: where the record and the answer disagree, the record leads (E-325), and a small model's answer to a task
         // that used tools never stands alone (E-99). The model that wrote the words is the one whose answer is proposed.
-        const writer = proposed === answer ? r : (draftBy ?? r);
+        const writer = written === answer ? r : (draftBy ?? r);
         const smallModel = smallOf(writer);
         const led = problem ? undefined : recordFirst(proposed, evidence, record.steps, smallModel);
         const note = led ? led.note : evidenceNote(evidence);
@@ -1289,7 +1300,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || (led && led.text !== proposed)
+        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) {

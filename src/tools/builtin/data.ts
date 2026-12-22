@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
 import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
-import { thirdPartyIn } from "./trust.ts";
+import { noteWritten, thirdPartyIn } from "./trust.ts";
 import { chartPage, chartSvg } from "./chart.ts";
 
 export type Cell = string | number | null;
@@ -451,7 +451,8 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       return [i.file, ...joined].some((f) => typeof f === "string" && thirdPartyIn(opts.workspace, resolve(f)));
     },
     input,
-    async run(i) {
+    async run(i, ctx) {
+      const outside = ctx.tainted === true || table.untrustedFor!(i);
       // A list the model put together (seen live, 2026-12-03: with no file tool on the server, a lead list could not be saved).
       if ((i.file === undefined) === (i.csv === undefined)) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
       let start: Table;
@@ -479,6 +480,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         const out = saveTarget(i.save_as);
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         saveTable(t, out);
+        noteWritten(out, outside);
         lines.push(`Saved ${t.rows.length} rows to ${out}.`);
       }
       if (i.chart) {
@@ -488,6 +490,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         const svg = chartSvg(t, i.chart);
         fs.mkdirSync(path.dirname(out), { recursive: true });
         writeChecked(out, /\.html?$/i.test(out) ? chartPage(svg, i.chart.title ?? `${i.chart.y} by ${i.chart.x}`) : svg);
+        noteWritten(out, outside);
         lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}`);
       }
       lines.push("", "Columns:", profile(t), "", preview(t, i.show ?? 10));

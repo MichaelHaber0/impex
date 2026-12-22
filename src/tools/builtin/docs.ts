@@ -12,6 +12,7 @@ import { zip } from "./data.ts";
 import { isSensitivePath } from "./pc.ts";
 import { DATA_GROUP, inWorkspace } from "./data.ts";
 import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
+import { noteWritten } from "./trust.ts";
 
 export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -181,7 +182,7 @@ export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) =
     newOwnDocument: (i) => newInWorkspace(opts, savedAs(resolve(i.path))),
     group: DATA_GROUP,
     input,
-    async run(i) {
+    async run(i, ctx) {
       let out = resolve(i.path);
       const place = documentPlace(opts, out);
       if (!place.ok) throw new NotAttempted(place.why);
@@ -202,6 +203,7 @@ export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) =
         if (!opts.printPdf) throw new NotAttempted("PDFs need IMPEX's own browser, which is not running here; save as .docx or .html instead.");
         writeChecked(out, await opts.printPdf(toHtml(blocks, title)));
       } else writeChecked(out, toHtml(blocks, title));
+      noteWritten(out, ctx.tainted);
       const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());
       return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}`;
     },

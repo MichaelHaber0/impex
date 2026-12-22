@@ -676,6 +676,26 @@ test("an invented citation is blocked and a separate review sees only fetched ev
   assert.match(anthropic.calls[3]!.messages[0]!.text, /effective date will be announced/);
 });
 
+test("E-1291: a right answer that also names a page the task never opened keeps its words and loses that address; with no real citation it is still refused", async () => {
+  const fixture = "https://standards.example/notice";
+  const run = async (answer: string) => {
+    const { opts, anthropic } = setup({ anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [call("source", "fetch_url", { url: fixture })] },
+      ...Array.from({ length: 6 }, () => ({ reply: answer })),
+    ] }, { tools: createToolRegistry([fetchUrl]), fetch: async () => new Response("The rule changed.") });
+    return { r: await runTask(opts, [], "Summarise the notice at " + fixture), anthropic };
+  };
+  const { r, anthropic } = await run(`The rule changed (${fixture}). See also https://standards.example/hub.`);
+  assert.equal(r.text, `The rule changed (${fixture}). See also (address left out: not opened).`);
+  assert.equal(r.record.status, "done");
+  assert.ok(r.notices.some((n) => /never opened/.test(n)));
+  assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /cite only addresses this task fetched/);
+  assert.equal(r.messages.at(-1)!.text, r.text, "the conversation keeps what he was shown");
+  const none = (await run("The rule changed. See https://standards.example/hub")).r;
+  assert.match(none.text, /couldn’t verify the proposed answer/);
+  assert.equal(none.record.status, "incomplete");
+});
+
 test("citing the URL that was fetched is supported when the page redirected elsewhere", async () => {
   const asked = "http://standards.example/notice";
   const landed = "https://www.standards.example/notices/2026/";

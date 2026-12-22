@@ -341,6 +341,7 @@ test("E-1289: research_claim says what to do next, finds a forgotten source by i
   for (const url of ["https://nodejs.org/en/about", "https://widgets-daily.com/x"]) await read!.run({ url }, ctxOf(w.fetch));
   const forgot = await file({ claim: "The Turbo gadget weighs 40 kg" });
   assert.ok(forgot.failed); assert.match(forgot.text, /say which source.*1 \(nodejs\.org\), 2 \(widgets-daily\.com\)/);
+  assert.match((await file({ claim: "The Turbo gadget weighs 40 kg", source: 9, quote: "not on any page here" })).text, /there is no source \[9\]/);
   assert.equal(ledgerFor("s1").claims.length, 0, "nothing is filed without a source");
 
   const lone = await file({ claim: "The Turbo gadget weighs 40 kg", quote: "The Turbo gadget weighs 40 kg", value: "40 kg", key: "Turbo weight" });
@@ -364,4 +365,30 @@ test("E-1289: a corrected retry replaces the claim that had no real quote; a dif
   assert.equal(l.addClaim({ ...base, value: "$49", quote: "Acme Pro costs $49 per month" }).claim.n, 1);
   assert.equal(l.addClaim({ ...base, value: "$59", quote: "Acme Pro costs $59 per month" }).claim.n, 2);
   assert.equal(l.contradictions().length, 1);
+});
+
+test("E-1292: a GitHub account is the publisher: its own repository is primary for it, and the page and its raw copy are one site", () => {
+  const raw = "https://raw.githubusercontent.com/nodejs/Release/main/README.md", shown = "https://github.com/nodejs/Release/blob/main/README.md";
+  assert.equal(isPrimaryFor(raw, "Node.js"), true);
+  assert.equal(isPrimaryFor(shown, "Node.js 26"), true);
+  assert.equal(isPrimaryFor("https://github.com/someone/nodejs", "Node.js"), false, "a repository's name is not its publisher");
+  assert.equal(isPrimaryFor("https://github.com/nodejs-fan/x", "Node.js"), false);
+  assert.equal(isPrimaryFor(raw, "GitHub"), false);
+  const l = new Ledger(() => NOW);
+  const text = "The widget weighs 40 kg in total.";
+  for (const url of [raw, shown]) l.addSource({ url, text });
+  const file = (source: number) => l.addClaim({ claim: "The widget weighs 40 kg", source, quote: "The widget weighs 40 kg", key: "widget weight", value: "40 kg" }).evaluation;
+  file(1);
+  assert.equal(file(2).label, "unverified", "one publisher twice is not two independent sites");
+  l.addSource({ url: "https://github.com/other/x/blob/main/a.md", text });
+  assert.equal(file(3).label, "strong");
+});
+
+test("E-1292: the subject's own undated page on something that changes stays unverified, and the answer says how to state it", async () => {
+  const url = "https://nodejs.org/en/about/previous-releases";
+  const w = web({ [url]: page("v26 is the current LTS release.") });
+  const { tools } = researchTools({ cache: createResearchCache({ now: () => NOW }), now: () => NOW });
+  await tools[0]!.run({ url }, ctxOf(w.fetch));
+  const r = await tools[1]!.run({ claim: "Node.js 26 is the current LTS release", source: 1, quote: "v26 is the current LTS release", about: "Node.js" }, ctxOf(w.fetch)) as { text: string };
+  assert.match(r.text, /UNVERIFIED — on the subject's own site.*gives no date.*"according to nodejs\.org, read 2026-12-13"/);
 });

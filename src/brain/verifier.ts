@@ -203,8 +203,11 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
  */
 export function citationKey(href: string): string | undefined {
   try {
-    const url = new URL(href);
+    let url = new URL(href);
     url.hash = "";
+    // One file of a repository, as GitHub shows it and as its raw copy: the same document (E-1291).
+    const raw = url.protocol === "https:" && url.hostname === "raw.githubusercontent.com" ? /^\/([^/]+)\/([^/]+)\/(?:refs\/heads\/)?(.+)$/.exec(url.pathname) : null;
+    if (raw && !url.search) url = new URL(`https://github.com/${raw[1]}/${raw[2]}/blob/${raw[3]}`);
     if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "") || "/";
     return url.href;
   } catch { return undefined; }
@@ -229,15 +232,38 @@ function citedForms(raw: string): string[] {
  * that none of whose readings was fetched is still unsupported (a made-up citation).
  */
 export function unsupportedCitations(answer: string, urls: ReadonlySet<string>): boolean {
-  const fetched = new Set([...urls].map((href) => citationKey(href) ?? href));
+  const fetched = fetchedKeys(urls);
   for (const match of answer.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
     // `[https://a](https://b)` is two citations in one run of characters.
     for (const piece of match[0].split("](")) {
-      const keys = citedForms(piece).map(citationKey).filter((key): key is string => key !== undefined);
-      if (!keys.some((key) => fetched.has(key))) return true; // also when nothing reads as a URL at all
+      if (!wasFetched(piece, fetched)) return true; // also when nothing reads as a URL at all
     }
   }
   return false;
+}
+
+const fetchedKeys = (urls: ReadonlySet<string>) => new Set([...urls].map((href) => citationKey(href) ?? href));
+const wasFetched = (cited: string, fetched: ReadonlySet<string>) =>
+  citedForms(cited).map(citationKey).some((key) => key !== undefined && fetched.has(key));
+
+/**
+ * The answer with every address no fetch in this task retrieved taken out (E-1291). A right answer was thrown away whole
+ * because it also named a page the task had not opened; now the words stay, the address goes, and the caller says so.
+ * `cites`: an address that was fetched is still in it, so the answer still shows where it was read.
+ */
+export function withoutUnopened(answer: string, urls: ReadonlySet<string>): { text: string; cites: boolean } {
+  const fetched = fetchedKeys(urls);
+  const LEFT_OUT = "(address left out: not opened)";
+  const text = answer
+    .replace(/\[([^\]\n]*)\]\(\s*(https?:\/\/[^\s<>"`)]+)(?:\s+"[^"\n]*")?\s*\)/gi, (whole, label: string, url: string) =>
+      // A closing bracket may belong to the address (Wikipedia): the reading with it counts too.
+      wasFetched(url, fetched) || wasFetched(`${url})`, fetched) ? whole : `${label} ${LEFT_OUT}`)
+    .replace(/https?:\/\/[^\s<>"`]+/gi, (run) => run.split("](").map((piece) => {
+      if (wasFetched(piece, fetched)) return piece;
+      const core = citedForms(piece).at(-1)!;
+      return LEFT_OUT + piece.slice(core.length);
+    }).join("]("));
+  return { text, cites: /https?:\/\//i.test(text) };
 }
 
 /**

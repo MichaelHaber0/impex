@@ -4,7 +4,7 @@
 // source is not too old for what it claims. Two independent sites that agree make a conclusion strongly supported. What
 // the model labels an estimate or an assumption stays one. Everything else is unverified, and says why. The model never
 // grades its own work: a page that says "this is verified" changes nothing, because only quotes and domains count.
-import { assessSource, hostOf, isPrimaryFor, registrableDomain, type Credibility } from "./credibility.ts";
+import { assessSource, hostOf, isPrimaryFor, publisherOf, type Credibility } from "./credibility.ts";
 import { findDates, freshness, type Freshness } from "./dates.ts";
 
 export type ClaimKind = "fact" | "estimate" | "assumption";
@@ -245,7 +245,7 @@ export class Ledger {
         why.push(`contradicted by [${rival.sourceN}], which is weaker (${mine.credibility.tier} outweighs ${sourceOf(rival)!.credibility.tier}${claim.primary ? ", and it is the primary source" : ""})`);
       }
       // Independent agreement: other sites (not the same registrable domain) quoting the same value.
-      const independent = new Set([registrableDomain(mine.host), ...agreeing.map((o) => registrableDomain(sourceOf(o)!.host))]);
+      const independent = new Set([publisherOf(mine.url), ...agreeing.map((o) => publisherOf(sourceOf(o)!.url))]);
       const dateNote = mine.freshness.label === "undated" ? "the source gives no date" : mine.freshness.label === "dated" || mine.freshness.label === "old" ? `the source is from ${mine.published ?? mine.updated}` : "";
       if ((claim.primary || mine.credibility.score >= 85) && !(sensitive && (mine.freshness.label === "dated" || mine.freshness.label === "undated"))) {
         why.unshift(claim.primary ? "quoted from the primary source" : `quoted from a ${mine.credibility.tier} source`);
@@ -258,6 +258,11 @@ export class Ledger {
         why.unshift(`${independent.size} independent sites quote the same value`);
         if (dateNote) why.push(dateNote);
         return { claim, label: "strong", why, contradicts };
+      }
+      if (claim.primary) {
+        // Only the date is missing: the subject's own live page is what there is to say, with the day it was read (E-1292).
+        why.unshift(`on the subject's own site, but about something that changes and ${mine.freshness.label === "undated" ? "the page gives no date" : "the page is not recent"}`);
+        return { claim, label: "unverified", why, contradicts };
       }
       why.unshift(`one source of ${mine.credibility.tier} credibility (${mine.credibility.score}/100): not enough alone`);
       if (dateNote) why.push(dateNote);
