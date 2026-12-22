@@ -15,6 +15,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
 import { doubts, topicOf } from "../shared/memory-topics.ts";
+import { KEPT_FILES } from "./kept-files.ts";
 import { immediate } from "./sqlite-tx.ts";
 
 export type Layer = "fact" | "preference" | "instruction" | "rule" | "decision" | "project" | "business";
@@ -45,6 +46,8 @@ export function tenantDoubt(m: Memory, now: number): string {
 }
 export interface Conversation { id: string; title: string; created: number; updated: number; archived: boolean }
 export interface StoredMessage { id: number; role: Role; text: string; at: number }
+/** A document sent in a conversation, without its text (kept-files.ts). */
+export interface KeptFile { id: string; name: string; at: number; chars: number }
 
 export interface TenantLimits {
   /** Bytes one account may store (sealed size). */
@@ -90,6 +93,12 @@ CREATE TABLE IF NOT EXISTS messages (
   conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, role TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation, id);
 CREATE INDEX IF NOT EXISTS messages_account ON messages(account);
+CREATE TABLE IF NOT EXISTS kept_files (
+  id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, name TEXT NOT NULL, body TEXT NOT NULL,
+  at INTEGER NOT NULL, chars INTEGER NOT NULL, bytes INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS kept_files_conversation ON kept_files(conversation, at);
+CREATE INDEX IF NOT EXISTS kept_files_account ON kept_files(account);
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, layer TEXT NOT NULL, scope TEXT NOT NULL,
   body TEXT NOT NULL, source TEXT NOT NULL, confirmed INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, superseded_by TEXT,
@@ -134,6 +143,16 @@ export class TenantStore {
   tenant(account: string): Tenant {
     if (!account) throw new Error("No account.");
     return new Tenant(this.db, this.key, createHmac("sha256", this.indexKey).update(account).digest(), account, this.limits);
+  }
+
+  /** Documents past their time go, with the storage they used. Run at the start and once a day. */
+  pruneFiles(now = Date.now()) {
+    const before = now - KEPT_FILES.days * 86_400_000;
+    immediate(this.db, () => {
+      this.db.prepare(`UPDATE storage SET bytes = MAX(0, bytes - (SELECT SUM(k.bytes) FROM kept_files k WHERE k.account = storage.account AND k.at < ?))
+        WHERE account IN (SELECT account FROM kept_files WHERE at < ?)`).run(before, before);
+      this.db.prepare("DELETE FROM kept_files WHERE at < ?").run(before);
+    });
   }
 
   /** Counts for the operator: never any content. */
@@ -241,9 +260,11 @@ export class Tenant {
 
   deleteConversation(id: string): boolean {
     return this.tx(() => {
-      const r = this.db.prepare(`SELECT c.bytes + COALESCE((SELECT SUM(bytes) FROM messages WHERE conversation = c.id AND account = c.account), 0) total
+      const r = this.db.prepare(`SELECT c.bytes + COALESCE((SELECT SUM(bytes) FROM messages WHERE conversation = c.id AND account = c.account), 0)
+        + COALESCE((SELECT SUM(bytes) FROM kept_files WHERE conversation = c.id AND account = c.account), 0) total
         FROM conversations c WHERE c.id = ? AND c.account = ?`).get(id, this.account);
       if (!r) return false;
+      this.db.prepare("DELETE FROM kept_files WHERE conversation = ? AND account = ?").run(id, this.account);
       this.db.prepare("DELETE FROM messages WHERE conversation = ? AND account = ?").run(id, this.account);
       this.db.prepare("DELETE FROM conversations WHERE id = ? AND account = ?").run(id, this.account);
       this.charge(-Number(r.total));
@@ -274,6 +295,43 @@ export class Tenant {
     const rows = this.db.prepare("SELECT * FROM messages WHERE conversation = ? AND account = ? AND id < ? ORDER BY id DESC LIMIT ?")
       .all(conversation, this.account, o.before ?? Number.MAX_SAFE_INTEGER, Math.min(o.limit ?? 50, 500));
     return rows.map((r) => this.readMessage(r)).reverse();
+  }
+
+  // ---- Documents sent in a conversation (kept-files.ts) ----
+
+  /** Keeps a document's text; one with the same name is replaced, and the oldest go when there are too many. */
+  keepFile(conversation: string, name: string, text: string, now = Date.now()) {
+    const id = randomUUID();
+    const kept = text.slice(0, KEPT_FILES.chars);
+    const sealedName = seal(this.key, name.slice(0, 120), `file-name:${this.account}:${id}`);
+    const body = seal(this.key, kept, `file:${this.account}:${id}`);
+    this.tx(() => {
+      if (!this.db.prepare("SELECT 1 FROM conversations WHERE id = ? AND account = ?").get(conversation, this.account)) throw new NotFound("Conversation not found.");
+      const same = this.files(conversation, now);
+      for (const f of [...same.filter((x) => x.name === name.slice(0, 120)), ...same.filter((x) => x.name !== name.slice(0, 120)).slice(KEPT_FILES.count - 1)]) this.dropFile(f.id);
+      this.charge(sealedName.length + body.length);
+      this.db.prepare("INSERT INTO kept_files VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, this.account, conversation, sealedName, body, now, kept.length, sealedName.length + body.length);
+    });
+  }
+
+  /** The documents of a conversation, newest first. */
+  files(conversation: string, now = Date.now()): KeptFile[] {
+    return this.db.prepare("SELECT id, name, at, chars FROM kept_files WHERE conversation = ? AND account = ? AND at >= ? ORDER BY at DESC, rowid DESC")
+      .all(conversation, this.account, now - KEPT_FILES.days * 86_400_000).map((r) => ({ id: String(r.id), name: unseal<string>(this.key, String(r.name), `file-name:${this.account}:${String(r.id)}`), at: Number(r.at), chars: Number(r.chars) }));
+  }
+
+  fileText(id: string): string | undefined {
+    const r = this.db.prepare("SELECT body FROM kept_files WHERE id = ? AND account = ?").get(id, this.account);
+    return r ? unseal<string>(this.key, String(r.body), `file:${this.account}:${id}`) : undefined;
+  }
+
+  forgetFile(id: string): boolean { return this.tx(() => this.dropFile(id)); }
+
+  /** Inside a transaction. */
+  private dropFile(id: string): boolean {
+    const r = this.db.prepare("DELETE FROM kept_files WHERE id = ? AND account = ? RETURNING bytes").get(id, this.account);
+    if (r) this.charge(-Number(r.bytes));
+    return Boolean(r);
   }
 
   // ---- Memory ----
@@ -386,7 +444,8 @@ export class Tenant {
     const conversations = this.db.prepare("SELECT * FROM conversations WHERE account = ? ORDER BY created").all(this.account).map((r) => {
       const c = this.readConversation(r);
       const msgs = this.db.prepare("SELECT * FROM messages WHERE conversation = ? AND account = ? ORDER BY id").all(c.id, this.account).map((m) => this.readMessage(m));
-      return { ...c, messages: msgs };
+      const files = this.files(c.id).map((f) => ({ name: f.name, at: f.at, text: this.fileText(f.id) }));
+      return { ...c, messages: msgs, ...(files.length ? { files } : {}) };
     });
     const memories = this.db.prepare("SELECT * FROM memories WHERE account = ? ORDER BY created").all(this.account).map((r) => this.readMemory(r));
     return { format: "impex-export-1", exportedAt: new Date().toISOString(), usage: this.usage(), conversations, memories };
