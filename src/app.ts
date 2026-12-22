@@ -60,7 +60,7 @@ import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
-import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
+import { createToolRegistry, resultIsPrivate, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
@@ -1071,7 +1071,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // them private can answer: it used to read them, hold them, and only then find no model to think with (E-610).
   const gate = withPrivateRouteHold(
     withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads),
-    { isPrivateTool: (name) => tools.get(name)?.privateOutput === true, report: () => privateReport() },
+    { isPrivateTool: (name, input) => resultIsPrivate(tools.get(name), input), report: () => privateReport() },
   );
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];

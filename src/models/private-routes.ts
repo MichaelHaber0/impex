@@ -201,11 +201,11 @@ export function privateBlockText(report: PrivateRoutesReport): string {
  * Wraps the directive gate: a call to a tool that returns private data is held while no model that keeps it private can
  * answer (E-610). Without this the task reads the mail first, holds it, and only then finds no model to think with.
  */
-export function withPrivateRouteHold(gate: DirectiveGate, o: { isPrivateTool: (name: string) => boolean; report: () => PrivateRoutesReport }): DirectiveGate {
+export function withPrivateRouteHold(gate: DirectiveGate, o: { isPrivateTool: (name: string, input: unknown) => boolean; report: () => PrivateRoutesReport }): DirectiveGate {
   return {
     check: (call) => {
       const held = gate.check(call);
-      if (held || !o.isPrivateTool(call.tool)) return held;
+      if (held || !o.isPrivateTool(call.tool, call.input)) return held;
       const r = o.report();
       return r.blocked ? { rule: "private-route", text: privateBlockText(r) } : undefined;
     },

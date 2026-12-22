@@ -97,6 +97,8 @@ export interface Tool<I = unknown> {
    * task's model requests go only to providers whose terms rule out training and human review (S-02).
    */
   privateOutput?: boolean;
+  /** Narrows `privateOutput` by input: false when the result of this call shows nothing the call did not say itself (E-1463). */
+  privateFor?(input: I): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
@@ -132,6 +134,16 @@ export interface Tool<I = unknown> {
    * cannot tell, the action is never repeated and Michael is told. `retryInMs`: ask again then, it may be clear by that time.
    */
   settle?(input: I, ctx: ToolContext): Promise<Settled>;
+}
+
+/** Whether what this call returns is private business data (S-02): the tool's mark, narrowed by the input; in doubt it is. */
+export function resultIsPrivate(tool: Tool | undefined, input: unknown): boolean {
+  if (tool?.privateOutput !== true) return false;
+  try {
+    return tool.privateFor?.(input) !== false;
+  } catch {
+    return true;
+  }
 }
 
 export type Settled = "done" | "not_done" | { unknown: true; retryInMs?: number };
