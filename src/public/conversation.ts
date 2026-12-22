@@ -276,6 +276,19 @@ export class PlatformChat {
     return isPhantom(h.text) ? { error: "", limited: "silence" } : h;
   }
 
+  /** One more spoken sentence for this account on a call, if it may have the server's voice: "Private" accounts get their phone's own. */
+  takeCallVoice(account: string): boolean {
+    return this.mayCallVoice(account) && this.budget.take(account, "call_speak", ALLOWANCES.call_speak);
+  }
+  mayCallVoice(account: string): boolean {
+    return this.callAbilities(account).speak && !this.store.tenant(account).isPrivate();
+  }
+  /** The line's one voice, shared by every call; who may use it, and how much, is takeCallVoice's business. */
+  readonly lineVoice = {
+    speechEngine: (): "cloudflare" | undefined => this.speech?.synthesize && this.speech.speakProvider && (this.speech.speakProvider === "local" || this.gate.providerAllowed(this.speech.speakProvider, false)) ? "cloudflare" : undefined,
+    speak: (text: string, signal?: AbortSignal): Promise<{ audio: Buffer; mime: string }> => this.speech!.synthesize!(text.slice(0, 400), signal),
+  };
+
   /** One sentence of IMPEX's reply as audio from the server's voice; undefined when there is none (the page then uses the device's voice). */
   async speak(account: string, text: string, o: { signal?: AbortSignal; private?: boolean } = {}): Promise<{ audio: Buffer; mime: string } | { limited: string }> {
     const privateRequest = Boolean(o.private) || this.store.tenant(account).isPrivate();

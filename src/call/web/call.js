@@ -11,10 +11,19 @@ if (key) history.replaceState(null, "", "/call"); // out of the address bar and 
 let ctx, stream, source, node, sink, vad, resampler, events, beat, wake;
 let on = false, muted = false, state = "ready", pending = new Float32Array(0);
 let level = 0, shown = 0;
-let epoch = 0, playing = null, queue = [], speaking = false, serverVoice = false, lastId = 0, answered = 0, sending = 0, barge = false;
+let epoch = 0, playing = null, queue = [], speaking = false, serverVoice = false, offered = false, resting = false, sounding = false, lastId = 0, answered = 0, sending = 0, barge = false, via = "", blocks = 0, peak = 0, micSaid = "", reopened = false, micSince = 0, watch;
+// Asked now, so that the tap knows it: does the server speak, or this phone?
+let serverReady = false;
+if (key) fetch("/call/voice").then((r) => r.json()).then((d) => { serverReady = d.voice === true; }).catch(() => {});
 
 const LABEL = { ready: "Ready when you are", connecting: "Connecting…", listening: "Listening", hearing: "Listening", thinking: "Thinking…", speaking: "Talking. Interrupt any time.", muted: "You're muted", offline: "Reconnecting…", over: "Call ended" };
-function set(s, text) { state = s; document.body.dataset.state = s; $("state").textContent = text ?? LABEL[s]; }
+function set(s, text) { state = s; document.body.dataset.state = s; $("state").textContent = text ?? (s === "speaking" && resting ? "Talking. Tap Interrupt to cut in." : LABEL[s]); }
+// iPhone and iPad: the system voice is silent, or a whisper from the earpiece, while a page holds the microphone, and it cuts the
+// microphone off as well (WebKit 218815, 278598). So there the microphone is given back while the phone's own voice talks (E-1223).
+// Sound that comes from the server as audio plays normally beside an open microphone, and he can interrupt it by talking.
+const ONE_AT_A_TIME = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const session = (type) => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* older Safari */ } };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const rest = () => { if (on && !speaking && state !== "offline") set(muted ? "muted" : sending ? "thinking" : "listening"); };
 function line(who, text) {
   const p = document.createElement("p"), b = document.createElement("b");
@@ -36,9 +45,9 @@ const playAudio = (audio) => new Promise((done) => {
   const s = ctx.createBufferSource(), meter = ctx.createAnalyser(), data = new Float32Array(512);
   s.buffer = audio; s.connect(meter); meter.connect(ctx.destination);
   const tick = setInterval(() => { meter.getFloatTimeDomainData(data); level = Math.max(level, rms(data) * 1.4); }, 50);
-  const finish = () => { clearInterval(tick); done(); };
+  const finish = () => { clearInterval(tick); sounding = false; done(); };
   playing = () => { try { s.stop(); } catch { /* not started */ } finish(); };
-  s.onended = finish; s.start();
+  s.onended = finish; s.start(); sounding = true;
 });
 const playDevice = (text) => new Promise((done) => {
   const synth = window.speechSynthesis;
@@ -54,10 +63,30 @@ const playDevice = (text) => new Promise((done) => {
   playing = () => { synth.cancel(); finish(); };
   synth.speak(u);
 });
+async function micRest() {
+  if (resting || !ONE_AT_A_TIME) return;
+  resting = true;
+  stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  source?.disconnect(); vad?.reset(); pending = new Float32Array(0);
+  session("playback"); // out loud, also with the ring switch on silent
+  $("mute").textContent = "Interrupt"; set("speaking");
+  await wait(150);
+}
+async function micBack() {
+  if (!resting) return;
+  resting = false; label();
+  if (!on) return;
+  session("play-and-record");
+  try { await ctx.resume(); await openMic(); if (!on) { stream?.getTracks().forEach((t) => t.stop()); return; } if (muted) stream.getAudioTracks().forEach((t) => { t.enabled = false; }); }
+  catch { if (on) set("problem", "I lost the microphone. End the call and start again."); return "lost"; }
+}
 async function speakAll() {
   if (speaking) return;
   speaking = true;
   while (on && queue.length) {
+    // He is in the middle of a sentence and the phone's voice would take the microphone away: let him finish.
+    if (ONE_AT_A_TIME && !serverVoice) for (let i = 0; i < 100 && state === "hearing" && on; i++) await wait(200);
+    if (!on || !queue.length) break;
     const mine = epoch, item = queue.shift();
     set("speaking");
     const pieces = splitSentences(item.text, 110, 190);
@@ -66,12 +95,20 @@ async function speakAll() {
       const audio = await next;
       if (mine !== epoch || !on) break;
       next = i + 1 < pieces.length ? serverAudio(pieces[i + 1]) : null;
+      if (!audio) await micRest();
+      if (mine !== epoch || !on) break;
+      if (ctx.state !== "running") await Promise.race([ctx.resume().catch(() => {}), wait(500)]);
+      via = audio ? "server" : "phone";
       await (audio ? playAudio(audio) : playDevice(pieces[i]));
     }
-    if (item.id && on) void post(`/call/heard?id=${item.id}`).catch(() => {});
+    if (item.id && on) void post(`/call/heard?id=${item.id}&via=${via}&sound=${ctx.state}`).catch(() => {});
   }
-  speaking = false; playing = null;
+  playing = null;
+  const lost = await micBack();
+  speaking = false;
+  if (lost) return;
   rest();
+  if (on && queue.length) void speakAll(); // something came in while the microphone was opening
 }
 /** He talks: stop now, and forget what was still to be said (it was on screen, and it is about the old subject). */
 function hush() { epoch++; const last = queue.at(-1); queue = []; playing?.(); playing = null; if (last?.id) void post(`/call/heard?id=${last.id}`).catch(() => {}); }
@@ -123,13 +160,14 @@ async function send(samples, talkedOver) {
 }
 function onSamples(block) {
   if (!on) return;
+  if (!muted && !resting) { blocks++; peak = Math.max(peak, rms(block)); }
   if (!muted) level = Math.max(level, speaking ? 0 : rms(block) * 2.2);
   const mono = resampler.push(block), all = new Float32Array(pending.length + mono.length);
   all.set(pending); all.set(mono, pending.length);
   let at = 0;
   for (; at + FRAME <= all.length; at += FRAME) {
     if (muted) continue;
-    for (const ev of vad.push(all.subarray(at, at + FRAME), speaking)) {
+    for (const ev of vad.push(all.subarray(at, at + FRAME), sounding)) {
       if (ev.type === "start") { barge = ev.barge; if (speaking) hush(); if (state !== "offline") set("hearing"); }
       else if (ev.type === "discard") rest();
       else void send(ev.samples, barge);
@@ -142,8 +180,22 @@ async function openMic() {
   source?.disconnect();
   stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   source = ctx.createMediaStreamSource(stream); source.connect(node);
+  blocks = 0; peak = 0; micSince = Date.now();
   // Headphones pulled out or a phone call took the microphone: take it again.
   stream.getAudioTracks()[0].onended = () => { if (on) openMic().catch(() => set("problem", "I lost the microphone. End the call and start again.")); };
+}
+
+/** Every 4 seconds: is the microphone giving any sound? Silence without a single sample above zero is a dead one: open it again. */
+async function checkMic() {
+  if (!on || resting || muted || state === "offline" || Date.now() - micSince < 3000) return;
+  const now = blocks === 0 ? "stopped" : peak < 0.00002 ? "silent" : peak < vad.threshold(false) ? "quiet" : "ok";
+  blocks = 0; peak = 0;
+  if (now !== micSaid && micSaid !== "ok") { micSaid = now; void post(`/call/heard?id=0&mic=${now}&sound=${ctx.state}`).catch(() => {}); }
+  if (now === "ok" || now === "quiet") { reopened = false; if (state === "problem") rest(); return; }
+  if (reopened) return set("problem", "No sound comes from your microphone. End the call, then open a new link.");
+  reopened = true;
+  await ctx.resume().catch(() => {});
+  openMic().catch(() => set("problem", "I lost the microphone. End the call and start again."));
 }
 
 async function start() {
@@ -151,12 +203,17 @@ async function start() {
   $("start").disabled = true; set("connecting");
   try {
     // Sound and speech must be started by this tap, before anything is waited for (iPhone).
-    try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch { /* older Safari */ }
     ctx = new AudioContext();
     const resumed = ctx.resume();
-    if (window.speechSynthesis) { const warm = new SpeechSynthesisUtterance(" "); warm.volume = 0; speechSynthesis.speak(warm); }
+    // On an iPhone its voice says hello inside this tap, before the microphone opens: sound that starts later may be refused.
+    const hello = ONE_AT_A_TIME && !serverReady && window.speechSynthesis;
+    if (hello) session("playback");
+    const greeted = hello ? playDevice("Hey, it's IMPEX. One moment.") : undefined;
+    if (!hello && window.speechSynthesis) { const warm = new SpeechSynthesisUtterance(" "); warm.volume = 0; speechSynthesis.speak(warm); }
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't use the microphone here. Open the link in Safari.");
-    await resumed;
+    await greeted; playing = null;
+    session("play-and-record");
+    await Promise.race([resumed, wait(1500)]);
     await ctx.audioWorklet.addModule("/call/worklet.js");
     node = new AudioWorkletNode(ctx, "impex-tap");
     sink = ctx.createGain(); sink.gain.value = 0; node.connect(sink); sink.connect(ctx.destination);
@@ -166,44 +223,57 @@ async function start() {
     const res = await post("/call/open", JSON.stringify({ key }), { "content-type": "application/json" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error ?? "I couldn't start the call. Try again.");
-    serverVoice = data.voice; on = true;
+    serverVoice = offered = data.voice && !hello; on = true;
     node.port.onmessage = (e) => onSamples(e.data);
     connect();
     beat = setInterval(() => void post("/call/heard?id=0").then((r) => { if (r.status === 401) finish("The call dropped. Anything you missed is in your messages."); }).catch(() => {}), 15_000);
+    micSaid = ""; reopened = false; watch = setInterval(() => void checkMic(), 4000);
     wake = await navigator.wakeLock?.request("screen").catch(() => undefined);
-    $("before").hidden = true; $("during").hidden = false; $("words").hidden = false; $("note").hidden = true;
+    $("before").hidden = true; $("during").hidden = $("nosound").hidden = $("words").hidden = false; $("note").hidden = true;
     $("mute").focus({ preventScroll: true });
-    line("IMPEX", "Hey, it's IMPEX. What do you need?");
-    queue.push({ text: "Hey, it's IMPEX. What do you need?" }); void speakAll();
+    const first = hello ? "What do you need?" : "Hey, it's IMPEX. What do you need?";
+    line("IMPEX", first); queue.push({ text: first }); void speakAll();
   } catch (e) { release(); $("start").disabled = false; set("problem", e.message); }
 }
 function release() {
-  on = false; clearInterval(beat); events?.close();
+  on = false; clearInterval(beat); clearInterval(watch); events?.close();
   epoch++; queue = []; playing?.(); playing = null; window.speechSynthesis?.cancel();
   stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  resting = false; session("auto");
   void ctx?.close().catch(() => {}); void wake?.release?.().catch?.(() => {});
   ctx = stream = source = node = sink = wake = undefined;
 }
 function finish(why) {
   if (!on) return;
   release();
-  $("during").hidden = true; $("note").hidden = false;
+  $("during").hidden = $("nosound").hidden = true; $("note").hidden = false;
   $("note").textContent = why || "If I'm still working on something, I'll text you when it's done. To talk again, text me \"call me\".";
   set("over");
 }
 
 $("start").addEventListener("click", () => void start());
 $("end").addEventListener("click", () => { void fetch("/call/end", { method: "POST", credentials: "same-origin", keepalive: true }).catch(() => {}); finish(); });
+const label = () => { $("mute").textContent = muted ? "Unmute" : "Mute"; };
 $("mute").addEventListener("click", () => {
+  if (resting) return hush(); // the button says Interrupt now
   muted = !muted; vad?.reset();
   stream?.getAudioTracks().forEach((t) => { t.enabled = !muted; });
-  $("mute").setAttribute("aria-pressed", String(muted)); $("mute").textContent = muted ? "Unmute" : "Mute"; rest();
+  $("mute").setAttribute("aria-pressed", String(muted)); label(); rest();
+});
+// He sees the words but hears nothing: use the other way of making sound, and say so with it.
+$("nosound").addEventListener("click", () => {
+  if (!on) return;
+  hush(); void ctx?.resume().catch(() => {});
+  serverVoice = offered && !serverVoice;
+  void post(`/call/heard?id=0&nosound=${serverVoice ? "phone" : offered ? "server" : "phone-only"}`).catch(() => {});
+  const text = "Can you hear me now? If not, turn up the volume while I'm talking.";
+  line("IMPEX", text); queue.push({ text }); void speakAll();
 });
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden || !on) return;
   await ctx?.resume().catch(() => {}); // iPhone pauses audio while another app or call has it
   wake = await navigator.wakeLock?.request("screen").catch(() => undefined);
-  if (stream?.getAudioTracks().some((t) => t.readyState === "ended")) openMic().catch(() => {});
+  if (!resting && stream?.getAudioTracks().some((t) => t.readyState === "ended")) openMic().catch(() => {});
 });
 window.addEventListener("pagehide", (e) => { if (on && !e.persisted) void fetch("/call/end", { method: "POST", credentials: "same-origin", keepalive: true }).catch(() => {}); });
 

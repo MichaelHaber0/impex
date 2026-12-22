@@ -7,16 +7,12 @@ import { createPublicIMessage } from "./imessage-os.ts";
 import { defaultContactCard } from "./contact-card.ts";
 import type { Accounts } from "./accounts.ts";
 import type { createPlatform } from "./platform.ts";
-import { createCallRoutes, type CallVoice } from "../call/routes.ts";
-import { VoiceError } from "../voice/voice.ts";
+import { createCallRoutes } from "../call/routes.ts";
 import { createPublicCalls } from "./calls.ts";
 import { readBody } from "./http.ts";
 import { createPhones } from "./iphone.ts";
 import { lineAbilities } from "./line-abilities.ts";
 import { WorkDesk } from "./work.ts";
-
-/** Speech always belongs to a call, and so to an account and its allowance: without one there is none. */
-const NO_VOICE: CallVoice = { speechEngine: () => undefined, transcribe: () => Promise.reject(new VoiceError("No call.")), speak: () => Promise.reject(new VoiceError("No call.")) };
 
 export interface IMessageLineOptions {
   mode: PilotMode;
@@ -83,7 +79,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
     allowed: () => { const s = platform.control.settings(); return !s.backgroundOff && !s.maintenance && !s.inferenceOff && platform.api.level() !== "reject"; },
   }, o.layer?.workEveryMs));
   const calls = o.callOrigin ? createPublicCalls({ origin: o.callOrigin, chat: platform.chat, line: (account) => imessageOs?.callLine(account), log, ...clock }) : undefined;
-  const callRoutes = calls ? createCallRoutes({ desk: calls, voice: NO_VOICE, opensAMinute: 120, readBody, logger: { debug() {}, info() {}, warn: (e) => log(`public_${e}`), error: (e) => log(`public_${e}`), redact: (t) => t } }) : undefined;
+  const callRoutes = calls ? createCallRoutes({ desk: calls, voice: calls.voice, opensAMinute: 120, readBody, logger: calls.logger }) : undefined;
   const abilities = lineAbilities({
     state: platform.state, chat: platform.chat, work, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
     background: async (account, choice) => await imessageOs?.background(account, choice) ?? false,

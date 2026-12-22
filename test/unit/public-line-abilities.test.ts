@@ -34,6 +34,7 @@ async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Bu
   const now = () => Date.now() + clock.ahead;
   const accounts = new Accounts(join(dir, "accounts.sqlite"), key);
   const asked: AdapterRequest[] = [];
+  const speech = { broken: false };
   const spokenTexts: string[] = [], log: string[] = [];
   const platform = createPlatform({
     accounts, dataDir: dir, memoryLimit: 1e12, now,
@@ -41,7 +42,7 @@ async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Bu
     policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }, { provider: "cloudflare", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
     candidates: [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
     speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => audio.subarray(44, 60).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",
-      ...(o.speak === false ? {} : { synthesize: async (text: string) => { spokenTexts.push(text); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } }) },
+      ...(o.speak === false ? {} : { synthesize: async (text: string) => { spokenTexts.push(text); if (speech.broken) throw new Error("no voice"); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } }) },
     providers: () => ({ async complete(req: AdapterRequest) {
       asked.push(structuredClone({ ...req, signal: undefined }) as unknown as AdapterRequest);
       const r = await script(req, req.messages.at(-1)!.text);
@@ -101,7 +102,7 @@ async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Bu
     return String(accounts.attach((db) => db.prepare("SELECT account FROM imessage_lines WHERE state = 'active' ORDER BY updated DESC, rowid DESC LIMIT 1").get()!.account));
   };
   const say = async (phone: string, words: string) => { const before = texts(phone).length; await text(phone, words); await until(() => { void line.imessageOs.kick(); return texts(phone).length > before; }, `an answer to: ${words}`); await settle(); return texts(phone).slice(before); };
-  return { dir, key, line, platform, accounts, asked, sent, log, uploads, files, spokenTexts, send, text, texts, settle, pair, say, base, port, close, clock };
+  return { dir, key, line, platform, accounts, asked, sent, log, uploads, files, spokenTexts, speech, send, text, texts, settle, pair, say, base, port, close, clock };
 }
 type S = Awaited<ReturnType<typeof setup>>;
 
@@ -165,6 +166,10 @@ test("\"call me\" gives each person a call of their own: heard, answered aloud, 
   const speech = await a.req("/call/speak", JSON.stringify({ text: "Your dog is called Rex." }));
   assert.deepEqual([speech.status, speech.mime, speech.body], [200, "audio/mpeg", "mp3:Your dog is called Rex."]);
 
+  // The page asks before the tap whether the server speaks; the hello is made once for everybody and costs no allowance.
+  assert.deepEqual(JSON.parse((await a.req("/call/voice", undefined, "GET")).body), { voice: true });
+  assert.equal(s.spokenTexts.filter((x) => /Hey, it's IMPEX/.test(x)).length, 1);
+
   // Bob's own call at the same time: his cookie opens his call only, and nothing of Alice's reaches him.
   await b.req("/call/open", JSON.stringify({ key: linkIn((await s.say(bob, "call me please"))[0]!) }));
   await b.listen();
@@ -177,6 +182,25 @@ test("\"call me\" gives each person a call of their own: heard, answered aloud, 
   await until(() => s.texts(alice).some((x) => /From our call, in case you missed it:\nYour dog is called Rex/.test(x)), "the unheard answer");
   assert.ok(!s.texts(bob).some((x) => /Rex/.test(x)));
   assert.equal((await a.req("/call/turn", wav())).status, 401, "the call is over");
+});
+
+test("one account's used-up or private speech gives that phone its own voice and leaves everybody else's alone; a broken voice is not tried on every call", async (t) => {
+  const s = await setup(t, async () => ({ text: "Hello." }));
+  const a = await s.pair(alice); await s.pair(bob);
+  const open = async (phone: string) => { const c = caller(s); const r = await c.req("/call/open", JSON.stringify({ key: linkIn((await s.say(phone, "call me"))[0]!) })); return { c, voice: JSON.parse(r.body).voice as boolean }; };
+  const one = await open(alice), speak = (c: ReturnType<typeof caller>) => c.req("/call/speak", JSON.stringify({ text: "A sentence." })).then((r) => r.status);
+  assert.equal(one.voice, true); assert.equal(await speak(one.c), 200);
+  while (s.platform.chat.takeCallVoice(a)) { /* today's sentences are used up */ }
+  assert.equal(await speak(one.c), 502, "her page goes on with the phone's voice");
+  const two = await open(bob);
+  assert.equal(two.voice, true); assert.equal(await speak(two.c), 200);
+  s.accounts.attach((db) => db.prepare("UPDATE storage SET private = 1 WHERE account = ?").run(a));
+  assert.equal((await open(alice)).voice, false, "a private account's words are spoken by the phone only");
+  s.speech.broken = true;
+  assert.equal(await speak(two.c), 502);
+  const tried = s.spokenTexts.length;
+  assert.equal(await speak(two.c), 502); assert.equal((await open(bob)).voice, false);
+  assert.equal(s.spokenTexts.length, tried, "it rests");
 });
 
 test("on a call, \"stop\" ends the answer being worked on; disconnecting ends the call; an open page does not keep the server from closing", async (t) => {
