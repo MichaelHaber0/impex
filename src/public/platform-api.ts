@@ -160,14 +160,18 @@ export function platformApi(o: PlatformOptions) {
     }
   };
 
-  /** A background worker: claims at most one job at a time, only while resources and the operator allow. */
+  /**
+   * A background worker: claims at most one job at a time, only while resources and the operator allow. A due reminder
+   * is one short text without a model call, so it does not wait for memory: this process normally sits near the level
+   * that holds background tasks back, and a held reminder came late or not at all, in silence (E-1303).
+   */
   let working = false;
   async function work() {
     if (working || control.settings().backgroundOff || control.settings().maintenance) return;
     const lvl = resources().level;
-    if (lvl === "restrict" || lvl === "reject") return;
+    const short = lvl === "restrict" || lvl === "reject";
     // Only the kinds this worker answers: the iMessage line's jobs ("imessage") go back through its own outbox.
-    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(["turn", REMINDER_KIND]);
+    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(short ? [REMINDER_KIND] : ["turn", REMINDER_KIND]);
     if (!job) return;
     if (job.kind === REMINDER_KIND) { void remind(job as unknown as Job<ReminderPayload>); return; }
     working = true;

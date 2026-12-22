@@ -22,14 +22,14 @@ const answer = (r: Step, n: number): AdapterResult => ({
 });
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
 
-function setup(script: (req: AdapterRequest) => Step, o: { vision?: boolean; speech?: Speech; speechPolicy?: ProviderPolicy; deliver?: (a: string, t: string) => Promise<boolean> } = {}) {
+function setup(script: (req: AdapterRequest) => Step, o: { vision?: boolean; speech?: Speech; speechPolicy?: ProviderPolicy; deliver?: (a: string, t: string) => Promise<boolean>; memoryLimit?: number } = {}) {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const requests: AdapterRequest[] = [];
   const policies: ProviderPolicy[] = [{ provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 100_000_000 } }];
   if (o.speechPolicy) policies.push(o.speechPolicy);
   const candidates: Candidate[] = [{ provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true, ...(o.vision ? { vision: true } : {}) }];
   const platform = createPlatform({
-    accounts, dataDir: mkdtempSync(join(tmpdir(), "impex-media-test-")), memoryLimit: 1e12, policies, candidates,
+    accounts, dataDir: mkdtempSync(join(tmpdir(), "impex-media-test-")), memoryLimit: o.memoryLimit ?? 1e12, policies, candidates,
     webFetch: (async () => { throw new Error("no network in tests"); }) as typeof fetch,
     ...(o.speech ? { speech: o.speech } : {}), ...(o.deliver ? { deliver: o.deliver } : {}),
     providers: () => ({ async complete(req) { requests.push(structuredClone(req)); return answer(script(req), requests.length); } }),
@@ -146,6 +146,18 @@ test("reminders: set in the user's words, listed, only cancellable by their owne
   for (let i = 0; i < 40 && !delivered.length; i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(delivered, [[a.id, "Reminder: call the dentist"]]);
   assert.ok(a.tenant.messages(a.conv, { limit: 30 }).some((m) => m.text === "Reminder: call the dentist"));
+});
+
+test("a due reminder goes out while memory is short; background tasks keep waiting (E-1303)", async () => {
+  const delivered: [string, string][] = [];
+  const s = setup(() => ({ text: "x" }), { memoryLimit: 1, deliver: async (acct, text) => { delivered.push([acct, text]); return true; } }); // measures as over the limit
+  const a = s.make("a@example.test");
+  s.platform.jobs.enqueue(a.id, "turn", { conversation: a.conv, text: "a long task" }, { runAt: Date.now() - 2 });
+  s.platform.jobs.enqueue(a.id, "reminder", { text: "call the dentist" }, { runAt: Date.now() - 1 });
+  for (let i = 0; i < 40 && !delivered.length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(delivered, [[a.id, "Reminder: call the dentist"]]);
+  assert.equal(s.platform.jobs.waiting(a.id, "turn").length, 1);
+  assert.equal(s.requests.length, 0);
 });
 
 test("a reminder in the past or too far ahead is refused", async () => {

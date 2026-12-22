@@ -22,18 +22,24 @@ also never been tried.
 4. **The switch is rehearsed, not assumed.** `scripts/rehearse-public-line.ts --old <folder> --new <folder>` runs the real
    `index.ts` of both releases one after the other on one data folder with made-up people, stops each in the middle of its
    work, and goes back again. It checks accounts, conversations, memories, reminders, seats, unfinished texts and repeats.
+5. **A due reminder does not wait for memory (E-1303).** Background work stops at 85% of the memory limit (153 of 180 MB), and
+   due reminders stopped with it, in silence, until memory fell. The line's process normally measures about that much, so
+   this came and went by chance: three of the six rehearsals before this fix, on today's main, missed a reminder. A reminder is one short text without a
+   model call, so it now always goes; background tasks still wait. The operator's switches stop both, as before.
 
 ## What the measurements say (simulated, cloud container, 2026-12-22)
 | | Before | After |
 |---|---|---|
-| Line, 180 MB: 25 people send three 9 MB voice notes each | 1 and 3 out-of-memory ends, 175 MB | none in two runs, 75 of 75 heard, 161 and 159 MB |
-| Line, 180 MB: 25 people send a five-minute iPhone voice note | 1 end, 0 of 25 heard | none, 25 of 25 heard, 145 MB |
+| Line, 180 MB: 25 people send three 9 MB voice notes each | 1 and 3 out-of-memory ends, 175 MB | none in three runs, 75 of 75 heard, 159 to 163 MB |
+| Line, 180 MB: 25 people send a five-minute iPhone voice note | 1 end, 0 of 25 heard | none in two runs, 25 of 25 heard, 145 and 150 MB |
 | Broker, 130 MB: one 9 MB voice note | ends | 91 MB |
 | Broker, 130 MB: eight 9 MB voice notes at once | ends | 107 MB, all eight written down |
 
 The rehearsal used the server's own code of 2026-12-16 (commit 0cbd3cd plus the off-git files; the 456 files under `src/` that both
 have match its checksums). The new release took over the data and the old one took it back with nothing lost, with one exception:
 the old release forgets a text whose answer is being written when it is stopped (E-1164), so the switch needs a quiet moment.
+The old release also holds due reminders back when it is near its memory limit (E-1303): after the switch those already due
+are sent at once, late; after a rollback they wait again, but are not lost.
 
 ## Limits
 - The speech engine is a stand-in: how well Groq writes down the AAC recordings has not been tried with a real voice note.

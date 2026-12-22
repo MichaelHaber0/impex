@@ -3,7 +3,8 @@
 // Photon and the model broker replaced by stand-ins. It checks that accounts, conversations, memories, reminders,
 // seats and unfinished messages survive the switch and the way back, and that nobody is answered twice.
 //
-// Run: node scripts/rehearse-public-line.ts --old <running release folder> --new <new release folder>
+// Run: node scripts/rehearse-public-line.ts --old <running release folder> --new <new release folder> [--memory <MB>]
+// --memory sets the limit both releases measure themselves against (180 without it); 100 shows them short of memory.
 // Exit code 1 when a check fails. Nothing leaves this machine. What it cannot show: Photon, the free models, a phone,
 // systemd, Caddy, the server's memory and disk, and the real data (its size and age).
 import { spawn, type ChildProcess } from "node:child_process";
@@ -15,7 +16,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 
-const { values } = parseArgs({ options: { old: { type: "string" }, new: { type: "string" }, verbose: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { old: { type: "string" }, new: { type: "string" }, memory: { type: "string" }, verbose: { type: "boolean", default: false } } });
 if (!values.old || !values.new) throw new Error("Usage: node scripts/rehearse-public-line.ts --old <folder> --new <folder>");
 const FOLDERS = { old: resolve(values.old), new: resolve(values.new) };
 const PROJECT = "pho_prj_rehearsal", LINE = "+12025550199", ORIGIN = "https://public.example";
@@ -119,7 +120,7 @@ async function boot(which: "old" | "new") {
     cwd: FOLDERS[which], stdio: ["ignore", "pipe", "pipe"],
     // The names the running unit sets (unit-and-caddy.txt of the server snapshot), with made-up values.
     env: {
-      PATH: process.env.PATH, NODE_ENV: "production", IMPEX_PUBLIC_PORT: String(port), IMPEX_PUBLIC_DB: join(data, "accounts.sqlite"), IMPEX_PUBLIC_ORIGIN: ORIGIN, IMPEX_PUBLIC_LANDING_ORIGIN: "https://landing.example",
+      PATH: process.env.PATH, NODE_ENV: "production", ...(values.memory ? { IMPEX_PUBLIC_MEMORY_MAX_MB: values.memory } : {}), IMPEX_PUBLIC_PORT: String(port), IMPEX_PUBLIC_DB: join(data, "accounts.sqlite"), IMPEX_PUBLIC_ORIGIN: ORIGIN, IMPEX_PUBLIC_LANDING_ORIGIN: "https://landing.example",
       IMPEX_PUBLIC_TRUST_PROXY: "1", IMPEX_PUBLIC_ACCOUNT_KEY: accountKey, IMPEX_PUBLIC_FEEDBACK: "1", IMPEX_PUBLIC_MODEL_BROKER: "1", IMPEX_PUBLIC_PROVIDERS: join(dir, "providers.json"),
       IMPEX_PUBLIC_IMESSAGE: "public", IMPEX_PUBLIC_IMESSAGE_VERIFIED: "1", IMPEX_PUBLIC_IMESSAGE_CAPACITY: "25", IMPEX_PUBLIC_PHOTON_PROJECT_ID: PROJECT, IMPEX_PUBLIC_PHOTON_API_KEY: "rehearsal-key-0123456789", IMPEX_PUBLIC_PHOTON_WEBHOOK_SECRET: `whsec_${hookKey.toString("base64")}`,
       IMPEX_MAIL: "on", IMPEX_MAIL_DOMAIN: "mail.example", IMPEX_MAIL_INBOUND_SECRET: "rehearsal-inbound-secret-0123456789abcdef",
@@ -155,6 +156,12 @@ function rows() {
     db.close();
   }
   return out;
+}
+
+/** Reminders that are due and still waiting. Releases before E-1303 hold them back while the process is near its memory limit. */
+function heldReminders(): number {
+  const db = new DatabaseSync(join(data, "accounts.sqlite"), { readOnly: true });
+  try { return Number((db.prepare("SELECT COUNT(*) n FROM jobs WHERE kind = 'reminder' AND status = 'queued' AND run_at <= ?").get(Date.now()) as { n: number }).n); } finally { db.close(); }
 }
 
 async function start(p: Person): Promise<number> {
@@ -262,7 +269,11 @@ try {
   console.log("\n3. Back to the old release, on the data the new one wrote");
   await boot("old");
   await pickedUp("rb", mark, "new");
-  check("a reminder set on the new release arrives, once", await until(() => came("p3back") > 0, 60_000) && came("p3back") === 1 && came("p3rem") === 1);
+  if (await until(() => came("p3back") > 0, 60_000)) check("a reminder set on the new release arrives, once", came("p3back") === 1 && came("p3rem") === 1);
+  else {
+    check("a reminder set on the new release is not lost", heldReminders() === 1 && came("p3rem") === 1);
+    console.log("note the old release is holding a due reminder back because its memory is near the limit (E-1303)");
+  }
   text(p7, "what do you know p7ask");
   check("someone who joined on the new release is still connected, with history and memory", await until(() => answers(p7, "p7ask") === 1, 30_000) && ["p7new", "p7mem"].every((m) => seen(p7).includes(m)), seen(p7).join(" "));
   text(p1, "and now p1last");
