@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
@@ -139,6 +140,18 @@ test("E-1465: a page that a site sends packed is unpacked, whatever it was packe
   await assert.rejects(served("gzip", Buffer.from("not packed at all")).then((r) => readCapped(r, 1024)), /answer could not be read \(incorrect header check\)/);
   await assert.rejects(served("x-made-up", plain), /packed as "x-made-up"/);
   assert.equal((await served("gzip", Buffer.alloc(0), 204)).body, null);
+});
+
+test("E-1470: a status outside the standard's range (a site that turns programs away with HTTP 999) is a refusal in words, not the end of the process", async (t) => {
+  const server = http.createServer((req, res) => { res.writeHead(Number(req.url!.slice(1)), { "content-type": "text/html" }); res.end("<p>denied</p>"); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  // The request is the real one; only its socket ends at the server above instead of at a public address.
+  t.mock.method(http.Agent.prototype as unknown as { createConnection: () => net.Socket }, "createConnection", () => net.connect((server.address() as { port: number }).port, "127.0.0.1"));
+  const get = (status: number) => fetchPublic(new URL(`http://site.example/${status}`), AbortSignal.timeout(3000), undefined, {});
+  try {
+    for (const status of [600, 999]) await assert.rejects(get(status), new RegExp(`HTTP ${status}\\b.*another source`));
+    assert.equal((await get(403)).status, 403);
+  } finally { server.close(); }
 });
 
 test("E-1465: a page is asked for in the packings IMPEX can undo, not in any the site likes", async () => {

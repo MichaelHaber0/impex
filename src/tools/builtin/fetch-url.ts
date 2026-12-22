@@ -109,6 +109,11 @@ export function asResponse(res: IncomingMessage): Response {
   for (const [name, value] of Object.entries(res.headers)) {
     if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
   }
+  // A Response takes no such status, and its error, thrown in Node's callback, ended the whole process (E-1470).
+  if (status < 200 || status > 599) {
+    res.destroy();
+    throw new Error(`The site answered HTTP ${status}, a status outside the standard: some sites turn programs away with it. Read another source.`);
+  }
   if ([204, 205, 304].includes(status)) {
     res.resume();
     return new Response(null, { status, headers });
