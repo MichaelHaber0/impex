@@ -74,7 +74,8 @@ export function passages(text: string, find: string, max: number): string {
 /** One part of a long file, for reading on. */
 function partOf(text: string, part: number): string {
   const all = Math.ceil(text.length / READ_CHARS);
-  if (part > all) return `(The file has ${all} part${all === 1 ? "" : "s"}.)`;
+  if (all === 1) return `${text}\n[That is the whole file.]`; // so that "it says nothing about parking" needs no second look
+  if (part > all) return `(The file has ${all} parts.)`;
   return `${text.slice((part - 1) * READ_CHARS, part * READ_CHARS)}${part < all ? `\n[Part ${part} of ${all}. Read on with part ${part + 1}, or look for words with find.]` : ""}`;
 }
 

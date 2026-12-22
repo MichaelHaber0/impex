@@ -87,6 +87,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   platform.chat.phones = phones;
   platform.chat.work = work;
   platform.chat.calls = Boolean(calls);
+  platform.chat.site = o.cardUrl;
   const forget = (account: string) => { calls?.forget(account); work.forget(account); phones.forget(account); imessageOs?.forget(account); };
   const imessage = createIMessagePilot({
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },

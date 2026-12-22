@@ -37,6 +37,13 @@ export function createPhones(o: { state: AccountState; send: (account: string, t
   };
 }
 
+/** What the model is told about this person's phone (E-1442): without it, it offered texts "from your number" to people who have not connected one. */
+export function phoneLine(link: Pick<PhoneLink, "state">): string {
+  const on = PARTS.filter((p) => link.state(p) === "works"), off = PARTS.filter((p) => !on.includes(p));
+  if (!on.length) return "The user's own iPhone is not connected, so you cannot set an alarm or timer on it, use its calendar, change its settings or text anyone from their number: offer a reminder in this chat instead, or to connect the phone (iphone_setup, needs iOS 27 with Apple Intelligence). ";
+  return `The user's iPhone is connected for ${on.map((p) => PART_ABOUT[p]).join("; ")} (iphone_do${on.includes("reach") ? ", iphone_send_text to a number the user typed" : ""})${off.length ? `, not yet for ${off.map((p) => PART_ABOUT[p]).join("; ")} (iphone_setup)` : ""}. Say one of these is done only when the tool says the phone answered. `;
+}
+
 const setupInput = z.object({
   part: z.enum(PARTS).optional().describe(`${PARTS.map((p) => `${p}: ${PART_ABOUT[p]}`).join(". ")}. Default plan.`),
   test: z.boolean().optional().describe("true: the user says it is added, so check that the phone answers."),
