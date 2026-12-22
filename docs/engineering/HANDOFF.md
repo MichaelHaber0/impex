@@ -42,10 +42,16 @@ Format:
 - Not verified: the Windows PC (offline), live chats, Gmail, real models. Nothing merged or deployed.
 - Open: more tools could get `settle` (calendar, connectors); a cut-off script it cannot read is left to the owner. Next free: E-1147, ADR 0302.
 
+## 2026-12-22: PRs 187, 188 and 190 combined for the deploy (Claude Code, branch claude/project-thread-0a6reh, PR 189; E-1189)
+- Owner's word: "Merge and deploy all" (2026-12-22). PR 189 carries #187 (public line under load), #188 (live calls, voice notes), #190 (iPhone through Shortcuts) and its own E-1188 fix.
+- Joined by hand: `src/app.ts`, `src/photon/channel.ts` (closing leaves the call line and takes the iPhone tools away), `src/photon/delivery.ts` (`exact` and `queued` both kept). Added: the new guards are on the protected list (E-1189).
+- Verified (mocked): typecheck, the full suite and the seven evals on the combination; numbers in the PR. Not verified: a real iPhone, a live model on a call, Photon's real limits.
+- To deploy: `docs/omni/voice.md` for calls (`IMPEX_PUBLIC_URL`, `deploy/impex-call.caddy` inside the owner site); the public line's database now uses a write-ahead log, so a backup takes `-wal` and `-shm` too. Next free: E-1190, ADR 0311.
+
 ## 2026-12-21: PR 184 merged; live:verify false alarms (Claude Code, branch claude/project-thread-0a6reh, draft PR; E-1188)
 - PR 184 merged to main as d00a93c on the owner's word (170, 173, 163, 164, 165, 169, 167, 182, 166, 176, 179, 185). NOT deployed: PC and server run c066d57.
 - Changed: `scripts/live-verify.ts` skips the notification row for an address other than this computer; `live-verify-lib.ts` accepts the raw nodejs schedule as a source and reads "no step failed" as no failure. No IMPEX code.
-- Verified: `live-verify.test.ts` 27 pass, 3 of them red before; typecheck. Stub IMPEX only. Next free: E-1189, ADR 0311.
+- Verified: `live-verify.test.ts` 27 pass, 3 of them red before; typecheck. Stub IMPEX only.
 
 ## 2026-12-21: open pull requests reviewed and combined (Claude Code, branch claude/project-thread-0a6reh, PR 184; E-1180..E-1187)
 - Changed: PRs 170, 173, 163, 164, 165, 177, 174, 169, 167, 182, 166, 176, 179 and 185 merged in that order on one branch; each of those branches also has main merged in. PRs 174 and 177 were approved and merged on their own the same evening, so PR 184 brings in the other twelve.
