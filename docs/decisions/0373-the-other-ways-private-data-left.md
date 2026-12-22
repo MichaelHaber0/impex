@@ -1,6 +1,6 @@
 # ADR-0373: the other ways private business data reached a model that may train on it
 
-Date: 2026-12-23. Status: accepted (draft PR). Issue: E-93. Completes ADR-0109, which marked mail, contacts and Business OS records.
+Date: 2026-12-22. Status: accepted (draft PR). Issues: E-93, E-1481. Completes ADR-0109, which marked mail, contacts and Business OS records.
 
 ## The gaps, reproduced on main 04699b3
 Eleven of the thirteen tests written first (`test/unit/private-paths-e93.test.ts`) failed before the change. Where a test runs a whole task
@@ -18,6 +18,12 @@ with a Gemini and a Groq key, Gemini, whose free terms allow training, got the t
 | `email_accounts` | always |
 | His own model endpoint | may take private data only with `IMPEX_CUSTOM_PRIVATE=on`: a local address can be a proxy to a cloud model |
 
+| Words to be spoken (E-1481) | they share five words in a row with an answer made with private data |
+
+Speech is asked for by the window, Telegram, iMessage and calls, which pass on only a sentence. Private ones are spoken by a program on
+this computer, Cloudflare or Groq (their terms rule out training), never by the helper `scripts/speak.py --serve`, which asks Microsoft's
+online voice first, nor by ElevenLabs. The window and the call page then use only a voice that runs on the device itself.
+
 His rules go into every prompt, so there an address, a phone number, and the names a rule is about are left out; the code that
 enforces the rule reads the whole one, and a private conversation shows it whole. Lessons and "similar requests" from a private task
 appear only in a private conversation, like the memory notes since ADR-0184.
@@ -32,5 +38,8 @@ it starts, with the free ways to fix it, as mail already was. The switch is unch
 - Skills he accepted (he read them), code, web pages, pictures.
 - A copy a command makes under a new name, and a wildcard. A name inside a rule that is not an address, a domain or a "never mention" name.
 
+- A notification read aloud after a restart: the list of private answers is rebuilt from the conversations, not from notifications.
+
 ## Verified
-`private-paths-e93.test.ts` (17 tests, fake models, stub services, temporary files) and the neighbouring suites. Nothing here ran against a real service or model.
+`private-paths-e93.test.ts` (17 tests) and `voice-private-e1481.test.ts` (9): fake models, stub services, temporary files; the window and
+the call page also in headless Chromium with stand-in voices (by hand, 2026-12-22). Nothing here ran against a real service, model or voice.

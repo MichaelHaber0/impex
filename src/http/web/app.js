@@ -2081,9 +2081,6 @@ async function renderView(view) {
     style.onchange = async () => {
       try { await api("/v1/settings", { voiceStyle: style.value, voiceName: null }); await refreshState(); say("Good day. All systems are running."); } catch (e) { toast(e.message); }
     };
-    const pv = el("select");
-    for (const [v, label] of [["alan", "Alan (British, calm)"], ["ryan", "Ryan (American, highest quality)"], ["northern", "Northern English (male)"]]) pv.appendChild(new Option(label, v, false, (i.settings.piperVoice || "alan") === v));
-    pv.onchange = async () => { try { await api("/v1/settings", { piperVoice: pv.value }); await refreshState(); say("Good evening. All systems are online."); } catch (e) { toast(e.message); } };
     page.appendChild(setting("Send dictation by itself", "For Wispr Flow and Windows voice typing (Win+H): what you dictate into this window goes into the message box and is sent after a short pause, so you never touch the keyboard. Typing by hand is not affected.", toggle("dictationSend", i.settings.dictationSend)));
 
     const theme = el("select");
@@ -2221,8 +2218,9 @@ function sentences(text, max) {
   return out;
 }
 
-function pickVoice() {
-  const all = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+/** `home`: private words, so only a voice that runs on this device (E-1481): "Online" and "Google" voices send the text to their maker. */
+function pickVoice(home) {
+  const all = (window.speechSynthesis ? speechSynthesis.getVoices() : []).filter((v) => !home || v.localService);
   const wanted = S.info && S.info.settings.voiceName;
   // The ship's-computer voice: the best calm female voice this browser has. Edge's "Natural" voices are the
   // high-quality free ones; Chrome has Google UK English Female.
@@ -2277,14 +2275,14 @@ function paceCaption(part, elapsed, duration, reveal) {
   return () => cancelAnimationFrame(frame);
 }
 
-async function sayBrowser(plain, signal, onCaption) {
-  if (!window.speechSynthesis) return;
+async function sayBrowser(plain, signal, onCaption, home) {
+  if (!window.speechSynthesis || (home && !pickVoice(true))) return;
   let prefix = "";
   for (const part of sentences(plain, 220)) {
     if (signal.aborted) return;
     const reveal = captionPart(part, prefix, onCaption);
     const u = new SpeechSynthesisUtterance(part);
-    const v = pickVoice();
+    const v = pickVoice(home);
     if (v) u.voice = v;
     const ship = !S.info || S.info.settings.voiceStyle !== "classic";
     u.rate = ship ? 0.96 : 1.04; // measured and unhurried
@@ -2398,7 +2396,7 @@ async function sayServer(plain, signal, onStart, onCaption) {
   // Request each sentence up front so there are no gaps between them.
   const parts = sentences(plain, (S.info && S.info.voice.chunk) || 200);
   const audio = parts.map((part) => fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }), signal })
-    .then((res) => { if (!res.ok) throw new Error("speech unavailable"); return res.blob(); }));
+    .then(async (res) => { if (!res.ok) throw Object.assign(new Error("speech unavailable"), { home: (await res.json().catch(() => ({}))).private === true }); return res.blob(); }));
   audio.forEach((p) => p.catch(() => {})); // a later failure is handled when its turn comes
   let prefix = "";
   for (const [i, part] of parts.entries()) {
@@ -2424,17 +2422,19 @@ async function say(text, onCaption) {
   V.playback = playback;
   V.speaking = true;
   orbState();
-  let started = false;
+  let started = false, home = false;
   try {
-    if (S.info?.voice.speech) {
+    // Asked too when the server has no voice but this browser would use an online one: the answer says whether the words are private.
+    if (S.info?.voice.speech || pickVoice()?.localService === false) {
       try {
         await sayServer(plain, playback.signal, () => { started = true; }, onCaption);
         return;
-      } catch {
+      } catch (e) {
         if (started || playback.signal.aborted) return;
+        home = e.home === true;
       }
     }
-    await sayBrowser(plain, playback.signal, onCaption);
+    await sayBrowser(plain, playback.signal, onCaption, home);
   } catch { /* Speech is optional. */ } finally {
     playback.abort();
     if (V.playback === playback) {

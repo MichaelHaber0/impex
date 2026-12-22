@@ -190,7 +190,7 @@ IMPEX never shows, logs or sends.
 | `ELEVENLABS_API_KEY` (secret) |  | an API key | PC or server | yes | The ElevenLabs studio voice; it can bill beyond its free allowance, so it stays off unless IMPEX_PAID_SERVICES names elevenlabs. |
 | `ELEVENLABS_VOICE_ID` |  | a voice id | PC or server | yes | Which ElevenLabs voice. |
 | `IMPEX_KOKORO_PORT` | `7790` | a port number | PC or server | no | Local port of the Kokoro voice server, used when data/kokoro is installed. |
-| `IMPEX_EDGE_VOICE` | `en-US-AvaMultilingualNeural` | an Edge voice name | PC or server | no | The Edge voice scripts/speak.py uses. |
+| `IMPEX_EDGE_VOICE` | `en-US-AvaMultilingualNeural` | an Edge voice name, or off | PC or server | no | The online voice scripts/speak.py asks first, so Microsoft gets the words it speaks (private ones are kept back, E-1481). |
 | `IMPEX_MAGPIE_VOICE` |  | off | PC or server | no | off: scripts/speak.py never tries NVIDIA's Magpie voice, even with NVIDIA_API_KEY set. |
 
 ## Tools, automations and storage

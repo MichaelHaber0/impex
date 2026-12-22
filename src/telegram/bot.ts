@@ -17,6 +17,7 @@ import { statusReport } from "../cli/commands.ts";
 import { renderModels } from "../models/tools.ts";
 import { redact } from "../shared/logger.ts";
 import type { Quoted } from "../shared/quoted.ts";
+import { speakWhole } from "../voice/speak-long.ts";
 
 export { splitMessage };
 
@@ -190,7 +191,12 @@ export interface BotOptions {
   standbyProbes?: number;
   /** Where received files and held forwarded messages are saved (default `workspace/inbox`). */
   inboxDir?: string;
+  /** Encodes a spoken reply as OGG/Opus (tests pass a stub; the default uses ffmpeg). */
+  encodeVoice?: (audio: Buffer) => Promise<Buffer>;
 }
+
+/** About a minute of speech: more than that is read faster than it is heard. */
+const SPOKEN_CHARS = 900;
 
 /** A message Michael forwarded: Telegram marks it with a forward field, whichever Bot API version made it (E-456). */
 export function isForwarded(m: NonNullable<TgUpdate["message"]>): boolean {
@@ -240,11 +246,13 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }, 30_000);
   summaryTimer.unref();
   opts.signal.addEventListener("abort", () => clearInterval(summaryTimer), { once: true });
-  /** Speak a reply and send it as a voice note: the speech engine gives WAV, ffmpeg makes it OGG/Opus. */
+  /** Speak a reply and send it as a voice note: the speech engine gives WAV, ffmpeg makes it OGG/Opus. A long one also comes in writing (E-1482). */
   async function speakTo(chat: number, text: string): Promise<void> {
-    const plain = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "the link").replace(/[*_#`>|]/g, "").slice(0, 900);
-    const { audio } = await app.voice.speak(plain, opts.signal);
-    await opts.api.sendVoice!(chat, await toOgg(audio));
+    const plain = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "the link").replace(/[*_#`>|]/g, "").trim();
+    const long = plain.length > SPOKEN_CHARS;
+    const { audio } = await speakWhole(app.voice, long ? `${plain.slice(0, SPOKEN_CHARS).replace(/\s+\S*$/, "")}... I wrote the rest down for you.` : plain, opts.signal);
+    await opts.api.sendVoice!(chat, await (opts.encodeVoice ?? toOgg)(audio));
+    if (long) await opts.api.sendMessage(chat, text);
   }
   const hub = createChatHub<number>(app, {
     ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),

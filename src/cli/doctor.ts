@@ -19,6 +19,7 @@ import { redactRecord } from "../shared/logger.ts";
 import { isEntryPoint } from "../shared/entry.ts";
 import { allowedHosts } from "../http/host-guard.ts";
 import { permissionModelPatched } from "../workspace/sandbox.ts";
+import { piperVoiceLicence } from "../voice/voice-licence.ts";
 
 export interface Finding {
   /** Which service this is about, for the status page (provider id, "telegram", "sms", ...). */
@@ -224,6 +225,8 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
     out.push({ level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
   }
   out.push(privateFinding(config, o.privateMode));
+  const spoken = voiceFinding(config.dataDir);
+  if (spoken) out.push(spoken);
   const behind = webFinding(config);
   if (behind) out.push(behind);
   for (const c of o.chores ?? []) out.push(choreFinding(c));
@@ -271,6 +274,18 @@ export function privateFinding(config: Config, mode: "strict" | "off" = "strict"
     title: `Business data (mail, contacts, customer records): ${r.summary}`,
     ...(r.add.length && !r.ready && mode === "strict" ? { detail: `Free ways to add one:\n      ${r.add.join("\n      ")}` } : {}),
   };
+}
+
+/** E-1222: which local voice is installed here, and whether its licence lets it speak to customers. */
+export function voiceFinding(dataDir: string): Finding | undefined {
+  const v = piperVoiceLicence(path.join(dataDir, "piper", "voice.onnx"));
+  if (!v) return undefined;
+  const id = "voice-licence";
+  if (v.business) return { id, level: "ok", title: `Local voice: ${v.voice} (${v.licence}), also allowed in a business` };
+  const other = "Voices with that right, free: john or norman (US, public domain), cori (British, public domain), northern_english_male (CC BY-SA 4.0), from huggingface.co/rhasspy/piper-voices. Put its two files in data/piper as voice.onnx and voice.onnx.json.";
+  return v.business === false
+    ? { id, level: "info", title: `Local voice: ${v.voice}, for private use only (${v.licence})`, detail: `Fine while it talks only to you. It may not speak to customers or in anything sold.\n      ${other}` }
+    : { id, level: "info", title: `Local voice: ${v.voice}; its licence is not known to IMPEX`, detail: `Read its model card before it speaks to customers.\n      ${other}` };
 }
 
 export function render(findings: Finding[]): string {

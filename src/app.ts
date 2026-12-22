@@ -160,6 +160,7 @@ import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
+import { createPrivateWords } from "./voice/private-words.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { type CallDesk, createCallDesk } from "./call/desk.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -837,7 +838,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const kokoro = kokoroOn ? { exe: kokoroPy, pre: [kokoroScript], model: "blend", serveUrl: `http://127.0.0.1:${kokoroPort}/` } : undefined;
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
   const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
+  // Answers made with his private business data are not spoken by an online voice whose terms are unknown (E-1481).
+  const privateWords = createPrivateWords(() => sessions.list(60).flatMap(({ id }) => {
+    const said = sessions.load(id)?.messages ?? [];
+    return said.some((m) => m.privateData === true) ? said.flatMap((m) => (m.role === "assistant" && m.text ? [m.text] : [])) : [];
+  }));
+  const speaksPrivate = (text: string): boolean => {
+    if (settings.get().privateRouting === "off") return false;
+    try { return privateWords.has(text); } catch { return true; } // the conversations could not be read: keep it here
+  };
   const voice = createVoice({
+    isPrivate: speaksPrivate,
     ...(piper ? { piper } : {}),
     ...(piper && piper === kokoro && fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { spare: { exe: piperExe, model: voiceFile } } : {}),
     ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
@@ -1549,7 +1560,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async handle(session, text, h) {
       inFlight++;
       try {
-        return await inner.handle(session, text, h);
+        const reply = await inner.handle(session, text, h);
+        if (reply.private) privateWords.note(reply.text);
+        return reply;
       } finally {
         inFlight--;
       }
@@ -1578,6 +1591,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }) : undefined;
   const calls = createCallDesk({
     logger, now, ...(config.web.publicUrl ? { baseUrl: config.web.publicUrl } : {}),
+    isPrivate: speaksPrivate,
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });

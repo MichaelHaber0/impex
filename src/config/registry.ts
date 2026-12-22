@@ -222,7 +222,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "ELEVENLABS_API_KEY", section: "voice", where: "any", type: "text", values: "an API key", secret: true, about: "The ElevenLabs studio voice; it can bill beyond its free allowance, so it stays off unless IMPEX_PAID_SERVICES names elevenlabs." },
   { name: "ELEVENLABS_VOICE_ID", section: "voice", where: "any", type: "text", values: "a voice id", about: "Which ElevenLabs voice." },
   { name: "IMPEX_KOKORO_PORT", section: "voice", where: "any", type: "number", values: "a port number", default: "7790", about: "Local port of the Kokoro voice server, used when data/kokoro is installed." },
-  { name: "IMPEX_EDGE_VOICE", section: "voice", where: "any", type: "text", values: "an Edge voice name", default: "en-US-AvaMultilingualNeural", about: "The Edge voice scripts/speak.py uses." },
+  { name: "IMPEX_EDGE_VOICE", section: "voice", where: "any", type: "text", values: "an Edge voice name, or off", default: "en-US-AvaMultilingualNeural", about: "The online voice scripts/speak.py asks first, so Microsoft gets the words it speaks (private ones are kept back, E-1481)." },
   { name: "IMPEX_MAGPIE_VOICE", section: "voice", where: "any", type: "switch", values: "off", about: "off: scripts/speak.py never tries NVIDIA's Magpie voice, even with NVIDIA_API_KEY set." },
 
   // ---- Tools, automations and storage

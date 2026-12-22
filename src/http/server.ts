@@ -887,7 +887,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           res.writeHead(200, { "content-type": out.mime, "cache-control": "no-store" });
           return void res.end(out.audio);
         } catch (e) {
-          return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e), problem: app.voice.speechProblem() ?? null });
+          return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e), problem: app.voice.speechProblem() ?? null, ...(e instanceof VoiceError && e.keepHome ? { private: true } : {}) });
         }
       }
       if (route === "/v1/proposals") {
