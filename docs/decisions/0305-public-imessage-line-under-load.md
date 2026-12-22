@@ -44,7 +44,6 @@ connection are options that only the public line sets; it gains the indexes and 
 - The line holds 25 people on Photon's free plan. The 100-person runs used a seat ceiling that exists only for the load test.
 - How many people are really served depends on the free models: with eight calls at once and about two seconds each, the
   last of 100 people who wrote in the same second got the answer after 36 s.
-- A very large voice note still costs an estimated 45 MB for a moment while it is sent to the speech engine (E-1170, open): 25 people with
-  three 9 MB recordings each still ran the 180 MB service out of memory one to three times; it recovered and answered them.
+- Large voice notes could still end the service (E-1170): fixed by ADR-0340.
 - Files a turn made are sent after its reply; a run killed in between loses them, not the reply.
 - Inbound caps are still in memory (E-932).

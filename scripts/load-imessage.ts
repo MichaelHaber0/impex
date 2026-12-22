@@ -4,10 +4,10 @@
 // every marker it was shown, so loss, duplicates, order and one person's data reaching another are counted, not guessed.
 //
 // Run: node scripts/load-imessage.ts [scenario ...] [--users 100] [--seconds 60] [--rate 1] [--model-ms 1500] [--limit-mb 180] [--json file]
-// Scenarios: steady burst flood slowfile bigfiles faults kill ratelimit broker soak (default: all but soak). Exit code 1 when
+// Scenarios: steady burst flood slowfile bigfiles voicenotes faults kill ratelimit broker soak (default: all but soak). Exit code 1 when
 // a text was lost in silence, answered twice or out of order, or reached another person. What it cannot show: Photon's and
 // the free models' real speed and limits, a real phone, the 1 GB server's disk and CPU (--limit-mb sets its memory limit).
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -84,6 +84,11 @@ export class LoadWorld {
   hookMs: number[] = [];
   redelivered = 0;
   hookFailures = 0;
+  /** Voice notes the speech engine got whole, and any that arrived damaged. */
+  heard = 0;
+  garbled = 0;
+  /** What an iPhone records for a five-minute voice note; the line turns it into 9.6 MB of sound first. */
+  caf = Buffer.alloc(0);
   peakRss = 0;
   samples: { at: number; rss: number; heap: number; external: number }[] = [];
 
@@ -224,6 +229,7 @@ export class LoadWorld {
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks);
     const path = req.url!;
+    if (path === "/v1/speech/transcribe") return this.listen(raw, res);
     const json = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     await sleep((this.faults.delayMs ?? 60) * (0.5 + Math.random()));
     if (path.endsWith("/platforms/imessage/assignments")) {
@@ -233,6 +239,11 @@ export class LoadWorld {
     const file = /\/attachments\/pho_att_(\w+?)_(\d+)_(\d+)(\/content)?$/.exec(path); // pho_att_<label>_<bytes>_<delay ms>
     if (file) {
       const size = Number(file[2]);
+      if (file[1] === "caf") {
+        if (!file[4]) return json(200, { id: path.split("/").at(-1), filename: "Audio Message.caf", contentType: "audio/x-caf", sizeBytes: this.caf.length });
+        res.writeHead(200, { "content-type": "audio/x-caf", "content-length": this.caf.length });
+        return res.end(this.caf);
+      }
       if (!file[4]) return json(200, { id: path.split("/").at(-1), filename: "note.m4a", contentType: "audio/mp4", sizeBytes: size });
       await sleep(Number(file[3]));
       const bytes = Buffer.alloc(size, 7);
@@ -260,6 +271,17 @@ export class LoadWorld {
     json(202, { id, status: "dispatched" });
   }
 
+  /** The speech engine behind the broker: takes a second, and says so when the recording did not arrive whole. */
+  private async listen(raw: Buffer, res: ServerResponse) {
+    const audio = Buffer.from((JSON.parse(raw.toString("latin1")) as { audio: string }).audio, "base64");
+    // The large notes end with a byte the test chose; a converted five-minute note is over 1 MB.
+    const whole = audio.toString("latin1", 4, 8) === "ftyp" && (audio.at(-1) === 7 || (this.caf.length > 0 && audio.length > 1_000_000)) || (audio.toString("latin1", 0, 4) === "RIFF" && audio.length > 9_000_000);
+    if (whole) this.heard++; else this.garbled++;
+    await sleep(1000);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ text: "a recording" }));
+  }
+
   // ---- What the people saw ----
   tally(who: readonly Person[] = this.people) {
     const out = { texts: 0, accepted: 0, answered: 0, twice: 0, disorder: 0, foreign: 0, told: {} as Record<string, number>, silent: 0, latency: [] as number[], repeatedBubbles: 0, bubbles: 0 };
@@ -271,7 +293,7 @@ export class LoadWorld {
       const seen = new Set<string>();
       for (const b of p.bubbles) {
         out.bubbles++;
-        const m = /re:(\S*) saw:(\S*)\.$/.exec(b.text);
+        const m = /re:(\S*) saw:(\S*)\.(?:\n|$)/.exec(b.text); // a note about a file may follow the answer
         if (!m) { if (new RegExp(TOKEN).test(b.text)) out.foreign++; continue; }
         if (m[1] && seen.has(b.text)) out.repeatedBubbles++; // answers to voice notes carry no marker, so two of them look alike
         seen.add(b.text);
@@ -382,7 +404,22 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
       for (const p of w.people) w.say(p, "about these recordings");
       for (let i = 0; i < 30; i++) { await sleep(500); await w.stats(); }
       await w.settle(480_000);
-      return await result("bigfiles", w);
+      return await result("bigfiles", w, { voiceNotesHeard: w.heard, voiceNotesDamaged: w.garbled });
+    } finally { await w.close(); }
+  },
+  /** Everyone sends one five-minute voice note as an iPhone records it: small to download, 9.6 MB of sound once it is opened. Needs ffmpeg. */
+  async voicenotes(c) {
+    const w = await world({ users: Math.min(c.users, 25), modelMs: c.modelMs, verbose: c.verbose });
+    try {
+      const note = join(w.dir, "note.caf"); // the format needs a real file
+      const made = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=d=300:a=0.05:r=48000", "-ac", "1", "-c:a", "libopus", "-b:a", "24k", "-y", note], { encoding: "utf8" });
+      if (made.status !== 0) throw new Error(`ffmpeg could not make the voice note: ${made.stderr || made.error}`);
+      w.caf = readFileSync(note);
+      for (const p of w.people) void w.hook(p, { type: "voice", attachmentId: "pho_att_caf_1_0" });
+      await sleep(500);
+      for (const p of w.people) w.say(p, "about this recording");
+      await w.settle(240_000);
+      return await result("voicenotes", w, { voiceNoteMb: Math.round(w.caf.length / 104857.6) / 10, voiceNotesHeard: w.heard, voiceNotesDamaged: w.garbled });
     } finally { await w.close(); }
   },
   async faults(c) {
@@ -435,7 +472,7 @@ if (isEntryPoint(import.meta.url)) {
     if (!run) throw new Error(`Unknown scenario ${name}: ${Object.keys(SCENARIOS).join(", ")}`);
     const row = await run(cli);
     rows.push(row);
-    if (["silentlyLost", "answeredTwice", "repeatedBubbles", "outOfOrder", "crossUser"].some((k) => row[k] !== 0)) process.exitCode = 1;
+    if (["silentlyLost", "answeredTwice", "repeatedBubbles", "outOfOrder", "crossUser", "voiceNotesDamaged"].some((k) => (row[k] ?? 0) !== 0)) process.exitCode = 1;
     console.log(JSON.stringify(row));
   }
   if (values.json) writeFileSync(values.json, JSON.stringify({ node: process.version, ...cli, rows }, null, 2));

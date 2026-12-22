@@ -1,10 +1,14 @@
 // The model broker carries pictures (to models that can see) and voice notes (to an allowed speech engine) for the
 // public service (ADR-0170). Mocked transports and a stub fetch; no network.
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { brokerSpeech, toBrokerRequest } from "../../src/billing/model-broker-client.ts";
-import { modelBroker, ModelPool, speechTransports, type SpeechTransport } from "../../src/billing/model-broker.ts";
+import { billingBroker } from "../../src/billing/broker.ts";
+import { BillingFirewall } from "../../src/billing/firewall.ts";
+import { modelBroker, ModelPool, readSpeech, speechTransports, type SpeechTransport } from "../../src/billing/model-broker.ts";
 import type { AdapterRequest, AdapterResult } from "../../src/models/types.ts";
 import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
 
@@ -61,7 +65,9 @@ test("voice notes go only to a speech engine the owner allowed, never a training
 test("the speech transport posts to Groq's fixed URL with the broker's key, and the client sends base64 with the private flag", async () => {
   const seen: { url: string; auth: string | null; model: unknown }[] = [];
   const stub = (async (url: string | URL | Request, init?: RequestInit) => {
-    const form = init!.body as FormData;
+    const form = await new Response(init!.body, { headers: { "content-type": new Headers(init!.headers).get("content-type")! } }).formData();
+    const file = form.get("file") as File;
+    assert.deepEqual([file.name, file.type, Buffer.from(await file.arrayBuffer()).toString()], ["voice.ogg", "audio/ogg", "x"]);
     seen.push({ url: String(url), auth: new Headers(init!.headers).get("authorization"), model: form.get("model") });
     return new Response(JSON.stringify({ text: "hi" }), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
@@ -70,9 +76,83 @@ test("the speech transport posts to Groq's fixed URL with the broker's key, and 
   assert.deepEqual(seen, [{ url: "https://api.groq.com/openai/v1/audio/transcriptions", auth: "Bearer test-key", model: "whisper-large-v3" }]);
   assert.equal(speechTransports({}).size, 0);
   const sent: unknown[] = [];
-  const client = brokerSpeech({ fetch: (async (_u: unknown, init?: RequestInit) => { sent.push(JSON.parse(String(init!.body))); return new Response(JSON.stringify({ text: "words" }), { status: 200 }); }) as typeof fetch });
+  const client = brokerSpeech({ fetch: (async (_u: unknown, init?: RequestInit) => { sent.push(await new Response(init!.body).json()); return new Response(JSON.stringify({ text: "words" }), { status: 200 }); }) as typeof fetch });
   assert.equal(await client.transcribe(Buffer.from("abc"), "audio/mp4", undefined, { private: true }), "words");
   assert.deepEqual(sent, [{ provider: "groq", mime: "audio/mp4", audio: "YWJj", private: true }]);
   const refusing = brokerSpeech({ fetch: (async () => new Response(JSON.stringify({ error: "refused" }), { status: 403 })) as typeof fetch });
   await assert.rejects(refusing.transcribe(Buffer.from("a"), "audio/mp4"), /refused/);
+});
+
+test("a recording goes to the broker in small pieces that make the same request as before (E-1170)", async () => {
+  for (const size of [1, 2, 3, 48 * 1024, 48 * 1024 + 1, 300_000]) {
+    const audio = randomBytes(size);
+    const pieces: Buffer[] = [];
+    let announced = 0;
+    const client = brokerSpeech({ fetch: (async (_u: unknown, init?: RequestInit) => {
+      assert.ok(init!.body instanceof ReadableStream, "never one large text");
+      announced = Number(new Headers(init!.headers).get("content-length"));
+      for await (const piece of init!.body as unknown as AsyncIterable<Uint8Array>) pieces.push(Buffer.from(piece));
+      return Response.json({ text: "words" });
+    }) as typeof fetch });
+    assert.equal(await client.transcribe(audio, "audio/mp4", undefined, { private: true }), "words");
+    const sent = Buffer.concat(pieces);
+    assert.ok(Math.max(...pieces.map((p) => p.length)) <= 64 * 1024);
+    assert.equal(announced, sent.length);
+    assert.ok(sent.equals(Buffer.from(JSON.stringify({ provider: "groq", mime: "audio/mp4", audio: audio.toString("base64"), private: true }))));
+  }
+});
+
+test("a voice note waits for a busy speech engine, and only for that (E-1301)", async () => {
+  const answers = [{ error: "busy", retryAfterMs: 1 }, { error: "busy", retryAfterMs: 1 }, { text: "words" }] as { error?: string; text?: string }[];
+  let calls = 0;
+  const from = (list: typeof answers) => brokerSpeech({ fetch: (async (_u: unknown, init?: RequestInit) => {
+    assert.equal(((await new Response(init!.body).json()) as { audio: string }).audio, "YWJj", "every try carries the whole recording");
+    const a = list[Math.min(calls++, list.length - 1)]!;
+    return Response.json(a, { status: a.text ? 200 : 429 });
+  }) as typeof fetch });
+  assert.equal(await from(answers).transcribe(Buffer.from("abc"), "audio/mp4"), "words");
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(from([{ error: "pool-limit" }]).transcribe(Buffer.from("abc"), "audio/mp4"), /pool-limit/);
+  assert.equal(calls, 1, "a used-up day is not asked again");
+  await assert.rejects(from([{ error: "busy", retryAfterMs: 5000 } as never]).transcribe(Buffer.from("abc"), "audio/mp4", AbortSignal.timeout(50)), /abort|timeout/i);
+});
+
+test("the broker reads a speech request however it is cut up, and refuses anything else (E-1300)", async () => {
+  const cut = async (text: string, at: number[]) => readSpeech((async function* () { let from = 0; for (const to of [...at, text.length]) { yield Buffer.from(text.slice(from, to)); from = to; } })());
+  const good = JSON.stringify({ provider: "groq", mime: "audio/mp4", audio: Buffer.from("recording").toString("base64"), private: true });
+  const want = { provider: "groq", mime: "audio/mp4", audio: Buffer.from("recording"), private: true };
+  for (let i = 0; i <= good.length; i++) assert.deepEqual(await cut(good, [i, Math.min(good.length, i + 3)]), want);
+  for (const bad of ["", "{}", "null", good.slice(0, -1), good.slice(0, 50), good.replace("cmVj", "cm j"), good.replace("cmVj", "cmV"), `{"x":"${"y".repeat(5000)}",${good.slice(1)}`, `${good}${" ".repeat(5000)}x`, `${good}{}`]) assert.equal(await cut(bad, []), undefined, bad.slice(0, 60));
+  assert.equal(await readSpeech((async function* () { yield Buffer.from('{"audio":"'); for (let i = 0; i < 300; i++) yield Buffer.alloc(48_000, "A"); yield Buffer.from('"}'); })()), undefined, "over the size limit");
+});
+
+test("four recordings sent at once to the real broker server: two in memory at a time, all written down (E-1300, E-1301)", async (t) => {
+  let now = 0, most = 0;
+  const heard: string[] = [];
+  const speech = new Map<string, SpeechTransport>([["groq", async (audio) => {
+    most = Math.max(most, ++now);
+    heard.push(createHash("sha256").update(audio).digest("hex"));
+    await new Promise((r) => setTimeout(r, 30));
+    now--;
+    return "words";
+  }]]);
+  const billing = new BillingFirewall(":memory:", () => []);
+  const server = billingBroker({ billing, subjectKey: "a".repeat(64), models: broker({ speech }).b, claimMetaMessage: () => true });
+  t.after(() => { server.closeAllConnections(); server.close(); billing.close(); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  let busy = 0;
+  const client = brokerSpeech({ url, fetch: (async (u: string, init: RequestInit) => {
+    const res = await fetch(u, init);
+    if (res.status !== 429) return res;
+    busy++;
+    return Response.json({ ...await res.json() as object, retryAfterMs: 20 }, { status: 429 }); // the test does not wait the real three seconds
+  }) as typeof fetch });
+  const notes = Array.from({ length: 4 }, () => randomBytes(400_000));
+  assert.deepEqual(await Promise.all(notes.map((n) => client.transcribe(n, "audio/mp4"))), ["words", "words", "words", "words"]);
+  assert.deepEqual([...heard].sort(), notes.map((n) => createHash("sha256").update(n).digest("hex")).sort(), "every byte arrived");
+  assert.ok(most <= 2 && busy > 0);
+  const refused = await fetch(`${url}/v1/speech/transcribe`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"provider":"groq"}' });
+  assert.equal(refused.status, 400);
 });

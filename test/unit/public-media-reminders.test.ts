@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,14 +22,14 @@ const answer = (r: Step, n: number): AdapterResult => ({
 });
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
 
-function setup(script: (req: AdapterRequest) => Step, o: { vision?: boolean; speech?: Speech; speechPolicy?: ProviderPolicy; deliver?: (a: string, t: string) => Promise<boolean> } = {}) {
+function setup(script: (req: AdapterRequest) => Step, o: { vision?: boolean; speech?: Speech; speechPolicy?: ProviderPolicy; deliver?: (a: string, t: string) => Promise<boolean>; memoryLimit?: number } = {}) {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const requests: AdapterRequest[] = [];
   const policies: ProviderPolicy[] = [{ provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 100_000_000 } }];
   if (o.speechPolicy) policies.push(o.speechPolicy);
   const candidates: Candidate[] = [{ provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true, ...(o.vision ? { vision: true } : {}) }];
   const platform = createPlatform({
-    accounts, dataDir: mkdtempSync(join(tmpdir(), "impex-media-test-")), memoryLimit: 1e12, policies, candidates,
+    accounts, dataDir: mkdtempSync(join(tmpdir(), "impex-media-test-")), memoryLimit: o.memoryLimit ?? 1e12, policies, candidates,
     webFetch: (async () => { throw new Error("no network in tests"); }) as typeof fetch,
     ...(o.speech ? { speech: o.speech } : {}), ...(o.deliver ? { deliver: o.deliver } : {}),
     providers: () => ({ async complete(req) { requests.push(structuredClone(req)); return answer(script(req), requests.length); } }),
@@ -148,6 +148,18 @@ test("reminders: set in the user's words, listed, only cancellable by their owne
   assert.ok(a.tenant.messages(a.conv, { limit: 30 }).some((m) => m.text === "Reminder: call the dentist"));
 });
 
+test("a due reminder goes out while memory is short; background tasks keep waiting (E-1303)", async () => {
+  const delivered: [string, string][] = [];
+  const s = setup(() => ({ text: "x" }), { memoryLimit: 1, deliver: async (acct, text) => { delivered.push([acct, text]); return true; } }); // measures as over the limit
+  const a = s.make("a@example.test");
+  s.platform.jobs.enqueue(a.id, "turn", { conversation: a.conv, text: "a long task" }, { runAt: Date.now() - 2 });
+  s.platform.jobs.enqueue(a.id, "reminder", { text: "call the dentist" }, { runAt: Date.now() - 1 });
+  for (let i = 0; i < 40 && !delivered.length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(delivered, [[a.id, "Reminder: call the dentist"]]);
+  assert.equal(s.platform.jobs.waiting(a.id, "turn").length, 1);
+  assert.equal(s.requests.length, 0);
+});
+
 test("a reminder in the past or too far ahead is refused", async () => {
   const s = setup((req) => {
     const tool = lastTool(req);
@@ -168,6 +180,35 @@ test("an unreadable voice note fails plainly; ffmpeg converts a real one when in
   assert.equal(gen.status, 0);
   const wav = await toSpeechWav(gen.stdout);
   assert.ok(wav && wav.subarray(0, 4).toString() === "RIFF");
+  let got = "";
+  await transcribe({ kind: "audio", mime: "audio/x-caf", bytes: gen.stdout }, { provider: "groq", async transcribe(audio, mime) { got = `${mime} ${audio.toString("latin1", 4, 8)}`; return "x"; } }, true, AbortSignal.timeout(20_000));
+  assert.equal(got, "audio/mp4 ftyp");
+});
+
+test("iPhone voice notes are converted one at a time, small, and none is turned away when many come at once (E-1302)", async () => {
+  let now = 0, most = 0;
+  const asked: string[][] = [];
+  const run = ((_cmd: string, args: string[]) => {
+    asked.push(args);
+    writeFileSync(args.at(-1)!, "converted");
+    return { on(ev: string, f: (code: number) => void) { if (ev === "close") setTimeout(() => f(0), 1); return this; } };
+  }) as never;
+  const speech = (provider: string) => ({ provider, async transcribe(audio: Buffer, mime: string) { most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, 5)); now--; return `${mime} ${audio}`; } });
+  const note = () => ({ kind: "audio" as const, mime: "audio/x-caf", bytes: Buffer.from("caf") });
+  const all = await Promise.all(Array.from({ length: 12 }, () => transcribe(note(), speech("groq"), true, AbortSignal.timeout(5000), run)));
+  assert.deepEqual(all, Array.from({ length: 12 }, () => ({ text: "audio/mp4 converted" })));
+  assert.equal(most, 1, "one converted recording in memory at a time");
+  assert.ok(asked.every((a) => a.includes("aac")), "not the 9.6 MB a five-minute WAV takes");
+  assert.deepEqual(await transcribe(note(), speech("local"), true, AbortSignal.timeout(5000), run), { text: "audio/wav converted" }, "a server on this machine may read nothing but WAV");
+  // Someone who says stop does not wait for the ones in front, and is not converted afterwards.
+  const slow = transcribe(note(), { provider: "groq", async transcribe() { await new Promise((r) => setTimeout(r, 200)); return "slow"; } }, true, AbortSignal.timeout(5000), run);
+  const stopped = new AbortController(), began = Date.now(), before = asked.length;
+  setTimeout(() => stopped.abort(), 20);
+  assert.ok("error" in await transcribe(note(), speech("groq"), true, stopped.signal, run));
+  assert.ok(Date.now() - began < 150);
+  assert.deepEqual(await slow, { text: "slow" });
+  assert.deepEqual(await transcribe(note(), speech("groq"), true, AbortSignal.timeout(5000), run), { text: "audio/mp4 converted" });
+  assert.equal(asked.length, before + 2);
 });
 
 test("ffmpeg converts an ordinary picture but refuses a decompression bomb quickly (review of PR 103)", async (t) => {
