@@ -84,6 +84,10 @@ interface WireResponse {
   error?: { message?: unknown; code?: unknown; type?: unknown } | string;
 }
 
+/** Whether this request names a reasoning effort: only models known to think take one. */
+const sendsEffort = (req: AdapterRequest): boolean => Boolean(req.effort) && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id);
+const NO_EFFORT = /reasoning(?:[_ ]effort)?\b[^.]{0,80}\bnot\b[^.]{0,20}\bsupport|\bnot support\w*\b[^.]{0,40}\breasoning/i;
+
 export class OpenAiCompatProvider implements ProviderAdapter {
   readonly id: ProviderId;
   private readonly url: string;
@@ -107,13 +111,31 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     this.tokenParam = /(^|\.)openai\.com$/i.test(new URL(base).hostname) ? "max_completion_tokens" : "max_tokens";
   }
 
+  /** Models that refused a request because it named a reasoning effort (E-1283): asked without one from then on. */
+  private readonly noEffort = new Set<string>();
+
+  /**
+   * One request, and when the model refuses it only for the reasoning effort IMPEX added, the same request without it
+   * (E-1283, seen live on LLM7 and OVH): the model works, and was benched for an hour for an option it does not know.
+   */
   async complete(req: AdapterRequest): Promise<AdapterResult> {
+    const asked = this.noEffort.has(req.model.id) ? { ...req, effort: undefined } : req;
+    try {
+      return await this.send(asked as AdapterRequest);
+    } catch (e) {
+      if (!sendsEffort(asked) || req.signal.aborted || !(e instanceof ProviderFailure) || e.status !== 400 || !NO_EFFORT.test(e.message)) throw e;
+      this.noEffort.add(req.model.id);
+      return await this.send({ ...req, effort: undefined } as AdapterRequest);
+    }
+  }
+
+  private async send(req: AdapterRequest): Promise<AdapterResult> {
     // Fitted to what this model takes: its provider's ceiling, or less when the ledger learned a smaller allowance (ADR-0028).
     const fitted = fitToBudget(req.system, req.messages, req.tools, Math.min(this.maxHistoryChars, req.budgetChars ?? Infinity));
     const body = {
       model: req.model.id,
       // Thinking models get a reasoning budget: hard tasks think more, quick ones answer fast (ADR-0061).
-      ...(req.effort && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
+      ...(sendsEffort(req) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
       messages: toWire(req.system, fitted.messages, /generativelanguage.googleapis/.test(this.url)),
       [this.tokenParam]: req.maxTokens,
       ...(fitted.tools.length

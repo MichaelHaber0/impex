@@ -85,6 +85,11 @@ export interface Tool<I = unknown> {
    * address a person receives; recipients must still be traceable (E-256), and `ask` keeps asking.
    */
   draftOnly?: boolean;
+  /**
+   * This call only makes a NEW document (text, table, chart) inside IMPEX's own workspace (E-97, E-1284): nothing is replaced,
+   * nothing is run and nothing leaves the computer, so on the auto level it is not a question after outside text was read.
+   */
+  newOwnDocument?(input: I): boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**

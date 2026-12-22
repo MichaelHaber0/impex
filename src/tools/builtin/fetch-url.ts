@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
-import { htmlToText } from "../../shared/html.ts";
+import { pageView } from "../../shared/html.ts";
 import { mayCarryOut } from "./exfil.ts";
 import { lookup } from "node:dns";
 import { request as httpRequest } from "node:http";
@@ -148,6 +148,13 @@ function isBlockedIPv4(h: string): boolean {
     || (a === 192 && (b === 168 || b === 0)) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
 }
 
+/** The address as a GET sends it: a fragment stays on this computer, so it can carry nothing out (E-1281). */
+export const withoutFragment = (url: string): string => url.replace(/#.*$/s, "");
+
+/** The line that starts the list of a page's links; everything from it on is not the page's own text. */
+export const LINKS_HEAD = "Links on this page (read one of these instead of guessing an address):";
+const NO_SUCH_PAGE = "There is no page at this address. Do not guess another one: read an address that a search result or a page you read shows, or search again.";
+
 export const fetchUrl: Tool<z.infer<typeof input>> = {
   name: "fetch_url",
   description:
@@ -158,7 +165,7 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
   alternatives: ["web_go"], // a site that refuses a plain request may open in the real browser
   serviceFor: ({ url }) => new URL(url).host, // one broken site never holds back the others (ADR-0094)
   // After untrusted text was read, a URL with a query string could carry data out: ask first.
-  askWhenTainted: ({ url }, { knownUrls }) => mayCarryOut(url, knownUrls),
+  askWhenTainted: ({ url }, { knownUrls }) => mayCarryOut(withoutFragment(url), knownUrls),
   input,
   async run({ url, maxChars = 8_000, publishedAfter }, ctx) {
     let target: URL;
@@ -189,20 +196,21 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
     const head = `HTTP ${res.status} ${type.split(";")[0]}`;
     if (!res.ok) {
       await res.body?.cancel();
-      return { text: head, failed: true };
+      return { text: res.status === 404 || res.status === 410 ? `${head}\n${NO_SUCH_PAGE}` : head, failed: true };
     }
     if (!/^(text\/|application\/(json|xml|xhtml\+xml|rss\+xml|atom\+xml|javascript|ld\+json))|unknown/i.test(type)) {
       await res.body?.cancel();
       return `${head}\n[binary content not shown]`;
     }
     const { text: body, cut } = await readCapped(res, MAX_BYTES);
-    const text = /html/i.test(type) ? htmlToText(body) : body.trim();
+    const view = /html/i.test(type) ? pageView(body, target.href) : { text: body.trim(), links: [] };
+    const text = view.text;
     const clipped = text.length > maxChars ? `${text.slice(0, maxChars)}\n[truncated: ${text.length - maxChars} more characters]` : text;
     const textOut = `${head}\n${clipped}${cut && text.length <= maxChars ? "\n[truncated: page larger than 2 MB]" : ""}`;
     if (!clipped) return { text: textOut, failed: true };
     const lastModified = res.headers.get("last-modified");
     const age = res.headers.get("age");
-    const publicationTags = /html/i.test(type) ? body.slice(0, 100_000).match(/<meta\b[^>]*\bproperty\s*=\s*["']article:published_time["'][^>]*>/gi) : undefined;
+    const publicationTags = /html/i.test(type) ? body.slice(0, 100_000).match(/<meta\b[^<>]*>/gi)?.filter((tag) => /\bproperty\s*=\s*["']article:published_time["']/i.test(tag)) : undefined;
     const dates = new Set(publicationTags?.flatMap((tag) => {
       const value = /\bcontent\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
       const parsed = value ? z.iso.datetime({ offset: true }).safeParse(value) : undefined;
@@ -221,6 +229,6 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
       ...(lastModified && Number.isFinite(Date.parse(lastModified)) ? { lastModified: new Date(lastModified).toISOString() } : {}),
       ...(age && /^\d{1,9}$/.test(age) ? { ageSeconds: Number(age) } : {}),
     };
-    return { source, text: `${textOut}\n\nSource URL: ${source.url}\nRetrieved: ${source.retrievedAt}${source.publishedAt ? `\nPage-declared publication: ${source.publishedAt}` : ""}${source.lastModified ? `\nHTTP last modified: ${source.lastModified}` : ""}${source.ageSeconds !== undefined ? `\nHTTP cache age: ${source.ageSeconds} seconds` : ""}\nRetrieval and HTTP metadata do not establish when the underlying claim was published.` };
+    return { source, text: `${textOut}\n\nSource URL: ${source.url}\nRetrieved: ${source.retrievedAt}${source.publishedAt ? `\nPage-declared publication: ${source.publishedAt}` : ""}${source.lastModified ? `\nHTTP last modified: ${source.lastModified}` : ""}${source.ageSeconds !== undefined ? `\nHTTP cache age: ${source.ageSeconds} seconds` : ""}\nRetrieval and HTTP metadata do not establish when the underlying claim was published.${view.links.length ? `\n\n${LINKS_HEAD}\n${view.links.map((l) => `- ${l.text}: ${l.url}`).join("\n")}\n` : ""}` };
   },
 };

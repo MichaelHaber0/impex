@@ -11,7 +11,7 @@ import type { Risk, Tool } from "../registry.ts";
 import { zip } from "./data.ts";
 import { isSensitivePath } from "./pc.ts";
 import { DATA_GROUP, inWorkspace } from "./data.ts";
-import { documentPlace, type PlaceOptions } from "./protected.ts";
+import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
 
 export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -161,6 +161,12 @@ export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) =
     const place = documentPlace(opts, file);
     return place.ok && !place.inWorkspace && overwrite && fs.existsSync(file) ? "consequential" : "reversible";
   };
+  // A name for the same text in another form (.md, .txt, .doc, none) is a Word file under that name: seen live on
+  // free models (2026-12-03), which named their report "report.md" three times in a row and ended with no file.
+  const savedAs = (file: string): string => {
+    const ext = path.extname(file);
+    return [".md", ".markdown", ".txt", ".text", ".doc", ""].includes(ext.toLowerCase()) ? `${file.slice(0, file.length - ext.length)}.docx` : file;
+  };
   const input = z.object({
     path: z.string().min(1).max(500).describe("Where to save it: .docx (Word, also opens in Google Docs), .pdf, or .html. Relative paths are in IMPEX's workspace."),
     content: z.string().min(1).max(200_000).describe("The document in simple Markdown: # Title, ## Section, paragraphs, - bullets, 1. steps, | table | rows |, **bold**, *italic*, [link](https://...), --- for a line."),
@@ -172,6 +178,7 @@ export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) =
     description: "Write a finished document as a real Word file (.docx), a PDF or a web page (.html) from simple Markdown: reports, proposals, letters, quotes, plans, price lists. Then send it, attach it to an email, or publish the .html with site_publish.",
     risk: "reversible",
     riskFor: (i): Risk => risk(resolve(i.path), i.overwrite),
+    newOwnDocument: (i) => newInWorkspace(opts, savedAs(resolve(i.path))),
     group: DATA_GROUP,
     input,
     async run(i) {
@@ -179,11 +186,9 @@ export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) =
       const place = documentPlace(opts, out);
       if (!place.ok) throw new NotAttempted(place.why);
       let ext = path.extname(out).toLowerCase();
-      // A name for the same text in another form (.md, .txt, .doc, none) is a Word file under that name: seen live on
-      // free models (2026-12-03), which named their report "report.md" three times in a row and ended with no file.
       let renamed = "";
-      if ([".md", ".markdown", ".txt", ".text", ".doc", ""].includes(ext)) {
-        out = out.slice(0, out.length - ext.length) + ".docx";
+      if (savedAs(out) !== out) {
+        out = savedAs(out);
         renamed = ` Saved as Word (.docx): this tool writes .docx, .pdf or .html, not ${ext || "a name without an extension"}.`;
         ext = ".docx";
       }

@@ -72,6 +72,12 @@ function sameKey(a: string | undefined, b: string | undefined): boolean {
 
 /** The value stands in the quote as a whole token: "$5" is not in "$50 a month". */
 function hasValue(quote: string, value: string): boolean {
+  // "v26" is also written "v 26" (a page that styles the letter apart, seen live on nodejs.org, E-1281).
+  const spaced = /^\p{L}{1,2}\d/u.test(value) ? value.replace(/^(\p{L}+)/u, "$1 ") : undefined;
+  return hasToken(quote, value) || (spaced !== undefined && hasToken(quote, spaced));
+}
+
+function hasToken(quote: string, value: string): boolean {
   const tight = (t: string) => norm(t).replace(/\s+%/g, "%");
   const q = ` ${tight(quote)} `, v = tight(value);
   if (!v) return false;

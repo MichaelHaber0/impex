@@ -9,7 +9,7 @@ import zlib from "node:zlib";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
-import { documentPlace, type PlaceOptions } from "./protected.ts";
+import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
 import { thirdPartyIn } from "./trust.ts";
 import { chartPage, chartSvg } from "./chart.ts";
 
@@ -437,6 +437,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       "group with counts/sums/averages, fill blanks, join with another file, save the result as CSV, a real Excel file or JSON, and draw it as a bar, line or pie chart (.svg or a phone-friendly .html page). Use it for any spreadsheet or dataset question instead of reading the file as text.",
     risk: "read_only",
     riskFor: (i): Risk => ((i.file !== undefined && isSensitivePath(resolve(i.file))) || (i.save_as && isSensitivePath(resolve(i.save_as))) || (i.chart && isSensitivePath(resolve(i.chart.save_as))) ? "consequential" : i.save_as || i.chart ? "reversible" : "read_only"),
+    newOwnDocument: (i) => [i.save_as, i.chart?.save_as].every((f) => f === undefined || newInWorkspace(opts, resolve(f))),
     group: DATA_GROUP,
     inputExample: '{"file":"customers.csv","steps":[{"op":"dedupe","by":["email"]},{"op":"filter","column":"state","is":"=","value":"NY"},{"op":"sort","by":"revenue","desc":true}],"show":10}; ops: clean, filter, dedupe, select, drop, rename, sort, group, fill, join, limit, categorize; steps is a list, not text',
     // Cells are text other people wrote when the file was downloaded or came from outside (E-175, E-1030); Michael's own files and csv text the model composed are not.
