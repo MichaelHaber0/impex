@@ -62,22 +62,36 @@ async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, r
 }
 
 export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "wav", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-ac", "1", "-ar", "16000", "-f", "wav"] }, run);
+/** For an engine reached over the network: five minutes are 1.8 MB instead of the WAV's 9.6 MB (E-1302). AAC is built into every ffmpeg. */
+const toSpeechM4a = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
 export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
 
-/** Speech to text, or a plain reason it could not be done. */
+/** Time to convert one voice note and write it down, counted from when it is its turn. */
+const HEAR_MS = 60_000;
+// Voice notes that need converting go one at a time up to the finished text, in the order they came: a converted one is
+// larger than the file the caller made room for, and `convert` turns away whoever finds five waiting (E-1302).
+let converted: Promise<unknown> = Promise.resolve();
+
+/** Speech to text, or a plain reason it could not be done. `signal` ends the wait for a turn too. */
 export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn, privateRequest = false): Promise<{ text: string } | { error: string }> {
   if (!speech || !allowed) return { error: "I can't listen to voice notes here yet. Please type the message." };
   if (a.bytes.length > MEDIA_LIMITS.audioBytes) return { error: "That voice note is too long for me (about 5 minutes is the limit)." };
-  let audio = a.bytes;
-  let mime = a.mime.toLowerCase().split(";")[0]!.trim();
-  if (!SPEECH_READY.has(mime)) {
-    const wav = await toSpeechWav(a.bytes, run);
-    if (!wav) return { error: "I couldn't open that voice note. Please type the message or try again." };
-    audio = wav; mime = "audio/wav";
-  }
-  try {
-    const text = (await speech.transcribe(audio, mime, signal, { private: privateRequest })).trim();
+  const type = a.mime.toLowerCase().split(";")[0]!.trim();
+  const hear = async (audio: Buffer, mime: string): Promise<{ text: string } | { error: string }> => {
+    const text = (await speech.transcribe(audio, mime, AbortSignal.any([signal, AbortSignal.timeout(HEAR_MS)]), { private: privateRequest })).trim();
     return text ? { text: text.slice(0, 8000) } : { error: "I couldn't hear any words in that voice note." };
+  };
+  try {
+    if (SPEECH_READY.has(type)) return await hear(a.bytes, type);
+    const mine = converted.then(async () => {
+      signal.throwIfAborted();
+      const local = speech.provider === "local"; // a server on this machine may read nothing but WAV
+      const audio = await (local ? toSpeechWav : toSpeechM4a)(a.bytes, run);
+      return audio ? await hear(audio, local ? "audio/wav" : "audio/mp4") : { error: "I couldn't open that voice note. Please type the message or try again." };
+    });
+    converted = mine.catch(() => undefined);
+    // Someone who says stop, or runs out of time, does not wait for the others in front.
+    return await Promise.race([mine, new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }))]);
   } catch { return { error: "I couldn't write down that voice note right now. Please type it or try again in a minute." }; }
 }
 

@@ -49,7 +49,7 @@ Re-run: `node scripts/load-public.ts 100 1000 10000 -- 10 25 50 100` (temporary 
 | One person's files take 15 s each; the other 24 | 25 | 99 of 99 | 0 | 47.7 / 60.8 | 108 of 108 | 0 | 3.5 / 4.9 |
 | Process killed three times | 25 | 42 of 60 | 12 | 3.5 / 4.9 | 52 of 68 | 0 (16 told to resend) | 3.7 / 5.1 |
 | 16% of sends fail, 15% of events come twice | 25 | 62 of 64 | 0 (2 told) | 3.3 / 82.4 | 59 of 59 | 0 | 3.6 / 4.8 |
-| Three 9 MB voice notes each | 25 | 0 of 25, 57 out-of-memory kills in a row | 0 | none | 25 of 25, 1 kill (3 in another run) | 0 | 232 / 267 |
+| Three 9 MB voice notes each | 25 | 0 of 25, 57 out-of-memory kills in a row | 0 | none | 25 of 25, 1 kill (3 in another run); since ADR-0340 none in two runs | 0 | 232 / 267 |
 | 200 s at four texts a minute each | 25 | 244 of 428 | 141 | 1.8 / 2.6 | 457 of 457 | 0 | 1.7 / 2.7 |
 
 - In every run, before and after: no text or reply reached another person, no text was answered twice, no message was sent twice. Two answers came out of order before (the run with failing sends), none after.
@@ -58,5 +58,7 @@ Re-run: `node scripts/load-public.ts 100 1000 10000 -- 10 25 50 100` (temporary 
 - "Everybody at once" with a model without limits got slower on purpose: 12 turns run at a time instead of 79.
 
 **Not shown:** Photon's real limits, delays and repeats; how fast the real free models answer and how many calls a day they give; a real phone; the 1 GB server's disk and processor; more than the free plan's 25 seats; anything longer than four minutes.
+
+**Voice notes since ADR-0340 (2026-12-22, same container and limits, over a real local connection to a stand-in for the speech engine):** 25 people with one five-minute iPhone voice note each: before, 1 out-of-memory end and 0 of 25 heard; after, none and 25 of 25 heard, 145 MB (`voicenotes`, needs ffmpeg). The model broker in its 130 MB: before, ended by one 9 MB voice note; after, eight at once written down with a peak of 107 MB.
 
 Re-run: `npm run load:imessage -- steady flood kill --users 25 --rate 2 --seconds 45 --limit-mb 180` (local, $0; the memory limit needs Linux and root).

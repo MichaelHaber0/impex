@@ -4,6 +4,7 @@
 // broker's own root-owned provider file, the provider's terms must be reviewed as allowing end users, the provider
 // account's daily pool (kept below the provider's own allowance) must have room, and a provider that reports a billing
 // problem is stopped for the rest of the day. Nothing in a request can choose a URL, a key or a price.
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { BROKER_PROVIDERS, FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
@@ -18,9 +19,8 @@ const DAY = 86_400_000;
 export const BROKER_SAFETY = 0.9;
 export const MAX_OUTPUT = 2048;
 export const MAX_BODY = 256 * 1024;
-/** A completion with pictures (2 of at most 4 MB, base64) and a voice note (10 MB, base64) need larger bodies (ADR-0170). */
+/** A completion with pictures (2 of at most 4 MB, base64) need a larger body (ADR-0170). */
 export const MAX_MODEL_BODY = 12 * 1024 * 1024;
-export const MAX_SPEECH_BODY = 15 * 1024 * 1024;
 const IMAGE_TOKENS = 1600;
 
 const text = (max: number) => z.string().max(max);
@@ -215,25 +215,94 @@ export function speakTransports(env: Record<string, string | undefined>, fetchFn
   return out;
 }
 
+/** The largest recording: what 14,000,000 characters of base64 hold. */
+const MAX_SPEECH_AUDIO = 10_500_000;
+/** Recordings held and written down at once. */
+const SPEECH_AT_ONCE = 2;
+/** Everything in a speech request except the recording. */
+const MAX_SPEECH_FIELDS = 4096;
+const AUDIO_FIELD = '"audio":"';
+
+/**
+ * Reads a speech request ({"provider":…,"mime":…,"audio":"<base64>",…}, written without spaces as JSON.stringify does)
+ * and decodes the recording as it arrives. Read whole, then as text, then parsed, one 9 MB voice note took over
+ * 80 MB and ended the 130 MB broker, and with it every model call and sign-up mail (E-1300). Undefined: not a request.
+ */
+export async function readSpeech(body: AsyncIterable<Buffer>): Promise<Record<string, unknown> | undefined> {
+  // Memory the system only hands out as it is written; no more than one of these is filled per recording.
+  const audio = Buffer.allocUnsafeSlow(MAX_SPEECH_AUDIO);
+  let at = 0, quad = "", fields = "", part: "before" | "audio" | "after" = "before";
+  const decode = (text: string) => {
+    if (!/^[A-Za-z0-9+/=]*$/.test(text)) return false;
+    quad += text;
+    const whole = quad.length - quad.length % 4;
+    if (at + whole / 4 * 3 > audio.length) return false;
+    at += audio.write(quad.slice(0, whole), at, "base64");
+    quad = quad.slice(whole);
+    return true;
+  };
+  for await (const chunk of body) {
+    let text = chunk.toString("latin1");
+    if (part === "before") {
+      fields += text;
+      const start = fields.indexOf(AUDIO_FIELD);
+      if (start >= 0) { text = fields.slice(start + AUDIO_FIELD.length); fields = fields.slice(0, start + AUDIO_FIELD.length); part = "audio"; }
+    }
+    if (part === "audio") {
+      const end = text.indexOf('"');
+      if (!decode(end < 0 ? text : text.slice(0, end))) return undefined;
+      if (end >= 0) { text = text.slice(end); part = "after"; }
+    }
+    if (part === "after") fields += text;
+    if (fields.length > MAX_SPEECH_FIELDS) return undefined;
+  }
+  if (part !== "after" || quad.length) return undefined;
+  try {
+    const request = JSON.parse(Buffer.from(fields, "latin1").toString("utf8")) as unknown;
+    return request && typeof request === "object" ? { ...request, audio: audio.subarray(0, at) } : undefined;
+  } catch { return undefined; }
+}
+
 export type SpeechTransport = (audio: Buffer, mime: string, signal: AbortSignal) => Promise<string>;
 export const speechRequest = z.object({
   provider: text(40).min(1),
   mime: z.enum(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"]),
-  audio: z.string().min(1).max(14_000_000).regex(/^[A-Za-z0-9+/=]*$/),
+  // Base64 text, or the bytes themselves when `readSpeech` took them off the wire.
+  audio: z.union([z.string().min(1).max(14_000_000).regex(/^[A-Za-z0-9+/=]*$/), z.instanceof(Buffer).refine((b) => b.length > 0 && b.length <= MAX_SPEECH_AUDIO)]),
   private: z.boolean().optional(),
 }).strict();
 export type SpeechRequest = z.infer<typeof speechRequest>;
+
+/** `head`, the recording and `tail` as one body. Each piece is a copy, so the recording's memory can be given back at any time. */
+function inPieces(head: Buffer, audio: Buffer, tail: Buffer): ReadableStream<Uint8Array> {
+  const size = audio.length, step = 64 * 1024;
+  let at = -1;
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (audio.length !== size) { c.error(new Error("The recording is gone.")); return; }
+      if (at < 0) { at = 0; c.enqueue(head); return; }
+      if (at < size) { c.enqueue(Buffer.from(audio.subarray(at, at + step))); at += step; return; }
+      c.enqueue(tail);
+      c.close();
+    },
+  }, { highWaterMark: 0 });
+}
 
 /** Groq's Whisper with the broker's own key (fixed URL and model); nothing in a request picks either. */
 export function speechTransports(env: Record<string, string | undefined>, fetchFn: typeof fetch = fetch): Map<string, SpeechTransport> {
   const out = new Map<string, SpeechTransport>();
   const key = env.IMPEX_BROKER_GROQ_API_KEY?.trim();
   if (key) out.set("groq", async (audio, mime, signal) => {
-    const form = new FormData();
-    form.append("file", new Blob([new Uint8Array(audio)], { type: mime }), `voice.${mime.split("/")[1]!.replace(/^x-/, "").replace("mpeg", "mp3")}`);
-    form.append("model", "whisper-large-v3");
-    form.append("response_format", "json");
-    const res = await fetchFn(`${GROQ_BASE_URL.replace(/\/$/, "")}/audio/transcriptions`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, redirect: "error", signal });
+    // The form is written by hand and sent in pieces: a FormData would copy the whole recording first (E-1300).
+    const edge = `impex-${randomUUID()}`;
+    const field = (name: string, value: string) => `--${edge}\r\ncontent-disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+    const name = `voice.${mime.split("/")[1]!.replace(/^x-/, "").replace("mpeg", "mp3")}`;
+    const head = Buffer.from(`${field("model", "whisper-large-v3")}${field("response_format", "json")}--${edge}\r\ncontent-disposition: form-data; name="file"; filename="${name}"\r\ncontent-type: ${mime}\r\n\r\n`);
+    const tail = Buffer.from(`\r\n--${edge}--\r\n`);
+    const res = await fetchFn(`${GROQ_BASE_URL.replace(/\/$/, "")}/audio/transcriptions`, {
+      method: "POST", redirect: "error", signal, duplex: "half", body: inPieces(head, audio, tail),
+      headers: { authorization: `Bearer ${key}`, "content-type": `multipart/form-data; boundary=${edge}`, "content-length": String(head.length + audio.length + tail.length) },
+    });
     if (!res.ok) { await res.body?.cancel(); throw new ProviderFailure(`speech HTTP ${res.status}`, { status: res.status }); }
     const body = await res.json() as { text?: unknown };
     return typeof body.text === "string" ? body.text : "";
@@ -324,14 +393,14 @@ export function modelBroker(o: ModelBrokerOptions) {
     if (req.private && policy.trainsOnPrompts !== false) return { status: 403, body: { error: "refused", reason: "provider may keep or train on prompts" } };
     const transport = o.speech?.get(req.provider);
     if (!transport) return { status: 503, body: { error: "not-connected" } };
-    if ((inFlight.get(`speech:${req.provider}`) ?? 0) >= 2) return { status: 429, body: { error: "busy", retryAfterMs: 3000 } };
+    if ((inFlight.get(`speech:${req.provider}`) ?? 0) >= SPEECH_AT_ONCE) return { status: 429, body: { error: "busy", retryAfterMs: 3000 } };
     const t = now();
     const taken = o.pool.take(req.provider, 500, policy.pool, t);
     if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
     if (taken === "pool-limit") return { status: 429, body: { error: "pool-limit", retryAfterMs: (Math.floor(t / DAY) + 1) * DAY - t } };
     inFlight.set(`speech:${req.provider}`, (inFlight.get(`speech:${req.provider}`) ?? 0) + 1);
     try {
-      const text = await transport(Buffer.from(req.audio, "base64"), req.mime, AbortSignal.timeout(o.timeoutMs ?? 25_000));
+      const text = await transport(typeof req.audio === "string" ? Buffer.from(req.audio, "base64") : req.audio, req.mime, AbortSignal.timeout(o.timeoutMs ?? 25_000));
       return { status: 200, body: { text: text.slice(0, 20_000) } };
     } catch (e) {
       const f = e instanceof ProviderFailure ? e : undefined;
@@ -339,6 +408,25 @@ export function modelBroker(o: ModelBrokerOptions) {
       if (f?.status === 429) return { status: 429, body: { error: "provider" } };
       return { status: 502, body: { error: "provider" } };
     } finally { inFlight.set(`speech:${req.provider}`, (inFlight.get(`speech:${req.provider}`) ?? 1) - 1); }
+  }
+
+  /**
+   * `transcribe` for a request still on the wire. A place is taken before the recording is read: at most two are in
+   * memory, whatever is sent at once, and each gives its memory back when it is done, not at some later clean-up (E-1300).
+   */
+  let hearing = 0;
+  async function hear(body: AsyncIterable<Buffer>): ReturnType<typeof transcribe> {
+    if (hearing >= SPEECH_AT_ONCE) return { status: 429, body: { error: "busy", retryAfterMs: 3000 } };
+    hearing++;
+    let audio: unknown;
+    try {
+      const request = await readSpeech(body);
+      audio = request?.audio;
+      return await transcribe(request);
+    } finally {
+      hearing--;
+      if (Buffer.isBuffer(audio) && audio.length) (audio.buffer as ArrayBuffer).transfer(0);
+    }
   }
 
   /**
@@ -378,6 +466,7 @@ export function modelBroker(o: ModelBrokerOptions) {
   return {
     complete,
     transcribe,
+    hear,
     synthesize,
     usage: () => o.pool.usage(now()),
     stopAll: () => o.pool.halt("*", "owner-emergency-stop", now()),
