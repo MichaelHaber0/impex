@@ -1,0 +1,26 @@
+:root { color-scheme: dark; --bg:#151515; --panel:#1e1b1c; --line:#353032; --text:#f3f1ef; --dim:#b5b0ac; --red:#e85a65; --red-text:#ff8b92; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); }
+body { font: 17px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+main { min-height: 100dvh; max-width: 30rem; margin: auto; padding: calc(2.2rem + env(safe-area-inset-top)) 1.5rem calc(1.6rem + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 1.2rem; }
+header { text-align: center; }
+h1 { margin: 0; font-size: 2rem; letter-spacing: .14em; margin-right: -.14em; }
+#state { margin: .4rem 0 0; color: var(--dim); min-height: 1.45em; }
+body[data-state="problem"] #state { color: var(--red-text); }
+#wave { width: 100%; flex: 1 1 8rem; min-height: 7rem; max-height: 15rem; margin: auto 0; }
+#note { margin: 0; color: var(--dim); font-size: .9rem; text-align: center; }
+button { font: inherit; font-weight: 650; min-height: 4.4rem; border-radius: 1.1rem; border: 1px solid var(--line); background: var(--panel); color: var(--text); touch-action: manipulation; }
+button:active { transform: scale(.98); }
+button:disabled { opacity: .55; }
+#start { width: 100%; background: var(--red); border-color: var(--red); color: #140607; font-size: 1.2rem; }
+#during { display: grid; grid-template-columns: 1fr 1fr; gap: .9rem; }
+#end { background: var(--red); border-color: var(--red); color: #140607; }
+#mute[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+:focus-visible { outline: 3px solid var(--red-text); outline-offset: 3px; }
+details { border-top: 1px solid var(--line); padding-top: .6rem; }
+summary { min-height: 2.75rem; display: flex; align-items: center; justify-content: center; color: var(--dim); cursor: pointer; }
+#log { max-height: 34dvh; overflow: auto; display: grid; gap: .7rem; padding: .4rem 0; }
+#log p { margin: 0; overflow-wrap: anywhere; }
+#log b { display: block; font-size: .8rem; color: var(--dim); }
+#log .impex b { color: var(--red-text); }

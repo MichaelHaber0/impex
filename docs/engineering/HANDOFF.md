@@ -17,18 +17,48 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-21: the owner's iPhone with no computer (Claude Code, branch claude/project-thread-si791c, draft PR; ADR-0316, E-1203..E-1205)
+- Why: the owner refused the cable-and-PC route of PR 186 (closed, unmerged): "just an iPhone".
+- Changed: `src/iphone/` (jobs as texts, three tools), `src/photon/channel.ts` (tools only while paired; the phone's answer is never a request), `verifier.ts` (what each phone job proves), idle-CPU benchmark case prints its samples on failure.
+- Verified: `npm run check` parts, result in the PR; the real iMessage channel code with a stub Photon and a pretend iPhone.
+- Not verified: any real iPhone, and whether Apple's "Describe a Shortcut" builds the pasted words correctly (E-1204). Not merged or deployed. Next free: E-1206, ADR 0317.
+
+## 2026-12-21: Project Omni, first part: "call me" from iMessage (Claude Code, branch claude/project-thread-wdb1oq, draft PR; ADR-0320, ADR-0321, E-1220..E-1222)
+- Changed: `src/call/` (new), `hub.ts` (`attachCall`, `onSpoken`, more status and pause words), `src/voice/speak-long.ts`, small parts of `photon/channel.ts`, `app.ts`, `http/server.ts`, setting `IMPEX_CALLS`, `deploy/impex-call.caddy`.
+- Documents: `docs/OMNI_CAPABILITY_MATRIX.md`, `docs/omni/{photon-beta,competitors,voice}.md`.
+- Verified: `npm run check` result in the PR (mocked); real headless Chromium with real speech in and out and a scripted model: interrupt, mute, network cut, hang-up, texted result.
+- Not verified: an iPhone, a live model on the call, Groq's hearing, a real voice note. Nothing merged or deployed.
+- Open: deploy needs `IMPEX_PUBLIC_URL` and the Caddy lines; the public line has no call link; tapbacks and edits are now listed for shared lines. Next free: E-1223, ADR 0322.
+
+## 2026-12-21: public iMessage line under load (Claude Code, branch claude/project-thread-k6nxx9, draft PR on top of PR 163; ADR-0305, E-1160..E-1170)
+- Changed: `scripts/load-imessage.ts` + `-server.ts` (simulated people against the real line in its own process); `src/public/imessage-os.ts` (each chat on its own, turn places, file budget), new `src/public/imessage-inbox.ts`, `src/photon/outbox.ts` + `delivery.ts` (open connection, sending in order; options only the public line sets), `conversation.ts` + `model-gate.ts` (wait for a busy model).
+- Verified: 19 new tests, each red on PR 163's code; the same load runs before and after (`docs/capacity-report.md`); `npm run check` result in the PR. All simulated: fake model, stand-in for Photon.
+- Not verified: a real phone, Photon's limits, real free models, the 1 GB server, hours of running.
+- Open: E-1170 (large voice notes cost too much memory on the way to the speech engine). Merge PR 163 first. Deploy only on the owner's word; the database file of the line switches to a write-ahead log at the first start, and older code can still open it.
+
 ## 2026-12-21: interrupted tasks go on by themselves (Claude Code, branch claude/project-thread-q903fk, draft PR, contains PR 182; ADR-0301, E-1140..E-1146)
 - Changed: `src/cli/resume.ts` (resume desk, `data/task-resume.json`), `src/brain/carry-on.ts` (what may run twice), `Tool.settle` (email), `src/shared/stopping.ts`, `open-tasks.ts`, `agent.ts`, `orchestrator.ts`, `hub.ts`, `email/channel.ts`, `boot.ts`, `server.ts`.
 - Verified: E-1140 to E-1142 reproduced on the base first; `npm run check` result in the PR; real processes killed (SIGKILL) and stopped (SIGTERM), the real server too, with a scripted local model.
 - Not verified: the Windows PC (offline), live chats, Gmail, real models. Nothing merged or deployed.
 - Open: more tools could get `settle` (calendar, connectors); a cut-off script it cannot read is left to the owner. Next free: E-1147, ADR 0302.
 
+## 2026-12-22: PRs 187, 188 and 190 combined for the deploy (Claude Code, branch claude/project-thread-0a6reh, PR 189; E-1189, E-1190)
+- Owner's word: "Merge and deploy all" (2026-12-22). PR 189 carries #187 (public line under load), #188 (live calls, voice notes), #190 (iPhone through Shortcuts) and its own E-1188 fix.
+- Joined by hand: `src/app.ts`, `src/photon/channel.ts` (closing leaves the call line and takes the iPhone tools away), `src/photon/delivery.ts` (`exact` and `queued` both kept). Added: the new guards are on the protected list (E-1189); an alarm or reminder IMPEX says it set needs its step (E-1190).
+- Verified (mocked): typecheck, the full suite and the seven evals on the combination; numbers in the PR. Not verified: a real iPhone, a live model on a call, Photon's real limits.
+- To deploy: `docs/omni/voice.md` for calls (`IMPEX_PUBLIC_URL`, `deploy/impex-call.caddy` inside the owner site); the public line's database now uses a write-ahead log, so a backup takes `-wal` and `-shm` too. Next free: E-1191, ADR 0311.
+
+## 2026-12-21: PR 184 merged; live:verify false alarms (Claude Code, branch claude/project-thread-0a6reh, draft PR; E-1188)
+- PR 184 merged to main as d00a93c on the owner's word (170, 173, 163, 164, 165, 169, 167, 182, 166, 176, 179, 185). NOT deployed: PC and server run c066d57.
+- Changed: `scripts/live-verify.ts` skips the notification row for an address other than this computer; `live-verify-lib.ts` accepts the raw nodejs schedule as a source and reads "no step failed" as no failure. No IMPEX code.
+- Verified: `live-verify.test.ts` 27 pass, 3 of them red before; typecheck. Stub IMPEX only.
+
 ## 2026-12-21: open pull requests reviewed and combined (Claude Code, branch claude/project-thread-0a6reh, PR 184; E-1180..E-1187)
 - Changed: PRs 170, 173, 163, 164, 165, 177, 174, 169, 167, 182, 166, 176, 179 and 185 merged in that order on one branch; each of those branches also has main merged in. PRs 174 and 177 were approved and merged on their own the same evening, so PR 184 brings in the other twelve.
 - Found in review and fixed on the PR's own branch: protected list gaps and nested commands (E-1180, E-1181, PR 165), clones inside the workspace (E-1182, PR 177), forwarded files (E-1183, PR 174); PR 179's decision is ADR-0310 because main took 0291.
 - Only in the combination: `src/shared/child-env.ts`, `src/http/host-guard.ts` and `login-guard.ts` (PR 164) are on PR 165's protected list; in `agent.ts` PR 182's go-ahead branch also records which model wrote the draft, which PR 167 needs; the files PR 185 resumes from are protected state (E-1184).
 - Verified (mocked): typecheck, the full test suite and the seven evals on the combination; result in the PR. Nothing live, nothing deployed.
-- Before a deploy: Node 24.13 or newer on the PC (PR 174), `IMPEX_PUBLIC_TRUST_PROXY=1` only where a proxy forwards to the public line (PR 163), and stop IMPEX before its folder is updated (PR 165 puts changed safety files back). Next free: E-1188, ADR 0311.
+- Before a deploy: Node 24.13 or newer on the PC (PR 174), `IMPEX_PUBLIC_TRUST_PROXY=1` only where a proxy forwards to the public line (PR 163), and stop IMPEX before its folder is updated (PR 165 puts changed safety files back). 
 
 ## 2026-12-21: IMPEX stops to wait for "continue" and other annoyances (Claude Code, branch claude/project-thread-0c1gje, draft PR; ADR-0300, E-1100..E-1103)
 - Changed: `src/brain/hesitation.ts` (coding verbs are work, `waitsForGoAhead`, `GO_AHEAD_NUDGE`), `src/brain/agent.ts` (go-ahead pauses sent back up to 3 times, limit stop says "say continue"), `src/http/web/app.js` + `app.css` (sign-in card takes the access key, no red bubble), Google tool error texts and the capability report (Settings, Connectors, not a terminal).

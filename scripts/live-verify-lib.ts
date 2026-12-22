@@ -212,7 +212,7 @@ export function assessResearch(r: Reply, truth: Line | undefined): Verdict {
   const problems: string[] = [];
   if (r.status !== "done") problems.push(`task ended "${r.status}", not done`);
   if (!r.steps.some((s) => s.ok && READ_TOOLS.has(s.tool))) problems.push("no successful web read step: the answer came from the model's memory");
-  if (!/https?:\/\/\S*(nodejs\.org|github\.com\/nodejs)/i.test(r.text)) problems.push("no nodejs.org or github.com/nodejs source is cited");
+  if (!/https?:\/\/\S*(nodejs\.org|github\.com\/nodejs|raw\.githubusercontent\.com\/nodejs)\b/i.test(r.text)) problems.push("no nodejs.org or github.com/nodejs source is cited");
   if (/contradict/i.test(r.text.replace(DENIED_CONTRADICTION, ""))) problems.push("it reports a contradiction (E-880: the same date written two ways was once read as one)");
   if (truth) {
     if (!new RegExp(`(?:node(?:\\.js)?\\s*v?|v)${truth.major}\\b`, "i").test(r.text)) problems.push(`the answer never names Node ${truth.major}, which the official schedule has in Active LTS`);
@@ -262,6 +262,8 @@ export interface GoalView { id: string; status: string; notes?: string; sessionI
 export interface NoteEntry { at: string; text: string; outcome: string; missionId?: string; session?: string; channels: Array<{ name: string; state: string }> }
 
 const WRONG_WORDS = /\b(paused|not finished|didn['’]?t finish|could not finish|failed|blocked|waiting for you)\b/i;
+/** "No step failed", "nothing was blocked", "never paused". At most one word between: "no result and paused" is a real problem. */
+const DENIED_PROBLEM = /\b(?:(?:no|without)(?: \w+)?|none|nothing|never|not|\w+n['’]t)(?: (?:was|were|is|are|has|have|been|being))* (?:failed|blocked|paused)\b/gi;
 
 export function assessNotification(goal: GoalView | undefined, entries: NoteEntry[], file: { found: boolean; where?: string }): Verdict {
   if (!goal) return fail("the goal is not in IMPEX's list (it was not created, or was removed)");
@@ -270,7 +272,7 @@ export function assessNotification(goal: GoalView | undefined, entries: NoteEntr
   if (!mine.length) return fail("the goal finished but no notification about it is in the notification history");
   const sent = mine.filter((e) => e.outcome === "delivered" && e.channels.some((c) => c.state === "accepted" || c.state === "delivered" || c.state === "read"));
   if (!sent.length) return fail(`${mine.length} notification(s) recorded, none delivered (outcomes: ${[...new Set(mine.map((e) => e.outcome))].join(", ")}; channels: ${[...new Set(mine.flatMap((e) => e.channels.map((c) => `${c.name} ${c.state}`)))].join(", ") || "none"})`);
-  const wrong = sent.find((e) => WRONG_WORDS.test(e.text));
+  const wrong = sent.find((e) => WRONG_WORDS.test(e.text.replace(DENIED_PROBLEM, "")));
   if (wrong) return fail(`the notification for finished work says: "${clip(wrong.text, 100)}" (E-882: finished work reported as paused or not finished)`);
   if (!file.found) return fail("the goal says done, but the file it was asked to write was not found under the data folder or the IMPEX folder");
   const channels = [...new Set(sent.flatMap((e) => e.channels.filter((c) => c.state !== "failed").map((c) => `${c.name} ${c.state}`)))].join(", ");

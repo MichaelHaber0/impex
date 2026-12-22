@@ -208,6 +208,15 @@ test("E-1184: what IMPEX carries on after a restart is not a tool's to write: a 
   }
 });
 
+test("E-1189: the code that decides who may start a call or use his iPhone, and the phone's start code, are not a tool's to change", () => {
+  const self = path.resolve("/srv/impex");
+  const o = { selfRoot: self, dataDir: path.join(self, "data") };
+  for (const f of ["src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts", "data/iphone-shortcuts.json"]) {
+    assert.match(protectedWriteRefusal(o, path.join(self, f)) ?? "allowed", /^Refused/, f);
+    assert.match(commandWritesProtected(`echo x > ${f}`, self, o) ?? "allowed", /^Refused/, f);
+  }
+});
+
 test("E-445: commands that run other commands are judged by what they run", () => {
   const cwd = tmp("impex-proj-");
   fs.writeFileSync(path.join(cwd, "local.sh"), "echo hi\n");

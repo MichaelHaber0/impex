@@ -11,15 +11,15 @@ import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Photon } from "@photon-ai/api";
-import { createAggregator, replyContextLine } from "../photon/aggregate.ts";
+import { createAggregator, isStopInstruction, replyContextLine } from "../photon/aggregate.ts";
 import { assertPhotonSendBody, photonRequestAllowed } from "../photon/capabilities.ts";
 import { inspectAttachment } from "../photon/attachments.ts";
 import { createPhotonDelivery } from "../photon/delivery.ts";
 import { createPhotonSignals } from "../photon/signals.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
-import { ackPhotonWork, claimPhotonWork, photonReceipts, takeInterruptedPhotonWork } from "../photon/receipts.ts";
 import { photonWebhook } from "../photon/webhook.ts";
 import type { EventInput } from "../sessionlog/events.ts";
+import { createBudget, createPublicInbox, type InboxRow } from "./imessage-inbox.ts";
 import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardFile, type ContactCardOptions } from "./contact-card.ts";
 
 export interface PublicIMessageOptions {
@@ -54,10 +54,14 @@ export interface PublicIMessageOptions {
   session?: (account: string, event: EventInput) => void;
   /**
    * Caps on inbound messages, checked before the account lookup (E-451): per sender (a phone number) a minute and an
-   * hour, and for the whole line a minute. Over a cap a message is dropped (the webhook still answers 204, so Photon
-   * does not resend it); a known chat gets one short note an hour. Defaults: 15, 150, 120.
+   * hour, and for the whole line a minute, counted apart for numbers with a conversation here and for strangers, so
+   * strangers cannot use up the line of the people on it. Read receipts and repeated deliveries do not count (E-1161).
+   * Over a cap a message is dropped (the webhook still answers 204, so Photon does not resend it); a known chat gets a
+   * short note, at most one every ten minutes. Defaults: 15, 150, 600.
    */
   inboundLimits?: { perSenderPerMinute?: number; perSenderPerHour?: number; linePerMinute?: number };
+  /** Turns that may run at once; the rest wait their turn, first come first served (E-1167). Default 12. */
+  maxTurns?: number;
   request?: typeof fetch;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
@@ -72,14 +76,40 @@ export interface TurnFile { name: string; mime: string; bytes: Buffer }
  * to, as context lines: they are NOT the person's words and must never authorize an action, name a recipient or count
  * as "in the user's own words" (E-450). Pass them to PlatformChat.turn as `quoted`.
  */
-export interface TurnInput { attachments: TurnAttachment[]; quoted?: string[] }
+export interface TurnInput {
+  attachments: TurnAttachment[];
+  quoted?: string[];
+  /** How much longer this message may wait for a free model (PlatformChat.turn's `patienceMs`). */
+  patienceMs?: number;
+  /** The turn is done with this attachment's bytes (a voice note is written down): their memory goes to the next one waiting. */
+  read?: (a: TurnAttachment) => void;
+}
 const AUDIO_MAX = 10 * 1024 * 1024, IMAGE_MAX = 4 * 1024 * 1024, IMAGES_PER_TURN = 2, FILES_OUT = 3, FILES_OUT_BYTES = 5 * 1024 * 1024;
 const IMAGE_KINDS = new Set(["png", "jpeg", "gif", "webp", "heic"]);
 const AUDIO_KINDS = new Set(["m4a", "mp3", "wav", "caf"]);
+/** Gives a downloaded file's memory back now, not at some later garbage collection. Only for a buffer nobody reads any more. */
+const empty = (bytes: Buffer) => { if (bytes.byteLength) (bytes.buffer as ArrayBuffer).transfer(0); };
 const mediaType = (type: string) => {
   const bare = type.split(";")[0]!.trim().toLowerCase();
   return /^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/.test(bare) ? bare : "application/octet-stream";
 };
+/** Attachments held in memory at once: the server has 1 GB, and one voice note may be 10 MB (E-1163). */
+const FILE_BYTES = 16 * 1024 * 1024, FILES_PER_TURN = 6;
+const DOWNLOAD_MS = 60_000;
+/** One turn takes at most this much waiting text; the rest is the next turn's. */
+const TURN_CHARS = 8_000, TURN_MESSAGES = 20;
+/** A message may wait this long for a free model, from the moment it was ready, and at least the second figure once its turn began. */
+const PATIENCE_MS = 150_000, PATIENCE_MIN_MS = 20_000;
+/** A turn that has not answered by now is given up, so a hung one cannot keep a place forever. */
+const TURN_LIMIT_MS = 8 * 60_000;
+/** A second message during a turn is told about only when the turn is not nearly instant. */
+const BUSY_NOTE_MS = 8_000;
+/** Told at most this often that messages were skipped. */
+const FLOOD_NOTE_MS = 10 * 60_000;
+const BUSY = "I'm still on your last message; I'll answer this one next. Send stop to cancel.";
+const NO_ANSWER = "I couldn't answer that just now. Send it again in a minute.";
+const RESTARTED = "I restarted while working on your last message and did not finish it. Send it again if you still want it.";
+const TOO_BIG = "That file is over 10 MB, more than I take here.", PICTURE_TOO_BIG = "That picture is over 4 MB. Send a smaller one.";
 const TEXT_ONLY = "I can only read text here for now. Send me the question in words.";
 
 export function createPublicIMessage(o: PublicIMessageOptions) {
@@ -87,16 +117,18 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   const log = o.log ?? (() => {});
   const request = o.request ?? globalThis.fetch;
   const verify = photonWebhook(o.projectId, o.webhookSecrets);
-  const record = photonReceipts(o.dbFile);
-  const outbox = createPhotonOutbox(o.dbFile, now);
   const stop = new AbortController();
 
   // chat -> where to answer and who it is. Written only from a verified webhook event.
+  // One connection for everything this layer keeps (E-1169): a message used to open the file about 80 times and wait for the
+  // disk about 26 times. The write-ahead log makes that one wait per step; FULL keeps every step safe from a power cut.
   const db = new DatabaseSync(o.dbFile);
-  db.exec(`PRAGMA busy_timeout = 1000;
+  db.exec(`PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS public_imessage_routes (chat TEXT PRIMARY KEY, space TEXT NOT NULL, line TEXT NOT NULL, account TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS public_imessage_cards (chat TEXT PRIMARY KEY, line_phone TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0)`);
   try { db.exec("ALTER TABLE public_imessage_cards ADD COLUMN step INTEGER NOT NULL DEFAULT 0"); } catch { /* the column exists */ }
+  const inbox = createPublicInbox(db, now);
+  const outbox = createPhotonOutbox(db, now, { maxAttempts: 20 });
   const upsertRoute = (chat: string, space: string, line: string, account: string, linePhone: string) => {
     db.prepare(`INSERT INTO public_imessage_routes (chat, space, line, account) VALUES (?, ?, ?, ?)
       ON CONFLICT(chat) DO UPDATE SET space = excluded.space, line = excluded.line, account = excluded.account`).run(chat, space, line, account);
@@ -112,12 +144,12 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     headers: { Authorization: `Bearer ${o.apiKey}`, "Photon-Version": "2026-07-01" },
     retry: false,
     timeoutMs: 20_000,
-    fetch: async (resource, init) => {
-      const req = new Request(resource, init);
-      if (!photonRequestAllowed(req.method, req.url)) throw Object.assign(new Error("This Photon request is not allowed."), { refused: true });
-      return request(req, { redirect: "error", signal: AbortSignal.any([req.signal, stop.signal]) });
-    },
+    fetch: (resource, init) => guarded(new Request(resource, init)),
   });
+  async function guarded(req: Request): Promise<Response> {
+    if (!photonRequestAllowed(req.method, req.url)) throw Object.assign(new Error("This Photon request is not allowed."), { refused: true });
+    return request(req, { redirect: "error", signal: AbortSignal.any([req.signal, stop.signal]) });
+  }
   const api = client.projects;
   const signals = createPhotonSignals({ projectId: o.projectId, apiKey: o.apiKey, request, signal: stop.signal, onError: (event, data) => log("public_imessage_" + event.replace(/^photon_/, ""), data) });
 
@@ -140,13 +172,46 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       return { status: String(message?.status ?? "unknown") };
     },
     warn: (event) => log(event),
+    ordered: {},
   });
 
-  // Per chat: the running turn (for stop), the newest message (for native replies), claimed rows held by the aggregator.
-  const running = new Map<string, AbortController>();
+  // One conversation: messages go from the inbox to the aggregator (`picked`), from there, read as one, to `batch`, and with a
+  // free place into the one running turn. What arrives during a turn stays in the inbox and is answered next.
+  interface Part { id: number; chars: number; file?: TurnAttachment; quoted?: string; free?: () => void }
+  interface Batch { texts: string[]; parts: Part[]; asked?: string; since: number }
+  interface Run { control: AbortController; began: number; noted: boolean; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
+  interface Talk {
+    picked: Map<string, Part>; // by message id
+    batch?: Batch;
+    run?: Run;
+    /** Waiting for a place. */
+    queued: boolean;
+    /** Fetching a file (or waiting for room for it): the turn waits, so a caption and its picture stay together. */
+    fetching: boolean;
+    picking?: Promise<void>;
+    /** Something arrived while picking: look once more before ending. */
+    again: boolean;
+    /** Ends the fetch (stop, account deleted). */
+    drop: AbortController;
+  }
+  const talks = new Map<string, Talk>();
+  const talkOf = (chat: string): Talk => {
+    let t = talks.get(chat);
+    if (!t) talks.set(chat, t = { picked: new Map(), queued: false, fetching: false, again: false, drop: new AbortController() });
+    return t;
+  };
+  const places = createBudget(o.maxTurns ?? 12);
+  const fileRoom = createBudget(FILE_BYTES);
+  /** The newest message of a chat, for native replies. */
   const newest = new Map<string, string>();
-  const held = new Map<string, number[]>();
-  const heldFiles = new Map<string, TurnAttachment[]>();
+  /** Everything picked up but not begun is dropped (its inbox rows are the caller's). */
+  function reset(t: Talk): void {
+    for (const p of [...t.picked.values(), ...t.batch?.parts ?? []]) p.free?.();
+    t.picked.clear();
+    delete t.batch;
+    t.drop.abort();
+    t.drop = new AbortController();
+  }
 
   async function upload(bytes: Buffer, name: string, type: string): Promise<string> {
     const attachment = await api.uploadAttachment({
@@ -156,20 +221,40 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     return attachment.id;
   }
 
+  /**
+   * One attachment's bytes, written straight into a buffer of the size Photon named; undefined when it is over 10 MB. The
+   * client's own download keeps up to four copies until the next garbage collection, which one large voice note is
+   * enough to run the 180 MB service out of memory with (E-1163).
+   */
+  async function download(attachmentId: string, size: number, drop: AbortSignal): Promise<Buffer | undefined> {
+    const signal = AbortSignal.any([drop, AbortSignal.timeout(DOWNLOAD_MS)]);
+    const response = await guarded(new Request(`https://api.photon.codes/v1/projects/${encodeURIComponent(o.projectId)}/attachments/${encodeURIComponent(attachmentId)}/content`,
+      { headers: { Authorization: `Bearer ${o.apiKey}`, "Photon-Version": "2026-07-01" }, signal }));
+    if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error(`Photon answered ${response.status} for an attachment.`); }
+    let bytes = Buffer.alloc(Math.max(1, Math.min(size, AUDIO_MAX)));
+    let at = 0;
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      if (at + chunk.length > AUDIO_MAX) return undefined; // ends the download too
+      if (at + chunk.length > bytes.length) { const more = Buffer.alloc(AUDIO_MAX); bytes.copy(more, 0, 0, at); bytes = more; } // more than Photon said
+      bytes.set(chunk, at);
+      at += chunk.length;
+    }
+    return bytes.subarray(0, at);
+  }
+
   /** Downloads and checks one incoming attachment; a refusal is the reason in words. */
-  async function fetchAttachment(attachmentId: string, voice: boolean): Promise<TurnAttachment | string> {
-    const info = await api.getAttachment({ path: { id: o.projectId, attachmentId } });
-    if (info.sizeBytes > AUDIO_MAX) return "That file is over 10 MB, more than I take here.";
-    const file = await api.downloadAttachment({ path: { id: o.projectId, attachmentId } });
-    const bytes = Buffer.from(await file.arrayBuffer());
+  async function fetchAttachment(attachmentId: string, voice: boolean, info: { filename?: string | null; contentType: string; sizeBytes: number }, drop: AbortSignal): Promise<TurnAttachment | string> {
+    const bytes = await download(attachmentId, info.sizeBytes, drop);
+    if (!bytes) return TOO_BIG;
     const checked = inspectAttachment(bytes, info.filename ?? (voice ? "voice.m4a" : "attachment"), info.contentType);
     if (!checked.ok) return checked.reason ?? "I could not use that file.";
     const kind = voice || AUDIO_KINDS.has(checked.kind) ? "audio" : IMAGE_KINDS.has(checked.kind) ? "image" : "file";
-    if (kind === "image" && bytes.length > IMAGE_MAX) return "That picture is over 4 MB. Send a smaller one.";
+    if (kind === "image" && bytes.length > IMAGE_MAX) return PICTURE_TOO_BIG;
     return { kind, mime: checked.mediaType, bytes, name: checked.name };
   }
 
   async function typing(chat: string) {
+    if (stop.signal.aborted) return;
     const route = routeOf(chat);
     if (!route) return;
     await signals.typing(route.space, route.line); // optional: a failure is only logged
@@ -222,191 +307,301 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     }
   }
 
-  async function answer(chat: string, account: string, text: string, asked?: string, attachments: TurnAttachment[] = [], quoted: string[] = []) {
-    const control = new AbortController();
-    running.set(chat, control);
+  async function answer(chat: string, t: Talk, run: Run, account: string, batch: Batch) {
+    const { control } = run;
+    const { asked } = batch;
+    const text = batch.texts.join("\n");
+    const attachments = batch.parts.flatMap((p) => p.file ? [p.file] : []);
+    const quoted = text.trim() ? [...new Set(batch.parts.flatMap((p) => p.quoted ? [p.quoted] : []))] : [];
     void typing(chat);
     const welcomeFirst = o.contactCard?.welcome !== undefined;
     const keepTyping = setInterval(() => void typing(chat), 4500);
     keepTyping.unref?.();
     const note = (event: EventInput) => { try { o.session?.(account, event); } catch { /* a review must never stop a chat */ } };
-    const began = (o.now ?? Date.now)();
+    const began = now();
     note({ t: "in", len: text.length, ...(attachments.length ? { files: attachments.length } : {}), outcome: "task" });
+    // The reply is written to the ledger and the messages it answers leave the inbox in one step (E-1164). It is a native
+    // inline reply when newer messages came in between.
+    const say = (reply: string) => {
+      const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
+      return delivery.sendText(chat, reply, { queued: run.settle, ...(replyTo ? { replyTo } : {}) });
+    };
     let answered = false;
+    const overdue = new AbortController();
+    const limit = setTimeout(() => { overdue.abort(); run.free(); }, TURN_LIMIT_MS);
+    limit.unref?.();
     try {
-      const signal = AbortSignal.any([control.signal, stop.signal]);
+      const signal = AbortSignal.any([control.signal, stop.signal, overdue.signal]);
       if (welcomeFirst) await sendCard(chat, control.signal); // a new person's first message from IMPEX is the welcome, before any answer
       if (o.intercept && text.trim()) {
         const x = await o.intercept(account, text, signal).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
         if (x.handled) {
-          if (x.reply && !control.signal.aborted) await delivery.sendText(chat, x.reply, asked && asked !== newest.get(chat) ? { replyTo: asked } : {});
-          note({ t: "task", status: "done", len: x.reply?.length ?? 0, ms: Math.round((o.now ?? Date.now)() - began) });
           answered = true;
+          run.free();
+          if (x.reply && !control.signal.aborted) await say(x.reply);
+          note({ t: "task", status: "done", len: x.reply?.length ?? 0, ms: Math.round(now() - began) });
           if (!welcomeFirst) await sendCard(chat, control.signal);
           return;
         }
       }
-      const result = attachments.length || quoted.length
-        ? await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}) }) : await o.turn(account, text, signal);
+      const result = await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}),
+        patienceMs: Math.max(PATIENCE_MIN_MS, PATIENCE_MS - (Date.now() - batch.since)), read: run.read });
+      for (const a of attachments) empty(a.bytes);
+      run.free(); // the answer is there: the next turn may begin while this one is being sent
+      if (stop.signal.aborted) return; // IMPEX is closing: the messages stay marked, and the next run tells the person
       if (control.signal.aborted) { answered = true; note({ t: "stopped" }); return; }
-      const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
-      const turnMs = Math.round((o.now ?? Date.now)() - began);
+      if (overdue.signal.aborted) throw new Error("The turn took too long.");
+      const turnMs = Math.round(now() - began);
+      const files = result.files ?? [];
       try {
-        await delivery.sendText(chat, result.reply, replyTo ? { replyTo } : {});
+        if (result.reply.trim() || !files.length) await say(result.reply.trim() ? result.reply : NO_ANSWER);
       } catch (e) { answered = true; note({ t: "send_failed", detail: e instanceof Error ? e.name : "Error" }); throw e; }
       note({ t: "task", status: "done", len: result.reply.length, ms: turnMs });
       if (!result.reply.trim()) note({ t: "reply_empty" });
       answered = true;
-      await sendFiles(chat, result.files ?? [], signal);
+      await sendFiles(chat, files, signal);
       if (!welcomeFirst) await sendCard(chat, signal);
     } catch (e) {
       log("public_imessage_turn_failed");
-      if (!answered) note(control.signal.aborted ? { t: "stopped" } : { t: "error", ms: Math.round((o.now ?? Date.now)() - began), detail: e instanceof Error ? e.name : "Error" });
+      if (!answered && !stop.signal.aborted) {
+        note(control.signal.aborted ? { t: "stopped" } : { t: "error", ms: Math.round(now() - began), detail: e instanceof Error ? e.name : "Error" });
+        // Silence would look like a lost message (E-1165).
+        if (!control.signal.aborted) await say(NO_ANSWER).catch(() => {});
+      }
     }
-    finally { clearInterval(keepTyping); if (running.get(chat) === control) running.delete(chat); }
+    finally {
+      clearInterval(keepTyping);
+      clearTimeout(limit);
+      run.free();
+      delete t.run;
+      if (!stop.signal.aborted) {
+        try { run.settle(); } catch { log("public_imessage_inbox_unavailable"); }
+        if (talks.get(chat) === t) { begin(chat, t); void pick(chat); }
+      }
+    }
   }
 
-  const replyContexts = new Map<string, string[]>();
+  /** Starts the turn for what has been read, once there is a place. A conversation has one turn at a time. */
+  function begin(chat: string, t: Talk): void {
+    if (!t.batch || t.run || t.queued || t.fetching || aggregator.holding(chat) || stop.signal.aborted) return;
+    t.queued = true;
+    void places.take(1).then((free) => {
+      t.queued = false;
+      const batch = t.batch, account = routeOf(chat)?.account;
+      if (!free || !batch || !account || stop.signal.aborted || talks.get(chat) !== t) { free?.(); return; } // stopped while it waited
+      delete t.batch;
+      const ids = batch.parts.map((p) => p.id);
+      try { inbox.start(chat, ids); }
+      catch (e) { free(); for (const p of batch.parts) p.free?.(); throw e; } // still in the inbox: read again on the next pass
+      let settled = false;
+      const run: Run = {
+        control: new AbortController(), began: Date.now(), noted: false,
+        settle: () => { if (!settled) { settled = true; inbox.done(chat, ids); } }, // once: the inbox may use an id again
+        free: () => { free(); for (const p of batch.parts) { p.free?.(); delete p.file; } },
+        read: (a) => { const p = batch.parts.find((x) => x.file === a); if (p) { empty(a.bytes); p.free?.(); delete p.file; } },
+      };
+      t.run = run;
+      return answer(chat, t, run, account, batch);
+    }).catch(() => { if (!stop.signal.aborted) log("public_imessage_handover_failed"); });
+  }
+
+  /** The person said stop: the running turn ends and everything they sent before it is dropped. */
+  function stopAsked(chat: string, t: Talk, dropped: boolean): void {
+    const account = routeOf(chat)?.account;
+    const lineStop = () => {
+      outbox.cancelQueued(chat);
+      const { run } = t;
+      run?.settle();
+      run?.control.abort();
+      void delivery.sendText(chat, run || dropped ? "Stopped." : "Nothing is running.").catch(() => {});
+    };
+    if (account && o.intercept) {
+      void o.intercept(account, "stop", AbortSignal.any([AbortSignal.timeout(10_000), stop.signal]))
+        .then((x) => { if (!x.handled) return lineStop(); if (x.reply) void delivery.sendText(chat, x.reply).catch(() => {}); })
+        .catch(() => { if (stop.signal.aborted) return; log("public_imessage_intercept_failed"); lineStop(); });
+    } else lineStop();
+  }
+
   const aggregator = createAggregator({
     deliver(chat, text, _attachments, meta) {
-      try {
-        const ids = held.get(chat) ?? [];
-        held.delete(chat);
-        const files = heldFiles.get(chat) ?? [];
-        heldFiles.delete(chat);
-        const account = routeOf(chat)?.account;
-        const context = replyContexts.get(chat) ?? [];
-        replyContexts.delete(chat);
-        if (text === "/stop") {
-          const lineStop = () => {
-            outbox.cancelQueued(chat);
-            const active = running.get(chat);
-            if (active) active.abort();
-            void delivery.sendText(chat, active ? "Stopped." : "Nothing is running.").catch(() => {});
-          };
-          if (account && o.intercept) {
-            void o.intercept(account, "stop", AbortSignal.any([AbortSignal.timeout(10_000), stop.signal]))
-              .then((x) => { if (!x.handled) return lineStop(); if (x.reply) void delivery.sendText(chat, x.reply).catch(() => {}); })
-              .catch(() => { log("public_imessage_intercept_failed"); lineStop(); });
-          } else lineStop();
-        } else if (account && (text.trim() || files.length)) {
-          if (running.has(chat)) void delivery.sendText(chat, "I'm still on your last message. Send stop to cancel it.").catch(() => {});
-          else void answer(chat, account, text, meta?.messageIds.at(-1), files, text.trim() ? [...new Set(context)] : []);
-        }
-        ackPhotonWork(o.dbFile, ids);
-      } catch { log("public_imessage_handover_failed"); }
+      if (text === "/stop") return; // it only dropped what was being collected; `waiting` below does the rest
+      const t = talkOf(chat);
+      const batch = t.batch ??= { texts: [], parts: [], since: Date.now() };
+      if (text.trim()) batch.texts.push(text);
+      for (const id of meta?.messageIds ?? []) {
+        const part = t.picked.get(id);
+        if (part) { batch.parts.push(part); t.picked.delete(id); }
+        batch.asked = id;
+      }
+      begin(chat, t);
     },
   });
 
-  // Inbound caps (E-451): timestamps of accepted messages, per sender and for the line. Memory stays bounded: the line
-  // cap limits how many new senders can be added a minute, and senders quiet for an hour are dropped.
-  const caps = { sender: o.inboundLimits?.perSenderPerMinute ?? 15, senderHour: o.inboundLimits?.perSenderPerHour ?? 150, line: o.inboundLimits?.linePerMinute ?? 120 };
+  /** A chat's messages that are not picked up yet. A stop among them is carried out at once, whatever else is going on. */
+  function waiting(chat: string, t: Talk): InboxRow[] {
+    let rows = inbox.waiting(chat);
+    const at = rows.findLastIndex(({ work: { content: c } }) => c.type === "text" && (c.text.trim().toLowerCase() === "/stop" || isStopInstruction(c.text)));
+    if (at >= 0) {
+      inbox.done(chat, rows.slice(0, at + 1).map((r) => r.id));
+      reset(t);
+      aggregator.push(chat, "/stop");
+      stopAsked(chat, t, at > 0);
+      rows = rows.slice(at + 1);
+    }
+    const have = new Set([...t.picked.values(), ...t.batch?.parts ?? []].map((p) => p.id));
+    return rows.filter((r) => !have.has(r.id));
+  }
+
+  /** Reads a chat's inbox. Each chat goes on its own: a slow file holds up only the person who sent it (E-1162). */
+  function pick(chat: string): Promise<void> {
+    const t = talkOf(chat);
+    if (stop.signal.aborted) return Promise.resolve();
+    if (t.picking) {
+      t.again = true;
+      try { waiting(chat, t); } catch { /* the running pass reports it */ } // a stop does not wait for a download
+      return t.picking;
+    }
+    return t.picking = (async () => {
+      try { do { t.again = false; await pickAll(chat, t); } while (t.again); }
+      catch { if (!stop.signal.aborted) log("public_imessage_inbox_unavailable"); }
+      finally { delete t.picking; }
+    })();
+  }
+
+  async function pickAll(chat: string, t: Talk): Promise<void> {
+    const refused = new Set<number>();
+    while (!stop.signal.aborted && talks.get(chat) === t) {
+      const rows = waiting(chat, t);
+      const row = rows[0];
+      if (!row || refused.has(row.id)) return; // refused and still there: the note could not be written, so the next pass tries again
+      if (!newest.has(chat)) newest.set(chat, rows.at(-1)!.work.messageId); // left by the run before this one
+      if (t.run) {
+        if (!t.run.noted && Date.now() - t.run.began >= BUSY_NOTE_MS) { t.run.noted = true; void delivery.sendText(chat, BUSY).catch(() => {}); }
+        return; // read when this turn is done
+      }
+      const { id, work } = row;
+      const refuse = (why: string) => {
+        refused.add(id);
+        void delivery.sendText(chat, why, { replyTo: work.messageId, queued: () => { inbox.done(chat, [id]); refused.delete(id); } }).catch(() => {});
+      };
+      const parts = [...t.picked.values(), ...t.batch?.parts ?? []];
+      if (work.content.type === "text") {
+        const { text } = work.content;
+        if (parts.length && (parts.length >= TURN_MESSAGES || parts.reduce((n, p) => n + p.chars, text.length) > TURN_CHARS)) return; // the next turn's
+        const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
+        t.picked.set(work.messageId, { id, chars: text.length, ...(said ? { quoted: replyContextLine(said) } : {}) });
+        aggregator.push(chat, text, undefined, "idle", { messageId: work.messageId });
+        continue;
+      }
+      // A read receipt (an older build kept them here) or a kind of message this build cannot read (E-625): nothing to
+      // run or fetch; it is acknowledged, not answered.
+      if (work.content.type === "message.read" || work.content.type === "unsupported") { inbox.done(chat, [id]); continue; }
+      if (!o.acceptsAttachments) { refuse(TEXT_ONLY); continue; }
+      if (parts.length >= TURN_MESSAGES || parts.filter((p) => p.file).length >= FILES_PER_TURN) return; // the next turn's
+      const { attachmentId } = work.content, voice = work.content.type === "voice", drop = t.drop.signal;
+      let free: (() => void) | undefined;
+      let refusal: string | undefined;
+      t.fetching = true;
+      try {
+        const info = await api.getAttachment({ path: { id: o.projectId, attachmentId } });
+        if (drop.aborted) continue;
+        // Refused by the size Photon names, before any of it is downloaded.
+        if (info.sizeBytes > AUDIO_MAX) refusal = TOO_BIG;
+        else if (/^image\//i.test(info.contentType) && info.sizeBytes > IMAGE_MAX) refusal = PICTURE_TOO_BIG;
+        else {
+          // Room in memory before the download: waited for with empty hands only, otherwise this file is the next turn's.
+          const holds = parts.some((p) => p.file);
+          free = holds ? fileRoom.now(info.sizeBytes) : await fileRoom.take(info.sizeBytes, drop);
+          if (drop.aborted || stop.signal.aborted) continue;
+          if (!free) return;
+          // A file that ended the process each time it was read would do so forever.
+          if (inbox.tried(chat, id) >= 3) refusal = "I could not read that file.";
+          else {
+            const got = await fetchAttachment(attachmentId, voice, info, drop);
+            if (drop.aborted) continue;
+            if (typeof got === "string") refusal = got;
+            else if (got.kind === "image" && parts.filter((p) => p.file?.kind === "image").length >= IMAGES_PER_TURN) refusal = "I take two pictures per message. Send the others after this one.";
+            else {
+              t.picked.set(work.messageId, { id, chars: 0, file: got, free });
+              free = undefined;
+              aggregator.push(chat, "", undefined, "idle", { messageId: work.messageId, voice });
+            }
+          }
+        }
+      } catch {
+        if (drop.aborted || stop.signal.aborted) continue;
+        refusal = "I could not download that file. Send it again.";
+        log("public_imessage_attachment_failed");
+      } finally { free?.(); t.fetching = false; if (!stop.signal.aborted) { if (refusal) refuse(refusal); begin(chat, t); } }
+    }
+  }
+
+  // Inbound caps (E-451): times of accepted messages, per sender and for the line. Memory stays bounded: the line cap
+  // limits how many new senders can be added a minute, and senders quiet for an hour are dropped.
+  const caps = { sender: o.inboundLimits?.perSenderPerMinute ?? 15, senderHour: o.inboundLimits?.perSenderPerHour ?? 150, line: o.inboundLimits?.linePerMinute ?? 600 };
   const senders = new Map<string, number[]>();
-  let lineTimes: number[] = [];
+  const lineTimes: { known: number[]; stranger: number[] } = { known: [], stranger: [] };
   const floodNoted = new Map<string, number>();
   let lastSweep = 0;
-  function admit(sender: string, at: number): boolean {
-    lineTimes = lineTimes.filter((t) => t > at - 60_000);
+  function admit(sender: string, group: keyof typeof lineTimes, at: number): boolean {
+    const line = lineTimes[group] = lineTimes[group].filter((x) => x > at - 60_000);
     if (at - lastSweep > 600_000) {
       lastSweep = at;
       for (const [k, v] of senders) if (!v.length || v.at(-1)! <= at - 3_600_000) senders.delete(k);
-      for (const [k, v] of floodNoted) if (v <= at - 3_600_000) floodNoted.delete(k);
+      for (const [k, v] of floodNoted) if (v <= at - FLOOD_NOTE_MS) floodNoted.delete(k);
     }
-    const mine = (senders.get(sender) ?? []).filter((t) => t > at - 3_600_000);
-    const lastMinute = mine.filter((t) => t > at - 60_000).length;
-    if (lineTimes.length >= caps.line || lastMinute >= caps.sender || mine.length >= caps.senderHour) { senders.set(sender, mine); return false; }
+    const mine = (senders.get(sender) ?? []).filter((x) => x > at - 3_600_000);
+    const lastMinute = mine.filter((x) => x > at - 60_000).length;
+    if (line.length >= caps.line || lastMinute >= caps.sender || mine.length >= caps.senderHour) { senders.set(sender, mine); return false; }
     mine.push(at);
     senders.set(sender, mine);
-    lineTimes.push(at);
+    line.push(at);
     return true;
   }
   function floodNote(chat: string, at: number) {
-    if (!routeOf(chat) || (floodNoted.get(chat) ?? 0) > at - 3_600_000) return;
+    if ((floodNoted.get(chat) ?? -Infinity) > at - FLOOD_NOTE_MS) return;
     floodNoted.set(chat, at);
     void delivery.sendText(chat, "You're sending messages faster than I can read them. I skipped some; send your request again in a minute.").catch(() => {});
   }
 
-  const checked = new Set<string>();
-  let draining = false;
-  let ticks = 0;
-  let retrying = false;
-
-  let current: Promise<void> = Promise.resolve();
-  // A drain already running is waited for, not skipped: downloads make a pass take longer than one tick.
-  function drain(): Promise<void> {
-    if (draining || stop.signal.aborted) return current;
-    current = pass();
-    return current;
+  let recovered = false;
+  /** Once, before the first turn: tells the people whose turn the last run did not finish, and sends what it had written. */
+  function recover(): void {
+    if (recovered) return;
+    recovered = true;
+    for (const chat of inbox.interrupted()) void delivery.sendText(chat, RESTARTED, { queued: () => inbox.dropStarted(chat) }).catch(() => {});
+    retry();
   }
 
-  async function pass(): Promise<void> {
-    draining = true;
+  /** Reads every chat with waiting messages; resolves when they are all picked up. */
+  async function drain(): Promise<void> {
+    if (stop.signal.aborted) return;
     try {
-      // One row per accepted conversation (25 seats on the free plan); the receipts module owns the inbox table.
-      const chats = (db.prepare("SELECT chat FROM public_imessage_routes").all() as { chat: string }[]).map((r) => r.chat);
-      for (const chat of chats) {
-        if (!checked.has(chat)) {
-          checked.add(chat);
-          if (takeInterruptedPhotonWork(o.dbFile, chat).length) {
-            void delivery.sendText(chat, "I restarted while reading your last message and did not act on it. Send it again if you still want it.").catch(() => {});
-          }
-        }
-        for (let n = 0; n < 20; n++) {
-          const claimed = claimPhotonWork(o.dbFile, chat, now());
-          if (!claimed) break;
-          const { id: rowId, work } = claimed;
-          const route = routeOf(chat);
-          if (work.content.type === "message.read") {
-            if (work.parentMessageId) outbox.markRead(work.parentMessageId);
-            ackPhotonWork(o.dbFile, [rowId]);
-            continue;
-          }
-          if (route) void signals.markRead(route.space, route.line, work.messageId);
-          newest.set(chat, work.messageId);
-          if (!route) { ackPhotonWork(o.dbFile, [rowId]); continue; }
-          // A kind of message this build cannot read (E-625): nothing to run or fetch; it is acknowledged, not answered.
-          if (work.content.type === "unsupported") { ackPhotonWork(o.dbFile, [rowId]); continue; }
-          if (work.content.type !== "text") {
-            const voice = work.content.type === "voice";
-            let refusal: string = TEXT_ONLY;
-            if (o.acceptsAttachments) {
-              try {
-                const got = await fetchAttachment(work.content.attachmentId, voice);
-                if (typeof got !== "string") {
-                  const list = [...(heldFiles.get(chat) ?? []), got];
-                  if (got.kind !== "image" || list.filter((a) => a.kind === "image").length <= IMAGES_PER_TURN) {
-                    heldFiles.set(chat, list);
-                    held.set(chat, [...(held.get(chat) ?? []), rowId]);
-                    aggregator.push(chat, "", undefined, running.has(chat) ? "busy" : "idle", { messageId: work.messageId, voice });
-                    continue;
-                  }
-                  refusal = "I take two pictures per message. Send the others after this one.";
-                } else refusal = got;
-              } catch { refusal = "I could not download that file. Send it again."; log("public_imessage_attachment_failed"); }
-            }
-            void delivery.sendText(chat, refusal, { replyTo: work.messageId }).catch(() => {});
-            ackPhotonWork(o.dbFile, [rowId]);
-            continue;
-          }
-          held.set(chat, [...(held.get(chat) ?? []), rowId]);
-          const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
-          if (said) replyContexts.set(chat, [...(replyContexts.get(chat) ?? []), replyContextLine(said)]);
-          aggregator.push(chat, work.content.text, undefined, running.has(chat) ? "busy" : "idle", { messageId: work.messageId });
-        }
-      }
-    } catch { log("public_imessage_inbox_unavailable"); }
-    finally { draining = false; }
-    if (++ticks % 15 === 0 && !retrying) {
-      retrying = true;
-      void (async () => {
-        try { await delivery.retryPending(60_000); await delivery.confirmRecent(); } catch { log("public_imessage_retry_unavailable"); }
-        finally { retrying = false; }
-      })();
-    }
+      recover();
+      await Promise.all(inbox.chats().map(pick));
+    } catch { if (!stop.signal.aborted) log("public_imessage_inbox_unavailable"); }
   }
 
-  const timer = setInterval(() => void drain(), 2000);
+  // Unsent parts and delivery look-ups go on apart from each other and from the inbox: a slow one delays nothing else.
+  const oneAtATime = (work: () => Promise<unknown>, failed: string) => {
+    let going = false;
+    return () => {
+      if (going) return;
+      going = true;
+      void work().catch(() => { if (!stop.signal.aborted) log(failed); }).finally(() => { going = false; });
+    };
+  };
+  const retry = oneAtATime(() => delivery.retryPending(), "public_imessage_retry_unavailable");
+  const confirm = oneAtATime(() => delivery.confirmRecent(60), "public_imessage_confirm_unavailable");
+  let ticks = 0;
+  const timer = setInterval(() => {
+    void drain();
+    if (++ticks % 3 === 0) retry();
+    if (ticks % 15 === 0) confirm();
+  }, 2000);
   timer.unref?.();
+  const first = setTimeout(() => void drain(), 100); // what the last run left does not wait for a new message
+  first.unref?.();
 
   return {
     /** The signed webhook (POST /photon/public-webhook). 400 unsigned/invalid, 204 otherwise. */
@@ -416,30 +611,42 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       if (event.status !== "message") return 204;
       const { spaceId, senderPhone, lineId, linePhone } = event.binding;
       const at = now();
-      if (!admit(digest([o.projectId, senderPhone]), at)) {
+      const chat = digest([o.projectId, spaceId, senderPhone]);
+      const route = routeOf(chat);
+      // Reading a reply and a delivery Photon repeats are not messages: neither may use up the caps (E-1161).
+      if (event.content.type === "message.read") {
+        if (route && event.parentMessageId) outbox.markRead(event.parentMessageId, chat);
+        return 204;
+      }
+      if (inbox.seen(chat, event.eventId, event.messageId)) return 204;
+      if (!admit(digest([o.projectId, senderPhone]), route ? "known" : "stranger", at)) {
         log("public_imessage_inbound_capped");
-        floodNote(digest([o.projectId, spaceId, senderPhone]), at);
+        if (route) floodNote(chat, at);
         return 204; // dropped on purpose: a non-2xx answer would only make Photon send it again
       }
       const text = event.content.type === "text" ? event.content.text : undefined;
-      const account = event.content.type === "message.read" ? routeOf(digest([o.projectId, spaceId, senderPhone]))?.account
-        : o.accountFor({ phone: senderPhone, line: lineId, linePhone, spaceId, ...(text !== undefined ? { text } : {}) });
+      const account = o.accountFor({ phone: senderPhone, line: lineId, linePhone, spaceId, ...(text !== undefined ? { text } : {}) });
       if (!account) return 204; // not ours to answer: ignored, nothing sent
-      const chat = digest([o.projectId, spaceId, senderPhone]);
-      upsertRoute(chat, spaceId, lineId, account, linePhone);
-      record(chat, event.eventId, event.messageId, now(), {
+      recover(); // before this message can be mistaken for one of the last run's
+      inbox.record(chat, event.eventId, event.messageId, {
         chat, messageId: event.messageId, content: event.content,
         ...(event.parentMessageId ? { parentMessageId: event.parentMessageId } : {}),
-      });
-      void drain();
+      }, () => upsertRoute(chat, spaceId, lineId, account, linePhone));
+      newest.set(chat, event.messageId);
+      void signals.markRead(spaceId, lineId, event.messageId);
+      void pick(chat);
       return 204;
     },
     kick: drain,
     outbox,
     /** Hands over held messages and waits for running turns (tests, shutdown). */
     async idle() {
-      aggregator.flushAll();
-      for (let i = 0; i < 500 && running.size; i++) await new Promise((r) => setTimeout(r, 10));
+      const busy = () => [...talks].some(([chat, t]) => t.picking || t.queued || t.run || t.batch || aggregator.holding(chat));
+      for (let i = 0; i < 500; i++) {
+        aggregator.flushAll();
+        if (!busy()) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
       await new Promise((r) => setTimeout(r, 10));
     },
     /** A message IMPEX starts for this account (a due reminder): sent only to that account's own chat. False when the
@@ -463,18 +670,25 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     forget(account: string) {
       const chats = (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ?").all(account) as { chat: string }[]).map((r) => r.chat);
       for (const chat of chats) {
-        running.get(chat)?.abort();
-        for (const table of ["photon_inbox", "photon_outbox"]) {
-          try { db.prepare(`DELETE FROM ${table} WHERE chat = ?`).run(chat); } catch { /* table not created yet */ }
+        const t = talks.get(chat);
+        if (t) {
+          talks.delete(chat);
+          reset(t);
+          aggregator.push(chat, "/stop"); // drops what it was still collecting; the chat has no route, so nothing is said
+          t.run?.settle();
+          t.run?.control.abort();
         }
-        db.prepare("DELETE FROM public_imessage_routes WHERE chat = ?").run(chat);
-        db.prepare("DELETE FROM public_imessage_cards WHERE chat = ?").run(chat);
-        newest.delete(chat); held.delete(chat); heldFiles.delete(chat); checked.delete(chat);
+        outbox.together(() => {
+          for (const table of ["photon_inbox", "photon_outbox", "public_imessage_routes", "public_imessage_cards"]) db.prepare(`DELETE FROM ${table} WHERE chat = ?`).run(chat);
+        });
+        newest.delete(chat);
       }
+      // What was deleted must not live on in the write-ahead log.
+      if (chats.length) try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* busy: the next checkpoint does it */ }
       return chats.length;
     },
-    close() { clearInterval(timer); stop.abort(); db.close(); },
+    close() { clearInterval(timer); clearTimeout(first); stop.abort(); db.close(); },
     /** For a status page: counts only, no content. */
-    stats() { return { outbox: outbox.counts(), running: running.size }; },
+    stats() { return { outbox: outbox.counts(), running: [...talks.values()].filter((t) => t.run).length, waiting: places.waiting() }; },
   };
 }

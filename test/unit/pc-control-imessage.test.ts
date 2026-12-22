@@ -2,74 +2,11 @@
 // no PC. The owner's iMessage line drives his PC (ADR-0181): a screenshot comes back as an attachment, "disconnect"
 // switches it off before any model sees it, and a job after that never reaches the PC.
 import assert from "node:assert/strict";
-import { createHash, createHmac, randomBytes } from "node:crypto";
-import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { startPhotonChannel } from "../../src/photon/channel.ts";
-import { createPhotonConnector } from "../../src/photon/connector.ts";
-import { photonReceipts } from "../../src/photon/receipts.ts";
-import { testApp } from "./helpers.ts";
+import { setup } from "./photon-kit.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 
-function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[], pcFetch: typeof fetch, files: Record<string, { name: string; type: string; bytes: Buffer }> = {}) {
-  process.env.IMPEX_PC_TOKEN = "pc-test-token";
-  t.after(() => { delete process.env.IMPEX_PC_TOKEN; });
-  const { app, dataDir, groq } = testApp({ groq: replies.map((reply) => typeof reply === "string" ? { reply } : reply) }, { IMPEX_MODEL_ORDER: "groq" }, { fetch: pcFetch });
-  const file = path.join(dataDir, "photon.sqlite");
-  const key = randomBytes(32);
-  const marker = "Connect IMPEX " + randomBytes(24).toString("hex");
-  const projectId = "pho_prj_local", ownerPhone = "+12025550123", linePhone = "+12025550124";
-  app.vault.create(randomBytes(32).toString("hex"));
-  app.vault.put("photon.imessage", JSON.stringify({
-    projectId, ownerPhone, linePhone, apiKey: randomBytes(32).toString("hex"), webhookSecret: `whsec_${key.toString("base64")}`,
-    challenge: { digest: createHash("sha256").update(marker).digest("hex"), expiresAt: Date.now() + 60_000 },
-  }));
-  const connector = createPhotonConnector(app.vault, photonReceipts(file));
-  const sent: { content: { type: string; text?: string } }[] = [];
-  const paths: string[] = [];
-  const typingBodies: { content: { type: string; active?: boolean } }[] = [];
-  const readBodies: { parentMessageId?: string; content: { type: string } }[] = [];
-  let n = 0;
-  const fetchStub = async (resource: Request | string | URL) => {
-    const request = new Request(resource);
-    const url = new URL(request.url);
-    paths.push(request.method + " " + url.pathname);
-    const att = /\/attachments\/([\w-]+)(\/content)?$/.exec(url.pathname);
-    if (att && files[att[1]!]) {
-      const f = files[att[1]!]!;
-      return att[2] ? new Response(f.bytes, { headers: { "content-type": f.type } })
-        : Response.json({ id: att[1], filename: f.name, contentType: f.type, sizeBytes: f.bytes.length });
-    }
-    if (url.pathname.endsWith("/attachments")) return Response.json({ id: "pho_att_up" + ++n }, { status: 201 });
-    if (url.pathname.endsWith("/messages")) {
-      const body = await request.json() as { content: { type: string; text?: string; active?: boolean } };
-      if (body.content.type === "typing") { typingBodies.push(body); return new Response(null, { status: 204 }); }
-      if (body.content.type === "message.read") { readBodies.push(body as typeof body & { parentMessageId?: string }); return Response.json({ id: "pho_msg_rd" + readBodies.length, status: "dispatched" }, { status: 202 }); }
-      sent.push(body);
-      return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
-    }
-    return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
-  };
-  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]) });
-  t.after(() => { channel.close(); app.close(); });
-  let seq = 0;
-  const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
-    const id = `pho_evt_${++seq}`;
-    const common = { projectId, platform: "imessage" };
-    const body = Buffer.from(JSON.stringify({ id, type: "message.received", data: { projectId, object: {
-      ...common, id: `pho_msg_${seq}`, status: "received",
-      sentBy: { ...common, id: "pho_usr_owner", handle: ownerPhone, kind: "human" },
-      receivedBy: { ...common, id: "pho_usr_line", handle: linePhone, kind: "agent" },
-      space: { ...common, id: "pho_spc_owner", kind: "direct", participantIds: ["pho_usr_owner", "pho_usr_line"] },
-      content, ...extra,
-    } } }));
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const signature = createHmac("sha256", key).update(`${id}.${timestamp}.`).update(body).digest("base64");
-    assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
-  };
-  ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, readBodies };
-}
 
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(32)]);

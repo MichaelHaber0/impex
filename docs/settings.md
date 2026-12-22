@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-289 settings in use, 19 retired. 131 are read once at start by `src/config/` (Loader: yes):
+290 settings in use, 19 retired. 132 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -180,6 +180,7 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_VOICE` | `on` | on \| off | PC or server | yes | Speech in and out: Groq's Whisper and speech model, or the browser's voice. |
+| `IMPEX_CALLS` | `on` | on \| off | PC or server | yes | Live voice calls: "call me" on the owner's iMessage line gets a one-time link to a call page on IMPEX_PUBLIC_URL, and works only where that address is set (ADR-0320). |
 | `IMPEX_STT_MODEL` | `whisper-large-v3` | a speech-to-text model id | PC or server | yes | Groq's speech-to-text model. |
 | `IMPEX_TTS_MODEL` | `canopylabs/orpheus-v1-english` | a text-to-speech model id | PC or server | yes | Groq's speech model; accept its terms once in the Groq console. |
 | `IMPEX_TTS_VOICE` | `troy` | a voice name | PC or server | yes | The voice of Groq's speech model. |

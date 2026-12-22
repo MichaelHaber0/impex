@@ -32,17 +32,30 @@ export function isAck(text: string): boolean {
   return /^\s*ok\s*[.!]?\s*$/i.test(text);
 }
 
+/** Tools that send something to someone; his own iPhone sends texts, and its setup is a message to him (ADR-0316). */
+const SENT = /^(?:email_send|send_email|iphone_(?:send_text|setup)|(?:.+__)?send_(?:mail|message))$/;
 const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
-  { claim: /\b(?:sent|emailed)\b/i, tool: /^(?:email_send|send_email|(?:.+__)?send_(?:mail|message))$/ },
-  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$/ },
+  { claim: /\bemailed\b/i, tool: /^(?:email_send|send_email|(?:.+__)?send_(?:mail|message))$/ },
+  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$|^iphone_(?:reminder|event|alarm)$/ },
   { claim: /\bremembered\b|\bsaved\b.*\bin memory\b/i, tool: /^remember$/ },
   { claim: /\b(?:booked|reserved)\b/i, tool: /(?:^|__)(?:book|reserve)(?:_|$)/ },
   { claim: /\bdeployed\b/i, tool: /(?:^|__)(?:deploy|publish_site)(?:_|$)/ },
+  { claim: /\bsent\b/i, tool: SENT },
 ];
+
+/** What a step did, by name: iphone_do is thirteen actions in one tool, so "alarm" proves an alarm and nothing else (ADR-0316). */
+const did = (step: { tool: string; input: unknown }): string => {
+  const action = step.tool === "iphone_do" ? (step.input as { action?: unknown } | undefined)?.action : undefined;
+  return typeof action === "string" ? `iphone_${action}` : step.tool;
+};
+
+/** "I've set your alarm for 7", "I added a reminder to call Dana": not "the timer interval" or "a timer component" (E-1190). */
+const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
+const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
 export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
-  const has = (tool: RegExp) => successfulSteps.some((step) => tool.test(step.tool));
+  const has = (tool: RegExp) => successfulSteps.some((step) => tool.test(did(step)));
   for (const match of answer.matchAll(firstPerson)) {
     // Only classify affirmative action clauses. General prose is not an execution receipt.
     if (!/^(?:sent|emailed|scheduled|set|remembered|saved|booked|reserved|deployed)\b/i.test(match[1]!)) continue;
@@ -50,7 +63,9 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
       if (claim.test(match[1]!) && !has(tool)) return true;
     }
   }
-  if (/\b(?:email|message) (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
+  if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK)) return true;
+  if (/\bemail (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
+  if (/\bmessage (?:was |has been )?sent\b/i.test(answer) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
     const recipients = [...answer.matchAll(/\bto\s+<?([\w.+-]+@[\w.-]+\.[a-z]{2,})\b/gi)].map((match) => match[1]!.toLowerCase());
     const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(step.tool));
@@ -90,7 +105,7 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
 
 /** The request names an action (email, message, reminder, booking, deploy) that no successful tool did in this task. */
 export function askedActionUndone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
-  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(s.tool)));
+  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
@@ -162,7 +177,7 @@ export function claimsUnrelatedAction(answer: string, successfulSteps: readonly 
   for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
     for (const kind of claimedKinds(sentence)) {
-      if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
+      if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(did(s)) || FILE_WORK.test(s.tool)))) return true;
     }
   }
   return false;

@@ -16,7 +16,7 @@ npm run live:verify -- --report          # also writes docs/evals/live-verify-<d
 powershell -ExecutionPolicy Bypass -File scripts\live-verify.ps1 [-Quick] [-Only health,api] [-Report]   # the same, from PowerShell
 ```
 Flags: `--url` (default `http://127.0.0.1:<IMPEX_API_PORT or 7700>`), `--limit-min` (how long one live test may take, default 25;
-the website test gets at least 30). Exit code 1 when any row is FAIL, 2 for a bad flag.
+the website test gets at least 30). With an address other than this computer the notification row is skipped: it reads IMPEX's own disk. Exit code 1 when any row is FAIL, 2 for a bad flag.
 
 ## The table
 `PASS` was observed. `FAIL` was observed to be wrong, the evidence says what and what to do. `????` (unjudged): the code cannot

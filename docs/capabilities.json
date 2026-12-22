@@ -1006,6 +1006,25 @@
    "gaps": "Live device verification is open: no real two-way iMessage round trip is recorded."
   },
   {
+   "id": "iphone-shortcuts",
+   "area": "channels",
+   "name": "The owner's iPhone through Apple Shortcuts, no computer",
+   "status": "experimental",
+   "paths": [
+    "src/iphone"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/iphone-jobs.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1204",
+    "E-1205"
+   ],
+   "gaps": "Tested against a pretend iPhone only. It cannot see the screen or tap inside other apps."
+  },
+  {
    "id": "cross-channel-continuity",
    "area": "channels",
    "name": "One conversation and its goals across Telegram, iMessage, email and web",
@@ -1028,17 +1047,22 @@
   {
    "id": "voice-calls",
    "area": "channels",
-   "name": "Voice: web call page, speech to text, free text to speech (ADR-0176)",
-   "status": "experimental",
+   "name": "Voice: live call from an iMessage link, voice notes on request, web call page, free speech both ways (ADR-0176, ADR-0320, ADR-0321)",
+   "status": "partially-verified",
    "paths": [
-    "src/voice"
+    "src/voice",
+    "src/call"
    ],
    "checks": {
     "units": [
-     "test/unit/voice-call.test.ts"
+     "test/unit/voice-call.test.ts",
+     "test/unit/call-desk.test.ts",
+     "test/unit/call-words.test.ts",
+     "test/unit/photon-voice-wish.test.ts",
+     "test/unit/speak-long.test.ts"
     ]
    },
-   "gaps": "voice:smoke not run; phone and FaceTime calls to the shared line are impossible at $0."
+   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), never on an iPhone or a live model; voice:smoke not run; the public iMessage line has no call link; phone and FaceTime calls to the shared line are impossible at $0."
   },
   {
    "id": "native-email",
@@ -1139,14 +1163,16 @@
    "paths": [
     "src/public",
     "src/public/imessage.ts",
-    "src/public/imessage-line.ts"
+    "src/public/imessage-line.ts",
+    "src/public/imessage-inbox.ts"
    ],
    "checks": {
     "units": [
      "test/unit/public-platform-api.test.ts",
      "test/unit/public-tenant-store.test.ts",
      "test/unit/public-imessage-line.test.ts",
-     "test/unit/public-line-hardening.test.ts"
+     "test/unit/public-line-hardening.test.ts",
+     "test/unit/public-line-load.test.ts"
     ]
    },
    "issues": [
@@ -1282,10 +1308,20 @@
    "id": "soak-and-load",
    "area": "operations",
    "name": "Soak test with zero crashes and load beyond one box",
-   "status": "planned",
-   "paths": [],
-   "checks": {},
-   "gaps": "Never run; only 20 concurrent sessions and 12 accounts in process were measured.",
+   "status": "experimental",
+   "paths": [
+    "scripts/load-imessage.ts",
+    "scripts/load-imessage-server.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/public-line-load.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1170"
+   ],
+   "gaps": "Public iMessage line only, simulated: 100 people with a fake model and a stand-in for Photon, and a soak of 200 seconds, on a cloud container. Never run on the 1 GB server, with real free models or for hours; the owner agent has no soak test.",
    "owner": "OpenCode QA"
   },
   {
