@@ -38,8 +38,10 @@ export interface StepResult { index: number; do: string; ok: boolean; detail: st
 export interface FlowResult { name: string; viewport: string; ok: boolean; steps: StepResult[]; errors: string[]; failShot?: Buffer;
   /** Paths of the pages whose form this flow filled in, really sent, and then looked at the result of (E-1394). */
   sent: string[];
-  /** Forms it filled in and tried to send that did not go, and why. */
-  unsent: Array<{ page: string; why: string }>;
+  /** Those of `sent` that a script on the page answered: the flow saw what it expected, where the message went is not known. */
+  answered: string[];
+  /** Forms it filled in and tried to send that did not go, and why. `unproven`: a script did something with it, and no step says that this was right. */
+  unsent: Array<{ page: string; why: string; unproven?: true }>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -108,34 +110,86 @@ async function quiet(p: PageSession, mark: number, expectNav = false): Promise<v
 }
 
 /**
- * What a flow did with forms (E-1394). A form counts as sent when the browser submitted it and no script cancelled that, or
- * when what the page shows changed after a script took it over. The step's own words are not proof: a page's heading is there
- * before and after a button that does nothing.
+ * What a flow did with forms (E-1394). Two things show that a form works, and both come from the browser, never from how the
+ * words sound: it carried the form away itself (a submission no script cancelled, form.submit(), a mail address), or an
+ * expect step of the flow holds now and did not hold just before sending. A script that cancelled the sending and changed
+ * something else on the page proves nothing: "Your message was not sent" is a change too. And a form with a mail address or an
+ * outside service as its address, whose sending a script cancelled without any request of its own, lost the message, also
+ * when the page then says thank you (E-1397).
  */
-interface Forms { filled: boolean; /** The last try to send a form: what the page showed just before it, and whether it went. */ last?: Attempt | undefined }
-interface Attempt { page: string; before: string; from: number; sent: boolean }
-const pageNow = (p: PageSession) => p.evaluate<{ page: string; text: string }>("({ page: location.pathname, text: (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim() })");
+interface Forms { filled: boolean; /** The last try to send a form. */ last?: Attempt | undefined; /** The steps after the one that runs now. */ next: Step[]; /** Expect steps after a reload that held before anything was filled in. */ atOpen: Set<Step> }
+interface Attempt { page: string; before: string; from: number; wentOut: number; refusals: number; scriptCalls: number; /** The form's own address, when that is a mail address or another site. */ away?: string; /** Expect steps that held already before sending. */ held: Set<Step>; reloaded?: true; sent?: "browser" | "words" }
+type Outcome = { sent: true } | { sent: false; why: string; unproven?: true };
+// The words on a button made with <input> are read by a visitor like any others.
+const PAGE_TEXT = "((document.body ? document.body.innerText : '') + Array.from(document.querySelectorAll('input[type=submit],input[type=button]')).filter((e) => e.offsetParent).map((e) => '\\n' + e.value).join(''))";
+const pageNow = (p: PageSession) => p.evaluate<{ page: string; text: string }>(`({ page: location.pathname, text: ${PAGE_TEXT} })`);
+
+/** Those of the expect steps, up to the next thing the flow does, that hold on the page as it is now. */
+async function holding(p: PageSession, steps: Step[]): Promise<Set<Step>> {
+  const out = new Set<Step>();
+  for (const s of steps) if (s.do === "expect" && checksPage(s) && !(await misses(p, s)).length) out.add(s);
+  return out;
+}
+const looksOnly = (s: Step) => s.do === "expect" || s.do === "wait" || s.do === "reload";
 
 /** Just before a step that sends a form: remember what the page shows. */
 async function sending(p: PageSession, forms: Forms): Promise<void> {
-  const now = await pageNow(p);
-  forms.last = { page: now.page, before: now.text, from: p.submissions.length, sent: false };
+  const now = await pageNow(p), end = forms.next.findIndex((s) => !looksOnly(s));
+  const away = await p.evaluate<string>("(() => { const t = window.__impexTarget, f = (t && t.isConnected && t.form) || (document.activeElement && document.activeElement.form); return (f && f.getAttribute('action')) || ''; })()").catch(() => "");
+  forms.last = { page: now.page, before: now.text, ...(/^\s*(?:mailto:|(?:https?:)?\/\/)/i.test(away) ? { away: away.trim().split("?")[0]!.slice(0, 80) } : {}), scriptCalls: p.scriptCalls, from: p.submissions.length, wentOut: p.wentOut, refusals: p.refusals, held: await holding(p, end < 0 ? forms.next : forms.next.slice(0, end)) };
 }
 
-async function wasSent(p: PageSession, a: Attempt): Promise<boolean> {
-  if (a.sent) return true;
+/** Whether the browser itself carried the form away. */
+async function carried(p: PageSession, a: Attempt): Promise<boolean> {
+  if (a.sent === "browser") return true;
   const made = p.submissions.slice(a.from);
   // Whether a script cancelled it is told a moment later; a page that was left at once never tells, and was not cancelled.
   for (let n = 0; n < 20 && made.some((s) => s.prevented === undefined); n++) await sleep(25);
-  if (made.some((s) => s.prevented !== true)) return a.sent = true;
-  const now = await pageNow(p).catch(() => undefined);
-  return a.sent = now !== undefined && now.text !== a.before;
+  if (p.wentOut === a.wentOut && !made.some((s) => s.prevented !== true)) return false;
+  a.sent = "browser"; return true;
 }
+/** A form that should go to a mail address or another site, stopped by a script that then sent nothing itself. */
+const lost = (p: PageSession, a: Attempt) => a.away !== undefined && !a.sent && p.submissions.length > a.from && p.scriptCalls === a.scriptCalls;
+/** Whether what the page shows may count as the form's answer. */
+const mayAnswer = (p: PageSession, a: Attempt) => !refused(p, a) && !lost(p, a);
+const refused = (p: PageSession, a: Attempt) => p.submissions.length === a.from && p.refusals > a.refusals;
 
-async function whyUnsent(p: PageSession, a: Attempt): Promise<string> {
-  if (p.submissions.length > a.from) return "a script on the page cancelled the sending (preventDefault) and nothing on the page changed, so a visitor's message goes nowhere";
-  const invalid = await p.evaluate<string[]>(`(() => { const t = window.__impexTarget, form = t && t.form; if (!form) return []; return Array.from(form.elements).filter((e) => e.willValidate && !e.checkValidity()).slice(0, 5).map((e) => '"' + ((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.placeholder || e.name || e.id || e.tagName).replace(/\\s+/g, ' ').trim().slice(0, 50) + '" (' + e.validationMessage + (e.offsetParent === null ? ' This field is not visible, so nobody can fill it in.' : '') + ')'); })()`).catch(() => []);
-  return invalid.length ? `the browser refused it because of these fields: ${invalid.join(", ")}` : "the browser sent nothing and nothing on the page changed";
+async function outcome(p: PageSession, a: Attempt): Promise<Outcome> {
+  if (a.sent || await carried(p, a)) return { sent: true };
+  if (refused(p, a)) {
+    const invalid = await p.evaluate<string[]>(`(() => { const t = window.__impexTarget, form = t && t.form; if (!form) return []; return Array.from(form.elements).filter((e) => e.willValidate && !e.checkValidity()).slice(0, 5).map((e) => '"' + ((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.placeholder || e.name || e.id || e.tagName).replace(/\\s+/g, ' ').trim().slice(0, 50) + '" (' + e.validationMessage + (e.offsetParent === null ? ' This field is not visible, so nobody can fill it in.' : '') + ')'); })()`).catch(() => []);
+    return { sent: false, why: `the browser refused it because of ${invalid.length ? `these fields: ${invalid.join(", ")}` : "a field that is empty or wrong"}` };
+  }
+  const by = p.submissions.length > a.from ? "a script on the page cancelled the sending (preventDefault)" : "the browser sent nothing";
+  const lines = (t: string) => t.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const had = new Set(lines(a.before)), now = await pageNow(p).catch(() => undefined), fresh = now && lines(now.text).filter((l) => !had.has(l));
+  if (!fresh?.length) return { sent: false, why: `${by} and the page shows nothing new, so a visitor cannot tell that anything was sent` };
+  const shows = fresh.join(" / ").slice(0, 200);
+  if (lost(p, a)) return { sent: false, why: `${by}; the page then shows "${shows}", but nothing was sent to ${a.away}, so the visitor's message is lost` };
+  return { sent: false, unproven: true, why: `${by} and the page then shows "${shows}"` };
+}
+export const UNPROVEN = "If that is what a visitor should read after sending, expect those words with { do: \"expect\", text } right after the step that sends. If it is an error, repair the form.";
+
+const checksPage = (s: Extract<Step, { do: "expect" }>) => s.text !== undefined || s.absent !== undefined || s.url !== undefined || s.title !== undefined || s.selector !== undefined || s.value !== undefined;
+/** What of an expect step does not hold on the page now. */
+async function misses(p: PageSession, s: Extract<Step, { do: "expect" }>): Promise<string[]> {
+  const bad: string[] = [];
+  const page = await p.evaluate<{ text: string; url: string; title: string }>(`({ text: ${PAGE_TEXT}, url: location.href, title: document.title })`);
+  const low = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
+  if (s.text !== undefined && !low(page.text).includes(low(s.text))) bad.push(`the text "${s.text}" is not on the page`);
+  if (s.absent !== undefined && low(page.text).includes(low(s.absent))) bad.push(`the text "${s.absent}" is still on the page`);
+  if (s.url !== undefined && !page.url.includes(s.url)) bad.push(`the address ${page.url.replace(/^https?:\/\/[^/]+/, "")} does not contain "${s.url}"`);
+  if (s.title !== undefined && !low(page.title).includes(low(s.title))) bad.push(`the title "${page.title}" does not contain "${s.title}"`);
+  if (s.selector !== undefined) {
+    const n = await p.evaluate<number>(`(() => { try { return Array.from(document.querySelectorAll(${JSON.stringify(s.selector)})).filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length; } catch (e) { return -1; } })()`);
+    if (n < 0) bad.push(`"${s.selector}" is not a valid selector`);
+    else if (s.count !== undefined ? n !== s.count : n === 0) bad.push(s.count !== undefined ? `${n} elements match ${s.selector}, expected ${s.count}` : `nothing visible matches ${s.selector}`);
+  }
+  if (s.value) {
+    const v = await p.evaluate<string | null>(`(() => { const el = (${FIND})('field', ${JSON.stringify(s.value.target)}); return el ? String(el.value ?? el.innerText) : null; })()`);
+    if (v === null) bad.push(`no field "${s.value.target}"`); else if (v !== s.value.equals) bad.push(`the field "${s.value.target}" holds "${v.slice(0, 60)}", expected "${s.value.equals}"`);
+  }
+  return bad;
 }
 
 const KEY: Record<string, { code: string; vk: number; text?: string }> = {
@@ -221,30 +275,21 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
       await sleep(s.ms ?? 300); return `Waited ${s.ms ?? 300} ms.`;
     }
     case "expect": {
-      if (s.text === undefined && s.absent === undefined && s.url === undefined && s.title === undefined && s.selector === undefined && !s.value && !s.sent) throw new Error("An expect step must check something: text, absent, selector, url, title, value or sent.");
-      const bad: string[] = [];
+      if (!checksPage(s) && !s.sent) throw new Error("An expect step must check something: text, absent, selector, url, title, value or sent.");
       if (s.sent) {
         const a = forms.last;
         if (!a) throw new Error("No form was filled in and sent just before this step: type into its fields, click its button, then expect sent.");
         const until = Date.now() + 4000; // a script may take a moment to answer
-        while (!await wasSent(p, a)) { if (Date.now() > until) throw new Error(`The form was not sent: ${await whyUnsent(p, a)}.`); await sleep(150); }
-        if (Object.keys(s).length === 2) return "The form was sent.";
+        while (!a.sent && !await carried(p, a)) {
+          if (checksPage(s) && !a.held.has(s) && mayAnswer(p, a) && !(await misses(p, s)).length) break; // its own words show it
+          if (Date.now() > until) { const o = await outcome(p, a); if (!o.sent) throw new Error(o.unproven ? `Not proven that the form was sent: ${o.why}. ${UNPROVEN}` : `The form was not sent: ${o.why}.`); }
+          await sleep(150);
+        }
+        if (!checksPage(s)) return "The form was sent.";
       }
-      const page = await p.evaluate<{ text: string; url: string; title: string }>(`({ text: (document.body ? document.body.innerText : ''), url: location.href, title: document.title })`);
-      const low = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
-      if (s.text !== undefined && !low(page.text).includes(low(s.text))) bad.push(`the text "${s.text}" is not on the page`);
-      if (s.absent !== undefined && low(page.text).includes(low(s.absent))) bad.push(`the text "${s.absent}" is still on the page`);
-      if (s.url !== undefined && !page.url.includes(s.url)) bad.push(`the address ${page.url.replace(/^https?:\/\/[^/]+/, "")} does not contain "${s.url}"`);
-      if (s.title !== undefined && !low(page.title).includes(low(s.title))) bad.push(`the title "${page.title}" does not contain "${s.title}"`);
-      if (s.selector !== undefined) {
-        const n = await p.evaluate<number>(`(() => { try { return Array.from(document.querySelectorAll(${JSON.stringify(s.selector)})).filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length; } catch (e) { return -1; } })()`);
-        if (n < 0) bad.push(`"${s.selector}" is not a valid selector`);
-        else if (s.count !== undefined ? n !== s.count : n === 0) bad.push(s.count !== undefined ? `${n} elements match ${s.selector}, expected ${s.count}` : `nothing visible matches ${s.selector}`);
-      }
-      if (s.value) {
-        const v = await p.evaluate<string | null>(`(() => { const el = (${FIND})('field', ${JSON.stringify(s.value.target)}); return el ? String(el.value ?? el.innerText) : null; })()`);
-        if (v === null) bad.push(`no field "${s.value.target}"`); else if (v !== s.value.equals) bad.push(`the field "${s.value.target}" holds "${v.slice(0, 60)}", expected "${s.value.equals}"`);
-      }
+      const bad = await misses(p, s);
+      // The model once wrote a script that said "Thank you" and swallowed the message, because nothing told it this (E-1397).
+      if (bad.length && forms.last?.away && await carried(p, forms.last)) throw new Error(`Expected: ${bad.join("; ")}. The form itself works: the browser sent it to ${forms.last.away}. Such a form shows nothing on this page afterwards, so end the flow with { do: "expect", sent: true } and change nothing on the form (a script that says thank you would only hide whether it was sent).`);
       if (bad.length) throw new Error(`Expected: ${bad.join("; ")}.`);
       return "As expected.";
     }
@@ -254,23 +299,31 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
 /** Run one flow from the site's home page. */
 export async function runFlow(p: PageSession, base: string, flow: Flow, viewports = DEFAULT_VIEWPORTS): Promise<FlowResult> {
   const vp: Viewport = viewports.find((v) => v.name === (flow.viewport ?? "desktop")) ?? viewports[0]!;
-  const result: FlowResult = { name: flow.name, viewport: vp.name, ok: true, steps: [], errors: [], sent: [], unsent: [] };
+  const result: FlowResult = { name: flow.name, viewport: vp.name, ok: true, steps: [], errors: [], sent: [], answered: [], unsent: [] };
   await p.emulate(vp);
   const start = flow.steps[0]?.do === "goto" ? undefined : await p.navigate(base + "/");
   if (start && (start.error || start.status >= 400)) { result.ok = false; result.steps.push({ index: 0, do: "start", ok: false, detail: start.error ?? `The home page answered ${start.status}.` }); return result; }
-  const forms: Forms = { filled: false };
-  const done = async (a: Attempt): Promise<void> => { if (!a.sent) result.unsent.push({ page: a.page, why: await whyUnsent(p, a) }); };
+  const forms: Forms = { filled: false, next: [], atOpen: new Set() };
+  const done = async (a: Attempt): Promise<void> => { const o = await outcome(p, a); if (!o.sent) result.unsent.push({ page: a.page, why: o.why, ...(o.unproven ? { unproven: true as const } : {}) }); };
   for (let i = 0; i < flow.steps.length; i++) {
-    const s = flow.steps[i]!;
-    const looks = s.do === "expect" || s.do === "wait", before = forms.last;
+    const s = flow.steps[i]!, before = forms.last;
+    forms.next = flow.steps.slice(i + 1);
     // The next thing is done: a form that has not gone by now did not go.
-    if (!looks && before) { await done(before); forms.last = undefined; }
+    if (!looksOnly(s) && before) { await done(before); forms.last = undefined; }
+    const fills = s.do === "type" || s.do === "select" || s.do === "check", reload = forms.next.findIndex((x) => x.do === "reload");
     try {
+      // What a reload shows later is news only if the page did not show it before anything was filled in.
+      if (fills && !forms.filled && reload >= 0) forms.atOpen = await holding(p, forms.next.slice(reload + 1));
       result.steps.push({ index: i + 1, do: s.do, ok: true, detail: await runStep(p, base, s, forms) });
       if (s.do === "goto" || s.do === "reload") forms.filled = false;
-      if (s.do === "type" || s.do === "select" || s.do === "check") forms.filled = true;
+      if (fills) forms.filled = true;
+      const a = forms.last;
+      if (a && s.do === "reload") { await carried(p, a); a.reloaded = true; }
       // Tested means sent, and then looked at.
-      if (forms.last && await wasSent(p, forms.last) && s.do === "expect" && !result.sent.includes(forms.last.page)) result.sent.push(forms.last.page);
+      if (a && s.do === "expect") {
+        if (!a.sent && !await carried(p, a) && mayAnswer(p, a) && checksPage(s) && !(a.reloaded ? forms.atOpen : a.held).has(s)) a.sent = "words";
+        if (a.sent && !result.sent.includes(a.page)) { result.sent.push(a.page); if (a.sent === "words") result.answered.push(a.page); }
+      }
     }
     catch (e) {
       result.ok = false;

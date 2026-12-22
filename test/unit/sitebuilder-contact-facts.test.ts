@@ -94,3 +94,15 @@ test("E-899: a sample contact on an example domain does not fail site_check as p
   assert.deepEqual(f.list.filter((x) => x.id === "placeholder-text").map((x) => x.message), []);
   assert.ok(f.list.some((x) => x.id === "sample-content"));
 });
+
+test("E-1398: a section the builder accepted as 'sample: true' is not reported as placeholder text; the same words without the mark are", () => {
+  const spec = (sample: boolean): Spec => specSchema.parse({
+    kind: "site", name: "Ember Roast", contact: { email: "hello@example.com", source: "sample" },
+    pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Small-batch coffee", text: "Roasted in the mornings." }, { type: "info", title: "Wholesale", groups: [{ label: "Contact", lines: ["hello@example.com"] }], sample }] }],
+  });
+  const found = (s: Spec) => { const f = new Findings(); checkStatic(filesOf(s), f, {}); return f.list.map((x) => x.id); };
+  assert.equal(say(spec(true)), "");
+  assert.ok(!found(spec(true)).includes("placeholder-text"));
+  assert.ok(found(spec(true)).includes("sample-content"), "it still keeps the site from being publish-ready");
+  assert.ok(found(spec(false)).includes("placeholder-text"));
+});

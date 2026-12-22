@@ -289,7 +289,7 @@ const CLAIMS_SITE_OK = /\b(?:site|website|page|pages|form|flows?|layout|built|te
 // What takes such a claim back in its own clause: a denial of the very words, an exception, a condition that names the repair.
 const SITE_DENIED = /\b(?:not(?! only\b)|never|no longer|cannot|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|\w+n['’]t)\s+(?:\w+\s+){0,4}?(?:verified|tested|checked|pass(?:ed|es|ing)?|ready|work(?:s|ing|ed)?|functional|complete)\b|\b(?:except|apart from|aside from|other than)\b|\b(?:once|after|when|until|unless|if|as soon as)\b[^.\n!?]{0,60}\b(?:fix(?:ed|es)?|resolved|repaired|corrected|solved|passes)\b|(?<!\b(?:no|never|without) )\bfail(?:ed|s|ing|ure|ures)?\b|\b(?:unverified|untested)\b/i;
 // The sentence itself says that something is left, wherever it says it.
-const SITE_OPEN = /\b(?:one|two|three|four|five|some|several|\d+)\b[^.\n!?]{0,40}\b(?:problems?|issues?|findings?|things?|errors?|blockers?|defects?)\b[^.\n!?]{0,20}\b(?:open|left|remains?|remaining|outstanding|unfixed)\b/i;
+const SITE_OPEN = /\b(?:one|two|three|four|five|some|several|\d+)\b[^.\n!?]{0,40}\b(?:problems?|issues?|findings?|things?|errors?|blockers?|defects?)\b[^.\n!?]{0,20}\b(?:open|left|remains?|remaining|outstanding|unfixed)\b|\b(?:is|are|does|do|did) not\W*$/i;
 // "The hours were verified on Google": a fact was checked, not the site.
 const FACT = "(?:hours|address(?:es)?|prices?|phone|numbers?|e-?mails?|contact|names?|facts?|details|sources?|licen[cs]es?|credits|dates?|spelling)";
 const FACT_VERIFIED = new RegExp(`\\b${FACT}\\b[^.\\n!?]{0,60}\\bverified\\b|\\bverified\\b[^.\\n!?]{0,40}\\b${FACT}\\b`, "i");
@@ -413,8 +413,10 @@ export function evidenceNote(e: Evidence): string {
 export function withoutPassClaims(answer: string, site = false): string {
   const claims = site ? siteOkClaim : (s: string) => CLAIMS_PASSED.test(s) && !DENIES.test(s);
   const lines = answer.split("\n").map((line) => {
-    if (!claims(line)) return line;
-    const kept = line.split(/(?<=[.!?])\s+/).filter((s) => !claims(s)).join(" ");
+    // Sentence by sentence: a true sentence on the same line does not keep the false one (E-1395).
+    const parts = line.split(/(?<=[.!?])\s+/), left = parts.filter((s) => !claims(s));
+    if (left.length === parts.length) return line;
+    const kept = left.join(" ");
     return /^\s*(?:[-*+]|\d+[.)])\s*$/.test(kept) || !kept.trim() ? undefined : kept;
   });
   return lines.filter((l): l is string => l !== undefined).join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -452,9 +454,12 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
 export const smallModelNote = (model: string) =>
   `\n\n(Answered by a small model (${model}) because no stronger model was available for this task: check names and numbers before relying on them.)`;
 
+const RECORD_COUNTS = "Where the reply below says otherwise, this counts.";
+
 /**
  * The reply as it goes out, with IMPEX's record ahead of the model's words wherever they disagree (ADR-0285):
  * - a "checks passed" sentence the record contradicts is taken out and the record's finding leads (E-325);
+ * - a website that failed its last test, or never had a full one, is always led by that, however the reply is worded (E-1395);
  * - an answer written by a small model (`smallModel`, the id) to a task that acted leads with `recordAccount`, and the
  *   model's words follow under a label; to a task that only read, it keeps its content with one plain line (E-99).
  * `note` is the evidence note for under the reply, without the line the lead already says.
@@ -471,14 +476,14 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
   }
   if (e.falseClaim) {
     body = withoutPassClaims(body, e.siteClaim);
-    leads.push(`IMPEX's record of this task: ${e.falseClaim.replace(/^The answer says the checks passed, but /, "")} The sentence in the answer that said otherwise was taken out.`);
+    leads.push(`IMPEX's record of this task: ${e.falseClaim.replace(/^The answer says the checks passed, but /, "")} ${body !== answer.trim() ? "The sentence in the answer that said otherwise was taken out." : RECORD_COUNTS}`);
     // The lead says it: the note under the reply does not say it again (nor the code check's reason when the claim ends with it).
     const { falseClaim: _said, siteClaim: _site, unverifiedCode, ...rest } = e;
     shown = unverifiedCode && !e.falseClaim.endsWith(`${unverifiedCode}.`) ? { ...rest, unverifiedCode } : rest;
   }
-  // No list of wordings is ever complete: a reply that says nothing of the site's failed test is led by the record as well (E-1395).
+  // The last test of a website is said by the record, whatever the reply says (E-1395), also that it was never tested in full: no list of wordings is ever complete.
   const site = e.falseClaim ? undefined : siteRecord(steps);
-  if (site?.failed && answer.trim() && !SITE_DENIED.test(answer) && !SITE_OPEN.test(answer)) leads.push(`IMPEX's record of this task: ${site.say}.`);
+  if (site && answer.trim()) leads.push(`IMPEX's record of this task: ${site.say}. ${RECORD_COUNTS}`);
   if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel}) because no stronger model was available for this task. Where it differs from the list above, the list is right:\n\n${body}`;
   if (small === "read" && body.trim()) body += smallModelNote(smallModel!);
   const note = evidenceNote(shown) || (e.falseClaim ? "\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply)." : "");

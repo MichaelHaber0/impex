@@ -66,8 +66,11 @@ that is stuck still fails at its limit, now naming what it waits for.
 
 ## 2026-12-22: a form is tested when it was sent, not when the flow says so (E-1394)
 How a flow is written proves nothing: "type, click, expect the heading" passes on a dead form. The runner now hears of every submission from
-the browser (a binding taken off the window before any script of the page runs; events made by scripts do not count). A form counts as tested
-when a flow filled it in, it was submitted and not cancelled, or cancelled by a script after which the page shows something else, and a later
-step looked at the result. `{ do: "expect", sent: true }` says this in a flow and is how the ready flow ends for a mail or outside form
-service, where nothing appears on the page. If it did not go, the message says why: which fields the browser refused, or that a script
-cancelled it. Limits: a page with several forms needs one of them sent; a changing text elsewhere on the page can be taken for an answer.
+the browser (a binding taken off the window before any script of the page runs; events made by scripts do not count). A filled-in form
+counts as tested in two cases: the browser carried it away (a submission nobody cancelled, `form.submit()`, a mail address opened by a
+script), or an expect step of the flow holds now and did not hold just before sending. Which words sound like success is never judged.
+A script that cancelled the sending and showed something no step asked for is "not proven" (major, with the words quoted). A form whose
+address is a mail address or another site, stopped by a script that made no request of its own, has lost the message, also when the page
+says thank you (E-1397). Where a script answered, the report notes that delivery was not tested. `{ do: "expect", sent: true }` is how the
+ready flow ends for a mail or outside form service, where nothing appears on the page. Limits: a page with several forms needs one of
+them sent; a flow that itself expects an error text is taken at its word.

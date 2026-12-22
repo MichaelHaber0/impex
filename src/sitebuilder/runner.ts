@@ -44,7 +44,7 @@ export interface Visit {
   /** What the in-page audit measured; undefined when the page did not load. */
   audit?: any; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Largest contentful paint and layout shift under emulated Slow 4G and a 4x slower CPU (mobile loads only). */
-  throttled?: { lcp: number; cls: number; loadMs: number } | undefined;
+  throttled?: { lcp: number; cls: number; loadMs: number; /** The page was still loading when the time was up: `lcp` is that time. */ unfinished?: true } | undefined;
   shot?: Buffer;
   fullShot?: Buffer;
   error?: string;
@@ -58,7 +58,7 @@ export interface Submission { page: string; prevented?: boolean }
  * function off the window, so the page can neither miss a submission nor claim one; an event made by a script is not one.
  */
 const SUBMIT_BINDING = "__impexSubmitted";
-const SUBMIT_WATCH = `(() => { const tell = window.${SUBMIT_BINDING}, later = window.setTimeout.bind(window), json = JSON.stringify; try { delete window.${SUBMIT_BINDING}; } catch (e) {} if (typeof tell !== 'function' || window.top !== window) return; let n = 0; window.addEventListener('submit', (e) => { if (!e.isTrusted) return; const id = ++n, page = location.pathname; tell(json({ id, page })); later(() => tell(json({ id, page, prevented: e.defaultPrevented })), 0); }, true); })();`;
+const SUBMIT_WATCH = `(() => { const tell = window.${SUBMIT_BINDING}, later = window.setTimeout.bind(window), json = JSON.stringify; try { delete window.${SUBMIT_BINDING}; } catch (e) {} if (typeof tell !== 'function' || window.top !== window) return; let n = 0; window.addEventListener('submit', (e) => { if (!e.isTrusted) return; const id = ++n, page = location.pathname; tell(json({ id, page })); later(() => tell(json({ id, page, prevented: e.defaultPrevented })), 0); }, true); window.addEventListener('invalid', (e) => { if (e.isTrusted) tell(json({ refused: true })); }, true); })();`;
 
 /** How long a browser may take to send out the first request of a load, on top of the page's own time limit (E-1393). */
 const BROWSER_START_MS = 60_000;
@@ -196,6 +196,12 @@ export class PageSession {
   /** Forms the pages of this session submitted, oldest first (E-1394). */
   readonly submissions: Submission[] = [];
   private submitted = new Map<string, Submission>();
+  /** How often the browser itself carried a form away or opened the mail program or another site: form.submit() and a written mail address tell no submit event. */
+  wentOut = 0;
+  /** How many requests scripts of the page made (fetch, XHR, beacon), also those the test did not let out. */
+  scriptCalls = 0;
+  /** How often the browser refused a field of a form (a required one left empty). */
+  refusals = 0;
 
   readonly cdp: Cdp;
   private id: string;
@@ -233,7 +239,8 @@ export class PageSession {
       case "Runtime.bindingCalled": {
         if (p.name !== SUBMIT_BINDING) break;
         try {
-          const m = JSON.parse(String(p.payload)) as { id: number; page: string; prevented?: boolean };
+          const m = JSON.parse(String(p.payload)) as { id: number; page: string; prevented?: boolean; refused?: boolean };
+          if (m.refused) { this.refusals++; break; }
           const key = `${p.executionContextId}:${m.id}`, had = this.submitted.get(key);
           if (had) { if (m.prevented !== undefined) had.prevented = m.prevented; } else { const one: Submission = { page: m.page }; this.submitted.set(key, one); this.submissions.push(one); }
         } catch { /* not ours */ }
@@ -241,10 +248,13 @@ export class PageSession {
       }
       case "Page.loadEventFired": this.loaded = true; this.navDone = this.navAsked; break;
       // The page started a navigation of its own (a link, a form, a script): a later step must wait for it (E-1040).
-      case "Page.frameRequestedNavigation": if (p.frameId === this.mainFrame && (p.disposition ?? "currentTab") === "currentTab") this.navAsked++; break;
+      case "Page.frameRequestedNavigation":
+        if (/^formSubmission/.test(String(p.reason)) || (p.frameId === this.mainFrame && !this.sameOrigin(String(p.url)))) this.wentOut++;
+        if (p.frameId === this.mainFrame && (p.disposition ?? "currentTab") === "currentTab") this.navAsked++; break;
       case "Page.navigatedWithinDocument": case "Page.frameStoppedLoading": if (p.frameId === this.mainFrame) this.navDone = this.navAsked; break;
       case "Network.requestWillBeSent": {
         const url = String(p.request?.url ?? "");
+        if (/^(?:Fetch|XHR|Ping)$/.test(String(p.type))) this.scriptCalls++;
         this.inflight.add(p.requestId); this.types.set(p.requestId, String(p.type ?? "")); this.urls.set(p.requestId, url);
         if (/^https?:/i.test(url)) { cap.requests++; try { const u = new URL(url); if (this.origin && u.origin !== this.origin) { if (!cap.external.includes(u.host) && cap.external.length < 20) cap.external.push(u.host); } } catch { /* odd url */ } }
         break;
@@ -366,7 +376,7 @@ export class PageSession {
   }
 
   /** A load under emulated Slow 4G and a 4x slower CPU: the figure a phone on a poor connection would see. */
-  async throttledLoad(url: string): Promise<{ lcp: number; cls: number; loadMs: number } | undefined> {
+  async throttledLoad(url: string): Promise<Visit["throttled"]> {
     try {
       await this.cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: (1.6 * 1024 * 1024) / 8, uploadThroughput: (750 * 1024) / 8 });
       await this.cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
@@ -375,7 +385,8 @@ export class PageSession {
       const perf = await this.evaluate<{ lcp: number; cls: number }>("window.__impexPerf || { lcp: 0, cls: 0 }");
       if (r.error && !r.status) return undefined; // nothing came: the normal visit says so
       // A load that ran out of time is the slowest of all, not one without a figure (E-1396).
-      return { lcp: Math.round(perf.lcp) || (r.error ? r.loadMs : 0), cls: Math.round(perf.cls * 1000) / 1000, loadMs: r.loadMs };
+      // What was painted by then is not the main content: a heading shows at once above a picture that never came (E-1396).
+      return { lcp: r.error ? Math.max(r.loadMs, Math.round(perf.lcp)) : Math.round(perf.lcp), cls: Math.round(perf.cls * 1000) / 1000, loadMs: r.loadMs, ...(r.error ? { unfinished: true as const } : {}) };
     } catch { return undefined; } finally {
       await this.cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => {});
       await this.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => {});

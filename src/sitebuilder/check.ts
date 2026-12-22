@@ -8,7 +8,7 @@ import path from "node:path";
 import { checkStatic, scanSite, type SiteFiles } from "./check-static.ts";
 import { Findings, categoryScores, count, lineOf, passes, sortFindings, type Finding } from "./findings.ts";
 import type { FlowResult, Flow } from "./flows.ts";
-import { exercisesForm, runFlow } from "./flows.ts";
+import { exercisesForm, runFlow, UNPROVEN } from "./flows.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser, viewportLabel, type Visit, type Viewport } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { axAudit, axFindings, SCREEN_READER_DISCLAIMER } from "./a11y.ts";
@@ -143,6 +143,7 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
     }
     if (v.throttled) {
       const slow = slowLcp(v.throttled.lcp, v.capture.bytes ?? 0);
+      if (slow && v.throttled.unfinished) slow.message = slow.message.replace(/the main content appear(?:s|ed) after ([\d.]+s)/, "the page was still loading after $1");
       if (slow) add({ id: "slow-lcp", category: "performance", ...slow });
       else if (v.throttled.lcp > 2500) add({ id: "slow-lcp", severity: "minor", category: "performance", message: `On emulated Slow 4G the main content appears after ${(v.throttled.lcp / 1000).toFixed(1)}s (good: under 2.5s).`, fix: "Compress the largest picture and defer scripts." });
     }
@@ -354,11 +355,15 @@ function formFindings(out: Findings, info: ReturnType<typeof checkStatic>, flows
   const failedOn = (pg: string) => (ran ?? []).some((r, i) => !r.ok && flows[i] !== undefined && exercisesForm(flows[i], pg));
   const untested = (list: string[]) => list.filter((pg) => (ran ? !sent.has(pg) && !failedOn(pg) : !flows.some((f) => exercisesForm(f, pg))));
   const ready = (list: string[]) => list.slice(0, 2).flatMap((pg) => info.flowFor.get(pg) ?? []).map((f) => ` A flow with this form's own names, to pass in flows: ${f.slice(0, 1800)}`).join("");
-  const unsent = new Map<string, { flow: string; why: string }>();
-  for (const r of ran ?? []) for (const u of r.unsent) { const pg = fileOf(u.page); if (!unsent.has(pg)) unsent.set(pg, { flow: r.name, why: u.why }); }
+  const unsent = new Map<string, { flow: string; why: string; unproven?: true }>();
+  for (const r of ran ?? []) for (const u of r.unsent) { const pg = fileOf(u.page); if (!unsent.has(pg)) unsent.set(pg, { flow: r.name, ...u }); }
   const open = untested([...info.forms, ...info.readyForms]);
   const stuck = open.filter((pg) => unsent.has(pg)), left = (list: string[]) => list.filter((pg) => open.includes(pg) && !stuck.includes(pg));
-  for (const pg of new Set(stuck)) { const u = unsent.get(pg)!; out.add({ id: "form-not-sent", severity: "major", category: "functional", page: pg, message: `The flow "${u.flow}" filled in the form, but the form was never sent: ${u.why}.`, fix: "If a field is missing in the flow, fill it in. If a script stops the form, make it send the message or say something on the page. End the flow with { do: \"expect\", sent: true } or the words that then appear." }); }
+  for (const pg of new Set(stuck)) { const u = unsent.get(pg)!; if (u.unproven) { out.add({ id: "form-not-proven", severity: "major", category: "functional", page: pg, message: `Not proven that the form works: the flow "${u.flow}" filled it in, ${u.why}, and no step of the flow says whether that is right.`, fix: `${UNPROVEN} Do not expect words that were on the page before.` }); continue; }
+    out.add({ id: "form-not-sent", severity: "major", category: "functional", page: pg, message: `The flow "${u.flow}" filled in the form, but the form was never sent: ${u.why}.`, fix: "If a field is missing in the flow, fill it in. If a script stops the form, make it send the message or say something on the page. End the flow with { do: \"expect\", sent: true } or the words that then appear." }); }
+  const carriedOff = new Set((ran ?? []).flatMap((r) => r.sent.filter((x) => !r.answered.includes(x)).map(fileOf)));
+  const answered = [...new Set([...info.forms, ...info.readyForms])].filter((pg) => sent.has(pg) && !carriedOff.has(pg));
+  if (answered.length) out.add({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `The form on ${answered.slice(0, 4).join(", ")} is handled by a script on the page: the flow saw the answer it expected, but whether the message is stored or reaches anyone was not tested.`, fix: "Send one real message and look where it arrives." });
   const formsLeft = left(info.forms), readyLeft = left(info.readyForms);
   if (formsLeft.length) out.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." + ready(formsLeft) });
   if (readyLeft.length) out.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${readyLeft.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });

@@ -79,7 +79,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
   const alt = c.alt.n++ % 2 === 1;
   const wrap = (inner: string, o: { cls?: string; plain?: boolean } = {}) => {
     const sample = s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : "";
-    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}\n</div>\n</section>`;
+    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}\n</div>\n</section>`;
   };
   const h = (t = s.title ? head({ ...s, id } as Section) : "") => t;
   switch (s.type) {
@@ -89,7 +89,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       const split = (s.layout ?? "split") === "split";
       const media = split ? `<div class="hero-media">${image ? img(image, { eager: true }) : `<img src="assets/hero.svg" alt="" width="600" height="420" fetchpriority="high">`}</div>` : "";
       const actions = (s.actions ?? []).length ? `<div class="btn-row">${(s.actions ?? []).map(btn).join("")}</div>` : "";
-      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}" aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? c.page.title)}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
+      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? c.page.title)}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
     }
     case "features":
       return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}<h3>${esc(it.title)}</h3><p>${rich(it.text)}</p></article>`).join("")}</div>`);
@@ -107,7 +107,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       return wrap(`${h()}<div class="gallery">${s.images.map((g) => `<figure>${img(g)}${g.caption ? `<figcaption>${esc(g.caption)}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "cta":
       c.alt.n--;
-      return `<section class="section" id="${id}"${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}<div class="btn-row">${btn(s.action)}</div></div></div>\n</section>`;
+      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}<div class="btn-row">${btn(s.action)}</div></div></div>\n</section>`;
     case "contact": return wrap(`${h()}${contactBlock(s, c, id)}`);
     case "text":
       return wrap(`${h()}<div class="prose">${markdownLite(s.body)}</div>`);

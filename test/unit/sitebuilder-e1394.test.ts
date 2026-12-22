@@ -27,6 +27,7 @@ function site(body: string, script = "", nav = ""): string {
   if (script) fs.writeFileSync(path.join(dir, "x.js"), script);
   return dir;
 }
+const own = form(NAME, "Send order", "#"); // a form the page's own script handles
 const ready = (dir: string): Flow => flowSchema.parse(JSON.parse(checkStatic(scanSite(dir), new Findings()).flowFor.get("index.html")!));
 async function run(dir: string, flow: Flow = ready(dir)): Promise<FlowResult> {
   const preview = await startPreview(dir);
@@ -51,9 +52,9 @@ test("E-1394: the ready flow fills every required field, clicks the button of th
 
 test("E-1394: a form whose sending is cancelled by a script that does nothing is not tested, whatever the flow then expects", opts, async () => {
   const dir = site(form(NAME), on(""));
-  const own = await run(dir);
-  assert.equal(own.ok, false);
-  assert.match(own.steps.at(-1)!.detail, /The form was not sent: a script on the page cancelled the sending/);
+  const first = await run(dir);
+  assert.equal(first.ok, false);
+  assert.match(first.steps.at(-1)!.detail, /The form was not sent: a script on the page cancelled the sending/);
   // The flow as it was offered before: it ends on the page's own heading.
   const weak: Flow = { name: "weak", steps: [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Send order" }, { do: "expect", text: "Order beans" }] };
   const r = await run(dir, weak);
@@ -64,13 +65,14 @@ test("E-1394: a form whose sending is cancelled by a script that does nothing is
 });
 
 test("E-1394: a script that answers on the page, a form service on another site and a button with its own script count as sent", opts, async () => {
-  const thanks = await run(site(form(NAME), on(`setTimeout(() => { document.querySelector("h1").textContent = "Thank you"; }, 900);`)));
-  assert.deepEqual([thanks.ok, thanks.sent], [true, ["/index.html"]], JSON.stringify(thanks.steps));
+  const thanks = await run(site(own, on(`setTimeout(() => { document.querySelector("h1").textContent = "Thank you"; }, 900);`)),
+    { name: "thanks", steps: [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Send order" }, { do: "expect", sent: true, text: "Thank you" }] });
+  assert.deepEqual([thanks.ok, thanks.sent, thanks.answered], [true, ["/"], ["/"]], JSON.stringify(thanks.steps));
   const away = await run(site(form(NAME, "Send order", "https://forms.example/x")));
   assert.deepEqual([away.ok, away.sent, away.errors], [true, ["/index.html"], []], JSON.stringify(away.steps));
-  const own = await run(site(`<form action="#">${NAME}<button type="button">Save</button></form><p id="o"></p>`, `document.querySelector("button").onclick = () => { document.getElementById("o").textContent = "Saved"; };`),
+  const save = await run(site(`<form action="#">${NAME}<button type="button">Save</button></form><p id="o"></p>`, `document.querySelector("button").onclick = () => { document.getElementById("o").textContent = "Saved"; };`),
     { name: "own", steps: [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Save" }, { do: "expect", text: "Saved" }] });
-  assert.deepEqual([own.ok, own.sent], [true, ["/"]]);
+  assert.deepEqual([save.ok, save.sent], [true, ["/"]]);
 });
 
 test("E-1394: a form the browser refuses says which field stops it, also one nobody can see; a script cannot claim a submission", opts, async () => {
@@ -85,12 +87,66 @@ test("E-1394: a form the browser refuses says which field stops it, also one nob
   assert.match(date.steps.at(-1)!.detail, /is a date field and does not take "next Tuesday": write it like 2030-01-15/);
 });
 
+test("E-1394: a script that cancels the sending and shows something is 'not proven' until the flow says which words are right", opts, async () => {
+  const fill: Flow["steps"] = [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Send order" }];
+  const dir = site(own + `<p id="o"></p>`, on(`document.getElementById("o").textContent = "Something went wrong.";`));
+  assert.match((await run(dir, { name: "sent", steps: [...fill, { do: "expect", sent: true }] })).steps.at(-1)!.detail, /^Not proven that the form was sent: a script on the page cancelled the sending \(preventDefault\) and the page then shows "Something went wrong\."/);
+  const heading: Flow = { name: "heading", steps: [...fill, { do: "expect", text: "Order beans" }] };
+  const report = async (flow: Flow) => (await checkSite({ root: dir, viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop"), flows: [flow], crawl: false, a11yTree: false })).findings.filter((f) => /^form-(?:not|delivery)/.test(f.id));
+  const open = await report(heading);
+  assert.deepEqual(open.map((f) => [f.id, f.severity]), [["form-not-proven", "major"]]);
+  assert.match(open[0]!.message, /shows "Something went wrong\."/);
+  assert.deepEqual((await report({ name: "words", steps: [...fill, { do: "expect", text: "Something went wrong" }] })).map((f) => [f.id, f.severity]), [["form-delivery-unknown", "info"]], "what the flow asked for is there; where the message went stays open");
+  // The browser refused the form: no words on the page make that a sent form.
+  const refused = await run(site(form(NAME + `<label for="z">Table</label><input id="z" required>`) + `<p id="o"></p>`, `document.addEventListener("invalid", () => { document.getElementById("o").textContent = "Fill in every field"; }, true);`), { name: "refused", steps: [...fill, { do: "expect", text: "Fill in every field" }] });
+  assert.deepEqual([refused.ok, refused.sent, refused.unsent[0]?.unproven], [true, [], undefined]);
+});
+
+test("E-1397: 'Thank you' from a script that swallowed the message is a lost message; a working mail form is not called broken", opts, async () => {
+  const steps: Flow["steps"] = [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Send order" }, { do: "expect", text: "Thank you" }];
+  const thanks = `<p id="o"></p>`, say = `document.getElementById("o").textContent = "Thank you";`;
+  const fake = site(form(NAME) + thanks, on(say));
+  const r = await run(fake, { name: "fake", steps });
+  assert.deepEqual([r.ok, r.sent, r.unsent[0]?.unproven], [true, [], undefined]);
+  assert.match(r.unsent[0]!.why, /shows "Thank you", but nothing was sent to mailto:a@b\.test, so the visitor's message is lost/);
+  const report = await checkSite({ root: fake, viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop"), flows: [{ name: "fake", steps }], crawl: false, a11yTree: false });
+  assert.deepEqual(report.findings.filter((f) => f.id.startsWith("form-")).map((f) => [f.id, f.severity]), [["form-not-sent", "major"]]);
+  // A script that sends the form's data itself may answer on the page.
+  const fetched = await run(site(form(NAME, "Send order", "https://forms.example/x") + thanks, on(`fetch("https://forms.example/x", { method: "POST" }).catch(() => {}).then(() => { ${say} });`)), { name: "fetched", steps: [...steps.slice(0, 2), { do: "wait", until: "Send order" }, { do: "wait", ms: 500 }, steps[2]!] });
+  assert.deepEqual([fetched.ok, fetched.answered.length], [true, 1], JSON.stringify([fetched.steps, fetched.unsent]));
+  // The live run of 2026-12-22: the form went, the flow waited for words such a form never shows.
+  const plain = await run(site(form(NAME)), { name: "plain", steps });
+  assert.match(plain.steps.at(-1)!.detail, /The form itself works: the browser sent it to mailto:a@b\.test\. .* end the flow with \{ do: "expect", sent: true \} and change nothing on the form/);
+});
+
+test("E-1394: a form that goes in another way than the submit button counts as sent", opts, async () => {
+  const steps: Flow["steps"] = [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Send order" }, { do: "expect", sent: true }];
+  const plain = form(NAME).replace(`type="submit"`, `type="button"`);
+  for (const [name, body, js] of [
+    ["the script sends it", form(NAME), on("e.target.submit();")], ["the script writes the mail", form(NAME), on(`location.href = "mailto:a@b.test?body=x";`)],
+    ["a plain button sends it", plain, `document.querySelector("form button").onclick = () => document.querySelector("form").submit();`],
+  ] as const) { const r = await run(site(body, js), { name, steps }); assert.deepEqual([r.ok, r.sent.length, r.answered], [true, 1, []], `${name}: ${JSON.stringify(r.steps)}`); }
+  const later: Flow = { name: "kept", steps: [...steps.slice(0, 2), { do: "reload" }, { do: "expect", value: { target: "Name", equals: "x" } }] };
+  const kept = await run(site(own, `document.getElementById("n").value = localStorage.n || "";` + on("localStorage.n = document.getElementById('n').value;")), later);
+  assert.deepEqual([kept.ok, kept.answered.length], [true, 1], JSON.stringify(kept.steps));
+  const dead = await run(site(form(NAME), on("")), later);
+  assert.deepEqual([dead.ok, dead.sent], [false, []], JSON.stringify(dead.steps));
+  const button = await run(site(`<form action="#">${NAME}<input type="submit" value="Send order"></form>`, on(`document.querySelector("[type=submit]").value = "Sent, thank you";`)), { name: "button", steps: [...steps.slice(0, 2), { do: "expect", text: "Sent, thank you" }] });
+  assert.deepEqual([button.ok, button.answered.length], [true, 1], JSON.stringify(button.steps));
+});
+
 test("E-1396: a page that does not finish on Slow 4G is a slow page, not one without a figure", opts, async () => {
   const dir = site("<p>Beans.</p>");
   fs.writeFileSync(path.join(dir, "lib.js"), `/*${"x".repeat(8_000_000)}*/`);
   fs.writeFileSync(path.join(dir, "index.html"), fs.readFileSync(path.join(dir, "index.html"), "utf8").replace("</head>", `<script src="lib.js"></script></head>`));
   const r = await checkSite({ root: dir, viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "mobile"), crawl: false, a11yTree: false });
   assert.equal(r.findings.find((f) => f.id === "slow-lcp")?.severity, "major", JSON.stringify(r.pages));
+  // A heading that shows at once above a picture that never came is not a fast page.
+  const pic = site(`<img src="p.svg" alt="Beans" width="600" height="400">`);
+  fs.writeFileSync(path.join(pic, "p.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><!--${"x".repeat(9_000_000)}--></svg>`);
+  const slow = (await checkSite({ root: pic, viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "mobile"), crawl: false, a11yTree: false })).findings.find((f) => f.id === "slow-lcp");
+  assert.equal(slow?.severity, "major");
+  assert.match(slow!.message, /still loading after 30\.\ds/);
 });
 
 const W = "w-abcdefghijkl", W2 = "w-zzzzzzzzzzzz";
@@ -145,6 +201,13 @@ test("E-1395: a reply that says nothing of the failed test is led by the record,
   const steps = [built, failed];
   const said = (a: string) => recordFirst(a, taskEvidence(steps, a), steps).text;
   assert.match(said("Your new site is a real beauty and every visitor will love it."), /^IMPEX's record of this task: the last site_check failed \(0 blocker, 1 major\)\./);
-  assert.equal(said("The last check failed: the form is untested."), "The last check failed: the form is untested.");
+  // The second review: a repair that is said to be done read as a denial. The record no longer depends on the wording.
+  for (const a of ["I fixed the failing form, and the site is now fully tested and verified.", "After I fixed the form, the site passed all checks.", "Tested, polished, and good to go!", "The last check failed: the form is untested."]) {
+    assert.match(said(a), /^IMPEX's record of this task: the last site_check failed \(0 blocker, 1 major\)\. Where the reply below says otherwise, this counts\.\n\n/, a);
+    assert.ok(said(a).endsWith(a), a);
+  }
+  // A true sentence on the same line does not keep the false one, and "taken out" is said only when it is so.
+  assert.match(said("Your site is tested and verified. The search box was not tested on Safari."), /was taken out\.\n\nThe search box was not tested on Safari\.$/);
+  assert.match(recordFirst("Good to go!", taskEvidence([built], "Good to go!"), [built]).text, /^IMPEX's record of this task: no full site_check in a real browser passed\./);
   assert.doesNotMatch(recordFirst("A beauty.", taskEvidence([built, passed], "A beauty."), [built, passed]).text, /record/);
 });
