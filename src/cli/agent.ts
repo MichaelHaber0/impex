@@ -11,8 +11,8 @@ loadEnvFile(path.join(root, ".env"));
 await guarded({
   root,
   dataDir: process.env.IMPEX_DATA_DIR ?? "./data",
-  start: async (onRunning) => {
+  start: async (onRunning, onRefused) => {
     const { runInterfaces } = await import("./boot.ts"); // imported here, so even code that cannot load is caught
-    await runInterfaces(undefined, { onRunning: () => onRunning() });
+    await runInterfaces(undefined, { onRunning: () => onRunning(), onRefused });
   },
 });

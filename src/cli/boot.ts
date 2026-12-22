@@ -29,6 +29,9 @@ import { describeInterrupted, journalAsService, recoverInterrupted } from "../br
 import type { TaskRecord } from "../brain/agent.ts";
 import { createResumeDesk } from "./resume.ts";
 import { RESTARTING } from "../shared/stopping.ts";
+import { stillRunning } from "../shared/running.ts";
+import { whileLocked } from "../shared/fs-retry.ts";
+import { lastSignOfLife, noteCrashes, noteFailedStart } from "./last-words.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "http";
@@ -215,22 +218,18 @@ function nightlyTests(a: App): void {
   schedule();
 }
 
-/** Whether `pid` is a running IMPEX (a node process); on Linux a recycled pid of something else does not count. */
-function impexAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-  if (process.platform !== "linux") return true;
-  try { return /node/i.test(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8")); } catch { return true; }
-}
+/** IMPEX runs already in this data folder: this start is refused, and nothing is wrong with the code (E-1550). */
+export class AlreadyRunning extends ConfigError {}
+
+/** What a lock says about the run that took it. */
+export interface HeldLock { pid: number; startedAt?: string }
 
 /**
  * One IMPEX per data folder (2026-11-25: a second copy, started by IMPEX itself, split the Telegram chats and
  * wiped saved reminders). Takes data/impex.lock, replacing one left by a process that is gone; returns its release.
+ * `onLeft` is told about a lock that was left behind: that run was cut off, it did not end by itself.
  */
-export function takeLock(dataDir: string, pid: number = process.pid, name = "impex.lock"): () => void {
+export function takeLock(dataDir: string, pid: number = process.pid, name = "impex.lock", onLeft?: (held: HeldLock) => void): () => void {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, name);
   for (let attempt = 0; ; attempt++) {
@@ -242,19 +241,22 @@ export function takeLock(dataDir: string, pid: number = process.pid, name = "imp
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) throw e;
       let held: number | undefined;
-      let since = NaN;
+      let startedAt: string | undefined;
       try {
         const data = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown; startedAt?: unknown };
         held = Number(data.pid);
-        since = typeof data.startedAt === "string" ? Date.parse(data.startedAt) : NaN;
+        if (typeof data.startedAt === "string") startedAt = data.startedAt;
       } catch { /* unreadable: stale */ }
+      const since = startedAt === undefined ? NaN : Date.parse(startedAt);
       // A lock from before this machine booted is stale whatever runs under its pid now: a shutdown ends IMPEX
-      // without its exit handler, and Windows soon gives that pid to another program.
+      // without its exit handler, and Windows soon gives that pid to another program. The same happens without a
+      // reboot when IMPEX was killed (E-1551): stillRunning compares when the program under that pid began.
       const beforeBoot = since < Date.now() - os.uptime() * 1000 - 5_000;
-      if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && impexAlive(held)) {
-        throw new ConfigError(`IMPEX is already running (pid ${held}); use self_restart or /reset instead of starting another copy.`);
+      if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && stillRunning(held, since)) {
+        throw new AlreadyRunning(`IMPEX is already running (pid ${held}); use self_restart or /reset instead of starting another copy.`);
       }
-      fs.rmSync(file, { force: true });
+      whileLocked(() => fs.rmSync(file, { force: true })); // Windows: a scanner may hold it for a moment
+      if (held && Number.isSafeInteger(held)) onLeft?.({ pid: held, ...(startedAt ? { startedAt } : {}) });
     }
   }
   return () => {
@@ -279,22 +281,31 @@ export function takeTelegramLock(token: string, dir: string = process.env.IMPEX_
   }
 }
 
-/** Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. */
-export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void } = {}): Promise<void> {
+/**
+ * Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. `onRefused`: this
+ * start was turned away because IMPEX runs already, which says nothing about the code (E-1550).
+ */
+export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void; onRefused?: (reason: string) => void } = {}): Promise<void> {
   loadEnvFile(".env");
   loadStoredKeys();
   let app: App | undefined;
   let release: (() => void) | undefined;
+  let dataDir = process.env.IMPEX_DATA_DIR?.trim() || "./data";
   const ac = new AbortController();
   // A stop of IMPEX itself: what runs is interrupted, not cancelled, and the next start carries it on (E-1141).
   process.once("SIGINT", () => ac.abort(RESTARTING));
   process.once("SIGTERM", () => ac.abort(RESTARTING)); // how a container host or service manager asks us to stop
   try {
     const config = loadConfig(process.env);
-    release = takeLock(config.dataDir);
+    dataDir = config.dataDir;
+    let cutOff: HeldLock | undefined;
+    const lastSign = lastSignOfLife(dataDir); // before this start writes to the log itself
+    release = takeLock(dataDir, process.pid, "impex.lock", (held) => { cutOff = held; });
     process.once("exit", release); // also when a restart ends the process with process.exit
     app = createApp(config);
     const a = app;
+    noteCrashes(a.logger);
+    if (cutOff) a.logger.warn("last_run_cut_off", { startedAt: cutOff.startedAt, lastSignOfLife: lastSign });
     // Tells the executive controller (its own clone) where this IMPEX keeps its conversation reviews (ADR-0185).
     if (a.sessionLog) writeSessionPointer(a.sessionLog.dir);
     const warn = (line: string) => console.error(`! ${line}`);
@@ -313,7 +324,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       const cut = recoverInterrupted(path.join(config.dataDir, "tasks.jsonl"), {
         redact: (t) => a.logger.redact(t),
         keep: (records) => { report = desk.take(records); },
-        alive: (pid, startedAt) => Date.parse(startedAt) > Date.now() - os.uptime() * 1000 && impexAlive(pid),
+        alive: (pid, startedAt) => Date.parse(startedAt) > Date.now() - os.uptime() * 1000 && stillRunning(pid, Date.parse(startedAt)),
       });
       if (!cut.length) desk.take([]);
       else {
@@ -447,7 +458,10 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       }
     } catch { /* never in the way of starting */ }
     await done;
+    a.logger.info("stopped", { why: ac.signal.aborted ? "asked to stop or restart" : "nothing left to run" });
   } catch (e) {
+    noteFailedStart(app?.logger, dataDir, e, e instanceof AlreadyRunning);
+    if (e instanceof AlreadyRunning) hooks.onRefused?.(e.message);
     // Plain words first (ADR-0103); the technical line is for whoever helps, with any key in it blanked out.
     console.error(explainLines(e));
     if (!(e instanceof ConfigError)) console.error(`  (Technical detail: ${(app?.logger.redact(e instanceof Error ? e.message : String(e)) ?? (e instanceof Error ? e.message : String(e))).split("\n")[0]!.slice(0, 300)})`);

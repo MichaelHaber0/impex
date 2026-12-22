@@ -1,0 +1,69 @@
+// Is the process that wrote its number down still the one running under that number? (E-1551, 2026-12-22.) An IMPEX that
+// is killed leaves data/impex.lock with its process number in it, and the computer soon gives that number to another
+// program. The check looked at the number alone (on Windows; on Linux any node program counted), so IMPEX refused to
+// start with "already running" while nothing ran. A process that began after the number was written down is not the one.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+
+/** Clocks and roundings: a start within this many ms after the note still counts as before it. */
+const SLACK_MS = 5_000;
+
+/** Start times (ms since 1970) of the processes that are there, as the computer reports them. */
+type ReadStarts = (pids: readonly number[]) => Map<number, number>;
+
+/** Linux: field 22 of /proc/<pid>/stat, in hundredths of a second since the boot that /proc/stat names. */
+const linuxStarts: ReadStarts = (pids) => {
+  const out = new Map<number, number>();
+  const boot = Number(/^btime (\d+)$/m.exec(fs.readFileSync("/proc/stat", "utf8"))?.[1]) * 1000;
+  for (const pid of pids) {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]); // the name before it may hold spaces and brackets
+      out.set(pid, boot + ticks * 10);
+    } catch { /* not there */ }
+  }
+  return out;
+};
+
+/** Windows: asked through CIM, which also answers for programs of other accounts. About a second, and only for a number in use. */
+const windowsStarts: ReadStarts = (pids) => {
+  const filter = pids.map((p) => `ProcessId=${p}`).join(" or ");
+  const script = `Get-CimInstance Win32_Process -Filter "${filter}" | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }`;
+  const text = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { encoding: "utf8", timeout: 20_000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  return new Map([...text.matchAll(/^(\d+) (\d+)\s*$/gm)].map((m) => [Number(m[1]), Number(m[2])]));
+};
+
+/**
+ * When the process `pid` began, or undefined when that cannot be told. This process is read the same way: when the
+ * answer for it is off (a container whose clock files belong to the machine around it), no answer is trusted.
+ */
+export function processStartedAt(pid: number, read: ReadStarts | undefined = process.platform === "linux" ? linuxStarts : process.platform === "win32" ? windowsStarts : undefined): number | undefined {
+  if (!read || !Number.isSafeInteger(pid) || pid <= 0) return undefined;
+  try {
+    const starts = read([pid, process.pid]);
+    const own = starts.get(process.pid);
+    if (own === undefined || !(Math.abs(own - performance.timeOrigin) < SLACK_MS)) return undefined;
+    const began = starts.get(pid);
+    return began !== undefined && Number.isFinite(began) ? began : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the process that noted its number `pid` at the time `since` (ms) still runs. When its start time cannot be
+ * read, a running process counts: a start too many is worse than one refused.
+ */
+export function stillRunning(pid: number, since?: number, o: { startedAt?: (pid: number) => number | undefined } = {}): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
+  }
+  if (process.platform === "linux") {
+    try { if (!/node/i.test(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8"))) return false; } catch { /* not readable: go on */ }
+  }
+  if (since === undefined || !Number.isFinite(since)) return true;
+  const began = (o.startedAt ?? processStartedAt)(pid);
+  return began === undefined || began <= since + SLACK_MS;
+}

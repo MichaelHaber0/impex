@@ -92,24 +92,27 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
 
 /**
  * Run IMPEX under the guard: `start` imports and runs it (a dynamic import, so even a change that breaks loading
- * is caught). `running` is called once it is up; after a minute of running, its source becomes the last good one.
+ * is caught). `onRunning` is called once it is up; after a minute of running, its source becomes the last good one.
+ * `onRefused` is called when the start was turned away for a reason outside the code (IMPEX runs already): that is no
+ * failure of the code, and counting it put the old code back over an update after two clicks on the icon (E-1550).
  */
-export async function guarded(o: { root: string; dataDir: string; start: (onRunning: () => void) => Promise<void>; log?: (line: string) => void }): Promise<void> {
+export async function guarded(o: { root: string; dataDir: string; start: (onRunning: () => void, onRefused: (reason: string) => void) => Promise<void>; log?: (line: string) => void }): Promise<void> {
   const guard = createGuard(o);
   const log = o.log ?? ((l: string) => console.error(l));
   let up = false;
+  let refused = false;
   const onRunning = () => {
     up = true;
     setTimeout(() => { try { if (guard.good()) log("Self-heal: this code is now the last good version."); } catch (e) { log(`Self-heal: could not save the last good version (${e instanceof Error ? e.message : String(e)}).`); } }, 60_000).unref();
   };
   let reason = "";
   try {
-    await o.start(onRunning);
+    await o.start(onRunning, () => { refused = true; });
   } catch (e) {
     reason = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     process.exitCode = 1;
   }
-  if (up || process.exitCode !== 1) return;
+  if (up || refused || process.exitCode !== 1) return;
   try {
     const r = guard.failed(reason || "IMPEX stopped before it was running");
     if (r === "restored") log("Self-heal: IMPEX failed to start twice with changed code, so the last good version of its code was put back. It starts again now.");
