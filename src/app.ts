@@ -75,6 +75,7 @@ import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
+import { SONG_DESCRIPTION, SONG_GROUP, songCall, SongDesk, songTool } from "./tools/builtin/song.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -1138,6 +1139,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
+  const songs = new SongDesk(); // the song each conversation is about, for "continue" and "no" (ADR-0378)
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...research.tools,
@@ -1146,7 +1148,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")), songTool(songs),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -1196,6 +1198,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
+  tools.describeGroup(SONG_GROUP, SONG_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1467,10 +1470,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     lessonsBlock: (objective) =>
       [experience.promptBlock(5), ...(config.selfImprove ? [insights.promptBlock(objective, 3), experience.similarBlock(objective, 2)] : [])].filter(Boolean).join("\n\n"),
-    onUserTurn: (sessionId, text) => {
+    onUserTurn: (sessionId, text, rejected) => {
       const previous = lastRecord.get(sessionId);
       // Michael says the last answer was wrong: review that task once this one has answered him.
-      if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
+      if (config.selfImprove && previous && (rejected || isCorrection(text))) corrected.set(sessionId, { record: previous, text });
     },
     onTaskRecord: (r) => {
       strategy.record(r); // never throws
@@ -1519,6 +1522,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     grants, // IMPEX may edit its own memory without asking
     autonomy,
+    firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()),
     preload: (objective) => groupsFor(objective, tools.groups()),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).

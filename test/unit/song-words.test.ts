@@ -1,0 +1,104 @@
+// Reading a message about a song (ADR-0378) and a mistyped word (ADR-0379). Every song here is in the public domain.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fits, hear, letters, songAsk, songFollowUp, songLines } from "../../src/shared/song-words.ts";
+import { meant, slips } from "../../src/shared/typos.ts";
+
+test("slips counts a missing, added or wrong letter and a swap of neighbours as one each", () => {
+  assert.equal(slips("lyrics", "lyrics"), 0);
+  assert.equal(slips("lyrcs", "lyrics"), 1);
+  assert.equal(slips("teh", "the"), 1);
+  assert.equal(slips("fiunish", "finish"), 1);
+  assert.equal(slips("fnihs", "finish"), 2);
+  assert.equal(slips("song", "calendar"), 3, "more than the limit is only said to be more");
+});
+
+test("meant finds the word a mistyped one was meant to be, and leaves every other word alone", () => {
+  const known = ["lyrics", "finish", "continue", "song", "songs", "the", "line", "reminder", "schedule"];
+  for (const [typed, want] of [["lyrcs", "lyrics"], ["fiunish", "finish"], ["contineu", "continue"], ["teh", "the"], ["sogn", "song"], ["remidner", "reminder"], ["shcedule", "schedule"], ["LYRICS", "lyrics"]] as const) assert.equal(meant(typed, known), want, typed);
+  // Real words one letter away are not typos of a short word, and a different first letter is another word.
+  for (const other of ["sing", "long", "live", "lime", "them", "then", "fine", "punish", "to", "x"]) assert.equal(meant(other, known), undefined, other);
+  assert.equal(meant("conract", ["contract", "contact"]), undefined, "two words are as near: not guessed");
+});
+
+const BALL = "take me out to the ball game";
+test("a message about a song: what it asks for, and the line in the person's own spelling", () => {
+  const asks: [string, string[], string, string][] = [
+    // The owner's own case (2026-12-22): the line first, then the request, both mistyped.
+    ["fiunish teh lyrics", ["take me oout to teh ball gmae"], "next", "take me oout to teh ball gmae"],
+    ["look up the lyrics", [BALL, "\\"], "lyrics", BALL],
+    ["finish the lyrics take me out to teh ball gmae", [], "next", "take me out to teh ball gmae"],
+    [`finish the lyrics: ${BALL}`, [], "next", BALL],
+    [`Can you finish the lyrics "${BALL}"`, [], "next", BALL],
+    ["finsh the lyrcs: oh say can you see", [], "next", "oh say can you see"],
+    ["complete this lyric: down in the valley the valley so low", [], "next", "down in the valley the valley so low"],
+    ["sing the rest of the song down in the valley", [], "next", "down in the valley"],
+    [`what song is this from ${BALL}`, [], "which", BALL],
+    ["whats the song that goes daisy daisy give me your answer do", [], "which", "daisy daisy give me your answer do"],
+    ["daisy daisy give me your answer do, what song is this?", [], "which", "daisy daisy give me your answer do"],
+    ["what song is this", [BALL], "which", BALL],
+    ["what song has the lyrics take me out with the crowd", [], "which", "take me out with the crowd"],
+    ["lyrics to let me call you sweetheart", [], "lyrics", "let me call you sweetheart"],
+    ["let me call you sweetheart lyrics", [], "lyrics", "let me call you sweetheart"],
+    ["finish the song", ["oh say can you see by the dawn's early light"], "next", "oh say can you see by the dawn's early light"],
+  ];
+  for (const [text, earlier, want, words] of asks) assert.deepEqual(songAsk(text, earlier), { want, words }, text);
+});
+
+test("nothing is looked up for another kind of request, for work of their own, or for more than the song", () => {
+  for (const [text, earlier] of [
+    ["finish the report"], ["continue"], ["what is the next step"], ["whats next"], ["what comes after the meeting"], ["whats the next line in the csv file"],
+    ["find the line that breaks the build"], ["complete the lines on the form"], ["tell me the words to say to my boss"],
+    ["play the song take me out to the ball game"], ["write the next verse of my song: i walk alone"], ["finish my song: i walk alone at night"],
+    ["write lyrics about the summer"], ["what does the song mean"], ["what song should i play at my wedding"], ["make a song list for the party"], ["songs like daisy bell"],
+    ["what song won the grammy in 2024"], ["what song did queen sing at live aid"], ["what song is number one right now"], ["who sang the national anthem at the super bowl"], ["who sings daisy bell"],
+    ["finish the lyrics and tell me who wrote it"], ["remind me to finish the song tomorrow"], ["finish the song", ["remind me at 5"]], ["finish the lyrics"], ["sing me a song"], ["lyrics"],
+  ] as [string, string[]?][]) assert.equal(songAsk(text, earlier), undefined, text);
+});
+
+test("a few words right after a song: the next line, or another song", () => {
+  for (const t of ["continue", "contineu", "next", "next line", "go on", "keep going", "the rest", "finish it", "and then?", "whats next", "more please", "finish the lyrics"]) assert.equal(songFollowUp(t), "next_line", t);
+  for (const t of ["no", "No.", "nope", "wrong", "wrogn song", "not that one", "that's wrong", "thats not it", "another one", "try again"]) assert.equal(songFollowUp(t), "other_song", t);
+  for (const t of ["", "ok", "yes", "thats right", "no thats right", "no thanks", "no it is by john smith", "what", "stop", "what's the weather", "next week remind me to call"]) assert.equal(songFollowUp(t), undefined, t);
+});
+
+const SONG = songLines(`[Chorus]
+Take me out to the ball game
+Take me out with the crowd
+Buy me some peanuts and Cracker Jack
+I don't care if I never get back
+
+Let me root, root, root for the home team
+If they don't win it's a shame
+For it's one, two, three strikes you're out
+At the old ball game
+https://example.com/more lyrics
+(Written by Jack Norworth)`);
+
+test("lines of a song leave out headings, credits and links", () => {
+  assert.equal(SONG.length, 8);
+  assert.equal(SONG[0], "Take me out to the ball game");
+  assert.equal(SONG[7], "At the old ball game");
+});
+
+test("words are found in a song however they are spelled, and the line that follows is known", () => {
+  const next = (words: string) => { const h = hear(words, SONG)!; return { fits: fits(words, h.score), next: SONG[h.line + 1], rest: h.rest }; };
+  assert.deepEqual(next("take me out to the ball game"), { fits: true, next: "Take me out with the crowd", rest: "" });
+  assert.deepEqual(next("tkae me oout to teh bal gmae"), { fits: true, next: "Take me out with the crowd", rest: "" });
+  assert.deepEqual(next("buy me some penuts an craker jack"), { fits: true, next: "I don't care if I never get back", rest: "" });
+  assert.deepEqual(next("if they dont win its a shame"), { fits: true, next: "For it's one, two, three strikes you're out", rest: "" });
+  // In the middle of a line: what is left of it comes first.
+  assert.deepEqual(next("buy me some peanuts"), { fits: true, next: "I don't care if I never get back", rest: "and Cracker Jack" });
+  // Two lines that do not follow each other, as people remember them.
+  assert.equal(next("take me out with the crowd, for its one two three strikes your out").next, "At the old ball game");
+});
+
+test("other words do not pass for this song, and a few letters have to match almost exactly", () => {
+  for (const words of ["i walk alone in the city at night", "we ate peanuts at the game yesterday", "daisy daisy give me your answer do", "let me root for you"]) {
+    const h = hear(words, SONG)!;
+    assert.equal(fits(words, h.score), false, `${words}: ${h.score.toFixed(2)}`);
+  }
+  assert.equal(letters("Every day, you’re cuz"), letters("everyday your because"));
+  assert.equal(hear("", SONG), undefined);
+  assert.equal(hear("take me out", []), undefined);
+});

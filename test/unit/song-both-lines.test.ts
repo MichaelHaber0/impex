@@ -1,0 +1,66 @@
+// "Finish the lyrics" on the owner's line and on the public line (ADR-0378, E-1520): the owner's own chat of 2026-12-22, with a
+// song in the public domain. A model that makes lyrics up is what these tests hand the lines; what comes out has to be the song.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { LINES, ownersLine, publicLine } from "./both-lines.ts";
+import { BALL_GAME, musicServices, type Services } from "./song-services.ts";
+
+const SONGS = [
+  { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 },
+  { title: "Crowd Song", artist: "Sampler", year: 2015, words: "Yeah we are here\nTake me out to the ball game\nTurn it up and sing it loud", texts: 3 },
+];
+const INVENTED = "Dancing all night with a glass of champagne, living the life in the pouring rain.";
+const web = (services: Services) => ({ fetch: services.fetch });
+const says = (...texts: string[]) => texts.map((text) => ({ text }));
+
+for (const [line, run] of LINES) {
+  test(`${line}: "fiunish teh lyrics" goes on with the real song, then "continue" and "no" stay on it`, async () => {
+    await run(says("Nice one.", INVENTED, INVENTED, INVENTED, INVENTED), async (ask, calls) => {
+      await ask("take me oout to teh ball gmae");
+      const before = calls.length;
+      assert.match(await ask("fiunish teh lyrics"), /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “Take me out with the crowd”\nAll the words: https:\/\/genius\.com/);
+      assert.equal(await ask("continue"), "Next: “Buy me some peanuts and Cracker Jack”");
+      assert.equal(await ask("contineu"), "Next: “I don't care if I never get back”");
+      assert.match(await ask("no"), /^Then it's “Crowd Song” by Sampler\. It goes on: “Turn it up and sing it loud”/);
+      assert.equal(calls.length, before, "no model was asked: the song's own text has the answer");
+    }, web(musicServices({ songs: SONGS })));
+  });
+
+  test(`${line}: a song that is not found is said so, whatever a model makes up`, async () => {
+    await run(says(INVENTED, INVENTED, INVENTED, INVENTED), async (ask, calls) => {
+      const reply = await ask("finish the lyrics take me out to the ball game");
+      assert.equal(reply, "I couldn't find that song for sure, and I won't make the words up. Who sings it, or what's another line from it?");
+      assert.deepEqual(calls[0]!.tools, ["find_song"], "a model may only try the same lookup");
+    }, web(musicServices({ songs: [] })));
+  });
+
+  test(`${line}: a model that recognises the song is believed only once the text has the words`, async () => {
+    const hidden = SONGS.map((s) => ({ ...s, searchable: false }));
+    const guess = (g: string) => ({ calls: [{ name: "find_song", input: { words: "take me out to the ball game", want: "next", guess: g } }] });
+    await run([guess("Nobody - Champagne Rain"), guess("The Bleachers - Take Me Out to the Ball Game")], async (ask, calls) => {
+      assert.match(await ask("finish the lyrics take me out to the ball game"), /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “Take me out with the crowd”/);
+      assert.equal(calls.length, 2);
+    }, web(musicServices({ songs: hidden })));
+  });
+
+  test(`${line}: other messages still go to a model with its usual tools`, async () => {
+    await run(says("The report is finished.", "Sure."), async (ask, calls) => {
+      assert.equal(await ask("finish the report about ball games"), "The report is finished.");
+      assert.ok(calls[0]!.tools.length > 3);
+      assert.equal(await ask("what's the next line in the file"), "Sure.");
+    }, web(musicServices({ songs: SONGS })));
+  });
+}
+
+test("public line: on a call no link is read out; the call from the chat gets it as a text", async () => {
+  await publicLine([], async (ask) => {
+    assert.equal(await ask("finish the lyrics take me out to the ball game", { voice: true }), "That's “Take Me Out to the Ball Game” by The Bleachers. It goes on: “Take me out with the crowd”");
+    assert.match(await ask("finish the lyrics take me out to the ball game", { voice: "line" }), /“Take me out with the crowd”\n\[text\]\nAll the words: https:/);
+  }, web(musicServices({ songs: SONGS })));
+});
+
+test("owner's line: a spoken reply has no link in it", async () => {
+  await ownersLine([], async (ask) => {
+    assert.equal(await ask("finish the lyrics take me out to the ball game", { spoken: true }), "That's “Take Me Out to the Ball Game” by The Bleachers. It goes on: “Take me out with the crowd”");
+  }, web(musicServices({ songs: SONGS })));
+});

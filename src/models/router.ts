@@ -867,8 +867,9 @@ export function createRouter(opts: RouterOptions): Router {
     };
     // Hard work (high effort, code) goes to the stronger free models first (bug B-17): a small model gives way even to a
     // stronger one that is being saved, whose allowance is best spent exactly here. Small models keep easy requests
-    // and remain the fallback. Never for a spoken or chit-chat answer (req.fast), where speed is the point.
-    const hard = !req.fast && (coding || req.effort === "high");
+    // and remain the fallback. Never for a spoken or chit-chat answer (req.fast), where speed is the point. A message a person
+    // typed is not easy because it is short (E-1521): `careful` gives it the same order, without the higher effort.
+    const hard = !req.fast && (coding || req.effort === "high" || req.careful === true);
     const weak = (c: CatalogEntry) => (hard && isFree(c) && isWeakModel(c.id) ? 1 : 0);
     const anyWeak = hard && candidates.some((c) => weak(c)) && candidates.some((c) => isFree(c) && !weak(c));
     // What past tasks of this kind showed (ADR-0252): a small nudge among the free models, never over the rules above.

@@ -1,0 +1,206 @@
+// Songs from the words people type (ADR-0378). Pure code for both lines: what a message about a song asks for, how well
+// half-remembered words fit a lyrics text, and which line comes next in it. The lookups are in tools/builtin/song.ts.
+// Nothing here makes up a word of a song: every line that is quoted comes out of a lyrics text that was looked up.
+import { meant } from "./typos.ts";
+
+// ------------------------------------------------------------------ what the message asks
+
+export interface SongAsk {
+  /** `next`: the words that follow; `which`: what song it is; `lyrics`: the words of a song (a title or a line was given). */
+  want: "next" | "which" | "lyrics";
+  /** The line or title in the person's own spelling. Never a model's version of it (E-1520). */
+  words: string;
+}
+
+/** Words that say the message is about a song. Nothing is looked up without one of them. */
+const SIGNAL = new Set(["lyrics", "lyric", "song", "songs", "tune", "verse", "chorus", "sings", "sang"]);
+const NEXT = new Set(["finish", "complete", "continue", "next", "rest", "remaining", "following", "missing", "after", "sing"]);
+/** Words of a request about a song that are not part of the song. Taking one too many off a line does no harm: it is matched loosely. */
+const ASKING = new Set([...SIGNAL, ...NEXT, ...("a actual all am any are at by can carry come comes could did do does exact find for from full get give go goes going google "
+  + "guess has have hey help hi how identify impex in is it its just know like line lines look me name named now of ok okay on or please pls plz recognize recognise remember s say says search send show some "
+  + "tell that thats the these this those to track try u up was wat what whats which who whole whos will with word words you your called").split(" ")]);
+/** The words a mistyped one is held against: "fiunish teh lyrcs". */
+const COMMAND = ["lyrics", "lyric", "finish", "continue", "complete", "verse", "chorus", "song", "songs", "next", "line", "lines", "the", "what", "which", "sings", "rest"];
+
+// Words of their own to write, a player, the meaning, or a question of fact ("what song won the Grammy in 2024"): work for a
+// model or another tool, never a lookup of words. Leaving one out too many costs a model call, not a wrong answer.
+const NOT_A_LOOKUP = /\b(?:write|wrote|written|compose[sd]?|make\s+up|rap|rhym\w+|rewrite|translat\w+|parody|original|(?:my|our)\s+(?:own\s+)?(?:\w+\s+)?(?:songs?|lyrics|verse|chorus|poem|track|album)|new\s+(?:verse|song|lyrics|chorus)|for\s+my|play(?:s|ed|ing|lists?)?|download\w*|mp3|spotify|volume|queue|record\w*|upload\w*|poem|essay|homework|meaning|means?|about\s+the\s+(?:song|lyrics)|remind|songs?\s+(?:list|should|for|about|like|similar)|grammys?|billboard|charts?|number\s+one|most\s+(?:popular|famous|streamed)|movie|film|episode|season\s+\d+|album|released?|came\s+out|commercial|trending|recommend\w*|suggest\w*|(?:19|20)\d\d)\b/i;
+/** "What song is THIS", "the song that GOES": the words that follow are words of the song, not a fact about it. */
+const POINTS_AT_WORDS = ["this", "that", "it", "goes", "go", "going", "says", "say", "line", "lines", "word", "words", "lyrics", "lyric", "verse", "chorus", "these", "those"];
+/** A second request behind the line needs a model as well. */
+const AND_MORE = /\s(?:and|then|also)\s+(?:then\s+|also\s+)?(?:tell|send|text|e-?mail|explain|translate|give|show|write|who|what|when|why|how|save|add|make)\b/i;
+/** An earlier message that asked for something is not a line of a song. */
+const A_REQUEST = /^\s*(?:(?:please|pls|can|could|would|will|hey|impex|you|u)[\s,]+)*(?:remind|send|e-?mail|text|call|set|add|delete|remove|open|check|cancel|schedule|book|buy|order|make|create|write|draft|search|look|find|show|tell|give|list|what|who|whom|when|where|why|how|which|is|are|do|does|did|can|could|should|will|would|yes|no|ok|okay|thanks|thank|hi|hello|hey|stop|continue)\b/i;
+
+interface Token { word: string; from: number; to: number }
+/** The words of a text and where they stand; a mistyped command word is read as the word it was meant to be. */
+function tokens(text: string): Token[] {
+  return [...text.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)].map((m) => {
+    const w = m[0].toLowerCase().replace(/['’]/g, "");
+    return { word: ASKING.has(w) ? w : meant(w, COMMAND) ?? w, from: m.index, to: m.index + m[0].length };
+  });
+}
+
+const trim = (s: string) => s.trim().replace(/^[\s"“”'‘’`(:;,.\-–—?!]+/, "").replace(/[\s"“”`()]+$/, "").trim();
+/** Enough of a line to look up. */
+export const enough = (s: string): boolean => (s.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) >= 2 && s.replace(/[^\p{L}\p{N}]+/gu, "").length >= 7;
+
+/**
+ * What a message asks about a song, or undefined when it asks something else, or for more than that (a model's job then).
+ * `earlier`: what the person wrote before it, oldest first. "Finish the lyrics" on its own is about the line they typed a
+ * moment ago, and it is that line that is looked up, never what a model made of it.
+ */
+export function songAsk(text: string, earlier: readonly string[] = []): SongAsk | undefined {
+  const found = read(text);
+  if (!found || AND_MORE.test(found.words)) return undefined;
+  if (enough(found.words)) return found;
+  if (/[\p{L}\p{N}]/u.test(found.words) && (found.words.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) > 1) return undefined;
+  for (const e of earlier.slice(-4).reverse()) {
+    const asked = read(e);
+    const words = asked ? asked.words : A_REQUEST.test(e) ? "" : trim(e);
+    if (enough(words) && words.length <= 400) return { want: found.want, words };
+  }
+  return undefined;
+}
+
+function read(text: string): SongAsk | undefined {
+  const t = text.trim();
+  if (!t || t.length > 600 || NOT_A_LOOKUP.test(t)) return undefined;
+  const list = tokens(t);
+  // The request in front of the line. A colon, a quote or a new line behind it says exactly where the line starts.
+  let head = 0;
+  let cut = false;
+  while (head < list.length && ASKING.has(list[head]!.word) && !cut) {
+    const gap = t.slice(list[head]!.to, list[head + 1]?.from ?? t.length);
+    head++;
+    cut = /[:"“\n]/.test(gap) && list.slice(0, head).some((x) => SIGNAL.has(x.word));
+  }
+  // And behind it: "..., what song is this?", "... lyrics". A comma or a full stop in front of the request says where the line ends.
+  let tail = list.length;
+  let stop = false;
+  while (tail > head && ASKING.has(list[tail - 1]!.word) && !stop) {
+    tail--;
+    stop = tail > 0 && /[,;:.?!"”\n]/.test(t.slice(list[tail - 1]!.to, list[tail]!.from)) && list.slice(tail).some((x) => SIGNAL.has(x.word));
+  }
+  const front = list.slice(0, head).map((x) => x.word);
+  const back = list.slice(tail).map((x) => x.word);
+  const inFront = front.some((w) => SIGNAL.has(w));
+  const behind = back.some((w) => SIGNAL.has(w));
+  if (!inFront && !behind) return undefined;
+  // Only the side that holds the request is taken off: "daisy daisy give me your answer do" keeps its first and last words.
+  const words = trim(t.slice(inFront ? list[head]?.from ?? t.length : 0, behind && !(inFront && cut) ? list[tail - 1]?.to ?? 0 : t.length));
+  const asked = [...(inFront ? front : []), ...(behind ? back : [])];
+  const has = (...w: string[]) => w.some((x) => asked.includes(x));
+  const want = asked.some((w) => NEXT.has(w)) ? "next" : has("song", "songs", "tune", "sings", "sang") && has("what", "whats", "wat", "which", "who", "whos", "name", "named", "guess", "identify", "find", "know", "recognize", "recognise") ? "which" : "lyrics";
+  // "Who sings bohemian rhapsody" is a question of fact about a title; a whole line is not a title.
+  if (has("sings", "sang") && !has("song", "lyrics") && (words.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 8) return undefined;
+  // "What song did queen sing at live aid" has words behind it that are not words of a song.
+  if (want === "which" && !cut && !behind && words && !has("sings", "sang", ...POINTS_AT_WORDS)) return undefined;
+  return { want, words };
+}
+
+const GO_ON = new Set("continue next line lines go on keep going more rest the finish finished it and then what whats is comes come after that this please pls plz one sing lyrics song of give me a ok okay now carry".split(" "));
+const NOT_IT = new Set("no nope nah wrong not thats that its it is isnt wasnt the this song one another other different right correct incorrect sorry false bro dude man lol but i meant mean another a try again".split(" "));
+
+/**
+ * What a few words mean right after a song was named or a line of it quoted: "continue", "next line", "the rest" ask for the
+ * next line, "no", "wrong song", "not that one" say it is another song. Undefined for anything longer or with a word of its own.
+ */
+export function songFollowUp(text: string): "next_line" | "other_song" | undefined {
+  const words = [...text.toLowerCase().matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)].map((m) => m[0].replace(/['’]/g, "")).map((w) => (GO_ON.has(w) || NOT_IT.has(w) ? w : meant(w, FOLLOWING) ?? w));
+  if (!words.length || words.length > 8) return undefined;
+  const has = (...w: string[]) => w.some((x) => words.includes(x));
+  if (words.every((w) => GO_ON.has(w)) && (has("continue", "next", "going", "more", "rest", "finish", "after", "sing", "then") || (has("go", "carry") && has("on")))) return "next_line";
+  if (words.every((w) => NOT_IT.has(w)) && has("no", "nope", "nah", "wrong", "not", "isnt", "wasnt", "another", "other", "different", "incorrect", "false", "again") && !(has("right", "correct") && !has("not", "isnt", "wasnt"))) return "other_song";
+  return undefined;
+}
+const FOLLOWING = ["continue", "finish", "wrong", "another", "different", "incorrect", "lyrics", "going", "please"];
+
+// ------------------------------------------------------------------ how well the words fit a song
+
+/** Sung or texted spellings of the same word. */
+const SAME: Record<string, string> = { cuz: "cause", cos: "cause", coz: "cause", cus: "cause", becuz: "cause", because: "cause", u: "you", ya: "you", ur: "your", youre: "your", r: "are", n: "and", til: "till", until: "till", gonna: "goingto", wanna: "wantto", gotta: "gotto", em: "them", luv: "love", thru: "through", tho: "though", nite: "night" };
+const LONGEST_ASKED = 300;
+const LONGEST_SONG = 12_000;
+
+const bare = (word: string): string => {
+  const w = word.normalize("NFKD").replace(/[\p{M}'’`´]+/gu, "").toLowerCase();
+  return SAME[w] ?? w;
+};
+const wordsOf = (text: string) => text.match(/[\p{L}\p{N}]+(?:['’`´][\p{L}]+)*/gu) ?? [];
+/** The letters of a text in one row: "every day" and "everyday" are the same then. */
+export const letters = (text: string): string => wordsOf(text).map(bare).join("");
+
+/** The lines of a lyrics text that are words of the song: no headings, credits, links or empty lines. */
+export function songLines(lyrics: string): string[] {
+  return lyrics.slice(0, LONGEST_SONG).split(/\r?\n/)
+    .map((l) => l.replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim())
+    .filter((l) => l && /\p{L}/u.test(l) && !/^[[(].*[\])]:?$/.test(l) && !/https?:|www\.|@|\.(?:com|net|org)\b/i.test(l) && l.length <= 200);
+}
+
+export interface Heard {
+  /** How well the words fit, 0 to 1 (1: letter for letter). */
+  score: number;
+  /** The line the words end in, and what follows them in that line ("" when they reach its end). */
+  line: number;
+  rest: string;
+}
+
+/** The place in a text whose letters come closest to `asked`: the least slips, and where that stretch ends (exclusive). */
+function closest(asked: string, text: string): { slips: number; end: number } {
+  const m = asked.length;
+  let row = Uint16Array.from({ length: m + 1 }, (_, j) => j), above = new Uint16Array(m + 1), before = new Uint16Array(m + 1);
+  let best = { slips: m, end: 0 };
+  for (let i = 1; i <= text.length; i++) {
+    [before, above, row] = [above, row, before];
+    row[0] = 0; // the stretch may start anywhere
+    const letter = text.charCodeAt(i - 1), previous = i > 1 ? text.charCodeAt(i - 2) : 0;
+    for (let j = 1; j <= m; j++) {
+      const a = asked.charCodeAt(j - 1);
+      let d = Math.min(above[j]! + 1, row[j - 1]! + 1, above[j - 1]! + (a === letter ? 0 : 1));
+      if (i > 1 && j > 1 && a === previous && asked.charCodeAt(j - 2) === letter) d = Math.min(d, before[j - 2]! + 1);
+      row[j] = d;
+    }
+    if (row[m]! < best.slips) best = { slips: row[m]!, end: i };
+  }
+  return best;
+}
+
+/** Where in a song the words are, however they were spelled; undefined when there is nothing to compare. */
+export function hear(words: string, lines: readonly string[]): Heard | undefined {
+  const asked = letters(words).slice(0, LONGEST_ASKED);
+  if (!asked || !lines.length) return undefined;
+  // The song in one row of letters, and for each word of it where it ends, in which line, and what is left of that line.
+  let row = "";
+  const ends: { at: number; line: number; rest: string }[] = [];
+  lines.forEach((l, line) => {
+    for (const m of l.matchAll(/[\p{L}\p{N}]+(?:['’`´][\p{L}]+)*/gu)) {
+      row += bare(m[0]);
+      ends.push({ at: row.length, line, rest: l.slice(m.index + m[0].length).replace(/^[\s,;:.\-–—!?"”)]+/, "") });
+    }
+  });
+  const place = (part: string) => {
+    const c = closest(part, row);
+    // The end falls in the middle of a word when that word was misspelled: the word it is in counts as said.
+    const end = ends.find((e) => e.at >= c.end - 1) ?? ends[ends.length - 1]!;
+    return { score: 1 - c.slips / part.length, line: end.line, rest: end.rest };
+  };
+  const whole = place(asked);
+  // Two halves in the wrong order, or a line left out in between: each part on its own, the last one says where we are.
+  const parts = words.split(/[,;/\n]+|\.{2,}|…/).map((p) => letters(p).slice(0, LONGEST_ASKED)).filter((p) => p.length >= 10);
+  if (parts.length < 2 || whole.score >= 0.85) return whole;
+  const each = parts.map((p) => ({ p, h: place(p) }));
+  const total = each.reduce((n, e) => n + e.p.length, 0);
+  const score = each.reduce((n, e) => n + e.h.score * e.p.length, 0) / total;
+  return score > whole.score ? { ...each[each.length - 1]!.h, score } : whole;
+}
+
+/**
+ * How well words have to fit before a song is named. Measured on 16 songs with half the words misspelled and one left out
+ * (docs/evals/song-lookup-2026-12-22.md): the right song scored 0.64 to 0.91, the closest wrong one 0.53 from 26 letters up,
+ * 0.58 from 16 and 0.75 from 10, so a short line has to fit almost exactly.
+ */
+export function fits(words: string, score: number): boolean {
+  const n = letters(words).length;
+  return score >= (n < 10 ? 1 : n < 16 ? 0.88 : n < 26 ? 0.72 : 0.62);
+}

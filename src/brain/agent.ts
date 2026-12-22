@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
+import { isSmallTalk } from "../shared/small-talk.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
@@ -128,6 +129,8 @@ export type TaskMode = "ultracode" | "deepcode";
 export interface TaskOptions {
   /** Spoken: ask the fastest models (ADR-0060). */
   fast?: boolean;
+  /** His own message, more than small talk: the stronger free models read it first (E-1521). */
+  careful?: boolean;
   /** Deep code (2026-11-26): the strongest coding models at full effort, and the task may not end until its code
    * changes are followed by passing checks (deepCodeGate). */
   deep?: boolean;
@@ -193,16 +196,32 @@ export interface TaskOptions {
   noResume?: boolean;
   /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
   askedFor?: string;
+  /** The message asks for exactly what one tool does: that call is made before any model is asked (ADR-0378). */
+  firstCall?: FirstCall;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
+
+/**
+ * A message that asks for exactly what one tool does, "finish the lyrics ..." (ADR-0378). The runtime makes the call itself, with
+ * his own words, and the tool's finished reply (`ToolOutput.answer`) is the answer. Without one a model may try to get there with
+ * that same tool; its own words are never the answer, because a made-up line reads exactly like a real one.
+ */
+export interface FirstCall {
+  name: string;
+  input: Record<string, unknown>;
+  /** What is said when neither the call nor the model came to a finished reply. */
+  otherwise: string;
+}
+/** Model calls such a task may take when the first call did not settle it. */
+const FIRST_CALL_TRIES = 3;
 
 export interface TaskResult {
   text: string;
   messages: ChatMessage[]; // new messages to append to the session, in order
   record: TaskRecord;
   notices: string[];
-  last: ModelResponse;
+  last?: ModelResponse; // unset when no model was asked (`firstCall`)
   stopReason: StopReason | "limit";
   tokens: TokenCounts;
   costUsd: number;
@@ -375,18 +394,7 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
 }
 const ACTS = /\b(?:send|reply|respond to|forward|draft|remind|schedule|reschedule|notify|book|pay|publish|post (?:it|this|that|on|to)|delete|cancel)\b|^\s*(?:please\s+)?(?:e-?mail|text|message)\b/i;
 
-// Greetings and thanks only, alone or a few together ("Thanks a lot!", "hey there", "hi, how are you?"): "ok", "cool" or "great" are
-// usually a go-ahead to an offer, which needs tools. Any other word makes it a request (E-408: only the one-word forms were
-// recognised, and "Thanks a lot!" sent every tool spec, about 4,400 tokens, to a model for nothing).
-const SOCIAL = "(?:hi|hey|hello|yo|hiya|howdy|thanks|thank you|thx|ty|cheers|good (?:morning|afternoon|evening|night)|how are you(?: doing| today)?|how'?s it going|what'?s up|that'?s all|that is all|that'?s it)";
-const SOCIAL_FILL = "(?:a lot|a ton|so much|very much|again|there|everyone|you|impex|jarvis|too|man|mate|buddy)";
-const SMALL_TALK = new RegExp(`^${SOCIAL}(?: ${SOCIAL_FILL})*(?:[,!.?\\s]+${SOCIAL}(?: ${SOCIAL_FILL})*)*[!.?\\s]*$`, "i");
-
-/** A message that is only a greeting or thanks: one cheap call, no tool specs. */
-export function isSmallTalk(objective: string): boolean {
-  const t = objective.trim();
-  return t.length > 0 && t.length <= 60 && SMALL_TALK.test(t);
-}
+export { isSmallTalk };
 
 /** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
 export function endsWithOffer(history: ChatMessage[]): boolean {
@@ -625,6 +633,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   let compactSpecs: { of: ToolSpec[]; list: ToolSpec[] } | undefined;
   const compactTools = () => {
+    if (only) return specs;
     if (compactSpecs?.of !== specs) {
       compactSpecs = { of: specs, list: buildCompact() };
       groupOrder = undefined;
@@ -942,7 +951,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return complete(messages, withTools);
   };
   const complete = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
-    ...(opts.fast ? { fast: true } : {}),
+    ...(opts.fast ? { fast: true } : opts.careful ? { careful: true } : {}),
     // ADR-0285 (E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
     // models first; a small model stays the fallback. "high" is the flag the router already reads for that (router.ts `hard`).
     effort: opts.deep || (!opts.fast && record.steps.length > 0) ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
@@ -1048,7 +1057,39 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     newMessages.splice(before);
     return undefined;
   };
+  // A task that began with one tool's call ends with that tool's finished reply, or with `otherwise` (ADR-0378).
+  let only = opts.firstCall;
+  let foundAnswer: string | undefined;
+  const endWith = (text: string): TaskResult => {
+    newMessages.push({ role: "assistant", text });
+    finish("done");
+    return { text, messages: withoutPictures(newMessages), record, notices, ...(last ? { last } : {}), stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+  };
   try {
+    if (only) {
+      signal.throwIfAborted();
+      const t0 = now();
+      const call: ToolCall = { id: randomUUID(), name: only.name, input: only.input };
+      const tool = opts.tools.get(call.name);
+      // Only a call that changes nothing is ever made unasked, and never against one of his rules.
+      if (tool?.risk !== "read_only" || opts.directives?.check({ tool: call.name, input: call.input, risk: "read_only", earlier: [] })) only = undefined;
+      else {
+        activate(call); // a model that goes on from here needs its description
+        const result = await opts.tools.execute(call, toolCtx);
+        const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0, risk: "read_only" };
+        addStep(step);
+        if (step.ok) okSteps += 1;
+        if (tool.untrustedOutput) { tainted = true; record.tainted = true; }
+        if (tool.vouchesForUrls && step.ok) for (const u of result.urls ?? []) knownUrls.add(u);
+        opts.onStep?.(step);
+        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
+        newMessages.push(
+          { role: "assistant", text: "", toolCalls: [call], internal: true },
+          { role: "tool", text: result.text, toolCallId: call.id, untrusted: tool.untrustedOutput === true, ...(result.isError ? { isError: true } : {}) },
+        );
+        if (step.ok && result.answer) return endWith(result.answer);
+      }
+    }
     if (localClock) {
       signal.throwIfAborted();
       const t0 = now();
@@ -1102,8 +1143,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         return { text: withDownloads(text), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
-      takeSteer();
+      if (takeSteer()) only = undefined; // he wrote something else in the meantime: an ordinary task from here on
+      if (only && record.modelCalls >= FIRST_CALL_TRIES) return endWith(only.otherwise);
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
+      if (only) specs = specs.filter((t) => t.name === only!.name);
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
       const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history);
@@ -1111,6 +1154,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       try {
         r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
       } catch (e) {
+        if (only && !signal.aborted && !(e instanceof ModelError && e.kind === "CANCELLED")) return endWith(only.otherwise);
         // No model could answer inside what this task has left to spend: that is the cost limit, reported as one (E-524).
         if (stoppedByTaskCap(e) && last) { costCapped = true; continue; } // with no answer yet there is nothing to return: the error says why
         throw e;
@@ -1118,6 +1162,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       account(r);
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
+      if (only && !wantsTools) return endWith(only.otherwise);
       // History must always carry a tool call's input as a plain object; a call whose arguments were not
       // valid JSON is stored with {} and answered with the parse error instead of being run.
       const cleaned = wantsTools ? r.toolCalls!.map(cleanCall) : [];
@@ -1637,8 +1682,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;
+        if (only && call.name === only.name && !result.isError && result.answer) foundAnswer = result.answer;
       }
       checkpoint();
+      if (foundAnswer !== undefined) return endWith(foundAnswer);
       // A playbook's research budget (E-45): at the budget the model is told once to make the result; at twice it, no more reads.
       const research = playbookResearch(objective, record.steps);
       if (research?.over && !researchNoted) {

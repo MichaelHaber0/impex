@@ -86,8 +86,13 @@ export interface CatalogEntry {
 export interface ModelRequest {
   /** How hard to think for this request (ADR-0061); falls back to the global policy. */
   effort?: import("../config/index.ts").Effort;
-  /** Michael is waiting on a spoken answer: the fastest free models first (2026-11-19). */
+  /** Michael is waiting on a spoken answer, or only said hello: the fastest free models first (2026-11-19). */
   fast?: boolean;
+  /**
+   * A message a person typed and waits for (E-1521): the small free models come after the stronger ones, at the same effort. They
+   * misread a mistyped or half-said message, and made up an answer to a question they did not know.
+   */
+  careful?: boolean;
   system: string;
   messages: ChatMessage[];
   maxTokens: number;

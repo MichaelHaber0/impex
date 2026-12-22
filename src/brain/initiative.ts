@@ -10,6 +10,7 @@
 // - A run nobody is watching (a scheduled job, a background goal session) cannot create new ones at all.
 // - Where its own ideas are allowed (ask, allow): at most a few a day, each written down with its reason and told.
 import { withoutSteer } from "./steer.ts";
+import { rejectsAnswer } from "../shared/common-sense.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
@@ -78,7 +79,8 @@ export function saidIn(text: string, history: ReadonlyArray<{ role: string; text
   // An answer to IMPEX's follow-up question ("Remind you of what?", "At what time?") continues the request before it,
   // so that one message counts too. Older ones do not: a reminder asked for three messages ago licensed a different
   // one now (B-32).
-  if (offer && /\?\s*$/.test(offer.text.trim())) {
+  // So does a correction: "no i said 5 pm" is still about the reminder he asked for (ADR-0379).
+  if (offer && (/\?\s*$/.test(offer.text.trim()) || rejectsAnswer(text))) {
     const before = earlier.slice(0, earlier.lastIndexOf(offer)).reverse().find((m) => m.role === "user");
     if (before) said.push(withoutSteer(before.text));
   }

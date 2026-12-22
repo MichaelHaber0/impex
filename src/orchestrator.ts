@@ -1,6 +1,6 @@
 import { runWithOrigin, saidIn } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, PROVIDER_NAMES, type ApprovalRequest, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
@@ -19,6 +19,8 @@ export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { STEER_PREFIX } from "./brain/agent.ts";
 import { withoutSteer } from "./brain/steer.ts";
+import { askedBefore, askedSomething, COMMON_SENSE, COMMON_SENSE_SHORT, LAST_ANSWER_WRONG, rejectsAnswer } from "./shared/common-sense.ts";
+import { isBanter } from "./shared/small-talk.ts";
 import { settleActions, wasCutOff } from "./brain/carry-on.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
@@ -85,7 +87,7 @@ const NO_EMAIL_LINE = "- Email is not connected in this setup: you have no email
 
 /** The static prompt for a setup with or without Gmail connected; `compact`: its small-window form (ADR-0282). */
 export function systemPromptFor(hasEmail: boolean, compact = false): string {
-  const prompt = compact ? COMPACT_SYSTEM_PROMPT : SYSTEM_PROMPT;
+  const prompt = compact ? `${COMPACT_SYSTEM_PROMPT}\n${COMMON_SENSE_SHORT}` : `${SYSTEM_PROMPT}\n\n${COMMON_SENSE}`;
   return hasEmail ? prompt : prompt.replace(EMAIL_LINE, NO_EMAIL_LINE);
 }
 
@@ -146,7 +148,8 @@ export interface Reply {
   text: string;
   /** Messages Michael sent while the task ran that arrived after its last step: the window sends them next (ADR-0095). */
   unanswered?: string[];
-  provider: ProviderId;
+  /** "impex" when no model was asked: a tool's own finished reply (ADR-0378). */
+  provider: ProviderId | "impex";
   model: string;
   stopReason: StopReason | "limit";
   status: TaskStatus;
@@ -255,11 +258,17 @@ export interface OrchestratorOptions {
   /** His own addresses and saved contacts: whom "me" and a name bind to, and addresses a task knows (E-256, E-131). */
   people?: PeopleBook;
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
-  /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
-  onUserTurn?: (sessionId: string, text: string) => void;
+  /** Told what Michael wrote before the task starts; `rejected`: it turns the previous answer down (a bare "no" too, ADR-0379). */
+  onUserTurn?: (sessionId: string, text: string, rejected: boolean) => void;
+  /**
+   * The call a message asks for by itself ("finish the lyrics ...", or "continue" right after a line of a song), worked out from
+   * his own words by code (ADR-0378). `said`: what he wrote before it, oldest first; `answered`: IMPEX's last reply.
+   */
+  firstCall?: (m: { sessionId: string; text: string; said: readonly string[]; answered: string }) => FirstCall | undefined;
   now?: () => number;
 }
 
+const RECENT_SAID = 30; // messages of the conversation in which a line he typed a moment ago is looked for
 const MEMORY_IN_PROMPT = 24; // with more than this, the standing instructions and the notes that match the request (ADR-0027)
 export { MEMORY_IN_PROMPT };
 
@@ -337,10 +346,12 @@ function continuingNote(objective: string, plan: Plan | undefined, afterStop = f
     : `Continuing: ${objective.slice(0, 300)}.${open} Michael's message below says to carry on with that task.`;
 }
 
-/** Short single-line chat with nothing that asks for a tool group: answered by the fastest models. */
+/**
+ * Small talk, a reaction or just his name: answered by the fastest models. Every other short message is a question or a request
+ * and goes to the stronger ones first (E-1521: "finish the lyrics", "no" and "who wrote ..." went to the smallest and were misread).
+ */
 export function isChitChat(text: string, wantedGroups: string[]): boolean {
-  const t = text.trim();
-  return t.length > 0 && t.length <= 80 && !/\n/.test(t) && wantedGroups.length === 0 && effortFor(t, {}) !== "high";
+  return wantedGroups.length === 0 && isBanter(text);
 }
 
 export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
@@ -351,6 +362,20 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
   const compactBase = opts.systemPrompt === undefined ? systemPromptFor(opts.tools.get("email_send") !== undefined, true) : undefined;
   // The last task's status and plan. The transcript supplies the objective and recoverable plan after a restart.
   const lastTasks = new Map<string, LastTask>();
+  /** What he wrote lately, oldest first, and what IMPEX answered last. */
+  const talkBefore = (session: Session) => ({
+    said: session.messages.slice(-RECENT_SAID).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)),
+    answered: session.messages.findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "",
+  });
+  const firstCallFor = (session: Session, text: string): FirstCall | undefined => {
+    if (!opts.firstCall) return undefined;
+    try {
+      return opts.firstCall({ sessionId: session.id, text, ...talkBefore(session) });
+    } catch (e) {
+      opts.logger.error("first_call_failed", { detail: e instanceof Error ? e.message : String(e) });
+      return undefined;
+    }
+  };
   return {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
@@ -363,11 +388,14 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const autonomy = autonomyNow();
       const previous = lastTasks.get(session.id);
       const taskStart = lastTaskStart(session.messages);
-      const continuing = taskStart >= 0 && (h.resume === true || isContinuation(text, previous));
+      const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep ? undefined : firstCallFor(session, text);
+      const continuing = !firstCall && taskStart >= 0 && (h.resume === true || isContinuation(text, previous));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
-      const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
-      const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : text;
+      const { said: saidBefore, answered } = talkBefore(session);
+      // "No", "that's not it", "no i meant ...": about the question before it, so it gets that question's notes and tools (ADR-0379).
+      const rejected = !continuing && !firstCall && !h.unattended && !h.carriedOn && Boolean(answered) && rejectsAnswer(text) && !askedSomething(answered);
+      const query = continuing ? `${objective}\n${answered.slice(0, 500)}` : rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : text;
       const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), objective) : undefined;
       const carried = plan && !checkCompletion(plan).ok ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
@@ -397,7 +425,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // The small-window form (ADR-0282): the same blocks that carry rules, without the method and the personality.
       const compactStatic = compactBase === undefined ? undefined : [compactBase, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
       if (!h.carriedOn) try {
-        opts.onUserTurn?.(session.id, text);
+        opts.onUserTurn?.(session.id, text, rejected);
       } catch (e) {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
@@ -454,11 +482,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: globalThis.fetch, sessionId: session.id });
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
+      const turnNote = continuing ? continuingNote(objective, carried, h.resume === true) : rejected ? LAST_ANSWER_WRONG : "";
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
-          system: [system, memory, continuing ? continuingNote(objective, carried, h.resume === true) : ""].filter(Boolean).join("\n\n"),
-          ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, continuing ? continuingNote(objective, carried, h.resume === true) : ""].filter(Boolean).join("\n\n") } : {}),
+          system: [system, memory, turnNote].filter(Boolean).join("\n\n"),
+          ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, turnNote].filter(Boolean).join("\n\n") } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,
           maxTokens: opts.maxTokens, sessionId: session.id, limits: deep ? deepLimits(opts.limits) : opts.limits, tasksFile: opts.tasksFile,
@@ -468,11 +497,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.images?.length ? { images: h.images } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
+          ...(firstCall ? { firstCall } : {}),
           ...(afterStop ? { afterStop: true } : {}),
           ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
           ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : {}),
           ...(h.noResume ? { noResume: true } : {}),
-          ...(h.spoken || chit ? { fast: true } : {}),
+          ...(h.spoken || chit ? { fast: true } : h.unattended ? {} : { careful: true }),
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
@@ -516,9 +546,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       session.messages.push(...r.messages.map((m) => (m.at ? m : { ...m, at }))); // append-only; each with its time
       save();
       return {
-        text: r.text,
-        provider: r.last.provider,
-        model: r.last.model,
+        text: firstCall && h.spoken ? r.text.replace(/\n[^\n]*https?:\/\/\S+\s*$/, "") : r.text, // no web address read out loud
+        provider: r.last?.provider ?? "impex",
+        model: r.last?.model ?? "looked up, no model",
         stopReason: r.stopReason,
         status: r.record.status,
         tokens: r.tokens,

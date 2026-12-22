@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CATALOG, isFree } from "../models/catalog.ts";
 import type { Accounts } from "./accounts.ts";
 import { DAY } from "./accounts.ts";
+import { isBanter } from "../shared/small-talk.ts";
 
 export interface ProviderPolicy {
   provider: string;
@@ -95,11 +96,18 @@ export function providerPolicies(raw?: unknown): { policies: ProviderPolicy[]; c
   return { policies: parsed.providers as ProviderPolicy[], candidates: [...builtIn.filter((c) => !listed.has(`${c.provider}\u0000${c.model}`)), ...parsed.models as Candidate[]] };
 }
 
-/** How hard a request looks, from the text alone (no model call). */
-export function complexity(text: string): "simple" | "complex" {
+/**
+ * How hard a request looks, from the text alone (no model call). Short is not simple: "no", "finish the lyrics" and "who wrote
+ * sapiens" need the whole conversation or real knowledge, and the smallest models misread them (E-1521). Only small talk is simple.
+ */
+export function complexity(text: string): "simple" | "normal" | "complex" {
   if (text.length > 600) return "complex";
-  return /\b(plan|analy[sz]e|compare|strategy|write (?:a|an) (?:report|essay|plan)|debug|code|step[- ]by[- ]step|research|explain why)\b/i.test(text) ? "complex" : "simple";
+  if (/\b(plan|analy[sz]e|compare|strategy|write (?:a|an) (?:report|essay|plan)|debug|code|step[- ]by[- ]step|research|explain why)\b/i.test(text)) return "complex";
+  return isBanter(text) ? "simple" : "normal";
 }
+
+/** An ordinary message goes to a strong model until that much of its allowance is used; the rest is kept for the hard ones. */
+const STRONG_FOR_ALL = 0.7;
 
 const SAFETY = 0.9;
 
@@ -153,12 +161,14 @@ export class ModelGate {
   /**
    * `exclude` holds providers and `provider/model` pairs not to try again in this turn. Candidates of the same tier are
    * tried least-used first (rotation, ADR-0175), so no single model or provider pool is emptied while others sit idle.
+   * `quick`: the person is waiting on a live call, so an ordinary message goes to the fast models first.
    */
-  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean }): Choice {
+  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean; quick?: boolean }): Choice {
     const s = this.settings();
     if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
     const now = this.now();
-    const want = complexity(req.text);
+    const hard = complexity(req.text);
+    const want = req.quick && hard === "normal" ? "simple" : hard;
     const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
       && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now && !req.exclude?.has(c.provider) && !req.exclude?.has(`${c.provider}/${c.model}`)
       && (this.cool.get(`${c.provider}/${c.model}`) ?? 0) <= now);
@@ -168,14 +178,15 @@ export class ModelGate {
         .map((c) => Math.max(this.breaker.get(c.provider)?.openUntil ?? 0, this.cool.get(`${c.provider}/${c.model}`) ?? 0)).filter((t) => t > now);
       return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later.", ...(back.length ? { retryAt: Math.min(...back) } : {}) };
     }
-    const preferred = want === "complex" ? "strong" : "efficient";
     // Same tier: the candidate with the most of its own allowance left goes first (the model's pool when it has one, else the provider's).
     const load = new Map(usable.map((c) => [c, this.load(c, now)]));
     const turns = (c: Candidate) => { const e = this.served.get(`${c.provider}/${c.model}`); return e && e.day === Math.floor(now / DAY) ? e.count : 0; };
     // Equal load (nothing has a pool of its own yet): the one asked least today goes first, so the models take turns.
     // A last-resort provider comes after every other one, whatever its tier or load.
     const last = (c: Candidate) => Number(this.lastResort(c.provider));
-    usable.sort((a, b) => last(a) - last(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
+    const place = (c: Candidate) => want === "simple" ? Number(c.tier === "strong") : want === "complex" ? Number(c.tier !== "strong")
+      : c.tier !== "strong" ? 1 : load.get(c)! < STRONG_FOR_ALL ? 0 : 2;
+    usable.sort((a, b) => last(a) - last(b) || place(a) - place(b) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
     const tokens = Math.max(1, Math.ceil(req.estTokens));
     // The user's allowance counts messages, not model calls: a turn's tool rounds, retries and planning call pass
     // countsRequest: false, so one message with two tool steps costs one request, not three. Tokens always count.

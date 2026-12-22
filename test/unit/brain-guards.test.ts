@@ -244,7 +244,7 @@ test("isChitChat: short single-line messages with no tool hint", () => {
 
 function orch(script: FakeStep[], over: Record<string, unknown> = {}) {
   const { router, opts, anthropic } = setup(script);
-  const seen: Array<{ fast?: boolean }> = [];
+  const seen: Array<{ fast?: boolean; careful?: boolean }> = [];
   const spy = Object.create(router) as Router;
   spy.complete = (req) => (seen.push(req), router.complete(req));
   const queries: string[] = [];
@@ -285,6 +285,15 @@ test("a short chat message goes to the fast lane; one with a tool hint does not"
   await o.handle(s, "lookup the price of x");
   assert.equal(seen[0]!.fast, true);
   assert.equal(seen[1]!.fast, undefined);
+});
+
+test("E-1521: a short question, a no and a half-said request are no small talk: the stronger models read them first", async () => {
+  const { o, seen } = orch([{ reply: "Harari." }, { reply: "Then who?" }, { reply: "Which song?" }, { reply: "Any time." }, { reply: "Done." }]);
+  const s = o.createSession();
+  for (const t of ["who wrote sapiens", "no", "what song is this", "thanks!"]) await o.handle(s, t);
+  assert.deepEqual(seen.map((r) => [r.fast, r.careful]), [[undefined, true], [undefined, true], [undefined, true], [true, undefined]]);
+  await o.handle(s, "who wrote sapiens", { spoken: true });
+  assert.deepEqual([seen[4]!.fast, seen[4]!.careful], [true, undefined], "on a call speed comes first");
 });
 
 // --- review fixes ---
