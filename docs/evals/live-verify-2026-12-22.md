@@ -14,6 +14,14 @@ that need a Groq key, a channel or the mail account cannot pass here. Command: `
 The notification row was run once on d00a93c: the goal finished and the inbox recorded it; it fails here only because no channel is
 configured. The everyday baseline on d00a93c for three jobs was 1 of 3 (two ran out of time); it was not run again.
 
+## The owner's PC, the same night
+Main c52ee8c, **without** this branch, with the PC's own free keys. Website FAIL (1,361 s): five of six picture searches failed ("Search is
+currently too busy"), the model wrote the credits by hand and the check failed them for good (E-1295); four specs refused on the way
+(E-1296). Both form and navigation flows passed in Chrome. Research FAIL (115 s): the right answer was refused because it linked the
+github.com page of a file read from raw.githubusercontent.com (E-1291, fixed in this branch), then PASS on the rerun.
+Asking Commons from the container showed a third fault: scaled pictures moved to thumb.wikimedia.org, which was refused (E-1297). After the
+fixes `site_image` alone saved 2 of 3 pictures live there; the third was turned away (HTTP 429). The whole website test was not run again.
+
 ## What it says
 - The faults were IMPEX's own in every failed run, not only weak models: refusals that did not say what was accepted, a check that
   repeated itself, an error word read as proof, a right answer discarded.

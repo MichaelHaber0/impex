@@ -337,7 +337,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Public service for other people (off)
   Added after the first live run (ADR-0271, ADR-0272, E-736, E-739, E-741, E-860, E-881..E-885): an automatic crawl (dead links, dead buttons, errors
   thrown by a click), Chrome's accessibility tree (not a screen reader), a fresh browser context per flow, `site_image` (free, licensed
-  Wikimedia Commons pictures with credits; stub-tested only), a build that loses a page or form the last one had is warned about and
+  Wikimedia Commons pictures with credits; a busy search is waited for or answered from a category; alone it saved 2 of 3 live), a build that loses a page or form the last one had is warned about and
   failed by `site_check` until it is back, a model's own form must be exercised by a flow, `custom.css` colour names the design system
   does not define are a major finding, and the spec may be sent as a JSON string.
 - Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):

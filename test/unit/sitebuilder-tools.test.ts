@@ -259,3 +259,35 @@ test("E-1287: a spec sent as text with one brace too many is built; one that was
     assert.match(r.text, /not valid JSON \(.*(position|end of JSON|JSON)/);
   }
 });
+
+test("E-1296: a spec whose only faults have one clear meaning is built as meant (the forms four live builds were refused for)", async () => {
+  const k = kit();
+  const out = await k.call("site_build", { spec: {
+    name: "Ember Roast",
+    contact: { hours: "Mon-Fri 7am-5pm\nSat 8am-2pm", source: "owner" },
+    pages: [
+      { slug: "index", title: "Home", sections: [
+        { type: "features", title: "Why us", items: [{ title: "Fresh", description: "Roasted every Tuesday." }] },
+        { type: "cta", title: "Taste it", actions: [{ label: "Shop", href: "shop.html" }] },
+      ] },
+      { slug: "shop", title: "Shop", sections: [{ type: "list", items: [{ name: "Yirgacheffe", price: "$22", description: "Floral and bright." }] }] },
+      { slug: "visit", title: "Visit", sections: [{ type: "info", groups: [{ title: "Find us", text: "12 Harbour Road\nDoor on the left" }] }] },
+    ],
+  } });
+  assert.notEqual(out.failed, true, out.text);
+  const ws = k.store.forTenant("owner").get(wsOf(out.text))!;
+  const page = (f: string) => ws.read(`site/${f}`).toString("utf8");
+  assert.match(page("index.html"), /Roasted every Tuesday/);
+  assert.match(page("shop.html"), /Floral and bright/);
+  assert.match(page("visit.html"), /12 Harbour Road[\s\S]*Door on the left/);
+  assert.match(page("visit.html"), /Find us/);
+});
+
+test("E-1296: nothing is guessed: two readings, or a real home page beside an \"index\" page, are still refused", async () => {
+  const k = kit();
+  const build = (sections: unknown[], more: unknown[] = []) => k.call("site_build", { spec: { name: "Ember Roast", pages: [{ slug: "", title: "Home", sections }, ...more] } });
+  const link = { label: "Shop", href: "#cta-1" };
+  assert.match((await build([{ type: "cta", actions: [link, link] }])).text, /Unrecognized key: "actions"/);
+  assert.match((await build([{ type: "features", items: [{ title: "Fresh", text: "Weekly.", description: "Daily." }] }])).text, /Unrecognized key: "description"/);
+  assert.match((await build([{ type: "text", body: "Hello there." }], [{ slug: "index", title: "Other", sections: [{ type: "text", body: "Hello again." }] }])).text, /"index" and "404" are reserved/);
+});
