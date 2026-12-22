@@ -13,7 +13,7 @@ rule is $0 and no new dependency, and a picture must never be passed off as the 
    extmetadata`, `iiurlwidth` for a thumbnail), bitmap results only. No key, no account, no paid service.
 2. **Licences**: only CC0, public domain, CC BY and CC BY-SA. NC, ND, non-free, unknown and missing licence metadata are
    skipped; CC BY and CC BY-SA also need an author and a licence link, or the result is skipped.
-3. **Network fence**: `https://commons.wikimedia.org` and `https://upload.wikimedia.org` only; every redirect is followed by
+3. **Network fence**: `https://commons.wikimedia.org`, `https://upload.wikimedia.org` and, since 2026-12-22, `https://thumb.wikimedia.org` (E-1297) only; every redirect is followed by
    hand and re-checked against the same list; no credentials, no user info, default port only; the fetch is the tool context's
    (injectable; tests use a stub). The answer is capped (1.5 MB), the picture at 2 MB on the wire.
 4. **The bytes decide**: JPEG, PNG or WebP by magic bytes, and the server's content type must agree; the real size is read from

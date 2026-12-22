@@ -104,3 +104,19 @@ test("a step first written as done needs at least one successful tool step in th
   assert.ok(applyPlanUpdate(undefined, plan, { okSteps: 1, openedAt: new Map() }).ok);
   assert.ok(applyPlanUpdate(undefined, plan).ok, "replaying a saved plan (no evidence given) is not re-judged");
 });
+
+test("E-1293: steps sent back without the others keep the others as they are; a renamed step is refused with the names of what is missing", () => {
+  const first = applyPlanUpdate(undefined, { goal: "Site", steps: [step("Gather facts", "done", "sample"), step("Build", "in_progress"), step("Package and report", "pending")] });
+  assert.ok(first.ok);
+  const some = applyPlanUpdate(first.plan, { steps: [step("Build", "done", "4 pages"), step("Gather facts", "done", "sample")] });
+  assert.ok(some.ok);
+  assert.deepEqual(some.plan.steps.map((s) => `${s.title}:${s.status}`), ["Gather facts:done", "Build:done", "Package and report:pending"], "in the plan's own order, nothing dropped");
+  assert.equal(some.plan.steps[0]!.note, "sample");
+  const renamed = applyPlanUpdate(first.plan, { steps: [step("Gather facts", "done", "sample"), step("Build", "done", "x"), step("Package", "done", "zip")] });
+  assert.ok(!renamed.ok);
+  assert.match(renamed.error, /Missing: 3\. "Package and report" \(pending\)/);
+  const numbered = applyPlanUpdate(first.plan, { steps: [{ ...step("Build", "in_progress"), after: [1] }] });
+  assert.ok(!numbered.ok, "a number in a shortened list is ambiguous");
+  const past = applyPlanUpdate(first.plan, { steps: [step("Gather facts", "skipped", "no")] });
+  assert.ok(!past.ok, "finished work still cannot be turned into skipped");
+});

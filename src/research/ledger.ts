@@ -4,7 +4,7 @@
 // source is not too old for what it claims. Two independent sites that agree make a conclusion strongly supported. What
 // the model labels an estimate or an assumption stays one. Everything else is unverified, and says why. The model never
 // grades its own work: a page that says "this is verified" changes nothing, because only quotes and domains count.
-import { assessSource, hostOf, isPrimaryFor, registrableDomain, type Credibility } from "./credibility.ts";
+import { assessSource, hostOf, isPrimaryFor, publisherOf, type Credibility } from "./credibility.ts";
 import { findDates, freshness, type Freshness } from "./dates.ts";
 
 export type ClaimKind = "fact" | "estimate" | "assumption";
@@ -72,6 +72,12 @@ function sameKey(a: string | undefined, b: string | undefined): boolean {
 
 /** The value stands in the quote as a whole token: "$5" is not in "$50 a month". */
 function hasValue(quote: string, value: string): boolean {
+  // "v26" is also written "v 26" (a page that styles the letter apart, seen live on nodejs.org, E-1281).
+  const spaced = /^\p{L}{1,2}\d/u.test(value) ? value.replace(/^(\p{L}+)/u, "$1 ") : undefined;
+  return hasToken(quote, value) || (spaced !== undefined && hasToken(quote, spaced));
+}
+
+function hasToken(quote: string, value: string): boolean {
   const tight = (t: string) => norm(t).replace(/\s+%/g, "%");
   const q = ` ${tight(quote)} `, v = tight(value);
   if (!v) return false;
@@ -159,21 +165,36 @@ export class Ledger {
     return source;
   }
 
+  /** The first source whose text really holds this quote (E-1289: a claim that forgot to name its source). */
+  sourceHolding(quote: string): LedgerSource | undefined {
+    const q = norm(quote);
+    return q.length >= 8 ? this.sources.find((s) => norm(s.text).includes(q)) : undefined;
+  }
+
   source(ref: number | string | undefined): LedgerSource | undefined {
     if (ref === undefined) return undefined;
     return typeof ref === "number" ? this.sources.find((s) => s.n === ref) : this.sources.find((s) => s.url === ref) ?? this.sources.find((s) => s.n === Number(ref));
   }
 
-  addClaim(input: ClaimInput): { claim: Claim; evaluation: Evaluated } {
+  /**
+   * Files a claim. The same statement from the same source filed again takes its old place when it says the same value or
+   * the earlier one had no real quote behind it, so a corrected retry replaces the failed one and the report lists it
+   * once (E-1289); two different values both stay, because that is a contradiction.
+   */
+  addClaim(input: ClaimInput): { claim: Claim; evaluation: Evaluated; again: boolean } {
     const src = this.source(input.source);
-    const claim: Claim = { ...input, n: this.claims.length + 1, kind: input.kind ?? "fact" };
+    const kind = input.kind ?? "fact";
+    const old = this.claims.findIndex((c) => c.kind === kind && c.sourceN === src?.n && norm(c.claim) === norm(input.claim)
+      && (c.value === input.value || (c.value && input.value && sameValue(c.value, input.value)) || (kind === "fact" && !c.quoteFound)));
+    const claim: Claim = { ...input, n: old >= 0 ? old + 1 : this.claims.length + 1, kind };
     if (src) {
       claim.sourceN = src.n;
       if (input.quote) claim.quoteFound = norm(src.text).includes(norm(input.quote)) && norm(input.quote).length >= 8;
       claim.primary = isPrimaryFor(src.url, input.about) && src.credibility.tier !== "community" && src.credibility.tier !== "social";
     }
-    this.claims.push(claim);
-    return { claim, evaluation: this.evaluate().find((e) => e.claim.n === claim.n)! };
+    if (old >= 0) this.claims[old] = claim;
+    else this.claims.push(claim);
+    return { claim, evaluation: this.evaluate().find((e) => e.claim.n === claim.n)!, again: old >= 0 };
   }
 
   /** Every claim with the label it has earned, given all the others. Recomputed each time: a later source can change it. */
@@ -224,7 +245,7 @@ export class Ledger {
         why.push(`contradicted by [${rival.sourceN}], which is weaker (${mine.credibility.tier} outweighs ${sourceOf(rival)!.credibility.tier}${claim.primary ? ", and it is the primary source" : ""})`);
       }
       // Independent agreement: other sites (not the same registrable domain) quoting the same value.
-      const independent = new Set([registrableDomain(mine.host), ...agreeing.map((o) => registrableDomain(sourceOf(o)!.host))]);
+      const independent = new Set([publisherOf(mine.url), ...agreeing.map((o) => publisherOf(sourceOf(o)!.url))]);
       const dateNote = mine.freshness.label === "undated" ? "the source gives no date" : mine.freshness.label === "dated" || mine.freshness.label === "old" ? `the source is from ${mine.published ?? mine.updated}` : "";
       if ((claim.primary || mine.credibility.score >= 85) && !(sensitive && (mine.freshness.label === "dated" || mine.freshness.label === "undated"))) {
         why.unshift(claim.primary ? "quoted from the primary source" : `quoted from a ${mine.credibility.tier} source`);
@@ -237,6 +258,11 @@ export class Ledger {
         why.unshift(`${independent.size} independent sites quote the same value`);
         if (dateNote) why.push(dateNote);
         return { claim, label: "strong", why, contradicts };
+      }
+      if (claim.primary) {
+        // Only the date is missing: the subject's own live page is what there is to say, with the day it was read (E-1292).
+        why.unshift(`on the subject's own site, but about something that changes and ${mine.freshness.label === "undated" ? "the page gives no date" : "the page is not recent"}`);
+        return { claim, label: "unverified", why, contradicts };
       }
       why.unshift(`one source of ${mine.credibility.tier} credibility (${mine.credibility.score}/100): not enough alone`);
       if (dateNote) why.push(dateNote);

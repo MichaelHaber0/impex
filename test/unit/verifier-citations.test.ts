@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unsupportedCitations } from "../../src/brain/verifier.ts";
+import { unsupportedCitations, withoutUnopened } from "../../src/brain/verifier.ts";
 
 const fetched = new Set([
   "https://standards.example/notice",
@@ -57,4 +57,29 @@ test("made-up citations are still unsupported", () => {
     "[the notice](https://standards.example/invented).",
     "**https://standards.example/invented**",
   ]) assert.equal(unsupportedCitations(answer, fetched), true, answer);
+});
+
+test("E-1291: a repository file and its raw copy are one document; another file or branch is not", () => {
+  const raw = new Set(["https://raw.githubusercontent.com/nodejs/Release/main/README.md"]);
+  assert.equal(unsupportedCitations("See https://github.com/nodejs/Release/blob/main/README.md#release-schedule.", raw), false);
+  assert.equal(unsupportedCitations("See https://github.com/nodejs/Release/blob/v1/README.md", raw), true);
+  assert.equal(unsupportedCitations("See https://github.com/nodejs/Release", raw), true);
+});
+
+test("E-1291: only the address that was never opened leaves the answer; the words and the real citations stay", () => {
+  const cases: Array<[string, string]> = [
+    ["Fact one ([notice](https://standards.example/notice)). More at [the hub](https://standards.example/invented).", "Fact one ([notice](https://standards.example/notice)). More at the hub (address left out: not opened)."],
+    ["See https://standards.example/notice and https://evil.example/x?d=1.", "See https://standards.example/notice and (address left out: not opened)."],
+    ["[f](https://en.wikipedia.org/wiki/Function_(mathematics)), **https://a.example/b**", "[f](https://en.wikipedia.org/wiki/Function_(mathematics)), **(address left out: not opened)**"],
+  ];
+  for (const [answer, want] of cases) {
+    const r = withoutUnopened(answer, fetched);
+    assert.equal(r.text, want);
+    assert.equal(r.cites, true);
+    assert.equal(unsupportedCitations(r.text, fetched), false);
+  }
+  assert.equal(withoutUnopened("See https://a.example/b", fetched).cites, false);
+  for (const odd of ["[https://a.example/b](https://standards.example/notice)", "[x](https://a.example/b \"t\")", "[x](https://a.example/(b)) end", "https://https://a.example"]) {
+    assert.equal(unsupportedCitations(withoutUnopened(odd, fetched).text, fetched), false, odd);
+  }
 });

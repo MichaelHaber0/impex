@@ -156,6 +156,9 @@ export function sharedAllowance(text: string): boolean {
   return /free-models-per-(?:day|min)|^(?:\d{3}: )?free usage limit reached\b|\b(?:for|across) all (?:the )?(?:free )?models\b|\bper (?:account|organi[sz]ation)\b|PerProject(?!PerModel)/i.test(text);
 }
 
+/** What a gateway says for any failure behind it: true of every refusal, so it says nothing about this one. */
+export const GATEWAY_WORDS = /^\s*provider returned error\.?\s*$/i;
+
 /** One model as the ledger knows it, for the Models page and the model_status tool. */
 export interface ModelUsage {
   key: string;
@@ -260,6 +263,8 @@ const DAY_PROBE_MS = 3_600_000; // out for the day and nobody said until when: l
 // A model that answered within the last day is only out for today, and is wanted right after its reset.
 const BARREN_AFTER = 8;
 const BARREN_SPAN_MS = 6 * 3_600_000;
+/** The refusal gives the figures its wait was worked out from. */
+const COUNTED = /\blimit:?\s*\d[\d,]*\s*,\s*used:?\s*\d/i;
 const SHARE = 0.7; // of a model's tokens per minute one request may take, so the next step need not wait a full minute
 // A smaller stored maxChars came from the old 413 ratchet, which went down to 4,000 for good (seen live on Groq): ignored at load.
 const MIN_STORED_MAX_CHARS = 12_000;
@@ -470,6 +475,12 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
         ms = Math.min(retry, MAX_REST_MS);
         // "Out for the day, come back in a minute" said again and again (seen live): believe the day, not the minute.
         if (window === "day" && s.streak > 0) ms = Math.max(ms, Math.min(DAY_PROBE_MS, 300_000 * 2 ** (s.streak - 1)));
+        // "Come back in a second", and refused again after that second (seen live on a busy free model: 13 refusals to one
+        // answer, E-1282): the word is not worth more tries than IMPEX's own count. A second request refused while the
+        // first word still holds says nothing new. The longer wait is IMPEX's guess, so it is not held as the provider's word.
+        // A refusal that shows its sum ("Limit 8000, Used 7405, Requested 1890", Groq) is believed every time.
+        const own = Math.min(MINUTE_BACKOFF_MS * 2 ** (s.streak - 1), 300_000);
+        if (window === "minute" && !COUNTED.test(r.message ?? "") && s.streak > 0 && s.restUntil > 0 && s.restUntil <= t && own > ms) { ms = own; hard = false; }
       }
       else if (window === "day") ms = DAY_PROBE_MS;
       else {

@@ -296,3 +296,9 @@ export function documentPlace(o: PlaceOptions, file: string): { ok: true; inWork
   const where = own.length ? "IMPEX's workspace (a relative path) or the user's Desktop, Documents or Downloads folder" : "IMPEX's workspace (a relative path)";
   return { ok: false, why: `Files are saved in ${where}, not ${file}. Save it there, then send, attach or publish it.` };
 }
+
+/** A document that does not exist yet, in IMPEX's own workspace (E-1284): the only file a tainted task saves on auto without asking. */
+export function newInWorkspace(o: PlaceOptions, file: string): boolean {
+  const place = documentPlace(o, file);
+  return place.ok && place.inWorkspace && !fs.existsSync(file);
+}

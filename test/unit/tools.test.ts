@@ -75,7 +75,7 @@ test("fetch_url returns status and readable text", async () => {
   assert.equal(typeof result === "string" ? undefined : result.source?.url, "https://example.com/");
   const out = typeof result === "string" ? result : result.text;
   assert.match(out, /^HTTP 200 text\/html/);
-  assert.match(out, /Hello World & more/);
+  assert.match(out, /Hello\nWorld & more/); // a heading and a paragraph are two lines (E-1281)
   assert.doesNotMatch(out, /evil|x\{\}/);
 });
 
@@ -83,7 +83,7 @@ test("only a successful readable page carries provenance and HTTP freshness meta
   const url = "https://archive.example/notice";
   const clock = () => Date.parse("2025-03-07T12:00:00Z");
   const missing = await fetchUrl.run({ url }, ctx({ now: clock, fetch: async () => new Response("old content", { status: 404 }) }));
-  assert.deepEqual(missing, { text: "HTTP 404 text/plain", failed: true });
+  assert.deepEqual(missing, { text: "HTTP 404 text/plain\nThere is no page at this address. Do not guess another one: read an address that a search result or a page you read shows, or search again.", failed: true });
   const found = await fetchUrl.run({ url }, ctx({ now: clock, fetch: async () => new Response("bulletin", {
     headers: { age: "86400", "last-modified": "Tue, 04 Mar 2025 12:00:00 GMT" },
   }) }));

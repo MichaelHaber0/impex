@@ -46,6 +46,28 @@ export const sectionSchema = z.discriminatedUnion("type", [
 ]);
 export type Section = z.infer<typeof sectionSchema>;
 
+interface JsonShape { type?: string; const?: unknown; enum?: unknown[]; properties?: Record<string, JsonShape>; required?: string[]; items?: JsonShape; oneOf?: JsonShape[]; anyOf?: JsonShape[] }
+const shapeOf = (s: JsonShape): string => {
+  if (s.enum) return s.enum.join("|");
+  if (s.type === "array") return `[${shapeOf(s.items ?? {}) || "text"}]`;
+  if (s.type === "object") return `{ ${Object.entries(s.properties ?? {}).map(([k, v]) => { const of = shapeOf(v); return `${k}${s.required?.includes(k) ? "" : "?"}${of ? `: ${of}` : ""}`; }).join(", ")} }`;
+  return s.type === "boolean" ? "true|false" : s.type === "integer" || s.type === "number" ? "number" : "";
+};
+
+/**
+ * The fields of each section type in one line each, read from the schema itself so they cannot drift (E-1285). Nothing told
+ * the model these: live it guessed the names one refused build after another.
+ */
+export function sectionFields(types?: ReadonlySet<string>): string[] {
+  const all = (z.toJSONSchema(sectionSchema, { io: "input" }) as JsonShape);
+  return (all.oneOf ?? all.anyOf ?? []).flatMap((s) => {
+    const { type, id: _id, title: _title, sample: _sample, ...rest } = s.properties ?? {};
+    const name = String(type?.const ?? type?.enum?.[0]);
+    if (types && !types.has(name)) return [];
+    return [`${name}: ${shapeOf({ type: "object", properties: rest, required: s.required ?? [] }).slice(2, -2)}`];
+  });
+}
+
 export const pageSchema = z.object({
   slug: z.string().max(40).refine((s) => s === "" || slugRe.test(s), "lowercase words joined by '-', or empty for the home page"),
   title: text(80),
@@ -95,6 +117,44 @@ export const appSchema = z.object({
     html: z.string().max(40_000).default("").describe("The view's markup (inside the app's <main>); labels on every field, buttons for actions. Its logic goes in assets/main.js, which site_build never overwrites."),
   }).strict()).min(1).max(10),
 }).strict();
+
+/**
+ * What a model wrote in another form with one clear meaning, put in the form the schema has (E-1296): live, four builds were
+ * refused for hours sent as one text, a home page called "index", `description` for an item's `text`, one button in `actions`
+ * and `title`/`text` for an info group. Nothing is dropped or guessed: a field with two readings stays as it is and is refused.
+ */
+export function tidySpec(v: unknown): unknown {
+  type Obj = Record<string, unknown>;
+  const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
+  const rename = (x: Obj, from: string, to: string): Obj => {
+    if (typeof x[from] !== "string" || x[to] !== undefined) return x;
+    const { [from]: said, ...rest } = x;
+    return { ...rest, [to]: said };
+  };
+  const each = (x: unknown, f: (o: Obj) => Obj): unknown => (Array.isArray(x) ? x.map((e) => (isObj(e) ? f(e) : e)) : x);
+  const lines = (t: string): string[] => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!isObj(v)) return v;
+  const spec: Obj = { ...v };
+  if (isObj(spec.contact) && typeof spec.contact.hours === "string" && spec.contact.hours.trim()) spec.contact = { ...spec.contact, hours: lines(spec.contact.hours) };
+  if (!Array.isArray(spec.pages)) return spec;
+  const home = spec.pages.some((p) => isObj(p) && p.slug === "");
+  spec.pages = each(spec.pages, (p) => ({
+    ...p,
+    ...(!home && p.slug === "index" ? { slug: "" } : {}),
+    ...(Array.isArray(p.sections) ? { sections: each(p.sections, (s) => {
+      if (s.type === "features" || s.type === "steps" || s.type === "list") return { ...s, ...(s.items !== undefined ? { items: each(s.items, (it) => rename(it, "description", "text")) } : {}) };
+      if (s.type === "cta" && s.action === undefined && Array.isArray(s.actions) && s.actions.length === 1) { const { actions, ...rest } = s; return { ...rest, action: (actions as unknown[])[0] }; }
+      if (s.type === "info" && s.groups !== undefined) return { ...s, groups: each(s.groups, (g) => {
+        const named = rename(g, "title", "label");
+        if (named.lines !== undefined || typeof named.text !== "string") return named;
+        const { text: said, ...rest } = named;
+        return { ...rest, lines: lines(said as string) };
+      }) };
+      return s;
+    }) } : {}),
+  }));
+  return spec;
+}
 
 /** The schema is chosen by `kind` before parsing, so an error names the real problem and not "Invalid input" (a union hides every issue). */
 export const specSchema = {

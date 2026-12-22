@@ -6,7 +6,7 @@ import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
-import { createLedger, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
+import { createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
 import { SLIM_BELOW, slimTools, tinyTools, toolsWithin } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
@@ -208,6 +208,16 @@ const TOO_LARGE_SAID = /Limit:?\s*(\d[\d,]*)\s*,\s*(?:Used:?\s*\d[\d,]*\s*,\s*)?
 const sameRefusal = (message: string, model: string) =>
   message.split(model).join("").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:req|chatcmpl)[-_][\w-]+/gi, "").trim();
 
+/** Who made a model, as far as its name says: two models of one maker share a backend and its limits. */
+const makerOf = (provider: string, id: string) => `${provider}/${id.includes("/") ? id.split("/")[0]! : id}`;
+
+/**
+ * Whether two models refusing with the same words shows that the request is at fault (E-1288). Two models of one maker
+ * share what they cannot do, and a gateway's "Provider returned error" is said for any failure behind it: only another
+ * provider saying it too counts. Live, one such pair ended a task in three seconds while other models were free.
+ */
+const provesRequestAtFault = (a: { provider: string; id: string }, b: { provider: string; id: string }, words: string) =>
+  GATEWAY_WORDS.test(words) ? a.provider !== b.provider : makerOf(a.provider, a.id) !== makerOf(b.provider, b.id);
 
 export const IMAGE_OMITTED = "[A picture was attached here, but the model answering cannot see images.]";
 
@@ -412,7 +422,7 @@ export function createRouter(opts: RouterOptions): Router {
   interface PerRequest {
     id: number;
     /** Free models that refused this request as a bad request, and how things stood for them before. */
-    refused: Array<{ key: string; why: string; streak: { kind: ErrorKind; n: number; reqId?: number } | undefined; cooldown: { until: number; hard: boolean } | undefined }>;
+    refused: Array<{ key: string; provider: string; id: string; why: string; streak: { kind: ErrorKind; n: number; reqId?: number } | undefined; cooldown: { until: number; hard: boolean } | undefined }>;
     /** A reply that was cut off before any text: given back only when no model does better. */
     cutOff?: ModelResponse;
     /** Models that refused this request for its size and cannot be sent it any smaller: not waited for, not asked again. */
@@ -654,7 +664,7 @@ export function createRouter(opts: RouterOptions): Router {
       if (err.kind === "BAD_REQUEST" && isFree(entry)) {
         const mine = forRequest(req);
         const why = sameRefusal(err.message, entry.id);
-        if (mine.refused.some((r) => r.why === why && r.key !== k)) {
+        if (mine.refused.some((r) => r.why === why && r.key !== k && provesRequestAtFault(r, entry, why))) {
           // Two models refused this request in the same words: the request is at fault (a broken message in its
           // history), not the models. Nobody is benched for it, and the caller gets the error to repair the request.
           for (const r of mine.refused) {
@@ -668,7 +678,7 @@ export function createRouter(opts: RouterOptions): Router {
           if (req.privateWorkspace) err.message = `The model provider rejected the engineering request (${err.kind}).`;
           throw err;
         }
-        mine.refused.push({ key: k, why, streak: streaks.get(k), cooldown: modelCooldowns.get(k) });
+        mine.refused.push({ key: k, provider: entry.provider, id: entry.id, why, streak: streaks.get(k), cooldown: modelCooldowns.get(k) });
         if (!req.signal?.aborted) safely("health", () => outcome(entry, false, err.kind, mine.id, taskClass(req)));
         const cur = modelCooldowns.get(k);
         if (!cur || cur.until < now() + 60_000) modelCooldowns.set(k, { until: now() + 60_000, hard: false });

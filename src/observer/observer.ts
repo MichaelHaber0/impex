@@ -14,6 +14,7 @@ import { imapCriteria, withImap, type ImapConnect } from "./imap.ts";
 import { KINDS, pairingFields, parsePairing, type ObserverKind, type PairingFields } from "./pairing.ts";
 import { PRESETS, expandView, findPreset, isHostname, nextLink, summarizeRows, type ApiPreset, type ViewDef } from "./presets.ts";
 import { qrSvg } from "./qr.ts";
+import { htmlToText } from "../shared/html.ts";
 
 const TTL = 15 * 60_000;
 const MAX_PENDING = 64;
@@ -206,7 +207,7 @@ export function createObserver(o: {
     const reply = await observerGet({ url, ...(token ? { headers: credentialHeaders(s, token), secret: token } : {}), signal, ...(o.fetch ? { fetch: o.fetch } : {}), title: s.title });
     worked(s.id);
     try { return trim(JSON.stringify(JSON.parse(reply.text))); } catch { /* not JSON: shown as plain text */ }
-    return trim(reply.text.replace(/<(?:script|style)[\s\S]*?<\/(?:script|style)>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
+    return trim(htmlToText(reply.text));
   }
 
   async function readMail(s: ObserverSource, q: ReadInput, signal: AbortSignal): Promise<string> {

@@ -53,7 +53,8 @@ const image = (b: Buffer, type = "image/png") => () => new Response(new Uint8Arr
 
 function kit() {
   const store = new WorkspaceStore({ root: tmp() });
-  const tools = siteTools({ store, tenant: "owner", now: () => NOW });
+  const waits: number[] = [];
+  const tools = siteTools({ store, tenant: "owner", now: () => NOW, pause: async (ms) => { waits.push(ms); } });
   const byName = new Map(tools.map((t) => [t.name, t]));
   const call = async (name: string, input: Record<string, unknown>, fetchFn?: typeof globalThis.fetch): Promise<ToolOutput> => {
     const tool = byName.get(name)! as Tool<unknown>;
@@ -61,7 +62,7 @@ function kit() {
     const out = await tool.run(tool.input.parse(input), ctx);
     return typeof out === "string" ? { text: out } : out;
   };
-  return { store, tools, call };
+  return { store, tools, call, waits };
 }
 async function siteWs(k: ReturnType<typeof kit>) {
   const built = await k.call("site_build", { spec: bistro() });
@@ -250,6 +251,112 @@ test("E-736: a site with a credited stock picture passes the full browser check 
   assert.deepEqual(r.findings.filter((f) => f.severity === "blocker" || f.severity === "major").map((f) => `${f.id} ${f.page}: ${f.message}`), []);
   const { reportMarkdown } = await import("../../src/sitebuilder/check.ts");
   assert.match(reportMarkdown(r), /assets\/img\/loaf\.png is a STOCK picture from Wikimedia Commons/);
+});
+
+// ---------------------------------------------------------------- a busy Commons, and credits written by hand (E-1295)
+
+const BUSY = JSON.stringify({ error: { code: "cirrussearch-too-busy-error", info: "Search is currently too busy. Please try again later." } });
+
+test("E-1295: a search Commons turns away as busy is asked again after a wait, and the picture is saved", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const answers = [() => json(BUSY)(), () => new Response("You are making too many requests to the API.", { status: 429, headers: { "retry-after": "11" } }), () => json(SEARCH)()];
+  const s = stub({ [API]: (url) => (url.includes("generator=search") ? answers.shift()!() : json("{}")()), [RYE]: image(png(1200, 750)) });
+  const out = await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  assert.match(out.text, /^Saved site\/assets\/img\//);
+  assert.deepEqual(k.waits, [3_000, 11_000], "its own wait first, then what the server asked for");
+});
+
+test("E-1295: a search that stays busy ends inside the time limit, says to go on without the picture, and the next one asks once", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const s = stub({ [API]: json(BUSY) });
+  const ask = { workspace: wid, query: "coffee beans", alt: "Roasted coffee beans in a sack" };
+  await assert.rejects(k.call("site_image", ask, s.fetch), /too busy.*rate limit, asked 4 times[\s\S]*leave the image field out[\s\S]*do not write assets\/img\/credits\.json by hand/i);
+  assert.ok(k.waits.reduce((a, b) => a + b, 0) <= 45_000);
+  await assert.rejects(k.call("site_image", ask, s.fetch), /asked 1 time\)/);
+  const searches = (x: { calls: Call[] }) => x.calls.filter((c) => c.url.includes("generator=search")).length;
+  assert.equal(searches(s), 5);
+  assert.equal(s.calls.length, 7, "and the category once per call");
+  const long = stub({ [API]: () => new Response("slow down", { status: 429, headers: { "retry-after": "3600" } }) });
+  const k2 = kit(); const w2 = (await siteWs(k2)).wid;
+  await assert.rejects(k2.call("site_image", { ...ask, workspace: w2 }, long.fetch), /HTTP 429/);
+  assert.deepEqual(k2.waits, [], "an hour is not waited for");
+  // Any other error is an answer, not a busy sign: asked once.
+  const bad = stub({ [API]: json(JSON.stringify({ error: { code: "badvalue", info: "Unrecognized value." } })) });
+  const k3 = kit(); const w3 = (await siteWs(k3)).wid;
+  await assert.rejects(k3.call("site_image", { ...ask, workspace: w3 }, bad.fetch), /Unrecognized value/);
+  assert.equal(bad.calls.length, 1);
+});
+
+test("E-1295: while the search is busy the picture comes from the Commons category of those words, and the model is told so", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const files = JSON.parse(SEARCH) as { query: { pages: unknown } };
+  const asked: string[] = [];
+  const s = stub({ [API]: (url) => {
+    const p = new URL(url).searchParams;
+    if (p.get("generator") === "search") return json(BUSY)();
+    if (p.get("list") === "prefixsearch") { asked.push(p.get("pssearch")!); return json(JSON.stringify({ query: { prefixsearch: p.get("pssearch") === "Category:sourdough bread" ? [{ title: "Category:Sourdough bread" }] : [] } }))(); }
+    assert.equal(p.get("gcmtitle"), "Category:Sourdough bread");
+    return json(JSON.stringify(files))();
+  }, [RYE]: image(png(1200, 750)), [PD]: image(png(1200, 750)) });
+  const out = await k.call("site_image", { workspace: wid, query: "sourdough bread interior", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  assert.match(out.text, /^Saved site\/assets\/img\/[\s\S]*search is busy, so this came from its category "Sourdough bread": the picture is called "/);
+  assert.deepEqual(asked, ["Category:sourdough bread interior", "Category:sourdough bread"]);
+  assert.deepEqual(k.waits, []);
+  assert.doesNotMatch((await k.call("site_check", { workspace: wid, staticOnly: true })).text, /picture-credit-altered/, "sealed like any other");
+});
+
+test("E-1297: a picture on thumb.wikimedia.org, where Commons serves scaled pictures since 2026, is saved; its look-alikes are not contacted", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const moved = SEARCH.replaceAll("https://upload.wikimedia.org/", "https://thumb.wikimedia.org/");
+  assert.notEqual(moved, SEARCH);
+  const s = stub({ [API]: json(moved), "https://thumb.wikimedia.org/": image(png(1200, 750)) });
+  assert.match((await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch)).text, /^Saved site\/assets\/img\//);
+  for (const url of ["https://thumb.wikimedia.org.evil.example/x.png", "https://xthumb.wikimedia.org/x.png", "http://thumb.wikimedia.org/x.png"]) {
+    const f = stub({ "": image(png(640, 400)) });
+    await assert.rejects(fetchAllowed(f.fetch, url, { maxBytes: 1e6, accept: "image/png" }), /Refused to contact/);
+    assert.equal(f.calls.length, 0);
+  }
+  // A picture host that says "not now" is not asked for every other result.
+  const busy = stub({ [API]: json(moved), "https://thumb.wikimedia.org/": () => new Response("slow down", { status: 429 }) });
+  await assert.rejects(k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, busy.fetch), /HTTP 429/);
+  assert.ok(busy.calls.length <= 3, String(busy.calls.length));
+});
+
+test("E-1295: a site failed for hand-written picture credits says how to get out, and a build without those pictures does", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  const file = "site/assets/img/credits.json";
+  const doc = JSON.parse(ws.read(file).toString()) as { pictures: Array<Record<string, unknown>> };
+  doc.pictures.push({ ...doc.pictures[0]!, file: "assets/img/pour-over.jpg" });
+  ws.write(file, JSON.stringify(doc)); ws.write("site/assets/img/pour-over.jpg", png(800, 500));
+  const check = async () => (await k.call("site_check", { workspace: wid, staticOnly: true })).text;
+  const failed = await check();
+  assert.match(failed, /picture-credit-altered[\s\S]*Not saved by site_image: assets\/img\/pour-over\.jpg\. Editing credits\.json cannot fix that\. Run site_build again/);
+  assert.doesNotMatch(failed, /back as site_image wrote it/, "it never wrote this one");
+  const again = await k.call("site_build", { workspace: wid, spec: bistro() });
+  assert.match(again.text, /Taken out with their hand-written credits.*pour-over\.jpg/);
+  assert.equal(ws.exists("site/assets/img/pour-over.jpg"), false);
+  assert.deepEqual(parseCredits(ws.read(file).toString()).map((c) => c.file), ["assets/img/sourdough-bread.png"], "the recorded one stays");
+  assert.doesNotMatch(await check(), /picture-credit-altered/);
+});
+
+test("E-1295: a hand-written credit of a picture the site still shows keeps failing the check", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  ws.write("site/assets/img/shop.png", png(800, 500));
+  ws.write("site/assets/img/credits.json", JSON.stringify({ note: "x", pictures: [{ file: "assets/img/shop.png", title: "Shop", author: "A", licence: "CC0", licenceName: "CC0", licenceUrl: "", source: "https://commons.wikimedia.org/wiki/File:Shop.png" }] }));
+  const spec = bistro() as unknown as { pages: Array<{ sections: unknown[] }> };
+  spec.pages[0]!.sections.push({ type: "gallery", title: "Pictures", images: [{ src: "assets/img/shop.png", alt: "A shop counter", width: 800, height: 500 }] });
+  const built = await k.call("site_build", { workspace: wid, spec });
+  assert.notEqual(built.failed, true, built.text);
+  assert.equal(ws.exists("site/assets/img/shop.png"), true);
+  assert.match((await k.call("site_check", { workspace: wid, staticOnly: true })).text, /\[major\] picture-credit-altered/);
 });
 
 // ---------------------------------------------------------------- the credit seal (E-894 remainder)

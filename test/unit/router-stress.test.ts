@@ -311,3 +311,29 @@ test("stress: 400 requests against providers failing in every way, with one heal
     assert.ok(calls.flaky < REQUESTS * 4, `seed ${seed}: ${calls.flaky} calls to failing providers`);
   }
 });
+
+// ---------- E-1288: a gateway's stock words for any failure are not proof that the request is at fault ----------
+
+const gatewayRefusal = (raw?: string) => json({ error: { message: "Provider returned error", code: 400, ...(raw ? { metadata: { raw, provider_name: "Host" } } : {}) } }, 400);
+
+test("E-1288 two models behind one gateway refusing with 'Provider returned error': the next model still answers", async () => {
+  const gate = endpoint("openrouter", () => gatewayRefusal());
+  const { router } = setup([on("openrouter", "maker-a/x:free"), on("openrouter", "maker-b/y:free"), oss120], [gate.adapter, replies("groq")]);
+  assert.equal((await router.complete(req())).text, "groq-0");
+  assert.equal(gate.calls.n, 2);
+});
+
+test("E-1288 two models of one maker refusing alike share a backend: another maker's model is still asked", async () => {
+  const gate = endpoint("openrouter", () => json({ error: { message: "tools is required", code: 400 } }, 400));
+  const { router } = setup([on("openrouter", "maker/x:free"), on("openrouter", "maker/y:free"), oss120], [gate.adapter, replies("groq")]);
+  assert.equal((await router.complete(req())).text, "groq-0");
+});
+
+test("E-1288 the reason the model's own host gave is kept, and the same reason twice still means the request is at fault", async () => {
+  const gate = endpoint("openrouter", () => gatewayRefusal(JSON.stringify({ error: { message: "messages[3]: tool result without a tool call" } })));
+  const { router } = setup([on("openrouter", "maker-a/x:free"), on("openrouter", "maker-b/y:free"), oss120], [gate.adapter, replies("groq")]);
+  await assert.rejects(router.complete(req()), (e) => e instanceof ModelError && e.kind === "BAD_REQUEST" && /tool result without a tool call/.test(e.message));
+  const long = endpoint("openrouter", () => gatewayRefusal("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens"));
+  const r = await setup([on("openrouter", "maker-a/x:free"), oss120], [long.adapter, replies("groq")]).router.complete(req());
+  assert.equal(r.attempts[0]?.errorKind, "TOO_LARGE");
+});

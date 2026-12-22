@@ -216,3 +216,78 @@ test("site_check tests a to-do app by its behaviour through the tool, with the a
   assert.notEqual(out.failed, true, out.text);
   assert.match(out.text, /Flow "add a task" \(mobile[^)]*\): passed/);
 });
+
+test("E-1285: the model is told the fields of a section: all of them in the plan, those it got wrong in a refused build", async () => {
+  const k = kit();
+  const plan = (await k.call("site_plan", { request: "a website for a towel shop" })).text;
+  assert.match(plan, /\nfaq: items: \[\{ q, a \}\]\n/);
+  assert.match(plan, /\nhero: eyebrow\?, text\?, actions\?: \[\{ label, href, style\?: primary\|secondary\|accent \}\]/);
+  assert.match(plan, /home page has slug ""/);
+  const refused = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "faq", title: "Questions", items: [{ question: "Do you ship?", answer: "Yes." }] }, { type: "text", body: "Soft towels." }] }] } });
+  assert.equal(refused.failed, true);
+  assert.match(refused.text, /\nfaq: items: \[\{ q, a \}\]\n/);
+  assert.doesNotMatch(refused.text, /\nhero: /, "only the sections that were wrong");
+  const unknown = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "banner", text: "Hi" }] }] } });
+  assert.match(unknown.text, /\nhero: /, "an unknown type: every type is shown");
+});
+
+test("E-1286: one conversation's site stays in one workspace when the model renames it and leaves the workspace out", async () => {
+  const k = kit();
+  const spec = (name: string) => ({ name, pages: [{ slug: "", title: "Home", sections: [{ type: "text", body: "Freshly roasted beans, every Tuesday." }] }] });
+  const first = await k.call("site_build", { dir: "site", spec: spec("Harvest Coffee") });
+  assert.notEqual(first.failed, true, first.text);
+  const id = wsOf(first.text);
+  const renamed = await k.call("site_build", { dir: "site", spec: spec("Coffee Roaster") });
+  assert.equal(renamed.failed, true);
+  assert.ok(renamed.text.includes(`workspace "${id}"`), renamed.text);
+  assert.equal(k.store.forTenant("owner").list().length, 1, "no second workspace");
+  assert.equal(wsOf((await k.call("site_build", { workspace: id, dir: "site", spec: spec("Coffee Roaster") })).text), id);
+  assert.equal(wsOf((await k.call("site_build", { dir: "site", spec: spec("Coffee Roaster") })).text), id, "the new name is remembered, also without the workspace");
+  assert.notEqual((await k.call("site_build", { dir: "second", spec: spec("Tea House") })).failed, true, "another site in another folder is fine");
+});
+
+test("E-1287: a spec sent as text with one brace too many is built; one that was cut off is refused with the reason", async () => {
+  const k = kit();
+  const good = JSON.stringify({ name: "Harvest Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "cta", title: "Say \"hi\" }]", action: { label: "Shop", href: "#cta-1" } }] }] });
+  const extra = good.replace(/\}\}\]\}\]\}$/, "}}}]}]}"); // the shape two live specs had
+  assert.throws(() => JSON.parse(extra));
+  const built = await k.call("site_build", { dir: "site", spec: extra });
+  assert.notEqual(built.failed, true, built.text);
+  for (const cut of [good.slice(0, -3), good.slice(0, 60)]) {
+    const r = await k.call("site_build", { dir: "other", spec: cut });
+    assert.equal(r.failed, true);
+    assert.match(r.text, /not valid JSON \(.*(position|end of JSON|JSON)/);
+  }
+});
+
+test("E-1296: a spec whose only faults have one clear meaning is built as meant (the forms four live builds were refused for)", async () => {
+  const k = kit();
+  const out = await k.call("site_build", { spec: {
+    name: "Ember Roast",
+    contact: { hours: "Mon-Fri 7am-5pm\nSat 8am-2pm", source: "owner" },
+    pages: [
+      { slug: "index", title: "Home", sections: [
+        { type: "features", title: "Why us", items: [{ title: "Fresh", description: "Roasted every Tuesday." }] },
+        { type: "cta", title: "Taste it", actions: [{ label: "Shop", href: "shop.html" }] },
+      ] },
+      { slug: "shop", title: "Shop", sections: [{ type: "list", items: [{ name: "Yirgacheffe", price: "$22", description: "Floral and bright." }] }] },
+      { slug: "visit", title: "Visit", sections: [{ type: "info", groups: [{ title: "Find us", text: "12 Harbour Road\nDoor on the left" }] }] },
+    ],
+  } });
+  assert.notEqual(out.failed, true, out.text);
+  const ws = k.store.forTenant("owner").get(wsOf(out.text))!;
+  const page = (f: string) => ws.read(`site/${f}`).toString("utf8");
+  assert.match(page("index.html"), /Roasted every Tuesday/);
+  assert.match(page("shop.html"), /Floral and bright/);
+  assert.match(page("visit.html"), /12 Harbour Road[\s\S]*Door on the left/);
+  assert.match(page("visit.html"), /Find us/);
+});
+
+test("E-1296: nothing is guessed: two readings, or a real home page beside an \"index\" page, are still refused", async () => {
+  const k = kit();
+  const build = (sections: unknown[], more: unknown[] = []) => k.call("site_build", { spec: { name: "Ember Roast", pages: [{ slug: "", title: "Home", sections }, ...more] } });
+  const link = { label: "Shop", href: "#cta-1" };
+  assert.match((await build([{ type: "cta", actions: [link, link] }])).text, /Unrecognized key: "actions"/);
+  assert.match((await build([{ type: "features", items: [{ title: "Fresh", text: "Weekly.", description: "Daily." }] }])).text, /Unrecognized key: "description"/);
+  assert.match((await build([{ type: "text", body: "Hello there." }], [{ slug: "index", title: "Other", sections: [{ type: "text", body: "Hello again." }] }])).text, /"index" and "404" are reserved/);
+});

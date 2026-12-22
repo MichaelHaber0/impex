@@ -11,7 +11,7 @@ import type { CapabilityRegistry } from "../workspace/capabilities.ts";
 import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
 import { checkSite, type SiteReport } from "./check.ts";
-import { CREDITS_FILE, parseCredits, sealProblems, siteImageTool } from "./images.ts";
+import { CREDITS_FILE, handWrittenCredits, parseCredits, sealProblems, siteImageTool } from "./images.ts";
 import { scanSite } from "./check-static.ts";
 import { lineOf } from "./findings.ts";
 import { flowSchema } from "./flows.ts";
@@ -19,7 +19,8 @@ import { describePlan, planSite } from "./kinds.ts";
 import { renderSite } from "./render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
-import { featuresOf, lostFeatures, specProblems, specSchema, type Features, type Spec } from "./spec.ts";
+import { parseLooseJson } from "../models/providers/tool-args.ts";
+import { featuresOf, lostFeatures, sectionFields, specProblems, specSchema, tidySpec, type Features, type Spec } from "./spec.ts";
 
 export const SITE_GROUP = "site";
 export const SITE_DESCRIPTION = "website and web app builder";
@@ -43,6 +44,8 @@ export interface SiteToolOptions {
   /** The host folder finished work is copied to (workspace/outputs); where a staged site goes so site_publish can read it. */
   outputsDir?: string;
   now?: () => Date;
+  /** How site_image waits between tries of a busy search; a test passes one that returns at once. */
+  pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 const wsId = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out to use (or create) the one for this site.");
@@ -62,6 +65,8 @@ After publishing, set \`baseUrl\` in the site spec and rebuild so canonical link
 Before publishing, read every page once: the facts, prices and claims are yours to confirm, and any section marked "Sample content" must be replaced.
 `;
 
+const FIELDS_HEAD = "The fields of each section type (? = may be left out; every section also takes title?, id?, sample?: true|false; no other fields). The home page has slug \"\"; the page with slug \"about\" is linked as about.html:";
+
 export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const mine: TenantWorkspaces = o.store.forTenant(o.tenant);
   const ports = o.previewPorts ?? [];
@@ -78,6 +83,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     const hit = mine.list().find((m) => m.status === "active" && m.title === title);
     return hit ? mine.get(hit.id)! : mine.create({ title, objective: `Build and test: ${title}` });
   };
+  // The site each conversation built last in a folder (E-1286). A rebuild that leaves the workspace out and changes the
+  // site's name opened a new, empty workspace: live one site ended up scattered over three of them, none complete.
+  const lastBuilt = new Map<string, { id: string; name: string }>();
   const siteDir = (dir: string): string => cleanRelative(dir);
   const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir).split("/"));
 
@@ -88,7 +96,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     risk: "read_only",
     group: SITE_GROUP,
     input: z.object({ request: z.string().min(3).max(2000).describe("What the owner asked for, in their words.") }).strict(),
-    async run({ request }) { return describePlan(planSite(request), request); },
+    async run({ request }) { return `${describePlan(planSite(request), request)}\n\n${FIELDS_HEAD}\n${sectionFields().join("\n")}`; },
   };
 
   // ---------------------------------------------------------------- build
@@ -101,21 +109,55 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     contained: true,
     group: SITE_GROUP,
     input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }.") , removed: z.string().max(300).optional().describe("Only when the owner asked to take a page or the form out: say so in a sentence. Otherwise a build that loses a page or a form the last build had is flagged and site_check fails it until it is back.")}).strict(),
-    async run(i): Promise<string | ToolOutput> {
+    async run(i, ctx): Promise<string | ToolOutput> {
       // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
       let given: unknown = i.spec;
-      if (typeof given === "string") { try { given = JSON.parse(given); } catch { return { text: "The spec is not valid, nothing was written:\n- (spec): it must be an object, not text; send the spec as JSON object fields, not as a string.", failed: true }; } }
+      if (typeof given === "string") {
+        const read = parseLooseJson(given);
+        if (!read.ok) return { text: `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`, failed: true };
+        given = read.value;
+      }
+      given = tidySpec(given);
       const parsed = specSchema.safeParse(given);
       if (!parsed.success) {
         const lines = parsed.error.issues.slice(0, 12).map((e) => `- ${e.path.join(".") || "(spec)"}: ${e.message}`);
-        return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
+        // The fields of the section types that were wrong (all of them when a type itself is unknown), so the next spec can be right.
+        const wrong = new Set<string>();
+        for (const e of parsed.error.issues) {
+          const at = e.path.indexOf("sections");
+          if (at < 0 || typeof e.path[at + 1] !== "number") continue;
+          const section = e.path.slice(0, at + 2).reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Record<PropertyKey, unknown>)[k] : undefined), given);
+          wrong.add(String((section as { type?: unknown } | undefined)?.type));
+        }
+        const fields = wrong.size ? sectionFields(wrong) : [];
+        const shown = wrong.size > fields.length ? sectionFields() : fields;
+        return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
       }
       const spec: Spec = parsed.data;
-      const ws = find(i.workspace, `Site: ${spec.name}`.slice(0, 80));
       const dir = siteDir(i.dir);
-      const credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
+      const here = `${ctx.sessionId ?? ""}\n${dir}`;
+      const built = i.workspace ? undefined : lastBuilt.get(here);
+      const prior = built && mine.get(built.id)?.meta.status === "active" ? built : undefined;
+      if (prior && prior.name !== spec.name) {
+        return { text: `Nothing was written: this conversation already built "${prior.name}" in ${dir} of workspace ${prior.id}. To change that site, its name included, send workspace "${prior.id}" with the whole spec. For a different site, use another dir.`, failed: true };
+      }
+      const ws = find(i.workspace ?? prior?.id, `Site: ${spec.name}`.slice(0, 80));
+      let credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
       const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`), stock: new Set(credits.map((c) => c.file)) });
       if (problems.length) return { text: `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, failed: true };
+      lastBuilt.delete(here);
+      lastBuilt.set(here, { id: ws.meta.id, name: spec.name });
+      if (lastBuilt.size > 200) lastBuilt.delete(lastBuilt.keys().next().value as string);
+      // A picture with a credit written by hand that the site no longer shows goes, with that credit: its licence is not known,
+      // it must not end up in the package, and site_check would fail for it with no way back (E-1295).
+      const shown = JSON.stringify(spec);
+      const unproven = handWrittenCredits(ws, dir).filter((f) => !shown.includes(f));
+      if (unproven.length) {
+        credits = credits.filter((c) => !unproven.includes(c.file));
+        const doc = JSON.parse(ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8")) as Record<string, unknown>;
+        ws.write(`${dir}/${CREDITS_FILE}`, JSON.stringify({ ...doc, pictures: credits }, null, 2));
+        for (const f of unproven) if (/^assets\/img\/[\w.-]+$/.test(f) && ws.exists(`${dir}/${f}`)) ws.remove(`${dir}/${f}`);
+      }
       const out = renderSite(spec, { now: now(), credits });
       // Files written before and no longer generated (a page dropped from the spec) are removed.
       let previous: string[] = [];
@@ -144,6 +186,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         `Built ${spec.kind === "app" ? "the app" : `${out.pages.length} page(s)`} of "${spec.name}" in workspace ${ws.id}, folder ${dir}/ (${out.files.size} files): ${out.pages.map((p) => p.file).join(", ")}.`,
         `Design: ${out.tokens.mood}, ${out.tokens.scheme === "auto" ? "light and dark" : out.tokens.scheme} (every text colour pair meets WCAG AA).`,
         ...(lost.length ? [`WARNING: this build LOST what the last build had: ${lost.join("; ")}. Put it back, or call site_build again with removed: \"why\" only if the owner asked for it to go. site_check fails the site until then, and it must not be described as having it.`] : []),
+        ...(unproven.length ? [`Taken out with their hand-written credits, because the site no longer shows them and site_image never recorded their licence: ${unproven.join(", ")}.`] : []),
         ...(i.removed && before ? [`Removed on purpose, as you said: ${i.removed}.`] : []),
         ...(kept.length ? [`Kept your files: ${kept.join(", ")}.`] : []),
         ...(out.sample.length ? [`Sample content on: ${out.sample.join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
@@ -228,7 +271,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         };
         let known: Array<import("./findings.ts").Finding> = [];
         const altered = sealProblems(ws, dir);
-        if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: "Put assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image." });
+        const byHand = handWrittenCredits(ws, dir);
+        if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: `${byHand.length ? `Not saved by site_image: ${byHand.slice(0, 6).join(", ")}. Editing credits.json cannot fix that. Run site_build again with a spec that leaves these pictures out (it then removes them), or that uses a picture site_image saves now.` : ""}${altered.length > byHand.length ? `${byHand.length ? " For the others: put" : "Put"} assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image.` : ""}` });
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
         const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
@@ -310,7 +354,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
-  return [plan, build, preview, check, pack, siteImageTool({ mine, group: SITE_GROUP, now })];
+  return [plan, build, preview, check, pack, siteImageTool({ mine, group: SITE_GROUP, now, ...(o.pause ? { pause: o.pause } : {}) })];
 }
 
 /** The modification time of a workspace file, in ms. */
