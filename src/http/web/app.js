@@ -2656,6 +2656,70 @@ document.querySelectorAll(".nav-item").forEach((n) => { if (n.dataset.view === "
 // The space scene is the background: the desktop wallpaper is no longer fetched for it.
 document.documentElement.dataset.wall = "light";
 
+// The vault (ADR-0374): its passphrase is typed here and goes to IMPEX only, never into a chat or to a model.
+function vaultRow() {
+  const row = el("div", "set");
+  const box = el("div", "grow");
+  row.appendChild(box);
+  const call = async (body) => {
+    try { draw((await api("/v1/vault", body)).vault); return true; } catch (e) { toast(e.message, 6000); return false; }
+  };
+  const draw = (v) => {
+    const made = v.state !== "uninitialized", open = v.state === "unlocked";
+    const name = el("div", "name", "Vault");
+    name.appendChild(el("span", "badge" + (open ? " ok" : ""), open ? "open" : made ? "locked" : "not made yet"));
+    box.replaceChildren(name, el("div", "desc", open
+      ? "Holds the keys and sign-ins of your connected services, encrypted. " + (v.remembered ? "This device opens it by itself after a restart." : "After a restart IMPEX asks for the passphrase again.")
+      : made ? "Services that keep their key or sign-in here wait until you unlock it."
+        : "Encrypts the keys and sign-ins of your connected services under a passphrase that is stored nowhere. If you forget it, they are lost."));
+    row.querySelector(":scope > .row")?.remove();
+    if (!open) {
+      const form = el("div", "row");
+      form.style.marginTop = "10px";
+      const input = (label) => {
+        const x = el("input");
+        x.type = "password";
+        x.placeholder = label;
+        x.setAttribute("aria-label", label);
+        x.autocomplete = made ? "off" : "new-password";
+        x.style.cssText = "flex: 1 1 230px; padding: 7px 12px";
+        x.onkeydown = (e) => { if (e.key === "Enter") go.click(); };
+        form.appendChild(x);
+        return x;
+      };
+      const phrase = input(made ? "Vault passphrase" : "New passphrase (12+ characters)");
+      const again = made ? undefined : input("The same passphrase again");
+      const go = el("button", "btn sm go", made ? "Unlock" : "Make the vault");
+      go.type = "button";
+      form.appendChild(go);
+      go.onclick = async () => {
+        const passphrase = phrase.value;
+        if (!passphrase) return;
+        if (again && again.value !== passphrase) { toast("The two passphrases are not the same."); return; }
+        go.disabled = true;
+        if (await call({ action: made ? "unlock" : "create", passphrase })) toast(made ? "The vault is open." : "The vault is made and open. Keep the passphrase safe.");
+        phrase.value = "";
+        go.disabled = false;
+      };
+      box.appendChild(form);
+      return;
+    }
+    const buttons = el("div", "row");
+    const button = (label, action, question) => {
+      const b = el("button", "btn sm", label);
+      b.type = "button";
+      b.onclick = () => { if (!question || confirm(question)) call({ action }); };
+      buttons.appendChild(b);
+    };
+    if (v.remembered) button("Ask after a restart", "forget");
+    else if (v.canRemember) button("Open by itself", "remember", "IMPEX then opens the vault by itself after a restart. Any program that runs as you on this device could read it. Switch it on?");
+    button("Lock", "lock");
+    row.appendChild(buttons);
+  };
+  call({ action: "status" });
+  return row;
+}
+
 // ---------------------------------------------------------------- settings are the chat (2026-11-16)
 // Everything is done by talking to IMPEX: connecting a service (its sign-in page pops up), schedules, goals,
 // models, memory and skills all still work, they just have no page.
@@ -2698,7 +2762,7 @@ renderView = async function (view) {
     const g = el("div", "grow");
     g.append(el("div", "name", "Connectors"), el("div", "desc", "Connect outside services (Gmail, GitHub, Notion and more), sign in, and manage the ones you have."));
     conn.append(g, go);
-    page.appendChild(conn);
+    page.append(conn, vaultRow());
     if (restart) page.appendChild(restart);
   } else {
     page.prepend(head);

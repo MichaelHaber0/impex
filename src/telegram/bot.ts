@@ -370,7 +370,8 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const action = space < 0 ? args.toLowerCase() : args.slice(0, space).toLowerCase();
       const phrase = space < 0 ? "" : args.slice(space + 1).replace(/^[ \t]+/, "");
       try {
-        if (action === "create" && phrase) { const n = app.vault.create(phrase); await send(chat, `Encrypted vault created and unlocked (${n} secrets). Keep the passphrase safe; it cannot be recovered.`); }
+        if ((action === "create" || action === "unlock") && !app.config.vaultChatUnlock) await send(chat, "The passphrase is not taken in chats here (IMPEX_VAULT_CHAT_UNLOCK=off). Type it in the IMPEX window, under Settings, Vault.");
+        else if (action === "create" && phrase) { const n = app.vault.create(phrase); await send(chat, `Encrypted vault created and unlocked (${n} secrets). Keep the passphrase safe; it cannot be recovered.`); }
         else if (action === "unlock" && phrase) { const n = app.vault.unlock(phrase); const active = await app.activateVaultKeys(); await send(chat, `Vault unlocked (${n} secrets); ${active} saved model provider${active === 1 ? "" : "s"} activated.`); }
         else if (action === "lock" && !phrase) { app.vault.lock(); await send(chat, "Vault locked."); }
         else if (action === "status" && !phrase) await send(chat, `Vault: ${app.vault.state()}${app.vault.remembered() ? ", remembered on this device" : ""}.`);

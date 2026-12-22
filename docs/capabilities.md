@@ -292,6 +292,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `src/connections/`, ADR-0020 to 0026).
 - Key-based connectors reconnect when the vault unlocks and `verified` says a real request succeeded (ADR-0086); the Windows
   vault sealer waits 45 s and retries once (E-26 to E-34).
+- Vault (ADR-0374): the passphrase, stretched to OWASP's minimum, opens a random key; older files are upgraded when the passphrase is typed. It is
+  typed in the window (Settings, Vault; `/v1/vault`) or with Telegram's `/vault`, which `IMPEX_VAULT_CHAT_UNLOCK=off` refuses. Mocked devices only.
 - Universal connect (ADR-0092): official API first (`src/connections/apis.ts`, key on the private setup page, probed before
   it is kept, money APIs always ask), OAuth and website sign-ins per computer in `data/connections.device.json` sealed with
   the vault key, `connections.json` synced with tombstones, `check_connection`.

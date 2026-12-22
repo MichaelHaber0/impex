@@ -2,6 +2,7 @@
 // asking ChatGPT directly for a second opinion.
 import { z } from "zod";
 import fs from "node:fs";
+import { asVaultFile } from "../../secrets/vault.ts";
 import type { Tool } from "../registry.ts";
 import { psQuote, type PcExec } from "./pc.ts";
 
@@ -94,9 +95,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
       if (content.length > 2 * 1024 * 1024) throw new Error("The encrypted vault backup exceeds the 2 MB safety limit.");
       let vault: unknown;
       try { vault = JSON.parse(content.toString("utf8")); } catch { throw new Error("The vault file is not valid encrypted-vault JSON; nothing was uploaded."); }
-      if (!vault || typeof vault !== "object" || (vault as { version?: unknown }).version !== 1 || !["salt", "nonce", "tag", "ciphertext"].every((k) => typeof (vault as Record<string, unknown>)[k] === "string")) {
-        throw new Error("The vault file does not match IMPEX's encrypted format; nothing was uploaded.");
-      }
+      if (!asVaultFile(vault)) throw new Error("The vault file does not match IMPEX's encrypted format; nothing was uploaded.");
       const headers = { authorization: `Bearer ${await token(ctx.signal)}` };
       const name = "IMPEX encrypted vault backup.json";
       const q = `name = '${name}' and trashed = false`;

@@ -836,6 +836,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const r = await app.addKey(b.provider, b.key); // the key itself is never sent back or logged
         return send(res, r.ok ? 200 : 400, r.ok ? { ok: true, models: r.models } : { error: r.error });
       }
+      // The vault from the window (ADR-0374). No tool reaches this; the passphrase is neither logged nor sent back.
+      if (route === "/v1/vault") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const b = await json(z.object({ action: z.enum(["status", "create", "unlock", "lock", "remember", "forget"]), passphrase: z.string().max(500).default("") }).strict(), 'Body must be JSON: {"action": "unlock", "passphrase": "..."}.');
+        if (!b) return;
+        try {
+          if (b.action === "create") app.vault.create(b.passphrase);
+          else if (b.action === "unlock") { app.vault.unlock(b.passphrase); await app.activateVaultKeys(); }
+          else if (b.action === "lock") app.vault.lock();
+        } catch (e) { return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : String(e)) }); }
+        const r = await manageAction(app, { kind: "vault", action: b.action === "remember" || b.action === "forget" ? b.action : "status" }, now);
+        return send(res, r.status, r.data);
+      }
       if (route === "/v1/manage") {
         if (!post) return send(res, 405, { error: "Use POST." });
         const m = await json(manage, 'Body must be JSON: {"kind": "...", "action": "...", "id"?: "..."}.');

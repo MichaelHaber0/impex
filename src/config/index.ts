@@ -66,6 +66,8 @@ export interface Config {
    * when their keys are set, whatever the daily budget (ADR-0094, E-85, E-89; `src/config/paid.ts`).
    */
   paidServices: PaidService[];
+  /** Telegram's "/vault create" and "/vault unlock" (IMPEX_VAULT_CHAT_UNLOCK): off, the passphrase is typed in the window only (ADR-0374). */
+  vaultChatUnlock: boolean;
   /** Outbound SMS: IMPEX's Twilio number and Michael's number, both with country code. */
   sms?: { from: string; to: string };
   /** A Windows notification when IMPEX has something to say and the chat window is not open. */
@@ -163,6 +165,7 @@ const FIELDS = {
   IMPEX_CUSTOM_MAX_OUTPUT: int(256, 128_000),
   IMPEX_CUSTOM_HISTORY_CHARS: int(4_000, 4_000_000),
   IMPEX_CUSTOM_PRIVATE: onOff,
+  IMPEX_VAULT_CHAT_UNLOCK: onOff,
   IMPEX_DESKTOP_NOTIFY: onOff,
   IMPEX_SESSION_LOG: onOff,
   IMPEX_SESSION_IDLE_MIN: int(5, 1440),
@@ -491,6 +494,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // Whatever Michael listed comes first, in his order; the rest follow in the default order.
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
+    vaultChatUnlock: read("IMPEX_VAULT_CHAT_UNLOCK") === "on",
     goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000, pingMs: goalPingHours * 3_600_000, concurrency: goalConcurrency }),
     notify: Object.freeze({ ratePerHour: notifyRate, ...(dailySummary ? { daily: dailySummary } : {}), ...(weeklySummary ? { weekly: weeklySummary } : {}) }),
     proactive,
