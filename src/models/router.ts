@@ -127,6 +127,8 @@ const providerName = (p: ProviderId): string => freeProvider(p)?.name ?? (p === 
 /** "A", "A and B", "A, B and C". */
 const listed = (names: string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 /** The free providers that may be sent private business data (S-02), for the message that says why others were not asked. */
+/** Whether this model may be sent his private business data: by its provider's terms, or his own word about his own endpoint. */
+const privateSafe = (c: CatalogEntry): boolean => c.keepsPrivate === true || keepsDataPrivate(c.provider, c.id);
 const PRIVATE_SAFE = listed(["Groq", ...FREE_PROVIDERS.filter((p) => keepsDataPrivate(p.id)).map((p) => p.name)]);
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -504,7 +506,7 @@ export function createRouter(opts: RouterOptions): Router {
       return null;
     }
     // The same rule as the candidate list (S-02), asked again at the call: no other path may hand private data to such a model.
-    if ((opts.privateRouting?.() ?? "strict") !== "off" && !keepsDataPrivate(entry.provider, entry.id) && carriesPrivate(req)) {
+    if ((opts.privateRouting?.() ?? "strict") !== "off" && !privateSafe(entry) && carriesPrivate(req)) {
       attempts.push({ ...base, outcome: "skipped", detail: "may train on business data", latencyMs: 0 });
       return null;
     }
@@ -787,8 +789,8 @@ export function createRouter(opts: RouterOptions): Router {
     // Held to the private-safe models, whether or not one that may train was configured to hold back (E-109).
     const privateOnly = (opts.privateRouting?.() ?? "strict") !== "off" && carriesPrivate(req);
     if (privateOnly) {
-      privateHeld = [...new Set(candidates.filter((c) => !keepsDataPrivate(c.provider, c.id)).map((c) => providerName(c.provider)))];
-      candidates = candidates.filter((c) => keepsDataPrivate(c.provider, c.id));
+      privateHeld = [...new Set(candidates.filter((c) => !privateSafe(c)).map((c) => providerName(c.provider)))];
+      candidates = candidates.filter(privateSafe);
     }
     // The way out, in plain words: a free key that keeps the data private and is not added yet, or else only waiting.
     const keyless = (["groq", "cloudflare"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
@@ -1145,7 +1147,7 @@ export function createRouter(opts: RouterOptions): Router {
         ...(unreliable(c) ? { health: "unreliable" as const } : {}),
         saving: switchAt < 1 && peak(ledger.usage(key(c))).at >= switchAt,
         next: false,
-        keepsPrivate: keepsDataPrivate(c.provider, c.id),
+        keepsPrivate: privateSafe(c),
       });
     }
     return finish(out);

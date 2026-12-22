@@ -157,6 +157,8 @@ export interface Reply {
   notices: string[];
   steps: StepRecord[];
   plan?: Plan; // the task's plan, when it made one
+  /** The task held his private business data, so this text may too: whoever hands it to a model keeps the mark (E-93). */
+  private?: true;
 }
 
 export interface HandleOptions {
@@ -231,7 +233,7 @@ export interface OrchestratorOptions {
   /** Called after each successful turn (e.g. to persist the session). */
   onSessionUpdated?: (session: Session) => void;
   /** Lessons from past tasks rendered for the prompt, given the request at hand; empty string when there are none. */
-  lessonsBlock?: (objective: string) => string;
+  lessonsBlock?: (objective: string, sessionId?: string) => string;
   onTaskRecord?: (record: TaskRecord) => void;
   /** Long-term memory rendered for the prompt; empty string when there is none. */
   memoryBlock?: (objective: string, sessionId?: string) => string;
@@ -424,7 +426,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       }
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
       const skillsText = opts.skillsBlock?.(query) ?? "";
-      const memory = [opts.memoryBlock?.(query, session.id) ?? "", skillsText, opts.lessonsBlock?.(query) ?? ""].filter(Boolean).join("\n\n");
+      const memory = [opts.memoryBlock?.(query, session.id) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
       const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id), skillsText].filter(Boolean).join("\n\n") : memory;
       // A long conversation: replace its older part with a summary before going on. Failing to
@@ -550,6 +552,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         notices: r.notices,
         steps: r.record.steps,
         ...(r.record.plan ? { plan: r.record.plan } : {}),
+        ...(r.record.private ? { private: true as const } : {}),
       };
     },
   };

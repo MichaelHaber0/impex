@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
-import { taskHoldsPrivate } from "./models/private-data.ts";
+import { holdPrivate, taskHoldsPrivate } from "./models/private-data.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
@@ -132,7 +132,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       };
       const text = `${PC_JOB_HEAD}\n\n${i.task}`;
       let outcome = "error";
-      let reply: { text?: string; status?: string; stopReason?: string; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
+      let reply: { text?: string; status?: string; stopReason?: string; private?: boolean; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
       let saved: string[] = [];
       try {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
@@ -187,6 +187,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         }
         if (!res.ok || data.error) { outcome = "error"; throw new Error(`The PC answered with an error, so it did not do it: ${data.error ?? `HTTP ${res.status}`}`); }
         reply = data.reply;
+        if (reply?.private) holdPrivate(); // the PC read his mail or files for it: its report is private here too (E-93)
         const steps = reply?.steps ?? seenTools.map((tool) => ({ tool, ok: true }));
         const failedSteps = steps.filter((st) => !st.ok).length;
         const count = steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${failedSteps ? `, ${failedSteps} failed` : ""})` : "";

@@ -97,6 +97,8 @@ export interface Tool<I = unknown> {
    * task's model requests go only to providers whose terms rule out training and human review (S-02).
    */
   privateOutput?: boolean;
+  /** The same for one result: true when it shows something of his own (his webmail or his bank in the browser, E-93). */
+  privateResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */

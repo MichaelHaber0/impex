@@ -32,7 +32,7 @@ export interface Config {
     elevenLabsApiKey?: string;
   };
   /** A third, OpenAI-compatible model provider (ADR-0020): Gemini, OpenRouter, a local Ollama... */
-  custom?: { baseUrl: string; model: string; name: string; vision: boolean; priceIn: number; priceOut: number; maxOutputTokens: number; historyChars: number };
+  custom?: { baseUrl: string; model: string; name: string; vision: boolean; priceIn: number; priceOut: number; maxOutputTokens: number; historyChars: number; /** He says nobody else sees what it is sent (E-93). */ keepsPrivate?: true };
   /** Free and open-model providers switched on by their key (ADR-0027); `model` only when Michael fixed one. */
   freeProviders: Array<{ id: FreeProviderId; apiKey?: string; model?: string; baseUrl: string }>;
   /** The Cloudflare account Workers AI runs in (CLOUDFLARE_ACCOUNT_ID, ADR-0160): a key added at run time needs it. */
@@ -162,6 +162,7 @@ const FIELDS = {
   IMPEX_CUSTOM_PRICE_OUT: z.coerce.number().min(0),
   IMPEX_CUSTOM_MAX_OUTPUT: int(256, 128_000),
   IMPEX_CUSTOM_HISTORY_CHARS: int(4_000, 4_000_000),
+  IMPEX_CUSTOM_PRIVATE: onOff,
   IMPEX_DESKTOP_NOTIFY: onOff,
   IMPEX_SESSION_LOG: onOff,
   IMPEX_SESSION_IDLE_MIN: int(5, 1440),
@@ -369,6 +370,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const customPriceOut = read("IMPEX_CUSTOM_PRICE_OUT");
   const customMaxOutput = read("IMPEX_CUSTOM_MAX_OUTPUT");
   const customHistory = read("IMPEX_CUSTOM_HISTORY_CHARS");
+  const customPrivate = read("IMPEX_CUSTOM_PRIVATE") === "on";
   if (customUrl && !customModel) problems.push("IMPEX_CUSTOM_MODEL: required when IMPEX_CUSTOM_BASE_URL is set");
   const customApiKey = cleanKey(env.IMPEX_CUSTOM_API_KEY);
   const desktopNotify = read("IMPEX_DESKTOP_NOTIFY") === "on";
@@ -470,7 +472,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // Michael never presses Continue (2026-11-18): the step budget extends itself until the time or cost limit.
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd, autoContinueMax }),
     ...(customUrl && customModel && !isClaudeModel(customModel)
-      ? { custom: Object.freeze({ baseUrl: customUrl, model: customModel, name: customName, vision: customVision, priceIn: customPriceIn, priceOut: customPriceOut, maxOutputTokens: customMaxOutput, historyChars: customHistory }) }
+      ? { custom: Object.freeze({ baseUrl: customUrl, model: customModel, name: customName, vision: customVision, priceIn: customPriceIn, priceOut: customPriceOut, maxOutputTokens: customMaxOutput, historyChars: customHistory, ...(customPrivate ? { keepsPrivate: true as const } : {}) }) }
       : {}),
     ...(secrets.twilio && smsFrom && smsTo ? { sms: Object.freeze({ from: smsFrom, to: smsTo }) } : {}),
     freeProviders: Object.freeze(freeProviders) as Config["freeProviders"],

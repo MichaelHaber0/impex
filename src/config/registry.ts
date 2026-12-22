@@ -128,6 +128,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_CUSTOM_PRICE_OUT", section: "models", where: "any", type: "number", values: "USD per million output tokens (0 for free)", default: "0", about: "Its output price, so the daily budget counts it." },
   { name: "IMPEX_CUSTOM_MAX_OUTPUT", section: "models", where: "any", type: "number", values: "an integer from 256 to 128000", default: "8192", about: "The longest reply that model may write, in tokens." },
   { name: "IMPEX_CUSTOM_HISTORY_CHARS", section: "models", where: "any", type: "number", values: "an integer from 4000 to 4000000", default: "200000", about: "The most conversation that model is sent, in characters." },
+  { name: "IMPEX_CUSTOM_PRIVATE", section: "models", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on when nobody but you sees what that provider is sent (a model on your own computer, not an address that passes requests on to a cloud model): it may then take your mail, contacts and customer records." },
 
   // ---- Money, time and size limits
   { name: "IMPEX_DAILY_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than or equal to 0", default: "0", about: "What IMPEX may spend on paid models in a day; 0 keeps it free." },

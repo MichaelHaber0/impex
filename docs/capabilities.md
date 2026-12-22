@@ -60,6 +60,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
   Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
   either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
+- The same mark on the other ways such data came in (E-93, ADR-0373): services he is signed in to (Stripe, HubSpot, Notion, Slack, any
+  unknown one; not design, code, hosting), local MCP servers given a key, his own pages in the browser (mail, calendar, files, chats,
+  bank, connected sites), files a private task wrote (`data/private-files.json`), saved mail, contact cards and tables of people, his
+  own message when he calls it confidential or it holds a card, IBAN or social security number, and what the PC reports for `pc_do`.
+  Rules in the prompt leave out addresses and names; lessons from private tasks stay in private conversations. His own model endpoint
+  counts as private only with `IMPEX_CUSTOM_PRIVATE=on`. Mocked only.
 - Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
   data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
   usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),

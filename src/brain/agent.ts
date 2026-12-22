@@ -11,7 +11,8 @@ import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
-import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
+import { holdPrivate, inTaskScope, saysPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { noteFiles, readsPrivateFile } from "../models/private-files.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
@@ -581,10 +582,11 @@ const SMALL_GROUP_LINE = 44;
 /**
  * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
  * conversation that already holds such data starts with it, and every model call of the task, its sub-agents and its
- * checks included, then goes only to providers that keep it private.
+ * checks included, then goes only to providers that keep it private. So does a task whose request Michael himself calls
+ * confidential, or that holds a card, account or social security number (E-93).
  */
 export function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
-  return inTaskScope(history.some((m) => m.privateData === true), () => runTaskInScope(opts, history, objective));
+  return inTaskScope(history.some((m) => m.privateData === true) || saysPrivate(objective), () => runTaskInScope(opts, history, objective));
 }
 
 async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
@@ -636,7 +638,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(saysPrivate(objective) ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const pointsAt = quotedNote(opts.quoted);
   if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
@@ -814,7 +816,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (!got.length) return false;
     steered = true;
     for (const t of got) {
-      newMessages.push({ role: "user", text: STEER_PREFIX + t });
+      const delicate = saysPrivate(t);
+      if (delicate) holdPrivate();
+      newMessages.push({ role: "user", text: STEER_PREFIX + t, ...(delicate ? { privateData: true } : {}) });
       userText += `\n${t}`;
       for (const u of urlsIn(t)) knownUrls.add(u);
     }
@@ -1635,8 +1639,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Mail, contacts, customer records (S-02): this task's model calls from now on go only to providers that keep them private.
         // A result made while the task holds them is private too: a sub-agent's report can carry mail it read itself, and only
         // this message is saved in the conversation.
-        const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate());
+        // So is a page of his own in the browser, and a file that such a task wrote (E-93).
+        const shows = ran && !result.isError;
+        const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate()
+          || (shows && (readsPrivateFile(call.name, call.input, result.text) || Boolean(tool?.privateResult && safeBool(() => tool.privateResult!(result.text))))));
         if (privateResult) holdPrivate();
+        if (ran && risk !== "read_only") noteFiles(call.name, call.input, result.text, { holds: taskHoldsPrivate(), since: t0 });
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);

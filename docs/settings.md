@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-291 settings in use, 19 retired. 132 are read once at start by `src/config/` (Loader: yes):
+292 settings in use, 19 retired. 133 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -84,6 +84,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_CUSTOM_PRICE_OUT` | `0` | USD per million output tokens (0 for free) | PC or server | yes | Its output price, so the daily budget counts it. |
 | `IMPEX_CUSTOM_MAX_OUTPUT` | `8192` | an integer from 256 to 128000 | PC or server | yes | The longest reply that model may write, in tokens. |
 | `IMPEX_CUSTOM_HISTORY_CHARS` | `200000` | an integer from 4000 to 4000000 | PC or server | yes | The most conversation that model is sent, in characters. |
+| `IMPEX_CUSTOM_PRIVATE` | `off` | on \| off | PC or server | yes | on when nobody but you sees what that provider is sent (a model on your own computer, not an address that passes requests on to a cloud model): it may then take your mail, contacts and customer records. |
 
 ## Money, time and size limits
 

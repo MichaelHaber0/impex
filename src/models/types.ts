@@ -80,6 +80,8 @@ export interface CatalogEntry {
   timeoutMs?: number;
   /** Found in the provider's own model list at start-up, not in the catalog. */
   discovered?: boolean;
+  /** His own endpoint, which he says keeps what it is sent private (IMPEX_CUSTOM_PRIVATE, E-93): may take his business data. */
+  keepsPrivate?: true;
   pricesCheckedOn: string; // ISO date
 }
 

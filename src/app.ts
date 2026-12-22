@@ -60,6 +60,7 @@ import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
+import { keepPrivateFilesIn } from "./models/private-files.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -447,6 +448,7 @@ function customEntry(c: NonNullable<Config["custom"]>): CatalogEntry {
     maxOutputTokens: c.maxOutputTokens,
     priceUsdPerMTok: { input: c.priceIn, output: c.priceOut, cacheRead: c.priceIn, cacheWrite: c.priceIn },
     vision: c.vision,
+    ...(c.keepsPrivate ? { keepsPrivate: true as const } : {}),
     pricesCheckedOn: "set in .env",
   };
 }
@@ -972,6 +974,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // IMPEX's own folders are never "where others' text lands", whatever their parents are called (E-326).
   setOwnPlaces([selfRoot, path.resolve("workspace")]);
   keepCarriersIn(path.join(config.dataDir, "outside-text.json")); // what a task wrote after reading outside text (E-1290)
+  keepPrivateFilesIn(path.join(config.dataDir, "private-files.json"), path.resolve("workspace")); // what a task that held private data wrote (E-93)
   const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
   const code = hostOn
@@ -1064,7 +1067,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const privateReport = (o: { ollamaSeen?: readonly string[] } = {}): PrivateRoutesReport => privateRoutes({
     ...(o.ollamaSeen?.length ? { ollamaSeen: o.ollamaSeen } : {}),
     mode: settings.get().privateRouting ?? "strict",
-    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh"] as const).filter((id) => registry.has(id))),
+    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh", "custom"] as const).filter((id) => registry.has(id))),
     models: router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) })),
   });
   // A task that is about to read mail, contacts or customer records is stopped first, plainly, while no model that keeps
@@ -1403,11 +1406,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   /** LEARN from a task that went badly (ADR-0021). What a task that read third-party text taught waits for Michael. */
   const postmortem = (r: TaskRecord, correction?: string) =>
     background(
-      proposeLesson({ router, trusted }, r, insights.list().map((i) => i.when), correction).then((draft) => {
+      proposeLesson({ router, trusted }, r, insights.list().filter((i) => r.private || !i.private).map((i) => i.when), correction).then((draft) => {
         if (!draft) return;
         if (!r.tainted) {
-          if (insights.add({ ...draft, source: correction ? "michael" : "self" }).created) logger.info("lesson_learned", { from: correction ? "correction" : "failure" });
-        } else if (proposals.add({ name: `lesson-${now().toString(36)}`, description: draft.when, steps: draft.advice }, r.objective, "lesson")) {
+          if (insights.add({ ...draft, source: correction ? "michael" : "self", ...(r.private ? { private: true as const } : {}) }).created) logger.info("lesson_learned", { from: correction ? "correction" : "failure" });
+        } else if (proposals.add({ name: `lesson-${now().toString(36)}`, description: draft.when, steps: draft.advice }, r.objective, "lesson", r.private)) {
           logger.info("lesson_proposed", {});
         }
       }),
@@ -1465,8 +1468,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         return [learned, ownerRules(text)].filter(Boolean).join("\n") || undefined;
       },
     },
-    lessonsBlock: (objective) =>
-      [experience.promptBlock(5), ...(config.selfImprove ? [insights.promptBlock(objective, 3), experience.similarBlock(objective, 2)] : [])].filter(Boolean).join("\n\n"),
+    lessonsBlock: (objective, sessionId) => {
+      const show = { includePrivate: sessionHoldsPrivate(sessionId) };
+      return [experience.promptBlock(5), ...(config.selfImprove ? [insights.promptBlock(objective, 3, show), experience.similarBlock(objective, 2, show)] : [])].filter(Boolean).join("\n\n");
+    },
     onUserTurn: (sessionId, text) => {
       const previous = lastRecord.get(sessionId);
       // Michael says the last answer was wrong: review that task once this one has answered him.
@@ -1503,7 +1508,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!config.selfImprove || r.sessionId.startsWith("sub-")) return;
       // A mistake fixed inside this very task is a lesson read straight from its steps (ADR-0258); no model is asked.
       for (const l of deriveRecoveries(r, (name) => tools.get(name) !== undefined)) {
-        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned }).created) logger.info("lesson_learned", { from: "recovery" });
+        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned, ...(r.private ? { private: true as const } : {}) }).created) logger.info("lesson_learned", { from: "recovery" });
       }
       // Reflection never delays or fails the reply: it runs afterwards and only ever adds a note or a proposal.
       if (correction) postmortem(correction.record, correction.text);
@@ -1524,9 +1529,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
-    compactMemoryBlock: (objective, sessionId) => [clockLine(now()), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    compactMemoryBlock: (objective, sessionId) => [clockLine(now()), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
@@ -1790,7 +1795,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const p = proposals.take(id);
       if (!p) return undefined;
       const kind = p.kind === "lesson" ? "lesson" : "skill";
-      if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self" });
+      if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self", ...(p.private ? { private: true as const } : {}) });
       else if (accept) skills.save(p.name, p.description, p.steps, "model");
       return { saved: accept, kind };
     },

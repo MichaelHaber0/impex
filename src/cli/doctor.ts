@@ -263,6 +263,7 @@ export function readPrivateMode(dataDir: string): "strict" | "off" {
 export function privateFinding(config: Config, mode: "strict" | "off" = "strict"): Finding {
   const on = new Set<string>(config.freeProviders.map((p) => p.id));
   if (config.secrets.groqApiKey) on.add("groq");
+  if (config.custom?.keepsPrivate) on.add("custom"); // his own endpoint, by his own word (E-93)
   const r = privateRoutes({ mode, on });
   return {
     id: "private-routes",
