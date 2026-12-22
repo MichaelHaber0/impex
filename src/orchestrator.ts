@@ -19,6 +19,7 @@ export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { STEER_PREFIX } from "./brain/agent.ts";
 import { withoutSteer } from "./brain/steer.ts";
+import { quotedFrom, repliedTo, type Quoted } from "./shared/quoted.ts";
 import { settleActions, wasCutOff } from "./brain/carry-on.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
@@ -169,6 +170,11 @@ export interface HandleOptions {
   onWait?: (provider: ProviderId, ms: number) => void;
   /** Pictures Michael attached to this message. They are shown to the model for this task and never stored. */
   images?: ImagePart[];
+  /**
+   * The IMPEX messages this one points at: an inline reply to them, or his reaction (E-930, ADR-0372). The model is told in a
+   * note of IMPEX's own; nothing that reads his words (recipients, rules, go-aheads, reminders, memory) ever sees them.
+   */
+  quoted?: readonly Quoted[];
   /** The request was spoken and the reply will be read aloud: keep it short and plain. */
   spoken?: boolean;
   /** Ultra code for this message (the web toggle; "ultracode ..." at the start of a message does the same): parallel
@@ -272,6 +278,17 @@ export function isContinuation(text: string, previous?: { status: TaskStatus }):
   return GO_ON.test(t) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
 }
 
+const CARRY_ON = /^(?:continue|continiue|go on|keep going|carry on|resume|finish(?: it)?|so)[.!?]*$/i;
+/**
+ * A go-ahead sent as an inline reply is about the last task only when the message he replied to is from it. One that is
+ * nowhere in the conversation (IMPEX's own notice about a restart, or a notification) leaves "continue" what it says,
+ * while a bare "yes" answers that message.
+ */
+function answersLastTask(quote: string, text: string, messages: readonly ChatMessage[], taskStart: number): boolean {
+  const said = (from: number, to?: number) => messages.slice(from, to).some((m) => m.role === "assistant" && !m.internal && quotedFrom(quote, m.text));
+  return said(Math.max(0, taskStart)) || (!said(0, Math.max(0, taskStart)) && CARRY_ON.test(text.trim()));
+}
+
 /**
  * The plan of a task, rebuilt from its transcript: the requirements taken from the objective first (ADR-0125: they are
  * not a tool call, so a task cut off before the model's first update_plan lost them), then every accepted update.
@@ -363,11 +380,14 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const autonomy = autonomyNow();
       const previous = lastTasks.get(session.id);
       const taskStart = lastTaskStart(session.messages);
-      const continuing = taskStart >= 0 && (h.resume === true || isContinuation(text, previous));
+      const answered = repliedTo(h.quoted);
+      const elsewhere = answered.length > 0 && !answered.some((q) => answersLastTask(q, text, session.messages, taskStart));
+      const continuing = taskStart >= 0 && (h.resume === true || (isContinuation(text, previous) && !elsewhere));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
       const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
-      const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : text;
+      const pointsAt = (h.quoted ?? []).flatMap((q) => q.said ?? []).join("\n").slice(0, 500); // which notes and tools may matter, no more
+      const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : pointsAt ? `${text}\n${pointsAt}` : text;
       const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), objective) : undefined;
       const carried = plan && !checkCompletion(plan).ok ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
@@ -380,7 +400,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         if (g) groups.add(g);
       }
       // Not in a coding conversation: there a short "try again" is work, and the fast lane would think at low effort.
-      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
+      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !h.quoted?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
       const personalitySettings = h.personality ?? (typeof opts.personality === "function" ? opts.personality() : opts.personality);
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
       // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
@@ -396,7 +416,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const system = [base, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): the same blocks that carry rules, without the method and the personality.
       const compactStatic = compactBase === undefined ? undefined : [compactBase, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
-      if (!h.carriedOn) try {
+      // "That's wrong" as an inline reply to an older message is not about the last task.
+      if (!h.carriedOn && !elsewhere) try {
         opts.onUserTurn?.(session.id, text);
       } catch (e) {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
@@ -446,7 +467,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
-      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages, answered.at(-1)), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -466,6 +487,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.now ? { now: opts.now } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
+          ...(h.quoted?.length ? { quoted: h.quoted } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(afterStop ? { afterStop: true } : {}),

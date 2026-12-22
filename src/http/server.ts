@@ -68,6 +68,7 @@ import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
 import { inTaskScope } from "../models/private-data.ts";
 import { RESTARTING, stoppedByRestart } from "../shared/stopping.ts";
+import type { Quoted } from "../shared/quoted.ts";
 export { nextAt };
 
 const LOOPBACK_PEER = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/;
@@ -239,7 +240,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const phoneFiles = createPhoneFiles({ ownDirs: ownDirSpellings(path.resolve(app.config.dataDir)) });
   const running = new Map<string, AbortController>(); // session -> the request working on it
-  const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
+  const reactions = new Map<string, Quoted[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
   const steerable = new Set<string>(); // sessions whose running task takes such messages (a Siri request does not)
   const endSteering = (sid: string): string[] => {
@@ -682,7 +683,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const sid = String(b.session ?? ""), emoji = String(b.emoji ?? "").slice(0, 8), snippet = String(b.snippet ?? "").replace(/\s+/g, " ").slice(0, 160);
         if (!sid || !emoji) return send(res, 400, { error: "session and emoji are needed." });
         const list = reactions.get(sid) ?? [];
-        list.push(`[Michael reacted ${emoji} to: "${snippet}"]`);
+        list.push({ reaction: emoji, ...(snippet ? { said: snippet } : {}) });
         reactions.set(sid, list.slice(-5));
         return send(res, 200, { ok: true });
       }
@@ -1007,8 +1008,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.delete(sessionId);
         steerable.add(sessionId);
         app.pcScopes.set(sessionId, parsed.scopes);
-        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
+        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, parsed.text, {
           signal: ac.signal,
+          ...(seen?.length ? { quoted: seen } : {}), // beside his words, never in them (E-930)
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
           ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),

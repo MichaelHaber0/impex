@@ -14,6 +14,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { quotedFrom } from "../shared/quoted.ts";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 
@@ -70,16 +71,20 @@ export function whoseIdea(kind: InitiativeKind): { by: "michael" } | { by: "impe
   return askedFor(kind, origin.said) ? { by: "michael" } : { by: "impex" };
 }
 
-/** What to put in a task's origin: Michael's message, the one IMPEX's follow-up question answered, and IMPEX's last offer when he just said yes. */
-export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean }>): string[] {
+/**
+ * What to put in a task's origin: Michael's message, the one IMPEX's follow-up question answered, and IMPEX's last offer when
+ * he just said yes. `repliedTo`: the IMPEX message he replied to inline: that is the offer he answers, not the last one.
+ */
+export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean }>, repliedTo?: string): string[] {
   const said = [text];
   const earlier = history.filter((m) => !m.internal && m.text.trim());
-  const offer = [...earlier].reverse().find((m) => m.role === "assistant");
+  const offer = repliedTo === undefined ? earlier.findLast((m) => m.role === "assistant")
+    : earlier.findLast((m) => m.role === "assistant" && quotedFrom(repliedTo, m.text)) ?? { role: "assistant", text: repliedTo };
   // An answer to IMPEX's follow-up question ("Remind you of what?", "At what time?") continues the request before it,
   // so that one message counts too. Older ones do not: a reminder asked for three messages ago licensed a different
   // one now (B-32).
   if (offer && /\?\s*$/.test(offer.text.trim())) {
-    const before = earlier.slice(0, earlier.lastIndexOf(offer)).reverse().find((m) => m.role === "user");
+    const before = earlier.slice(0, Math.max(0, earlier.lastIndexOf(offer))).findLast((m) => m.role === "user");
     if (before) said.push(withoutSteer(before.text));
   }
   // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.

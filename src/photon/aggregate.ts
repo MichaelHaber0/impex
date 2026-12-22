@@ -16,13 +16,11 @@ export function isStopInstruction(text: string, asking = false): boolean {
 /** What the chat is doing when a message arrives: nothing, running a task, or waiting for an answer to a question. */
 export type ChatMode = "idle" | "busy" | "asking";
 
-/** The line that tells the model which earlier IMPEX message a person's inline reply answers ("make it darker"). */
-export function replyContextLine(said: string): string {
-  return `[This message is an inline reply to IMPEX's earlier message: ${JSON.stringify(said)}]`;
-}
-
-/** Where the handed-over text came from: the provider ids of its messages and whether any was a voice note. */
-export interface BatchMeta { messageIds: string[]; voice: boolean }
+/**
+ * Where the handed-over text came from: the provider ids of its messages, whether any was a voice note, and the earlier
+ * IMPEX messages they were inline replies to (context for the model, never part of the text: E-930).
+ */
+export interface BatchMeta { messageIds: string[]; voice: boolean; quoted?: string[] }
 
 export interface AggregatorOptions {
   deliver: (chat: string, text: string, attachments?: Attachments, meta?: BatchMeta) => void;
@@ -37,7 +35,7 @@ export interface AggregatorOptions {
   now?: () => number;
 }
 
-interface Pending { texts: string[]; files: string[]; images: NonNullable<Attachments["images"]>; first: number; timer: unknown; ids: string[]; voice: boolean }
+interface Pending { texts: string[]; files: string[]; images: NonNullable<Attachments["images"]>; first: number; timer: unknown; ids: string[]; voice: boolean; quoted: string[] }
 
 const finished = (text: string) => /[.!?)]\s*$/.test(text.trim()) || text.trim().length >= 160;
 
@@ -50,6 +48,8 @@ export function createAggregator(opts: AggregatorOptions) {
   const now = opts.now ?? Date.now;
   const pending = new Map<string, Pending>();
 
+  const quotes = (list: string[]) => (list.length ? { quoted: [...new Set(list)] } : {});
+
   function flush(chat: string): void {
     const p = pending.get(chat);
     if (!p) return;
@@ -57,7 +57,7 @@ export function createAggregator(opts: AggregatorOptions) {
     clearTimer(p.timer);
     const attachments: Attachments | undefined = p.files.length || p.images.length
       ? { ...(p.files.length ? { files: p.files } : {}), ...(p.images.length ? { images: p.images } : {}) } : undefined;
-    opts.deliver(chat, p.texts.join("\n"), attachments, { messageIds: p.ids, voice: p.voice });
+    opts.deliver(chat, p.texts.join("\n"), attachments, { messageIds: p.ids, voice: p.voice, ...quotes(p.quoted) });
   }
 
   return {
@@ -65,8 +65,8 @@ export function createAggregator(opts: AggregatorOptions) {
      * One incoming message. `immediate` is set by the channel when a task or an approval question is open in this
      * chat: then the message is a correction, an answer or a side request and goes through without waiting.
      */
-    push(chat: string, text: string, attachments?: Attachments, mode: ChatMode | boolean = "idle", from: { messageId?: string; voice?: boolean } = {}): void {
-      const meta: BatchMeta = { messageIds: from.messageId ? [from.messageId] : [], voice: Boolean(from.voice) };
+    push(chat: string, text: string, attachments?: Attachments, mode: ChatMode | boolean = "idle", from: { messageId?: string; voice?: boolean; quoted?: string } = {}): void {
+      const meta: BatchMeta = { messageIds: from.messageId ? [from.messageId] : [], voice: Boolean(from.voice), ...quotes(from.quoted ? [from.quoted] : []) };
       const state: ChatMode = mode === true ? "busy" : mode === false ? "idle" : mode;
       const immediate = state !== "idle";
       const trimmed = text.trim();
@@ -82,9 +82,10 @@ export function createAggregator(opts: AggregatorOptions) {
         opts.deliver(chat, text, attachments, meta);
         return;
       }
-      const p = pending.get(chat) ?? { texts: [], files: [], images: [], first: now(), timer: undefined, ids: [], voice: false };
+      const p = pending.get(chat) ?? { texts: [], files: [], images: [], first: now(), timer: undefined, ids: [], voice: false, quoted: [] };
       p.ids.push(...meta.messageIds);
       p.voice ||= meta.voice;
+      p.quoted.push(...(meta.quoted ?? []));
       if (trimmed) p.texts.push(trimmed);
       p.files.push(...(attachments?.files ?? []));
       p.images.push(...(attachments?.images ?? []));

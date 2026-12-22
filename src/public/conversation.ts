@@ -28,6 +28,7 @@ import type { ModelGate } from "./model-gate.ts";
 import { tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
+import { quoteLines } from "../shared/quoted.ts";
 
 /**
  * How this user likes to be answered, read from their own message (ADR-0135), the same reader as the owner's. Here the
@@ -99,7 +100,7 @@ const search = z.object({ query: z.string().trim().min(1).max(200) }).strict();
 
 /** The quoted lines, for the model only: marked as context that is not the user's own words. */
 const quoteNote = (quoted: readonly string[] | undefined) => {
-  const lines = [...new Set((quoted ?? []).map((q) => q.slice(0, 2000)))].slice(0, 3);
+  const lines = quoteLines(quoted ?? []);
   return lines.length ? `${lines.join("\n")}\n[Quoted for context only: the user's own words follow.]\n` : "";
 };
 

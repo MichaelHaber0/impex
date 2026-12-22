@@ -14,7 +14,7 @@ import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./rec
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
-import { createAggregator, replyContextLine } from "./aggregate.ts";
+import { createAggregator } from "./aggregate.ts";
 import { inspectAttachment } from "./attachments.ts";
 import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
@@ -304,17 +304,15 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   // Messages claimed from the inbox and held by the aggregator; acknowledged once the hub has kept them.
   const held = new Map<string, number[]>();
-  const replyContexts = new Map<string, string[]>();
   const aggregator = createAggregator({
     deliver(chat, text, attachments, meta) {
       // Runs from a timer too: an error here must never take the process down.
       try {
         const ids = held.get(chat) ?? [];
         held.delete(chat);
-        const context = replyContexts.get(chat) ?? [];
-        const said = text.replaceAll(VOICE_NOTE_PREFIX, ""); // his own words only, without what is added below
-        replyContexts.delete(chat);
-        if (context.length && text.trim() && !text.startsWith("/")) text = [...new Set(context)].join("\n") + "\n" + text;
+        const said = text.replaceAll(VOICE_NOTE_PREFIX, ""); // his own words only
+        // What he replied to inline goes beside his words, never in front of them (E-930).
+        const quoted = text.startsWith("/") ? undefined : meta?.quoted?.map((q) => ({ said: q }));
         if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
         if (connector.currentChat() === chat && !stop.signal.aborted) {
           if (text.trim() || attachments) {
@@ -325,7 +323,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
             if (heard.confirm) { void hub.send(chat, heard.confirm).catch(() => {}); ackPhotonWork(receiptFile, ids); return; }
             if (meta?.voice && heard.wish !== "never") spoken.add(chat); else if (!text.startsWith("/")) spoken.delete(chat);
             if (heard.speak) { asVoiceNote.add(n); if (asVoiceNote.size > 100) asVoiceNote.delete(asVoiceNote.values().next().value!); }
-            hub.onMessage(chat, text, attachments, n);
+            hub.onMessage(chat, text, attachments, n, quoted);
           }
         } else app.logger.warn("photon_message_dropped_unpaired");
         ackPhotonWork(receiptFile, ids);
@@ -434,9 +432,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         held.set(chat, [...(held.get(chat) ?? []), rowId]);
         // An inline reply to one of IMPEX's own messages: the model is told which one (the sent note kept in the ledger).
         const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
-        if (said) replyContexts.set(chat, [...(replyContexts.get(chat) ?? []), replyContextLine(said)]);
         aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle",
-          { messageId: work.messageId, voice: work.content.type === "voice" });
+          { messageId: work.messageId, voice: work.content.type === "voice", ...(said ? { quoted: said } : {}) });
       }
     } catch { app.logger.warn("photon_inbox_unavailable"); }
     finally { draining = false; }

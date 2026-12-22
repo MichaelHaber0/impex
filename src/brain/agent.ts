@@ -30,6 +30,7 @@ import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
+import { quotedNote, repliedTo, type Quoted } from "../shared/quoted.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
 import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
 
@@ -176,6 +177,8 @@ export interface TaskOptions {
   preload?: (objective: string) => string[];
   /** Pictures Michael attached to this request. */
   images?: ImagePart[];
+  /** The IMPEX messages his request points at (an inline reply, a reaction): told to the model as IMPEX's note, never as his words. */
+  quoted?: readonly Quoted[];
   /**
    * Michael's messages that arrived while this task runs (ADR-0095): drained before every model call and before the
    * answer is given, and added to the task as his own words. Each string is one message.
@@ -634,6 +637,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const pointsAt = quotedNote(opts.quoted);
+  if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
@@ -1106,7 +1111,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
-      const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history);
+      const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history) && !repliedTo(opts.quoted).some((said) => endsWithOffer([{ role: "assistant", text: said }]));
       let r: ModelResponse;
       try {
         r = await ask(keepRecentResults([...history, ...newMessages]), !chat);

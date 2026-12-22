@@ -16,6 +16,7 @@ import { pause } from "../shared/sleep.ts";
 import { statusReport } from "../cli/commands.ts";
 import { renderModels } from "../models/tools.ts";
 import { redact } from "../shared/logger.ts";
+import type { Quoted } from "../shared/quoted.ts";
 
 export { splitMessage };
 
@@ -32,6 +33,8 @@ export interface TgUpdate {
     video?: { file_id: string; file_name?: string; mime_type?: string };
     /** Set on a message Michael forwarded: its words are someone else's (E-456). Bot API 7+ sends `forward_origin`; older fields still come. */
     forward_origin?: unknown; forward_from?: unknown; forward_from_chat?: unknown; forward_sender_name?: string; forward_date?: number; forward_signature?: string;
+    /** The message this one is a reply to. */
+    reply_to_message?: { message_id: number; from?: { id: number; is_bot?: boolean }; text?: string; caption?: string };
   };
   /** Someone changed their reaction to a message (needs "message_reaction" in allowed_updates). */
   message_reaction?: {
@@ -275,6 +278,13 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     recentSent.set(`${chat}:${id}`, text.replace(/\s+/g, " ").slice(0, 160));
     if (recentSent.size > 200) recentSent.delete(recentSent.keys().next().value!);
   }
+  /** The IMPEX message this one is a reply to: one it remembers sending, or (after a restart) one from the bot in this private chat. */
+  function pointsAt(m: NonNullable<TgUpdate["message"]>): Quoted[] | undefined {
+    const to = m.reply_to_message;
+    const known = to && recentSent.get(`${m.chat.id}:${to.message_id}`);
+    const said = known !== undefined || (to?.from?.is_bot && m.chat.id === m.from?.id) ? (to?.text ?? to?.caption ?? known) : undefined;
+    return said ? [{ said }] : undefined;
+  }
   void opts.api.setCommands?.().catch((e) => logErr("telegram_commands_failed", e));
   const inbox = opts.inboxDir ?? path.join(path.resolve("workspace"), "inbox");
   /** A photo is shown to the model; any other file is saved to workspace/inbox and its path handed to IMPEX. */
@@ -295,7 +305,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
         ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: file.data.toString("base64") } : undefined;
       // A forwarded file's caption is someone else's words: held in a file, never the request (E-456).
       const held = isForwarded(m) && m.caption?.trim() ? holdForwarded(inbox, m.caption.trim()) : undefined;
-      hub.onMessage(chat, held?.text ?? m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] }, m.message_id);
+      hub.onMessage(chat, held?.text ?? m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] }, m.message_id, pointsAt(m));
     } catch (e) {
       logErr("telegram_file_failed", e);
       await send(chat, `I could not get that file: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -479,7 +489,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
 
   /** A voice note becomes the text Michael spoke; he is shown what was heard, so a mishearing is visible. */
-  async function heard(chat: number, fileId: string, mime: string | undefined, messageId?: number, forwarded = false): Promise<void> {
+  async function heard(chat: number, fileId: string, mime: string | undefined, messageId?: number, forwarded = false, quoted?: Quoted[]): Promise<void> {
     try {
       const file = await opts.api.getFile!(fileId, opts.signal);
       const type = mime ?? (file.path.endsWith(".oga") || file.path.endsWith(".ogg") ? "audio/ogg" : "audio/mpeg");
@@ -492,7 +502,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       if (!(opts.api.sendVoice && app.voice.speechEngine())) await send(chat, `Heard: ${text}`);
       spokenChats.add(chat);
       voiceTalk.set(chat, Date.now());
-      hub.onMessage(chat, text, undefined, messageId);
+      hub.onMessage(chat, text, undefined, messageId, quoted);
     } catch (e) {
       logErr("telegram_voice_failed", e);
       await send(chat, `I could not listen to that: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -581,7 +591,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       if (!added.length) return;
       const said = recentSent.get(`${r.chat.id}:${r.message_id}`);
       app.logger.info("telegram_reaction", { chat: r.chat.id, emoji: added.join("") });
-      hub.noteReaction(r.chat.id, `[Michael reacted ${added.join("")} to: ${said ? `"${said}"` : "one of the messages in this chat"}]`);
+      hub.noteReaction(r.chat.id, added.join(""), said);
       return;
     }
     const m = u.message;
@@ -623,12 +633,12 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     }
     if (!text) {
       const sound = m.voice ?? m.audio;
-      if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type, m.message_id);
+      if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type, m.message_id, false, pointsAt(m));
       else if ((m.photo?.length || m.document || m.video) && opts.api.getFile) void received(chat, m);
       else void send(chat, sound ? "I cannot listen to voice messages in this setup (speech-to-text needs GROQ_API_KEY). Please type it." : "I can't open that kind of message. Send text, a voice note, a photo or a file.");
       return;
     }
-    hub.onMessage(chat, text, undefined, m.message_id);
+    hub.onMessage(chat, text, undefined, m.message_id, pointsAt(m));
   }
 
   // A standby copy starts by watching, not polling (F-6). Telegram lets the newest poll win, so a standby that polled at
