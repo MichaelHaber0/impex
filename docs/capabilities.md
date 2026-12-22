@@ -396,7 +396,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - The owner's features on the public iMessage line (ADR-0345, `src/public/line-abilities.ts`, `calls.ts`, `iphone.ts`, `work.ts`, `clock.ts`,
   `account-state.ts`, `claims.ts`): each account has its own call link and desk, its own iPhone code, jobs of up to 6 steps with progress texts, up to 3
   repeating jobs at its own clock time, voice notes once or always; Word, PowerPoint, Excel and PDF files are read (`media.ts` `documentText`).
-  The owner's PC, mail, contacts and admin words are not there. `IMPEX_PUBLIC_CALLS=off` switches calls off. Mocked tests only.
+  The owner's PC, mail, contacts and admin words are not there. `IMPEX_PUBLIC_CALLS=off` switches calls off. On the server since 2026-12-22 (7f00cdb2); tests are mocked, no real phone yet.
 - Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
   IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
   (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a
