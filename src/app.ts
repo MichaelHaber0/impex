@@ -424,7 +424,7 @@ export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: s
   // The local Ollama through its own API, the only one that takes a context size per request (E-129, ADR-0111).
   if (p.id === "ollama") return new OllamaProvider({ baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: ollamaContext, ...(fetchFn ? { fetch: fetchFn } : {}) });
   const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
-  return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
+  return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(fp!.stream ? { stream: true } : {}), ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
 }
 
 const FREE_PRICE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };

@@ -235,6 +235,29 @@ export function requestChars(req: Pick<ModelRequest, "system" | "messages" | "to
   return req.system.length + (req.tools?.length ? JSON.stringify(req.tools).length : 0) + req.messages.reduce((n, m) => n + m.text.length + JSON.stringify(m.toolCalls ?? "").length, 0);
 }
 
+/**
+ * The time one attempt gets (ADR-0370): `first` to say anything, and a model that is writing (`alive`, for every piece of
+ * its answer) as long as it goes on, up to `most`, without a silence of more than half of `first`. Real gaps are under a
+ * second. An adapter that gets answers whole never says `alive`, so for it `first` is the limit it always was.
+ */
+function patience(first: number, most: number): { over: AbortSignal; alive: () => void; heard: () => boolean; end: () => void } {
+  const ended = new AbortController();
+  const after = (ms: number) => {
+    const t = setTimeout(() => ended.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
+    (t as { unref?: () => void }).unref?.(); // like AbortSignal.timeout: never what keeps the process running
+    return t;
+  };
+  const whole = after(most);
+  let quiet = after(first);
+  let heard = false;
+  return {
+    over: ended.signal,
+    alive: () => { heard = true; clearTimeout(quiet); quiet = after(first / 2); },
+    heard: () => heard,
+    end: () => { clearTimeout(whole); clearTimeout(quiet); },
+  };
+}
+
 export function createRouter(opts: RouterOptions): Router {
   const now = opts.now ?? Date.now;
   const { logger, usage } = opts;
@@ -429,12 +452,14 @@ export function createRouter(opts: RouterOptions): Router {
     tooBig: Set<string>;
     /** What each model was last sent of this request when it refused it for size, in characters. */
     refusedSize: Map<string, number>;
+    /** Models that would have told of every word they write, and told of none before their time was up. */
+    mute: Set<string>;
   }
   let requestIds = 0;
   const perRequest = new WeakMap<object, PerRequest>();
   const forRequest = (req: ModelRequest): PerRequest => {
     let p = perRequest.get(req);
-    if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [], tooBig: new Set(), refusedSize: new Map() }));
+    if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [], tooBig: new Set(), refusedSize: new Map(), mute: new Set() }));
     return p;
   };
   /**
@@ -517,8 +542,12 @@ export function createRouter(opts: RouterOptions): Router {
         return null;
       }
     }
-    const timeout = AbortSignal.timeout(limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity, limitMs ?? Infinity));
-    const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
+    const adapter = opts.registry.get(entry.provider);
+    const most = limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity);
+    const first = typeof limitMs === "number" ? Math.min(limitMs, most) : most;
+    // A spoken answer has no use for a model that writes for half a minute: its short limit is the whole limit.
+    const wait = patience(first, req.fast ? first : most);
+    const signal = req.signal ? AbortSignal.any([req.signal, wait.over]) : wait.over;
     const start = now();
     // Paid Claude follows the credit policy; the per-request level steers the free models (ADR-0061).
     const effort = isFree(entry) ? (req.effort ?? opts.effort?.()) : (opts.effort?.() ?? req.effort);
@@ -538,7 +567,7 @@ export function createRouter(opts: RouterOptions): Router {
 
     let result;
     try {
-      result = await opts.registry.get(entry.provider).complete({
+      result = await adapter.complete({
         model: (req.privateWorkspace || req.freeOnly) && entry.serverFallback !== false ? { ...entry, serverFallback: false } : entry,
         system,
         messages: entry.vision ? req.messages : withoutImages(req.messages),
@@ -547,9 +576,13 @@ export function createRouter(opts: RouterOptions): Router {
         ...(sent.tools ? { tools: sent.tools } : {}),
         ...(effort ? { effort } : {}),
         ...(w.budget !== undefined ? { budgetChars: w.budget } : {}),
+        alive: wait.alive,
       });
+      wait.end();
     } catch (e) {
-      const err = classifyError(e, entry.provider, req.signal ? { user: req.signal, timeout } : { timeout });
+      wait.end();
+      const err = classifyError(e, entry.provider, req.signal ? { user: req.signal, timeout: wait.over } : { timeout: wait.over });
+      if (err.kind === "TIMEOUT" && adapter.streams && !wait.heard()) forRequest(req).mute.add(k);
       err.message = logger.redact(err.message);
       const detail = req.privateWorkspace ? String(err.status ?? err.kind) : `${err.status ?? err.kind}: ${err.message}`.slice(0, MAX_DETAIL);
       attempts.push({ ...base, outcome: "failed", errorKind: err.kind, detail, latencyMs: now() - start });
@@ -971,7 +1004,8 @@ export function createRouter(opts: RouterOptions): Router {
       let r = await attempt(entry, req, attempts, quick);
       const failed = () => attempts.at(-1)?.errorKind ?? "UNKNOWN";
       if (!r && (failed() === "TIMEOUT" || failed() === "TOO_LARGE" || failed() === "SERVER" || failed() === "OVERLOADED" || failed() === "NETWORK")) troubled.add(entry.provider);
-      if (!r && failed() === "TIMEOUT" && (quick || entry.timeoutMs)) slow.push(entry);
+      // Asked again below with the full time, unless it had all of its own time and said nothing in it.
+      if (!r && failed() === "TIMEOUT" && (quick || (entry.timeoutMs && !forRequest(req).mute.has(key(entry))))) slow.push(entry);
       // A reply cut off before any text goes to the next model, not to the same one again.
       for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!skipCooldowns || (failed() !== "OVERLOADED" && failed() !== "SERVER")) && !slipped(attempts.at(-1)?.detail) && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK") && !providerDown(entry.provider) && !(cool(entry).hard && cool(entry).until > now()); n++) {
         await sleep(retry.delayMs * (n + 1), req.signal);
@@ -982,7 +1016,8 @@ export function createRouter(opts: RouterOptions): Router {
     // Every model asked was too slow under the short limit: ask the one that has answered fastest before once more, with the full time.
     if (slow.length && !skipCooldowns && !req.signal?.aborted) {
       const past = (c: CatalogEntry) => speed.get(key(c)) ?? Number.MAX_SAFE_INTEGER;
-      const r = await attempt([...slow].sort((a, b) => past(a) - past(b))[0]!, req, attempts, "full");
+      const mute = (c: CatalogEntry) => Number(forRequest(req).mute.has(key(c))); // one that was writing goes before one that said nothing
+      const r = await attempt([...slow].sort((a, b) => mute(a) - mute(b) || past(a) - past(b))[0]!, req, attempts, "full");
       if (r) return r;
     }
 
