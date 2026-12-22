@@ -39,6 +39,8 @@ export interface FreeProvider {
   timeoutMs?: number;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
+  /** Requests a day for all of its free models together, where the provider counts them so. */
+  sharedDay?: number;
   /** The key the service itself publishes for anonymous use (AI Horde's "0000000000"); only text-only endpoints have one. */
   anonymousKey?: string;
   /**
@@ -215,7 +217,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
         && Object.entries(pricing).every(([unit, price]) => unit === "discount" || zero(price)));
     },
     count: 30, vision: false, requestChars: 200_000, maxOutputTokens: 8_192,
-    limits: { rpm: 20 },
+    limits: { rpm: 20 }, sharedDay: 50,
   },
   {
     id: "nvidia", name: "NVIDIA", keyEnv: "NVIDIA_API_KEY",
@@ -269,7 +271,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     fallbackModel: "openai-fast",
     prefer: [/^openai-fast$/, /^openai/],
     avoid: NOT_CHAT,
-    count: 1, vision: false, requestChars: 24_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
+    count: 1, vision: false, requestChars: 14_000, maxOutputTokens: 4_096, timeoutMs: 60_000, // it refuses above 16,000 characters, "counting messages and tools" (seen live 2026-12-18)
     limits: { rpm: 1 },
   },
   // Checked live 2026-12-02: its free models answer a tool call without a key (ADR-0089). Its own allowance
@@ -355,7 +357,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
     usable: (m) => m.input_price === 0 && m.output_price === 0 && m.api !== "embedding" && typeof m.id === "string" && eligibleModel("requesty", m.id),
     count: 4, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
-    limits: { rpm: 15 },
+    limits: { rpm: 15 }, sharedDay: 200,
   },
 ];
 

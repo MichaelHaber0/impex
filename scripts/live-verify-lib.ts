@@ -132,7 +132,7 @@ export async function groqCheck(i: GroqInput, fetchFn: Fetch = globalThis.fetch)
     r = await getJson(fetchFn, "https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { authorization: `Bearer ${i.key}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: i.model, messages: [{ role: "user", content: "Reply with the single word OK." }], max_tokens: 8, temperature: 0 }),
+      body: JSON.stringify({ model: i.model, messages: [{ role: "user", content: "Reply with the single word OK." }], max_tokens: 512, temperature: 0 } /* a thinking model spends part of it before the answer (E-1369) */),
     }, 30_000);
   } catch (e) { return fail(`Groq did not answer (${clip(e instanceof Error ? e.message : String(e), 80)})`); }
   if (r.status === 401) return fail("Groq refused the key (HTTP 401): make a new one at console.groq.com and put it in GROQ_API_KEY.");

@@ -346,7 +346,9 @@ export class PlatformChat {
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
-        const estTokens = Math.ceil((system.length + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
+        // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
+        const offered = toolsOn ? offerTools(tools.specs(), text, history.map((m) => m.text)) : [];
+        const estTokens = Math.ceil((system.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
         const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
         let choice = ask(toolsOn);
@@ -387,7 +389,7 @@ export class PlatformChat {
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.`,
-          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly ? { tools: offerTools(tools.specs(), text, history.map((m) => m.text)) } : {}),
+          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly ? { tools: offered } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
           signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
@@ -427,6 +429,10 @@ export class PlatformChat {
               providerFails.set(provider, n);
               if (n >= 2) failedProviders.add(provider);
             }
+          } else {
+            // It refused this request (too long, a tool it cannot take, a model that is gone): asking it again would only be
+            // refused again, and did use up all six rounds (E-1366). Its provider is healthy, so its siblings stay in play.
+            failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`);
           }
           if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
           continue; // the next round may pick another provider

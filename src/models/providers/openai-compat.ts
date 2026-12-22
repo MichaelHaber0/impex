@@ -113,7 +113,8 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     const body = {
       model: req.model.id,
       // Thinking models get a reasoning budget: hard tasks think more, quick ones answer fast (ADR-0061).
-      ...(req.effort && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
+      // LLM7 answers "does not support reasoning" (HTTP 400) for its gpt-oss (seen live, E-1363).
+      ...(req.effort && this.id !== "llm7" && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
       messages: toWire(req.system, fitted.messages, /generativelanguage.googleapis/.test(this.url)),
       [this.tokenParam]: req.maxTokens,
       ...(fitted.tools.length

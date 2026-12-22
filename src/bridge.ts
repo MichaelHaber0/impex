@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
+import { taskHoldsPrivate } from "./models/private-data.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
@@ -68,7 +69,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
     name: "pc_do",
     timeoutMs: 21 * 60_000, // it waits up to 20 minutes for the PC itself and reports that as unknown
     description:
-      "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen (a screenshot of it), a file stored only there, or its signed-in browser session. " +
+      "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen (a screenshot of it), a file stored only there, its signed-in browser session, or his ChatGPT sign-in (a question for ChatGPT). " +
       "Do not use this as a general task runner or for work the always-on IMPEX server can do, including web/API requests, image or media generation, and creating files. Run those directly with the server's tools and send results back in the requesting chat. " +
       "The server has its own code, file, command and self-edit tools (read_code, code_search, edit_code, shell, git, read_file, run_command, self_check, self_restart): use those for IMPEX's own code and the server's files, never pc_do. " +
       "The PC's IMPEX carries out PC-only work and reports back; anything destructive it asks Michael about in this chat. Files and screenshots it names come back and are sent to him with your reply. " +
@@ -137,7 +138,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          res = await send({ text, stream: true, interactive: true, via: "phone", ...(narrowed ? { scopes: narrowed } : {}) });
+          res = await send({ text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) });
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
           // unless Michael limited what a job may touch: that limit is never dropped.
           if (res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""))) {

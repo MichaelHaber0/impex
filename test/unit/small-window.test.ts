@@ -75,14 +75,14 @@ const mailModel = (body: { messages: Array<{ role: string; content: unknown }> }
     ? { role: "assistant", content: "Dana Ruiz wants invoice 4411 paid by Friday; it is two weeks overdue." }
     : { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "mailbox_read", arguments: "{}" } }] };
 
-function app(clock: { t: number }, o: { reply?: typeof mailModel; env?: Record<string, string>; charsPerToken?: number; mail?: string } = {}) {
+function app(clock: { t: number }, o: { reply?: typeof mailModel; env?: Record<string, string>; charsPerToken?: number; mail?: string; tools?: Tool<Record<string, unknown>>[] } = {}) {
   const ran = { n: 0 };
   const tier = groqFreeTier(clock, o.reply ?? mailModel, o.charsPerToken ?? 3);
   const groq = new GroqProvider({ apiKey: "gsk_test_not_real", timeoutMs: 5_000, fetch: tier.fetch });
   // Gmail set up, as on the server: the mail, contacts and drive tools are in the list the model is sent.
   const config = testConfig({ GEMINI_API_KEY: "", GMAIL_CLIENT_ID: "id", GMAIL_CLIENT_SECRET: "secret", GMAIL_REFRESH_TOKEN: "token", ...(o.env ?? {}) });
   const a = createApp(config, {
-    adapters: [groq], now: () => clock.t, stderr: { write: () => true }, extraTools: [mailbox(ran, o.mail)],
+    adapters: [groq], now: () => clock.t, stderr: { write: () => true }, extraTools: [mailbox(ran, o.mail), ...(o.tools ?? [])],
     sleep: async (ms) => { clock.t += ms; },
   });
   return { app: a, ran, calls: tier.calls, dataDir: config.dataDir };
@@ -180,7 +180,7 @@ import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
-import { tinyTools } from "../../src/models/providers/fit.ts";
+import { tinyTools, toolsWithin } from "../../src/models/providers/fit.ts";
 import type { ToolSpec } from "../../src/models/types.ts";
 import { rig, ask, say, call } from "../../evals/benchmark/kit.ts";
 
@@ -245,4 +245,55 @@ test("ADR-0282: in the small-window form load_tools loads the basics it left out
     assert.match(r.model.lastSystem, /British English/, "standing instructions are in the small-window prompt");
     assert.doesNotMatch(r.model.lastSystem, /Personality: JARVIS/);
   } finally { r.close(); }
+});
+
+/** A connector's tool group as an MCP server brings it: `n` tools with long, nested parameters. */
+const connector = (group: string, n: number): Tool<Record<string, unknown>>[] => Array.from({ length: n }, (_, i) => ({
+  name: `${group}_tool_${i}`, group, description: `Does job ${i} of ${group}.`, risk: "read_only" as const, privateOutput: true,
+  input: z.object(Object.fromEntries(Array.from({ length: 12 }, (_x, j) => [`parameter_number_${j}`, z.object({ first_value: z.string().max(200), second_value: z.array(z.string()).max(50), mode: z.enum(["one", "two", "three"]) }).optional()]))).passthrough(),
+  run: async () => `result of ${group} ${i}: invoice 4411`,
+})) as unknown as Tool<Record<string, unknown>>[];
+
+test("E-1360: a short message in a private conversation that loaded many connector groups still gets an answer on Groq", async () => {
+  // Seen live 2026-12-22 05:02Z: "it needs about 21,872 tokens; the limit is 8,000 a minute" for a 17-character message.
+  const clock = { t: Date.parse("2026-12-22T05:02:00Z") };
+  const groups = ["shop", "crm", "stock", "ledger", "news"].map((g) => `c_${g}`);
+  let step = 0;
+  const reply = (body: { messages: Array<{ role: string; content: unknown }>; tools?: Array<{ function: { name: string } }> }) => {
+    if (step < groups.length) return { role: "assistant", content: null, tool_calls: [{ id: `call_${step}`, type: "function", function: { name: "load_tools", arguments: JSON.stringify({ group: groups[step++] }) } }] };
+    if (step === groups.length) { step += 1; return { role: "assistant", content: null, tool_calls: [{ id: "call_m", type: "function", function: { name: "mailbox_read", arguments: "{}" } }] }; }
+    return { role: "assistant", content: "Invoice 4411 is due Friday." };
+  };
+  const { app: a, calls } = app(clock, { reply: reply as never, charsPerToken: 2.6, tools: groups.flatMap((g) => connector(g, 4)) });
+  try {
+    const s = a.orchestrator.createSession();
+    const first = await a.orchestrator.handle(s, "Check my inbox and the shop.");
+    assert.match(first.text, /4411/, first.text);
+    clock.t += 5 * 60_000;
+    const before = calls.length;
+    const again = await a.orchestrator.handle(s, "and what is next?");
+    assert.match(again.text, /4411/, again.text);
+    const sent = calls.slice(before).filter((c) => c.status === 200);
+    assert.ok(sent.length >= 1);
+    assert.deepEqual(calls.filter((c) => c.status === 413).map((c) => c.tokens), [], "no request was over the whole minute");
+    // The group loaded last is there, the oldest one waits to be loaded again; the everyday tools never go.
+    const tools = sent.at(-1)!.tools;
+    assert.ok(tools.includes("c_news_tool_0"), tools.join());
+    assert.ok(!tools.includes("c_shop_tool_0"), tools.join());
+    for (const name of ["load_tools", "calculate", "mailbox_read"]) assert.ok(tools.includes(name) || name === "mailbox_read", `${name} is sent`);
+  } finally {
+    a.close();
+  }
+});
+
+test("E-1360: toolsWithin keeps ungrouped tools, then the newest groups whole, and names what does not fit of the newest", () => {
+  const s = (name: string, n: number): ToolSpec => ({ name, description: "Does it.", inputSchema: { type: "object", properties: { v: { type: "string", enum: ["x".repeat(n)] } } } });
+  const tools = [s("base", 100), s("old", 500), s("mid", 300), s("new_a", 300), s("new_b", 300)];
+  const names = (room: number, groups = [["new_a", "new_b"], ["mid"], ["old"]]) => toolsWithin(tools, groups, room).map((t) => `${t.name}${JSON.stringify(t.inputSchema).includes("xx") ? "" : "*"}`);
+  assert.deepEqual(names(10_000), ["base", "old", "mid", "new_a", "new_b"], "all of it, in its own order");
+  const size = (...which: string[]) => JSON.stringify(tools.filter((t) => which.includes(t.name))).length + 10;
+  assert.deepEqual(names(size("base", "mid", "new_a", "new_b")), ["base", "mid", "new_a", "new_b"]);
+  assert.deepEqual(names(size("base", "new_a", "new_b")), ["base", "new_a", "new_b"]);
+  assert.deepEqual(names(size("base", "new_a", "new_b") - 200), ["base", "new_a", "new_b*"], "the last one keeps its name and line");
+  assert.deepEqual(names(0), ["base", "new_a*", "new_b*"], "the group just loaded is never missing");
 });

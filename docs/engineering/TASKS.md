@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Free model limits on the owner's and the public line; ChatGPT through the owner's sign-in (ADR-0355, 0356, E-1360..E-1370) | Claude | review | branch `claude/project-thread-c7rct8`, draft PR; `model-limits-e1360`, `public-model-limits`, `second-opinion` tests; next: owner's merge, deploy to both lines |
 | The owner's iPhone through Shortcuts, no computer (ADR-0316, E-1203..E-1205; replaces closed PR 186) | Claude | review | branch `claude/project-thread-si791c`, draft PR; `test/unit/iphone-jobs.test.ts`; pretend iPhone only; next: merge and deploy on the owner's word, then the live check E-1204 |
 | Project Omni, first part: live call from an iMessage link, voice notes on request, capability, Photon, competitor and voice documents (ADR-0320, ADR-0321, E-1220..E-1222) | Claude | review | branch `claude/project-thread-wdb1oq`, draft PR; `call-desk`, `call-words`, `photon-voice-wish`, `speak-long` tests; real browser and speech, scripted model; next: deploy on the owner's word, one real call |
 | Public iMessage line: large voice notes, and the switch to main rehearsed there and back (ADR-0340, E-1170, E-1300..E-1303) | Claude | review | branch `claude/project-thread-m89wzj`, draft PR; `model-broker-media.test.ts`, `public-media-reminders.test.ts`, `node scripts/rehearse-public-line.ts`; simulated only; next: the owner's word for the switch |

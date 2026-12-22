@@ -66,6 +66,7 @@ import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
+import { inTaskScope } from "../models/private-data.ts";
 import { RESTARTING, stoppedByRestart } from "../shared/stopping.ts";
 export { nextAt };
 
@@ -96,6 +97,8 @@ const body = z
     via: z.literal("phone").optional(),
     /** What the job may touch on this computer (ADR-0254): the scopes Michael left on. Only ever narrows; absent: as before. */
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
+    /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
+    private: z.literal(true).optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -1004,7 +1007,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.delete(sessionId);
         steerable.add(sessionId);
         app.pcScopes.set(sessionId, parsed.scopes);
-        return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
+        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
@@ -1027,7 +1030,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
                 onWait: (provider, ms) => emit({ type: "wait", provider: PROVIDER_NAMES[provider], ms }),
               }
             : {}),
-        });
+        }));
       }).then(
         // In the same step as it stops taking messages: one sent after this is answered "not steered" and goes as a
         // message of its own; one that came after the task's last step goes back to the window to send next.
