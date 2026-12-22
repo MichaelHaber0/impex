@@ -88,13 +88,14 @@ export class GroqProvider implements ProviderAdapter {
       const choice = res.choices[0];
       const finish = String(choice?.finish_reason ?? "stop");
       const toolCalls = (choice?.message.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, input: parseToolArgs(c.function.arguments) }));
+      const cached = res.usage?.prompt_tokens_details?.cached_tokens ?? 0; // its automatic prompt cache; these do not count towards the limits
       return {
         ...(toolCalls.length ? { toolCalls } : {}),
         text: choice?.message.content ?? "",
         model: res.model,
         stopReason: STOP[finish] ?? "end",
         ...(STOP[finish] ? {} : { warnings: [`unmapped finish_reason "${finish}" treated as end`] }),
-        tokens: { input: res.usage?.prompt_tokens ?? 0, output: res.usage?.completion_tokens ?? 0, cacheRead: 0, cacheWrite: 0 },
+        tokens: { input: Math.max(0, (res.usage?.prompt_tokens ?? 0) - cached), output: res.usage?.completion_tokens ?? 0, cacheRead: cached, cacheWrite: 0 },
         native: choice?.message ?? null,
         sentChars: fitted.chars,
         ...(rate ? { rate } : {}),

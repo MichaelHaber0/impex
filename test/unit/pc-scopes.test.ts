@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pcBridgeTool } from "../../src/bridge.ts";
 import { createPcControl } from "../../src/pc-control.ts";
+import { inTaskScope } from "../../src/models/private-data.ts";
 import { MACHINE_GROUPS, SCOPES, SCOPE_FREE, scopeOf, scopeRefusal } from "../../src/pc-scopes.ts";
 import { NotAttempted } from "../../src/tools/outcome.ts";
 import { testApp } from "./helpers.ts";
@@ -118,6 +119,14 @@ test("a PC that cannot enforce the limit is not sent the job at all; one with no
   assert.equal(old.bodies.at(-1)!.scopes !== undefined, true, "it tried with the limit, and did not retry without it");
   assert.equal(old.bodies.filter((b) => !b.scopes && !b.via).length, 1, "only the first, unlimited job was ever sent plain");
   assert.match(control.recent(1)[0]!.outcome, /PC cannot enforce scopes/);
+});
+
+test("E-1370: a job sent from a task that holds private data says so, and the PC's task holds it from the start", async () => {
+  const a = pc();
+  const tool = pcBridgeTool({ token: "t".repeat(24), fetch: a.fetch });
+  await tool.run({ task: "open the notes app" }, ctx());
+  await inTaskScope(true, () => tool.run({ task: "put the customer list in a note" }, ctx()));
+  assert.deepEqual(a.bodies.map((b) => b.private), [undefined, true]);
 });
 
 // ---- on the PC -----------------------------------------------------------------------------------------------------

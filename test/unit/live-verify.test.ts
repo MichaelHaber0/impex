@@ -114,6 +114,9 @@ test("groq: the key, the live call, the private route and the routing mode each 
   assert.equal((await groqCheck({ key: "k", model: "m", facts: facts() }, (async () => json({ choices: [{ message: { content: "" } }] })) as unknown as typeof fetch)).result, "FAIL");
   assert.equal((await groqCheck({ key: "k", model: "m", facts: facts() }, (async () => { throw new Error("offline"); }) as typeof fetch)).result, "FAIL");
   // IMPEX does not count Groq private, or has none in rotation, or none ready: fail. Routing off is the owner's setting: unjudged, not a pass.
+  // E-1369, live 2026-12-22: gpt-oss thinks before it answers, so a reply of 8 tokens came back empty from a working key.
+  const thinks = (async (_u: string, init: { body: string }) => json({ choices: [{ message: { content: JSON.parse(init.body).max_tokens >= 200 ? "OK" : "" } }] })) as unknown as typeof fetch;
+  assert.equal((await groqCheck({ key: "k", model: "openai/gpt-oss-120b", facts: facts() }, thinks)).result, "PASS");
   assert.match((await groqCheck({ key: "k", model: "m", facts: facts({ keepsPrivate: false }) }, groqOk)).evidence, /does not count Groq as a private route/);
   assert.match((await groqCheck({ key: "k", model: "m", facts: facts({ provider: "ovh" }) }, groqOk)).evidence, /no Groq model in its rotation/);
   assert.match((await groqCheck({ key: "k", model: "m", facts: facts({ state: "resting" }) }, groqOk)).evidence, /no Groq model is ready/);
