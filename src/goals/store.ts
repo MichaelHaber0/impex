@@ -61,6 +61,8 @@ export interface Goal {
   interrupted?: number;
   /** Text and Markdown files this goal's sessions wrote (as named): the acceptance gate reads their checklists before it accepts "done". */
   docs?: string[];
+  /** The specification files it was given, seen when a session started and never one it wrote itself (acceptance.ts `briefFiles`, E-1435). */
+  specs?: string[];
   /** Independent audits of its "done" so far (at most MAX_AUDITS block it). */
   audits?: number;
   /** What the last audit refuted. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
@@ -69,6 +71,8 @@ export interface Goal {
   program?: "unexercised" | "exercised";
   /** Times its "done" was refused because the program was never exercised (MAX_PROGRAM_REFUSALS, then blocked). */
   programRefusals?: number;
+  /** What he wrote himself when he resumed it, never a model's account of it: part of the request from then on (E-1432). */
+  answers?: string[];
   /** ADR-0363: the goal's own record over all its sessions, from tool results (record.ts): what was changed, and the pages opened. */
   did?: Deed[];
   read?: string[];
@@ -99,8 +103,8 @@ export interface GoalStore {
   /** Active goals whose next session is due, oldest first. */
   due(): Goal[];
   update(id: string, patch: Partial<Omit<Goal, "id" | "createdAt">>): Goal | undefined;
-  /** Make a blocked, failed or cancelled goal active again with a fresh allowance of sessions. */
-  resume(id: string, notes?: string): Goal | undefined;
+  /** Make a blocked, failed or cancelled goal active again with a fresh allowance of sessions; `said`: his own message that resumed it. */
+  resume(id: string, notes?: string, said?: string): Goal | undefined;
   remove(id: string): boolean;
   /**
    * Once, when the goal worker starts and before any session runs: every goal still marked as running was cut off
@@ -190,7 +194,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       tell(goal);
       return goal;
     },
-    resume(id, notes) {
+    resume(id, notes, said) {
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
       // Resuming one the person only paused keeps its allowance (rounds, hours): pause and resume is not a way to a fresh one.
@@ -199,7 +203,10 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.running;
       delete goal.faultSince;
       delete goal.paused;
-      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}) });
+      // A fresh allowance is one of checks too: a goal that ended because they were used up would end the same way at once, whatever
+      // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it.
+      if (!wasPausedOnly) for (const used of ["audits", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
+      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });
       goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();
       tell(goal);

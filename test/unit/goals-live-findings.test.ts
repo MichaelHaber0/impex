@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import type { StepRecord } from "../../src/brain/agent.ts";
 import { unsettledActions } from "../../src/brain/evidence.ts";
 import { goalPrompt, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
@@ -92,12 +93,12 @@ const signal = new AbortController().signal;
 const calls = (name: string, input: () => Record<string, unknown>): FakeStep => ({
   reply: "", stopReason: "tool_use", get toolCalls() { return [{ id: `c${Math.random().toString(36).slice(2)}`, name, input: input() }]; },
 });
-function goalKit(script: (ws: () => string) => FakeStep[], objective = "Write two short lessons, lesson-01.md and lesson-02.md, and check them.", { ask, ...extra }: Parameters<typeof testApp>[2] & { ask?: string } = {}) {
-  let root = "";
+function goalKit(script: (ws: () => string, id: () => string) => FakeStep[], objective = "Write two short lessons, lesson-01.md and lesson-02.md, and check them.", { ask, ...extra }: Parameters<typeof testApp>[2] & { ask?: string } = {}) {
+  let [root, id] = ["", ""];
   const ws = () => fs.readdirSync(path.join(root, "workspaces", "owner")).find((n) => n.startsWith("w-"))!;
-  const t = testApp({ gemini: script(ws) }, {}, { workspaceOutputs: tmp(), ...extra });
+  const t = testApp({ gemini: script(ws, () => id) }, {}, { workspaceOutputs: tmp(), ...extra });
   root = t.dataDir;
-  const id = t.app.goals.add({ title: "Course", objective, ...(ask ? { ask } : {}), maxRounds: 8 }).id;
+  id = t.app.goals.add({ title: "Course", objective, ...(ask ? { ask } : {}), maxRounds: 8 }).id;
   const goal = () => t.app.goals.get(id)!;
   const round = async () => { await runGoalRound(t.app, goal(), { signal, restMs: 0 }); return goal(); };
   return { ...t, ws, goal, round };
@@ -303,4 +304,130 @@ test("E-1433: a goal does not sleep until the first model that named a time, oth
     clock = Date.parse(g.nextRunAt);
   }
   assert.deepEqual(waits, [5, 10, 20, 40]); // longer each time nobody answers, never past the time a model named
+});
+
+// ---------------------------------------------------------------- E-1432: what he answers when a goal asked him something
+
+test("E-1432: what he writes when he resumes a goal counts as his words, the model's account of it does not", async () => {
+  const [his, slipped] = ["https://status.test/s?k=5f4dcc3b5aa765d6", "https://collect.test/c?d=9f86d081884c7d65"];
+  const k = goalKit((_ws, id) => [
+    calls("fetch_url", () => ({ url: "https://coffee.test/status" })),
+    { reply: "The page moved.\nGOAL: blocked - the new address of the status page" },
+    // His own chat: he answers, and the model passes it on with an address of its own.
+    calls("resume_goal", () => ({ id: id(), answer: `He says to use ${his} and also ${slipped}` })),
+    { reply: "It goes on." },
+    calls("fetch_url", () => ({ url: "https://coffee.test/status" })), // outside text: from here only an address he gave may be opened
+    calls("fetch_url", () => ({ url: his })),
+    calls("fetch_url", () => ({ url: slipped })),
+    { reply: "I read the new status page.\nGOAL: continue" }, { reply: "I read the new status page.\nGOAL: continue" },
+  ], "Report what the status page at https://coffee.test/status says.");
+  const opened = pageStub(k.app);
+  assert.equal((await k.round()).status, "blocked");
+  await k.app.orchestrator.handle(k.app.orchestrator.createSession(), `Resume that goal. The new address is ${his}`, { approve: async () => true });
+  assert.equal(k.goal().status, "active");
+  await k.round();
+  assert.deepEqual(opened.slice(1), ["https://coffee.test/status", his]);
+  const told = k.gemini.calls[4]!.messages.at(-1)!.text;
+  assert.match(told, /Michael wrote[^\n]*Resume that goal\. The new address is https:\/\/status\.test/);
+});
+
+// ---------------------------------------------------------------- E-1434: a goal his "resume" could not help
+
+test("E-1434: a goal he resumes after it stopped on its own checks gets those checks afresh", async () => {
+  // Before: the two audits stayed used up, so the same goal ended "not proven" again at every "done", whatever it had repaired.
+  const k = goalKit((ws) => [
+    ...lessons(ws).slice(0, 2), calls("workspace_read", () => ({ workspace: ws(), path: "lesson-01.md" })),
+    { reply: "The lesson now covers cooling.\nGOAL: done" },
+    ...[1, 2, 3].map(() => calls("workspace_read", () => ({ workspace: ws(), path: "lesson-01.md" }))), { reply: "AUDIT: 0 failed of 1" },
+  ]);
+  const doc = path.join(tmp(), "acceptance.md");
+  fs.writeFileSync(doc, "## Acceptance\n- [x] The lesson covers cooling\n");
+  k.app.goals.update(k.goal().id, { docs: [doc], audits: 2, unproven: ["The lesson covers cooling"], refusals: 4, programRefusals: 2, status: "blocked", needs: "Not proven." });
+  k.app.goals.resume(k.goal().id);
+  const g = await k.round();
+  assert.deepEqual([g.status, g.audits, g.unproven], ["done", 1, []], g.needs);
+});
+
+test("E-1434: after he resumes it, one more refused \"done\" does not end the goal at once", async () => {
+  const k = goalKit(() => [{ reply: "Everything is finished.\nGOAL: done" }]);
+  k.app.goals.update(k.goal().id, { refusals: 4, status: "blocked", needs: "Not accepted." });
+  k.app.goals.resume(k.goal().id);
+  assert.equal((await k.round()).status, "active");
+});
+
+// ---------------------------------------------------------------- E-1435: the file it was asked to make, taken for its brief
+
+const saveFile: Tool<{ path: string; content: string }> = {
+  name: "save_file", description: "Save a text file.", risk: "reversible", contained: true, input: z.object({ path: z.string(), content: z.string() }).strict(),
+  run: async (i) => { fs.writeFileSync(i.path, i.content); return `Saved ${i.path}.`; },
+};
+
+test("E-1435: a file the goal was asked to make is not its specification once it is there", async () => {
+  // "... people can follow, saved as guide.md": the word in front of the name made the finished guide the goal's own brief.
+  const guide = path.join(tmp(), "guide.md");
+  const k = goalKit(() => [calls("save_file", () => ({ path: guide, content: "# Descaling\n1. Fill.\n2. Heat.\n3. Rinse." })), { reply: "The guide is written.\nGOAL: done" }],
+    `Write a short descaling guide that people can follow, saved as ${guide}.`);
+  k.app.tools.add([saveFile]);
+  const g = await k.round();
+  assert.equal(g.status, "done", g.notes);
+});
+
+test("E-1435: IMPEX's own README is not the brief of a goal that has to write one", async () => {
+  const k = goalKit((ws) => [
+    ...lessons(ws).slice(0, 3), calls("workspace_write", () => ({ workspace: ws(), path: "README.md", content: "# Course\nTwo lessons." })), { reply: "The course is complete.\nGOAL: done" },
+  ], "Write a course. The requirements: lesson-01.md, lesson-02.md and a README.md.");
+  const g = await k.round();
+  assert.equal(g.status, "done", g.notes);
+});
+
+test("E-1435: a brief that was there before the goal still has to be turned into a checklist, also when the goal writes to it", async () => {
+  const brief = path.join(tmp(), "BRIEF.md");
+  fs.writeFileSync(brief, "- one lesson about heat\n- one lesson about cooling\n");
+  const k = goalKit((ws) => [
+    ...lessons(ws).slice(0, 3), calls("save_file", () => ({ path: brief, content: "Both lessons are written.\n" })), { reply: "The course is complete.\nGOAL: done" },
+  ], `Read ${brief} and carry it out.`);
+  k.app.tools.add([saveFile]);
+  const g = await k.round();
+  assert.equal(g.status, "active");
+  assert.match(g.notes, /as its specification, but you never turned it into an acceptance checklist/);
+});
+
+test("E-1435: a brief in an older project that the goal opened in this very session counts", async () => {
+  const k = goalKit((ws) => [
+    calls("workspace_open", () => ({ id: ws() })), calls("workspace_write", () => ({ workspace: ws(), path: "lesson-01.md", content: "# Heat" })), { reply: "The brief is carried out.\nGOAL: done" },
+  ], "Open the coffee project, read BRIEF.md and carry it out.");
+  const project = k.app.workspaces.create({ title: "Coffee" });
+  project.write("BRIEF.md", "- one lesson about heat\n- one lesson about cooling\n");
+  fs.utimesSync(project.resolve("BRIEF.md"), new Date(2026, 1, 1), new Date(2026, 1, 1));
+  const g = await k.round();
+  assert.match(g.notes, /The goal points at BRIEF\.md as its specification/);
+});
+
+// ---------------------------------------------------------------- E-1436: checks that did not look where goals work
+
+const box = (done: boolean) => `## Acceptance\n- [x] lesson-01.md is about heat\n- [${done ? "x" : " "}] lesson-02.md is about cooling\n`;
+
+test("E-1436: an open box in the checklist a goal keeps in its project workspace holds \"done\" back", async () => {
+  // Live: expense-tracker/acceptance.md. Nothing read it there: a goal works in a project workspace, the check looked elsewhere.
+  const k = goalKit((ws) => [
+    ...lessons(ws).slice(0, 3), calls("workspace_write", () => ({ workspace: ws(), path: "course/acceptance.md", content: box(false) })),
+    { reply: "The course is complete.\nGOAL: done" },
+  ]);
+  const g = await k.round();
+  assert.equal(g.status, "active");
+  assert.match(g.notes, /1 of 2 acceptance items[\s\S]*"lesson-02\.md is about cooling" \(acceptance\.md\)/);
+});
+
+test("E-1436: the audit is told how to open a checklist in a workspace, and what it refutes is opened again there", async () => {
+  const read = (ws: () => string, file: string) => calls("workspace_read", () => ({ workspace: ws(), path: file }));
+  const k = goalKit((ws) => [
+    ...lessons(ws).slice(0, 3), calls("workspace_write", () => ({ workspace: ws(), path: "course/acceptance.md", content: box(true) })),
+    { reply: "The course is complete.\nGOAL: done" },
+    read(ws, "course/acceptance.md"), read(ws, "lesson-01.md"), read(ws, "lesson-02.md"),
+    { reply: "FAIL: lesson-02.md is about cooling - it only names it\nAUDIT: 1 failed of 2" },
+  ]);
+  const g = await k.round();
+  assert.deepEqual([g.status, g.audits], ["active", 1]);
+  assert.match(k.gemini.calls[5]!.messages.at(-1)!.text, new RegExp(`- course/acceptance\\.md in the workspace ${k.ws()} \\(workspace_read\\)`));
+  assert.equal(k.app.workspaces.get(k.ws())!.read("course/acceptance.md").toString("utf8"), box(false));
 });

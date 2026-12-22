@@ -34,12 +34,17 @@ export function checklistItems(text: string, file: string): ChecklistItem[] {
   return out;
 }
 
-/** Text or Markdown files that a goal's successful write-like steps created or changed (paths as the model wrote them). */
+/**
+ * Text or Markdown files that a goal's successful write-like steps created or changed (paths as the model wrote them). A file in
+ * a project workspace is not one of them: its name means nothing outside that workspace ("README.md" was read from IMPEX's own
+ * folder), and `discoverDocs` finds it there (E-1436).
+ */
 export function writtenDocs(steps: ReadonlyArray<{ tool: string; input: unknown; ok: boolean }>): string[] {
   const out: string[] = [];
   for (const s of steps) {
     if (!s.ok || !WRITES.test(s.tool) || typeof s.input !== "object" || s.input === null) continue;
     const i = s.input as Record<string, unknown>;
+    if (typeof i.workspace === "string") continue;
     const p = [i.path, i.file_path, i.filename, i.file].find((v): v is string => typeof v === "string");
     if (p && DOC.test(p) && !out.includes(p)) out.push(p);
   }
@@ -83,12 +88,25 @@ export function specFiles(objective: string, exists: (p: string) => boolean): st
   return out;
 }
 
+/**
+ * The specification files a goal was given: those its objective uses as one, except what the goal wrote itself. "A guide people
+ * can follow, saved as guide.md" made the finished guide its own specification, and "done" was refused for want of a checklist
+ * of it (E-1435). `wrote`: the paths of the goal's own writing steps.
+ */
+export function briefFiles(objective: string, wrote: readonly string[], exists: (p: string) => boolean): string[] {
+  const own = new Set(wrote.map((p) => baseName(p)));
+  return specFiles(objective, (p) => !own.has(baseName(p)) && exists(p));
+}
+const baseName = (p: string): string => p.split(/[\\/]/).at(-1)!.toLowerCase();
+
 export interface Verdict { ok: boolean; reason?: string; /** When ok: the checklist files (as named) the verdict rests on. */ checklists?: string[] }
 
 export interface GateInput {
   objective: string;
   /** Docs the goal wrote (see `writtenDocs`), as the model named them. */
   docs: readonly string[];
+  /** The specification files the goal was given (`briefFiles`); without it, every file its objective uses as one that is there now. */
+  specs?: readonly string[];
   read: (p: string) => string | undefined;
   exists: (p: string) => boolean;
 }
@@ -107,7 +125,7 @@ export function acceptanceVerdict(g: GateInput): Verdict {
     const shown = open.slice(0, 6).map((i) => `"${i.text.slice(0, 90)}" (${path.basename(i.file)})`).join("; ");
     return { ok: false, reason: `${open.length} of ${items.length} acceptance items in the checklists you wrote are still unticked: ${shown}${open.length > 6 ? "; ..." : ""}. Build or verify each one with a tool and tick it in the file; tick nothing you did not check.` };
   }
-  const specs = specFiles(g.objective, g.exists);
+  const specs = g.specs ?? specFiles(g.objective, g.exists);
   if (specs.length && !items.length) {
     return { ok: false, reason: `The goal points at ${specs.join(", ")} as its specification, but you never turned it into an acceptance checklist. Write one (a file in the project with one "- [ ]" line per requirement), then build and verify each item with a tool and tick it.` };
   }
@@ -136,6 +154,18 @@ export function specUnits(text: string): number {
     else if ((line.match(/;/g)?.length ?? 0) >= 2) n += line.split(";").filter((c) => c.trim().length > 3).length;
   }
   return n;
+}
+
+/** A project workspace as the gate needs it: its id, the folder of its files, and its own way to write one. */
+export interface GateWorkspace { id: string; filesDir: string; write: (rel: string, text: string) => unknown }
+
+/** The workspace a file is in, with its path there: what the tools (and the audit) call it, and how it is changed. */
+export function inWorkspaceOf(file: string, workspaces: readonly GateWorkspace[]): { ws: GateWorkspace; rel: string } | undefined {
+  for (const ws of workspaces) {
+    const rel = path.relative(ws.filesDir, file);
+    if (path.isAbsolute(file) && rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return { ws, rel: rel.split(path.sep).join("/") };
+  }
+  return undefined;
 }
 
 /** The real-file readers for `acceptanceVerdict`: a relative path is tried against each folder in `roots`. */
