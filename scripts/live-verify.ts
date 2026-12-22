@@ -132,7 +132,15 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
     },
     "live-site": {
       name: "live: one-shot website",
-      run: async () => { const gate = live("live-site"); return gate ?? assessSite(await ask(api, SITE_REQUEST, Math.max(limitMs, 30 * 60_000))); },
+      run: async () => {
+        const gate = live("live-site"); if (gate) return gate;
+        const ms = Math.max(limitMs, deps.limitMs ? 0 : 30 * 60_000);
+        try { return assessSite(await ask(api, SITE_REQUEST, ms)); }
+        catch (e) {
+          if ((e as Error).name !== "TimeoutError") throw e;
+          return fail(`no answer within ${Math.round(ms / 60_000)} minutes. IMPEX keeps working on it: its record will be the newest one in data/tasks.jsonl`);
+        }
+      },
     },
     "live-notify": {
       name: "live: notification",
