@@ -16,6 +16,7 @@ import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
+import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
@@ -593,11 +594,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
+  let groupOrder: string[][] | undefined;
   const activate = (call: ToolCall): boolean => {
     const g = call.name === LOAD_TOOLS ? (call.input as { group?: unknown } | null)?.group : opts.tools.groupOf(call.name);
-    if (typeof g !== "string" || active.has(g) || !opts.tools.groups().some((x) => x.name === g)) return false;
+    if (typeof g !== "string" || !opts.tools.groups().some((x) => x.name === g)) return false;
+    // Kept in the order of last use: a small window keeps the newest groups when not all of them fit (E-1360).
+    const fresh = !active.delete(g);
     active.add(g);
-    return true;
+    if (!fresh) groupOrder = undefined;
+    return fresh;
   };
   // Only the recent part of the conversation counts (E-74): a group used once stayed in every later request of a
   // long conversation, which more than doubled the tool list of a plain question weeks afterwards.
@@ -619,7 +624,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, SMALL_GROUP_LINE)] : [])];
   };
   let compactSpecs: { of: ToolSpec[]; list: ToolSpec[] } | undefined;
-  const compactTools = () => (compactSpecs?.of === specs ? compactSpecs.list : (compactSpecs = { of: specs, list: buildCompact() }).list);
+  const compactTools = () => {
+    if (compactSpecs?.of !== specs) {
+      compactSpecs = { of: specs, list: buildCompact() };
+      groupOrder = undefined;
+    }
+    return compactSpecs.list;
+  };
+  /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
+  const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
@@ -943,9 +956,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     ...(record.modelCalls > 0 && opts.limits.maxCostUsd - record.costUsd > 0 ? { taskBudgetUsd: opts.limits.maxCostUsd - record.costUsd } : {}),
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     category: taskCategory,
+    ...(opts.unattended || currentTaskOrigin()?.unattended ? { background: true } : {}),
     ...(withTools ? { tools: specs } : {}),
     // The small-window form (ADR-0282): the router sends it only to a model whose allowance cannot hold the whole request.
-    ...(opts.compactSystem !== undefined || withTools ? { compact: { ...(opts.compactSystem !== undefined ? { system: opts.compactSystem } : {}), ...(withTools ? { tools: compactTools() } : {}) } } : {}),
+    ...(opts.compactSystem !== undefined || withTools ? { compact: { ...(opts.compactSystem !== undefined ? { system: opts.compactSystem } : {}), ...(withTools ? { tools: compactTools(), groups: compactGroups() } : {}) } } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
     onWait: (provider, ms) => {

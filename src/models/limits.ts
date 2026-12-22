@@ -116,13 +116,17 @@ export function parseRateHeaders(headers: HeaderSource, opts: { requests?: "minu
  * Gemini: quota ids like GenerateRequestsPerDayPerProjectPerModel-FreeTier and "Please retry in 34.5s".
  * OpenRouter: "Rate limit exceeded: free-models-per-day".
  */
-export function parseRateMessage(text: string): { meter?: Meter; limit?: number; retryAfterMs?: number } {
-  const out: { meter?: Meter; limit?: number; retryAfterMs?: number } = {};
+export function parseRateMessage(text: string): { meter?: Meter; limit?: number; retryAfterMs?: number; output?: true } {
+  const out: { meter?: Meter; limit?: number; retryAfterMs?: number; output?: true } = {};
+  // "on output tokens per minute (OTPM): Limit 1000, Requested 2121 ... reduce max_tokens" (Groq, seen live 2026-12-22): how
+  // long a reply may be, not how much the request may weigh. Read as the latter it shut the model out for good (E-1361).
+  if (/\boutput tokens? per minute\b|\bOTPM\b/i.test(text)) out.output = true;
   const worded = /\b(requests?|tokens?)\s+per\s+(minute|day)\b/i.exec(text);
   const short = /\b([RT])P([MD])\b/.exec(text);
   const quotaId = /(Requests?|Tokens?)(?:Per[A-Z][a-z]+)*?Per(Day|Minute)/.exec(text);
   const loose = /per[- ]?(day|min)|(daily)/i.exec(text);
-  if (worded) out.meter = `${worded[1]![0]!.toLowerCase()}p${worded[2]![0]!.toLowerCase()}` as Meter;
+  if (out.output) { /* its own allowance, kept apart from the four meters */ }
+  else if (worded) out.meter = `${worded[1]![0]!.toLowerCase()}p${worded[2]![0]!.toLowerCase()}` as Meter;
   else if (short) out.meter = `${short[1]!.toLowerCase()}p${short[2]!.toLowerCase()}` as Meter;
   else if (quotaId) out.meter = `${quotaId[1]![0]!.toLowerCase()}p${quotaId[2]![0]!.toLowerCase()}` as Meter;
   else if (loose) out.meter = loose[2] || loose[1]!.toLowerCase() === "day" ? "rpd" : "rpm";
@@ -144,11 +148,12 @@ export function parseRateMessage(text: string): { meter?: Meter; limit?: number;
 
 /**
  * Whether a "rate limit" refusal is about an allowance that all of a provider's free models share, not one model's own
- * (OpenRouter: "free-models-per-day"; Gemini quota ids that name the project but not the model). Then every free model
+ * (OpenRouter: "free-models-per-day"; OpenCode Zen: "Free usage limit reached", one per address; Gemini quota ids that name
+ * the project but not the model). Then every free model
  * of that provider is out, and asking the others is a refusal each.
  */
 export function sharedAllowance(text: string): boolean {
-  return /free-models-per-(?:day|min)|\b(?:for|across) all (?:the )?(?:free )?models\b|\bper (?:account|organi[sz]ation)\b|PerProject(?!PerModel)/i.test(text);
+  return /free-models-per-(?:day|min)|^(?:\d{3}: )?free usage limit reached\b|\b(?:for|across) all (?:the )?(?:free )?models\b|\bper (?:account|organi[sz]ation)\b|PerProject(?!PerModel)/i.test(text);
 }
 
 /** What a gateway says for any failure behind it: true of every refusal, so it says nothing about this one. */
@@ -205,6 +210,10 @@ export interface Ledger {
   budgetChars(key: string): number | undefined;
   /** What is known of this model's allowance. */
   limitsOf(key: string): Limits;
+  /** The refusal was about the length of the reply asked for (`limit` tokens a minute), not the request: kept, and nothing was used. */
+  replyTooLong(key: string, limit: number): void;
+  /** The most tokens of reply this model may be asked for, when it said so. */
+  replyCap(key: string): number | undefined;
   /**
    * Keep `key` (a model, or a provider's name) out until a time, across restarts: out of credit, no longer served.
    * `ms` may depend on how many times in a row it was held. Returns that count.
@@ -222,6 +231,10 @@ interface State {
   maxChars?: number;
   /** Seen refusing while the arithmetic said it had room: its allowance comes back all at once, not gradually. */
   strict?: boolean;
+  /** Reply tokens a minute, where the provider limits those apart (Groq's OTPM). */
+  replyTpm?: number;
+  /** Refusals in a row without one answer, and when the first of them was. */
+  barren?: { n: number; since: number };
   day: { start: number; requests: number; tokens: number };
   restUntil: number;
   why?: string;
@@ -245,6 +258,13 @@ export interface LedgerOptions {
 const MAX_REST_MS = DAY_MS;
 const MINUTE_BACKOFF_MS = 30_000;
 const DAY_PROBE_MS = 3_600_000; // out for the day and nobody said until when: look again in an hour
+// Refused this often in a row, over at least this long, without one answer: its allowance is not coming back within the
+// hour. Seen live: OpenCode Zen's six models refused all of about 109 tries in four days, and were asked again every hour.
+// A model that answered within the last day is only out for today, and is wanted right after its reset.
+const BARREN_AFTER = 8;
+const BARREN_SPAN_MS = 6 * 3_600_000;
+/** The refusal gives the figures its wait was worked out from. */
+const COUNTED = /\blimit:?\s*\d[\d,]*\s*,\s*used:?\s*\d/i;
 const SHARE = 0.7; // of a model's tokens per minute one request may take, so the next step need not wait a full minute
 // A smaller stored maxChars came from the old 413 ratchet, which went down to 4,000 for good (seen live on Groq): ignored at load.
 const MIN_STORED_MAX_CHARS = 12_000;
@@ -266,6 +286,8 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
           charsPerToken: Number(s.charsPerToken) > 0 ? Number(s.charsPerToken) : 3.5,
           ...(typeof s.maxChars === "number" && s.maxChars >= MIN_STORED_MAX_CHARS ? { maxChars: s.maxChars } : {}),
           ...(s.strict ? { strict: true } : {}),
+          ...(Number(s.replyTpm) > 0 ? { replyTpm: Number(s.replyTpm) } : {}),
+          ...(Number(s.barren?.n) > 0 && Number(s.barren?.since) > 0 ? { barren: { n: Number(s.barren!.n), since: Number(s.barren!.since) } } : {}),
           day: { start: Number(s.day?.start) || 0, requests: Number(s.day?.requests) || 0, tokens: Number(s.day?.tokens) || 0 },
           restUntil: Number(s.restUntil) || 0,
           ...(typeof s.why === "string" ? { why: s.why } : {}),
@@ -426,6 +448,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       if (r.chars && s.maxChars !== undefined && r.chars > s.maxChars) delete s.maxChars;
       s.calls += 1;
       s.streak = 0;
+      delete s.barren;
       s.restUntil = 0;
       delete s.why;
       s.lastOkAt = now();
@@ -455,8 +478,9 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
         // "Come back in a second", and refused again after that second (seen live on a busy free model: 13 refusals to one
         // answer, E-1282): the word is not worth more tries than IMPEX's own count. A second request refused while the
         // first word still holds says nothing new. The longer wait is IMPEX's guess, so it is not held as the provider's word.
+        // A refusal that shows its sum ("Limit 8000, Used 7405, Requested 1890", Groq) is believed every time.
         const own = Math.min(MINUTE_BACKOFF_MS * 2 ** (s.streak - 1), 300_000);
-        if (window === "minute" && s.streak > 0 && s.restUntil > 0 && s.restUntil <= t && own > ms) { ms = own; hard = false; }
+        if (window === "minute" && !COUNTED.test(r.message ?? "") && s.streak > 0 && s.restUntil > 0 && s.restUntil <= t && own > ms) { ms = own; hard = false; }
       }
       else if (window === "day") ms = DAY_PROBE_MS;
       else {
@@ -465,10 +489,16 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       }
       s.streak += 1;
       s.refusals += 1;
+      s.barren = { n: (s.barren?.n ?? 0) + 1, since: s.barren?.since ?? t };
+      let dead = false;
+      if (s.barren.n >= BARREN_AFTER && t - s.barren.since >= BARREN_SPAN_MS && t - (s.lastOkAt ?? 0) >= DAY_MS) {
+        ms = Math.max(ms, Math.min(MAX_REST_MS, DAY_PROBE_MS * 2 ** Math.min(5, s.barren.n - BARREN_AFTER)));
+        hard = dead = true;
+      }
       // A wait IMPEX chose itself is the router's to keep (it may try again early); the provider's word is kept here.
       if (hard) {
         s.restUntil = t + ms;
-        s.why = window === "day" ? "daily allowance used up" : "minute allowance used up";
+        s.why = dead ? `refused ${s.barren.n} times in a row` : window === "day" ? "daily allowance used up" : "minute allowance used up";
       }
       save();
       return { ms, hard, window };
@@ -490,6 +520,17 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       save();
     },
     limitsOf: (key) => ({ ...get(key).limits }),
+    replyTooLong(key, limit) {
+      const s = get(key);
+      const last = s.events.at(-1);
+      if (last) {
+        s.day.tokens = Math.max(0, s.day.tokens - last.tokens);
+        last.tokens = 0;
+      }
+      if (limit > 0) s.replyTpm = limit;
+      save();
+    },
+    replyCap: (key) => get(key).replyTpm,
     hold(key, why, ms) {
       const prev = holds.get(key);
       const n = (prev?.n ?? 0) + 1;

@@ -101,8 +101,8 @@ interface WireResponse {
   error?: { message?: unknown; code?: unknown; type?: unknown } | string;
 }
 
-/** Whether this request names a reasoning effort: only models known to think take one. */
-const sendsEffort = (req: AdapterRequest): boolean => Boolean(req.effort) && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id);
+/** Whether this request names a reasoning effort: only models known to think take one, and LLM7 refuses it for its gpt-oss (HTTP 400, seen live, E-1363). */
+const sendsEffort = (provider: ProviderId, req: AdapterRequest): boolean => Boolean(req.effort) && provider !== "llm7" && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id);
 const NO_EFFORT = /reasoning(?:[_ ]effort)?\b[^.]{0,80}\bnot\b[^.]{0,20}\bsupport|\bnot support\w*\b[^.]{0,40}\breasoning/i;
 
 export class OpenAiCompatProvider implements ProviderAdapter {
@@ -140,7 +140,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     try {
       return await this.send(asked as AdapterRequest);
     } catch (e) {
-      if (!sendsEffort(asked) || req.signal.aborted || !(e instanceof ProviderFailure) || e.status !== 400 || !NO_EFFORT.test(e.message)) throw e;
+      if (!sendsEffort(this.id, asked as AdapterRequest) || req.signal.aborted || !(e instanceof ProviderFailure) || e.status !== 400 || !NO_EFFORT.test(e.message)) throw e;
       this.noEffort.add(req.model.id);
       return await this.send({ ...req, effort: undefined } as AdapterRequest);
     }
@@ -152,7 +152,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     const body = {
       model: req.model.id,
       // Thinking models get a reasoning budget: hard tasks think more, quick ones answer fast (ADR-0061).
-      ...(sendsEffort(req) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
+      ...(sendsEffort(this.id, req) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
       messages: toWire(req.system, fitted.messages, /generativelanguage.googleapis/.test(this.url)),
       [this.tokenParam]: req.maxTokens,
       ...(fitted.tools.length

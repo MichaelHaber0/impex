@@ -508,3 +508,15 @@ test("ADR-0135: the Memory page corrects and confirms a note; a permission claim
   assert.equal(app.memory.get(guess.id)!.text, "Michael prefers numbered lists.");
   assert.equal((await post("/v1/manage", { kind: "memory", action: "confirm", id: "m_00000000" })).status, 404);
 });
+
+test("E-1370: a job sent with private data holds it here too: ChatGPT is not asked, the same job without it asks", async (t) => {
+  const asked: string[] = [];
+  const opinionSource = { probe: async () => ({ ok: true, detail: "" }), ask: async (o: { prompt: string }) => { asked.push(o.prompt); return { ok: true as const, text: "Blue.", durationMs: 1 }; } };
+  const script = () => [toolCall("1", "second_opinion", { question: "Which colour is the sky?" }), { reply: "Done." }];
+  const { post } = await server({ gemini: [...script(), ...script()], groq: [...script(), ...script()] }, t, {}, { opinionSource });
+  const held = await post("/v1/messages", { text: "Ask ChatGPT which colour the sky is", via: "phone", private: true });
+  assert.equal(held.status, 200);
+  assert.equal(asked.length, 0);
+  assert.equal((await post("/v1/messages", { text: "Ask ChatGPT which colour the sky is", via: "phone" })).status, 200);
+  assert.equal(asked.length, 1);
+});

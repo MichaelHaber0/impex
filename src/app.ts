@@ -90,6 +90,8 @@ import { capabilityEntries, describeRoute, routeFor } from "./capabilities/regis
 import { categoryOf, createStrategyLedger, type Category } from "./strategy/ledger.ts";
 import { selfStatusTool } from "./self/status.ts";
 import { checkHealth, healthText } from "./automations/health.ts";
+import { CodexAgent, codexCommand } from "./executive/agents.ts";
+import { secondOpinionTool, SECOND_OPINION_TOOL, type OpinionSource } from "./tools/builtin/second-opinion.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
 import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
@@ -340,6 +342,8 @@ export interface AppOverrides {
   now?: () => number;
   stderr?: { write(s: string): unknown };
   extraTools?: Tool<any>[];
+  /** Who answers `second_opinion` (tests); by default the Codex app on the PC, when PC control is on and it is installed. */
+  opinionSource?: OpinionSource;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   gmail?: GmailClient;
   /** Runs self-written tools; tests pass a fake. */
@@ -872,6 +876,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // IMPEX_SERVER_CONTROL=on) everything that works headless (commands, files, code, self-edit), in bash.
   const platform = overrides.platform ?? process.platform;
   const pcOn = config.pcControl && platform === "win32";
+  const codex = pcOn && !overrides.opinionSource ? codexCommand() : [];
+  const opinionSource: OpinionSource | undefined = overrides.opinionSource ?? (codex.length ? new CodexAgent("gpt", { command: codex, sandbox: "read-only", textOnly: true }) : undefined);
   const serverOn = platform === "linux" && (config.pcControl || process.env.IMPEX_SERVER_CONTROL === "on");
   const hostOn = pcOn || serverOn;
   // The Business OS beside computer control on the server (ADR-0091): every process IMPEX starts is fenced by the
@@ -997,7 +1003,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     [
       "create_artifact", "workspace_deliver",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
@@ -1166,6 +1172,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
+    // ChatGPT through his own official sign-in on this PC (ADR-0356): only where that program is installed.
+    ...(opinionSource ? [secondOpinionTool({ source: opinionSource, file: path.join(config.dataDir, "second-opinion.json"), unattended: () => Boolean(currentTaskOrigin()?.unattended) })] : []),
     ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
