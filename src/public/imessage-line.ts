@@ -115,6 +115,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
     },
     ready: (account, since) => platform.chat.notBefore(account, since),
     intercept: (account, text, _signal, on) => abilities.intercept(account, text, on),
+    working: (account) => work.working(account),
     take: (account, text) => phones.take(account, text),
     ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
     request: loggingPhotonFetch((line) => log(line), o.request), ...(o.now ? { now: o.now } : {}), log,

@@ -45,8 +45,11 @@ export interface PublicIMessageOptions {
   acceptsAttachments?: boolean;
   /** Optional: sees each message of an accepted account before the public assistant (the device relay, ADR-0180).
    *  `handled` answers with `reply` (if any) instead of a turn. A plain stop reaches it as "stop" first, so a paired
-   *  device can be cut off (`busy`: a turn is running or was waiting, so that is what stops); when it does not handle it, the line's own stop runs. Absent: nothing changes. */
-  intercept?: (account: string, text: string, signal: AbortSignal, on: { busy: boolean }) => Promise<{ handled: boolean; reply?: string }>;
+   *  device can be cut off (`busy`: a turn is running or was waiting, so that is what stops); when it does not handle it, the line's own stop runs.
+   *  `kept`: how many earlier messages wait for a free model (E-1443). Absent: nothing changes. */
+  intercept?: (account: string, text: string, signal: AbortSignal, on: { busy: boolean; kept?: number }) => Promise<{ handled: boolean; reply?: string }>;
+  /** Optional: whether something of this account goes on beside the chat that a stop would end (a longer job). */
+  working?: (account: string) => boolean;
   /** Optional: sees each text of an accepted account as it arrives. True: it was a machine's answer (the iPhone shortcut's
    *  "iPhone done ...", ADR-0345), which must reach a turn that is waiting for it and is never a request itself. */
   take?: (account: string, text: string) => boolean;
@@ -228,11 +231,13 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     again: boolean;
     /** Ends the fetch (stop, account deleted). */
     drop: AbortController;
+    /** Messages (by inbox id) that read like a stop when there was nothing to stop: about the conversation, so the turn's (E-1444). */
+    plain: Set<number>;
   }
   const talks = new Map<string, Talk>();
   const talkOf = (chat: string): Talk => {
     let t = talks.get(chat);
-    if (!t) talks.set(chat, t = { picked: new Map(), queued: false, fetching: false, again: false, drop: new AbortController() });
+    if (!t) talks.set(chat, t = { picked: new Map(), queued: false, fetching: false, again: false, drop: new AbortController(), plain: new Set() });
     return t;
   };
   /** Live calls: where the answer to a spoken sentence goes while the call lasts. */
@@ -382,7 +387,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       const signal = AbortSignal.any([control.signal, stop.signal, overdue.signal]);
       if (welcomeFirst) await sendCard(chat, control.signal); // a new person's first message from IMPEX is the welcome, before any answer
       if (o.intercept && text.trim() && !spoken) {
-        const x = await o.intercept(account, text, signal, { busy: true }).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
+        const x = await o.intercept(account, text, signal, { busy: true, kept: inbox.held(chat) }).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
         if (x.handled) {
           answered = true;
           run.free();
@@ -470,7 +475,12 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       let settled = false;
       const run: Run = {
         control: new AbortController(), began: Date.now(), noted: false,
-        settle: () => { if (settled) return; settled = true; if (run.kept) inbox.keep(chat, ids, run.kept); else inbox.done(chat, ids); }, // once: the inbox may use an id again
+        settle: () => { // once: the inbox may use an id again
+          if (settled) return;
+          settled = true;
+          for (const id of ids) t.plain.delete(id);
+          if (run.kept) inbox.keep(chat, ids, run.kept); else inbox.done(chat, ids);
+        },
         free: () => { free(); for (const p of batch.parts) { p.free?.(); delete p.file; } },
         read: (a) => { const p = batch.parts.find((x) => x.file === a); if (p) { empty(a.bytes); p.free?.(); delete p.file; } },
       };
@@ -514,8 +524,13 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   /** A chat's messages that are not picked up yet. A stop among them is carried out at once, whatever else is going on. */
   function waiting(chat: string, t: Talk): InboxRow[] {
     let rows = inbox.waiting(chat);
-    const at = rows.findLastIndex(({ work: { content: c } }) => c.type === "text" && (c.text.trim().toLowerCase() === "/stop" || isStopInstruction(c.text)));
-    if (at >= 0) {
+    const command = (words: string) => words.trim().toLowerCase() === "/stop" || isStopInstruction(words, true);
+    const at = rows.findLastIndex(({ id, work: { content: c } }) => c.type === "text" && !t.plain.has(id) && (command(c.text) || isStopInstruction(c.text)));
+    const account = routeOf(chat)?.account, said = rows[at]?.work.content;
+    // "Cancel that" and "nvm" stop what is going on. With nothing going on they are about the conversation (the reminder that
+    // was just set), and "Nothing is running" would leave the person believing it is cancelled.
+    if (at === 0 && said?.type === "text" && !command(said.text) && !t.run && !t.batch && !t.picked.size && !inbox.held(chat) && !(account && o.working?.(account))) t.plain.add(rows[0]!.id);
+    else if (at >= 0) {
       inbox.done(chat, rows.slice(0, at + 1).map((r) => r.id));
       reset(t);
       aggregator.push(chat, "/stop");
@@ -564,7 +579,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         if (parts.length && (parts.length >= TURN_MESSAGES || parts.reduce((n, p) => n + p.chars, text.length) > TURN_CHARS)) return; // the next turn's
         const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
         t.picked.set(work.messageId, { id, chars: text.length, ...(row.waited ? { waited: row.waited } : {}), ...(said ? { quoted: replyContextLine(said) } : {}) });
-        aggregator.push(chat, text, undefined, "idle", { messageId: work.messageId });
+        aggregator.push(chat, text, undefined, t.plain.has(id) ? "asking" : "idle", { messageId: work.messageId }); // "asking": only a plain stop is a stop
         continue;
       }
       // A read receipt (an older build kept them here) or a kind of message this build cannot read (E-625): nothing to
@@ -755,7 +770,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         async sendText(chat, text) { await delivery.sendText(chat, text); },
         onSpoken(chat, said, { barge }) {
           const t = talkOf(chat), text = said.trim().replace(/^\/+/, "");
-          if (isStopInstruction(text)) {
+          if (isStopInstruction(text, barge || !t.run)) { // with nothing to stop, "cancel that" is about the conversation (E-1444)
             const { run } = t;
             if (!barge && run) { run.settle(); run.control.abort(); }
             sinks.get(chat)?.say(!barge && run ? "Stopped." : "Okay.", "command");

@@ -155,3 +155,69 @@ test("E-1443: after a day it is given up, naming the message", async (t) => {
   await later(s, 60);
   assert.deepEqual([s.texts(alice).length, s.asked.length], [2, 0]);
 });
+
+// ---- E-1444, E-1445: words that mean a command only while something is going on ----
+
+const SOFT = ["cancel that", "never mind", "nvm", "forget it", "don't do that", "cancel"];
+
+test("E-1444: with nothing going on, \"cancel that\" or \"nvm\" is about what was just said, so the assistant reads it", async (t) => {
+  const s = await setup(t, (req, last) => {
+    if (/^remind me/.test(last)) return { tools: [["set_reminder", { text: "Call mom", in_minutes: 20 }]] };
+    if (last === "cancel that") return { tools: [["list_reminders", {}]] };
+    const id = /\(id ([a-f0-9]{8})\)/.exec(last);
+    return id ? { tools: [["cancel_reminder", { id: id[1]! }]] } : { text: req.messages.at(-1)!.role === "tool" ? last.split("\n")[0]! : `read: ${last}` };
+  });
+  const a = await s.pair(alice);
+  assert.match((await s.say(alice, "remind me in 20 min to call mom"))[0]!, /^Reminder set/);
+  assert.match((await s.say(alice, "cancel that"))[0]!, /^Cancelled the reminder “Call mom”/);
+  assert.equal(s.platform.jobs.waiting(a, "reminder").length, 0);
+  for (const words of SOFT.slice(1)) assert.deepEqual(await s.say(alice, words), [`read: ${words}`]);
+  assert.match((await s.say(alice, "stop"))[0]!, /^Nothing is running/, "a plain stop is a command at any time");
+});
+
+test("E-1444: while something is going on or waiting, the same words stop it", async (t) => {
+  let go = () => {};
+  const s = await setup(t, async (_req, last) => { if (/^write/.test(last)) await new Promise<void>((r) => { go = r; }); return { text: `read: ${last}` }; });
+  await s.pair(alice);
+  for (const words of ["nvm", "cancel that"]) {
+    const asked = s.asked.length, before = s.texts(alice).length;
+    await s.text(alice, "write me a poem");
+    await until(() => s.asked.length > asked, "the turn");
+    await s.text(alice, words);
+    await until(() => s.texts(alice).length > before, "the stop");
+    go();
+    await s.settle();
+    assert.deepEqual(s.texts(alice).slice(before), ["Stopped."], words);
+    assert.equal(s.asked.length, asked + 1, "and nothing else is read");
+  }
+  busyFor(s, 30);
+  await s.say(alice, "what's the capital of peru");
+  assert.deepEqual(await s.say(alice, "never mind"), ["Stopped."], "a kept message is dropped");
+  const said = s.texts(alice).length;
+  await later(s, 40);
+  assert.equal(s.texts(alice).length, said);
+});
+
+test("E-1444: on a call too: \"cancel that\" is read, not answered with \"Okay\" and forgotten", async (t) => {
+  const s = await setup(t, (_req, last) => ({ text: `read: ${last}` }));
+  const call = s.line.imessageOs.callLine(await s.pair(alice))!, chat = call.chat()!, heard: string[] = [];
+  call.attachCall(chat, { say: (words: string) => heard.push(words) > 0 } as never);
+  for (const barge of [false, true]) {
+    call.onSpoken(chat, "Cancel that.", { barge });
+    await until(() => heard.length > 0, "the answer");
+    assert.deepEqual(heard.splice(0), ["read: Cancel that."]);
+    await s.settle();
+  }
+  call.onSpoken(chat, "Stop.", { barge: true });
+  assert.deepEqual(heard, ["Okay."]);
+});
+
+test("E-1445: \"how's it going?\" is a greeting unless something is going on; \"status\" says what waits", async (t) => {
+  const s = await setup(t, (_req, last) => ({ text: `read: ${last}` }));
+  await s.pair(alice);
+  for (const words of ["How's it going?", "what are you doing"]) assert.deepEqual(await s.say(alice, words), [`read: ${words}`]);
+  assert.deepEqual(await s.say(alice, "status"), ["Nothing is running in the background."]);
+  busyFor(s, 30);
+  await s.say(alice, "what's the capital of peru");
+  for (const words of ["status", "how's it going?"]) assert.match((await s.say(alice, words))[0]!, /waiting for a free AI model/, words);
+});

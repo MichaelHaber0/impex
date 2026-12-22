@@ -169,6 +169,9 @@ export class WorkDesk {
     return { cancelled: brief("goal" in b ? b.goal : b.what) };
   }
 
+  /** A longer job of this account is running. */
+  working(account: string): boolean { return this.active<JobBody>(account, "job").length > 0; }
+
   /** "Stop" with nothing else going on: every running job ends. Repeating ones stay. */
   stopJobs(account: string): number {
     const mine = this.active<JobBody>(account, "job");

@@ -14,6 +14,9 @@ import { toVoiceNote } from "./media.ts";
 import type { WorkDesk } from "./work.ts";
 
 const STATUS = /^(?:\/status|\/jobs|status(?: update)?|progress|(?:my|list(?: my)?) jobs|what'?s running|what are you (?:doing|working on)(?: now| right now)?|how(?:'s| is) (?:it|the job|my job) (?:going|coming(?: along)?))\s*[?!.]*$/i;
+/** These are a greeting when nothing is going on (E-1445). */
+const SMALL_TALK = /^(?:what are you|how(?:'s| is) it)\b/i;
+const WAITS = "Your last message is waiting for a free AI model. I'll answer it as soon as one is free.";
 const HELP = /^(?:\/help|\/commands|(?:so )?what can you do(?: for me)?)\s*[?!.]*$/i;
 /** Voice notes are short: what does not fit is read, not heard. */
 const NOTE_CHARS = 1_200;
@@ -58,7 +61,7 @@ export function lineAbilities(o: {
   }
 
   return {
-    async intercept(account: string, raw: string, on: { busy: boolean }): Promise<{ handled: boolean; reply?: string }> {
+    async intercept(account: string, raw: string, on: { busy: boolean; kept?: number }): Promise<{ handled: boolean; reply?: string }> {
       const text = raw.trim(), done = (reply: string) => ({ handled: true, reply });
       if (text === "stop") { // the line's own word for any plain stop
         const n = on.busy ? 0 : o.work.stopJobs(account);
@@ -67,7 +70,10 @@ export function lineAbilities(o: {
       if (asksForCall(text)) return done(o.calls ? o.calls.invite(account) : "Calls are switched off right now. Send me a voice note instead.");
       const background = parseBackgroundCommand(text);
       if (background) return done(background === "help" ? BACKGROUND_HELP : await o.background(account, background) ? "Done. It can take a moment to show." : "Apple's side refused the background change. Try again later.");
-      if (STATUS.test(text)) return done(o.work.status(account) ?? "Nothing is running in the background.");
+      if (STATUS.test(text)) {
+        const going = [on.kept ? WAITS : "", o.work.status(account) ?? ""].filter(Boolean).join("\n");
+        if (going || !SMALL_TALK.test(text)) return done(going || "Nothing is running in the background.");
+      }
       if (HELP.test(text)) return done(lineHelp({ calls: Boolean(o.calls), voice: o.chat.callAbilities(account).speak }));
       const wish = voiceWish(text);
       if (wish === "always" || wish === "never") {
