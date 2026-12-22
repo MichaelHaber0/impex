@@ -19,6 +19,7 @@ import { reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
+import { CALL_LOOKUP_MS, CLOSING_MS, CLOSING_TRIES, closingRequest, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, NO_MORE_LOOKUPS, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
 import { clockLine, timezoneTool } from "./clock.ts";
 import { phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -187,7 +188,7 @@ export class PlatformChat {
       name: "search_memory", description: "Search the user's saved memory and past messages.", risk: "read_only", input: search,
       async run({ query }) {
         const r = t.recall(query, { limit: 8, now: clock() });
-        const found = [...r.relevant.map((m) => `- ${m.text}${tenantDoubt(m, clock()) ? ` (${tenantDoubt(m, clock())})` : ""}`), ...r.messages.map((m) => `- (earlier message) ${m.text.slice(0, 300)}`)].join("\n");
+        const found = [...r.relevant.map((m) => `- ${m.text}${tenantDoubt(m, clock()) ? ` (${tenantDoubt(m, clock())})` : ""}`), ...r.messages.filter((m) => m.at < mailCtx.turnStart).map((m) => `- (earlier message) ${m.text.slice(0, 300)}`)].join("\n"); // not the question itself
         web.addPrivate(found); // the model has now seen these words: they may not leave in a later search
         return found || "Nothing found.";
       },
@@ -325,7 +326,7 @@ export class PlatformChat {
     try {
       const t = this.store.tenant(account);
       const history = bg ? [] : t.messages(conversation, { limit: 12 }); // throws nothing for a foreign id: it is simply empty
-      const store = (role: "user" | "assistant", words: string) => { if (!bg) t.addMessage(conversation, role, words); };
+      const store = (role: "user" | "assistant", words: string) => { if (!bg) t.addMessage(conversation, role, words, this.now()); };
       if (!bg && !t.conversation(conversation)) return { reply: "Conversation not found.", limited: "not-found" };
       if (o.private) t.markPrivate(); // before the message is stored: it must never reach a provider that keeps prompts
       const privateRequest = Boolean(o.private) || t.isPrivate();
@@ -421,15 +422,29 @@ export class PlatformChat {
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
       let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
-      for (let round = 0; round < 6; round++) {
+      const opening = [...messages]; // the request as it was before any tool ran
+      const steps: Step[] = [];
+      const began = this.now();
+      let lookups = 0;
+      let closing = false; // the rounds are used up: words only, from what the tools gave (E-1440)
+      for (let round = 0; ; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+        if (!closing && round >= ROUNDS) {
+          if (!steps.length) break;
+          closing = true;
+          round = ROUNDS;
+          messages.splice(0, messages.length, ...opening, { role: "user", text: closingRequest(text, steps, (x, max) => web.clip(x, max)) });
+        }
+        if (round >= ROUNDS + CLOSING_TRIES) break;
+        // Enough read: the tools that act stay, so the file or the reminder that was asked for is still made.
+        const looked = lookups >= LOOKUP_ROUNDS || (lookups > 0 && !bg && this.now() - began >= (o.voice && o.voice !== "note" ? CALL_LOOKUP_MS : LOOKUP_MS));
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
-        const offered = toolsOn ? offerTools(tools.specs(), text, history.map((m) => m.text), undefined, zone !== undefined) : [];
+        const offered = toolsOn && !closing ? offerTools(tools.specs(), text, history.map((m) => m.text), undefined, zone !== undefined).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
         const estTokens = Math.ceil((system.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
         const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
-        let choice = ask(toolsOn);
+        let choice = ask(toolsOn && !closing);
         // Every model that takes tool calls is resting (pools used up, 429s, failures): answer in plain text from one that
         // does not, when nothing has been done with tools yet and no picture needs a model that sees it. A background step
         // waits instead: research written from a model's memory is not research.
@@ -449,6 +464,7 @@ export class PlatformChat {
             continue;
           }
         }
+        if (!choice.ok && !bg && (whatWasDone(steps) || files.files.length)) break; // something was done: that is said below, not "try again later"
         if (!choice.ok) {
           store("assistant", choice.message);
           const note = thanks();
@@ -464,13 +480,13 @@ export class PlatformChat {
         }
         const adapter = this.providers(choice.candidate.provider);
         if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); reply = "The AI provider is not connected on this server."; break; }
-        const plainOnly = lastResort || !toolsOn;
+        const plainOnly = !closing && (lastResort || !toolsOn);
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.`,
-          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly ? { tools: offered } : {}),
+          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly && !closing ? { tools: offered } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
-          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : 45_000), ...(o.signal ? [o.signal] : [])]),
+          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : closing ? CLOSING_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
@@ -519,23 +535,35 @@ export class PlatformChat {
         choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, outcome: "ok" });
         answered = true;
         model = choice.candidate.model;
-        const calls: ToolCall[] = plainOnly ? [] : res.toolCalls ?? [];
-        if (!calls.length) { reply = res.text.trim(); break; }
+        const calls: ToolCall[] = plainOnly || closing ? [] : res.toolCalls ?? [];
+        if (!calls.length) {
+          reply = res.text.trim();
+          if (reply) break;
+          failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`); // it said nothing: that is no answer, another model is asked
+          continue;
+        }
         usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
+        if (calls.slice(0, 3).some((c) => LOOKUPS.has(c.name))) lookups++;
         for (const call of calls.slice(0, 3)) {
+          if (looked && LOOKUPS.has(call.name)) { messages.push({ role: "tool", toolCallId: call.id, text: NO_MORE_LOOKUPS, isError: true }); continue; }
           const slow = TOOL_MS[call.name] ?? 5_000;
           o.onStep?.(call.name);
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
           if (!out.isError) did.add(call.name);
-          messages.push({ role: "tool", toolCallId: call.id, text: out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
+          const given = web.clip(out.text, OUTPUT_CHARS[call.name] ?? 4000);
+          steps.push({ call, text: given, failed: out.isError });
+          messages.push({ role: "tool", toolCallId: call.id, text: given, ...(out.isError ? { isError: true } : {}) });
         }
-        reply = res.text.trim();
       }
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };
-      reply = (reply || "I couldn't produce an answer. Try again.").slice(0, 6000);
+      if (!reply) {
+        const done = whatWasDone(steps);
+        if (done) reply = `${done}\n\nI couldn't finish the rest of your message. Send me what's missing and I'll do it.`;
+      }
+      reply = (withoutHandles(reply, steps) || "I couldn't produce an answer. Try again.").slice(0, 6000);
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = `${reply}\n\n${previews.join("\n\n")}`;
       if (this.phones && !bg) for (const c of unbackedClaims(reply, did)) reply = `${reply}\n\n${c}`;

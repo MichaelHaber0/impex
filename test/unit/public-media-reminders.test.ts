@@ -133,8 +133,8 @@ test("reminders: set in the user's words, listed, only cancellable by their owne
   const a = s.make("a@example.test");
   const b = s.make("b@example.test");
   const set = await s.platform.chat.turn(a.id, a.conv, "remind me in an hour to call the dentist");
-  assert.match(set.reply, /Reminder set for .* \(id [0-9a-f]{8}\)/);
-  const short = /id ([0-9a-f]{8})/.exec(set.reply)![1]!;
+  assert.match(set.reply, /^Reminder set: “call the dentist”, in 1 hour\.$/, "the id is for the model, never in the reply (E-1446)");
+  const short = /id ([0-9a-f]{8})/.exec(lastTool(s.requests.at(-1)!)!.text)![1]!;
   assert.match((await s.platform.chat.turn(a.id, a.conv, "list")).reply, /call the dentist/);
   assert.match((await s.platform.chat.turn(b.id, b.conv, "list")).reply, /No upcoming reminders/);
   assert.match((await s.platform.chat.turn(b.id, b.conv, `cancel ${short}`)).reply, /No upcoming reminder has that id/);

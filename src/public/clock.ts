@@ -1,7 +1,7 @@
 // What time it is for the user (ADR-0345). A phone number does not say where someone is, so IMPEX asks once and keeps the
 // answer; until then a clock time in a reminder, an alarm or a schedule is a guess, and the prompt says so.
 import { z } from "zod";
-import { localIso, localWhen } from "../shared/local-time.ts";
+import { localIso, localWhen, zoneOffsetMin } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { validZone, type AccountState } from "./account-state.ts";
@@ -11,6 +11,27 @@ export function clockLine(now: number, zone: string | undefined): string {
   const utc = `Current time: ${new Date(now).toISOString()} (UTC).`;
   return zone ? `${utc} For the user it is ${localWhen(now, zone)} (${zone}, ${localIso(now, zone)}): every time they say or hear is in that zone.`
     : `${utc} The user's time zone is not known: before anything at a clock time, ask which city they are in and call set_timezone.`;
+}
+
+const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+/** "in 30 minutes", "in 2 hours 15 minutes", "in 3 days". */
+function fromNow(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return `in ${count(minutes, "minute")}`;
+  if (minutes < 48 * 60) return `in ${count(Math.floor(minutes / 60), "hour")}${minutes % 60 ? ` ${count(minutes % 60, "minute")}` : ""}`;
+  return `in ${count(Math.round(minutes / 1440), "day")}`;
+}
+
+/**
+ * A coming moment the way a person says it: on their own clock ("tomorrow at 9:00 AM"), or, while their zone is not known,
+ * how long from now. Never UTC, which is nobody's clock here and went into the replies word for word (E-1446).
+ */
+export function sayWhen(at: number, now: number, zone: string | undefined): string {
+  if (!zone) return fromNow(at - now);
+  const words = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: zone, ...o }).format(new Date(at));
+  const day = (t: number) => Math.floor((t + zoneOffsetMin(zone, t) * 60_000) / 86_400_000), days = day(at) - day(now);
+  const date = days === 0 ? "today" : days === 1 ? "tomorrow" : days > 1 && days < 7 ? words({ weekday: "long" }) : words({ weekday: "short", month: "short", day: "numeric", ...(days > 300 ? { year: "numeric" } : {}) });
+  return `${date} at ${words({ hour: "numeric", minute: "2-digit" })}${at - now < 3_600_000 ? ` (${fromNow(at - now)})` : ""}`;
 }
 
 const input = z.object({ zone: z.string().max(60).describe("IANA name, e.g. America/New_York, from the city or time zone the user said.") }).strict();

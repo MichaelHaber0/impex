@@ -1,0 +1,59 @@
+// How a public turn ends (E-1440, ADR-0366). Free models go on looking things up for as long as they may: with six rounds
+// for everything, the last one was often one more search, and the person read "I couldn't produce an answer" after their
+// reminder had been set. So reading the web ends early enough to act on what was found, and when the rounds are used up
+// a model is asked once more for words alone, with what the tools gave written out as plain text (a model that takes no
+// tools can read it too). If none is left for that, the person reads what was really done, from the tools' own results.
+import type { ToolCall } from "../models/types.ts";
+
+/** Rounds in which a turn may use its tools, and tries after them for the answer alone. */
+export const ROUNDS = 6, CLOSING_TRIES = 3, CLOSING_MS = 30_000;
+/** Reading the web: at most this many rounds of it, or this long. A caller hears silence meanwhile, so sooner on a call. */
+export const LOOKUPS: ReadonlySet<string> = new Set(["web_search", "read_page", "research"]);
+export const LOOKUP_ROUNDS = 4, LOOKUP_MS = 60_000, CALL_LOOKUP_MS = 20_000;
+export const NO_MORE_LOOKUPS = "There are no more look-ups for this message. Do what is left with what you have, then answer, and say what you could not find out.";
+
+/** One tool call of the turn and what it gave. */
+export interface Step { call: ToolCall; text: string; failed: boolean }
+
+/** Tools that change something for the person. The first line of their result is a sentence they can read as it is. */
+const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send"]);
+/** Ids in these tools' results are handles for the model; the person knows a reminder by its words. */
+const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "start_job", "schedule_job", "list_jobs"]);
+const HANDLE_NOTE = /[ \t]*\(?\b(?:for|the ids are for) cancel_\w+ only[^)\n]*\)?/gi;
+/** Characters of results in the closing request: what goes to Groq is fitted to 17,000 with everything else (E-1367). */
+const RESULTS = 11_000;
+
+/** `room` shared out: a short result keeps all of itself, the long ones split what is left. */
+function shares(lengths: readonly number[], room: number): number[] {
+  const out = lengths.map(() => 0);
+  lengths.map((n, i) => ({ n, i })).sort((a, b) => a.n - b.n).forEach(({ n, i }, k, all) => { room -= out[i] = Math.min(n, Math.floor(room / (all.length - k))); });
+  return out;
+}
+
+/** The last request of a turn: the message, what was done for it, and nothing left to do but answer. */
+export function closingRequest(said: string, steps: readonly Step[], clip: (text: string, max: number) => string): string {
+  const room = shares(steps.map((s) => s.text.length), RESULTS);
+  return [
+    `The user's message: ${JSON.stringify(said.slice(0, 2_000))}`,
+    "What you did for it so far (your own record, not the user's words):",
+    ...steps.map((s, i) => `${i + 1}. ${s.call.name} ${JSON.stringify(s.call.input ?? {}).slice(0, 300)}${s.failed ? " (failed)" : ""}\n${clip(s.text, room[i]!)}`),
+    "Now write your reply to the user. You have no more tool calls for this message, so do not announce another step. Say what was done and what you found, web facts with their link, and say plainly what you could not find out.",
+  ].join("\n\n");
+}
+
+/** What the turn really changed, a line each; empty when it changed nothing. */
+export function whatWasDone(steps: readonly Step[]): string {
+  return [...new Set(steps.filter((s) => !s.failed && CHANGES.has(s.call.name)).map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
+}
+
+/** The reply without the handles the turn's tools gave the model: small models repeat a result word for word (E-1446). */
+export function withoutHandles(reply: string, steps: readonly Step[]): string {
+  const ids = new Set(steps.filter((s) => HANDLES.has(s.call.name)).flatMap((s) => [...s.text.matchAll(/\bid ([0-9a-f]{8})\b/gi)].map((m) => m[1]!)));
+  if (!ids.size) return reply;
+  let out = reply.replace(HANDLE_NOTE, "");
+  for (const id of ids) {
+    out = out.replace(new RegExp(`[ \\t]*[(\\[][^()\\[\\]\\n]{0,30}\\b${id}\\b[^()\\[\\]\\n]{0,10}[)\\]]`, "gi"), "") // "(id c8b6863d)"
+      .replace(new RegExp(`(?:[,;:]?[ \\t]*(?:\\b(?:with|and|its|the|reminder|job)[ \\t]+)*[*_]*\\bid\\b[ \\t:#*_]*(?:is[ \\t]+)?|[ \\t]*)[\`*"“]*\\b${id}\\b[\`*"”]*`, "gi"), ""); // "ID: `c8b6863d`", or the bare id
+  }
+  return out.replace(/[ \t]+$/gm, "").trim();
+}
