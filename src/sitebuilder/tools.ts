@@ -302,10 +302,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const text = [
           head,
           ...known.filter((f) => f.id === "feature-removed").map((f) => `${f.id}: ${f.message}`),
-          ...r.findings.filter((f) => f.id === "form-delivery-unknown").map((f) => `${f.id}: ${f.message}`), // an info finding that must be known (E-1397)
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? "Passes, but not publish-ready yet (" + (r.verification !== "browser" ? "not tested in a browser" : "sample content or unfinished parts remain") + ")." : "Fix the blockers and majors, then run site_check again.",
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
           ...(r.flows.length ? r.flows.map((f) => `Flow "${f.name}" (${f.viewport}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`) : []),
+          ...r.findings.filter((f) => f.id === "form-delivery-unknown").map((f) => `${f.id}: ${f.message}`), // an info finding that must be known (E-1397)
           ...(lines.length ? ["", ...lines, ...(more > 0 ? [`...and ${more} more in reports/site/site-report.md`] : [])] : []),
           ...(r.findings.some((f) => f.id === "stock-picture") ? [`Stock pictures: ${r.findings.filter((f) => f.id === "stock-picture").map((f) => f.where).join(", ")} come from Wikimedia Commons and are NOT photographs of the business; say so when you hand the site over.`] : []),
           ...(r.crawl ? [`Automatic crawl: ${r.crawl.pages.length} page(s) at ${r.crawl.viewports.join(" and ")}, ${r.crawl.clicks} control(s) clicked, ${r.crawl.linksChecked} link(s) checked; ${r.crawl.deadButtons} dead button(s), ${r.crawl.deadLinks} dead link(s), ${r.crawl.jsErrors} click error(s)${r.crawl.limited.length ? `; LIMITED: ${r.crawl.limited.slice(0, 2).join("; ")}` : ""}.`] : []),

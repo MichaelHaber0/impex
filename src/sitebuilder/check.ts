@@ -315,7 +315,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   if (shotsLeftOut) notes.push(`${shotsLeftOut} screenshot(s) were not saved (the workspace's space or the ${Math.round(maxShotBytes / 1e6)} MB screenshot limit); the checks themselves ran.`);
   if (verification === "browser" && o.a11yTree !== false) notes.push(SCREEN_READER_DISCLAIMER);
 
-  formFindings(findings, staticInfo, o.flows ?? [], verification === "browser" ? ran : undefined, site.pages);
+  formFindings(findings, staticInfo, o.flows ?? [], verification === "browser" ? ran : undefined, site.pages, site.files.has("assets/app.js"));
   for (const f of onPages.list) findings.add(f);
   const list = sortFindings(findings.list);
   const counts = count(list);
@@ -342,7 +342,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
  * Which forms were tested (E-1394). In a browser a form counts only when a flow filled it in, it was really sent and the flow
  * then looked at the result; how the flow is written proves nothing. Without a browser the flows are only read.
  */
-function formFindings(out: Findings, info: ReturnType<typeof checkStatic>, flows: Flow[], ran: FlowResult[] | undefined, pages: string[]): void {
+function formFindings(out: Findings, info: ReturnType<typeof checkStatic>, flows: Flow[], ran: FlowResult[] | undefined, pages: string[], isApp: boolean): void {
   const fileOf = (address: string): string => {
     let at = address.replace(/^\/+/, "");
     try { at = decodeURIComponent(at); } catch { /* as it is */ }
@@ -363,7 +363,8 @@ function formFindings(out: Findings, info: ReturnType<typeof checkStatic>, flows
     out.add({ id: "form-not-sent", severity: "major", category: "functional", page: pg, message: `The flow "${u.flow}" filled in the form, but the form was never sent: ${u.why}.`, fix: "If a field is missing in the flow, fill it in. If a script stops the form, make it send the message or say something on the page. End the flow with { do: \"expect\", sent: true } or the words that then appear." }); }
   const carriedOff = new Set((ran ?? []).flatMap((r) => r.sent.filter((x) => !r.answered.includes(x)).map(fileOf)));
   const answered = [...new Set([...info.forms, ...info.readyForms])].filter((pg) => sent.has(pg) && !carriedOff.has(pg));
-  if (answered.length) out.add({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `The form on ${answered.slice(0, 4).join(", ")} is handled by a script on the page: the flow saw the answer it expected, but whether the message is stored or reaches anyone was not tested.`, fix: "Send one real message and look where it arrives." });
+  // An app keeps what is typed on the page itself, and its flow has seen it there: no message goes anywhere.
+  if (answered.length && !isApp) out.add({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `The form on ${answered.slice(0, 4).join(", ")} is handled by a script on the page: the flow saw the answer it expected, but whether the message is stored or reaches anyone was not tested.`, fix: "Send one real message and look where it arrives." });
   const formsLeft = left(info.forms), readyLeft = left(info.readyForms);
   if (formsLeft.length) out.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." + ready(formsLeft) });
   if (readyLeft.length) out.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${readyLeft.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });

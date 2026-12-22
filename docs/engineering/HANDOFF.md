@@ -33,6 +33,9 @@ Format:
 - Third review (of a0c0823, `REVIEW-3.md`): the same loss by the button's click, fixed. Known limits: a script that removes the form's address first,
   or makes an unrelated request in the same handler, can still pass; the ready flow types into hidden spam-trap fields; a form that posts by
   `fetch` to an outside service sees its request blocked in the test.
+  On the safe side: a script that opens the mail program with `window.open`, and a form sent only after a second confirming click, are refused.
+- Live run of a0c0823 in the container: **FAIL** after 1,499 s, free models at their limit. Before that the site passed its full check on the
+  second try. 900 s went to a question to the owner that nobody could answer (`ask_michael` in an unattended run); not looked into yet.
 - Live in the container with the first version (keyless free models, `auto`, 4dfe009a): website **PASS** in 976 s, 4 site checks. One pass, not a
   rate; the quick recheck (E-1390) did not come up in it. Not run on the PC yet.
 - E-1393: the Windows check failed once because a just-started Chrome held its first request for 20 s. The page's time now counts from the

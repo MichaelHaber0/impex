@@ -67,6 +67,7 @@ test("an app is built and its behaviour is clicked through; the finished answer 
     const check = reply.steps.find((s) => s.tool === "site_check")!;
     assert.ok(check.ok, check.output);
     assert.match(check.output, /Flow "add a task" \(mobile[^)]*\): passed/);
+    assert.doesNotMatch(check.output, /form-delivery-unknown/, "a to-do list sends no message anywhere (E-1397)");
     assert.doesNotMatch(reply.text, /not finished|still fails/);
   } finally { r.t.app.close(); }
 });
