@@ -1,5 +1,5 @@
 # Live calls for the people of the public iMessage line (ADR-0345). Import inside the public HTTPS site block, before its final
-# "handle", with IMPEX_PUBLIC_ORIGIN of the line's service being this site's address. Only /call is opened; the page is useless
+# "handle", which is the site that IMPEX_PUBLIC_LANDING_ORIGIN of the line's service names (without one, IMPEX_PUBLIC_ORIGIN). Only /call is opened; the page is useless
 # without a one-time link that IMPEX texts to that person. 7723 is the public line's port, not the owner agent's.
 @impex_public_call path /call /call/*
 handle @impex_public_call {

@@ -19,14 +19,16 @@ const HELP = /^(?:\/help|\/commands|(?:so )?what can you do(?: for me)?)\s*[?!.]
 const NOTE_CHARS = 1_200;
 const NO_VOICE = "(I can't make voice notes right now, so here it is in writing.)";
 
-export const LINE_HELP = [
+/** What IMPEX says it can do names only what works here now: calls may be off, and the server may have no voice of its own. */
+export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "Text me what you need. For example:",
   "• Research with sources, comparisons, plans, letters. Ask for a Word or Excel file and I'll send one.",
   "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time.",
   "• \"Every weekday at 8, send me the news about…\"",
   "• Reminders, and things to remember for you.",
   "• Send me photos, voice notes, PDFs, Word and Excel files.",
-  "• \"Call me\" to talk live. \"Answer with a voice note\" to hear me.",
+  ...(can.calls ? ["• \"Call me\" to talk live."] : []),
+  ...(can.voice ? ["• \"Answer with a voice note\" to hear me."] : []),
   "• \"Connect my iPhone\" for alarms, timers, calendar events, notes and texts from your number (iOS 27).",
   "• /background silver changes this chat's background.",
   "Text STOP in capitals to disconnect and delete your data.",
@@ -66,7 +68,7 @@ export function lineAbilities(o: {
       const background = parseBackgroundCommand(text);
       if (background) return done(background === "help" ? BACKGROUND_HELP : await o.background(account, background) ? "Done. It can take a moment to show." : "Apple's side refused the background change. Try again later.");
       if (STATUS.test(text)) return done(o.work.status(account) ?? "Nothing is running in the background.");
-      if (HELP.test(text)) return done(LINE_HELP);
+      if (HELP.test(text)) return done(lineHelp({ calls: Boolean(o.calls), voice: o.chat.callAbilities(account).speak }));
       const wish = voiceWish(text);
       if (wish === "always" || wish === "never") {
         if (wish === "always" && !o.chat.callAbilities(account).speak) return done("I can't make voice notes right now. Ask me again later.");

@@ -62,8 +62,8 @@ const SYSTEM = "You are IMPEX, the user's private assistant. Do the work, then a
   + "You cannot control a computer or reach other people's accounts, and you cannot message anyone else";
 const NO_PHONE = ".";
 /** Said only where the account's iPhone and background jobs exist: the iMessage line (ADR-0345). */
-const LINE_SYSTEM = " except by iphone_send_text to a number the user typed. "
-  + "The user texts you in iMessage. They can talk to you live by texting \"call me\", and hear an answer by asking for a voice note. "
+const lineSystem = (can: { calls: boolean; voice: boolean }) => " except by iphone_send_text to a number the user typed. "
+  + `The user texts you in iMessage.${can.calls ? " They can talk to you live by texting \"call me\"." : ""}${can.voice ? " They can hear an answer by asking for a voice note." : ""} `
   + "With their own iPhone connected (iphone_setup) you can set alarms, timers, calendar events and notes, change its settings and send a text from their number; say one of these is done only when the tool says the phone answered. "
   + "Work with many searches or parts goes to start_job, work that repeats to schedule_job: both run in the background and text the result.";
 const MAIL_SYSTEM = " The user has a private IMPEX mailbox: email_address, email_list, email_search, email_read, email_thread, email_attachment_text, email_organize, email_settings, email_follow_up, email_status and email_compose (which also forwards a message with forward_id). "
@@ -143,6 +143,8 @@ export class PlatformChat {
   /** Set where a chat line exists (the iMessage line): the account's own iPhone and background jobs. */
   phones: Phones | undefined;
   work: WorkDesk | undefined;
+  /** Set where "call me" gives a link. */
+  calls = false;
 
   constructor(o: { state?: AccountState; store: TenantStore; gate: ModelGate; providers: (provider: string) => Pick<ProviderAdapter, "complete"> | undefined; control: Control; budget?: Budget; fetch?: typeof fetch; jobs?: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; speech?: Speech; now?: () => number; mail?: MailService; feedback?: Feedback }) {
     this.store = o.store; this.gate = o.gate; this.providers = o.providers; this.control = o.control;
@@ -404,7 +406,7 @@ export class PlatformChat {
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account);
       const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
-      const system = `${SYSTEM}${!bg && this.phones && this.work ? LINE_SYSTEM : NO_PHONE}${bg ? BACKGROUND_STYLE : this.mail ? MAIL_SYSTEM : ""} ${time}${found.signal === "maybe" ? FEEDBACK_HINT : ""}`;
+      const system = `${SYSTEM}${!bg && this.phones && this.work ? lineSystem({ calls: this.calls, voice: this.callAbilities(account).speak }) : NO_PHONE}${bg ? BACKGROUND_STYLE : this.mail ? MAIL_SYSTEM : ""} ${time}${found.signal === "maybe" ? FEEDBACK_HINT : ""}`;
       let reply = "";
       let model: string | undefined;
       const cancelled = () => Boolean(o.signal?.aborted);

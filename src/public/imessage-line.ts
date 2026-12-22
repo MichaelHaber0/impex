@@ -11,7 +11,7 @@ import { createCallRoutes } from "../call/routes.ts";
 import { createPublicCalls } from "./calls.ts";
 import { readBody } from "./http.ts";
 import { createPhones } from "./iphone.ts";
-import { lineAbilities } from "./line-abilities.ts";
+import { lineAbilities, lineHelp } from "./line-abilities.ts";
 import { WorkDesk } from "./work.ts";
 
 export interface IMessageLineOptions {
@@ -86,12 +86,14 @@ export function createIMessageLine(o: IMessageLineOptions) {
   });
   platform.chat.phones = phones;
   platform.chat.work = work;
+  platform.chat.calls = Boolean(calls);
   const forget = (account: string) => { calls?.forget(account); work.forget(account); phones.forget(account); imessageOs?.forget(account); };
   const imessage = createIMessagePilot({
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
     ...(o.request ? { request: o.request } : {}), ...(o.now ? { now: o.now } : {}), log: (event) => log(event),
     onForget: forget,
+    help: () => lineHelp({ calls: Boolean(calls), voice: platform.chat.lineVoice.speechEngine() !== undefined }),
     onPaired: (sender, account) => {
       void imessageOs?.introduce(sender, account).catch((e: unknown) => log("public_imessage_card_failed", { status: String((e as { status?: unknown })?.status ?? "no_answer") }));
     },

@@ -119,7 +119,7 @@ const line = photon ? createIMessageLine({
   capacity: integer("IMPEX_PUBLIC_IMESSAGE_CAPACITY", FREE_CAPACITY, FREE_CAPACITY),
   testHandles: (env.IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES ?? "").split(",").map((h) => h.trim()).filter(Boolean),
   accounts, platform, dbFile: resolve(accountPath, "..", "imessage-os.sqlite"), cardUrl: landingOrigin ?? origin.origin,
-  ...(env.IMPEX_PUBLIC_CALLS === "off" ? {} : { callOrigin: origin.origin }),
+  ...(env.IMPEX_PUBLIC_CALLS === "off" ? {} : { callOrigin: landingOrigin ?? origin.origin }),
   log: (event, data) => console.error(event, data ? JSON.stringify(data).slice(0, 120) : ""),
 }) : undefined;
 const imessage = line?.imessage, imessageOs = line?.imessageOs;

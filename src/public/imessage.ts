@@ -13,7 +13,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { ApiError, Photon } from "@photon-ai/api";
 import { z } from "zod";
-import { LINE_HELP } from "./line-abilities.ts";
+import { lineHelp } from "./line-abilities.ts";
 import { photonWebhook } from "../photon/webhook.ts";
 import type { Accounts } from "./accounts.ts";
 import type { Control } from "./control.ts";
@@ -83,7 +83,6 @@ export class StartError extends Error {
 
 const copy = {
   welcome: "You're connected to IMPEX. Text me what you need: plans, research, drafts, files, reminders. Reply HELP to see what I can do, or STOP (in capitals) to disconnect and delete your data.",
-  help: LINE_HELP,
   stopHint: "To disconnect IMPEX and delete this conversation's data, reply STOP in capitals.",
   stop: "IMPEX is disconnected and this conversation's IMPEX data is deleted. You can start again from the IMPEX website.",
   textOnly: "I can read text messages only for now. Please type your request.",
@@ -122,6 +121,8 @@ export function createIMessagePilot(o: {
   log?: (event: string) => void;
   /** Called when a released seat's account data is deleted, so the conversation layer forgets that account too. */
   onForget?: (account: string) => void;
+  /** The answer to HELP: what works here now. */
+  help?: () => string;
   /** Called after the start phrase activated a seat, with that message's binding (sends IMPEX's contact card). */
   onPaired?: (sender: { phone: string; line: string; linePhone: string; spaceId: string }, account: string) => void;
 }) {
@@ -351,7 +352,7 @@ export function createIMessagePilot(o: {
     // Only the word in capitals deletes: "stop" and the iPhone's own "Stop" mean what IMPEX is doing, as IMPEX itself says ("Send stop to cancel", E-1320).
     if (text === "STOP") { reply(copy.stop, true); return 204; }
     if (command === "STOP") { reply(copy.stopHint); return 204; }
-    if (command === "HELP") { reply(copy.help); return 204; }
+    if (command === "HELP") { reply(o.help?.() ?? lineHelp({ calls: false, voice: false })); return 204; }
     if (row.phrase && row.expires && row.expires > at) {
       const a = Buffer.from(phraseDigest(handle, text), "hex"), e = Buffer.from(row.phrase, "hex");
       if (a.length === e.length && timingSafeEqual(a, e)) {

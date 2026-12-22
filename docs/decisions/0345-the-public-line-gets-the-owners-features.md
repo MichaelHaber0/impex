@@ -35,8 +35,8 @@ person has their own.
 ## Limits
 - Mocked: Photon, the models and speech are stand-ins in the tests. The iPhone actions need iOS 27 and shortcuts the person makes once by hand;
   no stranger has done it yet. No call on the public line has been made from a phone.
-- The server's free voice is about 7,000 characters a day for the whole line; after that calls are spoken by the phone and voice notes
-  come as text.
+- The server's own voice needs a free Cloudflare token in the line's broker, and there is none on 2026-12-22: until then calls are spoken
+  by the phone, voice notes cannot be made, and the help does not offer them. With it: about 7,000 characters a day for the whole line.
 - PDFs need `pdftotext` on the server and must hold text: a scan is answered with "no text in it".
 - Calls: 4 at once. Longer jobs: 2 running a person, 5 started a day.
 - A step interrupted after its file was sent may send that file twice.

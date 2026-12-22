@@ -508,6 +508,19 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);
 });
 
+test("what is offered is what works here: no voice, no voice notes in the help or in what the model is told; no calls, no \"call me\"", async (t) => {
+  const s = await setup(t, () => ({ text: "ok" }), { speak: false, calls: false });
+  await s.pair(alice);
+  for (const word of ["HELP", "what can you do?"]) assert.doesNotMatch((await s.say(alice, word))[0]!, /Call me|voice note"/, word);
+  await s.say(alice, "hello there");
+  assert.doesNotMatch(s.asked.at(-1)!.system, /call me|asking for a voice note/);
+  const u = await setup(t, () => ({ text: "ok" }));
+  await u.pair(alice);
+  assert.match((await u.say(alice, "HELP"))[0]!, /Call me[\s\S]*voice note"/);
+  await u.say(alice, "hello there");
+  assert.match(u.asked.at(-1)!.system, /call me[\s\S]*asking for a voice note/);
+});
+
 test("no request carries more than 16 tools, and an ordinary message carries none of the new ones but what it is about", async (t) => {
   const s = await setup(t, () => ({ text: "ok" }));
   await s.pair(alice);
