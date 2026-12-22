@@ -1319,7 +1319,9 @@
     ]
    },
    "issues": [
-    "E-1170"
+    "E-1170",
+    "E-1300",
+    "E-1302"
    ],
    "gaps": "Public iMessage line only, simulated: 100 people with a fake model and a stand-in for Photon, and a soak of 200 seconds, on a cloud container. Never run on the 1 GB server, with real free models or for hours; the owner agent has no soak test.",
    "owner": "OpenCode QA"

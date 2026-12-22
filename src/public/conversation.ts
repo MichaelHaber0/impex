@@ -273,7 +273,8 @@ export class PlatformChat {
         if (a.kind === "audio") {
           const allowed = Boolean(this.speech && (this.speech.provider === "local" || this.gate.providerAllowed(this.speech.provider, privateRequest)));
           if (allowed && !this.budget.take(account, "transcribe", ALLOWANCES.transcribe)) { notes.push(`You've sent today's ${ALLOWANCES.transcribe} voice notes; please type for now.`); continue; }
-          const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(60_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
+          // Up to four minutes with the wait behind other people's voice notes; each has a minute of its own once it is its turn.
+          const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(240_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
           o.read?.(a);
           if ("text" in h) { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); } else notes.push(h.error);
         } else if (a.kind === "image") {

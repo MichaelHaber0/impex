@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-22: public line, large voice notes and a rehearsed switch (Claude Code, branch claude/project-thread-m89wzj, draft PR; ADR-0340, E-1170, E-1300..E-1302)
+- Changed: `src/billing/model-broker-client.ts` (recordings sent in pieces, busy is waited for), `model-broker.ts` + `broker.ts` (`readSpeech`, `hear`: decoded as they arrive, two at most), `src/public/media.ts` (iPhone notes become AAC, one at a time), `scripts/load-imessage.ts` (real connection to a speech stand-in, new scenario `voicenotes`), new `scripts/rehearse-public-line.ts`.
+- Verified (simulated): the new tests fail on the code before; load runs before and after under 180 MB, the broker under 130 MB (ADR-0340); the rehearsal from the server's 2026-12-16 code to this one and back; test results in the PR.
+- Not verified: Groq with a real AAC voice note, Photon, a phone, systemd, Caddy, the 1 GB server, the real data. Nothing was switched or deployed.
+- Open: the owner's word for the switch; the broker of the line has to move too. Next free: E-1303, ADR 0341.
+
 ## 2026-12-21: the owner's iPhone with no computer (Claude Code, branch claude/project-thread-si791c, draft PR; ADR-0316, E-1203..E-1205)
 - Why: the owner refused the cable-and-PC route of PR 186 (closed, unmerged): "just an iPhone".
 - Changed: `src/iphone/` (jobs as texts, three tools), `src/photon/channel.ts` (tools only while paired; the phone's answer is never a request), `verifier.ts` (what each phone job proves), idle-CPU benchmark case prints its samples on failure.

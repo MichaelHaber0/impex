@@ -54,6 +54,8 @@ Set `IMPEX_PUBLIC_TRUST_PROXY=1` behind Caddy: proxied requests are refused with
 Under load (ADR-0305): 12 turns at once, first come first served; a message waits up to 150 s for a free model; at most 16 MB of
 attachments in memory; 15 messages a minute and 150 an hour per person; what a killed run had not started is answered by the next one.
 Test it with simulated people: `npm run load:imessage -- steady kill --users 25` (local, fake model, $0; numbers in `docs/capacity-report.md`).
+Before the line moves to another release: `node scripts/rehearse-public-line.ts --old <running folder> --new <new folder>` (local, made-up people; about four
+minutes) runs both on one data folder, there and back. Move its model broker first (ADR-0340), and switch when nobody is being answered.
 
 ## Feedback: wishes people text IMPEX (ADR-0172)
 Off until `IMPEX_PUBLIC_FEEDBACK=1` in `.env.public`. When someone texts a wish for something new ("IMPEX should...", "it would be great if...") the service

@@ -71,8 +71,9 @@ const platform = createPlatform({
   policies: Array.from({ length: c.providers }, (_, i) => ({ provider: `mock${i}`, endUsers: "allowed" as const, trainsOnPrompts: false, pool: { requestsPerDay: 10_000_000, tokensPerDay: 1e12 } })),
   candidates: Array.from({ length: c.models }, (_, i) => ({ provider: `mock${i % c.providers}`, model: `m${i}`, price: { input: 0, output: 0 }, tier: "efficient" as const, context: 64_000, tools: true })),
   providers: () => ({ complete }) as never,
-  // The real client of the broker's speech engine, so that a voice note costs the memory it really costs; the answer is made up.
-  speech: brokerSpeech({ provider: "mock0", fetch: (async () => { await new Promise((r) => setTimeout(r, 1000)); return Response.json({ text: "a recording" }); }) as unknown as typeof fetch }),
+  // The real client of the broker's speech engine, sending over a real connection to the load test's stand-in, so that a
+  // voice note costs the memory it really costs; the answer is made up.
+  speech: brokerSpeech({ provider: "mock0", url: photon }),
   log: (m) => { if (c.verbose) console.error(m); },
 });
 platform.control.update("load", { userRequestsPerDay: 1_000_000, userTokensPerDay: 1e12 });
