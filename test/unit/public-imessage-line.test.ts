@@ -46,7 +46,7 @@ async function setup(t: TestContext, o: { mode?: "operator" | "public"; capacity
     }
     if (url.pathname.endsWith("/messages")) {
       const body = await req.json() as { spaceId: string; content: { type: string; text?: string } };
-      if (body.content.type !== "typing" && body.content.type !== "message.read") sent.push({ spaceId: body.spaceId, type: body.content.type, ...(body.content.text ? { text: body.content.text } : {}) });
+      if (body.content.type !== "typing") sent.push({ spaceId: body.spaceId, type: body.content.type, ...(body.content.text ? { text: body.content.text } : {}) });
       return Response.json({ id: `pho_msg_out${sent.length}`, status: "dispatched" }, { status: 202 });
     }
     if (url.pathname.endsWith("/attachments")) return Response.json({ id: "pho_att_up" }, { status: 201 });

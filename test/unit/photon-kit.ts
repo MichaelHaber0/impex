@@ -25,7 +25,6 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
   const sent: { content: { type: string; text?: string } }[] = [];
   const paths: string[] = [];
   const typingBodies: { content: { type: string; active?: boolean } }[] = [];
-  const readBodies: { parentMessageId?: string; content: { type: string } }[] = [];
   let n = 0;
   const fetchStub = async (resource: Request | string | URL) => {
     const request = new Request(resource);
@@ -41,7 +40,6 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     if (url.pathname.endsWith("/messages")) {
       const body = await request.json() as { content: { type: string; text?: string; active?: boolean } };
       if (body.content.type === "typing") { typingBodies.push(body); return new Response(null, { status: 204 }); }
-      if (body.content.type === "message.read") { readBodies.push(body as typeof body & { parentMessageId?: string }); return Response.json({ id: "pho_msg_rd" + readBodies.length, status: "dispatched" }, { status: 202 }); }
       sent.push(body);
       if (body.content.text) onSent(body.content.text);
       return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
@@ -66,5 +64,5 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
   };
   ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, readBodies };
+  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies };
 }

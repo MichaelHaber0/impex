@@ -1,10 +1,10 @@
 // The two small Photon signals that show a person IMPEX is paying attention: "Read" under their message and the typing
-// dots. Photon removed POST /messages/{id}/read and POST /spaces/{id}/typing (404, 2026-12-09), and the space read route
-// answered 422 OPERATION_UNAVAILABLE on the shared line. Now both are ordinary sends: a read receipt is content
-// {type:"message.read"} with parentMessageId = the person's message (verified live: 202), typing is content
-// {type:"typing", active}. The installed SDK (0.10.0) predates both, so these are raw requests, but they go through the
-// same transport allow-list and send-body gate as every other Photon call (ADR-0145). Both are optional: a failure is
-// reported to `onError`, never thrown into the task.
+// dots. A read mark is for the whole conversation, POST /spaces/{id}/read: Photon's changelog of 2026-12-12 replaced the
+// mark for one message, and a message with content {type:"message.read"} is refused on iMessage since then (422
+// UNSUPPORTED_CONTENT, seen live 2026-12-22, E-1304). Typing is a message with content {type:"typing", active}. The
+// installed SDK (0.10.0) predates both, so these are raw requests, but they go through the same transport allow-list and
+// send-body gate as every other Photon call (ADR-0145). Both are optional: a failure is reported to `onError`, never
+// thrown into the task.
 import { backgroundBody, type BackgroundChoice } from "./background.ts";
 import { assertPhotonSendBody, photonRequestAllowed } from "./capabilities.ts";
 
@@ -35,11 +35,10 @@ export function createPhotonSignals(o: PhotonSignalsOptions) {
   }
   const fail = (event: string) => (e: unknown) => o.onError?.(event, { status: (e as { status?: number })?.status ?? "no_answer" });
   return {
-    /** Marks the person's message read, from the line `lineId`. Keyed by the message so a repeat is harmless. */
+    /** Marks the conversation read up to now, as the line `lineId`. Keyed by the newest message so a repeat is harmless. */
     markRead(spaceId: string, lineId: string, messageId: string): Promise<void> {
-      const body = { spaceId, senderId: lineId, parentMessageId: messageId, content: { type: "message.read" } };
-      try { assertPhotonSendBody(body); } catch (e) { return Promise.resolve(fail("photon_mark_read_failed")(e)); }
-      return post("/messages", body, "read-" + messageId).catch(fail("photon_mark_read_failed"));
+      return post(`/spaces/${encodeURIComponent(spaceId)}/read?actorId=${encodeURIComponent(lineId)}`, undefined, "read-" + messageId)
+        .catch(fail("photon_mark_read_failed"));
     },
     /** Shows the typing dots (or stops them with active=false). */
     typing(spaceId: string, lineId: string, active = true): Promise<void> {
