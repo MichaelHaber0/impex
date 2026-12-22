@@ -10,7 +10,7 @@ import type { Control } from "./control.ts";
 import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type SubmitResult } from "./feedback.ts";
 import { fileTools, TurnFiles, type TurnFile } from "./files.ts";
 import type { JobQueue } from "./jobs.ts";
-import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
+import { documentText, isDocument, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import { offerTools } from "./tool-offer.ts";
@@ -85,7 +85,7 @@ const BACKGROUND_TOOLS = new Set(["calculate", "search_memory", "research", "web
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
@@ -355,6 +355,11 @@ export class PlatformChat {
           if ("error" in p) notes.push(p.error); else { images.push(p); marks.push("[picture]"); }
         } else {
           uploads.push({ name: (a.name ?? "file").slice(0, 120), type: a.mime, bytes: a.bytes });
+          if (isDocument(a) && !this.budget.take(account, "read_document", ALLOWANCES.read_document)) {
+            const used = `You've sent today's ${ALLOWANCES.read_document} documents; paste the part you need as text for now.`;
+            if (!notes.includes(used)) notes.push(used);
+            continue;
+          }
           const doc = await documentText(a);
           const ft = doc ? ("text" in doc ? doc.text : undefined) : textFile(a);
           if (doc && "error" in doc) notes.push(doc.error);

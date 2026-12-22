@@ -14,6 +14,7 @@ import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
 import { toJpeg, toSpeechWav, transcribe, type Speech } from "../../src/public/media.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
+import { zipStore } from "./zip-helper.ts";
 
 type Step = { text?: string; calls?: Omit<ToolCall, "id">[] };
 const answer = (r: Step, n: number): AdapterResult => ({
@@ -221,6 +222,19 @@ test("ffmpeg converts an ordinary picture but refuses a decompression bomb quick
   const started = Date.now();
   assert.equal(await toJpeg(bomb), undefined);
   assert.ok(Date.now() - started < 10_000);
+});
+
+test("documents have a daily allowance, as voice notes and pictures do; plain text files have none, and one person's does not count for another (E-1501)", async () => {
+  const s = setup(() => ({ text: "Read." }));
+  const a = s.make("a@example.test"), b = s.make("b@example.test");
+  const doc = { kind: "file" as const, mime: "", name: "a.docx", bytes: zipStore({ "word/document.xml": "<w:p><w:t>from the document</w:t></w:p>" }) };
+  const seen = () => s.requests.at(-1)!.messages.map((m) => m.text).join("\n");
+  for (let sent = 0; sent < 30; sent += 6) assert.equal((await s.platform.chat.turn(a.id, a.conv, "read these", { attachments: Array(6).fill(doc) })).reply, "Read.");
+  assert.match(seen(), /from the document/);
+  const over = await s.platform.chat.turn(a.id, a.conv, "and these", { attachments: [doc, doc, { kind: "file", mime: "text/plain", name: "n.txt", bytes: Buffer.from("plain words") }] });
+  assert.equal(over.reply.match(/today's 30 documents/g)?.length, 1, over.reply);
+  assert.match(seen(), /plain words/); assert.doesNotMatch(seen(), /from the document/);
+  assert.equal((await s.platform.chat.turn(b.id, b.conv, "read this", { attachments: [doc] })).reply, "Read.");
 });
 
 test("the converter runs ffmpeg with one decoding thread and one filter thread (E-278: busy-machine thread failures)", async () => {
