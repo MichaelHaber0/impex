@@ -102,6 +102,8 @@ export interface ModelRequest {
    * request made inside a task that has read such data (`private-data.ts`).
    */
   privateData?: boolean;
+  /** Work nobody is waiting for (a scheduled job, a goal): half of each small daily allowance is left to Michael's own messages (E-1365). */
+  background?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */
@@ -124,7 +126,16 @@ export interface ModelRequest {
    * to a model whose allowance per minute cannot hold the request's fixed part (free Groq: 8,000 tokens a minute). It
    * must say the same rules as the full form; only what to leave out is the caller's choice.
    */
-  compact?: { system?: string; tools?: ToolSpec[] };
+  compact?: {
+    system?: string;
+    tools?: ToolSpec[];
+    /**
+     * Which of `tools` belong to a loaded group, by name, the group used last first (E-1360). When they do not all fit the
+     * model, the router sends the newest groups and leaves out the older ones, which load_tools can bring back; `tools`
+     * that are in no group are always sent.
+     */
+    groups?: string[][];
+  };
   /**
    * What is left of the task's cost limit, in USD (E-524). A paid model whose worst case for this request (the whole prompt
    * plus the most it may write) is more than this is not asked; free models are never held back by it. Absent: no limit.

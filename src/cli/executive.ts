@@ -7,7 +7,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { readSessionPointer } from "../sessionlog/ship.ts";
-import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner } from "../executive/agents.ts";
+import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner, codexCommand } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
 import { BUILD_MODEL, DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../executive/controller.ts";
 import type { Limits } from "../executive/controller.ts";
@@ -81,13 +81,12 @@ const repoRoot = path.resolve(import.meta.dirname, "..", "..");
 function detect(): Config {
   const home = os.homedir();
   const exe = process.platform === "win32" ? ".exe" : "";
-  const codexJs = path.join(home, "impex-tools", "codex", "node_modules", "@openai", "codex", "bin", "codex.js");
   const claude = path.join(home, ".local", "bin", `claude${exe}`);
   const opencode = process.platform === "win32" ? path.join(process.env.LOCALAPPDATA ?? "", "Programs", "ai.opencode.desktop", "resources", "opencode-cli.exe") : "";
   return {
     repo: repoRoot,
     workdir: `${repoRoot}-executive-work`,
-    codex: fs.existsSync(codexJs) ? [process.execPath, codexJs] : [],
+    codex: codexCommand(home),
     claude: fs.existsSync(claude) ? [claude] : [],
     ...(opencode && fs.existsSync(opencode) ? { opencode: { command: [opencode], model: "opencode/deepseek-v4.1-flash-free" } } : {}),
     port: 7721,

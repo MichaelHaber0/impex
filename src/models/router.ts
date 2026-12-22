@@ -7,7 +7,7 @@ import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
 import { createLedger, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
-import { SLIM_BELOW, slimTools, tinyTools } from "./providers/fit.ts";
+import { SLIM_BELOW, slimTools, tinyTools, toolsWithin } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
 
@@ -106,9 +106,15 @@ type Form = "full" | "slim" | "tiny";
  * tokens a minute come to about 15,000 characters for one request (the ledger's 70% share at 2.7 characters a token).
  */
 export const TINY_BELOW = 24_000;
+/** What the small-window form leaves for the conversation before it gives room to loaded tool groups, in characters. */
+const SMALL_TALK_ROOM = 4_000;
 
 /** The skip of a model whose whole per-minute allowance is smaller than the request (never waited for). */
 const OVER_ALLOWANCE = "the request is larger than this model's allowance";
+/** A daily allowance this small is one Michael's own messages need (Gemini's flash models 20, OpenRouter 50, Groq 100). */
+const SMALL_DAY = 100;
+/** How much of it background work may use before it turns to other models. */
+const BACKGROUND_SHARE = 0.5;
 const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK", "BAD_OUTPUT"]);
 /**
  * Failures a wait can end (a limit, a busy provider, the connection): a private request waits out their guessed rests
@@ -347,27 +353,39 @@ export function createRouter(opts: RouterOptions): Router {
    */
   const broke = (e: CatalogEntry, req?: ModelRequest) =>
     (syncAdapter(e.provider), req?.onlyProvider === e.provider) ? undefined : isFree(e) ? ledger.held(freeHoldKey(e.provider)) : ledger.held(e.provider);
-  /** The prompt and tool list a model is sent in a form: "tiny" is the request's small-window form (ADR-0282). */
-  const parts = (req: ModelRequest, form: Form): { system: string; tools: ToolSpec[] | undefined } =>
-    form === "tiny"
-      // A call made without tools stays without them, whatever its small-window form lists.
-      ? { system: req.compact?.system ?? req.system, tools: req.tools?.length ? tinyTools(req.compact?.tools ?? req.tools) : req.tools }
-      : { system: req.system, tools: req.tools };
-  const sizes = new WeakMap<object, Partial<Record<Form, { total: number; fixed: number }>>>();
+  /** Michael's newest turn, which no fitting shortens, in characters. */
+  const newestTurn = (req: ModelRequest): number => {
+    const last = req.messages.findLast((m) => m.role === "user" && !m.internal);
+    return last ? last.text.length + JSON.stringify(last.toolCalls ?? "").length : 0;
+  };
+  /**
+   * The prompt and tool list a model with `cap` characters of room is sent in a form: "tiny" is the request's small-window
+   * form (ADR-0282), whose loaded tool groups are kept only as far as they fit beside the prompt and the conversation (E-1360).
+   */
+  const parts = (req: ModelRequest, form: Form, cap: number): { system: string; tools: ToolSpec[] | undefined } => {
+    if (form !== "tiny") return { system: req.system, tools: req.tools };
+    const system = req.compact?.system ?? req.system;
+    if (!req.tools?.length) return { system, tools: req.tools }; // a call made without tools stays without them, whatever its small-window form lists
+    const tools = tinyTools(req.compact?.tools ?? req.tools);
+    const groups = req.compact?.groups;
+    if (!groups?.length || !Number.isFinite(cap)) return { system, tools };
+    return { system, tools: toolsWithin(tools, groups, cap - system.length - Math.max(SMALL_TALK_ROOM, newestTurn(req) + SMALL_TALK_ROOM / 2)) };
+  };
+  const sizes = new WeakMap<object, Map<string, { total: number; fixed: number }>>();
   /**
    * What a request weighs in a form: all of it (`total`), and the part no fitting can shrink (`fixed`): the prompt, the
    * tool list as the model gets it (short descriptions below SLIM_BELOW), and Michael's newest turn.
    */
-  const sizeOf = (req: ModelRequest, form: Form): { total: number; fixed: number } => {
-    const known = sizes.get(req) ?? {};
-    let n = known[form];
+  const sizeOf = (req: ModelRequest, form: Form, cap: number): { total: number; fixed: number } => {
+    let known = sizes.get(req);
+    if (!known) sizes.set(req, (known = new Map()));
+    const id = form === "tiny" ? `tiny ${cap}` : form;
+    let n = known.get(id);
     if (!n) {
-      const { system, tools } = parts(req, form);
+      const { system, tools } = parts(req, form, cap);
       const shown = tools?.length ? JSON.stringify(form === "full" ? tools : slimTools(tools)).length : 0;
-      const last = req.messages.findLast((m) => m.role === "user" && !m.internal);
-      const turn = last ? last.text.length + JSON.stringify(last.toolCalls ?? "").length : 0;
-      n = known[form] = { total: requestChars({ system, tools, messages: req.messages }), fixed: system.length + shown + Math.max(2_000, turn) };
-      sizes.set(req, known);
+      n = { total: requestChars({ system, tools, messages: req.messages }), fixed: system.length + shown + Math.max(2_000, newestTurn(req)) };
+      known.set(id, n);
     }
     return n;
   };
@@ -376,20 +394,20 @@ export function createRouter(opts: RouterOptions): Router {
    * or, below TINY_BELOW or when even the short form's fixed part leaves the conversation no room, the small-window form.
    */
   const formFor = (req: ModelRequest, cap: number): Form =>
-    cap >= SLIM_BELOW ? "full" : cap >= TINY_BELOW && cap >= sizeOf(req, "slim").fixed ? "slim" : "tiny";
+    cap >= SLIM_BELOW ? "full" : cap >= TINY_BELOW && cap >= sizeOf(req, "slim", cap).fixed ? "slim" : "tiny";
   /**
    * What this request would weigh for this model once fitted to it, in characters and in the model's tokens. Never
    * less than its fixed part (`floor`): a budget smaller than that is not what the model would receive (seen live:
    * Groq was offered turns far over its allowance and refused each one).
    */
-  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; floor: number; tokens: number; budget: number | undefined; form: Form } {
+  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; floor: number; tokens: number; budget: number | undefined; form: Form; cap: number } {
     const budget = ledger.budgetChars(key(e));
     const cap = budget ?? opts.registry.get(e.provider).maxRequestChars ?? Infinity;
     const form = formFor(req, cap);
-    const { total, fixed } = sizeOf(req, form);
+    const { total, fixed } = sizeOf(req, form, cap);
     const floor = Math.min(total, fixed);
     const chars = Math.max(Math.min(total, cap), floor);
-    return { chars, floor, tokens: ledger.estimate(key(e), chars), budget, form };
+    return { chars, floor, tokens: ledger.estimate(key(e), chars), budget, form, cap };
   }
   interface PerRequest {
     id: number;
@@ -501,10 +519,12 @@ export function createRouter(opts: RouterOptions): Router {
     // allowance is a few thousand tokens a minute (Groq), which a big cap would use up by itself.
     const tpm = ledger.limitsOf(k).tpm;
     const least = isFree(entry) && !(tpm !== undefined && tpm < 20_000) ? FREE_MIN_OUTPUT : 0;
-    const maxTokens = Math.min(entry.maxOutputTokens, Math.max(req.maxTokens, least));
+    const replyCap = ledger.replyCap(k) ?? Infinity;
+    const maxTokens = Math.min(entry.maxOutputTokens, replyCap, Math.max(req.maxTokens, least));
     // A model with a small window gets the request's small-window form (ADR-0282): shorter prompt, least tool list.
-    const sent = parts(req, w.form);
-    const system = maxTokens > req.maxTokens ? `${sent.system}\n\nKeep your reply within about ${req.maxTokens} tokens.` : sent.system;
+    const sent = parts(req, w.form, w.cap);
+    const said = maxTokens > req.maxTokens ? req.maxTokens : maxTokens === replyCap ? replyCap : undefined;
+    const system = said !== undefined ? `${sent.system}\n\nKeep your reply within about ${said} tokens.` : sent.system;
 
     let result;
     try {
@@ -530,13 +550,20 @@ export function createRouter(opts: RouterOptions): Router {
           detail,
         }),
       );
+      // Refused only for how long a reply was asked for (Groq's OTPM, E-1361): the same model takes the same request with a
+      // smaller cap, so it is asked again at once, and never asked for more from then on.
+      const reply = err.kind === "TOO_LARGE" || err.kind === "RATE_LIMIT" ? parseRateMessage(err.message) : {};
+      if (reply.output && reply.limit && maxTokens > reply.limit && !req.signal?.aborted) {
+        safely("ledger", () => ledger.replyTooLong(k, reply.limit!));
+        if (ledger.replyCap(k) === reply.limit) return attempt(entry, req, attempts, limitMs);
+      }
       const action = routerAction(err.kind);
       // Too big says nothing about the model, and a bad request is counted below, once it is clear whose fault it was.
       if (err.kind !== "CANCELLED" && err.kind !== "TOO_LARGE" && err.kind !== "BAD_REQUEST" && !req.signal?.aborted) safely("health", () => outcome(entry, false, err.kind, undefined, taskClass(req)));
       if (err.kind === "TOO_LARGE") {
         // Too big for this model only: its next request is fitted smaller (never below what cannot shrink), and what
         // the refusal says of its allowance is learned, so a request it can never take is skipped up front.
-        const said = TOO_LARGE_SAID.exec(err.message);
+        const said = reply.output ? null : TOO_LARGE_SAID.exec(err.message);
         const meter = parseRateMessage(err.message).meter;
         safely("ledger", () => ledger.tooLarge(k, err.sentChars ?? w.chars, {
           floor: w.floor,
@@ -704,7 +731,8 @@ export function createRouter(opts: RouterOptions): Router {
     const t = result.tokens;
     safely("ledger", () =>
       ledger.settled(k, {
-        tokens: t.input + t.output + t.cacheRead + t.cacheWrite,
+        // Groq does not count what it read from its cache (console.groq.com/docs/prompt-caching, read 2026-12-22).
+        tokens: t.input + t.output + (entry.provider === "groq" ? 0 : t.cacheRead) + t.cacheWrite,
         promptTokens: t.input + t.cacheRead + t.cacheWrite,
         ...(result.sentChars !== undefined ? { chars: result.sentChars } : {}),
         ...(result.rate ? { rate: result.rate } : {}),
@@ -800,6 +828,21 @@ export function createRouter(opts: RouterOptions): Router {
         if (p.at >= switchAt) hot.set(key(c), p);
       }
     }
+    // Background work (scheduled jobs, goals) leaves the second half of a small daily allowance to what Michael asks for
+    // himself (E-1365): it goes after every other model, also after a small one, and is still there when none of them
+    // answers. Seen live: 48 half-hourly runs used up every strong model's 20 to 50 requests before he wrote.
+    const reserved = new Set<string>();
+    if (req.background) {
+      const used = new Map(ledger.snapshot().map((s) => [s.key, s.day.requests]));
+      for (const c of candidates) {
+        if (!isFree(c)) continue;
+        const shared = freeProvider(c.provider)?.sharedDay;
+        const day = shared ?? ledger.limitsOf(key(c)).rpd;
+        if (day === undefined || day > SMALL_DAY) continue;
+        const spent = shared ? [...used].reduce((n, [k, r]) => (k.startsWith(`${c.provider}/`) ? n + r : n), 0) : used.get(key(c)) ?? 0;
+        if (spent >= day * BACKGROUND_SHARE) reserved.add(key(c));
+      }
+    }
     const wantsVision = req.messages.some((m) => m.images?.length);
     // Engineering work (ADR-0033): among the free models, the families that are good at code go first. Paid Claude
     // keeps its place at the front, and a model that is being saved or cannot see still gives way as above.
@@ -820,9 +863,9 @@ export function createRouter(opts: RouterOptions): Router {
     const anyWeak = hard && candidates.some((c) => weak(c)) && candidates.some((c) => isFree(c) && !weak(c));
     // What past tasks of this kind showed (ADR-0252): a small nudge among the free models, never over the rules above.
     const learned = (c: CatalogEntry) => (req.category && opts.taskScore && isFree(c) ? opts.taskScore(key(c), req.category) : 0);
-    const reorder = (hot.size && hot.size < candidates.length) || coding || anyWeak || Boolean(req.category && opts.taskScore && candidates.some((c) => learned(c) !== 0));
+    const reorder = (hot.size && hot.size < candidates.length) || reserved.size > 0 || coding || anyWeak || Boolean(req.category && opts.taskScore && candidates.some((c) => learned(c) !== 0));
     const score = (c: CatalogEntry) => (coding && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
-    const place = (c: CatalogEntry) => (wantsVision && !c.vision ? 32 : 0) + weak(c) * 16 + (hot.has(key(c)) ? 4 : 0) + coder(c);
+    const place = (c: CatalogEntry) => (wantsVision && !c.vision ? 64 : 0) + (reserved.has(key(c)) ? 32 : 0) + weak(c) * 16 + (hot.has(key(c)) ? 4 : 0) + coder(c);
     const presorted = reorder ? [...candidates].sort((a, b) => place(a) - place(b) || score(b) - score(a)) : candidates;
     // The learned nudge only moves free models among the places free models already hold (same placing): a paid model
     // never gives way to a free one, and a poor record never pulls a paid model up (review finding, ADR-0252).

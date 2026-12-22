@@ -24,7 +24,7 @@ export function modelPool(provider: string, model: string): Pool | undefined {
     if (/lite/.test(m)) return { requestsPerDay: 400, tokensPerDay: 1_500_000 };
     return { requestsPerDay: 20, tokensPerDay: 600_000 }; // the flash models: 20 a day on the pages read (this is what filled the pool)
   }
-  if (provider === "groq") return { requestsPerDay: /8b|allam/.test(m) ? 12_000 : 900, tokensPerDay: /8b|allam/.test(m) ? 400_000 : 180_000 };
+  if (provider === "groq") return { requestsPerDay: 90, tokensPerDay: 180_000 }; // 100 requests and 200,000 tokens a day for each model (its page, read 2026-12-22; it was 1,000 before, E-1368)
   if (provider === "meganova") return { requestsPerDay: 45, tokensPerDay: 400_000 };
   if (provider === "requesty") return { requestsPerDay: 45, tokensPerDay: 400_000 };
   if (provider === "kilo") return { requestsPerDay: 150, tokensPerDay: 600_000 };
