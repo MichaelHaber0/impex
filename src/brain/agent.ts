@@ -26,6 +26,7 @@ import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFI
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
+import { ProjectInUse } from "./project-in-use.ts";
 import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
@@ -847,6 +848,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const valid = opts.tools.validate(call);
       return { tool: call.name, input: call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) };
     }))];
+  // The project this task works in: named by its own calls so far, before it was continued or in earlier sessions of its goal (E-1429).
+  const project = new ProjectInUse();
+  for (const d of opts.earlier?.did ?? []) project.saw(d.tool, d.input);
+  for (const c of continuedTask.flatMap((m) => m.toolCalls ?? [])) {
+    const answer = continuedTask.find((m) => m.role === "tool" && m.toolCallId === c.id && !m.isError);
+    if (answer) project.saw(c.name, c.input, answer.text);
+  }
   let autoContinues = 0; // step-budget extensions used; time and cost remain hard stops
   // A tool that is not read-only succeeded in this task, or in the task it continues (checked against claims in
   // the answer: "Do it now" after a continued task already sent the email would send it twice).
@@ -1149,7 +1157,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // History must always carry a tool call's input as a plain object; a call whose arguments were not
       // valid JSON is stored with {} and answered with the parse error instead of being run.
       const cleaned = wantsTools ? r.toolCalls!.map(cleanCall) : [];
-      const calls = cleaned.map((c) => c.call);
+      const calls = cleaned.map((c) => project.complete(c.call, opts.tools.specs().find((t) => t.name === c.call.name)?.inputSchema));
       const badInput = new Map(cleaned.flatMap((c) => (c.error ? [[c.call.id, c.error] as const] : [])));
       let assistant: ChatMessage = {
         role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, wantsTools) },
@@ -1612,6 +1620,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (step.ok && !priorAttempt) okSteps += 1;
         if (step.ok && !priorAttempt && callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input)) okChanges += 1;
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) });
+        if (step.ok && !priorAttempt) project.saw(call.name, call.input, result.text);
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
@@ -1663,7 +1672,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text + project.noteFor(call.id), toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;
       }
       checkpoint();

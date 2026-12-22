@@ -291,17 +291,26 @@ const MAX_SPEC_PATTERN = 100;
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
-  return withoutLongPatterns(rest) as Record<string, unknown>;
+  return forTheModel(rest) as Record<string, unknown>;
 }
 
-/** The spec the model reads leaves out long regexes (the input is checked by zod when the call arrives, E-419); `format` stays. */
-function withoutLongPatterns(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(withoutLongPatterns);
+/**
+ * The spec the model reads leaves out long regexes (the input is checked by zod when the call arrives, E-419); `format` stays.
+ * A field with a default is not listed as required: zod describes the parsed value, where it always is (E-1429).
+ */
+function forTheModel(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(forTheModel);
   if (!node || typeof node !== "object") return node;
   const out: Record<string, unknown> = {};
+  const fields = (node as { properties?: unknown }).properties;
   for (const [k, v] of Object.entries(node)) {
     if (k === "pattern" && typeof v === "string" && v.length > MAX_SPEC_PATTERN) continue;
-    out[k] = withoutLongPatterns(v);
+    if (k === "required" && Array.isArray(v) && isPlainObject(fields)) {
+      const needed = v.filter((f) => !(isPlainObject(fields[f]) && Object.hasOwn(fields[f], "default")));
+      if (needed.length) out[k] = needed;
+      continue;
+    }
+    out[k] = forTheModel(v);
   }
   return out;
 }
@@ -356,6 +365,27 @@ export function suggest(name: string, known: string[], max = 3): string[] {
   const close = known.map((k) => ({ k, d: levenshtein(n, k) })).filter((x) => x.d <= Math.min(3, Math.floor(n.length / 2))).sort((x, y) => x.d - y.d);
   for (const { k } of close) push(k);
   return out.slice(0, max);
+}
+
+/**
+ * null for a field that may be left out says "nothing" (models trained on strict schemas send every field, the unused ones
+ * as null): read as left out, for every tool, as it changes nothing about what the call does (E-1429). Only where the schema
+ * refused it: a null the tool has a use for never gets here, and without its null a needed field is still reported missing.
+ */
+function withoutNulls(input: Record<string, unknown>, issues: z.core.$ZodIssue[]): Record<string, unknown> | undefined {
+  const out = structuredClone(input);
+  let changed = false;
+  for (const i of issues) {
+    let holder: unknown = out;
+    for (const k of i.code === "unrecognized_keys" ? i.path : i.path.slice(0, -1)) holder = isPlainObject(holder) || Array.isArray(holder) ? (holder as Record<string, unknown>)[k as string] : undefined;
+    if (!isPlainObject(holder)) continue; // a list keeps its places
+    for (const k of i.code === "unrecognized_keys" ? i.keys : [String(i.path.at(-1))]) {
+      if (holder[k] !== null) continue;
+      delete holder[k];
+      changed = true;
+    }
+  }
+  return changed ? out : undefined;
 }
 
 const SAFE = Number.MAX_SAFE_INTEGER;
@@ -471,6 +501,10 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       } catch { /* left as is: the schema error below says what is wrong */ }
     }
     let parsed = tool.input.safeParse(input);
+    if (!parsed.success && isPlainObject(input)) {
+      const bare = withoutNulls(input, parsed.error.issues);
+      if (bare) parsed = tool.input.safeParse(input = bare);
+    }
     const notes: string[] = [];
     // Repair near misses only where it cannot change what an action does: never strip or bend
     // the input of a tool that sends, deletes or writes (dropping email_send.bcc would change the email).
