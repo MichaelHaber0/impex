@@ -117,6 +117,15 @@ test("get_weather: a refusal is said as one where there is no second service, an
   await assert.rejects(getWeather.run({ place: "Boston" }, ctx(both.fetch)), /HTTP 429 from api\.open-meteo\.com.*HTTP 500 from api\.weather\.gov/);
 });
 
+test("get_weather: the server may reach every weather service by name (ADR-0098, E-1467)", () => {
+  const source = fs.readFileSync(path.resolve(import.meta.dirname, "../../src/tools/builtin/weather.ts"), "utf8");
+  const unit = fs.readFileSync(path.resolve(import.meta.dirname, "../../deploy/impex-egress.service"), "utf8");
+  const allowed = /^Environment=IMPEX_EGRESS_ALLOW=(\S+)/m.exec(unit)![1]!.split(",");
+  const hosts = [...source.matchAll(/^const [A-Z]+ = "https:\/\/([^/"]+)/gm)].map((m) => m[1]!);
+  assert.equal(hosts.length, 3, hosts.join(", "));
+  assert.deepEqual(hosts.filter((h) => !allowed.includes(h)), []);
+});
+
 function io() {
   const out: string[] = [];
   const push = (s: string): void => void out.push(s);
