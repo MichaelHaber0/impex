@@ -3,6 +3,11 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-18: keyboard-trap false positive and intent by function (Claude Code, branch claude/project-thread-a3ik1d, ADR-0310, E-1050, E-1051)
+- Why: the owner asked for open P2 fixes outside PRs 163-178. Of the open P2 rows most sit in those PRs, need the owner or the PC (live runs, Photon billing, vault) or are by design; E-886 and E-492 were free and fixable in code.
+- Changed: `src/sitebuilder/audit-script.ts` + `runner.ts` (focus walk compares element numbers, E-886), `src/brain/deliverables.ts` (`SOMETHING_ASKED`, E-492); tests `test/unit/sitebuilder-keyboard-trap.test.ts` (real Chrome, red before for the repeated buttons) and `deliverables.test.ts`; ISSUES rows E-886/E-492; ADR-0310.
+- Verified (mocked, real headless Chrome): `npm run check`. NOT verified live. Left: E-492 other phrasings, E-333/E-334 (voice latency, Kokoro: ADR first), E-343 (needs a live Photon read), E-132 (PC measurement). Next free: E-1052, ADR 0292 in this block.
+
 ## 2026-12-16: coverage gate and dead code (Claude Code, branch claude/project-thread-ukvbhc, draft PR; E-414, E-415, E-417, plan item 7)
 - Why: release gate "critical modules at 90% branch coverage" failed on four modules (E-417); three dead files (E-414); two key names reported without a settings row (E-415).
 - Changed: tests only, in four new files so the recipients (item 1) and protected-paths (item 2) threads can edit the old ones freely: `test/unit/{open-tasks-recovery,json-store-repair,governor-asked-reading,trust-commands}.test.ts`; one test in `settings-registry.test.ts`. Deleted `src/voice/wake.ts`, `src/public/zero-cost.ts`, `test/unit/server-tools.test.ts.disabled` (no importer: `git grep`). No application code changed.
