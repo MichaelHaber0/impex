@@ -26,7 +26,14 @@ const HEADERS = {
 const COOKIE = "impex_call";
 const OPENS_A_MINUTE = 20;
 
-export function createCallRoutes(o: { desk: CallDesk; voice: Pick<Voice, "transcribe" | "speak" | "speechEngine">; readBody: (req: http.IncomingMessage, max: number) => Promise<Buffer>; logger: Logger }) {
+export type CallVoice = Pick<Voice, "transcribe" | "speak" | "speechEngine">;
+/** What takes calls: the owner's one desk, or a switchboard with a desk (and speech limits) for each account (ADR-0345). */
+export interface CallHost {
+  open(key: string): string | undefined;
+  session(key: string | undefined): (NonNullable<ReturnType<CallDesk["session"]>> & { voice?: CallVoice }) | undefined;
+}
+
+export function createCallRoutes(o: { desk: CallHost; voice: CallVoice; opensAMinute?: number; readBody: (req: http.IncomingMessage, max: number) => Promise<Buffer>; logger: Logger }) {
   for (const f of Object.values(FILES)) fs.accessSync(f.file);
   let opens: number[] = [];
   const cookieOf = (req: http.IncomingMessage) => /(?:^|;\s*)impex_call=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? "")?.[1];
@@ -58,8 +65,7 @@ export function createCallRoutes(o: { desk: CallDesk; voice: Pick<Voice, "transc
       const after = Number(req.headers["last-event-id"]) || 0;
       const leave = call.listen(after, (e) => {
         res.write(`id: ${e.id}\ndata: ${JSON.stringify(e)}\n\n`);
-        if (e.type === "end") res.end();
-      });
+      }, () => res.end());
       const ping = setInterval(() => res.write(": ping\n\n"), 10_000);
       ping.unref();
       res.on("close", () => { clearInterval(ping); leave(); });
@@ -72,19 +78,22 @@ export function createCallRoutes(o: { desk: CallDesk; voice: Pick<Voice, "transc
     if (route === "/call/open") {
       const t = Date.now();
       opens = opens.filter((at) => t - at < 60_000);
-      if (opens.length >= OPENS_A_MINUTE) return json(429, { error: "Too many tries. Wait a minute." });
+      if (opens.length >= (o.opensAMinute ?? OPENS_A_MINUTE)) return json(429, { error: "Too many tries. Wait a minute." });
       opens.push(t);
       let key: unknown;
       try { key = (JSON.parse((await o.readBody(req, 1024)).toString("utf8")) as { key?: unknown }).key; } catch { /* refused below */ }
       // A page that was reloaded, or a link tapped twice on the phone that opened it, goes on with its own call.
       const opened = typeof key === "string" ? o.desk.open(key) : undefined;
-      if (!opened && !o.desk.session(cookieOf(req))) return json(401, { error: "This link was used or has expired. Text me \"call me\" for a new one." });
+      const mine = o.desk.session(opened ?? cookieOf(req));
+      if (!mine) return json(401, { error: "This link was used or has expired. Text me \"call me\" for a new one." });
       const local = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(req.headers.host ?? "");
-      return json(200, { voice: Boolean(o.voice.speechEngine()) }, opened ? { "set-cookie": `${COOKIE}=${opened}; Path=/call; Max-Age=3900; HttpOnly; SameSite=Strict${local ? "" : "; Secure"}` } : {});
+      return json(200, { voice: Boolean((mine.voice ?? o.voice).speechEngine()) }, opened ? { "set-cookie": `${COOKIE}=${opened}; Path=/call; Max-Age=3900; HttpOnly; SameSite=Strict${local ? "" : "; Secure"}` } : {});
     }
 
     const call = o.desk.session(cookieOf(req));
     if (!call) return json(401, { error: "This call is over. Text me \"call me\" for a new one." });
+
+    const voice = call.voice ?? o.voice;
 
     if (route === "/call/turn") {
       if (!call.maySend()) return json(429, { error: "Slow down a little and say that again." });
@@ -94,7 +103,7 @@ export function createCallRoutes(o: { desk: CallDesk; voice: Pick<Voice, "transc
       if (!wav.ok) return json(400, { error: wav.reason });
       const from = Date.now();
       try {
-        const heard = await o.voice.transcribe(audio, "audio/wav");
+        const heard = await voice.transcribe(audio, "audio/wav");
         const listenMs = Date.now() - from;
         if (!heard) return json(200, { heard: "" });
         const outcome = call.said(heard, url.searchParams.get("barge") === "1");
@@ -102,7 +111,7 @@ export function createCallRoutes(o: { desk: CallDesk; voice: Pick<Voice, "transc
         return json(200, { heard, listenMs, outcome });
       } catch (e) {
         o.logger.warn("call_listen_failed", { detail: o.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
-        return json(e instanceof VoiceError ? e.status : 502, { error: e instanceof VoiceError && e.status === 429 ? "My hearing is busy for a moment. Try again in a few seconds." : "I couldn't make that out. Please say it again." });
+        return json(e instanceof VoiceError ? e.status : 502, { error: e instanceof VoiceError && e.status === 429 ? "My hearing is busy for a moment. Try again in a few seconds." : e instanceof VoiceError && e.status === 403 ? e.message : "I couldn't make that out. Please say it again." });
       }
     }
     if (route === "/call/speak") {
@@ -110,11 +119,11 @@ export function createCallRoutes(o: { desk: CallDesk; voice: Pick<Voice, "transc
       let words = "";
       try { words = String((JSON.parse((await o.readBody(req, 4096)).toString("utf8")) as { text?: unknown }).text ?? "").trim(); } catch { /* empty */ }
       if (!words || words.length > CALL_LIMITS.speakChars) return json(400, { error: "Nothing to say." });
-      if (!o.voice.speechEngine()) return json(501, { error: "No server voice." });
+      if (!voice.speechEngine()) return json(501, { error: "No server voice." });
       const ac = new AbortController();
       res.on("close", () => ac.abort()); // he talked over it: stop making speech nobody will hear
       try {
-        const out = await speakWhole(o.voice, words, AbortSignal.any([ac.signal, AbortSignal.timeout(20_000)]));
+        const out = await speakWhole(voice, words, AbortSignal.any([ac.signal, AbortSignal.timeout(20_000)]));
         res.writeHead(200, { ...HEADERS, "content-type": out.mime }).end(out.audio);
       } catch {
         if (!res.destroyed) json(502, { error: "No server voice right now." });

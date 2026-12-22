@@ -5,73 +5,25 @@ import type { Contact } from "../memory/contacts.ts";
 import { localZone } from "../scheduler/time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
-import { PART_ABOUT, PARTS, phoneClock, phoneDate, type Job, type Part, type PhoneLink } from "./jobs.ts";
+import { isNumber, jobFor, PART_ABOUT, PARTS, phoneInput, writtenNumber, type Job, type Part, type PhoneDo, type PhoneLink } from "./jobs.ts";
+
+export { jobFor } from "./jobs.ts";
 
 export const IPHONE_GROUP = "iphone";
 export const IPHONE_DESCRIPTION = "Michael's own iPhone: alarms, timers, reminders, notes, settings, battery, where it is, texts from his number";
 export const IPHONE_TOOLS = ["iphone_setup", "iphone_do", "iphone_send_text"];
 
-const ON_OFF = z.enum(["on", "off"]);
-const digits = (s: string) => s.replace(/\D/g, "");
-
 /** The number a text goes to: one Michael wrote himself, or the only one saved for a contact. Never one a model or a page came up with. */
 export function textRecipient(to: string, said: readonly string[], find: (name: string) => Contact | undefined): { number: string; name?: string } {
   const plain = to.trim();
-  if (/^\+?[\d\s().-]{7,20}$/.test(plain) && digits(plain).length >= 7) {
-    const d = digits(plain);
-    const same = (other: string) => { const x = digits(other); return x.length >= 7 && (x === d || (x.length === 10 && d === `1${x}`) || (d.length === 10 && x === `1${d}`)); };
-    if (said.some((t) => (t.match(/\+?\d[\d\s().-]{5,}\d/g) ?? []).some(same))) return { number: plain };
+  if (isNumber(plain)) {
+    if (writtenNumber(plain, said)) return { number: plain };
     throw new NotAttempted(`${plain} is not a number Michael wrote, so nothing was sent. Pass the contact's name instead, or ask him for the number.`);
   }
   const c = find(plain);
   if (!c || c.name.toLowerCase() !== plain.toLowerCase()) throw new NotAttempted(`There is no saved contact named exactly "${plain}", so nothing was sent. Look the person up in his contacts, or ask him for the number.`);
   if (c.phones.length !== 1) throw new NotAttempted(`${c.name} has ${c.phones.length ? "more than one phone number" : "no phone number"} saved, so nothing was sent. Ask him which number to use.`);
   return { number: c.phones[0]!, name: c.name };
-}
-
-/** A link the phone may open: a web page and nothing else (an app link could start an action in that app). */
-function phoneUrl(raw: string): string {
-  let u: URL;
-  try { u = new URL(raw); } catch { throw new NotAttempted(`"${raw}" is not a full address. It must start with https://.`); }
-  if (u.protocol !== "https:" || u.username || u.password) throw new NotAttempted("Only an https:// address can be opened on the iPhone.");
-  return u.href;
-}
-
-const input = z.object({
-  action: z.enum(["alarm", "timer", "reminder", "event", "note", "quiet", "volume", "brightness", "flashlight", "power", "battery", "where", "open"])
-    .describe("quiet: Do Not Disturb. power: Low Power Mode. where: the phone's address now."),
-  text: z.string().min(1).max(500).optional().describe("The alarm's label, the reminder's or event's title, or the note."),
-  at: z.string().max(20).optional().describe("His local time. alarm: HH:MM. reminder, event: YYYY-MM-DD HH:MM."),
-  until: z.string().max(20).optional().describe("event: when it ends, YYYY-MM-DD HH:MM."),
-  minutes: z.number().int().min(1).max(1440).optional().describe("timer"),
-  percent: z.number().int().min(0).max(100).optional().describe("volume, brightness"),
-  turn: ON_OFF.optional().describe("quiet, flashlight, power"),
-  url: z.string().max(1500).optional().describe("open: an https address. The phone must be unlocked."),
-}).strict();
-type Do = z.infer<typeof input>;
-
-/** What Michael asks for in one call, as the lines the shortcut reads. */
-export function jobFor(i: Do, zone: string, now: number): Job {
-  const need = <K extends keyof Do>(key: K): NonNullable<Do[K]> => {
-    if (i[key] === undefined) throw new NotAttempted(`"${i.action}" needs "${key}".`);
-    return i[key] as NonNullable<Do[K]>;
-  };
-  switch (i.action) {
-    case "alarm": return { part: "plan", action: "alarm", a: phoneClock(need("at")), b: i.text ?? "Alarm" };
-    case "timer": return { part: "plan", action: "timer", a: String(need("minutes")) };
-    case "reminder": return { part: "plan", action: "reminder", a: need("text"), b: phoneDate(need("at"), zone, now) };
-    case "event": {
-      const from = need("at"), to = need("until");
-      const job: Job = { part: "plan", action: "event", a: need("text"), b: phoneDate(from, zone, now), c: phoneDate(to, zone, now) };
-      if (to.replace("T", " ") <= from.replace("T", " ")) throw new NotAttempted("The event must end after it starts.");
-      return job;
-    }
-    case "note": return { part: "plan", action: "note", a: need("text") };
-    case "volume": case "brightness": return { part: "device", action: i.action, a: String(need("percent")) };
-    case "quiet": case "flashlight": case "power": return { part: "device", action: i.action, a: need("turn") };
-    case "battery": case "where": return { part: "device", action: i.action };
-    case "open": return { part: "reach", action: "open", a: phoneUrl(need("url")) };
-  }
 }
 
 export function iphoneTools(o: { link: PhoneLink; contact: (name: string) => Contact | undefined; now?: () => number; zone?: string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -104,10 +56,10 @@ export function iphoneTools(o: { link: PhoneLink; contact: (name: string) => Con
     },
   };
 
-  const doIt: Tool<Do> = {
+  const doIt: Tool<PhoneDo> = {
     name: "iphone_do",
     description: "Do one thing on Michael's iPhone through his shortcut, also while it is locked (except open). It cannot see the screen or tap inside other apps. If it is not set up, call iphone_setup. Say it is done only when the phone answered.",
-    risk: "reversible", noReplay: true, group: IPHONE_GROUP, input,
+    risk: "reversible", noReplay: true, group: IPHONE_GROUP, input: phoneInput,
     askWhenTainted: (i, { knownUrls }) => i.action === "open" && !knownUrls.has(i.url ?? ""),
     async run(i, ctx) {
       const job = jobFor(i, zone, now());

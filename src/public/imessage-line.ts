@@ -1,11 +1,22 @@
 // The public iMessage line assembled (ADR-0283, E-213): the seat and pairing module (imessage.ts, the ADR-0112 pilot
 // brought into git) and the conversation layer for active lines (imessage-os.ts), joined to the public platform.
 // index.ts and the tests build it the same way, so the wiring itself is tested.
+import { randomUUID } from "node:crypto";
 import { createIMessagePilot, type PilotMode } from "./imessage.ts";
 import { createPublicIMessage } from "./imessage-os.ts";
 import { defaultContactCard } from "./contact-card.ts";
 import type { Accounts } from "./accounts.ts";
 import type { createPlatform } from "./platform.ts";
+import { createCallRoutes, type CallVoice } from "../call/routes.ts";
+import { VoiceError } from "../voice/voice.ts";
+import { createPublicCalls } from "./calls.ts";
+import { readBody } from "./http.ts";
+import { createPhones } from "./iphone.ts";
+import { lineAbilities } from "./line-abilities.ts";
+import { WorkDesk } from "./work.ts";
+
+/** Speech always belongs to a call, and so to an account and its allowance: without one there is none. */
+const NO_VOICE: CallVoice = { speechEngine: () => undefined, transcribe: () => Promise.reject(new VoiceError("No call.")), speak: () => Promise.reject(new VoiceError("No call.")) };
 
 export interface IMessageLineOptions {
   mode: PilotMode;
@@ -17,16 +28,18 @@ export interface IMessageLineOptions {
   seatCeiling?: number;
   testHandles?: readonly string[];
   accounts: Accounts;
-  platform: Pick<ReturnType<typeof createPlatform>, "store" | "jobs" | "chat" | "control" | "hooks">;
+  platform: Pick<ReturnType<typeof createPlatform>, "store" | "state" | "jobs" | "chat" | "control" | "hooks" | "api">;
   /** The conversation layer's own SQLite file (receipts, inbox, outbox, routes). */
   dbFile: string;
   /** The website named on IMPEX's contact card. */
   cardUrl: string;
+  /** This service's own HTTPS origin: "call me" gets a link to its /call page (ADR-0345). Absent: no calls. */
+  callOrigin?: string;
   request?: typeof fetch;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
   /** Overrides for the conversation layer (tests: quiet windows, inbound caps). */
-  layer?: Pick<Parameters<typeof createPublicIMessage>[0], "inboundLimits" | "contactCard">;
+  layer?: Pick<Parameters<typeof createPublicIMessage>[0], "inboundLimits" | "contactCard" | "quietMs"> & { phoneWaitMs?: number; workEveryMs?: number; encodeVoice?: (sound: Buffer) => Promise<Buffer | undefined> };
 }
 
 /**
@@ -56,11 +69,33 @@ export function createIMessageLine(o: IMessageLineOptions) {
   const { platform } = o;
   // Declared before the pilot: its hooks call into the layer, which is made right after.
   let imessageOs: ReturnType<typeof createPublicIMessage> | undefined;
+  const clock = o.now ? { now: o.now } : {};
+  const phones = createPhones({
+    state: platform.state, ...clock, ...(o.layer?.phoneWaitMs ? { waitMs: o.layer.phoneWaitMs } : {}),
+    send: async (account, text) => { if (!await imessageOs?.deliver(account, text, { exact: true, origin: `iphone:${randomUUID()}` })) throw new Error("The text to the iPhone could not be sent."); },
+  });
+  const work = o.accounts.attach((db, key) => new WorkDesk({
+    db, key, jobs: platform.jobs, state: platform.state, ...clock, log,
+    step: (account, s) => platform.chat.turn(account, "", s.prompt, { signal: s.signal, background: { said: s.said, earlier: s.earlier, urls: s.urls } }),
+    deliver: async (account, text, d) => await imessageOs?.deliver(account, text, d) ?? false,
+    remember: (account, text) => { const c = imessage.conversation(account); if (c) platform.store.tenant(account).addMessage(c, "assistant", text); },
+    // This process normally sits near the level that holds other background work back (E-1303); one step at a time is let through up to the last one.
+    allowed: () => { const s = platform.control.settings(); return !s.backgroundOff && !s.maintenance && !s.inferenceOff && platform.api.level() !== "reject"; },
+  }, o.layer?.workEveryMs));
+  const calls = o.callOrigin ? createPublicCalls({ origin: o.callOrigin, chat: platform.chat, line: (account) => imessageOs?.callLine(account), log, ...clock }) : undefined;
+  const callRoutes = calls ? createCallRoutes({ desk: calls, voice: NO_VOICE, opensAMinute: 120, readBody, logger: { debug() {}, info() {}, warn: (e) => log(`public_${e}`), error: (e) => log(`public_${e}`), redact: (t) => t } }) : undefined;
+  const abilities = lineAbilities({
+    state: platform.state, chat: platform.chat, work, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
+    background: async (account, choice) => await imessageOs?.background(account, choice) ?? false,
+  });
+  platform.chat.phones = phones;
+  platform.chat.work = work;
+  const forget = (account: string) => { calls?.forget(account); work.forget(account); phones.forget(account); imessageOs?.forget(account); };
   const imessage = createIMessagePilot({
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
     ...(o.request ? { request: o.request } : {}), ...(o.now ? { now: o.now } : {}), log: (event) => log(event),
-    onForget: (account) => { imessageOs?.forget(account); },
+    onForget: forget,
     onPaired: (sender, account) => {
       void imessageOs?.introduce(sender, account).catch((e: unknown) => log("public_imessage_card_failed", { status: String((e as { status?: unknown })?.status ?? "no_answer") }));
     },
@@ -75,14 +110,21 @@ export function createIMessageLine(o: IMessageLineOptions) {
       const conversation = imessage.conversation(account);
       if (!conversation) throw new Error("This line has no active conversation.");
       // E-450: an inline reply's quoted message goes as `quoted`, never inside the person's own words.
-      return platform.chat.turn(account, conversation, text, { signal, ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}) });
+      return abilities.answer(account, text, signal, input, (voice) => platform.chat.turn(account, conversation, text, { signal, ...(voice ? { voice } : {}), ...(input?.onStep ? { onStep: input.onStep } : {}), ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}) }));
     },
-    ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
+    intercept: (account, text, _signal, on) => abilities.intercept(account, text, on),
+    take: (account, text) => phones.take(account, text),
+    ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
     request: loggingPhotonFetch((line) => log(line), o.request), ...(o.now ? { now: o.now } : {}), log,
   });
   // Due reminders go to the account's own iMessage chat; a deleted account's line rows go with it (E-452).
   const layer = imessageOs;
   platform.hooks.deliver = (account, text) => layer.deliver(account, text);
-  platform.hooks.accountDeleted = (account) => { layer.forget(account); };
-  return { imessage, imessageOs: layer, close() { layer.close(); imessage.close(); } };
+  platform.hooks.accountDeleted = forget;
+  return {
+    imessage, imessageOs: layer, work, ...(calls ? { calls } : {}), ...(callRoutes ? { callRoutes } : {}),
+    /** Before the web server closes: an open call page would keep it from ever closing, and what a caller has not heard is texted. */
+    hangUp() { calls?.close(); work.close(); },
+    close() { calls?.close(); work.close(); layer.close(); imessage.close(); },
+  };
 }

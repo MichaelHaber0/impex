@@ -1,0 +1,96 @@
+// What the public iMessage line does without asking a model (ADR-0345): "call me", voice notes, chat backgrounds, "status",
+// "stop" for background jobs and the list of what IMPEX can do. The owner's line has the same words; here every answer is
+// about the account that wrote, and nothing reaches the owner's computer, files or accounts.
+import { asksForCall, onlyVoiceWish, splitCallReply, voiceWish } from "../call/words.ts";
+import { BACKGROUND_HELP, parseBackgroundCommand, type BackgroundChoice } from "../photon/background.ts";
+import { chunk } from "../voice/cloudflare-tts.ts";
+import { joinWav } from "../voice/speak-long.ts";
+import type { AccountState } from "./account-state.ts";
+import { spoken } from "./call.ts";
+import type { PublicCalls } from "./calls.ts";
+import type { PlatformChat, TurnResult } from "./conversation.ts";
+import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
+import { toVoiceNote } from "./media.ts";
+import type { WorkDesk } from "./work.ts";
+
+const STATUS = /^(?:\/status|\/jobs|status(?: update)?|progress|(?:my|list(?: my)?) jobs|what'?s running|what are you (?:doing|working on)(?: now| right now)?|how(?:'s| is) (?:it|the job|my job) (?:going|coming(?: along)?))\s*[?!.]*$/i;
+const HELP = /^(?:\/help|\/commands|(?:so )?what can you do(?: for me)?)\s*[?!.]*$/i;
+/** Voice notes are short: what does not fit is read, not heard. */
+const NOTE_CHARS = 1_200;
+const NO_VOICE = "(I can't make voice notes right now, so here it is in writing.)";
+
+export const LINE_HELP = [
+  "Text me what you need. For example:",
+  "• Research with sources, comparisons, plans, letters. Ask for a Word or Excel file and I'll send one.",
+  "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time.",
+  "• \"Every weekday at 8, send me the news about…\"",
+  "• Reminders, and things to remember for you.",
+  "• Send me photos, voice notes, PDFs, Word and Excel files.",
+  "• \"Call me\" to talk live. \"Answer with a voice note\" to hear me.",
+  "• \"Connect my iPhone\" for alarms, timers, calendar events, notes and texts from your number (iOS 27).",
+  "• /background silver changes this chat's background.",
+  "Text STOP in capitals to disconnect and delete your data.",
+].join("\n");
+
+export function lineAbilities(o: {
+  state: AccountState;
+  chat: Pick<PlatformChat, "callAbilities" | "speak">;
+  work: WorkDesk;
+  /** Absent: calls are switched off. */
+  calls?: PublicCalls;
+  background: (account: string, choice: BackgroundChoice) => Promise<boolean>;
+  encode?: (sound: Buffer) => Promise<Buffer | undefined>;
+}) {
+  /** The answer as a voice note, or undefined when the server's voice or the converter is not there now. */
+  async function voiceNote(account: string, words: string, signal: AbortSignal): Promise<TurnFile | undefined> {
+    const parts: { audio: Buffer; mime: string }[] = [];
+    for (const piece of chunk(words, 380)) {
+      const r = await o.chat.speak(account, piece, { signal });
+      if ("limited" in r) return undefined;
+      parts.push(r);
+    }
+    if (!parts.length || parts.some((p) => p.mime !== parts[0]!.mime)) return undefined;
+    const sound = /wav/.test(parts[0]!.mime) ? joinWav(parts.map((p) => p.audio)) : Buffer.concat(parts.map((p) => p.audio));
+    const bytes = await (o.encode ?? toVoiceNote)(sound);
+    return bytes && { name: "IMPEX.m4a", mime: "audio/mp4", bytes };
+  }
+
+  return {
+    async intercept(account: string, raw: string, on: { busy: boolean }): Promise<{ handled: boolean; reply?: string }> {
+      const text = raw.trim(), done = (reply: string) => ({ handled: true, reply });
+      if (text === "stop") { // the line's own word for any plain stop
+        const n = on.busy ? 0 : o.work.stopJobs(account);
+        return n ? done(n === 1 ? "Stopped that job." : `Stopped ${n} jobs.`) : { handled: false };
+      }
+      if (asksForCall(text)) return done(o.calls ? o.calls.invite(account) : "Calls are switched off right now. Send me a voice note instead.");
+      const background = parseBackgroundCommand(text);
+      if (background) return done(background === "help" ? BACKGROUND_HELP : await o.background(account, background) ? "Done. It can take a moment to show." : "Apple's side refused the background change. Try again later.");
+      if (STATUS.test(text)) return done(o.work.status(account) ?? "Nothing is running in the background.");
+      if (HELP.test(text)) return done(LINE_HELP);
+      const wish = voiceWish(text);
+      if (wish === "always" || wish === "never") {
+        if (wish === "always" && !o.chat.callAbilities(account).speak) return done("I can't make voice notes right now. Ask me again later.");
+        o.state.set(account, "voice", wish);
+        if (onlyVoiceWish(text)) return done(wish === "always" ? "Done. I'll answer with voice notes from now on. Say \"text me instead\" to go back." : "Okay, back to text.");
+      }
+      return { handled: false };
+    },
+
+    /** Runs a turn the way the person wants it answered: on the call, as a voice note, or as text. */
+    async answer(account: string, text: string, signal: AbortSignal, input: TurnInput | undefined, turn: (voice?: "line" | "note") => Promise<TurnResult>): Promise<TurnAnswer> {
+      if (input?.spoken) return turn("line");
+      const wish = voiceWish(text);
+      const wanted = wish === "once" || wish === "always" || (wish !== "never" && o.state.get(account, "voice") === "always");
+      const able = wanted && o.chat.callAbilities(account).speak;
+      const r = await turn(able ? "note" : undefined);
+      if (!wanted || r.limited) return r;
+      const parts = splitCallReply(r.reply), whole = [parts.say, parts.text].filter(Boolean).join("\n\n");
+      const words = spoken(parts.say, NOTE_CHARS);
+      const note = able && words ? await voiceNote(account, words, signal).catch(() => undefined) : undefined;
+      if (!note) return { ...r, reply: wish ? `${whole}\n\n${NO_VOICE}` : whole };
+      // What a voice cannot say (a link) or what was cut for length is texted in full.
+      const lossy = /https?:\/\/|```/.test(parts.say) || spoken(parts.say, 1e6).length > words.length;
+      return { ...r, reply: lossy ? whole : parts.text ?? "", voice: { note, words: lossy ? "" : parts.say } };
+    },
+  };
+}

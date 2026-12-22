@@ -13,6 +13,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { ApiError, Photon } from "@photon-ai/api";
 import { z } from "zod";
+import { LINE_HELP } from "./line-abilities.ts";
 import { photonWebhook } from "../photon/webhook.ts";
 import type { Accounts } from "./accounts.ts";
 import type { Control } from "./control.ts";
@@ -81,8 +82,9 @@ export class StartError extends Error {
 }
 
 const copy = {
-  welcome: "You're connected to IMPEX. Text me what you need: plans, drafts, sums, things to remember. Reply HELP for help or STOP to disconnect.",
-  help: "IMPEX in iMessage: text a request and I'll answer here. Text only for now. Reply STOP to disconnect and delete this conversation's IMPEX data.",
+  welcome: "You're connected to IMPEX. Text me what you need: plans, research, drafts, files, reminders. Reply HELP to see what I can do, or STOP (in capitals) to disconnect and delete your data.",
+  help: LINE_HELP,
+  stopHint: "To disconnect IMPEX and delete this conversation's data, reply STOP in capitals.",
   stop: "IMPEX is disconnected and this conversation's IMPEX data is deleted. You can start again from the IMPEX website.",
   textOnly: "I can read text messages only for now. Please type your request.",
   tooLong: `Please keep a message under ${MAX_TEXT} characters.`,
@@ -346,7 +348,9 @@ export function createIMessagePilot(o: {
     });
     if (content.type !== "text") { reply(copy.textOnly); return 204; }
     const command = text.toUpperCase();
-    if (command === "STOP") { reply(copy.stop, true); return 204; }
+    // Only the word in capitals deletes: "stop" and the iPhone's own "Stop" mean what IMPEX is doing, as IMPEX itself says ("Send stop to cancel", E-1320).
+    if (text === "STOP") { reply(copy.stop, true); return 204; }
+    if (command === "STOP") { reply(copy.stopHint); return 204; }
     if (command === "HELP") { reply(copy.help); return 204; }
     if (row.phrase && row.expires && row.expires > at) {
       const a = Buffer.from(phraseDigest(handle, text), "hex"), e = Buffer.from(row.phrase, "hex");
@@ -553,8 +557,8 @@ export function createIMessagePilot(o: {
       // Photon may deliver an event twice. The start phrase (or HELP) handled here comes back when the line is already
       // active: it stays here, where its receipt is, instead of being answered as a request (E-1166).
       if (seen(receiptScope(event.eventId, event.messageId))) return true;
-      const command = event.content.type === "text" ? event.content.text.trim().toUpperCase() : "";
-      return command === "STOP" || command === "HELP";
+      const text = event.content.type === "text" ? event.content.text.trim() : "";
+      return text === "STOP" || text.toUpperCase() === "HELP";
     },
     /** The conversation layer's lookup: the account only for an active line, its own phone, line phone, space and line. */
     accountFor(s: { phone: string; line: string; linePhone: string; spaceId: string }): string | undefined {

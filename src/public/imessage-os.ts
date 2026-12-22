@@ -18,6 +18,10 @@ import { createPhotonDelivery } from "../photon/delivery.ts";
 import { createPhotonSignals } from "../photon/signals.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { photonWebhook } from "../photon/webhook.ts";
+import type { BackgroundChoice } from "../photon/background.ts";
+import type { CallLine } from "../call/desk.ts";
+import { splitCallReply } from "../call/words.ts";
+import type { CallSink } from "../chat/hub.ts";
 import type { EventInput } from "../sessionlog/events.ts";
 import { createBudget, createPublicInbox, type InboxRow } from "./imessage-inbox.ts";
 import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardFile, type ContactCardOptions } from "./contact-card.ts";
@@ -34,14 +38,17 @@ export interface PublicIMessageOptions {
   accountFor: (sender: { phone: string; line: string; linePhone: string; spaceId: string; text?: string }) => string | undefined;
   /** One turn of the account's conversation (PlatformChat.turn), cancelled by `signal`. Files it returns are sent
    *  after the reply (at most 3, 5 MB in all). */
-  turn: (account: string, text: string, signal: AbortSignal, input?: TurnInput) => Promise<{ reply: string; files?: TurnFile[] }>;
+  turn: (account: string, text: string, signal: AbortSignal, input?: TurnInput) => Promise<TurnAnswer>;
   /** True when `turn` reads attachments: photos, files and voice notes are then checked and passed to it. Otherwise
    *  they get a short note that this line reads text only. */
   acceptsAttachments?: boolean;
   /** Optional: sees each message of an accepted account before the public assistant (the device relay, ADR-0180).
    *  `handled` answers with `reply` (if any) instead of a turn. A plain stop reaches it as "stop" first, so a paired
-   *  device can be cut off; when it does not handle it, the line's own stop runs. Absent: nothing changes. */
-  intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }>;
+   *  device can be cut off (`busy`: a turn is running or was waiting, so that is what stops); when it does not handle it, the line's own stop runs. Absent: nothing changes. */
+  intercept?: (account: string, text: string, signal: AbortSignal, on: { busy: boolean }) => Promise<{ handled: boolean; reply?: string }>;
+  /** Optional: sees each text of an accepted account as it arrives. True: it was a machine's answer (the iPhone shortcut's
+   *  "iPhone done ...", ADR-0345), which must reach a turn that is waiting for it and is never a request itself. */
+  take?: (account: string, text: string) => boolean;
   /** Optional: IMPEX's contact card (a .vcf) is sent once into each new chat after the first answer, so the person can
    *  add IMPEX to Contacts from the chat. With `welcome` set (the default of `defaultContactCard()`) the whole welcome
    *  sequence (welcome text, poster, card, instructions) is sent first instead, before the first answer.
@@ -60,6 +67,8 @@ export interface PublicIMessageOptions {
    * short note, at most one every ten minutes. Defaults: 15, 150, 600.
    */
   inboundLimits?: { perSenderPerMinute?: number; perSenderPerHour?: number; linePerMinute?: number };
+  /** How long a message waits for the rest of what the person is typing (tests only). */
+  quietMs?: number;
   /** Turns that may run at once; the rest wait their turn, first come first served (E-1167). Default 12. */
   maxTurns?: number;
   request?: typeof fetch;
@@ -67,10 +76,15 @@ export interface PublicIMessageOptions {
   log?: (event: string, data?: Record<string, unknown>) => void;
 }
 
+/** `origin`: the same origin and words are sent once, however often this is called. `exact`: words a shortcut on the phone reads, not Markdown. */
+export interface Delivered { origin?: string; exact?: boolean; files?: readonly TurnFile[] }
+
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 /** A checked incoming attachment: voice notes are "audio", pictures "image", anything else that passed the checks "file". */
 export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
 export interface TurnFile { name: string; mime: string; bytes: Buffer }
+/** `voice`: the reply as a voice note, with the words it says (texted instead when the note cannot be sent); `reply` is then what is only for reading. */
+export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string } }
 /**
  * What a turn gets besides the person's own words. `quoted` holds IMPEX's earlier messages this one is an inline reply
  * to, as context lines: they are NOT the person's words and must never authorize an action, name a recipient or count
@@ -83,6 +97,10 @@ export interface TurnInput {
   patienceMs?: number;
   /** The turn is done with this attachment's bytes (a voice note is written down): their memory goes to the next one waiting. */
   read?: (a: TurnAttachment) => void;
+  /** Said on a live call (ADR-0345): the answer is read aloud. */
+  spoken?: boolean;
+  /** Tells the line which tool started, for a word of progress when the turn takes long. */
+  onStep?: (tool: string) => void;
 }
 const AUDIO_MAX = 10 * 1024 * 1024, IMAGE_MAX = 4 * 1024 * 1024, IMAGES_PER_TURN = 2, FILES_OUT = 3, FILES_OUT_BYTES = 5 * 1024 * 1024;
 const IMAGE_KINDS = new Set(["png", "jpeg", "gif", "webp", "heic"]);
@@ -106,7 +124,11 @@ const TURN_LIMIT_MS = 8 * 60_000;
 const BUSY_NOTE_MS = 8_000;
 /** Told at most this often that messages were skipped. */
 const FLOOD_NOTE_MS = 10 * 60_000;
+/** A turn that is still using its tools after this long says once what it is doing. */
+const PROGRESS_MS = 25_000;
+const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", read_page: "Still reading for this.", make_document: "I'm writing the document now." };
 const BUSY = "I'm still on your last message; I'll answer this one next. Send stop to cancel.";
+const NOTHING_RUNS = "Nothing is running. To disconnect IMPEX and delete your data here, text STOP in capitals.";
 const NO_ANSWER = "I couldn't answer that just now. Send it again in a minute.";
 const RESTARTED = "I restarted while working on your last message and did not finish it. Send it again if you still want it.";
 const TOO_BIG = "That file is over 10 MB, more than I take here.", PICTURE_TOO_BIG = "That picture is over 4 MB. Send a smaller one.";
@@ -178,7 +200,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   // One conversation: messages go from the inbox to the aggregator (`picked`), from there, read as one, to `batch`, and with a
   // free place into the one running turn. What arrives during a turn stays in the inbox and is answered next.
   interface Part { id: number; chars: number; file?: TurnAttachment; quoted?: string; free?: () => void }
-  interface Batch { texts: string[]; parts: Part[]; asked?: string; since: number }
+  interface Batch { texts: string[]; parts: Part[]; asked?: string; since: number; spoken?: boolean }
   interface Run { control: AbortController; began: number; noted: boolean; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
   interface Talk {
     picked: Map<string, Part>; // by message id
@@ -200,6 +222,9 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     if (!t) talks.set(chat, t = { picked: new Map(), queued: false, fetching: false, again: false, drop: new AbortController() });
     return t;
   };
+  /** Live calls: where the answer to a spoken sentence goes while the call lasts. */
+  const sinks = new Map<string, CallSink>();
+  const chatOf = (account: string) => (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ? ORDER BY rowid DESC LIMIT 1").get(account) as { chat: string } | undefined)?.chat;
   const places = createBudget(o.maxTurns ?? 12);
   const fileRoom = createBudget(FILE_BYTES);
   /** The newest message of a chat, for native replies. */
@@ -260,17 +285,18 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     await signals.typing(route.space, route.line); // optional: a failure is only logged
   }
 
-  async function sendFiles(chat: string, files: readonly TurnFile[], signal: AbortSignal) {
-    let total = 0;
+  async function sendFiles(chat: string, files: readonly TurnFile[], signal: AbortSignal): Promise<boolean> {
+    let total = 0, all = files.length <= FILES_OUT;
     for (const f of files.slice(0, FILES_OUT)) {
       total += f.bytes.length;
-      if (total > FILES_OUT_BYTES || signal.aborted) break; // a stop while files go out ends the sending
+      if (total > FILES_OUT_BYTES || signal.aborted) { all = false; break; } // a stop while files go out ends the sending
       try {
         const name = f.name.replace(/[^\w.\- ]/g, "_").slice(0, 100) || "file";
         const id = await upload(f.bytes, name, f.mime);
-        if (await delivery.sendAttachment(chat, "attachment", id, undefined, name) === "failed") log("public_imessage_file_failed");
-      } catch { log("public_imessage_file_failed"); }
+        if (await delivery.sendAttachment(chat, "attachment", id, undefined, name) === "failed") { all = false; log("public_imessage_file_failed"); }
+      } catch { all = false; log("public_imessage_file_failed"); }
     }
+    return all;
   }
 
   /** Sends a new person's first messages from IMPEX, once per chat. With a `welcome` text the order is: the welcome, the poster,
@@ -313,28 +339,37 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const text = batch.texts.join("\n");
     const attachments = batch.parts.flatMap((p) => p.file ? [p.file] : []);
     const quoted = text.trim() ? [...new Set(batch.parts.flatMap((p) => p.quoted ? [p.quoted] : []))] : [];
-    void typing(chat);
-    const welcomeFirst = o.contactCard?.welcome !== undefined;
-    const keepTyping = setInterval(() => void typing(chat), 4500);
+    const spoken = batch.spoken === true;
+    if (!spoken) void typing(chat);
+    const welcomeFirst = o.contactCard?.welcome !== undefined && !spoken;
+    const keepTyping = setInterval(() => { if (!spoken) void typing(chat); }, 4500);
     keepTyping.unref?.();
     const note = (event: EventInput) => { try { o.session?.(account, event); } catch { /* a review must never stop a chat */ } };
     const began = now();
     note({ t: "in", len: text.length, ...(attachments.length ? { files: attachments.length } : {}), outcome: "task" });
     // The reply is written to the ledger and the messages it answers leave the inbox in one step (E-1164). It is a native
     // inline reply when newer messages came in between.
-    const say = (reply: string) => {
+    const say = async (reply: string): Promise<unknown> => {
+      if (spoken) {
+        if (sinks.get(chat)?.say(reply, "reply")) return run.settle();
+        const { say: words, text: written } = splitCallReply(reply); // the call ended meanwhile: all of it is texted
+        reply = [words, written].filter(Boolean).join("\n\n");
+      }
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
       return delivery.sendText(chat, reply, { queued: run.settle, ...(replyTo ? { replyTo } : {}) });
     };
     let answered = false;
+    let step = "";
+    const progress = setTimeout(() => { if (step && !answered && !spoken && !control.signal.aborted) void delivery.sendText(chat, PROGRESS[step] ?? "Still working on this.").catch(() => {}); }, PROGRESS_MS);
+    progress.unref?.();
     const overdue = new AbortController();
     const limit = setTimeout(() => { overdue.abort(); run.free(); }, TURN_LIMIT_MS);
     limit.unref?.();
     try {
       const signal = AbortSignal.any([control.signal, stop.signal, overdue.signal]);
       if (welcomeFirst) await sendCard(chat, control.signal); // a new person's first message from IMPEX is the welcome, before any answer
-      if (o.intercept && text.trim()) {
-        const x = await o.intercept(account, text, signal).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
+      if (o.intercept && text.trim() && !spoken) {
+        const x = await o.intercept(account, text, signal, { busy: true }).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
         if (x.handled) {
           answered = true;
           run.free();
@@ -345,7 +380,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         }
       }
       const result = await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}),
-        patienceMs: Math.max(PATIENCE_MIN_MS, PATIENCE_MS - (Date.now() - batch.since)), read: run.read });
+        patienceMs: Math.max(PATIENCE_MIN_MS, PATIENCE_MS - (Date.now() - batch.since)), read: run.read, onStep: (tool) => { step = tool; }, ...(spoken ? { spoken } : {}) });
       for (const a of attachments) empty(a.bytes);
       run.free(); // the answer is there: the next turn may begin while this one is being sent
       if (stop.signal.aborted) return; // IMPEX is closing: the messages stay marked, and the next run tells the person
@@ -353,11 +388,19 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       if (overdue.signal.aborted) throw new Error("The turn took too long.");
       const turnMs = Math.round(now() - began);
       const files = result.files ?? [];
+      let reply = result.reply.trim() ? result.reply : "";
+      let voiced = false;
+      if (result.voice) {
+        const { note: clip, words } = result.voice;
+        try { voiced = await delivery.sendAttachment(chat, "voice", await upload(clip.bytes, clip.name, clip.mime), undefined, clip.name) !== "failed"; }
+        catch { log("public_imessage_voice_failed"); }
+        if (voiced) run.settle(); else reply = [words, reply].filter(Boolean).join("\n\n");
+      }
       try {
-        if (result.reply.trim() || !files.length) await say(result.reply.trim() ? result.reply : NO_ANSWER);
+        if (reply || (!files.length && !voiced)) await say(reply || NO_ANSWER);
       } catch (e) { answered = true; note({ t: "send_failed", detail: e instanceof Error ? e.name : "Error" }); throw e; }
-      note({ t: "task", status: "done", len: result.reply.length, ms: turnMs });
-      if (!result.reply.trim()) note({ t: "reply_empty" });
+      note({ t: "task", status: "done", len: reply.length, ms: turnMs });
+      if (!reply && !voiced) note({ t: "reply_empty" });
       answered = true;
       await sendFiles(chat, files, signal);
       if (!welcomeFirst) await sendCard(chat, signal);
@@ -371,6 +414,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     }
     finally {
       clearInterval(keepTyping);
+      clearTimeout(progress);
       clearTimeout(limit);
       run.free();
       delete t.run;
@@ -413,16 +457,17 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       const { run } = t;
       run?.settle();
       run?.control.abort();
-      void delivery.sendText(chat, run || dropped ? "Stopped." : "Nothing is running.").catch(() => {});
+      void delivery.sendText(chat, run || dropped ? "Stopped." : NOTHING_RUNS).catch(() => {});
     };
     if (account && o.intercept) {
-      void o.intercept(account, "stop", AbortSignal.any([AbortSignal.timeout(10_000), stop.signal]))
+      void o.intercept(account, "stop", AbortSignal.any([AbortSignal.timeout(10_000), stop.signal]), { busy: Boolean(t.run) || dropped })
         .then((x) => { if (!x.handled) return lineStop(); if (x.reply) void delivery.sendText(chat, x.reply).catch(() => {}); })
         .catch(() => { if (stop.signal.aborted) return; log("public_imessage_intercept_failed"); lineStop(); });
     } else lineStop();
   }
 
   const aggregator = createAggregator({
+    ...(o.quietMs ? { quietMs: o.quietMs, shortQuietMs: o.quietMs } : {}),
     deliver(chat, text, _attachments, meta) {
       if (text === "/stop") return; // it only dropped what was being collected; `waiting` below does the rest
       const t = talkOf(chat);
@@ -627,6 +672,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       const text = event.content.type === "text" ? event.content.text : undefined;
       const account = o.accountFor({ phone: senderPhone, line: lineId, linePhone, spaceId, ...(text !== undefined ? { text } : {}) });
       if (!account) return 204; // not ours to answer: ignored, nothing sent
+      if (text !== undefined && o.take?.(account, text)) return 204; // the iPhone answered: a turn may be waiting for it now
       recover(); // before this message can be mistaken for one of the last run's
       inbox.record(chat, event.eventId, event.messageId, {
         chat, messageId: event.messageId, content: event.content,
@@ -651,11 +697,43 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     },
     /** A message IMPEX starts for this account (a due reminder): sent only to that account's own chat. False when the
      *  account has no chat on this line (the shared line cannot text first). */
-    async deliver(account: string, text: string): Promise<boolean> {
-      const row = db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ? ORDER BY rowid DESC LIMIT 1").get(account) as { chat: string } | undefined;
-      if (!row) return false;
-      await delivery.sendText(row.chat, text, { origin: "proactive-" + digest([text, now()]).slice(0, 16) });
-      return true;
+    async deliver(account: string, text: string, d: Delivered = {}): Promise<boolean> {
+      const chat = chatOf(account);
+      if (!chat) return false;
+      if (text) {
+        const states = await delivery.sendText(chat, text, { origin: d.origin ?? "proactive-" + digest([text, now()]).slice(0, 16), ...(d.exact ? { exact: true } : {}) });
+        if (d.exact && states.includes("failed")) return false;
+      }
+      return d.files?.length ? sendFiles(chat, d.files, stop.signal) : true;
+    },
+    /** Sets or clears this account's chat background; false when Photon refused it. */
+    async background(account: string, choice: BackgroundChoice): Promise<boolean> {
+      const route = routeOf(chatOf(account) ?? "");
+      return route ? signals.background(route.space, route.line, choice) : false;
+    },
+    /** The account's chat as a live call sees it (ADR-0345): a spoken sentence is a turn of the same conversation, one at a
+     *  time with the typed ones. Speech runs no command: a misheard word may stop a turn, nothing more. */
+    callLine(account: string): CallLine | undefined {
+      if (!chatOf(account)) return undefined;
+      return {
+        chat: () => chatOf(account),
+        attachCall(chat, sink) { if (sink) sinks.set(chat, sink); else sinks.delete(chat); },
+        async sendText(chat, text) { await delivery.sendText(chat, text); },
+        onSpoken(chat, said, { barge }) {
+          const t = talkOf(chat), text = said.trim().replace(/^\/+/, "");
+          if (isStopInstruction(text)) {
+            const { run } = t;
+            if (!barge && run) { run.settle(); run.control.abort(); }
+            sinks.get(chat)?.say(!barge && run ? "Stopped." : "Okay.", "command");
+            return "command";
+          }
+          const batch = t.batch ??= { texts: [], parts: [], since: Date.now() };
+          batch.texts.push(text);
+          batch.spoken = true;
+          begin(chat, t);
+          return t.run ? "added" : "task";
+        },
+      };
     },
     /** For the caller that activates a seat (the start phrase): saves the route and sends IMPEX's contact card into that chat
      *  now, once, so the person has it from the very first reply (with `welcome` set: the whole welcome sequence). Needs
@@ -682,6 +760,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           for (const table of ["photon_inbox", "photon_outbox", "public_imessage_routes", "public_imessage_cards"]) db.prepare(`DELETE FROM ${table} WHERE chat = ?`).run(chat);
         });
         newest.delete(chat);
+        sinks.delete(chat);
       }
       // What was deleted must not live on in the write-ahead log.
       if (chats.length) try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* busy: the next checkpoint does it */ }
