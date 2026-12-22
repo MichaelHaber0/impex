@@ -148,8 +148,8 @@ async function carried(p: PageSession, a: Attempt): Promise<boolean> {
   if (p.wentOut === a.wentOut && !made.some((s) => s.prevented !== true)) return false;
   a.sent = "browser"; return true;
 }
-/** A form that should go to a mail address or another site, stopped by a script that then sent nothing itself. */
-const lost = (p: PageSession, a: Attempt) => a.away !== undefined && !a.sent && p.submissions.length > a.from && p.scriptCalls === a.scriptCalls;
+/** A form that should go to a mail address or another site and did not, while no script sent anything itself: stopped on its submit or already on the button's click. */
+const lost = (p: PageSession, a: Attempt) => a.away !== undefined && !a.sent && p.scriptCalls === a.scriptCalls;
 /** Whether what the page shows may count as the form's answer. */
 const mayAnswer = (p: PageSession, a: Attempt) => !refused(p, a) && !lost(p, a);
 const refused = (p: PageSession, a: Attempt) => p.submissions.length === a.from && p.refusals > a.refusals;

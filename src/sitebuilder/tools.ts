@@ -302,6 +302,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const text = [
           head,
           ...known.filter((f) => f.id === "feature-removed").map((f) => `${f.id}: ${f.message}`),
+          ...r.findings.filter((f) => f.id === "form-delivery-unknown").map((f) => `${f.id}: ${f.message}`), // an info finding that must be known (E-1397)
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? "Passes, but not publish-ready yet (" + (r.verification !== "browser" ? "not tested in a browser" : "sample content or unfinished parts remain") + ")." : "Fix the blockers and majors, then run site_check again.",
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
           ...(r.flows.length ? r.flows.map((f) => `Flow "${f.name}" (${f.viewport}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`) : []),

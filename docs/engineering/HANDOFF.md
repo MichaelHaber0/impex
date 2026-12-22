@@ -30,6 +30,9 @@ Format:
 - Second review (of b10e565, `REVIEW-2.md`): matching words was the wrong base. Now the record decides: a form is sent when the browser says so
   or when a step's words are new; the last site test leads every reply. Live run of b10e565 in the container: website **FAIL** after 1,445 s
   (free models out of quota), after two misleading messages of IMPEX (E-1397, E-1398, both fixed since).
+- Third review (of a0c0823, `REVIEW-3.md`): the same loss by the button's click, fixed. Known limits: a script that removes the form's address first,
+  or makes an unrelated request in the same handler, can still pass; the ready flow types into hidden spam-trap fields; a form that posts by
+  `fetch` to an outside service sees its request blocked in the test.
 - Live in the container with the first version (keyless free models, `auto`, 4dfe009a): website **PASS** in 976 s, 4 site checks. One pass, not a
   rate; the quick recheck (E-1390) did not come up in it. Not run on the PC yet.
 - E-1393: the Windows check failed once because a just-started Chrome held its first request for 20 s. The page's time now counts from the

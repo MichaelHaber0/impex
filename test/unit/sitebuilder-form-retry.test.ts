@@ -72,7 +72,6 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
   const ws = wsOf((await k.call("site_build", { spec: spec() })).text);
   const type = { do: "type", target: "Cafe name", text: "Blue Door" };
   const wrong = (name: string, ...steps: object[]) => ({ name, steps: [type, ...steps, { do: "expect", text: "Wholesale" }] });
-  let t = Date.now();
   const first = await k.call("site_check", { workspace: ws, flows: [
     wrong("button", { do: "click", target: "Send Message" }),
     wrong("field", { do: "type", target: "Company", text: "x" }),
@@ -81,7 +80,6 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
     { name: "menu at desktop", steps: [{ do: "click", target: "Menu" }] },
     { name: "menu on a phone", viewport: "mobile", steps: [{ do: "click", target: "Menu" }, { do: "expect", text: "Wholesale" }] },
   ] });
-  const full = Date.now() - t;
   assert.match(first.text, /No visible control named "Send Message"\. The buttons and links on \/ are: "Request wholesale prices"/);
   assert.match(first.text, /No visible field named "Company"[^\n]*The fields on \/ are: "Cafe name", "Your email", "Roast[^"]*", "Notes"/);
   assert.match(first.text, /No option "Espresso & Batch Brew"\. The options are: "Choose one", "House Espresso", "Filter"/);
@@ -92,13 +90,15 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
   assert.match(first.text, /Result: FAIL \(0 blocker, 4 major/, first.text);
   assert.doesNotMatch(first.text, /files are the same/);
 
-  t = Date.now();
+  // Whether the pages are measured again is seen on their pictures, not on the clock: a browser may take 20 s to start (E-1393).
+  const files = k.store.forTenant("owner").get(ws)!;
+  const shot = `reports/site/${(JSON.parse(files.read("reports/site/site-report.json").toString("utf8")).screenshots as Array<{ kind: string; file: string }>).find((x) => x.kind !== "flow")!.file}`;
+  files.write(shot, "left alone");
   const flows = [wrong("right", { do: "click", target: "Request wholesale prices" })];
   const second = await k.call("site_check", { workspace: ws, flows });
-  const again = Date.now() - t;
   assert.match(second.text, /^Result: PASS \(0 blocker, 0 major/, second.text);
   assert.match(second.text, /The files are the same as at the last complete check/);
-  assert.ok(again < full / 2, `the second check took ${again} ms, the first ${full} ms`);
+  assert.equal(files.read(shot).toString("utf8"), "left alone", "no page was opened and photographed again");
   const report = JSON.parse(k.store.forTenant("owner").get(ws)!.read("reports/site/site-report.json").toString("utf8"));
   assert.equal(report.complete, true);
   assert.equal(report.measured, undefined);
@@ -109,6 +109,7 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
   k.store.forTenant("owner").get(ws)!.write("site/assets/custom.css", "h1{color:#fefefe!important;background:#fff!important}");
   const third = await k.call("site_check", { workspace: ws, flows });
   assert.doesNotMatch(third.text, /files are the same/);
+  assert.notEqual(files.read(shot).toString("utf8"), "left alone");
   assert.match(third.text, /\[major\] contrast/);
   // A page part with a major finding is never remembered.
   const fourth = await k.call("site_check", { workspace: ws, flows });
@@ -143,4 +144,18 @@ test("E-1391: an honest account of a failed check stays as written, and a site t
   ]) assert.equal(taskEvidence([built, failed], honest).falseClaim, undefined, honest);
   assert.equal(taskEvidence([built, failed, passed], "Your website is fully built, tested, and verified.").falseClaim, undefined);
   assert.equal(taskEvidence([step({ tool: "web_fetch" })], "Everything works.").falseClaim, undefined, "no site was checked");
+});
+
+test("E-1397: when a script answered the form, the answer of site_check itself says that delivery was not tested", { skip: chrome ? false : "no Chrome here", timeout: 240_000 }, async () => {
+  const k = kit();
+  const s = spec();
+  s.pages[0].sections[1].html = `<form method="post" action="https://forms.example/x"><p><label for="cafe">Cafe name</label> <input id="cafe" name="cafe" required></p><p><button type="submit">Ask</button></p></form><p id="said"></p>`;
+  const ws = wsOf((await k.call("site_build", { spec: s })).text);
+  // The own page stands in for a form service: the site's security policy refuses every other address.
+  const js = `document.addEventListener("submit", (e) => { e.preventDefault(); fetch("index.html").catch(() => {}).then(() => { document.getElementById("said").textContent = "Thank you"; }); });`;
+  k.store.forTenant("owner").get(ws)!.write("site/assets/site.js", js);
+  const flows = [{ name: "ask", steps: [{ do: "type", target: "Cafe name", text: "Test" }, { do: "click", target: "Ask" }, { do: "wait", ms: 500 }, { do: "expect", text: "Thank you" }] }];
+  const out = await k.call("site_check", { workspace: ws, flows });
+  assert.match(out.text, /Flow "ask" \(desktop\): passed/);
+  assert.match(out.text, /form-delivery-unknown: The form on index\.html is handled by a script on the page: .* was not tested\./);
 });

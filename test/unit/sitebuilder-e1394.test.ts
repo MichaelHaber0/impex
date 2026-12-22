@@ -111,6 +111,11 @@ test("E-1397: 'Thank you' from a script that swallowed the message is a lost mes
   assert.match(r.unsent[0]!.why, /shows "Thank you", but nothing was sent to mailto:a@b\.test, so the visitor's message is lost/);
   const report = await checkSite({ root: fake, viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop"), flows: [{ name: "fake", steps }], crawl: false, a11yTree: false });
   assert.deepEqual(report.findings.filter((f) => f.id.startsWith("form-")).map((f) => [f.id, f.severity]), [["form-not-sent", "major"]]);
+  // The same, stopped already on the button's click, or by a button that never sends: no submission is seen at all.
+  for (const [name, body, js] of [
+    ["click", form(NAME), `document.querySelector("form button").addEventListener("click", (e) => { e.preventDefault(); ${say} });`],
+    ["plain button", form(NAME).replace(`type="submit"`, `type="button"`), `document.querySelector("form button").onclick = () => { ${say} };`],
+  ] as const) { const c = await run(site(body + thanks, js), { name, steps }); assert.deepEqual([c.sent, c.unsent.length], [[], 1], name); assert.match(c.unsent[0]!.why, /nothing was sent to mailto:a@b\.test/, name); }
   // A script that sends the form's data itself may answer on the page.
   const fetched = await run(site(form(NAME, "Send order", "https://forms.example/x") + thanks, on(`fetch("https://forms.example/x", { method: "POST" }).catch(() => {}).then(() => { ${say} });`)), { name: "fetched", steps: [...steps.slice(0, 2), { do: "wait", until: "Send order" }, { do: "wait", ms: 500 }, steps[2]!] });
   assert.deepEqual([fetched.ok, fetched.answered.length], [true, 1], JSON.stringify([fetched.steps, fetched.unsent]));
