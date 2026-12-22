@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-21: public iMessage line under load (Claude Code, branch claude/project-thread-k6nxx9, draft PR on top of PR 163; ADR-0305, E-1160..E-1170)
+- Changed: `scripts/load-imessage.ts` + `-server.ts` (simulated people against the real line in its own process); `src/public/imessage-os.ts` (each chat on its own, turn places, file budget), new `src/public/imessage-inbox.ts`, `src/photon/outbox.ts` + `delivery.ts` (open connection, sending in order; options only the public line sets), `conversation.ts` + `model-gate.ts` (wait for a busy model).
+- Verified: 19 new tests, each red on PR 163's code; the same load runs before and after (`docs/capacity-report.md`); `npm run check` result in the PR. All simulated: fake model, stand-in for Photon.
+- Not verified: a real phone, Photon's limits, real free models, the 1 GB server, hours of running.
+- Open: E-1170 (large voice notes cost too much memory on the way to the speech engine). Merge PR 163 first. Deploy only on the owner's word; the database file of the line switches to a write-ahead log at the first start, and older code can still open it.
+
 ## 2026-12-21: interrupted tasks go on by themselves (Claude Code, branch claude/project-thread-q903fk, draft PR, contains PR 182; ADR-0301, E-1140..E-1146)
 - Changed: `src/cli/resume.ts` (resume desk, `data/task-resume.json`), `src/brain/carry-on.ts` (what may run twice), `Tool.settle` (email), `src/shared/stopping.ts`, `open-tasks.ts`, `agent.ts`, `orchestrator.ts`, `hub.ts`, `email/channel.ts`, `boot.ts`, `server.ts`.
 - Verified: E-1140 to E-1142 reproduced on the base first; `npm run check` result in the PR; real processes killed (SIGKILL) and stopped (SIGTERM), the real server too, with a scripted local model.

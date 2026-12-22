@@ -64,6 +64,7 @@ export function createPlatform(c: PlatformConfig) {
     accounts: c.accounts, policies: loaded.policies, candidates: loaded.candidates,
     user: { get requestsPerDay() { return control.settings().userRequestsPerDay; }, get tokensPerDay() { return control.settings().userTokensPerDay; } },
     settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders), unlimitedAccounts: new Set(control.settings().unlimitedAccounts) }),
+    ...(c.now ? { now: c.now } : {}), // one clock: the conversation tells the gate until when a model rests
   });
   const feedback = c.feedback ? c.accounts.attach((db, key) => new Feedback(db, key, c.accounts, { ...c.feedback!, ...(c.now ? { now: c.now } : {}) })) : undefined;
   // Set by the layers wired after the platform (the iMessage line): reminders out, account deletion in (E-452).

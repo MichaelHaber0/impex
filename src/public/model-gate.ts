@@ -48,8 +48,10 @@ export interface Candidate {
  * "ok" and "provider" feed the circuit breaker; "caller" (an abort, a request the provider refused as invalid) does not.
  * "rested" is one model's own rate limit (a 429 that is not the provider's pool): it is charged like "provider" but the
  * model rests on its own (coolDown) and its siblings stay in play, so it never opens the provider's breaker (E-214).
+ * "unsent": the broker turned the call away before it asked the provider (all its places were taken): nothing was used,
+ * so the user's allowance and the provider's pool both come back whole (E-1160).
  */
-export type Outcome = "ok" | "provider" | "caller" | "rested";
+export type Outcome = "ok" | "provider" | "caller" | "rested" | "unsent";
 
 export interface UserAllowance { requestsPerDay: number; tokensPerDay: number }
 export interface GateSettings {
@@ -160,7 +162,12 @@ export class ModelGate {
     const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
       && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now && !req.exclude?.has(c.provider) && !req.exclude?.has(`${c.provider}/${c.model}`)
       && (this.cool.get(`${c.provider}/${c.model}`) ?? 0) <= now);
-    if (!usable.length) return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later." };
+    if (!usable.length) {
+      // Only resting (a rate limit, a full provider, an open breaker)? Then say when the first one is back, for a caller that can wait.
+      const back = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2)
+        .map((c) => Math.max(this.breaker.get(c.provider)?.openUntil ?? 0, this.cool.get(`${c.provider}/${c.model}`) ?? 0)).filter((t) => t > now);
+      return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later.", ...(back.length ? { retryAt: Math.min(...back) } : {}) };
+    }
     const preferred = want === "complex" ? "strong" : "efficient";
     // Same tier: the candidate with the most of its own allowance left goes first (the model's pool when it has one, else the provider's).
     const load = new Map(usable.map((c) => [c, this.load(c, now)]));
@@ -205,6 +212,11 @@ export class ModelGate {
           // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
           // three failed turns); the provider pool stays charged, because the call may still have used it.
           const giveBack = () => this.accounts.refund(userLimits.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);
+          if (outcome === "unsent") {
+            giveBack();
+            this.accounts.refund([...pool, ...own].map((k) => ({ key: k.key, window: DAY, units: ("units" in k ? k.units : undefined) ?? 1 })), now);
+            return;
+          }
           // Nothing was asked of the provider (a call skipped before it went out): the user's allowance comes back whole.
           if (outcome === "caller" && Math.max(0, used) === 0) { giveBack(); return; }
           if (outcome === "provider" || outcome === "rested") {
@@ -235,6 +247,11 @@ export class ModelGate {
   /** One model answered 429 (or its own limit): leave it alone until `until`, while its siblings keep serving. */
   coolDown(provider: string, model: string, until: number) {
     this.cool.set(`${provider}/${model}`, Math.min(until, this.now() + DAY));
+  }
+
+  /** Every place at a provider was taken (the broker's in-flight limit): all its models rest for that moment only (E-1160). */
+  crowded(provider: string, until: number) {
+    for (const c of this.candidates) if (c.provider === provider) this.cool.set(`${provider}/${c.model}`, Math.max(this.cool.get(`${provider}/${c.model}`) ?? 0, until));
   }
 
   /** Models resting now (for the operator's view). */
