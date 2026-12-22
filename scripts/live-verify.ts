@@ -138,6 +138,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
       name: "live: notification",
       run: async () => {
         const gate = live("live-notify"); if (gate) return gate;
+        // The notification history and the goal's file are read from this computer's disk.
+        if (shownBase(base) !== base) return skip("run it on the computer that runs IMPEX: the notification history and the file are read from its disk");
         if (!config) return fail("the settings could not be read, so the notification history cannot be found");
         const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
         const file = `impex-live-verify-${stamp}.txt`;

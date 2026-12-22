@@ -17,6 +17,7 @@ import { createProgress, type Progress } from "./progress.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { amendsJob, asksForCall, CALL_HINT } from "../call/words.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -40,8 +41,10 @@ export interface ChatHubOptions<K extends string | number> {
   /** First and repeat status update delays; typing stops when the first update is sent. */
   progressAfterMs?: number;
   progressEveryMs?: number;
-  /** Operating instructions specific to this chat channel. */
-  taskInstructions?: string;
+  /** Operating instructions specific to this chat channel; a function is asked for each request (by the chat and its message id). */
+  taskInstructions?: string | ((chat: K, messageId?: number) => string);
+  /** What to answer to "call me" (ADR-0320): the link to a live call, or why there is none. Unset: the words go to the model. */
+  callInvite?: () => string | undefined;
   /**
    * Commands only Michael can type, answered without a model and even while a task runs (the PC kill switch, ADR-0181).
    * Returns the answer, or undefined when the text is not one of them. A question waiting for his answer is declined.
@@ -99,7 +102,20 @@ const HELP = [
 import { filesIn } from "../shared/reply-files.ts";
 export { filesIn };
 
+/** A live call in a chat (ADR-0320): takes what IMPEX would have texted. False: the call is over, text it. */
+export interface CallSink { say(text: string, kind: "reply" | "command"): boolean }
+/** What became of a spoken sentence: a new request, added to the one running, a control word, or refused because a question waits in the chat. */
+export type SpokenOutcome = "task" | "added" | "command" | "asking";
+
 export interface ChatHub<K extends string | number> {
+  /** A live call begins (or, with undefined, ends) in this chat. */
+  attachCall(chat: K, call: CallSink | undefined): void;
+  /**
+   * A sentence Michael said on the live call. Same conversation, queue and jobs as his typed messages, with less power: a
+   * misheard word may stop or pause work, but it never runs a slash command, lifts the emergency stop, touches the PC switch
+   * or answers an approval question. `barge`: he talked over IMPEX, so a bare "stop" means "stop talking".
+   */
+  onSpoken(chat: K, text: string, o?: { barge?: boolean }): SpokenOutcome;
   /** A message from an allowed chat; `messageId` lets IMPEX react to it. */
   onMessage(chat: K, text: string, attachments?: Attachments, messageId?: number): void;
   /** Michael reacted to a message: told to IMPEX with his next message in this chat, e.g. '[Michael reacted 👍 to: "..."]'. */
@@ -191,7 +207,7 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
-interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string; /** Work a restart cut off, carried on in the conversation it was in. */ resume?: Claim; session?: string }
+interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string; /** Work a restart cut off, carried on in the conversation it was in. */ resume?: Claim; session?: string; /** Said on a live call; `added` holds what he said next, for the running task to take in. */ call?: { added: string[] } }
 interface QueueEntry<K> { id: string; chat: K; text: string; files?: string[]; messageId?: number; state: "queued" | "running"; at: string; /** The conversation it runs in and when it began, once it does. */ session?: string; began?: string }
 /** A message that waited longer than this across a restart is reported, not run: it may no longer be wanted. */
 const QUEUE_MAX_AGE_MS = 12 * 3_600_000;
@@ -212,16 +228,19 @@ interface ChatState {
   paused: string[];
   /** Conversations of this chat whose task a restart cut off: /stop also ends one that is waiting to go on. */
   resuming: Map<string, string | undefined>;
+  /** The live call open in this chat, and the spoken request that is running. */
+  call?: CallSink | undefined;
+  spoken?: { item: Item; at: number } | undefined;
 }
 const MAX_SIDE = 3;
 
 // Plain-word controls, honoured only while a task is running (idle, these words are ordinary messages): ask for status,
 // pause (stop now and keep the request for "continue"), or change the plan (stop, then do what comes after the words).
-const STATUS_WORDS = /^(?:\/status|status(?: update)?|progress|update|how(?:'s| is) it going|how far along(?: are you)?|what are you (?:doing|working on)(?: now| right now)?|are you (?:still )?(?:working|there|on it))\s*[?!.]*$/i;
-const PAUSE_WORDS = /^(?:\/pause|pause(?: it| that| this| (?:for )?now)?|hold on|hold it|hold up|wait(?: a (?:sec|second|moment|minute))?)\s*[!.]*$/i;
+const STATUS_WORDS = /^(?:\/status|status(?: update)?|progress|update|how(?:'s| is) it going|how(?:'s| is|’s) (?:the |my |that |our )[\w -]{2,40}? (?:coming(?: along)?|going)|how far along(?: are you)?|what are you (?:doing|working on)(?: now| right now)?|are you (?:still )?(?:working|there|on it))\s*[?!.]*$/i;
+const PAUSE_WORDS = /^(?:\/pause|pause(?: it| that| this| everything| all(?: of it)?| (?:for )?now)?|hold on|hold it|hold up|wait(?: a (?:sec|second|moment|minute))?)\s*[!.]*$/i;
 // The status reply offers "stop to cancel", so the bare word (and its plain variants) cancels like /stop while a task runs (E-410).
 const STOP_WORDS = /^(?:\/stop|(?:stop|cancel)(?: (?:it|that|this|all|everything|now))?)\s*[!.]*$/i;
-const RESUME_WORDS = /^(?:\/resume|continue|resume|go on|carry on|go ahead|keep going)\s*[!.]*$/i;
+const RESUME_WORDS = /^(?:\/resume|(?:continue|carry on|pick up|resume)(?: from)? where (?:you|we) left off|continue|resume|go on|carry on|go ahead|keep going)\s*[!.]*$/i;
 const CHANGE_PLAN = /^(?:change (?:of )?(?:the )?plans?|new plan|change course|scratch that|forget that|never ?mind that)\b[\s:,.!\-]*(.*)$/is;
 const since = (at: number) => { const s = Math.max(1, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`; };
 const brief = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 100);
@@ -288,7 +307,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   };
 
   /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). */
-  const send = async (chat: K, text: string, answers?: number) => {
+  const sendChat = async (chat: K, text: string, answers?: number) => {
     text = takeReaction(text).text;
     if (!text) return;
     if (opts.sendText) {
@@ -328,7 +347,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const state = stateOf(chat);
     const answer = state.approvals.then(async () => {
       if (signal.aborted) return false;
-      await send(chat, approvalQuestion(req));
+      state.call?.say("I need a yes or no from you for that. I texted you the question.", "command");
+      await sendChat(chat, approvalQuestion(req));
       const said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : isYes(said) ? "yes" : "no" });
       return isYes(said);
@@ -339,7 +359,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
 
   async function process(chat: K, item: Item): Promise<void> {
     const { text, attachments } = item;
-    const cmd = text.trim().toLowerCase();
+    // A spoken request is answered on the call while it lasts, in the chat after it (ADR-0320).
+    const send: typeof sendChat = async (to, body, answers) => {
+      if (item.call && stateOf(to).call?.say(takeReaction(body).text, "reply")) return;
+      return sendChat(to, body, answers);
+    };
+    const cmd = item.call ? "" : text.trim().toLowerCase();
     if (cmd === "/start" || cmd === "/help") return send(chat, HELP);
     const key = String(chat);
     if (cmd === "/new") {
@@ -424,6 +449,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const entry = queue.find((q) => q.id === item.entry);
     if (entry) { entry.state = "running"; entry.session = item.session ?? session.id; entry.began = new Date().toISOString(); saveQueue(); }
     let later = false; // it waits to go on: its entry stays
+    if (item.call) state.spoken = { item, at: Date.now() };
+    const instructions = [typeof opts.taskInstructions === "function" ? opts.taskInstructions(chat, item.messageId) : opts.taskInstructions,
+      item.call ? CALL_HINT + othersRunning(state, stop) : ""].filter(Boolean).join("\n\n");
     if (opts.typing) typing = setInterval(() => void opts.typing!(chat).catch(() => {}), 4500);
     void opts.typing?.(chat).catch(() => {});
     progress = setTimeout(() => {
@@ -431,7 +459,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       typing = undefined;
       let count = 0;
       const update = () => {
-        if (taskSignal.aborted) return;
+        if (taskSignal.aborted || (item.call && state.call)) return; // on a call the page itself says it is still working
         count++;
         const where = progressOf.line();
         void send(chat, count === 1
@@ -456,7 +484,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     try {
       const run = (): Promise<Outcome> => item.resume ? item.resume.run({
         signal: taskSignal, onStep: progressOf.onStep, onPlan: progressOf.onPlan,
-        ...(opts.taskInstructions ? { systemHint: opts.taskInstructions } : {}),
+        ...(instructions ? { systemHint: instructions } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
         say: (line) => void send(chat, line),
       }) : app.orchestrator.handle(session, (reacted ? `${reacted}\n\n` : "") + (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
@@ -464,7 +492,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         onStep: progressOf.onStep,
         onPlan: progressOf.onPlan,
         // The follow-up note is out of band: code that reads his words (rules, authorizations) never sees it as his text.
-        ...(opts.taskInstructions || followNote ? { systemHint: [opts.taskInstructions, followNote].filter(Boolean).join("\n\n") } : {}),
+        ...(instructions || followNote ? { systemHint: [instructions, followNote].filter(Boolean).join("\n\n") } : {}),
+        ...(item.call ? { spoken: true, inbox: () => item.call!.added.splice(0) } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       }).then((reply) => ({ reply }));
@@ -525,23 +554,76 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       taskSignal.removeEventListener("abort", onAbort);
       if (item.side) state.side.delete(stop); else state.abort = undefined;
       state.jobs.delete(stop);
+      if (state.spoken?.item === item) state.spoken = undefined;
+      // Said too late for the task to take in: it becomes a request of its own, never lost.
+      const late = stop.signal.aborted || opts.signal.aborted ? [] : item.call?.added.splice(0) ?? [];
+      if (late.length) setImmediate(() => { if (!opts.signal.aborted) enqueue(chat, { text: late.join(" "), call: { added: [] } }); });
       // IMPEX itself is stopping (a restart): the entry stays, so the next start says this request was cut off.
       if (!later && (!opts.signal.aborted || stop.signal.aborted)) forget([item.entry]);
     }
   }
 
+  /** What else is being worked on, for a spoken request that starts beside it. */
+  const othersRunning = (state: ChatState, mine: AbortController): string => {
+    const others = [...state.jobs].filter(([key]) => key !== mine).map(([, j]) => `"${brief(j.text)}" (${j.progress.line()})`);
+    return others.length ? ` Also running now, in the background: ${others.join("; ")}.` : "";
+  };
+
   const hub: ChatHub<K> = {
-    send,
+    send: sendChat,
+    attachCall(chat, call) { stateOf(chat).call = call; },
+    onSpoken(chat, text, o = {}) {
+      const state = stateOf(chat);
+      const words = text.trim().replace(/^\/+/, "");
+      const tell = (line: string) => { state.call?.say(line, "command"); };
+      const running = Boolean(state.abort) || state.side.size > 0;
+      const bareStop = STOP_WORDS.test(words);
+      if (o.barge && bareStop) { tell("Okay."); return "command"; }
+      const ops = plainOpsCommand(words);
+      if (ops === "/unhalt") { tell("For safety I only lift the emergency stop by text. Text me: all clear."); return "command"; }
+      if (state.waiter && !bareStop && !ops) { tell("I texted you a question first. Answer it there and I'll go on."); return "asking"; }
+      if (ops || (running && (bareStop || STATUS_WORDS.test(words) || PAUSE_WORDS.test(words) || CHANGE_PLAN.test(words))) || (!running && state.paused.length > 0 && RESUME_WORDS.test(words))) {
+        // Work he typed answers in the chat when it stops: the caller hears it too.
+        if (bareStop && running && !state.spoken) tell("Stopped.");
+        receive(chat, words, undefined, undefined, true);
+        return "command";
+      }
+      const job = state.spoken;
+      // Said while his last spoken request is still being taken in, or clearly about the job that is running: one request.
+      if (job && (Date.now() - job.at < 6_000 || amendsJob(words))) { job.item.call!.added.push(words); return "added"; }
+      enqueue(chat, { text: words, call: { added: [] } });
+      return "task";
+    },
     askApproval,
     noteReaction(chat, line) {
       const state = stateOf(chat);
       state.reactions = [...state.reactions, line].slice(-5);
     },
-    onMessage(chat, text, attachments, messageId) {
+    onMessage: (chat, text, attachments, messageId) => receive(chat, text, attachments, messageId),
+    busy(chat) {
+      const state = chats.get(chat);
+      return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
+    },
+    asking(chat) {
+      return Boolean(chats.get(chat)?.waiter);
+    },
+    async idle() {
+      for (;;) {
+        await Promise.all([...chats.values()].map((s) => s.running));
+        if ([...chats.values()].every((s) => s.side.size === 0)) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    },
+  };
+
+  /** A message for this chat; `spoken`: one of the few control words allowed on a call, answered on the call. */
+  function receive(chat: K, text: string, attachments?: Attachments, messageId?: number, spoken = false): void {
       const state = stateOf(chat);
+      const send = async (to: K, line: string) => { if (!spoken || !state.call?.say(line, "command")) await sendChat(to, line); };
+      const call = spoken ? { call: { added: [] } } : {};
       const word = text.trim();
       const running = Boolean(state.abort) || state.side.size > 0;
-      const controlled = opts.control && !attachments ? opts.control(word) : undefined;
+      const controlled = opts.control && !attachments && !spoken ? opts.control(word) : undefined;
       // What this message is, for the conversation record: work to do goes through enqueue, which records it.
       const seen = (outcome: "command" | "answer" | "control", dropped = 0) => {
         opts.sessionLog?.inbound(rec(chat), { text: outcome === "control" ? "" : word, outcome });
@@ -557,7 +639,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
           seen("command");
           const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)}; ${j.progress.line()})`);
-          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}\nSend pause to hold it, or stop to cancel.` : "Nothing is running.");
+          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}${spoken ? "" : "\nSend pause to hold it, or stop to cancel."}` : "Nothing is running.");
           return;
         }
         if (!state.waiter && PAUSE_WORDS.test(word) && (running || word.startsWith("/"))) {
@@ -581,7 +663,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           if (state.abort) state.abort.abort();
           for (const c of state.side) c.abort();
           const rest = change[1]!.trim();
-          if (rest) enqueue(chat, { text: rest, ...(messageId !== undefined ? { messageId } : {}) });
+          if (rest) enqueue(chat, { ...call, text: rest, ...(messageId !== undefined ? { messageId } : {}) });
           else void send(chat, "Stopped. What should I do instead?");
           return;
         }
@@ -590,7 +672,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         seen("command");
         const again = state.paused;
         state.paused = [];
-        enqueue(chat, { text: `Continue the request that was paused, from where it stopped: ${again.map((a) => `"${a}"`).join("; ")}`, ...(messageId !== undefined ? { messageId } : {}) });
+        enqueue(chat, { ...call, text: `Continue the request that was paused, from where it stopped: ${again.map((a) => `"${a}"`).join("; ")}`, ...(messageId !== undefined ? { messageId } : {}) });
         return;
       }
       // Questions background work put on the approval desk (scheduled tasks, goals) are answered here, by a command
@@ -652,24 +734,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         else if (!any) void send(chat, "Nothing is running.");
         return;
       }
+      if (!attachments && !state.waiter && opts.callInvite && asksForCall(word)) {
+        const invite = opts.callInvite();
+        if (invite) { seen("command"); void send(chat, invite); return; }
+      }
       if (state.waiter && !attachments) { seen("answer"); return state.waiter(text); } // answer to the approval question just asked
       enqueue(chat, { text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
-    },
-    busy(chat) {
-      const state = chats.get(chat);
-      return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
-    },
-    asking(chat) {
-      return Boolean(chats.get(chat)?.waiter);
-    },
-    async idle() {
-      for (;;) {
-        await Promise.all([...chats.values()].map((s) => s.running));
-        if ([...chats.values()].every((s) => s.side.size === 0)) break;
-        await new Promise((r) => setTimeout(r, 20));
-      }
-    },
-  };
+  }
 
   /** Put a message in its chat's queue (kept on disk first) and start the chat's loop if it is idle. */
   function enqueue(chat: K, item: Item): void {
@@ -683,7 +754,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
       if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
         state.inbox.pop();
-        const side: Item = { text, side: true, ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}), ...(item.resume ? { resume: item.resume, session: item.session! } : {}) };
+        const side: Item = { text, side: true, ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}), ...(item.resume ? { resume: item.resume, session: item.session! } : {}), ...(item.call ? { call: item.call } : {}) };
         void process(chat, side).catch((e) => logErr("task_failed", e));
         return;
       }
@@ -727,7 +798,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           continue;
         }
         const answer = session ? answered(app.sessions.load(session)?.messages ?? [], q.began ?? q.at) : undefined;
-        if (answer) { void send(q.chat, `I restarted just as I was answering. In case you did not get it:\n\n${takeReaction(answer).text}`, q.messageId); continue; }
+        if (answer) { void sendChat(q.chat, `I restarted just as I was answering. In case you did not get it:\n\n${takeReaction(answer).text}`, q.messageId); continue; }
       }
       if (q.state === "running" || old) { cut.push(q); continue; }
       // It never started, so running it now repeats nothing.
@@ -740,7 +811,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     for (const q of cut) byChat.set(q.chat, [...(byChat.get(q.chat) ?? []), q]);
     for (const [chat, list] of byChat) {
       const what = list.map((q) => `"${q.text.replace(/\s+/g, " ").slice(0, 120)}"`).join(", ");
-      void send(chat, `I restarted while ${list.length === 1 ? "this request was" : "these requests were"} not finished: ${what}. I did not run ${list.length === 1 ? "it" : "them"} again, so nothing is done twice. Send ${list.length === 1 ? "it" : "them"} again (or say "continue") if you still want ${list.length === 1 ? "it" : "them"}.`);
+      void sendChat(chat, `I restarted while ${list.length === 1 ? "this request was" : "these requests were"} not finished: ${what}. I did not run ${list.length === 1 ? "it" : "them"} again, so nothing is done twice. Send ${list.length === 1 ? "it" : "them"} again (or say "continue") if you still want ${list.length === 1 ? "it" : "them"}.`);
     }
   }
   return hub;

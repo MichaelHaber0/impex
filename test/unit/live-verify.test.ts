@@ -149,6 +149,10 @@ test("research: a grounded answer passes; each defect of 2026-12-13 and the lazy
     assert.equal(assessResearch(researchReply(`${goodResearch} ${fine}`), truth).result, "PASS", `${fine} (E-1185)`);
   }
   assert.equal(assessResearch(researchReply(`${goodResearch} No, the pages contradict each other.`), truth).result, "FAIL");
+  const raw = goodResearch.replace(/https?:\/\/\S+/g, "https://raw.githubusercontent.com/nodejs/Release/main/schedule.json");
+  assert.notEqual(raw, goodResearch);
+  assert.equal(assessResearch(researchReply(raw), truth).result, "PASS", "the official schedule is a source at its raw address too (E-1188)");
+  assert.match(assessResearch(researchReply(raw.replace("/nodejs/", "/someone/")), truth).evidence, /no nodejs\.org/);
   assert.match(assessResearch(researchReply(`${goodResearch} The dates contradict each other.`), truth).evidence, /E-880/);
   assert.match(assessResearch(researchReply(goodResearch, { steps: [step("web_search", { ok: false })] }), truth).evidence, /no successful web read/);
   assert.match(assessResearch(researchReply("Node 26 is LTS until 2029. (from memory)"), truth).evidence, /no nodejs\.org/);
@@ -210,6 +214,13 @@ test("notification: each way the 2026-12-13 run could mislead fails (paused text
   const done = { id: "g_1", status: "done" };
   const here = { found: true };
   assert.match(assessNotification(done, [entry({ text: "Goal paused: not finished." })], here).evidence, /E-882/);
+  // E-1188: a denied problem in a truthful message is not a problem; a real one beside a denial still is.
+  for (const fine of ["Finished: the note is written. No step failed.", "Done, nothing was blocked.", "Done. It was never paused.", "Done, and it wasn't blocked."]) {
+    assert.equal(assessNotification(done, [entry({ text: fine })], here).result, "PASS", fine);
+  }
+  for (const bad of ["No step failed, but the goal is paused.", "Not done and paused.", "No result and paused.", "Not finished, nothing failed.", "One step failed."]) {
+    assert.match(assessNotification(done, [entry({ text: bad })], here).evidence, /E-882/, bad);
+  }
   assert.match(assessNotification(done, [], here).evidence, /no notification about it/);
   assert.match(assessNotification(done, [entry({ missionId: "g_other" })], here).evidence, /no notification about it/);
   const held = assessNotification(done, [entry({ outcome: "held", channels: [] })], here);
@@ -392,6 +403,18 @@ test("run: against a stub IMPEX the live tests pass end to end and the table say
     assert.match(out, /^FAIL +live: research/m);
     assert.equal(code, 1);
     assert.doesNotMatch(out, /stub-token|example\.com/);
+  });
+});
+
+test("run: for an address other than this computer the notification test is skipped and starts no goal there (E-1188)", async () => {
+  const stub: Stub = { site: "good", headers: [], managed: [] };
+  await withStubImpex(stub, async (url, dataDir) => {
+    // 127.1 reaches the stub on every system, but it is not one of the spellings that count as this computer.
+    const { code, out } = await runMain(["--only", "live-notify", "--url", url.replace("127.0.0.1", "127.1")], dataDir, {}, 40);
+    assert.match(out, /^PASS +health/m);
+    assert.match(out, /^SKIP +live: notification .*on the computer that runs IMPEX/m);
+    assert.equal(code, 0);
+    assert.deepEqual(stub.managed, []);
   });
 });
 

@@ -516,14 +516,16 @@ const idle: NativeCase = {
         await sleep(300);
         global.gc?.();
         const c0 = process.cpuUsage(), m0 = process.memoryUsage().rss, t0 = performance.now();
-        await sleep(4000);
+        // Kept for a failure only (E-1203): work spread over the slices is polling, one busy slice is a burst.
+        const slices: number[] = [];
+        for (let last = c0; slices.length < 16;) { await sleep(250); const now = process.cpuUsage(); slices.push(Math.round((now.user + now.system - last.user - last.system) / 1000)); last = now; }
         const wall = performance.now() - t0;
         const c = process.cpuUsage(c0);
         mm.cpuPercentOfOneCore = ((c.user + c.system) / 1000 / wall) * 100;
         mm.rssGrowthMb = (process.memoryUsage().rss - m0) / 1_048_576;
         mm.timers = process.getActiveResourcesInfo().filter((x) => x === "Timeout").length;
         const out: string[] = [];
-        if (mm.cpuPercentOfOneCore > 3) out.push(`idle CPU was ${r1(mm.cpuPercentOfOneCore)} % of one core (budget 3 %)`);
+        if (mm.cpuPercentOfOneCore > 3) out.push(`idle CPU was ${r1(mm.cpuPercentOfOneCore)} % of one core (budget 3 %); CPU ms in each 250 ms: ${slices.join(" ")}`);
         if (mm.rssGrowthMb > 12) out.push(`idle memory grew ${r1(mm.rssGrowthMb)} MB in 4 s (budget 12 MB)`);
         return out;
       } finally { hub.stop.abort(); await srv.close().catch(() => {}); r.close(); }

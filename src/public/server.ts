@@ -233,7 +233,7 @@ export function publicServer(o: Options) {
           status = layer ? o.imessageOs!.ingest(bytes, req.headers) : o.imessage.ingest(bytes, req.headers);
         } catch { log("Public iMessage could not store a webhook."); status = 503; }
         res.writeHead(status).end();
-        if (status === 204) { if (layer) void o.imessageOs!.kick().catch(() => log("Public iMessage layer will retry.")); else kickIMessage(); }
+        if (status === 204 && !layer) kickIMessage(); // the conversation layer starts on its own message by itself
         return;
       }
 

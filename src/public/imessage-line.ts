@@ -13,6 +13,8 @@ export interface IMessageLineOptions {
   apiKey: string;
   webhookSecret: string;
   capacity?: number;
+  /** Load tests only: see PilotConfig.seatCeiling. */
+  seatCeiling?: number;
   testHandles?: readonly string[];
   accounts: Accounts;
   platform: Pick<ReturnType<typeof createPlatform>, "store" | "jobs" | "chat" | "control" | "hooks">;
@@ -55,7 +57,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   // Declared before the pilot: its hooks call into the layer, which is made right after.
   let imessageOs: ReturnType<typeof createPublicIMessage> | undefined;
   const imessage = createIMessagePilot({
-    config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
+    config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
     ...(o.request ? { request: o.request } : {}), ...(o.now ? { now: o.now } : {}), log: (event) => log(event),
     onForget: (account) => { imessageOs?.forget(account); },
@@ -73,7 +75,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
       const conversation = imessage.conversation(account);
       if (!conversation) throw new Error("This line has no active conversation.");
       // E-450: an inline reply's quoted message goes as `quoted`, never inside the person's own words.
-      return platform.chat.turn(account, conversation, text, { signal, ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}) });
+      return platform.chat.turn(account, conversation, text, { signal, ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}) });
     },
     ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
     request: loggingPhotonFetch((line) => log(line), o.request), ...(o.now ? { now: o.now } : {}), log,

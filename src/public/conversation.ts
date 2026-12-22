@@ -90,6 +90,16 @@ export function inUsersWords(memory: string, userText: string): boolean {
   return m.length > 0 && m.every((w) => said.has(w));
 }
 
+/** Waits, or ends at once when the turn is cancelled. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); resolve(); };
+    const t = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
 export interface TurnResult { reply: string; limited?: string; model?: string; memorySaved?: string[]; files?: TurnFile[] }
 
 export class PlatformChat {
@@ -234,8 +244,12 @@ export class PlatformChat {
    * `quoted`: IMPEX's earlier messages this one is an inline reply to (the iMessage line's context lines). The model sees
    * them before the user's words; nothing else does: they are not stored as the user's message and never count as the
    * user's words for memory, reminders, recipients, approvals or feedback (E-450).
+   *
+   * `patienceMs`: how long this message may wait for a free model when all of them are only resting (rate limits, every
+   * place taken). A chat that shows typing can wait; a web request cannot, so the default is none (E-1160).
+   * `read`: told when a voice note's bytes are no longer needed, so the caller can let go of them before the model answers.
    */
-  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean; quoted?: readonly string[] } = {}): Promise<TurnResult> {
+  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void } = {}): Promise<TurnResult> {
     if (this.control.isSuspended(account)) return { reply: "This account is suspended. Contact support.", limited: "suspended" };
     if (this.busy.has(account)) return { reply: "IMPEX is still answering your last message. Try again in a moment.", limited: "busy" };
     this.busy.add(account);
@@ -260,6 +274,7 @@ export class PlatformChat {
           const allowed = Boolean(this.speech && (this.speech.provider === "local" || this.gate.providerAllowed(this.speech.provider, privateRequest)));
           if (allowed && !this.budget.take(account, "transcribe", ALLOWANCES.transcribe)) { notes.push(`You've sent today's ${ALLOWANCES.transcribe} voice notes; please type for now.`); continue; }
           const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(60_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
+          o.read?.(a);
           if ("text" in h) { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); } else notes.push(h.error);
         } else if (a.kind === "image") {
           if (images.length >= MEDIA_LIMITS.images) { notes.push(`I looked at the first ${MEDIA_LIMITS.images} pictures only.`); continue; }
@@ -324,6 +339,9 @@ export class PlatformChat {
       let toolsOn = true; // false once every model that takes tools is resting: a plain-text answer beats none
       let usedTools = false;
       let answered = false; // a model answered in this turn: the message's one request is spent
+      const patience = Date.now() + (o.patienceMs ?? 0);
+      const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
+      let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
@@ -336,6 +354,18 @@ export class PlatformChat {
         if (!choice.ok && toolsOn && !usedTools && !images.length && (choice.reason === "pool-limit" || choice.reason === "no-free-model")) {
           const plain = ask(false);
           if (plain.ok) { toolsOn = false; choice = plain; }
+        }
+        if (!choice.ok && choice.reason === "no-free-model" && choice.retryAt !== undefined && spare-- > 0) {
+          // Every model is only resting. Wait for the first one, a little spread out so the waiting do not all ask at once.
+          const wait = Math.max(0, choice.retryAt - this.now()) + 50 + Math.random() * 500;
+          if (Date.now() + wait <= patience) {
+            await pause(wait, o.signal);
+            for (const k of rested) failedProviders.delete(k);
+            rested.clear();
+            toolsOn = true;
+            round--;
+            continue;
+          }
         }
         if (!choice.ok) {
           t.addMessage(conversation, "assistant", choice.message);
@@ -367,6 +397,15 @@ export class PlatformChat {
           const outcome = cancelled() || (typeof status === "number" && status >= 400 && status < 500 && status !== 429) ? "caller" : "provider";
           // A model's own 429 rests that model only (below); it must not count towards the provider's breaker (E-214).
           const ownLimit = outcome === "provider" && status === 429 && !/pool-limit/.test(e instanceof Error ? e.message : "");
+          // The broker had no place free at this provider (a few calls at once): nothing was sent and it frees up in seconds,
+          // so its models rest for that moment only, not the half minute of a real rate limit (E-1160).
+          const wait = (e as { retryAfterMs?: unknown }).retryAfterMs;
+          if (ownLimit && /\bbusy\b/.test(e instanceof Error ? e.message : "") && typeof wait === "number" && wait <= 5_000) {
+            choice.settle({ tokens: 0, outcome: "unsent" });
+            this.gate.crowded(choice.candidate.provider, this.now() + wait);
+            if (spare-- > 0) round--;
+            continue;
+          }
           choice.settle({ tokens: estTokens, outcome: ownLimit ? "rested" : outcome });
           if (outcome === "provider") {
             const { provider, model: failed } = choice.candidate;
@@ -377,9 +416,10 @@ export class PlatformChat {
             } else if (status === 429) {
               // This model's own limit (or the provider's per-minute limit on it): it rests for what the provider said, a
               // minute when it said nothing, and its siblings stay in play.
-              const wait = (e as { retryAfterMs?: unknown }).retryAfterMs;
               this.gate.coolDown(provider, failed, this.now() + Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)));
               failedProviders.add(`${provider}/${failed}`);
+              rested.add(`${provider}/${failed}`);
+              if (spare-- > 0) round--;
             } else {
               failedProviders.add(`${provider}/${failed}`);
               const n = (providerFails.get(provider) ?? 0) + 1;

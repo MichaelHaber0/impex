@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const SENDABLE = /\.(png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|ogg|mp4|html?|json|ics)$/i;
+const SENDABLE = /\.(png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|m4a|wav|ogg|mp4|html?|json|ics)$/i;
 /** Files a reply points at that exist on this computer: sent along so Michael gets them, not just their path. */
 export function filesIn(text: string, exists: (p: string) => boolean = fs.existsSync): string[] {
   const found = new Set<string>();
