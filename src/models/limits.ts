@@ -256,7 +256,8 @@ const MAX_REST_MS = DAY_MS;
 const MINUTE_BACKOFF_MS = 30_000;
 const DAY_PROBE_MS = 3_600_000; // out for the day and nobody said until when: look again in an hour
 // Refused this often in a row, over at least this long, without one answer: its allowance is not coming back within the
-// hour. Seen live: OpenCode Zen's six models refused each of ~650 tries in ten days, and were asked again every hour.
+// hour. Seen live: OpenCode Zen's six models refused all of about 109 tries in four days, and were asked again every hour.
+// A model that answered within the last day is only out for today, and is wanted right after its reset.
 const BARREN_AFTER = 8;
 const BARREN_SPAN_MS = 6 * 3_600_000;
 const SHARE = 0.7; // of a model's tokens per minute one request may take, so the next step need not wait a full minute
@@ -479,7 +480,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       s.refusals += 1;
       s.barren = { n: (s.barren?.n ?? 0) + 1, since: s.barren?.since ?? t };
       let dead = false;
-      if (s.barren.n >= BARREN_AFTER && t - s.barren.since >= BARREN_SPAN_MS) {
+      if (s.barren.n >= BARREN_AFTER && t - s.barren.since >= BARREN_SPAN_MS && t - (s.lastOkAt ?? 0) >= DAY_MS) {
         ms = Math.max(ms, Math.min(MAX_REST_MS, DAY_PROBE_MS * 2 ** Math.min(5, s.barren.n - BARREN_AFTER)));
         hard = dead = true;
       }

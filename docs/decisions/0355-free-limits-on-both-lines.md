@@ -15,7 +15,7 @@ Date: 2026-12-22. Status: accepted (draft PR). Issues: E-1360 to E-1370. Builds 
    while they fit; of the newest one, tools that do not fit keep their name and line. Older ones can be loaded again.
 2. **A limit on the reply is not a limit on the request (E-1361).** Groq's "output tokens per minute" is kept apart; the same
    model is asked again once with a reply that fits, and the cap is remembered.
-3. **A model that never answers is asked once a day (E-1362).** Eight refusals in a row over six hours without one answer: the
+3. **A model that never answers is asked once a day (E-1362).** Eight refusals in a row over six hours, and no answer for a day: the
    rest doubles from an hour to a day. One answer ends it. Zen's refusal rests all its models.
 4. **What a provider said it refuses is not sent (E-1363):** Pollinations over 14,000 characters, `reasoning_effort` to LLM7.
 5. **Cached tokens at Groq are not counted against its day (E-1364),** as its documentation says.

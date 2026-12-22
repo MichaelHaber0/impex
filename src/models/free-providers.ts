@@ -357,7 +357,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
     usable: (m) => m.input_price === 0 && m.output_price === 0 && m.api !== "embedding" && typeof m.id === "string" && eligibleModel("requesty", m.id),
     count: 4, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
-    limits: { rpm: 15 }, sharedDay: 200,
+    limits: { rpm: 15 },
   },
 ];
 

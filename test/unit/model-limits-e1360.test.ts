@@ -88,6 +88,26 @@ test("E-1362: a model that refuses for days without one answer is asked once a d
   assert.equal(ledger.limited(key, { message: "Free usage limit reached" }).hard, false, "starts from the beginning after an answer");
 });
 
+test("E-1362: a model that answered today and then used up its day is asked again soon after its reset, whenever it ran out", () => {
+  const reset = Date.parse("2026-12-19T08:00:00Z");
+  const key = "gemini/gemini-3.5-flash";
+  const late: string[] = [];
+  for (let ranOut = 2; ranOut <= 22; ranOut++) { // hours before the reset
+    const clock = { t: reset - ranOut * HOUR };
+    const ledger = createLedger({ now: () => clock.t });
+    ledger.begin(key, 100);
+    ledger.settled(key, { tokens: 100 });
+    let back = 0;
+    for (; clock.t < reset + 24 * HOUR && !back; clock.t += HOUR / 4) {
+      if (ledger.waitMs(key, 100) > 0) continue;
+      if (clock.t >= reset) back = clock.t;
+      else { ledger.begin(key, 100); ledger.limited(key, { message: "429: quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier" }); }
+    }
+    if (!back || back - reset > 1.5 * HOUR) late.push(`${ranOut} h before: ${back ? (back - reset) / HOUR : "over 24"} h late`);
+  }
+  assert.deepEqual(late, []);
+});
+
 test("E-1362: a burst of refusals in a busy hour is not a dead model", () => {
   const clock = { t: Date.parse("2026-12-18T00:00:00Z") };
   const ledger = createLedger({ now: () => clock.t });
