@@ -294,11 +294,21 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
   }
   const goal = parsed.data.goal ?? previous?.goal;
   const approach = parsed.data.approach ?? previous?.approach;
-  const given = parsed.data.steps;
+  let given = parsed.data.steps;
   const titles = new Set(given.map((step) => step.title.toLowerCase()));
   if (titles.size !== given.length) return { ok: false, error: "Plan step titles must be unique." };
-  if (previous?.steps.some((step) => !titles.has(step.title.toLowerCase()))) {
-    return { ok: false, error: "Keep every existing plan step. Record skipped or failed steps with their reason." };
+  const left = (previous?.steps ?? []).filter((step) => !titles.has(step.title.toLowerCase()));
+  if (left.length) {
+    // Steps sent back without the others, none of them new and none referring to a number: the ones left out stay as they
+    // are (E-1293). With a new or renamed step among them it is not clear which old one it means, so the answer names
+    // what is missing: "keep every step" alone was sent back unchanged 13 times in one live task.
+    const known = new Set(previous!.steps.map((step) => step.title.toLowerCase()));
+    if (given.some((s) => !known.has(s.title.toLowerCase()) || s.after || s.replacedBy)) {
+      const names = left.map((s) => `${numberOf(previous!, s.title)}. "${s.title}" (${s.status})`).join("; ");
+      return { ok: false, error: `Keep every existing plan step. Missing: ${names}. Send them too, with these exact titles; record a skipped or failed step with its reason. The plan was not changed.` };
+    }
+    given = previous!.steps.map((old) => given.find((s) => s.title.toLowerCase() === old.title.toLowerCase())
+      ?? { title: old.title, status: old.status, ...(old.check ? { check: old.check } : {}), ...(old.note ? { note: old.note } : {}), ...(old.replacedBy ? { replacedBy: old.replacedBy.map((t) => numberOf(previous!, t)) } : {}) });
   }
   const before = new Map((previous?.steps ?? []).map((s) => [key(s.title), s]));
   const titleAt = (n: number) => given[n - 1]!.title;

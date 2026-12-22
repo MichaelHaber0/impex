@@ -17,7 +17,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "preAuthorized">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -137,6 +137,12 @@ export function checkTool(
   if (tool.contained && risk === "reversible") return { decision: "allow" };
   // E-1010: a draft in his own mailbox sends nothing; on auto it is not a question, tainted or not (ask still asks).
   if (tool.draftOnly && ctx.autonomy === "auto") return { decision: "allow" };
+  // E-1284: a new document in IMPEX's own workspace, on auto. A doubt (the check throws) still asks.
+  if (risk === "reversible" && ctx.autonomy === "auto" && ctx.input !== undefined && tool.newOwnDocument) {
+    let own = false;
+    try { own = tool.newOwnDocument(ctx.input) === true; } catch { own = false; }
+    if (own) return { decision: "allow" };
+  }
   // His written, revocable consent covers this tool (ADR-0181): no question until the task has read outside text.
   if (!ctx.tainted) {
     let consented = false;

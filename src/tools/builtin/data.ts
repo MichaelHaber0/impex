@@ -9,8 +9,8 @@ import zlib from "node:zlib";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
-import { documentPlace, type PlaceOptions } from "./protected.ts";
-import { thirdPartyIn } from "./trust.ts";
+import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
+import { noteWritten, thirdPartyIn } from "./trust.ts";
 import { chartPage, chartSvg } from "./chart.ts";
 
 export type Cell = string | number | null;
@@ -437,6 +437,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       "group with counts/sums/averages, fill blanks, join with another file, save the result as CSV, a real Excel file or JSON, and draw it as a bar, line or pie chart (.svg or a phone-friendly .html page). Use it for any spreadsheet or dataset question instead of reading the file as text.",
     risk: "read_only",
     riskFor: (i): Risk => ((i.file !== undefined && isSensitivePath(resolve(i.file))) || (i.save_as && isSensitivePath(resolve(i.save_as))) || (i.chart && isSensitivePath(resolve(i.chart.save_as))) ? "consequential" : i.save_as || i.chart ? "reversible" : "read_only"),
+    newOwnDocument: (i) => [i.save_as, i.chart?.save_as].every((f) => f === undefined || newInWorkspace(opts, resolve(f))),
     group: DATA_GROUP,
     inputExample: '{"file":"customers.csv","steps":[{"op":"dedupe","by":["email"]},{"op":"filter","column":"state","is":"=","value":"NY"},{"op":"sort","by":"revenue","desc":true}],"show":10}; ops: clean, filter, dedupe, select, drop, rename, sort, group, fill, join, limit, categorize; steps is a list, not text',
     // Cells are text other people wrote when the file was downloaded or came from outside (E-175, E-1030); Michael's own files and csv text the model composed are not.
@@ -450,7 +451,8 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       return [i.file, ...joined].some((f) => typeof f === "string" && thirdPartyIn(opts.workspace, resolve(f)));
     },
     input,
-    async run(i) {
+    async run(i, ctx) {
+      const outside = ctx.tainted === true || table.untrustedFor!(i);
       // A list the model put together (seen live, 2026-12-03: with no file tool on the server, a lead list could not be saved).
       if ((i.file === undefined) === (i.csv === undefined)) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
       let start: Table;
@@ -478,6 +480,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         const out = saveTarget(i.save_as);
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         saveTable(t, out);
+        noteWritten(out, outside);
         lines.push(`Saved ${t.rows.length} rows to ${out}.`);
       }
       if (i.chart) {
@@ -487,6 +490,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         const svg = chartSvg(t, i.chart);
         fs.mkdirSync(path.dirname(out), { recursive: true });
         writeChecked(out, /\.html?$/i.test(out) ? chartPage(svg, i.chart.title ?? `${i.chart.y} by ${i.chart.x}`) : svg);
+        noteWritten(out, outside);
         lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}`);
       }
       lines.push("", "Columns:", profile(t), "", preview(t, i.show ?? 10));

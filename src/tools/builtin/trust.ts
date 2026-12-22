@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
 
 const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
 const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
@@ -43,10 +44,43 @@ function inSystemTemp(p: string): boolean {
   return t.length > 3 && (lower === t || lower.startsWith(`${t}/`));
 }
 
+// Files IMPEX wrote in a task that had read outside text (E-1290): what is in them may be somebody else's words, so
+// reading one later counts as outside text again. Without this, a document saved after reading a web page came back as
+// the owner's own. The newest MAX_CARRIERS paths are kept, in `data/outside-text.json`.
+const MAX_CARRIERS = 2_000;
+let carriers = new Set<string>();
+let carriersFile: JsonFile<string[]> | undefined;
+const carrierKey = (p: string) => slashed(path.resolve(p)).toLowerCase();
+
+/** Where the list is kept between runs. The app sets it once at start; without it the list lasts as long as the process. */
+export function keepCarriersIn(file: string | undefined): void {
+  carriersFile = file === undefined ? undefined : jsonFile<string[]>(file, {
+    parse: (d) => { if (!Array.isArray(d)) throw new Error("not a list"); return d.filter((x): x is string => typeof x === "string"); },
+    empty: () => [],
+  });
+  carriers = new Set(carriersFile?.read() ?? []);
+}
+
+/** A tool wrote this file: marked when the task had read outside text, unmarked when a clean task wrote it anew. */
+export function noteWritten(file: string, tainted: boolean | undefined): void {
+  const k = carrierKey(file);
+  if (tainted ? carriers.has(k) : !carriers.has(k)) return;
+  if (tainted) carriers.add(k); else carriers.delete(k);
+  while (carriers.size > MAX_CARRIERS) carriers.delete(carriers.values().next().value as string);
+  try { carriersFile?.write([...carriers]); } catch { /* the mark holds in this process, and the next write saves it */ }
+}
+
+/** A command that names one of those files, by its path or its bare name. */
+function namesCarrier(command: string): boolean {
+  if (!carriers.size) return false;
+  const c = command.toLowerCase();
+  return [...carriers].some((k) => c.includes(path.posix.basename(k)));
+}
+
 /** A path where text written by others lands: downloads, dependencies, cloned repositories, the system's temporary folders, attachments. */
 export function thirdPartyPath(p: string): boolean {
   const s = slashed(p);
-  if (CLONES.test(s)) return true;
+  if (CLONES.test(s) || (carriers.size > 0 && carriers.has(carrierKey(p)))) return true;
   const rest = insideOwnPlace(s);
   if (rest !== undefined) return LANDS_HERE.test(rest);
   return LANDS_HERE.test(s) || inSystemTemp(s);
@@ -233,7 +267,7 @@ export function thirdPartyIn(root: string, p: string, o: TrustOptions = {}): boo
   if (rel === "") return inForeignRepo(abs, o); // the root itself: where it sits says nothing about its files
   if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return thirdPartyPlace(abs, o);
   // `repos/` in the workspace holds cloned projects, and a clone anywhere in it is its author's text (E-1182).
-  return thirdPartyPath(rel) || /^repos(?:[\\/]|$)/i.test(rel) || inForeignRepo(abs, o);
+  return carriers.has(carrierKey(abs)) || thirdPartyPath(rel) || /^repos(?:[\\/]|$)/i.test(rel) || inForeignRepo(abs, o);
 }
 
 /** A place where others' text lands, or a repository cloned from someone else. */
@@ -601,6 +635,6 @@ function judge(command: string, ctx: Ctx): boolean {
  */
 export function commandIsThirdParty(command: string, cwd?: string, o: TrustOptions = {}): boolean {
   const dir = path.resolve(cwd ?? process.cwd());
-  if (cwd && thirdPartyPlace(dir, o)) return true;
+  if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return true;
   return judge(command, { cwd: dir, depth: 0, o, read: o.read ?? readSmall });
 }

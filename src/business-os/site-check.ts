@@ -129,7 +129,7 @@ export function readBusinessPages(pages: Array<{ url: URL; html: string }>, quer
   const addressPattern = new RegExp(cityState + "\\s+\\d{5}\\b|\\b\\d{1,6}\\s+[A-Za-z0-9. -]{3,80}?(?:\\b(?:street|st|road|rd|avenue|ave|drive|dr|blvd|boulevard|ln|lane|way|pkwy|parkway|court|ct)\\.?)[ ,]+(?:(?:suite|ste)\\.?\\s*[\\w-]+[ ,]+)?" + cityState, "i");
   const entries = pages.map(({ html, url }) => ({
     url, html,
-    text: humanBeddingText(htmlToText(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " "))).replace(/\s+/g, " "),
+    text: humanBeddingText(htmlToText(html)).replace(/\s+/g, " "),
   }));
   const home = entries[0]!;
   const domain = canonicalHost(home.url.href);

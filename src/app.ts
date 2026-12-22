@@ -59,7 +59,7 @@ import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunn
 import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
-import { setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
+import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -971,6 +971,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const selfRoot = ownRoot;
   // IMPEX's own folders are never "where others' text lands", whatever their parents are called (E-326).
   setOwnPlaces([selfRoot, path.resolve("workspace")]);
+  keepCarriersIn(path.join(config.dataDir, "outside-text.json")); // what a task wrote after reading outside text (E-1290)
   const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
   const code = hostOn

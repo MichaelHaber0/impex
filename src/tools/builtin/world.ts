@@ -2,7 +2,7 @@
 // Atom feed, and currency exchange rates. All read-only; everything they return is third-party text.
 // They form the on-demand group "world", so they cost nothing in the prompt until a request needs them.
 import { z } from "zod";
-import { htmlToText } from "../../shared/html.ts";
+import { cutElements, htmlToText } from "../../shared/html.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { mayCarryOut } from "./exfil.ts";
 import { fetchPublicFollowing, isBlockedHost } from "./fetch-url.ts";
@@ -32,7 +32,7 @@ const tag = (block: string, name: string) => new RegExp(`<${name}(?:\\s[^>]*)?>(
 
 /** The entries of an RSS 2.0 or Atom document. Tolerant: a feed is rarely perfectly formed. */
 export function parseFeed(xml: string, limit: number): FeedItem[] {
-  const blocks = xml.match(/<(item|entry)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi) ?? [];
+  const blocks = cutElements(xml, ["item", "entry"]).removed;
   return blocks.slice(0, limit).map((b) => {
     const href = /<link[^>]*\shref=["']([^"']+)["']/i.exec(b)?.[1];
     const link = (href ?? decode(tag(b, "link"))).trim();

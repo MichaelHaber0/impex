@@ -5,7 +5,7 @@ import { parseRetryAfter, ProviderFailure } from "../errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
 import { fitToBudget } from "./fit.ts";
 import { parseToolArgs, toolArguments } from "./tool-args.ts";
-import { parseRateHeaders } from "../limits.ts";
+import { GATEWAY_WORDS, parseRateHeaders } from "../limits.ts";
 
 export interface OpenAiCompatOptions {
   /** Everything before /chat/completions, e.g. https://openrouter.ai/api/v1 or http://localhost:11434/v1 */
@@ -50,6 +50,23 @@ function quotaDetails(err: unknown): string {
   return facts.length ? ` (${facts.join(", ")})` : "";
 }
 
+/**
+ * What the model's own host said, when a gateway passes only "Provider returned error" on and keeps the reason in
+ * `metadata.raw` (OpenRouter and gateways built on it, read live 2026-12-22): without it a request that is too long, a
+ * missing feature and a broken history all read the same (E-1288).
+ */
+function upstreamWords(err: unknown): string {
+  const raw = (err as { metadata?: { raw?: unknown } } | null | undefined)?.metadata?.raw;
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  let said = raw;
+  try {
+    const inner = JSON.parse(raw) as { error?: { message?: unknown } | string; message?: unknown } | null;
+    const m = typeof inner?.error === "string" ? inner.error : inner?.error?.message ?? inner?.message;
+    if (typeof m === "string" && m.trim()) said = m;
+  } catch { /* plain words */ }
+  return `: ${said.replace(/\s+/g, " ").trim().slice(0, 300)}`;
+}
+
 const imageParts = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
 
 /** Neutral history as OpenAI chat messages. A tool result cannot carry a picture there, so its pictures follow in a user turn. */
@@ -84,6 +101,10 @@ interface WireResponse {
   error?: { message?: unknown; code?: unknown; type?: unknown } | string;
 }
 
+/** Whether this request names a reasoning effort: only models known to think take one, and LLM7 refuses it for its gpt-oss (HTTP 400, seen live, E-1363). */
+const sendsEffort = (provider: ProviderId, req: AdapterRequest): boolean => Boolean(req.effort) && provider !== "llm7" && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id);
+const NO_EFFORT = /reasoning(?:[_ ]effort)?\b[^.]{0,80}\bnot\b[^.]{0,20}\bsupport|\bnot support\w*\b[^.]{0,40}\breasoning/i;
+
 export class OpenAiCompatProvider implements ProviderAdapter {
   readonly id: ProviderId;
   private readonly url: string;
@@ -107,14 +128,31 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     this.tokenParam = /(^|\.)openai\.com$/i.test(new URL(base).hostname) ? "max_completion_tokens" : "max_tokens";
   }
 
+  /** Models that refused a request because it named a reasoning effort (E-1283): asked without one from then on. */
+  private readonly noEffort = new Set<string>();
+
+  /**
+   * One request, and when the model refuses it only for the reasoning effort IMPEX added, the same request without it
+   * (E-1283, seen live on LLM7 and OVH): the model works, and was benched for an hour for an option it does not know.
+   */
   async complete(req: AdapterRequest): Promise<AdapterResult> {
+    const asked = this.noEffort.has(req.model.id) ? { ...req, effort: undefined } : req;
+    try {
+      return await this.send(asked as AdapterRequest);
+    } catch (e) {
+      if (!sendsEffort(this.id, asked as AdapterRequest) || req.signal.aborted || !(e instanceof ProviderFailure) || e.status !== 400 || !NO_EFFORT.test(e.message)) throw e;
+      this.noEffort.add(req.model.id);
+      return await this.send({ ...req, effort: undefined } as AdapterRequest);
+    }
+  }
+
+  private async send(req: AdapterRequest): Promise<AdapterResult> {
     // Fitted to what this model takes: its provider's ceiling, or less when the ledger learned a smaller allowance (ADR-0028).
     const fitted = fitToBudget(req.system, req.messages, req.tools, Math.min(this.maxHistoryChars, req.budgetChars ?? Infinity));
     const body = {
       model: req.model.id,
       // Thinking models get a reasoning budget: hard tasks think more, quick ones answer fast (ADR-0061).
-      // LLM7 answers "does not support reasoning" (HTTP 400) for its gpt-oss (seen live, E-1363).
-      ...(req.effort && this.id !== "llm7" && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
+      ...(sendsEffort(this.id, req) ? { reasoning_effort: req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high" } : {}),
       messages: toWire(req.system, fitted.messages, /generativelanguage.googleapis/.test(this.url)),
       [this.tokenParam]: req.maxTokens,
       ...(fitted.tools.length
@@ -168,6 +206,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
       const bodyCode = typeof err === "object" && err ? Number(err.code) : NaN;
       const said = Number.isInteger(bodyCode) && bodyCode >= 400 && bodyCode <= 599 ? bodyCode : inChoice && !data.error ? 502 : 400;
       const got = res.ok ? said : res.status;
+      if (GATEWAY_WORDS.test(message)) message += upstreamWords(err);
       if (got === 429) message += quotaDetails(err);
       // A free tier that is used up for now is a rate limit, whatever status it comes with (Pollinations answers 402 FREE_LIMIT).
       const status = got === 402 && FREE_LIMIT.test(`${code} ${message}`) ? 429 : tooLong400(got, message) ? 413 : got;

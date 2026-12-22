@@ -11,6 +11,8 @@ export interface CachedPage {
   url: string;
   landed: string;
   text: string;
+  /** Where the page links to, as fetch_url lists it: shown to the model, never part of the text quotes are checked against. */
+  links?: string;
   fetchedAt: number;
   published?: string;
   lastModified?: string;

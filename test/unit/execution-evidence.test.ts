@@ -428,3 +428,26 @@ test("a docs edit after a green run keeps 'all tests pass' true; a source edit d
   const later = step({ tool: "edit_code", input: { path: "src/b.ts" }, risk: "reversible", output: "Edited" });
   assert.equal(taskEvidence([src, green, later], "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
 });
+
+test("E-1294: a site whose script was edited and then passed the full browser check is verified, and a refused spec before it is not work left undone", () => {
+  const W = "w-aaaaaaaaaaaa";
+  const pass = "Result: PASS (0 blocker, 0 major, 1 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const build = step({ tool: "site_build", input: { dir: "site", spec: { a: 1 } }, risk: "reversible" });
+  const refused = step({ tool: "site_build", input: { dir: "site", spec: "{" }, ok: false, output: "The spec is not valid, nothing was written:\n- (spec)", risk: "reversible" });
+  const edit = (p = "site/assets/site.js", workspace = W) => step({ tool: "workspace_edit", input: { workspace, path: p }, risk: "reversible" });
+  const check = (output = pass, workspace = W, dir = "site") => step({ tool: "site_check", input: { workspace, dir }, output, ok: /PASS/.test(output), risk: "read_only" });
+  assert.deepEqual(taskEvidence([build, refused, edit(), check()], "The site is built and all checks passed."), { ok: true, unsettled: [] });
+  const open: Array<[string, StepRecord[]]> = [
+    ["no check after the edit", [build, check(), edit()]],
+    ["the check failed", [build, edit(), check("Result: FAIL (0 blocker, 2 major). Tested in headless Chrome")]],
+    ["files only", [build, edit(), check("Result: PASS (0 blocker, 0 major, 0 minor, 0 info). Files only, not tested in a browser")]],
+    ["partial", [build, edit(), check(pass.replace("PASS", "PASS (PARTIAL: not every page)"))]],
+    ["another workspace", [build, edit(), check(pass, "w-bbbbbbbbbbbb")]],
+    ["a script outside the site", [build, edit("tools/gen.js"), check()]],
+    ["a path that leaves the site", [build, edit("site/../tools/gen.js"), check()]],
+  ];
+  for (const [why, steps] of open) assert.equal(taskEvidence(steps).ok, false, why);
+  assert.equal(unsettledActions([refused, check()]).length, 1, "never built: the refused build stays undone");
+  assert.equal(unsettledActions([build, refused]).length, 1, "not checked after it: still said");
+  assert.equal(unsettledActions([build, { ...refused, output: "The build failed halfway" }, check()]).length, 1, "only a refusal that wrote nothing");
+});
