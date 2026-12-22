@@ -5,7 +5,7 @@ import { parseRetryAfter, ProviderFailure } from "../errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
 import { fitToBudget } from "./fit.ts";
 import { parseToolArgs, toolArguments } from "./tool-args.ts";
-import { parseRateHeaders } from "../limits.ts";
+import { GATEWAY_WORDS, parseRateHeaders } from "../limits.ts";
 
 export interface OpenAiCompatOptions {
   /** Everything before /chat/completions, e.g. https://openrouter.ai/api/v1 or http://localhost:11434/v1 */
@@ -48,6 +48,23 @@ function quotaDetails(err: unknown): string {
   };
   walk((err as { details?: unknown }).details, 0);
   return facts.length ? ` (${facts.join(", ")})` : "";
+}
+
+/**
+ * What the model's own host said, when a gateway passes only "Provider returned error" on and keeps the reason in
+ * `metadata.raw` (OpenRouter and gateways built on it, read live 2026-12-22): without it a request that is too long, a
+ * missing feature and a broken history all read the same (E-1288).
+ */
+function upstreamWords(err: unknown): string {
+  const raw = (err as { metadata?: { raw?: unknown } } | null | undefined)?.metadata?.raw;
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  let said = raw;
+  try {
+    const inner = JSON.parse(raw) as { error?: { message?: unknown } | string; message?: unknown } | null;
+    const m = typeof inner?.error === "string" ? inner.error : inner?.error?.message ?? inner?.message;
+    if (typeof m === "string" && m.trim()) said = m;
+  } catch { /* plain words */ }
+  return `: ${said.replace(/\s+/g, " ").trim().slice(0, 300)}`;
 }
 
 const imageParts = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
@@ -189,6 +206,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
       const bodyCode = typeof err === "object" && err ? Number(err.code) : NaN;
       const said = Number.isInteger(bodyCode) && bodyCode >= 400 && bodyCode <= 599 ? bodyCode : inChoice && !data.error ? 502 : 400;
       const got = res.ok ? said : res.status;
+      if (GATEWAY_WORDS.test(message)) message += upstreamWords(err);
       if (got === 429) message += quotaDetails(err);
       // A free tier that is used up for now is a rate limit, whatever status it comes with (Pollinations answers 402 FREE_LIMIT).
       const status = got === 402 && FREE_LIMIT.test(`${code} ${message}`) ? 429 : tooLong400(got, message) ? 413 : got;

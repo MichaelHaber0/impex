@@ -12,6 +12,7 @@ import { createResearchCache } from "../../src/research/cache.ts";
 import { Ledger } from "../../src/research/ledger.ts";
 import { documentTools } from "../../src/tools/builtin/docs.ts";
 import { dataTools } from "../../src/tools/builtin/data.ts";
+import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
 import { checkTool } from "../../src/governor.ts";
 import type { ToolContext, ToolOutput } from "../../src/tools/registry.ts";
 
@@ -114,4 +115,5 @@ test("E-1284: on auto a new document in IMPEX's own workspace is no question aft
   assert.equal(ask(write, { path: path.join(docs, "x.docx"), content: "# Other" }), "ask", "his own folders ask");
   assert.equal(ask(write, { path: "../x.docx", content: "# Other" }), "ask", "outside the workspace asks");
   assert.equal(ask(write, { path: ".env", content: "# Other" }), "ask");
+  assert.equal(ask(createArtifactTool(docs) as unknown as typeof write, { name: "a.md", format: "md", content: "x" }), "allow", "a private download of the web chat");
 });

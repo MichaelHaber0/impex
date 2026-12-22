@@ -327,3 +327,41 @@ test("review of 47998cb: 2029.1 and 1234.5 are numbers, not dates; a word that m
   assert.deepEqual(parseDay("2029.04.30"), { y: 2029, m: 4, d: 30 });
   assert.equal(sameValue("2029-04-30", "April 30, 2029"), true);
 });
+
+test("E-1289: research_claim says what to do next, finds a forgotten source by its quote, and files a repeated claim once", async () => {
+  const w = web({
+    "https://nodejs.org/en/about": page("Node.js 26 becomes the active LTS release in October."),
+    "https://widgets-daily.com/x": page("The Turbo gadget weighs 40 kg."),
+  });
+  const { tools, ledgerFor } = researchTools({ cache: createResearchCache({ now: () => NOW }), now: () => NOW });
+  const [read, claim] = tools;
+  const file = async (i: Record<string, unknown>) => await claim!.run(i, ctxOf(w.fetch)) as { text: string; failed?: boolean };
+  const none = await file({ claim: "The Turbo gadget weighs 40 kg" });
+  assert.ok(none.failed); assert.match(none.text, /no source has been read yet/);
+  for (const url of ["https://nodejs.org/en/about", "https://widgets-daily.com/x"]) await read!.run({ url }, ctxOf(w.fetch));
+  const forgot = await file({ claim: "The Turbo gadget weighs 40 kg" });
+  assert.ok(forgot.failed); assert.match(forgot.text, /say which source.*1 \(nodejs\.org\), 2 \(widgets-daily\.com\)/);
+  assert.equal(ledgerFor("s1").claims.length, 0, "nothing is filed without a source");
+
+  const lone = await file({ claim: "The Turbo gadget weighs 40 kg", quote: "The Turbo gadget weighs 40 kg", value: "40 kg", key: "Turbo weight" });
+  assert.equal(ledgerFor("s1").claims[0]!.sourceN, 2, "the quote names the page");
+  assert.match(lone.text, /UNVERIFIED.*write "according to widgets-daily\.com", or confirm it on one other site/);
+  assert.doesNotMatch(lone.text, /with about/);
+  const again = await file({ claim: "The Turbo gadget weighs 40 kg", source: 2, quote: "The Turbo gadget weighs 40 kg", value: "40 kg", key: "Turbo weight" });
+  assert.match(again.text, /^Claim 1 \(filed before/);
+  assert.equal(ledgerFor("s1").claims.length, 1);
+
+  const node = { claim: "Node.js 26 becomes active LTS in October", source: 1, quote: "Node.js 26 becomes the active LTS release in October" };
+  assert.match((await file(node)).text, /if nodejs\.org is the subject's own site, file it once more with about/);
+  assert.match((await file({ ...node, about: "Node.js" })).text, /^Claim 2 .*VERIFIED — quoted from the primary source/);
+});
+
+test("E-1289: a corrected retry replaces the claim that had no real quote; a different value from the same page stays beside it", () => {
+  const l = new Ledger(() => NOW);
+  l.addSource({ url: "https://acme.com/a", text: "Acme Pro costs $49 per month. Later Acme Pro costs $59 per month." });
+  const base = { claim: "Acme Pro monthly price", source: 1, key: "Acme Pro price", about: "Acme" };
+  l.addClaim({ ...base, value: "$49", quote: "costs just $49 a month" });
+  assert.equal(l.addClaim({ ...base, value: "$49", quote: "Acme Pro costs $49 per month" }).claim.n, 1);
+  assert.equal(l.addClaim({ ...base, value: "$59", quote: "Acme Pro costs $59 per month" }).claim.n, 2);
+  assert.equal(l.contradictions().length, 1);
+});

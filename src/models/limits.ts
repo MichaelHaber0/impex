@@ -151,6 +151,9 @@ export function sharedAllowance(text: string): boolean {
   return /free-models-per-(?:day|min)|\b(?:for|across) all (?:the )?(?:free )?models\b|\bper (?:account|organi[sz]ation)\b|PerProject(?!PerModel)/i.test(text);
 }
 
+/** What a gateway says for any failure behind it: true of every refusal, so it says nothing about this one. */
+export const GATEWAY_WORDS = /^\s*provider returned error\.?\s*$/i;
+
 /** One model as the ledger knows it, for the Models page and the model_status tool. */
 export interface ModelUsage {
   key: string;

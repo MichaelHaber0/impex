@@ -165,21 +165,36 @@ export class Ledger {
     return source;
   }
 
+  /** The first source whose text really holds this quote (E-1289: a claim that forgot to name its source). */
+  sourceHolding(quote: string): LedgerSource | undefined {
+    const q = norm(quote);
+    return q.length >= 8 ? this.sources.find((s) => norm(s.text).includes(q)) : undefined;
+  }
+
   source(ref: number | string | undefined): LedgerSource | undefined {
     if (ref === undefined) return undefined;
     return typeof ref === "number" ? this.sources.find((s) => s.n === ref) : this.sources.find((s) => s.url === ref) ?? this.sources.find((s) => s.n === Number(ref));
   }
 
-  addClaim(input: ClaimInput): { claim: Claim; evaluation: Evaluated } {
+  /**
+   * Files a claim. The same statement from the same source filed again takes its old place when it says the same value or
+   * the earlier one had no real quote behind it, so a corrected retry replaces the failed one and the report lists it
+   * once (E-1289); two different values both stay, because that is a contradiction.
+   */
+  addClaim(input: ClaimInput): { claim: Claim; evaluation: Evaluated; again: boolean } {
     const src = this.source(input.source);
-    const claim: Claim = { ...input, n: this.claims.length + 1, kind: input.kind ?? "fact" };
+    const kind = input.kind ?? "fact";
+    const old = this.claims.findIndex((c) => c.kind === kind && c.sourceN === src?.n && norm(c.claim) === norm(input.claim)
+      && (c.value === input.value || (c.value && input.value && sameValue(c.value, input.value)) || (kind === "fact" && !c.quoteFound)));
+    const claim: Claim = { ...input, n: old >= 0 ? old + 1 : this.claims.length + 1, kind };
     if (src) {
       claim.sourceN = src.n;
       if (input.quote) claim.quoteFound = norm(src.text).includes(norm(input.quote)) && norm(input.quote).length >= 8;
       claim.primary = isPrimaryFor(src.url, input.about) && src.credibility.tier !== "community" && src.credibility.tier !== "social";
     }
-    this.claims.push(claim);
-    return { claim, evaluation: this.evaluate().find((e) => e.claim.n === claim.n)! };
+    if (old >= 0) this.claims[old] = claim;
+    else this.claims.push(claim);
+    return { claim, evaluation: this.evaluate().find((e) => e.claim.n === claim.n)!, again: old >= 0 };
   }
 
   /** Every claim with the label it has earned, given all the others. Recomputed each time: a later source can change it. */

@@ -9,7 +9,8 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
 import { LINKS_HEAD, fetchUrl, withoutFragment } from "../tools/builtin/fetch-url.ts";
 import { mayCarryOut } from "../tools/builtin/exfil.ts";
-import { Ledger } from "./ledger.ts";
+import { isPrimaryFor } from "./credibility.ts";
+import { Ledger, type Claim, type Evaluated, type LedgerSource } from "./ledger.ts";
 import type { ResearchCache } from "./cache.ts";
 
 export const RESEARCH_GROUP = "research";
@@ -19,6 +20,19 @@ export interface ResearchTools {
   tools: Tool<any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** The ledger of one conversation (tests and the status page). */
   ledgerFor(sessionId: string | undefined): Ledger;
+}
+
+/**
+ * What to do about an unverified claim, in one sentence: "do not state it as fact" alone made free models file the same
+ * claim again and again until the task's limit (seen live 2026-12-22, E-1289).
+ */
+function nextStep(c: Claim, e: Evaluated, s: LedgerSource | undefined): string {
+  if (!s || !c.quote || !c.quoteFound) return " Do not state it as fact. File it once more with words copied exactly from the page, or leave it out.";
+  if (c.value && e.why.some((w) => w.startsWith("the value"))) return " Do not state it as fact. File it once more with a quote that holds the value, or with the value as the page writes it.";
+  if (e.contradicts.length) return " Do not state it as fact.";
+  // The site whose name the claim itself uses may be the subject's own: only then is `about` worth another call.
+  const own = !c.about && c.claim.split(/\s+/).some((_w, i, all) => isPrimaryFor(s.url, all.slice(i, i + 3).join(" ")));
+  return ` Do not state it as fact: write "according to ${s.host}", ${own ? `or, if ${s.host} is the subject's own site, file it once more with about, ` : ""}or confirm it on one other site with the same key. Filing it again unchanged does not help.`;
 }
 
 /** The page's own text: without the "HTTP 200 text/html" line and the retrieval receipt fetch_url adds. */
@@ -102,14 +116,21 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
     risk: "read_only", untrustedOutput: true, input: claimInput,
     async run(i, ctx: ToolContext): Promise<ToolOutput> {
       const ledger = ledgerFor(ctx.sessionId);
-      if ((i.kind ?? "fact") === "fact" && i.source !== undefined && !ledger.source(i.source)) return { text: `No source [${i.source}] in this research: read it with research_read first.`, failed: true };
-      const { claim: c, evaluation } = ledger.addClaim({
-        claim: i.claim, ...(i.kind ? { kind: i.kind } : {}), ...(i.source ? { source: i.source } : {}), ...(i.quote ? { quote: i.quote } : {}),
+      const fact = (i.kind ?? "fact") === "fact";
+      if (fact && i.source !== undefined && !ledger.source(i.source)) return { text: `No source [${i.source}] in this research: read it with research_read first.`, failed: true };
+      // A fact that names no source: its quote says which page it is from, or nothing is filed.
+      const source = i.source ?? (fact && i.quote ? ledger.sourceHolding(i.quote)?.n : undefined);
+      if (fact && source === undefined) {
+        const read = ledger.sources.slice(-8).map((s) => `${s.n} (${s.host})`).join(", ");
+        return { text: read ? `Not filed: say which source it is from. Sources read: ${read}. Pass source (the number) and quote (words copied from that page).` : "Not filed: no source has been read yet. Read a page with research_read first.", failed: true };
+      }
+      const { claim: c, evaluation, again } = ledger.addClaim({
+        claim: i.claim, ...(i.kind ? { kind: i.kind } : {}), ...(source ? { source } : {}), ...(i.quote ? { quote: i.quote } : {}),
         ...(i.key ? { key: i.key } : {}), ...(i.value ? { value: i.value } : {}), ...(i.about ? { about: i.about } : {}), ...(i.implication ? { implication: i.implication } : {}),
       });
       const names: Record<string, string> = { verified: "VERIFIED", strong: "STRONGLY SUPPORTED", estimate: "ESTIMATE", assumption: "ASSUMPTION", unverified: "UNVERIFIED" };
       const conflict = evaluation.contradicts.length ? ` Contradicts claim ${evaluation.contradicts.join(", ")}: report both or explain which to trust.` : "";
-      return { text: `Claim ${c.n}: ${names[evaluation.label]} — ${evaluation.why.join("; ")}.${conflict}${evaluation.label === "unverified" ? " Do not state it as fact." : ""}` };
+      return { text: `Claim ${c.n}${again ? " (filed before, now updated)" : ""}: ${names[evaluation.label]} — ${evaluation.why.join("; ")}.${conflict}${evaluation.label === "unverified" ? nextStep(c, evaluation, ledger.source(c.sourceN)) : ""}` };
     },
   };
 
