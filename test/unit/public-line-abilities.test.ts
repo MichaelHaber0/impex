@@ -63,7 +63,7 @@ async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Bu
     if (url.pathname.endsWith("/attachments")) { uploads.push({ type: req.headers.get("content-type") ?? "", bytes: Buffer.from(await req.arrayBuffer()) }); return Response.json({ id: `pho_att_up${uploads.length}` }, { status: 201 }); }
     if (url.pathname.endsWith("/messages")) {
       const b = await req.json() as { spaceId: string; parentMessageId?: string; content: { type: string; text?: string; attachmentId?: string } };
-      if (!["typing", "message.read"].includes(b.content.type)) sent.push({ to: "+1202555" + b.spaceId.slice(-4), type: b.content.type, text: b.content.text ?? b.content.attachmentId ?? "", ...(b.parentMessageId ? { parentMessageId: b.parentMessageId } : {}) });
+      if (b.content.type !== "typing") sent.push({ to: "+1202555" + b.spaceId.slice(-4), type: b.content.type, text: b.content.text ?? b.content.attachmentId ?? "", ...(b.parentMessageId ? { parentMessageId: b.parentMessageId } : {}) });
     }
     return Response.json({ id: `pho_msg_out${++ids}`, status: "dispatched" }, { status: 202 });
   }) as typeof fetch;

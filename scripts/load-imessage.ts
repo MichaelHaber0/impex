@@ -253,8 +253,10 @@ export class LoadWorld {
     }
     if (path.endsWith("/attachments")) return json(201, { id: `pho_att_up${++this.bubbles}` });
     if (req.method === "GET") return json(200, { id: path.split("/").at(-1), status: "delivered" });
+    if (/\/spaces\/[\w-]+\/read(?:\?|$)/.test(path)) return json(202, {});
     const body = JSON.parse(raw.toString()) as { spaceId: string; content: { type: string; text?: string } };
-    if (body.content.type === "typing" || body.content.type === "message.read") return json(202, { id: "pho_msg_signal", status: "dispatched" });
+    if (body.content.type === "message.read") return json(422, { code: "UNSUPPORTED_CONTENT" }); // as Photon since 2026-12-12 (E-1304)
+    if (body.content.type === "typing") return json(202, { id: "pho_msg_signal", status: "dispatched" });
     const key = String(req.headers["idempotency-key"] ?? "");
     const before = this.sends.get(key);
     if (before) return json(202, { id: before, status: "dispatched" });

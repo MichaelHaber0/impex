@@ -22,8 +22,9 @@ function setup(t: TestContext, replies: string[], engine: "elevenlabs" | null = 
   const channel = startPhotonChannel(app, connector, file, (async (resource: Request) => {
     const request = new Request(resource), url = new URL(request.url);
     if (url.pathname.endsWith("/attachments")) return Response.json({ id: "pho_att_up" + ++n }, { status: 201 });
+    if (url.pathname.endsWith("/read")) return new Response(null, { status: 202 });
     const body = await request.json() as (typeof sent)[number];
-    if (!["typing", "message.read"].includes(body.content.type)) sent.push(body);
+    if (body.content.type !== "typing") sent.push(body);
     return Response.json({ id: "pho_msg_out" + ++n, status: "dispatched" }, { status: 202 });
   }) as typeof fetch, { encodeVoice: async (audio) => audio });
   t.after(() => { channel.close(); app.close(); });

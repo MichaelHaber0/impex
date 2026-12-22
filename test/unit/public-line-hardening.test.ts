@@ -96,7 +96,7 @@ function line_(t: TestContext, turn: Parameters<typeof createPublicIMessage>[0][
     const url = new URL(req.url);
     if (url.pathname.endsWith("/messages")) {
       const body = await req.json() as typeof sent[number];
-      if (body.content.type === "typing" || body.content.type === "message.read") return Response.json({ id: "pho_msg_x", status: "dispatched" }, { status: 202 });
+      if (body.content.type === "typing") return Response.json({ id: "pho_msg_x", status: "dispatched" }, { status: 202 });
       sent.push(body);
       return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
     }

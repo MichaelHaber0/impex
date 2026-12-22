@@ -1,5 +1,6 @@
-// Mocked: a stub fetch stands in for Photon. Checks the read and typing requests Photon's API takes since 2026-12-09
-// (the old per-message read and /typing routes answer 404) and that a failure never reaches the task.
+// Mocked: a stub fetch stands in for Photon. Checks the read and typing requests Photon's API takes since 2026-12-12
+// (E-1304: iMessage takes a read mark for the whole conversation only; the old per-message forms answer 404 or 422) and
+// that a failure never reaches the task.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPhotonSignals } from "../../src/photon/signals.ts";
@@ -16,13 +17,13 @@ function setup(status = 204) {
   return { signals, calls, errors };
 }
 
-test("marking read is a message with read content answering the person's message, with a per-message key", async () => {
+test("marking read is a POST on the conversation's read route, acting as the line, with a per-message key and no body (E-1304)", async () => {
   const { signals, calls, errors } = setup();
   await signals.markRead("pho_spc_1", "pho_usr_line", "pho_msg_9");
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.method, "POST");
-  assert.equal(calls[0]!.url, "https://api.photon.codes/v1/projects/pho_prj_x/messages");
-  assert.deepEqual(calls[0]!.body, { spaceId: "pho_spc_1", senderId: "pho_usr_line", parentMessageId: "pho_msg_9", content: { type: "message.read" } });
+  assert.equal(calls[0]!.url, "https://api.photon.codes/v1/projects/pho_prj_x/spaces/pho_spc_1/read?actorId=pho_usr_line");
+  assert.equal(calls[0]!.body, undefined);
   assert.equal(calls[0]!.headers.get("idempotency-key"), "read-pho_msg_9");
   assert.equal(calls[0]!.headers.get("authorization"), "Bearer k");
   assert.deepEqual(errors, []);

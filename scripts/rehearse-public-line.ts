@@ -76,8 +76,10 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
   }
   if (path.endsWith("/attachments")) return json(201, { id: `pho_att_up${++serial}` });
   if (req.method === "GET") return json(200, { id: path.split("/").at(-1), status: "delivered" });
+  if (/\/spaces\/[\w-]+\/read(?:\?|$)/.test(path)) return json(202, {});
   const body = JSON.parse(raw) as { spaceId: string; content: { type: string; text?: string } };
-  if (["typing", "message.read"].includes(body.content.type)) return json(202, { id: "pho_msg_signal", status: "dispatched" });
+  if (body.content.type === "message.read") return json(422, { code: "UNSUPPORTED_CONTENT" }); // as Photon since 2026-12-12 (E-1304)
+  if (body.content.type === "typing") return json(202, { id: "pho_msg_signal", status: "dispatched" });
   const person = people.find((p) => p.space === body.spaceId);
   if (!person) return json(404, { error: { code: "SPACE_NOT_FOUND" } });
   if (refused.has(person)) return json(500, { error: { code: "INTERNAL" } });

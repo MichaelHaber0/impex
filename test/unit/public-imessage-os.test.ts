@@ -43,10 +43,10 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
       uploads.push(req.method);
       uploaded.push({ type: req.headers.get("content-type") ?? "", text: await req.text() });
       return Response.json({ id: "pho_att_up" + ++n }, { status: 201 }); }
+    if (url.pathname.endsWith("/read")) { readMarks.push(url.pathname.split("/").at(-2)!); return new Response(null, { status: 202 }); }
     if (url.pathname.endsWith("/messages")) {
       const body = await req.json() as typeof sent[number];
       if (body.content.type === "typing") { typingSpaces.push(body.spaceId); return new Response(null, { status: 204 }); }
-      if (body.content.type === "message.read") { readMarks.push((body as { parentMessageId?: string }).parentMessageId ?? ""); return Response.json({ id: "pho_msg_rd" + readMarks.length, status: "dispatched" }, { status: 202 }); }
       if (extra.failSendsAfter !== undefined && okSends >= extra.failSendsAfter && failSends.count === 0) { failSends.count++; return Response.json({ error: "refused" }, { status: 400 }); }
       okSends++;
       sent.push(body);
@@ -101,7 +101,7 @@ test("several texts become one turn; the reply is plain text, tracked, and goes 
   assert.match(sent[0]!.content.text!, /https:\/\/example\.com\/a/);
   assert.equal(sent[0]!.parentMessageId, undefined, "no quote when the answer follows the newest message");
   assert.deepEqual(pub.outbox.counts(), { dispatched: 1 });
-  assert.deepEqual(readMarks, ["pho_msg_1", "pho_msg_2"], "each message marked read with a message.read receipt");
+  assert.deepEqual(readMarks, ["pho_spc_111", "pho_spc_111"], "the conversation is marked read as each message arrives (E-1304)");
   assert.ok(typingSpaces.includes("pho_spc_111"), "typing while working");
   assert.ok(!paths.some((p) => /\/messages\/[\w-]+\/read$|\/typing$/.test(p)), "the removed routes are never called");
 });

@@ -33,8 +33,10 @@ test("the transport gate allows only the messaging routes IMPEX uses", () => {
   assert.equal(photonRequestAllowed("GET", P + "/attachments/pho_att_1/content"), true);
   // Photon removed the per-message read and the /typing routes (404, 2026-12-09): no code may call them any more.
   assert.equal(photonRequestAllowed("POST", P + "/messages/pho_msg_1/read"), false);
-  assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/read"), false); // 422 on the shared line
-  assert.doesNotThrow(() => assertPhotonSendBody({ spaceId: "s", senderId: "l", parentMessageId: "pho_msg_1", content: { type: "message.read" } }));
+  // Since 2026-12-12 a read mark is for the conversation; as a message iMessage refuses it (422 UNSUPPORTED_CONTENT, E-1304).
+  assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/read?actorId=pho_usr_line"), true);
+  assert.equal(photonRequestAllowed("GET", P + "/spaces/pho_spc_1/read"), false);
+  assert.throws(() => assertPhotonSendBody({ spaceId: "s", senderId: "l", parentMessageId: "pho_msg_1", content: { type: "message.read" } }));
   assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/typing"), false);
   assert.doesNotThrow(() => assertPhotonSendBody({ spaceId: "s", senderId: "l", content: { type: "typing", active: true } }));
   assert.equal(photonRequestAllowed("GET", P + "/platforms/imessage/assignments"), true);
