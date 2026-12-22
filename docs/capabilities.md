@@ -197,7 +197,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`src/memory/links.ts`). Personalization is the seven dimensions above; risk tolerance is never learned.
 - Research engine (ADR-0256, `src/research/`, tools `research_read`, `research_claim`, `research_report` in group `research`):
   source tiers, page dates, a per-task evidence ledger that checks quotes against the page text, labels
-  (verified, strongly supported, estimate, assumption, unverified), contradictions, a 12-hour page cache. No live web run yet.
+  (verified, strongly supported, estimate, assumption, unverified), contradictions, a 12-hour page cache. A page shows its main text first and its links (E-1281); an unverified claim says what to
+  do next (E-1289); a GitHub account is a publisher (E-1292). Live runs on keyless models: `docs/evals/live-verify-2026-12-22.md`.
 - State files (S-09, `src/shared/json-store.ts`): notes, contacts, lessons, lists, skills, proposals, conversation names, the
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
   a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
@@ -323,7 +324,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `web_read`, `web_act`; all three taint the task, and a new tab whose address carries a query asks after a page was read,
   E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
 - Website and app builder (ADR-0245..0248, `src/sitebuilder/`, group `site`, loaded by words like "build me a website"): `site_plan`
-  (what a complete site of the kind needs), `site_build` (a spec of words and facts to a static site with a design system whose
+  (what a complete site of the kind needs, and the fields of each section), `site_build` (a spec of words and facts to a static site with a design system whose
   text pairs meet WCAG AA in light and dark, a strict CSP in `_headers`, responsive layout; the model's own `custom.css` and
   `main.js` are never overwritten; unknown facts are marked `sample: true` and shown as such), `site_preview` (127.0.0.1 only,
   and the workspace browser's `web_go` can open it, E-490), `site_check` (file checks plus real headless Chrome at 360, 768,

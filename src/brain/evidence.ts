@@ -94,6 +94,10 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     const sig = signature(s);
     const later = steps.slice(i + 1);
     if (later.some((x) => x.ok && signature(x) === sig)) return;
+    // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
+    // nothing is left undone by it (E-1294).
+    if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
+      && steps.some((x) => x.tool === "site_build" && x.ok && siteDirOf(x) === siteDirOf(s)) && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s))) return;
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
@@ -205,9 +209,24 @@ const HOLLOW_ADVICE = ". That proves nothing about what was built: write the che
   "for a page, read it and run its script with vm and a small DOM stub) and exercises it with real inputs, including bad ones";
 const advised = (g: GateResult): GateResult => (g.why && /never ran or loaded/.test(g.why) ? { ...g, why: g.why + HOLLOW_ADVICE } : g);
 
+const inputOf = (s: StepRecord): Record<string, unknown> => (s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {});
+const siteDirOf = (s: StepRecord) => norm(typeof inputOf(s).dir === "string" ? inputOf(s).dir as string : "site").replace(/\/+$/, "");
+/** A site check that passed in full in a real browser (not "PARTIAL", not on the files only). */
+const siteProved = (s: StepRecord) => s.tool === "site_check" && s.ok && /^Result: PASS \(\d+ blocker[^\n]*Tested in headless Chrome/.test(s.output);
+/**
+ * A script of a website that was changed and then passed a full site check: that check loads every page and runs the
+ * site's own scripts and flows in Chrome, so it is the test of that change (E-1294). Only for a file inside the very
+ * folder and workspace that was checked, and only when the check came after the change.
+ */
+const testedAsSite = (steps: readonly StepRecord[], i: number): boolean => {
+  const c = steps[i]!, p = pathOf(c);
+  return p !== undefined && typeof inputOf(c).workspace === "string" && steps.slice(i + 1).some((x) =>
+    siteProved(x) && inputOf(x).workspace === inputOf(c).workspace && norm(p).startsWith(`${siteDirOf(x)}/`) && !norm(p).split("/").includes(".."));
+};
+
 /** The code check for any task: source code that changed needs a passing check after the last change, one that exercised what was built. */
 export function codeGate(steps: readonly StepRecord[]): GateResult {
-  const kept = steps.map((s, i) => [s, i] as const).filter(([s]) => !CHANGES_CODE.has(s.tool) || changesSource(s));
+  const kept = steps.map((s, i) => [s, i] as const).filter(([s, i]) => !CHANGES_CODE.has(s.tool) || (changesSource(s) && !testedAsSite(steps, i)));
   return advised(deepCodeGate(kept.map(([s]) => s), (k) => hollowCheck(steps, kept[k]![1])));
 }
 
@@ -250,7 +269,7 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
   if (!answer || !claimsChecksPassed(answer)) return undefined;
   let lastChange = -1;
   // Source only, as in codeGate: a README or changelog edited after a green run does not make "all tests pass" false (E-404).
-  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && changesSource(s)) lastChange = i; });
+  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && changesSource(s) && !testedAsSite(steps, i)) lastChange = i; });
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);

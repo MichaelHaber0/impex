@@ -603,7 +603,7 @@ test("a failed requirement cannot disappear from the plan or be recorded as comp
   const result = await runTask(opts, [], "Write and check a report");
   assert.equal(result.record.status, "incomplete");
   assert.equal(result.record.plan?.steps[1]?.status, "failed");
-  assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /Keep every existing plan step/);
+  assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /2\. \[failed\] Check figures/, "left out of the resend, it stays in the plan (E-1293)");
 });
 
 test("a checklist is tracked even if the model never writes a plan", async () => {
