@@ -31,6 +31,22 @@ const id = z.string().regex(/^w-[a-z0-9]{12}$/).describe("The workspace id from 
 const rel = z.string().min(1).max(400).describe("A path inside the workspace, e.g. site/index.html.");
 const worker = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).optional().describe("Your worker name when several workers share this workspace (from workspace_claim).");
 const tail = (s: string, n: number) => (s.length > n ? `[…${s.length - n} earlier characters]\n${s.slice(-n)}` : s);
+/**
+ * What a test run came to: the counts and the names of what failed. They lead the answer, because the output that follows
+ * is cut at the front, and with a dozen failures that is where both of them stand (E-1438, live).
+ */
+function testVerdict(stdout: string, folder: string): { evidence: string; line: string } | undefined {
+  const end = stdout.slice(Math.max(0, stdout.lastIndexOf("ℹ tests ")));
+  const n = (what: string) => Number(new RegExp(`ℹ ${what} (\\d+)`).exec(end)?.[1] ?? NaN);
+  const [all, pass, fail] = [n("tests"), n("pass"), n("fail")];
+  if (![all, pass, fail].every(Number.isFinite)) return undefined;
+  const listed = stdout.slice(Math.max(0, stdout.lastIndexOf("✖ failing tests:")));
+  const names = [...new Set([...listed.matchAll(/^\s*✖ (.+?) \(\d[\d.]*ms\)/gm)].map((m) => m[1]!.replace(`${folder}${path.sep}`, "").slice(0, 100)))];
+  const rest = ([["cancelled", "did not finish"], ["skipped", "skipped"]] as const).filter(([k]) => n(k) > 0).map(([k, say]) => `, ${n(k)} ${say}`).join("");
+  const evidence = `${pass}/${all} tests pass, ${fail} fail`;
+  const failed = fail && names.length ? `: ${names.slice(0, 8).join("; ")}${names.length > 8 ? `; and ${names.length - 8} more` : ""}` : "";
+  return { evidence, line: ` ${pass} of ${all} tests pass, ${fail} fail${rest}${failed}.` };
+}
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "workspace";
 
 function summary(ws: Workspace): string {
@@ -220,9 +236,9 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         throw e;
       }
       const stop = r.stopped ? ` Stopped: ${r.stopped === "disk" ? `the workspace went over its disk quota${r.rolledBack ? " (files put back as before the run)" : ""}` : r.stopped === "memory" ? "memory limit" : r.stopped === "timeout" ? "time limit" : r.stopped === "output" ? "too much output" : "cancelled"}.` : "";
-      const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
-      const counts = i.kind === "test" ? /ℹ tests (\d+)[\s\S]*?ℹ pass (\d+)[\s\S]*?ℹ fail (\d+)/.exec(r.stdout) : null;
-      const evidence = counts ? `${counts[2]}/${counts[1]} tests pass, ${counts[3]} fail (${r.backend})` : `exit ${r.exitCode} (${r.backend})`;
+      const verdict = i.kind === "test" ? testVerdict(r.stdout, ws.filesDir) : undefined;
+      const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${verdict?.line ?? ""}${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
+      const evidence = `${verdict?.evidence ?? `exit ${r.exitCode}`} (${r.backend})`;
       if (i.kind === "test" && r.ok) ws.record("verified", `Tests pass: ${what}`, { evidence });
       else ws.record(r.ok ? "completed" : "failed", `${what}`, { evidence: `${evidence}${r.stopped ? `, stopped: ${r.stopped}` : ""}` });
       return {

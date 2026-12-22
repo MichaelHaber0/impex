@@ -88,6 +88,17 @@ test("Test B: a repository with a known defect: the failing test shows it, the f
   assert.deepEqual(states.slice(-2), ["failed", "verified"]);
 });
 
+test("E-1438: a run of many tests says first how many pass and which fail, whatever is cut from the output", async () => {
+  // Live: twelve failures are longer than the output that is kept, and the counts and the names stood in the part that was cut.
+  const k = kit({ backends: [new NodePermissionBackend()] });
+  const ws = idIn((await k.call("workspace_open", { title: "Many tests" })).text);
+  const cases = Array.from({ length: 14 }, (_, i) => `test("case ${i + 1}", () => assert.match("${"x".repeat(200)}", ${i < 2 ? "/x/" : "/y/"}));`).join("\n");
+  await k.call("workspace_write", { workspace: ws, path: "many.test.cjs", content: `const { test } = require("node:test"); const assert = require("node:assert");\n${cases}\n` });
+  const r = await k.call("workspace_run", { workspace: ws, kind: "test" });
+  assert.match(r.text, /\[…\d+ earlier characters\]/); // long enough to be cut
+  assert.match(r.text.split("\n")[0]!, /^Ran tests \(all\) in the node-permission sandbox: exit 1 in [\d.]+ s\. 2 of 14 tests pass, 12 fail: case 3; case 4; .*case 10; and 4 more\./);
+});
+
 test("Test D: Excel, Word, PowerPoint and PDF files are made and open as their applications expect", async () => {
   const k = kit();
   const ws = idIn((await k.call("workspace_open", { title: "Quarterly pack" })).text);

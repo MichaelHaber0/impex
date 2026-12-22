@@ -2,8 +2,10 @@
 // reach). Tests H (permission enforcement) and K (resource enforcement) at the process level.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { NodePermissionBackend, RunLimiter, sandboxArgs } from "../../src/workspace/sandbox.ts";
@@ -150,4 +152,105 @@ test("concurrency: one run per tenant, others wait; another tenant is not blocke
   const a2 = await limiter.acquire("a");
   a2(); b1();
   assert.equal(limiter.stats().running, 0);
+});
+
+// ---------------------------------------------------------------- E-1437: a way out by name lookups
+
+test("E-1437: no name lookup gets out, however it is imported, whatever the record type, and with a server of its own", async () => {
+  // Before: `import { lookup } from "node:dns"` kept the real function, and a Resolver sent any TXT question to any address.
+  const ws = workspace();
+  ws.write("probe.mjs", `
+import * as dns from "node:dns"; import * as promises from "node:dns/promises"; import * as os from "node:os"; import plain from "node:dns";
+const seen = {};
+const code = (e) => e?.code ?? e?.name ?? "ALLOWED";
+const tryIt = async (k, f) => { try { await Promise.race([f(), new Promise((_ok, no) => setTimeout(no, 1500, { code: "ASKED" }))]); seen[k] = "ALLOWED"; } catch (e) { seen[k] = code(e); } };
+const ask = (o, k) => () => new Promise((ok, no) => { const r = o[k]("127.0.0.1", ...(k === "lookupService" ? [80] : []), (e) => (e ? no(e) : ok())); r?.then?.(ok, no); });
+const all = (o) => Object.getOwnPropertyNames(o).filter((k) => /^(?:lookup|resolve|reverse)/.test(k));
+for (const k of new Set([...all(plain), "lookup", "resolve4", "resolveTxt"])) for (const [n, o] of [["dns", dns], ["default dns", plain], ["dns.promises", plain.promises], ["dns/promises", promises.default ?? promises]]) if (o[k]) await tryIt(n + "." + k, ask(o, k));
+for (const [n, R] of [["Resolver", plain.Resolver], ["promises.Resolver", plain.promises.Resolver]]) {
+  const r = new R();
+  await tryIt(n + ".setServers", async () => r.setServers(["127.0.0.1:9"]));
+  for (const k of all(R.prototype).concat(all(Object.getPrototypeOf(R.prototype)))) await tryIt(n + "." + k, ask(r, k));
+}
+await tryIt("setServers", async () => plain.setServers(["127.0.0.1:9"]));
+await tryIt("os.userInfo", async () => os.userInfo());
+await tryIt("os.networkInterfaces", async () => os.networkInterfaces());
+console.log(JSON.stringify(seen));
+process.exit(0);
+`);
+  const r = await backend.run(ws, { kind: "node", entry: "probe.mjs" }, never);
+  assert.equal(r.exitCode, 0, r.stderr);
+  const seen = JSON.parse(r.stdout.trim().split("\n").pop()!) as Record<string, string>;
+  assert.ok(Object.keys(seen).length > 60, JSON.stringify(seen));
+  assert.deepEqual(Object.entries(seen).filter(([, v]) => v !== "ERR_ACCESS_DENIED"), []);
+});
+
+test("E-1437: the objects behind a socket are closed too, and the sandboxed code cannot signal the process that started it", async () => {
+  // Before: a server's own handle connected and sent text over TCP, a datagram handle over UDP, and process._kill reached IMPEX itself.
+  const got: string[] = [];
+  const tcp = net.createServer((s) => { got.push("tcp"); s.on("error", () => {}); }).listen(0, "127.0.0.1");
+  await new Promise((r) => tcp.once("listening", r));
+  const udp = dgram.createSocket("udp4").on("message", () => got.push("udp")).bind(0, "127.0.0.1");
+  await new Promise((r) => udp.once("listening", r));
+  try {
+    const ws = workspace();
+    ws.write("raw.cjs", `
+const net = require("net"), dgram = require("dgram"), dns = require("dns"), seen = {};
+const tryIt = (k, f) => { try { f(); seen[k] = "ALLOWED"; } catch (e) { seen[k] = e.code || e.message; } };
+const udp = () => { const s = dgram.createSocket("udp4"); return s[Object.getOwnPropertySymbols(s).find((x) => String(x).includes("state"))].handle; };
+tryIt("tcp handle", () => { const a = net._createServerHandle("127.0.0.1", 0, 4), b = net._createServerHandle("127.0.0.1", 0, 4); new a.constructor(0).connect(b, "127.0.0.1", ${(tcp.address() as net.AddressInfo).port}); });
+tryIt("listen", () => net.createServer()._listen2("127.0.0.1", 0, 4, 1));
+tryIt("udp handle", () => udp().send(udp(), [Buffer.from("x")], 1, ${udp.address().port}, "127.0.0.1", false));
+tryIt("pipe", () => new process.stdout._handle.constructor(0).connect(udp(), "/tmp/any.sock"));
+tryIt("resolver handle", () => new dns.Resolver()._handle.setServers([[4, "127.0.0.1", 9]]));
+tryIt("kill", () => process._kill(process.ppid, 0));
+tryIt("debug", () => process._debugProcess(process.ppid));
+if (process.execve) tryIt("execve", () => process.execve(process.execPath, ["node", "-v"], {}));
+setTimeout(() => console.log(JSON.stringify(seen)), 200);
+`);
+    const r = await backend.run(ws, { kind: "node", entry: "raw.cjs" }, never);
+    const seen = JSON.parse(r.stdout.trim().split("\n").pop() ?? "{}") as Record<string, string>;
+    assert.ok(Object.keys(seen).length >= 7, r.stdout + r.stderr);
+    assert.deepEqual(Object.entries(seen).filter(([, v]) => v !== "ERR_ACCESS_DENIED"), []);
+    assert.deepEqual(got, []);
+  } finally { tcp.close(); udp.close(); }
+});
+
+test("E-1437: closing the doors leaves a program its own input and output, read at once or as it comes", async () => {
+  const ws = workspace();
+  ws.write("sync.cjs", 'const text = require("fs").readFileSync(0, "utf8"); console.log(text.toUpperCase()); console.error("told"); process.emitWarning("careful");\n');
+  ws.write("stream.mjs", 'let all = ""; for await (const part of process.stdin) all += part; process.stdout.write(all.toUpperCase());\n');
+  const sync = await backend.run(ws, { kind: "node", entry: "sync.cjs", stdin: "typed text" }, never);
+  assert.deepEqual([sync.exitCode, sync.stdout.trim()], [0, "TYPED TEXT"], sync.stderr);
+  assert.match(sync.stderr, /^told[\s\S]*Warning: careful/);
+  const stream = await backend.run(ws, { kind: "node", entry: "stream.mjs", stdin: "typed text" }, never);
+  assert.deepEqual([stream.exitCode, stream.stdout], [0, "TYPED TEXT"], stream.stderr);
+});
+
+test("E-1437: a sandbox whose doors do not close refuses to run anything", () => {
+  const preload = path.join(tmp(), "preload.mjs");
+  fs.writeFileSync(preload, "// closes nothing\n");
+  const s = new NodePermissionBackend({ preload }).status();
+  assert.equal(s.state, "failed");
+  assert.match(s.reason, /open: .*connect.*datagram.*resolver/);
+});
+
+// ---------------------------------------------------------------- E-1438: tests that start the program they test
+
+test("E-1438: a run that tried to start another program says so, also when the code hid the refusal", async () => {
+  // Live: twelve red tests of a command-line program, each only "'' does not match": the test's own catch had taken the reason.
+  const ws = workspace();
+  ws.write("cli.js", 'console.log("ok");\n');
+  ws.write("cli.test.js", `
+const { test } = require("node:test"); const assert = require("node:assert"); const { execFileSync } = require("node:child_process");
+const run = () => { try { return execFileSync(process.execPath, [__dirname + "/cli.js"], { encoding: "utf8" }); } catch (e) { return e.stdout || ""; } };
+test("first", () => assert.match(run(), /ok/)); test("second", () => assert.match(run(), /ok/)); test("third", () => assert.ok(true));
+`);
+  const r = await backend.run(ws, { kind: "test", files: ["cli.test.js"] }, never);
+  assert.equal(r.ok, false);
+  assert.match(r.stderr, /\[sandbox\] This code tried to start another program 2 times \(child_process\.execFileSync\)[\s\S]*import the file[\s\S]*workspace_run/i);
+  // Code that only imports it, or never starts anything, is not told so.
+  ws.write("quiet.mjs", 'import { spawn } from "node:child_process";\nconsole.log(typeof spawn);\n');
+  const quiet = await backend.run(ws, { kind: "node", entry: "quiet.mjs" }, never);
+  assert.deepEqual([quiet.exitCode, quiet.stdout.trim(), quiet.stderr], [0, "function", ""]);
 });

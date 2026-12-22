@@ -120,6 +120,24 @@ export class RunLimiter {
 }
 
 const PRELOAD = fileURLToPath(new URL("./sandbox-preload.mjs", import.meta.url));
+/** Run once in the sandbox before the first real run: every door is tried, and one that opens (another Node version, a missing preload) closes the sandbox (E-1437). */
+const PROBE = `
+const net = require("net"), dgram = require("dgram"), dns = require("dns"), open = [];
+const shut = (name, f) => { try { f(); open.push(name); } catch (e) { if (e.code !== "ERR_ACCESS_DENIED") open.push(name + " (" + (e.code || e.message) + ")"); } };
+shut("files", () => require("fs").readdirSync(require("path").parse(process.cwd()).root));
+shut("programs", () => require("child_process").spawnSync(process.execPath, ["-v"]));
+shut("signals", () => (process._kill || process.kill)(process.pid, 0));
+shut("connect", () => net.connect(9, "127.0.0.1"));
+shut("listen", () => net.createServer().listen(0, "127.0.0.1"));
+if (net._createServerHandle) shut("socket handle", () => net._createServerHandle("127.0.0.1", 0, 4));
+const udp = dgram.createSocket("udp4"), state = udp[Object.getOwnPropertySymbols(udp).find((x) => String(x).includes("state"))];
+shut("datagram", () => udp.send("x", 9, "127.0.0.1"));
+shut("datagram handle", () => state.handle.bind("127.0.0.1", 0, 0));
+shut("lookup", () => dns.lookup("localhost", () => {}));
+shut("resolver", () => new dns.Resolver().resolveTxt("localhost", () => {}));
+shut("resolver handle", () => new dns.Resolver()._handle.setServers([]));
+if (open.length) console.log("open: " + open.join(", "));
+process.exit(open.length ? 3 : 0);`;
 const RUNNABLE = /\.(?:[cm]?js|[cm]?ts)$/i;
 const SNAPSHOT_MAX = 16 * 1024 * 1024;
 
@@ -169,14 +187,16 @@ export class NodePermissionBackend implements SandboxBackend {
   readonly cost = "free" as const;
   private readonly node: string;
   private readonly nodeVersion: string;
+  private readonly preload: string;
   private readonly limiter: RunLimiter;
   private readonly memory: MemoryProbe;
   private readonly pollMs: number;
   private readonly quotaBytes: (ws: Workspace) => number;
   private checked?: BackendStatus;
 
-  constructor(o: { limiter?: RunLimiter; memoryProbe?: MemoryProbe; pollMs?: number; node?: string; quotaBytes?: (ws: Workspace) => number; nodeVersion?: string } = {}) {
+  constructor(o: { limiter?: RunLimiter; memoryProbe?: MemoryProbe; pollMs?: number; node?: string; quotaBytes?: (ws: Workspace) => number; nodeVersion?: string; preload?: string } = {}) {
     this.node = o.node ?? process.execPath;
+    this.preload = o.preload ?? PRELOAD;
     this.nodeVersion = o.nodeVersion ?? process.versions.node;
     this.limiter = o.limiter ?? new RunLimiter();
     this.memory = o.memoryProbe ?? defaultMemoryProbe;
@@ -187,12 +207,14 @@ export class NodePermissionBackend implements SandboxBackend {
   status(): BackendStatus {
     if (this.checked) return this.checked;
     if (!permissionModelPatched(this.nodeVersion)) return (this.checked = { state: "unsupported", reason: `Node ${this.nodeVersion} is not safe for the permission sandbox (CVE-2025-55130: crafted symlinks escape it, fixed in 24.13.0 and 25.3.0); update Node to 24.13.0 or newer.` });
-    if (!fs.existsSync(PRELOAD)) return (this.checked = { state: "failed", reason: "The sandbox preload file is missing." });
-    // One real probe: a sandboxed process must be refused a read outside its folder.
-    const probe = spawnSync(this.node, ["--permission", `--allow-fs-read=${path.dirname(PRELOAD)}`, "-e", "try{require('fs').readdirSync(require('path').parse(process.cwd()).root);process.exit(3)}catch(e){process.exit(e.code==='ERR_ACCESS_DENIED'?0:4)}"], { env: process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}, windowsHide: true, timeout: 15_000 });
+    if (!fs.existsSync(this.preload)) return (this.checked = { state: "failed", reason: "The sandbox preload file is missing." });
+    // One real probe: a sandboxed process must be refused a read outside its folder, and every known way to the network.
+    const probe = spawnSync(this.node, ["--permission", `--allow-fs-read=${path.dirname(this.preload)}`, "--import", pathToFileURL(this.preload).href, "-e", PROBE], {
+      env: process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}, windowsHide: true, timeout: 15_000,
+    });
     this.checked = probe.status === 0
       ? { state: "available", reason: "Node permission sandbox: workspace files only, no network, no child processes." }
-      : { state: "failed", reason: `The permission probe did not confine the process (status ${probe.status}).` };
+      : { state: "failed", reason: `The permission probe did not confine the process (status ${probe.status}${String(probe.stdout ?? "").trim() ? `: ${String(probe.stdout).trim().slice(0, 200)}` : ""}).` };
     return this.checked;
   }
 
