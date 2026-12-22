@@ -24,7 +24,7 @@ function decodeEntities(text: string): string {
  */
 export function cutElements(html: string, names: readonly string[]): { kept: string; removed: string[] } {
   const lower = html.toLowerCase();
-  const open = new RegExp(`<(${names.join("|")})(?![\\w-])`, "gi");
+  const open = new RegExp(`<(${names.join("|")})(?![\\w:-])`, "gi");
   const unclosed = new Set<string>(); // no closing tag of this name is left, so none is looked for again
   const removed: string[] = [];
   const kept: string[] = [];

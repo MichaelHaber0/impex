@@ -46,6 +46,28 @@ export const sectionSchema = z.discriminatedUnion("type", [
 ]);
 export type Section = z.infer<typeof sectionSchema>;
 
+interface JsonShape { type?: string; const?: unknown; enum?: unknown[]; properties?: Record<string, JsonShape>; required?: string[]; items?: JsonShape; oneOf?: JsonShape[]; anyOf?: JsonShape[] }
+const shapeOf = (s: JsonShape): string => {
+  if (s.enum) return s.enum.join("|");
+  if (s.type === "array") return `[${shapeOf(s.items ?? {}) || "text"}]`;
+  if (s.type === "object") return `{ ${Object.entries(s.properties ?? {}).map(([k, v]) => { const of = shapeOf(v); return `${k}${s.required?.includes(k) ? "" : "?"}${of ? `: ${of}` : ""}`; }).join(", ")} }`;
+  return s.type === "boolean" ? "true|false" : s.type === "integer" || s.type === "number" ? "number" : "";
+};
+
+/**
+ * The fields of each section type in one line each, read from the schema itself so they cannot drift (E-1285). Nothing told
+ * the model these: live it guessed the names one refused build after another.
+ */
+export function sectionFields(types?: ReadonlySet<string>): string[] {
+  const all = (z.toJSONSchema(sectionSchema, { io: "input" }) as JsonShape);
+  return (all.oneOf ?? all.anyOf ?? []).flatMap((s) => {
+    const { type, id: _id, title: _title, sample: _sample, ...rest } = s.properties ?? {};
+    const name = String(type?.const ?? type?.enum?.[0]);
+    if (types && !types.has(name)) return [];
+    return [`${name}: ${shapeOf({ type: "object", properties: rest, required: s.required ?? [] }).slice(2, -2)}`];
+  });
+}
+
 export const pageSchema = z.object({
   slug: z.string().max(40).refine((s) => s === "" || slugRe.test(s), "lowercase words joined by '-', or empty for the home page"),
   title: text(80),

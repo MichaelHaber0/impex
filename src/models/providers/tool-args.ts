@@ -68,6 +68,42 @@ export function parseToolArgs(raw: unknown): unknown {
   return raw;
 }
 
+/**
+ * JSON a model wrote as text for a tool that checks every field afterwards (a site spec): repaired as above, and a closing
+ * bracket that closes nothing is dropped (live, two complete website specs were refused for one brace too many, E-1287).
+ * Text that ends before its brackets are closed was cut off and stays refused. Not for tool arguments in general: there a
+ * dropped bracket could move a value to another field unseen.
+ */
+export function parseLooseJson(text: string): { ok: true; value: unknown } | { ok: false; why: string } {
+  const first = parseToolArgs(text);
+  if (typeof first !== "string") return { ok: true, value: first };
+  const mended = mend(text.trim());
+  const open: string[] = [];
+  let out = "", inString = false;
+  for (let i = 0; i < mended.length; i++) {
+    const ch = mended[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === "\\") out += mended[++i] ?? "";
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{" || ch === "[") open.push(ch === "{" ? "}" : "]");
+    else if (ch === "}" || ch === "]") {
+      if (open.at(-1) !== ch) continue;
+      open.pop();
+    }
+    out += ch;
+  }
+  if (!inString && open.length === 0) {
+    const r = tryParse(out);
+    if (r.ok) return r;
+  }
+  try { JSON.parse(text); } catch (e) { return { ok: false, why: (e as Error).message }; }
+  return { ok: false, why: "it is text" };
+}
+
 /** A call's arguments for the wire: always a JSON object string, whatever was stored in the history. */
 export function toolArguments(input: unknown): string {
   if (input === undefined || input === null) return "{}";

@@ -19,7 +19,8 @@ import { describePlan, planSite } from "./kinds.ts";
 import { renderSite } from "./render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
-import { featuresOf, lostFeatures, specProblems, specSchema, type Features, type Spec } from "./spec.ts";
+import { parseLooseJson } from "../models/providers/tool-args.ts";
+import { featuresOf, lostFeatures, sectionFields, specProblems, specSchema, type Features, type Spec } from "./spec.ts";
 
 export const SITE_GROUP = "site";
 export const SITE_DESCRIPTION = "website and web app builder";
@@ -62,6 +63,8 @@ After publishing, set \`baseUrl\` in the site spec and rebuild so canonical link
 Before publishing, read every page once: the facts, prices and claims are yours to confirm, and any section marked "Sample content" must be replaced.
 `;
 
+const FIELDS_HEAD = "The fields of each section type (? = may be left out; every section also takes title?, id?, sample?: true|false; no other fields). The home page has slug \"\"; the page with slug \"about\" is linked as about.html:";
+
 export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const mine: TenantWorkspaces = o.store.forTenant(o.tenant);
   const ports = o.previewPorts ?? [];
@@ -78,6 +81,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     const hit = mine.list().find((m) => m.status === "active" && m.title === title);
     return hit ? mine.get(hit.id)! : mine.create({ title, objective: `Build and test: ${title}` });
   };
+  // The site each conversation built last in a folder (E-1286). A rebuild that leaves the workspace out and changes the
+  // site's name opened a new, empty workspace: live one site ended up scattered over three of them, none complete.
+  const lastBuilt = new Map<string, { id: string; name: string }>();
   const siteDir = (dir: string): string => cleanRelative(dir);
   const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir).split("/"));
 
@@ -88,7 +94,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     risk: "read_only",
     group: SITE_GROUP,
     input: z.object({ request: z.string().min(3).max(2000).describe("What the owner asked for, in their words.") }).strict(),
-    async run({ request }) { return describePlan(planSite(request), request); },
+    async run({ request }) { return `${describePlan(planSite(request), request)}\n\n${FIELDS_HEAD}\n${sectionFields().join("\n")}`; },
   };
 
   // ---------------------------------------------------------------- build
@@ -101,21 +107,44 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     contained: true,
     group: SITE_GROUP,
     input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }.") , removed: z.string().max(300).optional().describe("Only when the owner asked to take a page or the form out: say so in a sentence. Otherwise a build that loses a page or a form the last build had is flagged and site_check fails it until it is back.")}).strict(),
-    async run(i): Promise<string | ToolOutput> {
+    async run(i, ctx): Promise<string | ToolOutput> {
       // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
       let given: unknown = i.spec;
-      if (typeof given === "string") { try { given = JSON.parse(given); } catch { return { text: "The spec is not valid, nothing was written:\n- (spec): it must be an object, not text; send the spec as JSON object fields, not as a string.", failed: true }; } }
+      if (typeof given === "string") {
+        const read = parseLooseJson(given);
+        if (!read.ok) return { text: `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`, failed: true };
+        given = read.value;
+      }
       const parsed = specSchema.safeParse(given);
       if (!parsed.success) {
         const lines = parsed.error.issues.slice(0, 12).map((e) => `- ${e.path.join(".") || "(spec)"}: ${e.message}`);
-        return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
+        // The fields of the section types that were wrong (all of them when a type itself is unknown), so the next spec can be right.
+        const wrong = new Set<string>();
+        for (const e of parsed.error.issues) {
+          const at = e.path.indexOf("sections");
+          if (at < 0 || typeof e.path[at + 1] !== "number") continue;
+          const section = e.path.slice(0, at + 2).reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Record<PropertyKey, unknown>)[k] : undefined), given);
+          wrong.add(String((section as { type?: unknown } | undefined)?.type));
+        }
+        const fields = wrong.size ? sectionFields(wrong) : [];
+        const shown = wrong.size > fields.length ? sectionFields() : fields;
+        return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
       }
       const spec: Spec = parsed.data;
-      const ws = find(i.workspace, `Site: ${spec.name}`.slice(0, 80));
       const dir = siteDir(i.dir);
+      const here = `${ctx.sessionId ?? ""}\n${dir}`;
+      const built = i.workspace ? undefined : lastBuilt.get(here);
+      const prior = built && mine.get(built.id)?.meta.status === "active" ? built : undefined;
+      if (prior && prior.name !== spec.name) {
+        return { text: `Nothing was written: this conversation already built "${prior.name}" in ${dir} of workspace ${prior.id}. To change that site, its name included, send workspace "${prior.id}" with the whole spec. For a different site, use another dir.`, failed: true };
+      }
+      const ws = find(i.workspace ?? prior?.id, `Site: ${spec.name}`.slice(0, 80));
       const credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
       const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`), stock: new Set(credits.map((c) => c.file)) });
       if (problems.length) return { text: `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, failed: true };
+      lastBuilt.delete(here);
+      lastBuilt.set(here, { id: ws.meta.id, name: spec.name });
+      if (lastBuilt.size > 200) lastBuilt.delete(lastBuilt.keys().next().value as string);
       const out = renderSite(spec, { now: now(), credits });
       // Files written before and no longer generated (a page dropped from the spec) are removed.
       let previous: string[] = [];

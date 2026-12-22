@@ -2,6 +2,8 @@
 // a feed is written by others, so everything returned is plain text with markup removed, cut to a length, and the tool
 // that returns it marks its output untrusted.
 
+import { cutElements } from "../shared/html.ts";
+
 export interface FeedItem {
   kind: "article" | "event" | "task";
   title: string;
@@ -27,7 +29,7 @@ export function decodeEntities(s: string): string {
 export function plain(s: string, max = 400): string {
   const noCdata = s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
   // Entities are decoded first so that an escaped tag ("&lt;p&gt;") is removed like a real one.
-  const text = decodeEntities(decodeEntities(noCdata)).replace(/<(?:script|style)[\s\S]*?<\/(?:script|style)>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const text = cutElements(decodeEntities(decodeEntities(noCdata)), ["script", "style"]).kept.replace(/<[^<>]*>/g, " ").replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -38,13 +40,11 @@ function tag(block: string, name: string): string | undefined {
 
 export function parseXmlFeed(xml: string): FeedItem[] {
   const items: FeedItem[] = [];
-  for (const m of xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)) {
-    const b = m[1]!;
+  for (const b of cutElements(xml, ["item"]).removed) {
     const title = tag(b, "title"), link = tag(b, "link"), date = tag(b, "pubDate") ?? tag(b, "dc:date"), body = tag(b, "description") ?? tag(b, "content:encoded");
     items.push({ kind: "article", title: plain(title ?? "(no title)", 200), ...(date ? { when: isoOf(plain(date)) } : {}), ...(link ? { link: plain(link, 500) } : {}), ...(body ? { text: plain(body) } : {}) });
   }
-  for (const m of xml.matchAll(/<entry(?:\s[^>]*)?>([\s\S]*?)<\/entry>/gi)) {
-    const b = m[1]!;
+  for (const b of cutElements(xml, ["entry"]).removed) {
     const title = tag(b, "title"), date = tag(b, "updated") ?? tag(b, "published"), body = tag(b, "summary") ?? tag(b, "content");
     const link = /<link\b[^>]*\bhref=["']([^"']+)["']/i.exec(b)?.[1];
     items.push({ kind: "article", title: plain(title ?? "(no title)", 200), ...(date ? { when: isoOf(plain(date)) } : {}), ...(link ? { link: decodeEntities(link) } : {}), ...(body ? { text: plain(body) } : {}) });

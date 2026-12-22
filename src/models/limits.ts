@@ -453,7 +453,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
         // answer, E-1282): the word is not worth more tries than IMPEX's own count. A second request refused while the
         // first word still holds says nothing new. The longer wait is IMPEX's guess, so it is not held as the provider's word.
         const own = Math.min(MINUTE_BACKOFF_MS * 2 ** (s.streak - 1), 300_000);
-        if (window === "minute" && s.streak > 0 && s.restUntil <= t && own > ms) { ms = own; hard = false; }
+        if (window === "minute" && s.streak > 0 && s.restUntil > 0 && s.restUntil <= t && own > ms) { ms = own; hard = false; }
       }
       else if (window === "day") ms = DAY_PROBE_MS;
       else {
