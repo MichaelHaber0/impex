@@ -175,10 +175,11 @@ let failures = 0;
 const check = (name: string, ok: boolean, detail = "") => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ` (${detail})` : ""}`); };
 /** Answers to a person's text with this marker (`re:` lists the texts an answer is for). */
 const answers = (p: Person, mark: string) => p.bubbles.filter((b) => new RegExp(`re:[^ ]*\\b${mark}\\b`).test(b.text)).length;
-const told = (p: Person, from: number) => p.bubbles.slice(from).filter((b) => /restarted|couldn't answer|Send it again/i.test(b.text)).length;
+const TOLD = /restarted|couldn't answer|Send it again/i;
+const told = (p: Person, from: number) => p.bubbles.slice(from).filter((b) => TOLD.test(b.text)).length;
 const seen = (p: Person) => p.bubbles.findLast((b) => b.text.startsWith("re:"))?.text.split("seen:")[1]?.replace(/\.$/, "").split(",") ?? [];
 const cards = (p: Person) => p.bubbles.filter((b) => b.type !== "text").length;
-const welcomes = (p: Person) => p.bubbles.filter((b) => /IMPEX/.test(b.text) && !b.text.startsWith("re:")).length;
+const welcomes = (p: Person) => p.bubbles.filter((b) => /IMPEX/.test(b.text) && !b.text.startsWith("re:") && !TOLD.test(b.text)).length;
 const foreign = () => people.some((p) => p.bubbles.some((b) => (b.text.match(MARK) ?? []).some((m) => m[1] !== String(p.n))));
 
 /** Leaves work unfinished in every way there is, then stops the release: a turn in progress, an answer Photon has not taken, a text sent while the line is down. */
@@ -254,7 +255,7 @@ try {
   text(p7, "please remember my code word p7mem");
   check("and can save something", await until(() => p7.bubbles.some((b) => /Saved/.test(b.text)), 30_000));
   check("who left stays disconnected", p4.bubbles.length === quiet);
-  check("nobody got a second welcome or contact card", [p1, p2, p5].every((p) => cards(p) === before.get(p)!.cards && welcomes(p) === before.get(p)!.welcomes + told(p, 0)), [p1, p2, p5].map((p) => `${cards(p)}/${before.get(p)!.cards}`).join(" "));
+  check("nobody got a second welcome or contact card", [p1, p2, p5].every((p) => cards(p) === before.get(p)!.cards && welcomes(p) === before.get(p)!.welcomes), [p1, p2, p5].map((p) => `${cards(p)}/${before.get(p)!.cards}`).join(" "));
   check("the reminder came once", came("p3rem") === 1);
   const saved = p3.bubbles.length;
   reminder("p3back");

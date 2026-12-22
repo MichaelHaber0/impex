@@ -42,4 +42,4 @@ person has their own.
 - A step interrupted after its file was sent may send that file twice.
 
 ## Way back
-`IMPEX_PUBLIC_CALLS=off` switches calls off. The older release ignores the two new tables; repeating jobs then wait.
+The call page needs `deploy/impex-public-call.caddy` in the public site; without it a call link answers 404. `IMPEX_PUBLIC_CALLS=off` switches calls off. The older release ignores the two new tables; repeating jobs then wait.
