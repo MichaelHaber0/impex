@@ -50,3 +50,9 @@ Date: 2026-12-13. Status: built (draft PR), real headless Chrome 158 on the clou
 ## Not done, on purpose
 - Flows are written by the model; the engine does not crawl every clickable thing (E-739).
 - No screen-reader run (E-739), no real devices, no visual-diff baseline.
+
+## 2026-12-22: page measurements are kept for unchanged files (E-1390)
+A check with flows reuses the page visits, accessibility tree and crawl of the last complete check when every file of the site has the
+same content (SHA-256), that part had no blocker or major finding, and it is under an hour old. File checks and flows always run. It is
+kept in memory only, never read from the workspace (a model could write there), and the report says so. A page part with a serious
+finding is always measured again.

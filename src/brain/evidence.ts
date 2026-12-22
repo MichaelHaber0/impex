@@ -243,6 +243,8 @@ export interface Evidence {
   unverifiedCode?: string;
   /** The answer says checks or tests passed and the record says otherwise (E-123). */
   falseClaim?: string;
+  /** That claim is about a website whose last check failed (E-1391): its sentences are worded differently. */
+  siteClaim?: true;
 }
 
 // "All tests pass", "Checks passed (19)", "unit-tested (7 cases) — all pass", "verified: it works". A claim that checks
@@ -255,6 +257,21 @@ const DENIES = /\b(?:not|never|\w+n['’]t|no longer)\s+(?:\w+\s+){0,2}?(?:pass(
 /** Sentences of the answer that say checks passed (and do not deny it in the same sentence). */
 export function claimsChecksPassed(answer: string): boolean {
   return answer.split(/(?<=[.!?])\s+|\n+/).some((sentence) => CLAIMS_PASSED.test(sentence) && !DENIES.test(sentence));
+}
+
+// "Your site is fully built, tested, and verified", "ready to publish", "all flows work": what is said of a website that passed
+// (E-1391). "I tested it" alone is true of a failed check too, and a sentence that names what is wrong is not such a claim.
+const CLAIMS_SITE_OK = /\b(?:site|website|page|pages|form|flows?|layout|built|tested|checked|everything|fully|been|successfully)\b[^.\n!?]{0,80}\bverified\b|\bverified (?:across|on|at|in|that|with)\b|\b(?:fully|thoroughly|properly|completely|successfully) tested\b|\b(?:publish|production|launch)[- ]ready\b|\bready (?:to|for) (?:publish\w*|launch|go live|production|deploy\w*)\b|\b(?:everything|all (?:the |of the )?(?:pages|flows|forms|features|links|buttons)|(?:the |your )?(?:site|website|form)) (?:works?|passe[sd]|pass)\b|\bfully (?:functional|working)\b|\bno (?:remaining |known |outstanding |blocker or major )?(?:issues|problems|errors|blockers|findings)\b/i;
+const ADMITS = /\b(?:not|never|no longer|cannot|except|but|however|although|still|fail(?:ed|s|ing|ure)?|until|once|before|after you|unverified|untested|\w+n['’]t)\b/i;
+const siteOkClaim = (sentence: string) => (CLAIMS_SITE_OK.test(sentence) || CLAIMS_PASSED.test(sentence)) && !ADMITS.test(sentence) && !DENIES.test(sentence);
+
+/** The answer calls a website verified or passed while its newest full verdict in this task is a failed site_check. */
+function contradictedSite(steps: readonly StepRecord[], answer: string | undefined): string | undefined {
+  if (!answer) return undefined;
+  const last = steps.findLast((s) => s.tool === "site_check" && /^Result: (?:PASS|FAIL)\b/.test(s.output));
+  const failed = last && /^Result: FAIL\b[^\n]*?(\d+ blocker, \d+ major)/.exec(last.output);
+  if (!failed || !answer.split(/(?<=[.!?])\s+|\n+/).some(siteOkClaim)) return undefined;
+  return `The answer says the checks passed, but the last site_check failed (${failed[1]}).`;
 }
 
 const checkName = (s: StepRecord): string => {
@@ -294,10 +311,11 @@ export function taskEvidence(steps: readonly StepRecord[], answer?: string, repl
   const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
     : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
-  const falseClaim = contradictedClaim(steps, answer);
+  const site = contradictedSite(steps, answer);
+  const falseClaim = site ?? contradictedClaim(steps, answer);
   // What Michael declined is said in the note but is his decision, not work left undone.
   const open = unsettled.filter((u) => u.state !== "declined" && u.state !== "replaced");
-  return { ok: open.length === 0 && gate.ok && !falseClaim, unsettled, ...(gate.ok ? {} : { unverifiedCode: why }), ...(falseClaim ? { falseClaim } : {}) };
+  return { ok: open.length === 0 && gate.ok && !falseClaim, unsettled, ...(gate.ok ? {} : { unverifiedCode: why }), ...(falseClaim ? { falseClaim } : {}), ...(site ? { siteClaim: true as const } : {}) };
 }
 
 const line = (u: Unsettled) =>
@@ -323,8 +341,8 @@ export function evidenceNote(e: Evidence): string {
  * contradicts such a claim (E-325): a correction appended under a false "Verified: npm test passed" left the false
  * sentence first in the reply. Lines that become empty go; paragraph breaks stay single.
  */
-export function withoutPassClaims(answer: string): string {
-  const claims = (s: string) => CLAIMS_PASSED.test(s) && !DENIES.test(s);
+export function withoutPassClaims(answer: string, site = false): string {
+  const claims = site ? siteOkClaim : (s: string) => CLAIMS_PASSED.test(s) && !DENIES.test(s);
   const lines = answer.split("\n").map((line) => {
     if (!claims(line)) return line;
     const kept = line.split(/(?<=[.!?])\s+/).filter((s) => !claims(s)).join(" ");
@@ -383,10 +401,10 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
     if (account.length) leads.push(`What IMPEX's record of this task shows:\n${account.join("\n")}`);
   }
   if (e.falseClaim) {
-    body = withoutPassClaims(body);
+    body = withoutPassClaims(body, e.siteClaim);
     leads.push(`IMPEX's record of this task: ${e.falseClaim.replace(/^The answer says the checks passed, but /, "")} The sentence in the answer that said otherwise was taken out.`);
     // The lead says it: the note under the reply does not say it again (nor the code check's reason when the claim ends with it).
-    const { falseClaim: _said, unverifiedCode, ...rest } = e;
+    const { falseClaim: _said, siteClaim: _site, unverifiedCode, ...rest } = e;
     shown = unverifiedCode && !e.falseClaim.endsWith(`${unverifiedCode}.`) ? { ...rest, unverifiedCode } : rest;
   }
   if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel}) because no stronger model was available for this task. Where it differs from the list above, the list is right:\n\n${body}`;

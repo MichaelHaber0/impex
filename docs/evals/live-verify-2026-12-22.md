@@ -24,6 +24,13 @@ fixes `site_image` alone saved 2 of 3 pictures live there; the third was turned 
 then ran once more in the container on c686ee6 with every fix in: **PASS** (1,335 s, 2 of 3 specs refused, 5 checks, the last PASS, form and
 navigation flows passed, zip delivered), without pictures: `auto` asks before `site_image` once the web was read, and nobody answered (E-1298).
 
+## The owner's PC again, with PR 192 (main 58890260)
+Research **PASS** (314 s, 11 web reads). Website **FAIL**: the row gave up after its 30 minutes; the task ended after 3,124 s as "incomplete".
+Pictures and credits worked this time. 98 model calls (979 s), 18 site checks (1,271 s), about 780 s of waiting for rate limits. One major
+finding was left in the last 16 checks: the wholesale form was never tested, because each flow named a control the page does not have
+("Send Message", "Submit Inquiry", "textarea", an option) and the refusal did not say which ones it has (E-1299); each guess cost a whole
+check (E-1390). The reply then called the site "fully built, tested, and verified" (E-1391). IMPEX's own record said incomplete.
+
 ## What it says
 - The faults were IMPEX's own in every failed run, not only weak models: refusals that did not say what was accepted, a check that
   repeated itself, an error word read as proof, a right answer discarded.

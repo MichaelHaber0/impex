@@ -344,7 +344,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   thrown by a click), Chrome's accessibility tree (not a screen reader), a fresh browser context per flow, `site_image` (free, licensed
   Wikimedia Commons pictures with credits; a busy search is waited for or answered from a category; alone it saved 2 of 3 live), a build that loses a page or form the last one had is warned about and
   failed by `site_check` until it is back, a model's own form must be exercised by a flow, `custom.css` colour names the design system
-  does not define are a major finding, and the spec may be sent as a JSON string.
+  does not define are a major finding, and the spec may be sent as a JSON string. A flow that names a control wrongly is told the names
+  the page has, an untested form comes with a flow to copy, and other flows on unchanged files rerun without measuring the pages again (E-1299, E-1390).
 - Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):
   `bizops_competitors` (price and headline changes between two visits), `bizops_pricing`, `bizops_inventory`, `bizops_orders`,
   `bizops_suppliers`, `bizops_reconcile`: deterministic, integer cents, read a CSV or JSON in a workspace and write a report there; they

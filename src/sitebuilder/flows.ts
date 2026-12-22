@@ -46,15 +46,37 @@ const FIND = String.raw`(kind, t) => {
   if (/^css:/i.test(t) || /^[#.\[]/.test(t)) {
     try { const list = Array.from(document.querySelectorAll(t.replace(/^css:/i, ''))).filter(vis); if (list.length) return list[0]; } catch (e) {}
   }
+  // No name fits: a selector that starts with a tag ('textarea', 'input[name="email"]') is taken too (E-1299).
+  const bySelector = (among) => { if (!/^(?:input|textarea|select|button|a)(?:$|[\[.#:])/i.test(t)) return null; try { return among.find((e) => e.matches(t)) || null; } catch (e) { return null; } };
   const nameOf = (e) => low(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('alt') || '');
   if (kind === 'field') {
     const fields = Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true]')).filter(vis);
     const byLabel = (e) => { const ls = e.labels ? Array.from(e.labels).map((l) => low(l.innerText)) : []; const aria = low(e.getAttribute('aria-label')); const lb = e.getAttribute('aria-labelledby'); const lt = lb ? low(lb.split(/\s+/).map((i) => (document.getElementById(i) || {}).innerText || '').join(' ')) : ''; return [...ls, aria, lt, low(e.getAttribute('placeholder')), low(e.getAttribute('name')), low(e.id)]; };
-    return fields.find((e) => byLabel(e).some((x) => x === want)) || fields.find((e) => byLabel(e).some((x) => x && x.includes(want))) || null;
+    return fields.find((e) => byLabel(e).some((x) => x === want)) || fields.find((e) => byLabel(e).some((x) => x && x.includes(want))) || bySelector(fields) || null;
   }
   const clickable = Array.from(document.querySelectorAll('a[href],button,[role=button],[role=link],[role=tab],[role=menuitem],summary,input[type=submit],input[type=button],label,[onclick]')).filter(vis);
-  return clickable.find((e) => nameOf(e) === want) || clickable.find((e) => nameOf(e).includes(want)) || null;
+  return clickable.find((e) => nameOf(e) === want) || clickable.find((e) => nameOf(e).includes(want)) || bySelector(clickable) || null;
 }`;
+
+/**
+ * What the page really has, said with a target that was not found (E-1299): on the owner's PC the model guessed a button's
+ * name eight times, at 80 seconds a check, because the refusal never said which names exist.
+ */
+async function namesHere(p: PageSession, kind: "click" | "field"): Promise<string> {
+  const r = await p.evaluate<{ at: string; names: string[]; more: number }>(`(() => {
+    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width >= 1 && r.height >= 1 && getComputedStyle(e).visibility !== 'hidden'; };
+    const say = (s) => (s || '').toString().replace(/\\s+/g, ' ').trim().slice(0, 50);
+    const q = (s) => Array.from(document.querySelectorAll(s)).filter(vis);
+    const els = ${kind === "field"}
+      ? q('input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select').map((e) => say((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.name || e.id))
+      : [...q('form button,form input[type=submit]'), ...q('button,[role=button],input[type=submit],input[type=button]'), ...q('main a[href]'), ...q('a[href]')].map((e) => say(e.innerText || e.getAttribute('aria-label') || e.value));
+    const names = [...new Set(els.filter(Boolean))];
+    return { at: location.pathname + location.hash, names: names.slice(0, 12), more: Math.max(0, names.length - 12) };
+  })()`).catch(() => undefined);
+  if (!r) return "";
+  const what = kind === "field" ? "fields" : "buttons and links";
+  return r.names.length ? ` The ${what} on ${r.at} are: ${r.names.map((n) => `"${n}"`).join(", ")}${r.more ? ` and ${r.more} more` : ""}.` : ` ${r.at} has no visible ${what}.`;
+}
 
 async function locate(p: PageSession, kind: "click" | "field", t: string): Promise<{ x: number; y: number; covered: boolean; name: string; nav: boolean } | undefined> {
   return await p.evaluate<{ x: number; y: number; covered: boolean; name: string; nav: boolean } | undefined>(`(() => { const find = ${FIND}; const el = find(${JSON.stringify(kind)}, ${JSON.stringify(t)}); if (!el) return undefined; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); window.__impexTarget = el; const a = el.closest && el.closest('a[href]'); const tg = a ? String(a.getAttribute('target') || '').toLowerCase() : ''; const nav = a ? (!/^(#|javascript:|mailto:|tel:)/i.test(String(a.getAttribute('href') || '').trim()) && !a.hasAttribute('download') && (tg === '' || tg === '_self')) : (!!el.form && ((el.tagName === 'BUTTON' && el.type === 'submit') || (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'image')))); return { x, y, nav, covered: !!hit && hit !== el && !el.contains(hit) && !hit.contains(el), name: (el.innerText || el.getAttribute('aria-label') || el.value || el.tagName).toString().replace(/\\s+/g, ' ').trim().slice(0, 40) }; })()`);
@@ -102,14 +124,14 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
     case "reload": { await p.reload(); return "Reloaded."; }
     case "click": {
       const at = await locate(p, "click", s.target);
-      if (!at) throw new Error(`No visible control named "${s.target}".`);
+      if (!at) throw new Error(`No visible control named "${s.target}".${await namesHere(p, "click")}`);
       if (at.covered) throw new Error(`Something covers "${at.name}" (an overlay or a layout bug): a visitor could not click it.`);
       await click(p, at.x, at.y); await quiet(p, mark, at.nav);
       return `Clicked "${at.name}".`;
     }
     case "type": {
       const at = await locate(p, "field", s.target);
-      if (!at) throw new Error(`No visible field named "${s.target}" (its label, placeholder or name).`);
+      if (!at) throw new Error(`No visible field named "${s.target}" (its label, placeholder or name).${await namesHere(p, "field")}`);
       if (at.covered) throw new Error(`Something covers the field "${s.target}".`);
       await click(p, at.x, at.y);
       await p.evaluate(`(() => { const el = window.__impexTarget; el.focus(); if (el.select) el.select(); return true; })()`);
@@ -120,13 +142,13 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
       return `Typed ${s.text.length} characters into "${s.target}"${s.submit ? " and pressed Enter" : ""}.`;
     }
     case "select": {
-      const ok = await p.evaluate<string>(`(() => { const find = ${FIND}; const el = find('field', ${JSON.stringify(s.target)}); if (!el || el.tagName !== 'SELECT') return 'No list named "' + ${JSON.stringify(s.target)} + '".'; const want = ${JSON.stringify(s.option.toLowerCase())}; const o = Array.from(el.options).find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want) || Array.from(el.options).find((o) => o.text.toLowerCase().includes(want)); if (!o) return 'No option "' + ${JSON.stringify(s.option)} + '".'; el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return ''; })()`);
-      if (ok) throw new Error(ok);
+      const ok = await p.evaluate<string>(`(() => { const find = ${FIND}; const el = find('field', ${JSON.stringify(s.target)}); if (!el || el.tagName !== 'SELECT') return 'No list named "' + ${JSON.stringify(s.target)} + '".'; const want = ${JSON.stringify(s.option.toLowerCase())}; const o = Array.from(el.options).find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want) || Array.from(el.options).find((o) => o.text.toLowerCase().includes(want)); if (!o) return 'No option "' + ${JSON.stringify(s.option)} + '". The options are: ' + Array.from(el.options).slice(0, 12).map((x) => '"' + x.text.trim().slice(0, 50) + '"').join(', ') + '.'; el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return ''; })()`);
+      if (ok) throw new Error(ok.startsWith("No list") ? ok + await namesHere(p, "field") : ok);
       await quiet(p, mark); return `Chose "${s.option}" in "${s.target}".`;
     }
     case "check": {
       const at = await locate(p, "field", s.target) ?? await locate(p, "click", s.target);
-      if (!at) throw new Error(`No checkbox named "${s.target}".`);
+      if (!at) throw new Error(`No checkbox named "${s.target}".${await namesHere(p, "field")}`);
       const now = await p.evaluate<boolean>(`!!(window.__impexTarget && (window.__impexTarget.checked || (window.__impexTarget.control && window.__impexTarget.control.checked)))`);
       if (now !== (s.on ?? true)) { await click(p, at.x, at.y); await quiet(p, mark, at.nav); }
       return `${s.on === false ? "Unchecked" : "Checked"} "${s.target}".`;
@@ -179,7 +201,7 @@ export async function runFlow(p: PageSession, base: string, flow: Flow, viewport
     try { result.steps.push({ index: i + 1, do: s.do, ok: true, detail: await runStep(p, base, s) }); }
     catch (e) {
       result.ok = false;
-      result.steps.push({ index: i + 1, do: s.do, ok: false, detail: (e as Error).message.slice(0, 300) });
+      result.steps.push({ index: i + 1, do: s.do, ok: false, detail: (e as Error).message.slice(0, 900) });
       result.failShot = await p.screenshot().catch(() => undefined) as Buffer | undefined;
       break;
     }

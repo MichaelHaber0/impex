@@ -21,6 +21,8 @@ export interface CheckOptions {
   /** Root-relative pages to open (default: every page, up to maxPages). */
   pages?: string[] | undefined;
   flows?: Flow[] | undefined;
+  /** The page part of an earlier complete check of exactly these files (same kind): only the file checks and the flows run (E-1390). */
+  measured?: Measured | undefined;
   /** Findings the caller already knows (a feature an earlier build had and this one lost, E-881). */
   known?: Finding[] | undefined;
   /** Where screenshots and the report go (default: nowhere on disk). */
@@ -45,6 +47,12 @@ export interface CheckOptions {
   crawl?: boolean | { maxPages?: number; maxClicksPerPage?: number; budgetMs?: number } | undefined;
   /** The accessibility-tree check (E-739); default on. A check without it is not complete. */
   a11yTree?: boolean | undefined;
+}
+
+/** What a complete check measured in the browser apart from the flows. Good only for the very same files. */
+export interface Measured {
+  findings: Finding[]; pages: PageResult[]; look: SiteReport["look"]; screenshots: SiteReport["screenshots"];
+  crawl?: CrawlSummary | undefined; axPages: string[]; readouts: string[]; at: number;
 }
 
 export interface PageResult {
@@ -77,6 +85,8 @@ export interface SiteReport {
   /** Pictures for the model to look at (main page at the narrowest and the widest viewport). */
   look: Array<{ label: string; png: Buffer }>;
   durationMs: number;
+  /** For a later check of the same files; only after a complete check whose pages had no blocker and no major finding. */
+  measured?: Measured | undefined;
   /** The task was stopped during the check: the result is partial and never a pass. */
   stopped?: boolean | undefined;
   /** The automatic crawl: what it covered and what its bounds left out. */
@@ -153,12 +163,14 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const staticInfo = checkStatic(site, findings, { kind: o.kind });
   for (const f of o.known ?? []) findings.add(f);
   const untested = (pages: string[]) => pages.filter((pg) => !(o.flows ?? []).some((f) => exercisesForm(f, pg)));
+  const ready = (pages: string[]) => pages.slice(0, 2).flatMap((pg) => staticInfo.flowFor.get(pg) ?? []).map((f) => ` A flow with this form's own names, to pass in flows: ${f.slice(0, 1800)}`).join("");
   const formsLeft = untested(staticInfo.forms);
   const readyLeft = untested(staticInfo.readyForms);
-  if (formsLeft.length) findings.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." });
+  if (formsLeft.length) findings.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." + ready(formsLeft) });
   if (readyLeft.length) findings.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${readyLeft.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });
   const staticIds = new Map<string, Set<string>>();
   for (const f of findings.list) if (f.page) { const set = staticIds.get(f.page) ?? new Set<string>(); set.add(f.id); staticIds.set(f.page, set); }
+  const onPages = new Findings(); // what the page visits and the crawl find, apart from the files and the flows
   const viewports = o.viewports?.length ? o.viewports : DEFAULT_VIEWPORTS;
   const allPages = site.pages.filter((p) => !/^404\.html?$/i.test(p));
   const pages = (o.pages?.length ? o.pages : allPages.slice(0, o.maxPages ?? 20));
@@ -170,6 +182,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   let verification: SiteReport["verification"] = "static";
   let stopped = Boolean(o.signal?.aborted);
   let crawl: CrawlSummary | undefined;
+  let pagesDone = false;
   const axPages: string[] = [];
   const readouts: string[] = [];
   const reportDir = o.reportDir ? path.resolve(o.reportDir) : undefined;
@@ -206,7 +219,13 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
       halt();
       const page = await browser.newPage();
       verification = "browser";
-      for (const file of pages) {
+      const was = o.measured;
+      if (was) {
+        for (const f of was.findings) onPages.add(f);
+        results.push(...was.pages); look.push(...was.look); shots.push(...was.screenshots); axPages.push(...was.axPages); readouts.push(...was.readouts); crawl = was.crawl;
+        notes.push(`The files are the same as at the last complete check (${Math.max(1, Math.round((t0 - was.at) / 60_000))} min ago), so its page measurements and crawl stand; the flows and the file checks ran again.`);
+      }
+      for (const file of was ? [] : pages) {
         halt();
         const url = `${preview.url}/${file === "index.html" ? "" : file}`;
         const pr: PageResult = { file, status: 0 };
@@ -216,7 +235,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
           const first = vp === viewports[0];
           const v = await page.visit(url, vp, { throttle: vp.mobile && first, shots: { viewport: true, full: vp.name === "mobile" || vp.name === "desktop" } });
           pr.status ||= v.status;
-          visitFindings(v, file, vp, findings, { isHome });
+          visitFindings(v, file, vp, onPages, { isHome });
           save(`${slug(file)}-${vp.name}-${vp.width}`, v.shot, file, viewportLabel(vp), "viewport");
           save(`${slug(file)}-${vp.name}-${vp.width}-full`, v.fullShot, file, viewportLabel(vp), "full");
           if (isHome && v.shot && (vp === viewports[0] || vp === viewports[viewports.length - 1] || vp.name === "desktop")) look.push({ label: `${file} at ${viewportLabel(vp)}`, png: v.shot });
@@ -227,7 +246,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         // dark mode, desktop: text contrast and a picture
         const dk = viewports.find((x) => x.name === "desktop") ?? viewports[viewports.length - 1]!;
         const dv = await page.visit(url, dk, { dark: true, shots: { viewport: isHome } });
-        visitFindings(dv, file, dk, findings, { dark: true });
+        visitFindings(dv, file, dk, onPages, { dark: true });
         if (isHome) save(`${slug(file)}-dark-${dk.width}`, dv.shot, file, `${viewportLabel(dk)} dark`, "viewport");
         halt();
         // keyboard, and the accessibility tree (E-739) on the same light desktop load
@@ -236,14 +255,14 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
           const nav = await page.navigate(url);
           if (!nav.error) {
             if (o.a11yTree !== false) {
-              try { const ax = await axAudit(page); axFindings(ax, file, findings, { already: staticIds.get(file), viewport: viewportLabel(dk), isApp: site.files.has("assets/app.js") }); axPages.push(file); if (!readouts.length || file === "index.html") { readouts.length = 0; readouts.push(file, ...ax.readout); } }
+              try { const ax = await axAudit(page); axFindings(ax, file, onPages, { already: staticIds.get(file), viewport: viewportLabel(dk), isApp: site.files.has("assets/app.js") }); axPages.push(file); if (!readouts.length || file === "index.html") { readouts.length = 0; readouts.push(file, ...ax.readout); } }
               catch (e) { if (o.signal?.aborted) throw e; notes.push(`The accessibility tree of ${file} could not be read: ${(e as Error).message.slice(0, 120)}`); }
             }
             const walk = await page.focusWalk(30);
             const bad = walk.steps.filter((s) => !s.visibleIndicator);
-            if (bad.length) findings.add({ id: "focus-invisible", severity: "major", category: "a11y", page: file, viewport: viewportLabel(dk), message: `${bad.length} of ${walk.steps.length} controls show nothing when reached by keyboard (${bad.slice(0, 3).map((s) => `"${s.name || s.sel}"`).join(", ")}): a keyboard user cannot tell where they are.`, where: bad[0]!.sel, fix: "Do not remove the outline: use :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }." });
-            if (walk.trapped) findings.add({ id: "keyboard-trap", severity: "blocker", category: "a11y", page: file, viewport: viewportLabel(dk), message: "The keyboard focus gets stuck: Tab does not move on.", fix: "Find the element that keeps focus (a modal or script) and let focus leave it." });
-            if (walk.controls > 0 && walk.steps.length === 0) findings.add({ id: "focus-none", severity: "major", category: "a11y", page: file, message: "Tab never reaches any control.", fix: "Check tabindex and that controls are real links and buttons." });
+            if (bad.length) onPages.add({ id: "focus-invisible", severity: "major", category: "a11y", page: file, viewport: viewportLabel(dk), message: `${bad.length} of ${walk.steps.length} controls show nothing when reached by keyboard (${bad.slice(0, 3).map((s) => `"${s.name || s.sel}"`).join(", ")}): a keyboard user cannot tell where they are.`, where: bad[0]!.sel, fix: "Do not remove the outline: use :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }." });
+            if (walk.trapped) onPages.add({ id: "keyboard-trap", severity: "blocker", category: "a11y", page: file, viewport: viewportLabel(dk), message: "The keyboard focus gets stuck: Tab does not move on.", fix: "Find the element that keeps focus (a modal or script) and let focus leave it." });
+            if (walk.controls > 0 && walk.steps.length === 0) onPages.add({ id: "focus-none", severity: "major", category: "a11y", page: file, message: "Tab never reaches any control.", fix: "Check tabindex and that controls are real links and buttons." });
           }
         } catch (e) { if (o.signal?.aborted) throw e; notes.push(`Keyboard walk on ${file} did not run: ${(e as Error).message.slice(0, 120)}`); }
         results.push(pr);
@@ -257,22 +276,23 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         try { r = await runFlow(fp, preview.url, flow, viewports); } finally { await fp.closeAndWait().catch(() => {}); }
         flowResults.push({ name: r.name, viewport: r.viewport, ok: r.ok, steps: r.steps, errors: r.errors });
         save(`flow-${slug(r.name)}-failed`, r.failShot, "flow", r.viewport, "flow");
-        if (!r.ok) { const bad = r.steps.find((s) => !s.ok); findings.add({ id: "flow-failed", severity: "major", category: "functional", page: `flow: ${r.name}`, viewport: r.viewport, message: `Step ${bad?.index} (${bad?.do}) failed: ${bad?.detail}`, fix: "Fix the behaviour so a visitor can do this, or correct the flow if it is wrong." }); }
+        if (!r.ok) { const bad = r.steps.find((s) => !s.ok); findings.add({ id: "flow-failed", severity: "major", category: "functional", page: `flow: ${r.name}`, viewport: r.viewport, message: `Step ${bad?.index} (${bad?.do}) failed: ${bad?.detail}`, fix: /^No (?:visible |option |list |checkbox )/.test(bad?.detail ?? "") ? "Use one of the names listed in the flow, or build the control if a visitor needs it. Do not drop the flow." : "Fix the behaviour so a visitor can do this, or correct the flow if it is wrong." }); }
         for (const e of r.errors.slice(0, 3)) findings.add({ id: "console-error", severity: "major", category: "functional", page: `flow: ${r.name}`, message: e.slice(0, 220), fix: "Open the page, repeat the steps and fix the error." });
       }
       // The automatic crawl (E-739): every reachable page, every safe control, at the mobile and the desktop width.
-      if (o.crawl !== false) {
+      if (o.crawl !== false && !was) {
         halt();
         const c = typeof o.crawl === "object" ? o.crawl : {};
         const widths = viewports.filter((v) => v.name === "mobile" || v.name === "desktop");
         try {
-          crawl = await crawlSite(() => browser!.newPage({ isolated: true }), { base: preview.url, seeds: o.pages?.length ? pages : allPages, viewports: widths.length ? widths : [viewports[0]!], maxPages: c.maxPages ?? Math.max(30, allPages.length), maxClicksPerPage: c.maxClicksPerPage, budgetMs: c.budgetMs, signal: o.signal }, findings);
-          if (crawl.limited.length) findings.add({ id: "crawl-limited", severity: "minor", category: "completeness", message: `The automatic crawl did not cover everything: ${crawl.limited.slice(0, 3).join("; ")}.`, fix: "Check the rest with flows, or split the site; a check with a limited crawl is not complete." });
+          crawl = await crawlSite(() => browser!.newPage({ isolated: true }), { base: preview.url, seeds: o.pages?.length ? pages : allPages, viewports: widths.length ? widths : [viewports[0]!], maxPages: c.maxPages ?? Math.max(30, allPages.length), maxClicksPerPage: c.maxClicksPerPage, budgetMs: c.budgetMs, signal: o.signal }, onPages);
+          if (crawl.limited.length) onPages.add({ id: "crawl-limited", severity: "minor", category: "completeness", message: `The automatic crawl did not cover everything: ${crawl.limited.slice(0, 3).join("; ")}.`, fix: "Check the rest with flows, or split the site; a check with a limited crawl is not complete." });
         } catch (e) {
           if (e instanceof CrawlStopped || o.signal?.aborted) throw new CheckStopped();
           notes.push(`The automatic crawl stopped: ${(e as Error).message.slice(0, 160)}.`);
         }
       }
+      pagesDone = !notes.length; // a note here is a part that did not run
     } catch (e) {
       if (e instanceof CheckStopped || o.signal?.aborted) {
         stopped = true;
@@ -294,6 +314,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   if (shotsLeftOut) notes.push(`${shotsLeftOut} screenshot(s) were not saved (the workspace's space or the ${Math.round(maxShotBytes / 1e6)} MB screenshot limit); the checks themselves ran.`);
   if (verification === "browser" && o.a11yTree !== false) notes.push(SCREEN_READER_DISCLAIMER);
 
+  for (const f of onPages.list) findings.add(f);
   const list = sortFindings(findings.list);
   const counts = count(list);
   const ok = passes(list) && !stopped;
@@ -308,8 +329,10 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
     viewports: viewports.map(viewportLabel), flows: flowResults, screenshots: shots, notes, look, durationMs: Date.now() - t0,
     ...(stopped ? { stopped: true } : {}), ...(crawl ? { crawl } : {}), a11yTree: { pages: axPages, ran: axDone && axPages.length > 0, ...(readouts.length > 1 ? { readout: readouts.slice(1), readoutPage: readouts[0]! } : {}) }, ...(shotsLeftOut ? { screenshotsLeftOut: shotsLeftOut } : {}),
   };
-  void staticInfo;
-  if (reportDir || o.saveFile) { writeOut("site-report.json", JSON.stringify({ ...report, look: undefined }, null, 2)); writeOut("site-report.md", reportMarkdown(report)); }
+  // Only a clean page part is kept: a slow or broken page must be measured again, not remembered.
+  if (complete && o.measured) report.measured = o.measured;
+  else if (complete && pagesDone && passes(onPages.list)) report.measured = { findings: [...onPages.list], pages: results, look, screenshots: shots.filter((s) => s.kind !== "flow"), crawl, axPages, readouts, at: t0 };
+  if (reportDir || o.saveFile) { writeOut("site-report.json", JSON.stringify({ ...report, look: undefined, measured: undefined }, null, 2)); writeOut("site-report.md", reportMarkdown(report)); }
   return report;
 }
 

@@ -2,6 +2,7 @@
 // by words ("build me a website"), so the always-sent tool list stays small. All of it happens inside a project workspace
 // (files under files/, reports under reports/site/); nothing leaves the computer: the preview listens on 127.0.0.1 only,
 // the test browser can reach nothing else, and packaging makes a ZIP, it does not publish. Publishing is the owner's.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { makeZip } from "../workspace/artifacts.ts";
 import type { CapabilityRegistry } from "../workspace/capabilities.ts";
 import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
-import { checkSite, type SiteReport } from "./check.ts";
+import { checkSite, type Measured, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, handWrittenCredits, parseCredits, sealProblems, siteImageTool } from "./images.ts";
 import { scanSite } from "./check-static.ts";
 import { lineOf } from "./findings.ts";
@@ -231,9 +232,12 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
 
   // ---------------------------------------------------------------- check
   let busy = false;
+  // The page part of the last complete check of each site, kept in memory with a digest of the files it measured (E-1390):
+  // a second check that only tries another flow took the full 80 seconds again, 18 times in one task on the owner's PC.
+  const measured = new Map<string, { digest: string; part: Measured }>();
   const check: Tool<{ workspace: string; dir: string; flows?: unknown; pages?: string[] | undefined; kind?: string | undefined; staticOnly?: boolean | undefined; viewports?: Array<"mobile" | "tablet" | "desktop" | "wide"> | undefined }> = {
     name: "site_check",
-    description: "Test a built site or app like a strict reviewer: opens every page in a real headless browser at mobile 360, tablet 768, desktop 1280 and wide 1920 (plus dark mode and a keyboard walk), measures overflow, text contrast, broken pictures, tap targets, text size, overlap, empty bands, console errors, failed requests, load speed on emulated Slow 4G and layout shift, reads every page's source (labels, alt text, headings, links, files, security), runs your flows (click, type, expect) for behaviour, each in a fresh private browser context, then crawls every reachable page by itself at mobile and desktop width, clicking every safe control (dead buttons, dead links, click errors), and reads the browser's accessibility tree (names, headings, landmarks, labels; automated, not a screen-reader pass). Returns findings with fixes, screenshots, and writes reports/site/site-report.md. PASS means no blocker and no major finding. Re-run after every fix. Without Chrome only the file checks run, and it says so.",
+    description: "Test a built site or app like a strict reviewer: opens every page in a real headless browser at mobile 360, tablet 768, desktop 1280 and wide 1920 (plus dark mode and a keyboard walk), measures overflow, text contrast, broken pictures, tap targets, text size, overlap, empty bands, console errors, failed requests, load speed on emulated Slow 4G and layout shift, reads every page's source (labels, alt text, headings, links, files, security), runs your flows (click, type, expect) for behaviour, each in a fresh private browser context, then crawls every reachable page by itself at mobile and desktop width, clicking every safe control (dead buttons, dead links, click errors), and reads the browser's accessibility tree (names, headings, landmarks, labels; automated, not a screen-reader pass). Returns findings with fixes, screenshots, and writes reports/site/site-report.md. PASS means no blocker and no major finding. Re-run after every fix; when only the flows changed it takes seconds. Without Chrome only the file checks run, and it says so.",
     risk: "reversible",
     contained: true,
     timeoutMs: 15 * 60_000,
@@ -262,7 +266,13 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const spa = scanSite(root).files.has("assets/app.js");
         // The report and its screenshots live in the workspace and count toward its quota (E-741): the last run's files are
         // removed first, screenshots are saved only while room is left for the report, and every write goes through ws.write.
-        for (const f of ws.list("reports/site")) if (/\.(?:png|json|md)$/i.test(f.path)) ws.remove(f.path);
+        const place = `${ws.id}/${dir}`, digest = digestOf(root, i.kind);
+        const had = measured.get(place);
+        const whole = !i.pages && !i.viewports && !i.staticOnly;
+        const keep = whole && flows?.length && digest !== undefined && had?.digest === digest && Date.now() - had.part.at < 60 * 60_000
+          && had.part.screenshots.every((s) => ws.exists(`reports/site/${s.file}`)) ? had.part : undefined;
+        const kept = new Set(keep?.screenshots.map((s) => `reports/site/${s.file}`));
+        for (const f of ws.list("reports/site")) if (/\.(?:png|json|md)$/i.test(f.path) && !kept.has(f.path)) ws.remove(f.path);
         const room = 256 * 1024;
         const saveFile = (name: string, data: Buffer | string): boolean => {
           const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.length;
@@ -275,7 +285,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: `${byHand.length ? `Not saved by site_image: ${byHand.slice(0, 6).join(", ")}. Editing credits.json cannot fix that. Run site_build again with a spec that leaves these pictures out (it then removes them), or that uses a picture site_image saves now.` : ""}${altered.length > byHand.length ? `${byHand.length ? " For the others: put" : "Put"} assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image.` : ""}` });
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
-        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
+        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
+        // Kept only if nothing changed while it was measured; a partial check of the same files leaves the older one alone.
+        if (r.measured && digest !== undefined && digestOf(root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
+        else if (had && had.digest !== digest) measured.delete(place);
         if (r.stopped) {
           ws.record("attempted", `Site check of ${dir}/ (stopped)`, { evidence: "the task was stopped during the check; the browser was closed", by: "tool" });
           return { text: `Stopped: the task was stopped during the site check, so the browser was closed and nothing is called tested. Partial findings so far: ${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor.`, failed: true };
@@ -355,6 +368,15 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
 
   o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
   return [plan, build, preview, check, pack, siteImageTool({ mine, group: SITE_GROUP, now, ...(o.pause ? { pause: o.pause } : {}) })];
+}
+
+/** One digest of everything a check opens: every file's name and content, and the kind. None when the scan left files out. */
+function digestOf(root: string, kind: string | undefined): string | undefined {
+  const site = scanSite(root);
+  if (site.truncated || site.skipped.length) return undefined;
+  const h = createHash("sha256").update(`${kind ?? ""}\0`);
+  try { for (const rel of site.files.keys()) h.update(`${rel}\0`).update(createHash("sha256").update(fs.readFileSync(path.join(root, ...rel.split("/")))).digest()); } catch { return undefined; }
+  return h.digest("hex");
 }
 
 /** The modification time of a workspace file, in ms. */
