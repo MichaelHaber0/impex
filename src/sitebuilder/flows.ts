@@ -62,8 +62,8 @@ const FIND = String.raw`(kind, t) => {
  * What the page really has, said with a target that was not found (E-1299): on the owner's PC the model guessed a button's
  * name eight times, at 80 seconds a check, because the refusal never said which names exist.
  */
-async function namesHere(p: PageSession, kind: "click" | "field"): Promise<string> {
-  const r = await p.evaluate<{ at: string; names: string[]; more: number }>(`(() => {
+async function namesHere(p: PageSession, kind: "click" | "field", wanted: string): Promise<string> {
+  const r = await p.evaluate<{ at: string; names: string[]; more: number; hidden: boolean; width: number }>(`(() => {
     const vis = (e) => { const r = e.getBoundingClientRect(); return r.width >= 1 && r.height >= 1 && getComputedStyle(e).visibility !== 'hidden'; };
     const say = (s) => (s || '').toString().replace(/\\s+/g, ' ').trim().slice(0, 50);
     const q = (s) => Array.from(document.querySelectorAll(s)).filter(vis);
@@ -71,11 +71,15 @@ async function namesHere(p: PageSession, kind: "click" | "field"): Promise<strin
       ? q('input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select').map((e) => say((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.name || e.id))
       : [...q('form button,form input[type=submit]'), ...q('button,[role=button],input[type=submit],input[type=button]'), ...q('main a[href]'), ...q('a[href]')].map((e) => say(e.innerText || e.getAttribute('aria-label') || e.value));
     const names = [...new Set(els.filter(Boolean))];
-    return { at: location.pathname + location.hash, names: names.slice(0, 12), more: Math.max(0, names.length - 12) };
+    const want = say(${JSON.stringify(wanted)}).toLowerCase();
+    const hidden = Array.from(document.querySelectorAll('button,a[href],[role=button],input,textarea,select')).some((e) => !vis(e) && [e.textContent, e.getAttribute('aria-label'), e.labels && e.labels[0] && e.labels[0].textContent].some((x) => say(x).toLowerCase() === want));
+    return { at: location.pathname + location.hash, names: names.slice(0, 12), more: Math.max(0, names.length - 12), hidden, width: innerWidth };
   })()`).catch(() => undefined);
   if (!r) return "";
   const what = kind === "field" ? "fields" : "buttons and links";
-  return r.names.length ? ` The ${what} on ${r.at} are: ${r.names.map((n) => `"${n}"`).join(", ")}${r.more ? ` and ${r.more} more` : ""}.` : ` ${r.at} has no visible ${what}.`;
+  // The menu button of a phone, looked for at desktop width: the control is there, the flow runs at the wrong width.
+  const why = r.hidden ? ` It is on the page but hidden at this width (${r.width}px)${r.width > 700 ? ': if it is the menu button of small screens, give this flow viewport: "mobile"' : ""}.` : "";
+  return why + (r.names.length ? ` The ${what} on ${r.at} are: ${r.names.map((n) => `"${n}"`).join(", ")}${r.more ? ` and ${r.more} more` : ""}.` : ` ${r.at} has no visible ${what}.`);
 }
 
 async function locate(p: PageSession, kind: "click" | "field", t: string): Promise<{ x: number; y: number; covered: boolean; name: string; nav: boolean } | undefined> {
@@ -124,14 +128,14 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
     case "reload": { await p.reload(); return "Reloaded."; }
     case "click": {
       const at = await locate(p, "click", s.target);
-      if (!at) throw new Error(`No visible control named "${s.target}".${await namesHere(p, "click")}`);
+      if (!at) throw new Error(`No visible control named "${s.target}".${await namesHere(p, "click", s.target)}`);
       if (at.covered) throw new Error(`Something covers "${at.name}" (an overlay or a layout bug): a visitor could not click it.`);
       await click(p, at.x, at.y); await quiet(p, mark, at.nav);
       return `Clicked "${at.name}".`;
     }
     case "type": {
       const at = await locate(p, "field", s.target);
-      if (!at) throw new Error(`No visible field named "${s.target}" (its label, placeholder or name).${await namesHere(p, "field")}`);
+      if (!at) throw new Error(`No visible field named "${s.target}" (its label, placeholder or name).${await namesHere(p, "field", s.target)}`);
       if (at.covered) throw new Error(`Something covers the field "${s.target}".`);
       await click(p, at.x, at.y);
       await p.evaluate(`(() => { const el = window.__impexTarget; el.focus(); if (el.select) el.select(); return true; })()`);
@@ -143,12 +147,12 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
     }
     case "select": {
       const ok = await p.evaluate<string>(`(() => { const find = ${FIND}; const el = find('field', ${JSON.stringify(s.target)}); if (!el || el.tagName !== 'SELECT') return 'No list named "' + ${JSON.stringify(s.target)} + '".'; const want = ${JSON.stringify(s.option.toLowerCase())}; const o = Array.from(el.options).find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want) || Array.from(el.options).find((o) => o.text.toLowerCase().includes(want)); if (!o) return 'No option "' + ${JSON.stringify(s.option)} + '". The options are: ' + Array.from(el.options).slice(0, 12).map((x) => '"' + x.text.trim().slice(0, 50) + '"').join(', ') + '.'; el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return ''; })()`);
-      if (ok) throw new Error(ok.startsWith("No list") ? ok + await namesHere(p, "field") : ok);
+      if (ok) throw new Error(ok.startsWith("No list") ? ok + await namesHere(p, "field", s.target) : ok);
       await quiet(p, mark); return `Chose "${s.option}" in "${s.target}".`;
     }
     case "check": {
       const at = await locate(p, "field", s.target) ?? await locate(p, "click", s.target);
-      if (!at) throw new Error(`No checkbox named "${s.target}".${await namesHere(p, "field")}`);
+      if (!at) throw new Error(`No checkbox named "${s.target}".${await namesHere(p, "field", s.target)}`);
       const now = await p.evaluate<boolean>(`!!(window.__impexTarget && (window.__impexTarget.checked || (window.__impexTarget.control && window.__impexTarget.control.checked)))`);
       if (now !== (s.on ?? true)) { await click(p, at.x, at.y); await quiet(p, mark, at.nav); }
       return `${s.on === false ? "Unchecked" : "Checked"} "${s.target}".`;

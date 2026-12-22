@@ -78,13 +78,18 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
     wrong("field", { do: "type", target: "Company", text: "x" }),
     wrong("option", { do: "select", target: "Roast", option: "Espresso & Batch Brew" }),
     wrong("selector", { do: "type", target: "textarea", text: "x" }, { do: "type", target: 'input[name="email"]', text: "a@example.com" }, { do: "click", target: "Request wholesale prices" }),
+    { name: "menu at desktop", steps: [{ do: "click", target: "Menu" }] },
+    { name: "menu on a phone", viewport: "mobile", steps: [{ do: "click", target: "Menu" }, { do: "expect", text: "Wholesale" }] },
   ] });
   const full = Date.now() - t;
   assert.match(first.text, /No visible control named "Send Message"\. The buttons and links on \/ are: "Request wholesale prices"/);
   assert.match(first.text, /No visible field named "Company"[^\n]*The fields on \/ are: "Cafe name", "Your email", "Roast[^"]*", "Notes"/);
   assert.match(first.text, /No option "Espresso & Batch Brew"\. The options are: "Choose one", "House Espresso", "Filter"/);
   assert.match(first.text, /Flow "selector" \(desktop\): passed/, "a selector that starts with a tag is understood");
-  assert.match(first.text, /Result: FAIL \(0 blocker, 3 major/, first.text);
+  assert.match(first.text, /No visible control named "Menu"\. It is on the page but hidden at this width \(1280px\): [^\n]*viewport: "mobile"/);
+  assert.match(first.text, /Flow "menu on a phone" \(mobile\): passed/);
+  assert.doesNotMatch(first.text, /"Send Message"\. It is on the page/);
+  assert.match(first.text, /Result: FAIL \(0 blocker, 4 major/, first.text);
   assert.doesNotMatch(first.text, /files are the same/);
 
   t = Date.now();
