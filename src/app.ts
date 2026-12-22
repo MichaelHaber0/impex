@@ -31,7 +31,7 @@ import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
 import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
-import { groupsFor } from "./brain/intent.ts";
+import { groupsFor, wantsOwnFolder } from "./brain/intent.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
 import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
@@ -1520,6 +1520,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     grants, // IMPEX may edit its own memory without asking
     autonomy,
     preload: (objective) => groupsFor(objective, tools.groups()),
+    // "Your workspace" is his folder; the group of that name is a separate store (E-1542). Without his folder it is the right place.
+    groupMisfit: (group, objective) => group === WORKSPACE_GROUP && hostOn && wantsOwnFolder(objective)
+      ? `the "${WORKSPACE_GROUP}" tools are IMPEX's own separate sandbox; files made there do not land in the user's folder. His workspace folder is ${path.resolve("workspace")}: write there with write_code or edit_code and test with run_checks, which you already have. Load this group again only if the job needs a sandbox, a Word, Excel, PowerPoint, PDF or ZIP file, or a website.`
+      : undefined,
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),

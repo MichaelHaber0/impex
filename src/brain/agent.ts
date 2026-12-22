@@ -174,6 +174,8 @@ export interface TaskOptions {
   onRecord?: (record: TaskRecord) => void;
   /** Tool groups to load before the first model call, worked out from Michael's words (ADR-0021). */
   preload?: (objective: string) => string[];
+  /** Why a group the model asks for is probably the wrong one for this request. Said instead of loading it, once a group. */
+  groupMisfit?: (group: string) => string | undefined;
   /** Pictures Michael attached to this request. */
   images?: ImagePart[];
   /**
@@ -594,6 +596,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
+  const advised = new Set<string>(); // groups the model was told once are probably the wrong ones (E-1542)
   let groupOrder: string[][] | undefined;
   const activate = (call: ToolCall): boolean => {
     const g = call.name === LOAD_TOOLS ? (call.input as { group?: unknown } | null)?.group : opts.tools.groupOf(call.name);
@@ -1441,6 +1444,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (call.name === LOAD_TOOLS) {
           const g = (call.input as { group?: unknown } | null)?.group;
           const group = opts.tools.groups().find((x) => x.name === g);
+          const misfit = group && !active.has(group.name) && !advised.has(group.name) ? opts.groupMisfit?.(group.name) : undefined;
+          if (group && misfit) {
+            advised.add(group.name);
+            const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: true, output: "", latencyMs: 0 };
+            addStep(step);
+            opts.onStep?.(step);
+            newMessages.push({ role: "tool", text: `Not loaded: ${misfit}`, toolCallId: call.id });
+            continue;
+          }
           if (group && activate(call)) specs = buildSpecs();
           const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: Boolean(group), output: "", latencyMs: 0 };
           addStep(step);

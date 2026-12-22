@@ -244,6 +244,8 @@ export interface OrchestratorOptions {
   preload?: (objective: string) => string[];
   /** More of the prompt for a task that will use these tool groups (e.g. how to work on code). */
   groupPrompt?: (groups: string[]) => string;
+  /** Why a tool group is probably the wrong one for this request; the model is told once instead of getting it. */
+  groupMisfit?: (group: string, objective: string) => string | undefined;
   /** Personality settings or getter. */
   personality?: PersonalitySettings | (() => PersonalitySettings);
   /**
@@ -465,6 +467,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(deep ? { deep: true } : {}),
           ...(opts.now ? { now: opts.now } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
+          ...(opts.groupMisfit ? { groupMisfit: (group: string) => opts.groupMisfit!(group, query) } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
