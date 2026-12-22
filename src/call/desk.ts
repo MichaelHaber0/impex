@@ -54,6 +54,7 @@ interface Live {
   key: string; chat: string; line: CallLine; from: number; seen: number;
   events: CallEvent[]; seq: number; heard: number;
   push?: ((e: CallEvent) => void) | undefined;
+  gone?: (() => void) | undefined;
   /** Says "I'm on it" when a request takes a while. */
   waiting: ReturnType<typeof setTimeout> | undefined;
   turns: number[]; speaks: number[];
@@ -90,6 +91,7 @@ export function createCallDesk(o: CallDeskOptions) {
     const unheard = l.events.filter((e) => e.type === "say" && e.id > l.heard).map((e) => e.text);
     if (unheard.length) text(l, `From our call, in case you missed it:\n${unheard.join("\n")}`);
     if (why !== "hung_up") l.push?.({ id: ++l.seq, type: "end", text: why === "too_long" ? "We've been on for an hour, so I ended the call. Text me \"call me\" to go on." : "The call ended." });
+    l.gone?.(); // whatever the reason, no connection outlives its call
     o.logger.info("call_ended", { why, seconds: Math.round((now() - l.from) / 1000), sentences: l.seq });
   }
 
@@ -181,11 +183,13 @@ export function createCallDesk(o: CallDeskOptions) {
           l.heard = Math.max(l.heard, Math.min(id, l.seq));
           l.events = l.events.filter((e) => e.id > l.heard);
         },
-        /** Connects the page; events after `after` that it has not confirmed are sent again. Returns the way to disconnect. */
-        listen(after: number, push: (e: CallEvent) => void): () => void {
+        /** Connects the page (`gone` closes its connection); events after `after` that it has not confirmed are sent again. Returns the way to disconnect. */
+        listen(after: number, push: (e: CallEvent) => void, gone?: () => void): () => void {
+          l.gone?.(); // one page at a time: the connection this one replaces is closed, not left open
           l.push = push;
+          l.gone = gone;
           for (const e of l.events) if (e.id > after) push(e);
-          return () => { if (l.push === push) l.push = undefined; };
+          return () => { if (l.push === push) { l.push = undefined; l.gone = undefined; } };
         },
         hangUp: () => end("hung_up", l),
       };

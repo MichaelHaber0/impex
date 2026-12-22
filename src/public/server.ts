@@ -53,6 +53,8 @@ interface Options {
   installer?: string;
   /** The public iMessage line (ADR-0112 pilot, in git since ADR-0283): absent unless the operator configured it; its own webhook path and Photon project. */
   imessage?: IMessagePilot;
+  /** The call page of the iMessage line and its endpoints under /call (ADR-0345); false when the path is not one of them. */
+  calls?: (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>;
   /** The conversation layer for active lines (imessage-os.ts): read marks, typing, aggregation, stop, tracked sends. */
   imessageOs?: { ingest(bytes: Buffer, headers: IncomingMessage["headers"]): number; kick(): Promise<unknown>; close(): void };
   /**
@@ -174,6 +176,11 @@ export function publicServer(o: Options) {
       const source = o.trustProxy && loopback && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer;
       if (o.mail?.inbound && path === "/api/email/inbound") return await o.mail.inbound(req, res, source);
       if (o.mail?.photon && path === "/api/email/photon") return await o.mail.photon(req, res, source);
+      if (o.calls && (path === "/call" || path.startsWith("/call/"))) {
+        // Guessing a link's 256-bit key is hopeless; this keeps one address from using up the page's opens for everyone.
+        if (path === "/call/open" && !rate([{ key: `call-open:${accounts.blind(source)}`, max: 20, window: 60_000 }], clock())) throw new HttpError(429, "Too many tries. Wait a minute.");
+        if (await o.calls(req, res, url)) return;
+      }
       if (o.platform && path.startsWith("/admin/")) { if (!await o.platform.handle(req, res, path, source)) throw new HttpError(404, "Not found."); return; }
       if (req.method === "GET") {
         const asset = staticFiles.get(path);

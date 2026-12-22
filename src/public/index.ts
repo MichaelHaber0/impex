@@ -119,10 +119,11 @@ const line = photon ? createIMessageLine({
   capacity: integer("IMPEX_PUBLIC_IMESSAGE_CAPACITY", FREE_CAPACITY, FREE_CAPACITY),
   testHandles: (env.IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES ?? "").split(",").map((h) => h.trim()).filter(Boolean),
   accounts, platform, dbFile: resolve(accountPath, "..", "imessage-os.sqlite"), cardUrl: landingOrigin ?? origin.origin,
+  ...(env.IMPEX_PUBLIC_CALLS === "off" ? {} : { callOrigin: landingOrigin ?? origin.origin }),
   log: (event, data) => console.error(event, data ? JSON.stringify(data).slice(0, 120) : ""),
 }) : undefined;
 const imessage = line?.imessage, imessageOs = line?.imessageOs;
-const { server, drained } = publicServer({ platform: platform.api, ...(imessage ? { imessage } : {}), ...(imessageOs ? { imessageOs } : {}), ...(landingOrigin ? { landingOrigin } : {}),
+const { server, drained } = publicServer({ platform: platform.api, ...(imessage ? { imessage } : {}), ...(imessageOs ? { imessageOs } : {}), ...(line?.callRoutes ? { calls: line.callRoutes } : {}), ...(landingOrigin ? { landingOrigin } : {}),
   accounts, assistant, origin: origin.origin, trustProxy: env.IMPEX_PUBLIC_TRUST_PROXY === "1",
   log: console.error,
   ...(mail && (mailSecrets.length || (photonBroker && photonProject)) ? { mail: {
@@ -142,6 +143,6 @@ const { server, drained } = publicServer({ platform: platform.api, ...(imessage 
   ...(whatsapp && whatsappNumber ? { whatsapp, whatsappNumber } : {}), ...(env.IMPEX_PUBLIC_INSTALLER ? { installer: env.IMPEX_PUBLIC_INSTALLER } : {}),
 });
 server.listen(port, "127.0.0.1", () => console.log(`Public IMPEX listening on loopback port ${port}.`));
-function stop() { server.close(async () => { await drained(); accounts.close(); billing.close(); }); }
+function stop() { line?.hangUp(); server.close(async () => { await drained(); accounts.close(); billing.close(); }); }
 process.once("SIGTERM", stop);
 process.once("SIGINT", stop);
