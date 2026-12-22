@@ -22,6 +22,7 @@ export const stepSchema = z.discriminatedUnion("do", [
     selector: z.string().max(200).optional(), count: z.number().int().min(0).max(1000).optional().describe("With selector: exactly this many match."),
     url: z.string().min(1).max(300).optional().describe("The address contains this."), title: z.string().min(1).max(200).optional(),
     value: z.object({ target, equals: z.string().max(500) }).strict().optional().describe("A field holds exactly this."),
+    sent: z.literal(true).optional().describe("The form just filled in was really sent."),
   }).strict(),
   z.object({ do: z.literal("reload") }).strict(),
 ]);
@@ -34,7 +35,12 @@ export type Step = z.infer<typeof stepSchema>;
 export type Flow = z.infer<typeof flowSchema>;
 
 export interface StepResult { index: number; do: string; ok: boolean; detail: string }
-export interface FlowResult { name: string; viewport: string; ok: boolean; steps: StepResult[]; errors: string[]; failShot?: Buffer }
+export interface FlowResult { name: string; viewport: string; ok: boolean; steps: StepResult[]; errors: string[]; failShot?: Buffer;
+  /** Paths of the pages whose form this flow filled in, really sent, and then looked at the result of (E-1394). */
+  sent: string[];
+  /** Forms it filled in and tried to send that did not go, and why. */
+  unsent: Array<{ page: string; why: string }>;
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -43,6 +49,9 @@ const FIND = String.raw`(kind, t) => {
   const vis = (e) => { const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false; } return true; };
   const low = (s) => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const want = low(t.replace(/^(text|label|css):/i, ''));
+  // A name that is there twice means the one in the form being filled in, not a link in the menu (E-1394).
+  const form = window.__impexTarget && window.__impexTarget.isConnected && window.__impexTarget.form;
+  const nearFirst = (list) => form ? [...list.filter((e) => e.form === form), ...list.filter((e) => e.form !== form)] : list;
   if (/^css:/i.test(t) || /^[#.\[]/.test(t)) {
     try { const list = Array.from(document.querySelectorAll(t.replace(/^css:/i, ''))).filter(vis); if (list.length) return list[0]; } catch (e) {}
   }
@@ -50,11 +59,11 @@ const FIND = String.raw`(kind, t) => {
   const bySelector = (among) => { if (!/^(?:input|textarea|select|button|a)(?:$|[\[.#:])/i.test(t)) return null; try { return among.find((e) => e.matches(t)) || null; } catch (e) { return null; } };
   const nameOf = (e) => low(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('alt') || '');
   if (kind === 'field') {
-    const fields = Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true]')).filter(vis);
+    const fields = nearFirst(Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true]')).filter(vis));
     const byLabel = (e) => { const ls = e.labels ? Array.from(e.labels).map((l) => low(l.innerText)) : []; const aria = low(e.getAttribute('aria-label')); const lb = e.getAttribute('aria-labelledby'); const lt = lb ? low(lb.split(/\s+/).map((i) => (document.getElementById(i) || {}).innerText || '').join(' ')) : ''; return [...ls, aria, lt, low(e.getAttribute('placeholder')), low(e.getAttribute('name')), low(e.id)]; };
     return fields.find((e) => byLabel(e).some((x) => x === want)) || fields.find((e) => byLabel(e).some((x) => x && x.includes(want))) || bySelector(fields) || null;
   }
-  const clickable = Array.from(document.querySelectorAll('a[href],button,[role=button],[role=link],[role=tab],[role=menuitem],summary,input[type=submit],input[type=button],label,[onclick]')).filter(vis);
+  const clickable = nearFirst(Array.from(document.querySelectorAll('a[href],button,[role=button],[role=link],[role=tab],[role=menuitem],summary,input[type=submit],input[type=button],label,[onclick]')).filter(vis));
   return clickable.find((e) => nameOf(e) === want) || clickable.find((e) => nameOf(e).includes(want)) || bySelector(clickable) || null;
 }`;
 
@@ -82,8 +91,8 @@ async function namesHere(p: PageSession, kind: "click" | "field", wanted: string
   return why + (r.names.length ? ` The ${what} on ${r.at} are: ${r.names.map((n) => `"${n}"`).join(", ")}${r.more ? ` and ${r.more} more` : ""}.` : ` ${r.at} has no visible ${what}.`);
 }
 
-async function locate(p: PageSession, kind: "click" | "field", t: string): Promise<{ x: number; y: number; covered: boolean; name: string; nav: boolean } | undefined> {
-  return await p.evaluate<{ x: number; y: number; covered: boolean; name: string; nav: boolean } | undefined>(`(() => { const find = ${FIND}; const el = find(${JSON.stringify(kind)}, ${JSON.stringify(t)}); if (!el) return undefined; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); window.__impexTarget = el; const a = el.closest && el.closest('a[href]'); const tg = a ? String(a.getAttribute('target') || '').toLowerCase() : ''; const nav = a ? (!/^(#|javascript:|mailto:|tel:)/i.test(String(a.getAttribute('href') || '').trim()) && !a.hasAttribute('download') && (tg === '' || tg === '_self')) : (!!el.form && ((el.tagName === 'BUTTON' && el.type === 'submit') || (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'image')))); return { x, y, nav, covered: !!hit && hit !== el && !el.contains(hit) && !hit.contains(el), name: (el.innerText || el.getAttribute('aria-label') || el.value || el.tagName).toString().replace(/\\s+/g, ' ').trim().slice(0, 40) }; })()`);
+async function locate(p: PageSession, kind: "click" | "field", t: string): Promise<{ x: number; y: number; covered: boolean; name: string; nav: boolean; sends: boolean } | undefined> {
+  return await p.evaluate<{ x: number; y: number; covered: boolean; name: string; nav: boolean; sends: boolean } | undefined>(`(() => { const find = ${FIND}; const el = find(${JSON.stringify(kind)}, ${JSON.stringify(t)}); if (!el) return undefined; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); window.__impexTarget = el; const a = el.closest && el.closest('a[href]'); const tg = a ? String(a.getAttribute('target') || '').toLowerCase() : ''; const nav = a ? (!/^(#|javascript:|mailto:|tel:)/i.test(String(a.getAttribute('href') || '').trim()) && !a.hasAttribute('download') && (tg === '' || tg === '_self')) : (!!el.form && ((el.tagName === 'BUTTON' && el.type === 'submit') || (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'image')))); const real = (e) => (e.tagName === 'BUTTON' && e.type === 'submit') || (e.tagName === 'INPUT' && (e.type === 'submit' || e.type === 'image')); const sends = !!el.form && /^(BUTTON|INPUT)$/.test(el.tagName) && (real(el) || (el.type === 'button' && !Array.from(el.form.elements).some(real))); return { x, y, nav, sends, covered: !!hit && hit !== el && !el.contains(hit) && !hit.contains(el), name: (el.innerText || el.getAttribute('aria-label') || el.value || el.tagName).toString().replace(/\\s+/g, ' ').trim().slice(0, 40) }; })()`);
 }
 
 /**
@@ -96,6 +105,37 @@ async function quiet(p: PageSession, mark: number, expectNav = false): Promise<v
   if (expectNav) { const until = Date.now() + 1500; while (p.navMark() === mark && Date.now() < until) await sleep(25); }
   if (!await p.settle(mark)) throw new Error("The page this step opened did not finish loading in time.");
   await sleep(120);
+}
+
+/**
+ * What a flow did with forms (E-1394). A form counts as sent when the browser submitted it and no script cancelled that, or
+ * when what the page shows changed after a script took it over. The step's own words are not proof: a page's heading is there
+ * before and after a button that does nothing.
+ */
+interface Forms { filled: boolean; /** The last try to send a form: what the page showed just before it, and whether it went. */ last?: Attempt | undefined }
+interface Attempt { page: string; before: string; from: number; sent: boolean }
+const pageNow = (p: PageSession) => p.evaluate<{ page: string; text: string }>("({ page: location.pathname, text: (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim() })");
+
+/** Just before a step that sends a form: remember what the page shows. */
+async function sending(p: PageSession, forms: Forms): Promise<void> {
+  const now = await pageNow(p);
+  forms.last = { page: now.page, before: now.text, from: p.submissions.length, sent: false };
+}
+
+async function wasSent(p: PageSession, a: Attempt): Promise<boolean> {
+  if (a.sent) return true;
+  const made = p.submissions.slice(a.from);
+  // Whether a script cancelled it is told a moment later; a page that was left at once never tells, and was not cancelled.
+  for (let n = 0; n < 20 && made.some((s) => s.prevented === undefined); n++) await sleep(25);
+  if (made.some((s) => s.prevented !== true)) return a.sent = true;
+  const now = await pageNow(p).catch(() => undefined);
+  return a.sent = now !== undefined && now.text !== a.before;
+}
+
+async function whyUnsent(p: PageSession, a: Attempt): Promise<string> {
+  if (p.submissions.length > a.from) return "a script on the page cancelled the sending (preventDefault) and nothing on the page changed, so a visitor's message goes nowhere";
+  const invalid = await p.evaluate<string[]>(`(() => { const t = window.__impexTarget, form = t && t.form; if (!form) return []; return Array.from(form.elements).filter((e) => e.willValidate && !e.checkValidity()).slice(0, 5).map((e) => '"' + ((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.placeholder || e.name || e.id || e.tagName).replace(/\\s+/g, ' ').trim().slice(0, 50) + '" (' + e.validationMessage + (e.offsetParent === null ? ' This field is not visible, so nobody can fill it in.' : '') + ')'); })()`).catch(() => []);
+  return invalid.length ? `the browser refused it because of these fields: ${invalid.join(", ")}` : "the browser sent nothing and nothing on the page changed";
 }
 
 const KEY: Record<string, { code: string; vk: number; text?: string }> = {
@@ -113,7 +153,10 @@ async function click(p: PageSession, x: number, y: number): Promise<void> {
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await p.cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: type === "mouseMoved" ? 0 : 1 });
 }
 
-async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
+// Fields whose value is set, not typed letter by letter: the browser shows a picker there.
+const PICKED: Record<string, string> = { date: "2030-01-15", time: "12:00", "datetime-local": "2030-01-15T12:00", month: "2030-01", week: "2030-W03", color: "#336699", range: "5" };
+
+async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Promise<string> {
   const mark = p.navMark();
   switch (s.do) {
     case "goto": {
@@ -130,6 +173,7 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
       const at = await locate(p, "click", s.target);
       if (!at) throw new Error(`No visible control named "${s.target}".${await namesHere(p, "click", s.target)}`);
       if (at.covered) throw new Error(`Something covers "${at.name}" (an overlay or a layout bug): a visitor could not click it.`);
+      if (at.sends && forms.filled) await sending(p, forms);
       await click(p, at.x, at.y); await quiet(p, mark, at.nav);
       return `Clicked "${at.name}".`;
     }
@@ -137,10 +181,16 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
       const at = await locate(p, "field", s.target);
       if (!at) throw new Error(`No visible field named "${s.target}" (its label, placeholder or name).${await namesHere(p, "field", s.target)}`);
       if (at.covered) throw new Error(`Something covers the field "${s.target}".`);
+      const picked = await p.evaluate<{ type: string; ok: boolean } | null>(`(() => { const el = window.__impexTarget; if (el.tagName !== 'INPUT' || !${JSON.stringify(Object.keys(PICKED))}.includes(el.type)) return null; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, ${JSON.stringify(s.text)}); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return { type: el.type, ok: el.value !== '' || ${s.text === ""} }; })()`);
+      if (picked) {
+        if (!picked.ok) throw new Error(`The field "${s.target}" is a ${picked.type} field and does not take "${s.text.slice(0, 40)}": write it like ${PICKED[picked.type]}.`);
+        return `Set "${s.target}" to ${s.text}.`;
+      }
       await click(p, at.x, at.y);
       await p.evaluate(`(() => { const el = window.__impexTarget; el.focus(); if (el.select) el.select(); return true; })()`);
       if (s.text === "") await press(p, "Backspace"); else await p.cdp.send("Input.insertText", { text: s.text });
       const inForm = s.submit ? await p.evaluate<boolean>("!!(window.__impexTarget && window.__impexTarget.form)").catch(() => false) : false;
+      if (inForm) await sending(p, forms);
       if (s.submit) await press(p, "Enter");
       await quiet(p, mark, inForm);
       return `Typed ${s.text.length} characters into "${s.target}"${s.submit ? " and pressed Enter" : ""}.`;
@@ -159,6 +209,7 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
     }
     case "press": {
       const inForm = s.key === "Enter" ? await p.evaluate<boolean>("!!(document.activeElement && document.activeElement.form)").catch(() => false) : false;
+      if (inForm && forms.filled) await sending(p, forms);
       await press(p, s.key); await quiet(p, mark, inForm); return `Pressed ${s.key}.`;
     }
     case "wait": {
@@ -170,8 +221,15 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
       await sleep(s.ms ?? 300); return `Waited ${s.ms ?? 300} ms.`;
     }
     case "expect": {
-      if (s.text === undefined && s.absent === undefined && s.url === undefined && s.title === undefined && s.selector === undefined && !s.value) throw new Error("An expect step must check something: text, absent, selector, url, title or value.");
+      if (s.text === undefined && s.absent === undefined && s.url === undefined && s.title === undefined && s.selector === undefined && !s.value && !s.sent) throw new Error("An expect step must check something: text, absent, selector, url, title, value or sent.");
       const bad: string[] = [];
+      if (s.sent) {
+        const a = forms.last;
+        if (!a) throw new Error("No form was filled in and sent just before this step: type into its fields, click its button, then expect sent.");
+        const until = Date.now() + 4000; // a script may take a moment to answer
+        while (!await wasSent(p, a)) { if (Date.now() > until) throw new Error(`The form was not sent: ${await whyUnsent(p, a)}.`); await sleep(150); }
+        if (Object.keys(s).length === 2) return "The form was sent.";
+      }
       const page = await p.evaluate<{ text: string; url: string; title: string }>(`({ text: (document.body ? document.body.innerText : ''), url: location.href, title: document.title })`);
       const low = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
       if (s.text !== undefined && !low(page.text).includes(low(s.text))) bad.push(`the text "${s.text}" is not on the page`);
@@ -196,13 +254,24 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
 /** Run one flow from the site's home page. */
 export async function runFlow(p: PageSession, base: string, flow: Flow, viewports = DEFAULT_VIEWPORTS): Promise<FlowResult> {
   const vp: Viewport = viewports.find((v) => v.name === (flow.viewport ?? "desktop")) ?? viewports[0]!;
-  const result: FlowResult = { name: flow.name, viewport: vp.name, ok: true, steps: [], errors: [] };
+  const result: FlowResult = { name: flow.name, viewport: vp.name, ok: true, steps: [], errors: [], sent: [], unsent: [] };
   await p.emulate(vp);
   const start = flow.steps[0]?.do === "goto" ? undefined : await p.navigate(base + "/");
   if (start && (start.error || start.status >= 400)) { result.ok = false; result.steps.push({ index: 0, do: "start", ok: false, detail: start.error ?? `The home page answered ${start.status}.` }); return result; }
+  const forms: Forms = { filled: false };
+  const done = async (a: Attempt): Promise<void> => { if (!a.sent) result.unsent.push({ page: a.page, why: await whyUnsent(p, a) }); };
   for (let i = 0; i < flow.steps.length; i++) {
     const s = flow.steps[i]!;
-    try { result.steps.push({ index: i + 1, do: s.do, ok: true, detail: await runStep(p, base, s) }); }
+    const looks = s.do === "expect" || s.do === "wait", before = forms.last;
+    // The next thing is done: a form that has not gone by now did not go.
+    if (!looks && before) { await done(before); forms.last = undefined; }
+    try {
+      result.steps.push({ index: i + 1, do: s.do, ok: true, detail: await runStep(p, base, s, forms) });
+      if (s.do === "goto" || s.do === "reload") forms.filled = false;
+      if (s.do === "type" || s.do === "select" || s.do === "check") forms.filled = true;
+      // Tested means sent, and then looked at.
+      if (forms.last && await wasSent(p, forms.last) && s.do === "expect" && !result.sent.includes(forms.last.page)) result.sent.push(forms.last.page);
+    }
     catch (e) {
       result.ok = false;
       result.steps.push({ index: i + 1, do: s.do, ok: false, detail: (e as Error).message.slice(0, 900) });
@@ -210,11 +279,12 @@ export async function runFlow(p: PageSession, base: string, flow: Flow, viewport
       break;
     }
   }
+  if (forms.last && result.ok) await done(forms.last);
   result.errors = [...p.capture.errors];
   return result;
 }
 
-/** Whether a flow really fills in and submits a form (types or chooses, then submits, then expects something), and on which page. */
+/** Whether a flow is written to fill in and submit a form of that page and then expect something. Whether the form really went is `FlowResult.sent`. */
 export function exercisesForm(flow: Flow, page: string): boolean {
   const steps = flow.steps;
   const fill = steps.findIndex((s) => s.do === "type" || s.do === "select" || s.do === "check");

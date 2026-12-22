@@ -22,7 +22,11 @@ Format:
 - Changed: `sitebuilder/flows.ts` (a missed name lists the real ones; tag selectors), `check-static.ts` (a ready flow for an untested form), `check.ts` + `tools.ts` (page measurements kept for unchanged files, memory only, one hour, only when clean), `brain/evidence.ts` ("verified" about a site whose last check failed is taken out), `scripts/live-verify.ts` (a timeout says so).
 - Verified: `sitebuilder-form-retry.test.ts` fails on the code before and passes now (real headless Chrome); results of the full run and a live container run in the PR.
 - Not verified: the PC. The ready flow for a mailto form expects the page's heading, so it proves the form can be filled and sent without an error, not that mail arrives.
-- Open: E-1392 (a plan step marked done on a failed check), E-1298 (pictures unattended). Next free: E-1394, ADR 0336.
+- Open: E-1392 (a plan step marked done on a failed check), E-1298 (pictures unattended). Next free: E-1397, ADR 0336.
+- Independent review of 8287425 (another Claude thread; `qa/pr198-review/REVIEW.md` in the project files): five findings, all reproduced and
+  fixed: E-1394 (dead forms passed), E-1395 (false "verified"), E-1396 (too slow to measure passed), honest sentences deleted, and the browser's
+  60 s start allowance that `Page.navigate` cut to 30 s. One probe of it edited `assets/main.js`, which a website does not load; with the file
+  that is loaded the fault is the same. The live run below was before these fixes.
 - Live in the container with this code (keyless free models, `auto`, 4dfe009a): website **PASS** in 976 s, 4 site checks. One pass, not a
   rate; the quick recheck (E-1390) did not come up in it. Not run on the PC yet.
 - E-1393: the Windows check failed once because a just-started Chrome held its first request for 20 s. The page's time now counts from the

@@ -162,12 +162,6 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const site: SiteFiles = scanSite(root);
   const staticInfo = checkStatic(site, findings, { kind: o.kind });
   for (const f of o.known ?? []) findings.add(f);
-  const untested = (pages: string[]) => pages.filter((pg) => !(o.flows ?? []).some((f) => exercisesForm(f, pg)));
-  const ready = (pages: string[]) => pages.slice(0, 2).flatMap((pg) => staticInfo.flowFor.get(pg) ?? []).map((f) => ` A flow with this form's own names, to pass in flows: ${f.slice(0, 1800)}`).join("");
-  const formsLeft = untested(staticInfo.forms);
-  const readyLeft = untested(staticInfo.readyForms);
-  if (formsLeft.length) findings.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." + ready(formsLeft) });
-  if (readyLeft.length) findings.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${readyLeft.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });
   const staticIds = new Map<string, Set<string>>();
   for (const f of findings.list) if (f.page) { const set = staticIds.get(f.page) ?? new Set<string>(); set.add(f.id); staticIds.set(f.page, set); }
   const onPages = new Findings(); // what the page visits and the crawl find, apart from the files and the flows
@@ -179,6 +173,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const look: SiteReport["look"] = [];
   const results: PageResult[] = [];
   const flowResults: SiteReport["flows"] = [];
+  const ran: FlowResult[] = [];
   let verification: SiteReport["verification"] = "static";
   let stopped = Boolean(o.signal?.aborted);
   let crawl: CrawlSummary | undefined;
@@ -278,6 +273,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         const fp = await browser.newPage({ isolated: true });
         let r: FlowResult;
         try { r = await runFlow(fp, preview.url, flow, viewports); } finally { await fp.closeAndWait().catch(() => {}); }
+        ran.push(r);
         flowResults.push({ name: r.name, viewport: r.viewport, ok: r.ok, steps: r.steps, errors: r.errors });
         save(`flow-${slug(r.name)}-failed`, r.failShot, "flow", r.viewport, "flow");
         if (!r.ok) { const bad = r.steps.find((s) => !s.ok); findings.add({ id: "flow-failed", severity: "major", category: "functional", page: `flow: ${r.name}`, viewport: r.viewport, message: `Step ${bad?.index} (${bad?.do}) failed: ${bad?.detail}`, fix: /^No (?:visible |option |list |checkbox )/.test(bad?.detail ?? "") ? "Most likely the flow is wrong, not the site: use a name the page has. Leave out a step for something the request never asked for; keep the flow that tests a form." : "Fix the behaviour so a visitor can do this, or correct the flow if it is wrong." }); }
@@ -318,6 +314,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   if (shotsLeftOut) notes.push(`${shotsLeftOut} screenshot(s) were not saved (the workspace's space or the ${Math.round(maxShotBytes / 1e6)} MB screenshot limit); the checks themselves ran.`);
   if (verification === "browser" && o.a11yTree !== false) notes.push(SCREEN_READER_DISCLAIMER);
 
+  formFindings(findings, staticInfo, o.flows ?? [], verification === "browser" ? ran : undefined, site.pages);
   for (const f of onPages.list) findings.add(f);
   const list = sortFindings(findings.list);
   const counts = count(list);
@@ -338,6 +335,33 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   else if (complete && pagesDone && passes(onPages.list)) report.measured = { findings: [...onPages.list], pages: results, look, screenshots: shots.filter((s) => s.kind !== "flow"), crawl, axPages, readouts, at: t0 };
   if (reportDir || o.saveFile) { writeOut("site-report.json", JSON.stringify({ ...report, look: undefined, measured: undefined }, null, 2)); writeOut("site-report.md", reportMarkdown(report)); }
   return report;
+}
+
+/**
+ * Which forms were tested (E-1394). In a browser a form counts only when a flow filled it in, it was really sent and the flow
+ * then looked at the result; how the flow is written proves nothing. Without a browser the flows are only read.
+ */
+function formFindings(out: Findings, info: ReturnType<typeof checkStatic>, flows: Flow[], ran: FlowResult[] | undefined, pages: string[]): void {
+  const fileOf = (address: string): string => {
+    let at = address.replace(/^\/+/, "");
+    try { at = decodeURIComponent(at); } catch { /* as it is */ }
+    if (at === "" || at.endsWith("/")) at += "index.html";
+    const file = [at, `${at}.html`, `${at}/index.html`].find((f) => pages.includes(f));
+    return file ?? "index.html"; // an app answers every address with its one page
+  };
+  const sent = new Set((ran ?? []).flatMap((r) => r.sent.map(fileOf)));
+  // A flow that failed on its way has its own finding: say once what is wrong, not twice.
+  const failedOn = (pg: string) => (ran ?? []).some((r, i) => !r.ok && flows[i] !== undefined && exercisesForm(flows[i], pg));
+  const untested = (list: string[]) => list.filter((pg) => (ran ? !sent.has(pg) && !failedOn(pg) : !flows.some((f) => exercisesForm(f, pg))));
+  const ready = (list: string[]) => list.slice(0, 2).flatMap((pg) => info.flowFor.get(pg) ?? []).map((f) => ` A flow with this form's own names, to pass in flows: ${f.slice(0, 1800)}`).join("");
+  const unsent = new Map<string, { flow: string; why: string }>();
+  for (const r of ran ?? []) for (const u of r.unsent) { const pg = fileOf(u.page); if (!unsent.has(pg)) unsent.set(pg, { flow: r.name, why: u.why }); }
+  const open = untested([...info.forms, ...info.readyForms]);
+  const stuck = open.filter((pg) => unsent.has(pg)), left = (list: string[]) => list.filter((pg) => open.includes(pg) && !stuck.includes(pg));
+  for (const pg of new Set(stuck)) { const u = unsent.get(pg)!; out.add({ id: "form-not-sent", severity: "major", category: "functional", page: pg, message: `The flow "${u.flow}" filled in the form, but the form was never sent: ${u.why}.`, fix: "If a field is missing in the flow, fill it in. If a script stops the form, make it send the message or say something on the page. End the flow with { do: \"expect\", sent: true } or the words that then appear." }); }
+  const formsLeft = left(info.forms), readyLeft = left(info.readyForms);
+  if (formsLeft.length) out.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." + ready(formsLeft) });
+  if (readyLeft.length) out.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${readyLeft.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });
 }
 
 class CheckStopped extends Error { constructor() { super("The check was stopped."); } }

@@ -54,14 +54,14 @@ test("E-1299: a form no flow tested comes with a flow written in the form's own 
     { do: "select", target: "Roast", option: "House Espresso" },
     { do: "type", target: "Notes", text: "A test message" },
     { do: "click", target: "Request wholesale prices" },
-    { do: "expect", text: "Wholesale" },
+    { do: "expect", sent: true },
   ]);
   assert.equal(exercisesForm(flow, "index.html"), true, "it counts as testing the form");
 });
 
 test("E-1299: where the page says something after sending, the flow leaves those words open instead of inventing them", () => {
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, "index.html"), `<!doctype html><html lang="en"><body><main><h1>Hi</h1><form action="https://f.example/x"><label for="a">Name</label><input id="a"><button>Send it</button></form><form role="search"><input type="search"></form></main></body></html>`);
+  fs.writeFileSync(path.join(dir, "index.html"), `<!doctype html><html lang="en"><body><main><h1>Hi</h1><form action="/thanks.html"><label for="a">Name</label><input id="a"><button>Send it</button></form><form role="search"><input type="search"></form></main></body></html>`);
   const flow = JSON.parse(checkStatic(scanSite(dir), new Findings()).flowFor.get("index.html")!);
   assert.deepEqual(flow.steps.at(-2), { do: "click", target: "Send it" });
   assert.match(flow.steps.at(-1).text, /^PUT HERE/);

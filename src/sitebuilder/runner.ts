@@ -50,6 +50,16 @@ export interface Visit {
   error?: string;
 }
 
+/** A form the page under test submitted, as the browser itself reported it. `prevented` is unset when the page was left at once. */
+export interface Submission { page: string; prevented?: boolean }
+
+/**
+ * Tells the runner of every real form submission (E-1394). It runs before any script of the page and takes the reporting
+ * function off the window, so the page can neither miss a submission nor claim one; an event made by a script is not one.
+ */
+const SUBMIT_BINDING = "__impexSubmitted";
+const SUBMIT_WATCH = `(() => { const tell = window.${SUBMIT_BINDING}, later = window.setTimeout.bind(window), json = JSON.stringify; try { delete window.${SUBMIT_BINDING}; } catch (e) {} if (typeof tell !== 'function' || window.top !== window) return; let n = 0; window.addEventListener('submit', (e) => { if (!e.isTrusted) return; const id = ++n, page = location.pathname; tell(json({ id, page })); later(() => tell(json({ id, page, prevented: e.defaultPrevented })), 0); }, true); })();`;
+
 /** How long a browser may take to send out the first request of a load, on top of the page's own time limit (E-1393). */
 const BROWSER_START_MS = 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -183,6 +193,9 @@ export class PageSession {
   private mainFrame = "";
   private navAsked = 0;
   private navDone = 0;
+  /** Forms the pages of this session submitted, oldest first (E-1394). */
+  readonly submissions: Submission[] = [];
+  private submitted = new Map<string, Submission>();
 
   readonly cdp: Cdp;
   private id: string;
@@ -198,6 +211,8 @@ export class PageSession {
     this.mainFrame = String((await c.send("Page.getFrameTree") as { frameTree?: { frame?: { id?: string } } }).frameTree?.frame?.id ?? "");
     await c.send("Network.setBypassServiceWorker", { bypass: true });
     await c.send("Network.setCacheDisabled", { cacheDisabled: true });
+    await c.send("Runtime.addBinding", { name: SUBMIT_BINDING });
+    await c.send("Page.addScriptToEvaluateOnNewDocument", { source: SUBMIT_WATCH });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: PERF_INIT });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.open = function () { return null; };" });
     // Only the preview under test may be reached: another port on this computer (127.0.0.1 is not blocked by name rules) is refused.
@@ -213,6 +228,15 @@ export class PageSession {
         let ok = false;
         try { const u = new URL(String(p.request?.url ?? "")); ok = /^(?:data|blob|about):$/.test(u.protocol) || (/^https?:$/.test(u.protocol) && /^(?:127\.0\.0\.1|localhost)$/.test(u.hostname) && this.allow.includes(Number(u.port || (u.protocol === "https:" ? 443 : 80)))); } catch { ok = false; }
         void this.cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: "AccessDenied" }).catch(() => {});
+        break;
+      }
+      case "Runtime.bindingCalled": {
+        if (p.name !== SUBMIT_BINDING) break;
+        try {
+          const m = JSON.parse(String(p.payload)) as { id: number; page: string; prevented?: boolean };
+          const key = `${p.executionContextId}:${m.id}`, had = this.submitted.get(key);
+          if (had) { if (m.prevented !== undefined) had.prevented = m.prevented; } else { const one: Submission = { page: m.page }; this.submitted.set(key, one); this.submissions.push(one); }
+        } catch { /* not ours */ }
         break;
       }
       case "Page.loadEventFired": this.loaded = true; this.navDone = this.navAsked; break;
@@ -280,17 +304,21 @@ export class PageSession {
     this.capture = emptyCapture(); this.inflight.clear(); this.loaded = false; this.handedOver = 0; this.mainStatus = 0; this.mainUrl = url; this.types.clear(); this.urls.clear();
     this.origin = new URL(url).origin;
     const t0 = Date.now();
-    const nav = await this.cdp.send("Page.navigate", { url }, 30_000);
-    if (nav.errorText) return { status: 0, loadMs: Date.now() - t0, error: `The page did not load: ${nav.errorText}` };
     const limit = o.timeoutMs ?? 20_000;
+    // Page.navigate answers only when the server's answer begins, so it is not awaited: its own limit would end a slow browser
+    // start early (E-1393). `loaded` counts only after it, else it could be the load event of the page that is being left.
+    let nav: { errorText?: string } | undefined, broke: Error | undefined;
+    this.cdp.send("Page.navigate", { url }, limit + BROWSER_START_MS + 5000).then((v) => { nav = v; }, (e: Error) => { broke = e; });
     const held = () => !this.handedOver && this.inflight.size > 0; // the browser knows the request and has not let it out yet
     const deadline = () => held() ? t0 + limit + BROWSER_START_MS : (this.handedOver || t0) + limit;
     // A browser that was killed (a stopped task) never finishes a load: end the wait at once instead of at the time limit (E-1041).
-    while (!this.loaded && !this.cdp.closed && Date.now() < deadline()) await sleep(40);
+    while (!(nav && (this.loaded || nav.errorText)) && !broke && !this.cdp.closed && Date.now() < deadline()) await sleep(40);
     this.assertOpen();
+    if (broke) throw broke;
+    if (nav?.errorText) return { status: 0, loadMs: Date.now() - t0, error: `The page did not load: ${nav.errorText}` };
     const loadMs = Date.now() - (this.handedOver || t0);
-    if (!this.loaded && held()) return { status: 0, loadMs, error: "The browser on this computer never asked for the page (the computer is too busy, or the browser hangs): this says nothing about the site. Run the check again." };
-    if (!this.loaded) {
+    if (!nav && held()) return { status: 0, loadMs, error: "The browser on this computer never asked for the page (the computer is too busy, or the browser hangs): this says nothing about the site. Run the check again." };
+    if (!nav || !this.loaded) {
       const waiting = [...this.inflight].map((id) => this.rel(this.urls.get(id) ?? "")).filter(Boolean).slice(0, 3);
       return { status: this.mainStatus, loadMs, error: `The page did not finish loading in time.${waiting.length ? ` Still waiting for: ${waiting.join(", ")}` : ""}` };
     }
@@ -345,7 +373,9 @@ export class PageSession {
       const r = await this.navigate(url, { timeoutMs: 30_000 });
       await sleep(400);
       const perf = await this.evaluate<{ lcp: number; cls: number }>("window.__impexPerf || { lcp: 0, cls: 0 }");
-      return r.error ? undefined : { lcp: Math.round(perf.lcp), cls: Math.round(perf.cls * 1000) / 1000, loadMs: r.loadMs };
+      if (r.error && !r.status) return undefined; // nothing came: the normal visit says so
+      // A load that ran out of time is the slowest of all, not one without a figure (E-1396).
+      return { lcp: Math.round(perf.lcp) || (r.error ? r.loadMs : 0), cls: Math.round(perf.cls * 1000) / 1000, loadMs: r.loadMs };
     } catch { return undefined; } finally {
       await this.cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => {});
       await this.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => {});

@@ -80,8 +80,8 @@ export interface StaticOptions { kind?: string | undefined; readFile?: (rel: str
 
 /**
  * A flow that fills in and sends a page's form, written with the names the form really has, as JSON to copy (E-1299). What the
- * page says after sending is not known from its markup, so that one word is left to whoever built it; a mailto form leaves
- * the page as it is, so its heading is what a visitor still sees.
+ * page says after sending is not known from its markup, so that one word is left to whoever built it. A form that goes to the mail
+ * program or to another site's form service shows nothing here: its flow ends by checking that it was really sent (E-1394).
  */
 function formFlow(doc: Doc, form: El, page: string): string | undefined {
   const inside = doc.all.filter((e) => closest(e, "form") === form);
@@ -100,17 +100,21 @@ function formFlow(doc: Doc, form: El, page: string): string | undefined {
       if (o) steps.push({ do: "select", target, option: textOf(o).slice(0, 200) });
     } else if (e.tag === "input") {
       if (/^(?:checkbox|radio)$/.test(type)) { if (e.attrs.required !== undefined) steps.push({ do: "check", target }); }
-      else if (/^(?:text|search|email|tel|url|number|password)$/.test(type)) steps.push({ do: "type", target, text: type === "email" || /e-?mail/i.test(target) ? "test@example.com" : type === "tel" ? "555 010 0199" : type === "url" ? "https://example.com" : type === "number" ? (e.attrs.min || "1") : "Test" });
+      else if (Object.hasOwn(PICK, type)) { if (e.attrs.required !== undefined) steps.push({ do: "type", target, text: within(PICK[type]!, e) }); }
+      else if (/^(?:text|search|email|tel|url|number|password)$/.test(type)) steps.push({ do: "type", target, text: type === "email" || /e-?mail/i.test(target) ? "test@example.com" : type === "tel" ? "555 010 0199" : type === "url" ? "https://example.com" : type === "number" ? (e.attrs.min || "1") : "Test".padEnd(Math.min(200, Number(e.attrs.minlength) || 0), "x") });
     }
   }
   const send = inside.find((e) => (e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && e.attrs.type === "submit"));
   const name = send ? (send.attrs["aria-label"] || textOf(send) || send.attrs.value || "").trim() : "";
   if (steps.length < 2 || !name) return undefined;
   steps.push({ do: "click", target: name.slice(0, 200) });
-  const h1 = byTag(doc, "h1")[0];
-  steps.push({ do: "expect", text: /^mailto:/i.test(form.attrs.action ?? "") && h1 && textOf(h1) ? textOf(h1).slice(0, 200) : AFTER_SENDING });
+  const away = /^mailto:/i.test(form.attrs.action ?? "") || /^(?:https?:)?\/\//i.test(form.attrs.action ?? "");
+  steps.push(away ? { do: "expect", sent: true } : { do: "expect", text: AFTER_SENDING });
   return JSON.stringify({ name: `form on ${page}`.slice(0, 60), steps });
 }
+/** What goes into a required field that has a picker, kept inside its own min and max. */
+const PICK: Record<string, string> = { date: "2030-01-15", time: "12:00", "datetime-local": "2030-01-15T12:00", month: "2030-01", week: "2030-W03" };
+const within = (v: string, e: El): string => (e.attrs.min && v < e.attrs.min ? e.attrs.min : e.attrs.max && v > e.attrs.max ? e.attrs.max : v);
 /** The words of a label without the text of a field it wraps. */
 const labelText = (l: El): string => l.children.map((c) => (typeof c === "string" ? c : /^(?:select|textarea|input|button)$/.test(c.tag) ? "" : ` ${labelText(c)} `)).join("").replace(/\s+/g, " ").trim();
 export const AFTER_SENDING = "PUT HERE the words the page shows after sending";
@@ -124,7 +128,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   const info: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }> = [];
   /** Pages that hold a form a visitor fills in (a search box is not one): a flow must exercise it (E-883). */
   const formPages = new Set<string>();
-  const flowFor = new Map<string, string>(); // page -> a flow for its first form, with the form's own names (E-1299)
+  const flowFor = new Map<string, string>(); // page -> a flow for its main form, with the form's own names (E-1299)
+  const mostFields = new Map<string, number>();
   const readyForms = new Set<string>(); // the contact section's own form: its markup is generated and its action is checked above
 
   if (site.truncated) add({ id: "too-many-files", severity: "major", category: "completeness", message: `The site folder has more than ${site.files.size} files: the check stopped there, so the rest was not checked and would not be packaged.`, fix: "Remove files the site does not use (build output, sources, archives), or check the built folder only." });
@@ -246,7 +251,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const fields = byAll(f).filter((c) => (c.tag === "input" && !/^(?:hidden|submit|button)$/i.test(c.attrs.type ?? "")) || c.tag === "textarea" || c.tag === "select");
       const isSearch = f.attrs.role === "search" || (fields.length === 1 && fields[0]!.tag === "input" && (fields[0]!.attrs.type ?? "").toLowerCase() === "search");
       if (!isSearch) (f.attrs["data-impex-form"] === "contact" ? readyForms : formPages).add(page);
-      if (!isSearch && !flowFor.has(page)) { const flow = formFlow(doc, f, page); if (flow) flowFor.set(page, flow); }
+      // The page's main form is the one with the most fields, not a newsletter box above it.
+      if (!isSearch && fields.length > (mostFields.get(page) ?? 0)) { const flow = formFlow(doc, f, page); if (flow) { flowFor.set(page, flow); mostFields.set(page, fields.length); } }
       const action = f.attrs.action;
       if ((action === undefined || action === "" || action === "#") && !isApp) here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });
