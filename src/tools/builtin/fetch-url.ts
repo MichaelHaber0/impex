@@ -3,9 +3,10 @@ import type { Tool } from "../registry.ts";
 import { pageView } from "../../shared/html.ts";
 import { mayCarryOut } from "./exfil.ts";
 import { lookup } from "node:dns";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
-import { Readable } from "node:stream";
+import { Readable, pipeline, type Transform } from "node:stream";
+import { constants as zlib, createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 const input = z
   .object({
@@ -28,7 +29,10 @@ export async function readCapped(res: Response, maxBytes: number): Promise<{ tex
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch((e: Error) => {
+      // Node reports a body it cannot unpack without a word of its own: say what happened.
+      throw e.message ? e : new Error(`The site's answer could not be read (${(e.cause as Error | undefined)?.message ?? e.name}).`, { cause: e });
+    });
     if (done) return { text: Buffer.concat(chunks).toString("utf8"), cut: false };
     const chunk = value.subarray(0, maxBytes - size);
     chunks.push(chunk);
@@ -76,22 +80,51 @@ export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: s
     const req = request(target, {
       ...(proxy ? { agent: new HttpsAgent({ proxyEnv: { HTTPS_PROXY: proxy } } as never) } : { agent: false, lookup: checkedLookupWith(resolver) }),
       signal, method: init?.method, headers: {
-        "user-agent": "IMPEX/0.1 (personal assistant)", "cache-control": "no-cache",
+        "user-agent": "IMPEX/0.1 (personal assistant)", "cache-control": "no-cache", "accept-encoding": ACCEPT_ENCODING,
         ...init?.headers, ...(init?.body !== undefined ? { "content-length": Buffer.byteLength(init.body) } : {}),
       },
     }, (res) => {
-      const status = res.statusCode ?? 502;
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(res.headers)) {
-        if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-      }
-      const empty = [204, 205, 304].includes(status);
-      if (empty) res.resume();
-      resolve(new Response(empty ? null : Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers }));
+      try { resolve(asResponse(res)); } catch (e) { reject(e); }
     });
     req.on("error", reject);
     req.end(init?.body);
   });
+}
+
+/** How to undo each packing an answer may arrive in. A site may pack a page nobody asked it to pack (E-1465). */
+const LENIENT = { flush: zlib.Z_SYNC_FLUSH, finishFlush: zlib.Z_SYNC_FLUSH }; // an end cut short still reads, as in a browser
+const UNPACK: Record<string, () => Transform> = {
+  gzip: () => createGunzip(LENIENT),
+  "x-gzip": () => createGunzip(LENIENT),
+  deflate: () => createInflate(LENIENT),
+  br: () => createBrotliDecompress({ flush: zlib.BROTLI_OPERATION_FLUSH, finishFlush: zlib.BROTLI_OPERATION_FLUSH }),
+};
+/** The packings asked for: both of Node's fast ones, and nothing a page could come back in that cannot be read. */
+const ACCEPT_ENCODING = "gzip, br";
+
+/** An answer of Node's own http(s) as a standard Response, its body unpacked as fetch() does: Node hands it over as sent. */
+export function asResponse(res: IncomingMessage): Response {
+  const status = res.statusCode ?? 502;
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+  }
+  if ([204, 205, 304].includes(status)) {
+    res.resume();
+    return new Response(null, { status, headers });
+  }
+  let body: Readable = res;
+  const packed = (headers.get("content-encoding") ?? "").toLowerCase().split(",").map((c) => c.trim()).filter((c) => c && c !== "identity");
+  for (const coding of packed.reverse()) {
+    const step = UNPACK[coding]?.();
+    if (!step) {
+      res.destroy();
+      throw new Error(`The site sent its answer packed as "${coding.slice(0, 30)}", which cannot be read here.`);
+    }
+    body = pipeline(body, step, () => { /* an error ends the last step, and its reader sees it */ });
+  }
+  if (packed.length) for (const name of ["content-encoding", "content-length"]) headers.delete(name);
+  return new Response(Readable.toWeb(body) as ReadableStream<Uint8Array>, { status, headers });
 }
 
 const checkedLookupWith = (resolve: typeof lookup) => ((host: string, options: { all?: boolean }, callback: (error: Error | null, address: string | { address: string; family: number }[], family?: number) => void) => {
