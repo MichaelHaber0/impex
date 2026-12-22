@@ -11,6 +11,8 @@ export interface VoiceOptions {
   localStt?: { url: string; model: string };
   /** Piper, the open-source voice that runs on this PC (data/piper): free, unlimited, nothing leaves the computer. Used first when present. */
   piper?: { exe: string; model: string | (() => string); pre?: string[]; serveUrl?: string };
+  /** A second local voice, for when the first one is installed but does not work (E-1224: a Kokoro folder without its model). */
+  spare?: { exe: string; model: string | (() => string) };
   /** Cloudflare Workers AI speech (ADR-0176): warm Aura voices on the free 10,000 Neurons a day; past that Cloudflare refuses, it never bills. Used after Piper and ElevenLabs, before Groq's Orpheus. */
   cloudflare?: { accountId: string; apiToken: string };
   sttModel: string;
@@ -74,13 +76,16 @@ export function createVoice(o: VoiceOptions): Voice {
     throw new VoiceError(scrub(`${what} failed: ${message || `HTTP ${res.status}`}`), res.status === 429 ? 429 : 502);
   }
 
+  // A local voice that fails twice in a row is not used again until the next start: installed is not the same as working (E-1224).
+  let localFails = 0;
+  const localWorks = () => Boolean(o.piper) && localFails < 2;
   /** Speak with Piper: the text goes in on stdin, a WAV file comes out. */
   let lastMime = "audio/wav";
-  async function piperSpeak(text: string, signal: AbortSignal): Promise<Buffer> {
+  async function piperSpeak(text: string, signal: AbortSignal, local: NonNullable<VoiceOptions["piper"]>): Promise<Buffer> {
     lastMime = "audio/wav";
-    if (o.piper!.serveUrl) {
+    if (local.serveUrl) {
       try {
-        const res = await fetch(o.piper!.serveUrl, { method: "POST", body: text.replace(/\s+/g, " ").slice(0, MAX_SPEAK_CHARS), signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]) });
+        const res = await fetch(local.serveUrl, { method: "POST", body: text.replace(/\s+/g, " ").slice(0, MAX_SPEAK_CHARS), signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]) });
         if (res.ok) {
           lastMime = res.headers.get("content-type") ?? "audio/wav";
           return Buffer.from(await res.arrayBuffer());
@@ -95,7 +100,7 @@ export function createVoice(o: VoiceOptions): Voice {
     const path = await import("node:path");
     const out = path.join(os.tmpdir(), `impex-say-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`);
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(o.piper!.exe, [...(o.piper!.pre ?? []), "-m", typeof o.piper!.model === "function" ? o.piper!.model() : o.piper!.model, "-f", out, "--length_scale", "1.08", "--sentence_silence", "0.25"], { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+      const child = spawn(local.exe, [...(local.pre ?? []), "-m", typeof local.model === "function" ? local.model() : local.model, "-f", out, "--length_scale", "1.08", "--sentence_silence", "0.25"], { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
       const stop = () => child.kill();
       signal.addEventListener("abort", stop, { once: true });
       child.on("error", reject);
@@ -115,7 +120,7 @@ export function createVoice(o: VoiceOptions): Voice {
   const CF_DAILY_NEURONS = 3_000;
   let cloudflareSpent = { day: 0, neurons: 0 };
   const cloudflareReady = () => Boolean(o.cloudflare) && Date.now() >= cloudflareRests;
-  const engine = (): SpeechEngine | undefined => (o.piper ? "piper" : o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs" : cloudflareReady() ? "cloudflare" : o.groqApiKey && !problem ? "groq" : undefined);
+  const engine = (): SpeechEngine | undefined => (localWorks() ? "piper" : o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs" : cloudflareReady() ? "cloudflare" : o.groqApiKey && !problem ? "groq" : o.spare ? "piper" : undefined);
 
   return {
     canTranscribe: () => Boolean(o.localStt || o.groqApiKey),
@@ -175,8 +180,17 @@ export function createVoice(o: VoiceOptions): Voice {
       const sig = signal ?? AbortSignal.timeout(60_000);
       if (which === "piper") {
         try {
-          { const audio = await piperSpeak(text, sig); return { audio, mime: lastMime }; }
+          const audio = await piperSpeak(text, sig, localWorks() ? o.piper! : o.spare!);
+          if (localWorks()) localFails = 0;
+          return { audio, mime: lastMime };
         } catch (e) {
+          if (localWorks() && !sig.aborted) {
+            // This sentence goes to the next voice at once; after a second failure in a row all of them do.
+            const before = localFails; localFails = 2;
+            const next = engine();
+            if (before === 1) o.logger.warn("local_voice_broken", { detail: scrub(e instanceof Error ? e.message : String(e)).slice(0, 200), next: next ?? "none" });
+            try { if (next) return await this.speak(text, sig); } finally { localFails = before + 1; }
+          }
           throw new VoiceError(`The local voice failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
@@ -198,7 +212,11 @@ export function createVoice(o: VoiceOptions): Voice {
       } catch (e) {
         throw new VoiceError(scrub(`Speech request failed: ${e instanceof Error ? e.message : String(e)}`));
       }
-      if (!res.ok) return fail("Speech", res);
+      if (!res.ok) {
+        const error = await fail("Speech", res).catch((e: unknown) => e);
+        if (which === "groq" && problem && engine() === "piper") return this.speak(text, sig); // no terms accepted: the spare voice
+        throw error;
+      }
       return { audio: Buffer.from(await res.arrayBuffer()), mime: which === "elevenlabs" ? "audio/mpeg" : "audio/wav" };
     },
   };

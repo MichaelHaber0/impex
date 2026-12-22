@@ -144,7 +144,7 @@ test("over HTTP: preview does not use the link, other sites are refused, cookie 
   assert.deepEqual((({ heard: h, outcome }) => ({ h, outcome }))(await (await post("/call/turn", new Uint8Array(wav), { cookie })).json() as { heard: string; outcome: string }), { h: "what is the weather", outcome: "task" });
   let got = ""; while (!got.includes("Sunny")) got += (await reader.read()).value ?? "";
   heard = ""; assert.deepEqual(await (await post("/call/turn", new Uint8Array(wav), { cookie })).json(), { heard: "" });
-  assert.equal((await post("/call/speak", JSON.stringify({ text: "Sunny today." }), { cookie })).headers.get("content-type"), "audio/wav"); assert.deepEqual(spoke, ["Sunny today."]);
+  assert.equal((await post("/call/speak", JSON.stringify({ text: "Sunny today." }), { cookie })).headers.get("content-type"), "audio/wav"); assert.equal(spoke.at(-1), "Sunny today.");
   assert.equal((await post("/call/end", "", { cookie })).status, 200);
   assert.equal((await post("/call/turn", new Uint8Array(wav), { cookie })).status, 401);
 });

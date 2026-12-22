@@ -36,7 +36,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - `docs/capabilities.json`: 67 capabilities in five classes, checked by `test/unit/acceptance.test.ts`. Defect found and fixed by test 14: cancelling a goal did not stop its running session (E-820).
 
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)
-Public iMessage line and its model broker: `main` 9e796e9 (PR #191) since 2026-12-22 04:58Z, no off-git files any more; checked on the server for five minutes, details in `HANDOFF.md`. The public web service and its broker stay on 0cbd3cd.
+Public iMessage line and its model broker: `main` 9e796e9 (PR #191) since 2026-12-22 04:58Z, no off-git files any more; checked on the server after an hour, details in `HANDOFF.md`. The public web service and its broker stay on 0cbd3cd.
 Deployed 2026-12-13 about 18:12Z: `main` 61af022 (PRs 152-157) on the PC and the server OWNER agent; live-checked, details in `HANDOFF.md`. The "not deployed" draft-PR lines below that are part of those PRs are deployed with it. The public line, pilot and brokers stay on 0cbd3cd.
 Deployed 2026-12-13 (earlier): `main` 0cbd3cd on the PC and both server lines (the pilot is that commit plus its off-git files). The notes below are older.
 - Not deployed, not merged (draft PR, 2026-12-13): memory topics and staleness, public per-account memory expiry, research engine (credibility, dates, evidence ledger, three tools), business review package (checked dataset, drafts, campaign preview, `business_configure`), four-part lessons from fixed mistakes, `IMPEX_CROSS_PROJECT_LINKS` (default off) (ADR-0255..0259, E-790..E-817); mocked tests only, nothing live.

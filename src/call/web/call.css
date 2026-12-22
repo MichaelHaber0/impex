@@ -18,6 +18,7 @@ button:disabled { opacity: .55; }
 #end { background: var(--red); border-color: var(--red); color: #140607; }
 #mute[aria-pressed="true"] { background: var(--text); color: var(--bg); }
 :focus-visible { outline: 3px solid var(--red-text); outline-offset: 3px; }
+#nosound { min-height: 2.75rem; border: 0; background: none; color: var(--dim); font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
 details { border-top: 1px solid var(--line); padding-top: .6rem; }
 summary { min-height: 2.75rem; display: flex; align-items: center; justify-content: center; color: var(--dim); cursor: pointer; }
 #log { max-height: 34dvh; overflow: auto; display: grid; gap: .7rem; padding: .4rem 0; }
