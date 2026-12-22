@@ -1037,6 +1037,8 @@ export function createRouter(opts: RouterOptions): Router {
     // right after its wait, so keep going to whichever frees up next until the allowance is used.
     const waitBudget = Math.min(maxWait, req.maxRateLimitWaitMs ?? maxWait);
     let soonestMs: number | undefined;
+    const rested = new Set<string>(); // seen resting while this request waits, and not asked since
+    const triedFree = new Set<string>();
     for (let waited = 0; ; ) {
       // A request with private business data (S-02) may go to only a few models, and on a server those are often a
       // keyless endpoint at a few requests a minute and a small local model. When all of them rest, a guessed rest
@@ -1049,17 +1051,27 @@ export function createRouter(opts: RouterOptions): Router {
       // rest says when it may be asked again, not that it will answer, and waiting it out asks it to hang once more
       // (OpenCode review of PR #81: a bench is a hard rest, so the server's hung model was still waited for).
       const hung = (c: CatalogEntry) => streaks.get(key(c))?.kind === "TIMEOUT" || ledger.held(benchHoldKey(key(c)))?.why === benchWhy("TIMEOUT");
+      // A model whose rest ended while the others were asked or waited for is free now, and is asked before any longer wait. The
+      // lists here hold only models that still rest, so it was forgotten and the request failed (E-1431, seen live: the one
+      // model that answered was a second from the end of its pace, and a goal then slept 38 minutes for another one).
+      const freed = order.find((c) => usable.includes(c) && !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && !hung(c)
+        && coolFor(c).until <= now() && (rested.has(key(c)) || (!lastKind.has(key(c)) && !triedFree.has(key(c)))));
+      for (const c of usable) if (coolFor(c).until > now()) rested.add(key(c));
       const hard = waiting(true, (c) => !hung(c));
       const soft = privateOnly ? waiting(false, (c) => waitFixes(c) && !hung(c)) : undefined;
-      const next = hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
+      const next = freed ? { c: freed, cool: coolFor(freed) } : hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
-      if (next) soonestMs = waitMs;
+      if (next && !freed) soonestMs = waitMs;
       if (!next || waited + waitMs > waitBudget) break;
       const nextFree = next.c;
-      safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
-      req.onWait?.(nextFree.provider, waitMs);
-      await sleep(waitMs, req.signal);
-      waited += Math.max(waitMs, 1); // always advances, so the loop ends
+      rested.delete(key(nextFree));
+      if (freed) triedFree.add(key(freed));
+      else {
+        safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
+        req.onWait?.(nextFree.provider, waitMs);
+        await sleep(waitMs, req.signal);
+        waited += Math.max(waitMs, 1); // always advances, so the loop ends (a freed model is asked once for each rest it was seen in)
+      }
       const before = attempts.length;
       const r = await attempt(nextFree, req, attempts);
       if (r) return r;

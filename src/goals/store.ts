@@ -76,6 +76,8 @@ export interface Goal {
   plan?: Plan;
   /** Sessions in a row whose "done" or report IMPEX refused while nothing changed (MAX_REFUSALS, then blocked). */
   refusals?: number;
+  /** Times in a row that every model was resting when a session wanted one: the next look comes later each time (E-1433). */
+  modelWaits?: number;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */

@@ -284,3 +284,23 @@ test("E-1430: a program written before a restart and never run since is not done
   assert.equal(g.status, "active");
   assert.match(g.notes, /never run in a way that shows it works/);
 });
+
+// ---------------------------------------------------------------- E-1433: asleep for the one model that said when it is back
+
+test("E-1433: a goal does not sleep until the first model that named a time, others may be back in minutes", async () => {
+  // Live: "retry after 38 minutes" was one model's word; the model that did all the work was free the whole time.
+  const min = 60_000;
+  const limit = (m: number): FakeStep => ({ fail: { status: 429, retryAfterMs: m * min } });
+  const t = testApp({ gemini: Array.from({ length: 12 }, () => limit(300)), groq: Array.from({ length: 24 }, () => limit(300)) });
+  const id = t.app.goals.add({ title: "Course", objective: "Write two lessons.", maxRounds: 8 }).id;
+  const waits: number[] = [];
+  let clock = Date.now();
+  for (let i = 0; i < 4; i++) {
+    await runGoalRound(t.app, t.app.goals.get(id)!, { signal, restMs: 0, now: () => clock });
+    const g = t.app.goals.get(id)!;
+    assert.deepEqual([g.status, g.errors], ["active", 0]);
+    waits.push(Math.round((Date.parse(g.nextRunAt) - clock) / min));
+    clock = Date.parse(g.nextRunAt);
+  }
+  assert.deepEqual(waits, [5, 10, 20, 40]); // longer each time nobody answers, never past the time a model named
+});

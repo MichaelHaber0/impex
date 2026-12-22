@@ -357,9 +357,14 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const ranSome = Boolean((e as { completed?: unknown[] } | undefined)?.completed?.length);
     // Every model is at its limit: not the goal's failure. It goes on when the first model is free again (ADR-0028),
     // carrying this session on when it already did something: a fresh session repeated a finished no-replay action (E-112).
+    // The time given is that of the first model that named one, and may be hours away; others rest on a guess and are often back in
+    // minutes (E-1433: a goal slept 38 minutes while the model that did its work was free). So it looks again after 5 minutes, and
+    // less often each time nobody answers; what a session got done starts that again.
     if (e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.retryAfterMs !== undefined) {
-      app.logger.info("goal_waits_for_models", { goal: goal.id, ms: e.retryAfterMs });
-      app.goals.update(goal.id, { running: undefined, interrupted: 0, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(Math.min(Math.max(e.retryAfterMs + 5_000, 60_000), 6 * 3_600_000)) });
+      const modelWaits = (e as { madeProgress?: boolean }).madeProgress ? 1 : (goal.modelWaits ?? 0) + 1;
+      const ms = Math.min(Math.max(e.retryAfterMs + 5_000, 60_000), errorWaitMs(modelWaits));
+      app.logger.info("goal_waits_for_models", { goal: goal.id, ms, named: e.retryAfterMs, inRow: modelWaits });
+      app.goals.update(goal.id, { running: undefined, interrupted: 0, modelWaits, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(ms) });
       return;
     }
     const isPassing = passing(e);
@@ -388,7 +393,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     unwatch();
   }
   // The session finished: whatever was cut off before is settled.
-  const settled = { running: undefined, cutOff: undefined, interrupted: 0, faultSince: undefined };
+  const settled = { running: undefined, cutOff: undefined, interrupted: 0, faultSince: undefined, modelWaits: undefined };
   // A problem that held the goal up for an hour or more is over: say so once (ADR-0240 "a problem has been resolved").
   if (faultedSince && now() - Date.parse(faultedSince) >= 3_600_000 && app.goals.get(goal.id)?.status === "active") {
     const hours = Math.max(1, Math.round((now() - Date.parse(faultedSince)) / 3_600_000));
