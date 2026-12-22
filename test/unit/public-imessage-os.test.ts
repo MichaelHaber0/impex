@@ -248,7 +248,7 @@ test("a stop the interceptor does not handle is the line's own stop; an intercep
   const { ingest, settle, sent } = setup(t, async () => ({ reply: "x" }), undefined, { intercept: async (_a, text) => { if (text === "stop") throw new Error("relay down"); return { handled: false }; } });
   ingest("+12025550111", { type: "text", text: "stop" });
   await settle();
-  assert.deepEqual(sent.map((x) => x.content.text), ["Nothing is running."]);
+  assert.deepEqual(sent.map((x) => x.content.text), ["Nothing is running. To disconnect IMPEX and delete your data here, text STOP in capitals."]);
 });
 
 test("an inline reply to one of IMPEX's messages reaches the turn with the earlier message quoted", async (t) => {

@@ -3,6 +3,7 @@
 // sends only to that account's own chat; no tool here takes a recipient. After web text was read, a reminder must be in
 // the user's own words, so a page cannot schedule messages.
 import { z } from "zod";
+import { localWhen } from "../shared/local-time.ts";
 import type { Tool } from "../tools/registry.ts";
 import { inUsersWords } from "./conversation.ts";
 import type { JobQueue } from "./jobs.ts";
@@ -18,7 +19,8 @@ const setInput = z.object({
 }).strict();
 const cancelInput = z.object({ id: z.string().min(4).max(40) }).strict();
 
-export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number }) {
+export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
+  const say = (at: number) => { const z = o.zone?.(); return `${new Date(at).toISOString()}${z ? ` (${localWhen(at, z)} for the user)` : ""}`; };
   const set: Tool<z.infer<typeof setInput>> = {
     name: "set_reminder",
     description: "Remind the user at a time: the reminder is sent to them in this chat. Use the current time in the system prompt to work out `at`.",
@@ -34,16 +36,16 @@ export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueu
       // pilot, 2026-12-09): the same words within two hours of an existing one are that reminder, not a new one.
       const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
       const same = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).find((x) => norm(x.payload.text) === norm(text) && Math.abs(x.runAt - when) <= 2 * 3_600_000);
-      if (same) return `That reminder is already set for ${new Date(same.runAt).toISOString()} (id ${same.id.slice(0, 8)}); nothing new was added.`;
+      if (same) return `That reminder is already set for ${say(same.runAt)} (id ${same.id.slice(0, 8)}); nothing new was added.`;
       const id = o.jobs.enqueue(o.account, REMINDER_KIND, { text } satisfies ReminderPayload, { runAt: when, maxAttempts: 3 });
-      return `Reminder set for ${new Date(when).toISOString()} (id ${id.slice(0, 8)}).`;
+      return `Reminder set for ${say(when)} (id ${id.slice(0, 8)}).`;
     },
   };
   const list: Tool<Record<string, never>> = {
     name: "list_reminders", description: "List the user's upcoming reminders.", risk: "read_only", input: z.object({}).strict(),
     async run() {
       const r = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 20);
-      return r.map((x) => `- ${new Date(x.runAt).toISOString()}: ${x.payload.text} (id ${x.id.slice(0, 8)})`).join("\n") || "No upcoming reminders.";
+      return r.map((x) => `- ${say(x.runAt)}: ${x.payload.text} (id ${x.id.slice(0, 8)})`).join("\n") || "No upcoming reminders.";
     },
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {

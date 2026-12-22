@@ -1066,7 +1066,7 @@
      "test/unit/speak-long.test.ts"
     ]
    },
-   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), once on an iPhone, silent both ways (E-1223; fixed, not yet heard on a phone); voice:smoke not run; the public iMessage line has no call link; phone and FaceTime calls to the shared line are impossible at $0."
+   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), once on an iPhone, silent both ways (E-1223; fixed, not yet heard on a phone); voice:smoke not run; on the public iMessage line each account gets its own call (ADR-0345), mocked, no call from a phone yet; phone and FaceTime calls to the shared line are impossible at $0."
   },
   {
    "id": "native-email",
@@ -1176,7 +1176,8 @@
      "test/unit/public-tenant-store.test.ts",
      "test/unit/public-imessage-line.test.ts",
      "test/unit/public-line-hardening.test.ts",
-     "test/unit/public-line-load.test.ts"
+     "test/unit/public-line-load.test.ts",
+     "test/unit/public-line-abilities.test.ts"
     ]
    },
    "issues": [
@@ -1185,7 +1186,7 @@
     "E-931",
     "E-932"
    ],
-   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; mocked only."
+   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; calls, iPhone actions, longer jobs and file reading (ADR-0345) are mocked only."
   },
   {
    "id": "research-engine",

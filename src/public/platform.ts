@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import type { ProviderAdapter } from "../models/types.ts";
 import { Budget } from "./abilities.ts";
 import type { Speech } from "./media.ts";
+import { AccountState } from "./account-state.ts";
 import type { Accounts } from "./accounts.ts";
 import { Control } from "./control.ts";
 import { PlatformChat } from "./conversation.ts";
@@ -57,8 +58,9 @@ export interface PlatformConfig {
 
 export function createPlatform(c: PlatformConfig) {
   const store = c.accounts.attach((db, key) => new TenantStore(db, key, c.limits));
-  const jobs = c.accounts.attach((db, key) => new JobQueue(db, key, c.jobs));
+  const jobs = c.accounts.attach((db, key) => new JobQueue(db, key, { ...(c.now ? { now: c.now } : {}), ...c.jobs }));
   const control = c.accounts.attach((db) => new Control(db));
+  const state = c.accounts.attach((db, key) => new AccountState(db, key));
   const loaded = c.policies || c.candidates ? { policies: c.policies ?? [], candidates: c.candidates ?? [] } : loadPolicies();
   const gate = new ModelGate({
     accounts: c.accounts, policies: loaded.policies, candidates: loaded.candidates,
@@ -74,7 +76,7 @@ export function createPlatform(c: PlatformConfig) {
     accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.photon ? { photon: c.mail.photon } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.mail.sendAccounts ? { sendAccounts: c.mail.sendAccounts } : {}), ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false), ...(c.log ? { log: c.log } : {}),
   }) : undefined;
-  const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
+  const chat = new PlatformChat({ store, state, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
     ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
   const api = platformApi({
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
@@ -84,5 +86,5 @@ export function createPlatform(c: PlatformConfig) {
     onAccountDeleted: (account) => hooks.accountDeleted?.(account),
     ...(mail ? { onEmail: (account: string, email: string) => { mail.store.ensureAddress(account, (c.now ?? Date.now)(), email.split("@")[0] ?? ""); } } : {}),
   });
-  return { store, jobs, control, gate, chat, api, hooks, mail, feedback };
+  return { store, state, jobs, control, gate, chat, api, hooks, mail, feedback };
 }

@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
+import { decodeXml, officeText, zipEntries } from "../shared/office-text.ts";
 
 export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
 
@@ -112,3 +113,87 @@ export function textFile(a: TurnAttachment): string | undefined {
   if (text.includes("\u0000")) return undefined;
   return text.slice(0, MEDIA_LIMITS.textFileChars);
 }
+
+const PDF_PAGES = 40, OFFICE_BYTES = 6 * 1024 * 1024;
+/**
+ * The text of a PDF, Word, Excel or PowerPoint file (as untrusted text), or a plain reason it cannot be read; undefined for
+ * any other kind of file. Office files are unpacked in memory up to a fixed size; a PDF goes through pdftotext with the
+ * same limits as ffmpeg (ADR-0345).
+ */
+export async function documentText(a: TurnAttachment, run: typeof spawn = spawn): Promise<{ text: string } | { error: string } | undefined> {
+  const name = a.name ? `“${a.name.slice(0, 60)}”` : "that file";
+  const office = /officedocument\.(?:wordprocessingml|spreadsheetml|presentationml)/.test(a.mime) || /\.(?:docx|xlsx|pptx)$/i.test(a.name ?? "");
+  const pdf = /^application\/pdf/.test(a.mime) || /\.pdf$/i.test(a.name ?? "");
+  if (!office && !pdf) return undefined;
+  let text: string | undefined;
+  if (office) { try { text = zipEntries(a.bytes).has("xl/workbook.xml") ? sheetText(a.bytes) : officeText(a.bytes, OFFICE_BYTES); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
+  else text = await pdfText(a.bytes, run);
+  if (text === undefined) return { error: `I can't read PDFs right now; send ${name} as text or a picture of the page.` };
+  text = text.replace(/[ \t]{3,}/g, "  ").replace(/\n{3,}/g, "\n\n").trim();
+  // Only sheet or slide headings, or nothing: a scan has no text layer.
+  if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.` };
+  return { text: text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars)}\n[The file goes on; only its beginning was read.]` : text };
+}
+
+/**
+ * An Excel file's cells, row by row with " | " between them (most text cells hold only a number into a shared list). One
+ * pass over the tags, never a lazy match up to an end tag that may be missing: a stranger's file must not hold up the line.
+ */
+function sheetText(bytes: Buffer): string {
+  const files = zipEntries(bytes, OFFICE_BYTES);
+  let left = OFFICE_BYTES;
+  const tags = (name: string) => {
+    const b = files.get(name)?.();
+    if (b && (left -= b.length) < 0) throw new Error("too large");
+    return (b?.toString("utf8") ?? "").matchAll(/<(\/?)([A-Za-z]+)\b([^<>]*)>|([^<]+)/g);
+  };
+  const shared: string[] = [];
+  let on = false, word = "";
+  for (const [, close, tag, , text] of tags("xl/sharedStrings.xml")) {
+    if (tag === "si") { if (close) shared.push(decodeXml(word)); word = ""; } else if (tag === "t") on = !close; else if (text && on) word += text;
+  }
+  const names = [...tags("xl/workbook.xml")].filter((m) => m[2] === "sheet").map((m) => decodeXml(/\bname="([^"]*)"/.exec(m[3]!)?.[1] ?? ""));
+  const out: string[] = [];
+  let size = 0;
+  const sheets = [...files.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
+  for (const [i, file] of sheets.entries()) {
+    out.push(`== ${names[i] || file}`);
+    let row: string[] = [], type = "", col = 0;
+    for (const [, close, tag, attrs = "", text] of tags(file)) {
+      if (tag === "row") {
+        if (!close) { row = []; col = 0; continue; }
+        out.push(Array.from(row, (c) => c ?? "").join(" | "));
+        if ((size += out.at(-1)!.length) > MEDIA_LIMITS.textFileChars) return out.join("\n");
+      } else if (tag === "c" && !close) {
+        const ref = /\br="([A-Z]{1,3})\d+"/.exec(attrs)?.[1];
+        if (ref) col = Math.min(200, [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1);
+        type = /\bt="(\w+)"/.exec(attrs)?.[1] ?? "";
+        row[col] = "";
+        if (attrs.endsWith("/")) col++;
+      } else if (tag === "c") col++;
+      else if (tag === "v" || tag === "t") on = !close;
+      else if (text && on) row[col] = (row[col] ?? "") + (type === "s" ? shared[Number(text)] ?? "" : decodeXml(text));
+    }
+  }
+  return out.join("\n");
+}
+
+async function pdfText(bytes: Buffer, run: typeof spawn): Promise<string | undefined> {
+  const dir = mkdtempSync(join(tmpdir(), "impex-pdf-"));
+  try {
+    const src = join(dir, "in.pdf"), dst = join(dir, "out.txt");
+    writeFileSync(src, bytes, { mode: 0o600 });
+    const args = ["-layout", "-q", "-l", String(PDF_PAGES), src, dst];
+    const o = { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs } as const;
+    const ok = await new Promise<boolean>((resolve) => {
+      // --fsize too: a small PDF can hold text that unpacks to far more than the disk has.
+      const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--fsize=16777216", "--", "pdftotext", ...args], o) : run("pdftotext", args, o);
+      p.on("error", () => resolve(false));
+      p.on("close", (code) => resolve(code === 0));
+    });
+    return ok ? readFileSync(dst).subarray(0, 1024 * 1024).toString("utf8") : undefined;
+  } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** Speech from the server's voice as an iMessage voice note, or undefined when it cannot be made. */
+export const toVoiceNote = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);

@@ -393,6 +393,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   returned, wrapped as untrusted, no saved-memory words in searches after web text), planned multi-step research, Word and
   Excel files returned from the turn, voice notes (allowed speech engine only), pictures (free vision model through the
   gate), text files, reminders delivered to the account's own chat. Mocked tests only.
+- The owner's features on the public iMessage line (ADR-0345, `src/public/line-abilities.ts`, `calls.ts`, `iphone.ts`, `work.ts`, `clock.ts`,
+  `account-state.ts`, `claims.ts`): each account has its own call link and desk, its own iPhone code, jobs of up to 6 steps with progress texts, up to 3
+  repeating jobs at its own clock time, voice notes once or always; Word, PowerPoint, Excel and PDF files are read (`media.ts` `documentText`).
+  The owner's PC, mail, contacts and admin words are not there. `IMPEX_PUBLIC_CALLS=off` switches calls off. Mocked tests only.
 - Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
   IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
   (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a
