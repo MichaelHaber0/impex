@@ -14,10 +14,12 @@ import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { parsePlan } from "../../src/public/research.ts";
 import { safeName } from "../../src/public/files.ts";
+import { WebTurn, webTools } from "../../src/public/web.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
 
 searchTiming.gapMs = 0;
 searchTiming.retryDelayMs = 0;
+searchTiming.restMs = 0;
 
 type Script = (req: AdapterRequest, n: number) => { text?: string; calls?: Omit<ToolCall, "id">[] };
 const answer = (r: { text?: string; calls?: Omit<ToolCall, "id">[] }, n: number): AdapterResult => ({
@@ -239,4 +241,20 @@ test("the system prompt no longer tells the model it cannot browse", async () =>
   await s.platform.chat.turn(a.id, a.conv, "hi");
   assert.doesNotMatch(s.requests[0]!.system, /cannot[^.]*browse/i);
   assert.ok(s.requests[0]!.tools!.some((t) => t.name === "research"));
+});
+
+test("E-1460: when the engines refuse, a public user gets Wikipedia's articles, and the search that learns from what it is asked is never used", async () => {
+  const hosts: string[] = [];
+  const refusing = (async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    hosts.push(url.hostname);
+    if (url.hostname === "en.wikipedia.org") return Response.json({ query: { search: [{ title: "Eiffel Tower", snippet: "The <span>Eiffel</span> <span>Tower</span> was built from 1887 to 1889." }] } });
+    return new Response("", { status: 202 });
+  }) as typeof fetch;
+  const turn = new WebTurn("When was the Eiffel Tower built?", "");
+  const out = await webTools(turn, refusing).search.run({ query: "Eiffel Tower built" }, { signal: new AbortController().signal, now: Date.now, fetch: refusing });
+  const r = typeof out === "string" ? { text: out } : out;
+  assert.match(r.text, /only Wikipedia articles[\s\S]*<\/web-data/);
+  assert.ok(turn.vouched.has("https://en.wikipedia.org/wiki/Eiffel_Tower"), "it may be opened");
+  assert.deepEqual([...new Set(hosts)], ["html.duckduckgo.com", "www.bing.com", "en.wikipedia.org"]);
 });
