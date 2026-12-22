@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CATALOG, isFree } from "../models/catalog.ts";
 import type { Accounts } from "./accounts.ts";
 import { DAY } from "./accounts.ts";
+import { limitText } from "./limits.ts";
 
 export interface ProviderPolicy {
   provider: string;
@@ -156,7 +157,7 @@ export class ModelGate {
    */
   choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean }): Choice {
     const s = this.settings();
-    if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
+    if (s.inferenceOff) return { ok: false, reason: "off", message: limitText("off", { now: this.now() }) };
     const now = this.now();
     const want = complexity(req.text);
     const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
@@ -166,7 +167,7 @@ export class ModelGate {
       // Only resting (a rate limit, a full provider, an open breaker)? Then say when the first one is back, for a caller that can wait.
       const back = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2)
         .map((c) => Math.max(this.breaker.get(c.provider)?.openUntil ?? 0, this.cool.get(`${c.provider}/${c.model}`) ?? 0)).filter((t) => t > now);
-      return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later.", ...(back.length ? { retryAt: Math.min(...back) } : {}) };
+      return { ok: false, reason: "no-free-model", message: limitText("no-free-model", { now }), ...(back.length ? { retryAt: Math.min(...back) } : {}) };
     }
     const preferred = want === "complex" ? "strong" : "efficient";
     // Same tier: the candidate with the most of its own allowance left goes first (the model's pool when it has one, else the provider's).
@@ -185,7 +186,7 @@ export class ModelGate {
     const userLimits = unlimited ? [] : [...(req.countsRequest === false ? [] : [requestKey]), tokenKey];
     const tomorrow = (Math.floor(now / DAY) + 1) * DAY;
     if (!unlimited && ((req.countsRequest !== false && this.accounts.used(requestKey.key, DAY, now) >= this.user.requestsPerDay) || this.accounts.used(tokenKey.key, DAY, now) + tokens > this.user.tokensPerDay)) {
-      return { ok: false, reason: "user-limit", message: "You have used today's free AI allowance. It resets at 00:00 UTC.", retryAt: tomorrow };
+      return { ok: false, reason: "user-limit", message: limitText("user-limit", { now, retryAt: tomorrow }), retryAt: tomorrow };
     }
     for (const c of usable) {
       const p = this.policies.get(c.provider)!;
@@ -232,7 +233,7 @@ export class ModelGate {
         },
       };
     }
-    return { ok: false, reason: "pool-limit", message: "IMPEX's free AI capacity for today is used up. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
+    return { ok: false, reason: "pool-limit", message: limitText("pool-limit", { now, retryAt: tomorrow }), retryAt: tomorrow };
   }
 
   /** The fraction of its allowance a candidate has used today (0 to 1; no known allowance counts as untouched, so unknowns are tried too). */

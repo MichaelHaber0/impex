@@ -109,8 +109,11 @@ export function createIMessageLine(o: IMessageLineOptions) {
       const conversation = imessage.conversation(account);
       if (!conversation) throw new Error("This line has no active conversation.");
       // E-450: an inline reply's quoted message goes as `quoted`, never inside the person's own words.
-      return abilities.answer(account, text, signal, input, (voice) => platform.chat.turn(account, conversation, text, { signal, ...(voice ? { voice } : {}), ...(input?.onStep ? { onStep: input.onStep } : {}), ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}) }));
+      return abilities.answer(account, text, signal, input, (voice) => platform.chat.turn(account, conversation, text, { signal, ...(voice ? { voice } : {}), ...(input?.onStep ? { onStep: input.onStep } : {}), ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}),
+        // A text nobody can answer now is kept and asked again (E-1443); on a call the person hears it at once instead.
+        ...(input?.spoken ? {} : { keep: true }), ...(input?.waited ? { waited: input.waited } : {}) }));
     },
+    ready: (account, since) => platform.chat.notBefore(account, since),
     intercept: (account, text, _signal, on) => abilities.intercept(account, text, on),
     take: (account, text) => phones.take(account, text),
     ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),

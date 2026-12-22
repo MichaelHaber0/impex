@@ -14,12 +14,12 @@ export function clockLine(now: number, zone: string | undefined): string {
 }
 
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
-/** "in 30 minutes", "in 2 hours 15 minutes", "in 3 days". */
-function fromNow(ms: number): string {
+/** "30 minutes", "2 hours 15 minutes", "3 days". */
+export function span(ms: number): string {
   const minutes = Math.max(1, Math.round(ms / 60_000));
-  if (minutes < 60) return `in ${count(minutes, "minute")}`;
-  if (minutes < 48 * 60) return `in ${count(Math.floor(minutes / 60), "hour")}${minutes % 60 ? ` ${count(minutes % 60, "minute")}` : ""}`;
-  return `in ${count(Math.round(minutes / 1440), "day")}`;
+  if (minutes < 60) return count(minutes, "minute");
+  if (minutes < 48 * 60) return `${count(Math.floor(minutes / 60), "hour")}${minutes % 60 ? ` ${count(minutes % 60, "minute")}` : ""}`;
+  return count(Math.round(minutes / 1440), "day");
 }
 
 /**
@@ -27,11 +27,11 @@ function fromNow(ms: number): string {
  * how long from now. Never UTC, which is nobody's clock here and went into the replies word for word (E-1446).
  */
 export function sayWhen(at: number, now: number, zone: string | undefined): string {
-  if (!zone) return fromNow(at - now);
+  if (!zone) return `in ${span(at - now)}`;
   const words = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: zone, ...o }).format(new Date(at));
   const day = (t: number) => Math.floor((t + zoneOffsetMin(zone, t) * 60_000) / 86_400_000), days = day(at) - day(now);
   const date = days === 0 ? "today" : days === 1 ? "tomorrow" : days > 1 && days < 7 ? words({ weekday: "long" }) : words({ weekday: "short", month: "short", day: "numeric", ...(days > 300 ? { year: "numeric" } : {}) });
-  return `${date} at ${words({ hour: "numeric", minute: "2-digit" })}${at - now < 3_600_000 ? ` (${fromNow(at - now)})` : ""}`;
+  return `${date} at ${words({ hour: "numeric", minute: "2-digit" })}${at - now < 3_600_000 ? ` (in ${span(at - now)})` : ""}`;
 }
 
 const input = z.object({ zone: z.string().max(60).describe("IANA name, e.g. America/New_York, from the city or time zone the user said.") }).strict();

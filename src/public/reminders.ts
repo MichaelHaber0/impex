@@ -26,7 +26,8 @@ const ONE_MORE = /\b(?:remind me|also|another|too|as well|both|again)\b/i;
 const NAMES_TIME = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|half|quarter|noon|midnight|hours?|minutes?|mins?|later|earlier|sooner|today|tonight|tomorrow|morning|afternoon|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 const NEAR = 2 * 3_600_000;
 
-export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
+/** `sentAt`: the message waited for a free model since then, so "in 20 minutes" counts from there (E-1443). */
+export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
   // The first line of each result can be read by the person as it is (closing.ts); the id is for the model alone.
   const say = (at: number) => sayWhen(at, o.now(), o.zone?.());
   const idNote = (id: string) => `(For cancel_reminder only, never shown to the user: id ${id.slice(0, 8)}.)`;
@@ -38,7 +39,7 @@ export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueu
     async run({ text, at, in_minutes }) {
       if (o.tainted() && !inUsersWords(text, o.userText)) throw new Error("Not set: after reading web pages or a picture, I only set reminders in the user's own words.");
       const now = o.now();
-      const when = at ? Date.parse(at) : in_minutes ? now + in_minutes * 60_000 : NaN;
+      const when = at ? Date.parse(at) : in_minutes ? (o.sentAt ?? now) + in_minutes * 60_000 : NaN;
       if (!Number.isFinite(when)) throw new Error("Give a time: `at` (ISO with offset) or `in_minutes`.");
       if (when <= now + 30_000) throw new Error("That time has already passed; pick a later time.");
       if (when > now + YEAR) throw new Error("Reminders can be at most a year ahead.");

@@ -23,7 +23,8 @@ import type { CallLine } from "../call/desk.ts";
 import { splitCallReply } from "../call/words.ts";
 import type { CallSink } from "../chat/hub.ts";
 import type { EventInput } from "../sessionlog/events.ts";
-import { createBudget, createPublicInbox, type InboxRow } from "./imessage-inbox.ts";
+import { createBudget, createPublicInbox, type InboxRow, type Kept } from "./imessage-inbox.ts";
+import type { Waited } from "./limits.ts";
 import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardFile, type ContactCardOptions } from "./contact-card.ts";
 
 export interface PublicIMessageOptions {
@@ -49,6 +50,9 @@ export interface PublicIMessageOptions {
   /** Optional: sees each text of an accepted account as it arrives. True: it was a machine's answer (the iPhone shortcut's
    *  "iPhone done ...", ADR-0345), which must reach a turn that is waiting for it and is never a request itself. */
   take?: (account: string, text: string) => boolean;
+  /** For a turn that returns `again` (E-1443): whether a message of this account, sent at `since`, may be asked now
+   *  (undefined), or when to look again. Nothing is sent to a model. */
+  ready?: (account: string, since: number) => number | undefined;
   /** Optional: IMPEX's contact card (a .vcf) is sent once into each new chat after the first answer, so the person can
    *  add IMPEX to Contacts from the chat. With `welcome` set (the default of `defaultContactCard()`) the whole welcome
    *  sequence (welcome text, poster, card, instructions) is sent first instead, before the first answer.
@@ -83,8 +87,12 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 /** A checked incoming attachment: voice notes are "audio", pictures "image", anything else that passed the checks "file". */
 export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
 export interface TurnFile { name: string; mime: string; bytes: Buffer }
-/** `voice`: the reply as a voice note, with the words it says (texted instead when the note cannot be sent); `reply` is then what is only for reading. */
-export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string } }
+/**
+ * `voice`: the reply as a voice note, with the words it says (texted instead when the note cannot be sent); `reply` is then
+ * what is only for reading. `again`: no free model could answer (`limited` says why), nothing was done, and `reply` says so:
+ * the message is kept and asked again then (E-1443).
+ */
+export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string }; again?: number; limited?: string }
 /**
  * What a turn gets besides the person's own words. `quoted` holds IMPEX's earlier messages this one is an inline reply
  * to, as context lines: they are NOT the person's words and must never authorize an action, name a recipient or count
@@ -97,6 +105,8 @@ export interface TurnInput {
   patienceMs?: number;
   /** The turn is done with this attachment's bytes (a voice note is written down): their memory goes to the next one waiting. */
   read?: (a: TurnAttachment) => void;
+  /** This message was kept before. */
+  waited?: Waited;
   /** Said on a live call (ADR-0345): the answer is read aloud. */
   spoken?: boolean;
   /** Tells the line which tool started, for a word of progress when the turn takes long. */
@@ -124,6 +134,8 @@ const TURN_LIMIT_MS = 8 * 60_000;
 const BUSY_NOTE_MS = 8_000;
 /** Told at most this often that messages were skipped. */
 const FLOOD_NOTE_MS = 10 * 60_000;
+/** Told at most this often that messages are kept, and so many chats with kept messages are looked at in one pass. */
+const KEPT_NOTE_MS = 10 * 60_000, WAKES = 4;
 /** A turn that is still using its tools after this long says once what it is doing. */
 const PROGRESS_MS = 25_000;
 const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", read_page: "Still reading for this.", make_document: "I'm writing the document now." };
@@ -199,9 +211,10 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
 
   // One conversation: messages go from the inbox to the aggregator (`picked`), from there, read as one, to `batch`, and with a
   // free place into the one running turn. What arrives during a turn stays in the inbox and is answered next.
-  interface Part { id: number; chars: number; file?: TurnAttachment; quoted?: string; free?: () => void }
+  interface Part { id: number; chars: number; waited?: Waited; file?: TurnAttachment; quoted?: string; free?: () => void }
   interface Batch { texts: string[]; parts: Part[]; asked?: string; since: number; spoken?: boolean }
-  interface Run { control: AbortController; began: number; noted: boolean; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
+  /** `settle`: its messages leave the inbox, unless they are `kept`. */
+  interface Run { control: AbortController; began: number; noted: boolean; kept?: Kept; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
   interface Talk {
     picked: Map<string, Part>; // by message id
     batch?: Batch;
@@ -379,13 +392,30 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           return;
         }
       }
-      const result = await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}),
+      if (!spoken && inbox.held(chat) && o.ready && o.ready(account, now()) === undefined) {
+        // A model is free again: what was kept and this are read as one, in the order they were written.
+        inbox.wake(chat);
+        run.kept = {};
+        answered = true;
+        return;
+      }
+      const waits = batch.parts.flatMap((p) => p.waited ? [p.waited] : []), joined = waits.length < batch.parts.length;
+      const waited: Waited | undefined = waits.length ? { since: Math.min(...waits.map((w) => w.since)), times: Math.max(...waits.map((w) => w.times)), ...(joined ? { joined } : {}) } : undefined;
+      const result = await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}), ...(waited ? { waited } : {}),
         patienceMs: Math.max(PATIENCE_MIN_MS, PATIENCE_MS - (Date.now() - batch.since)), read: run.read, onStep: (tool) => { step = tool; }, ...(spoken ? { spoken } : {}) });
       for (const a of attachments) empty(a.bytes);
       run.free(); // the answer is there: the next turn may begin while this one is being sent
       if (stop.signal.aborted) return; // IMPEX is closing: the messages stay marked, and the next run tells the person
       if (control.signal.aborted) { answered = true; note({ t: "stopped" }); return; }
       if (overdue.signal.aborted) throw new Error("The turn took too long.");
+      if (result.again !== undefined) {
+        run.kept = { until: result.again, failed: result.limited === "no-answer" };
+        answered = true;
+        note({ t: "task", status: "waiting", ms: Math.round(now() - began) });
+        // Said when there is something new to say it about, not at every try.
+        if (joined && now() - (keptNoted.get(chat) ?? -Infinity) >= KEPT_NOTE_MS) { keptNoted.set(chat, now()); await say(result.reply); }
+        return;
+      }
       const turnMs = Math.round(now() - began);
       const files = result.files ?? [];
       let reply = result.reply.trim() ? result.reply : "";
@@ -440,7 +470,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       let settled = false;
       const run: Run = {
         control: new AbortController(), began: Date.now(), noted: false,
-        settle: () => { if (!settled) { settled = true; inbox.done(chat, ids); } }, // once: the inbox may use an id again
+        settle: () => { if (settled) return; settled = true; if (run.kept) inbox.keep(chat, ids, run.kept); else inbox.done(chat, ids); }, // once: the inbox may use an id again
         free: () => { free(); for (const p of batch.parts) { p.free?.(); delete p.file; } },
         read: (a) => { const p = batch.parts.find((x) => x.file === a); if (p) { empty(a.bytes); p.free?.(); delete p.file; } },
       };
@@ -455,8 +485,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const lineStop = () => {
       outbox.cancelQueued(chat);
       const { run } = t;
-      run?.settle();
-      run?.control.abort();
+      if (run) { delete run.kept; run.settle(); run.control.abort(); }
       void delivery.sendText(chat, run || dropped ? "Stopped." : NOTHING_RUNS).catch(() => {});
     };
     if (account && o.intercept) {
@@ -490,7 +519,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       inbox.done(chat, rows.slice(0, at + 1).map((r) => r.id));
       reset(t);
       aggregator.push(chat, "/stop");
-      stopAsked(chat, t, at > 0);
+      stopAsked(chat, t, inbox.dropHeld(chat) > 0 || at > 0);
       rows = rows.slice(at + 1);
     }
     const have = new Set([...t.picked.values(), ...t.batch?.parts ?? []].map((p) => p.id));
@@ -534,7 +563,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         const { text } = work.content;
         if (parts.length && (parts.length >= TURN_MESSAGES || parts.reduce((n, p) => n + p.chars, text.length) > TURN_CHARS)) return; // the next turn's
         const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
-        t.picked.set(work.messageId, { id, chars: text.length, ...(said ? { quoted: replyContextLine(said) } : {}) });
+        t.picked.set(work.messageId, { id, chars: text.length, ...(row.waited ? { waited: row.waited } : {}), ...(said ? { quoted: replyContextLine(said) } : {}) });
         aggregator.push(chat, text, undefined, "idle", { messageId: work.messageId });
         continue;
       }
@@ -567,7 +596,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
             if (typeof got === "string") refusal = got;
             else if (got.kind === "image" && parts.filter((p) => p.file?.kind === "image").length >= IMAGES_PER_TURN) refusal = "I take two pictures per message. Send the others after this one.";
             else {
-              t.picked.set(work.messageId, { id, chars: 0, file: got, free });
+              t.picked.set(work.messageId, { id, chars: 0, ...(row.waited ? { waited: row.waited } : {}), file: got, free });
               free = undefined;
               aggregator.push(chat, "", undefined, "idle", { messageId: work.messageId, voice });
             }
@@ -586,7 +615,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   const caps = { sender: o.inboundLimits?.perSenderPerMinute ?? 15, senderHour: o.inboundLimits?.perSenderPerHour ?? 150, line: o.inboundLimits?.linePerMinute ?? 600 };
   const senders = new Map<string, number[]>();
   const lineTimes: { known: number[]; stranger: number[] } = { known: [], stranger: [] };
-  const floodNoted = new Map<string, number>();
+  const floodNoted = new Map<string, number>(), keptNoted = new Map<string, number>();
   let lastSweep = 0;
   function admit(sender: string, group: keyof typeof lineTimes, at: number): boolean {
     const line = lineTimes[group] = lineTimes[group].filter((x) => x > at - 60_000);
@@ -594,6 +623,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       lastSweep = at;
       for (const [k, v] of senders) if (!v.length || v.at(-1)! <= at - 3_600_000) senders.delete(k);
       for (const [k, v] of floodNoted) if (v <= at - FLOOD_NOTE_MS) floodNoted.delete(k);
+      for (const [k, v] of keptNoted) if (v <= at - KEPT_NOTE_MS) keptNoted.delete(k);
     }
     const mine = (senders.get(sender) ?? []).filter((x) => x > at - 3_600_000);
     const lastMinute = mine.filter((x) => x > at - 60_000).length;
@@ -623,6 +653,10 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     if (stop.signal.aborted) return;
     try {
       recover();
+      for (const { chat, since } of inbox.due(WAKES)) {
+        const account = routeOf(chat)?.account;
+        inbox.wake(chat, account ? o.ready?.(account, since) : undefined);
+      }
       await Promise.all(inbox.chats().map(pick));
     } catch { if (!stop.signal.aborted) log("public_imessage_inbox_unavailable"); }
   }
@@ -760,6 +794,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           for (const table of ["photon_inbox", "photon_outbox", "public_imessage_routes", "public_imessage_cards"]) db.prepare(`DELETE FROM ${table} WHERE chat = ?`).run(chat);
         });
         newest.delete(chat);
+        keptNoted.delete(chat);
         sinks.delete(chat);
       }
       // What was deleted must not live on in the write-ahead log.
@@ -767,7 +802,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       return chats.length;
     },
     close() { clearInterval(timer); clearTimeout(first); stop.abort(); db.close(); },
-    /** For a status page: counts only, no content. */
-    stats() { return { outbox: outbox.counts(), running: [...talks.values()].filter((t) => t.run).length, waiting: places.waiting() }; },
+    /** For a status page: counts only, no content. `kept`: messages waiting for a free model. */
+    stats() { return { outbox: outbox.counts(), running: [...talks.values()].filter((t) => t.run).length, waiting: places.waiting(), kept: inbox.held() }; },
   };
 }

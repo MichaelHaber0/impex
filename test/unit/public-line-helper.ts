@@ -19,6 +19,8 @@ export const origin = "https://public.example";
 export const alice = "+12025550111", bob = "+12025550122";
 export type Step = { text?: string; tools?: [string, object][] };
 export type Script = (req: AdapterRequest, last: string) => Step | Promise<Step>;
+/** A second of silence as a WAV; the stub that writes speech down reads `mark` from it. */
+export const wav = (mark = "") => { const pcm = Buffer.alloc(16_000 * 2); pcm.write(mark, 0, "utf8"); const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); return Buffer.concat([h, pcm]); };
 export const until = async (ok: () => boolean, what: string, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${what}`); };
 
 export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number } = {}) {
@@ -28,14 +30,14 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   const now = () => Date.now() + clock.ahead;
   const accounts = new Accounts(join(dir, "accounts.sqlite"), key);
   const asked: AdapterRequest[] = [];
-  const speech = { broken: false };
+  const speech = { broken: false, heard: 0 };
   const spokenTexts: string[] = [], log: string[] = [];
   const platform = createPlatform({
     accounts, dataDir: dir, memoryLimit: 1e12, now,
     ...(o.web ? { webFetch: o.web } : {}),
     policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }, { provider: "cloudflare", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
     candidates: [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
-    speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => audio.subarray(44, 60).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",
+    speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => (speech.heard++, audio.subarray(44, 60)).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",
       ...(o.speak === false ? {} : { synthesize: async (text: string) => { spokenTexts.push(text); if (speech.broken) throw new Error("no voice"); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } }) },
     providers: () => ({ async complete(req: AdapterRequest) {
       asked.push(structuredClone({ ...req, signal: undefined }) as unknown as AdapterRequest);

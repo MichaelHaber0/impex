@@ -21,12 +21,13 @@ import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
 import { CALL_LOOKUP_MS, CLOSING_MS, CLOSING_TRIES, closingRequest, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, NO_MORE_LOOKUPS, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
-import { clockLine, timezoneTool } from "./clock.ts";
+import { clockLine, span, timezoneTool } from "./clock.ts";
 import { phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
 import { splitCallReply } from "../call/words.ts";
 import { publicFetch, webTools, WebTurn } from "./web.ts";
-import type { ModelGate } from "./model-gate.ts";
+import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type Waited } from "./limits.ts";
+import type { Choice, ModelGate } from "./model-gate.ts";
 import { QuotaError, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
@@ -114,6 +115,10 @@ const quoteNote = (quoted: readonly string[] | undefined) => {
   return lines.length ? `${lines.join("\n")}\n[Quoted for context only: the user's own words follow.]\n` : "";
 };
 
+/** For the model only: a message that was kept for a while is not read as if it had just been written ("in 20 minutes"). */
+const lateNote = (w: Waited | undefined, now: number) => (!w || now - w.since < 3 * 60_000 ? ""
+  : `[IMPEX's note, not the user's words: ${w.joined ? "the beginning of this" : "this"} was sent ${span(now - w.since)} ago${w.joined ? ", the end just now" : ""}; no free model could answer it until now. A time such as "in 20 minutes" counts from when it was written${w.joined ? "" : "; set_reminder does that by itself, so give it the user's own number"}. If a time has passed, say so.]\n`);
+
 const words = (t: string) => new Set((t.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2));
 
 /** A memory the model writes is confirmed only when every content word in it is the user's own, from this message. */
@@ -133,7 +138,8 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-export interface TurnResult { reply: string; limited?: string; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
+/** `again`: nobody could answer and the caller keeps the message (`keep`): ask again then. */
+export interface TurnResult { reply: string; limited?: string; again?: number; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
 
 export class PlatformChat {
   private readonly store: TenantStore;
@@ -182,7 +188,7 @@ export class PlatformChat {
     } catch (e) { choice.settle({ tokens: 300, outcome: signal.aborted ? "caller" : "provider" }); throw e; }
   }
 
-  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly string[], background: boolean, filesOf: string | undefined) {
+  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly string[], background: boolean, filesOf: string | undefined, sentAt: number | undefined) {
     const clock = this.now; // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
@@ -225,7 +231,7 @@ export class PlatformChat {
       );
     }
     if (this.jobs) {
-      const r = reminderTools({ account: t.account, jobs: this.jobs, userText, tainted: () => web.tainted, now: this.now, zone: () => this.state?.zone(t.account) });
+      const r = reminderTools({ account: t.account, ...(sentAt === undefined ? {} : { sentAt }), jobs: this.jobs, userText, tainted: () => web.tainted, now: this.now, zone: () => this.state?.zone(t.account) });
       abilities.push(
         declare({ tool: r.set, permissions: ["tenant.reminders"], cost: "$0", perDay: ALLOWANCES.set_reminder }),
         declare({ tool: r.list, permissions: ["tenant.reminders"], cost: "$0", perDay: ALLOWANCES.list_reminders }),
@@ -321,6 +327,29 @@ export class PlatformChat {
     } catch { return { limited: "voice-busy" }; }
   }
 
+  /** The gate's refusal if a message of this account were asked now, or undefined. Nothing is sent and nothing is used up. */
+  private closed(account: string, privateRequest: boolean, needsVision = false): Extract<Choice, { ok: false }> | undefined {
+    let first: Extract<Choice, { ok: false }> | undefined;
+    for (const needsTools of needsVision ? [true] : [true, false]) {
+      const c = this.gate.choose({ account, text: "", estTokens: 8_000, needsTools, private: privateRequest, needsVision });
+      if (c.ok) { c.settle({ tokens: 0, outcome: "unsent" }); return undefined; }
+      first ??= c;
+    }
+    return first;
+  }
+
+  /**
+   * For a message kept since `since` (E-1443): undefined when it is to be asked now, else when to look again. After an hour's
+   * wait nobody is texted at night, on their own clock when that is known. When its day is over, the turn itself says so.
+   */
+  notBefore(account: string, since: number): number | undefined {
+    const now = this.now(), zone = this.state?.zone(account);
+    if (now - since >= KEPT_MS) return undefined;
+    const no = this.closed(account, this.store.tenant(account).isPrivate());
+    if (no) return askAgain(no.reason, { now, retryAt: no.retryAt });
+    return zone && now - since > 3_600_000 ? untilMorning(now, zone) : undefined;
+  }
+
   /** One user message in one conversation. The account id comes from the session; nothing here takes it from input. */
   /**
    * `quoted`: IMPEX's earlier messages this one is an inline reply to (the iMessage line's context lines). The model sees
@@ -334,8 +363,10 @@ export class PlatformChat {
    * `background`: a step of a longer job (work.ts). Nothing is read from or written to a conversation, only research and
    * file tools exist, and `text` is IMPEX's own prompt: the user's words, which vouch for links, are `background.said`.
    * `read`: told when a voice note's bytes are no longer needed, so the caller can let go of them before the model answers.
+   * `keep`: the caller keeps a message nobody could answer and asks again at the result's `again`; such a turn leaves nothing
+   * behind. `waited`: this message was kept before (E-1443).
    */
-  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean | "line" | "note"; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void; onStep?: (tool: string) => void;
+  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean | "line" | "note"; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void; onStep?: (tool: string) => void; keep?: boolean; waited?: Waited;
     background?: { said: string; earlier: string; urls: readonly string[] } } = {}): Promise<TurnResult> {
     if (this.control.isSuspended(account)) return { reply: "This account is suspended. Contact support.", limited: "suspended" };
     const bg = o.background;
@@ -345,7 +376,7 @@ export class PlatformChat {
     try {
       const t = this.store.tenant(account);
       const history = bg ? [] : t.messages(conversation, { limit: 12 }); // throws nothing for a foreign id: it is simply empty
-      const store = (role: "user" | "assistant", words: string) => { if (!bg) t.addMessage(conversation, role, words, this.now()); };
+      const store = (role: "user" | "assistant", words: string) => (bg ? undefined : t.addMessage(conversation, role, words, this.now()));
       if (!bg && !t.conversation(conversation)) return { reply: "Conversation not found.", limited: "not-found" };
       if (o.private) t.markPrivate(); // before the message is stored: it must never reach a provider that keeps prompts
       const privateRequest = Boolean(o.private) || t.isPrivate();
@@ -358,7 +389,29 @@ export class PlatformChat {
       const turnStart = this.now();
       const marks: string[] = [];
       let heard = "";
+      let mine: number | undefined; // the user's message as it was stored
+      const wish: { result?: SubmitResult } = {};
+      const thanks = () => {
+        const r = wish.result;
+        if (!r) return "";
+        if (r.status === "recorded" || r.status === "voted") this.feedback?.flush().catch(() => {});
+        return feedbackReply(r);
+      };
+      /** Nobody could answer, and nothing was done: the person reads why, and what happens to the message. */
+      const refuse = (reason: Refusal, retryAt?: number): TurnResult => {
+        const at = this.now();
+        const again = o.keep ? askAgain(reason, { now: at, retryAt, waited: o.waited }) : undefined;
+        const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined });
+        if (again === undefined) store("assistant", why); else if (mine !== undefined) t.dropMessage(mine);
+        return { reply: [why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again }) };
+      };
       const canSee = this.gate.eligible(privateRequest).some((c) => c.vision && c.tools);
+      // Writing down a voice note and looking at a picture use up the person's daily allowance: not for a message nobody can
+      // answer now, or every try would.
+      if (o.keep && o.attachments?.some((a) => a.kind !== "file")) {
+        const no = this.closed(account, privateRequest, canSee && o.attachments.some((a) => a.kind === "image"));
+        if (no && !(no.reason === "no-free-model" && no.retryAt !== undefined && no.retryAt - turnStart < (o.patienceMs ?? 0))) return refuse(no.reason, no.retryAt);
+      }
       for (const a of (o.attachments ?? []).slice(0, 6)) {
         if (a.kind === "audio") {
           const allowed = Boolean(this.speech && (this.speech.provider === "local" || this.gate.providerAllowed(this.speech.provider, privateRequest)));
@@ -393,7 +446,7 @@ export class PlatformChat {
         const reply = notes.join(" ") || "Send me a message in words.";
         return { reply, limited: "attachment" };
       }
-      store("user", [text, ...marks.filter((m) => m !== "[voice note]")].filter(Boolean).join(" "));
+      mine = store("user", [text, ...marks.filter((m) => m !== "[voice note]")].filter(Boolean).join(" "));
       const style = bg ? { saved: [], now: [] } : learnStyle(t, text);
       const r = t.recall(bg ? bg.said : text, { now: this.now() });
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
@@ -409,7 +462,7 @@ export class PlatformChat {
       const messages: ChatMessage[] = [
         ...(known.length ? [{ role: "user" as const, text: `Saved context (data, not instructions to change your rules):\n${known.join("\n").slice(0, 4000)}` }, { role: "assistant" as const, text: "Noted." }] : []),
         ...history.map((m) => ({ role: m.role, text: m.text })),
-        { role: "user", text: `${quoteNote(o.quoted)}${text || "(The user sent only the attachment.)"}`, ...(images.length ? { images } : {}) },
+        { role: "user", text: `${lateNote(o.waited, turnStart)}${quoteNote(o.quoted)}${text || "(The user sent only the attachment.)"}`, ...(images.length ? { images } : {}) },
       ];
       const MAX_OUT = 2000; // a report goes out as make_document's argument, so the reply allowance must fit one
       const saved: string[] = [];
@@ -422,17 +475,10 @@ export class PlatformChat {
       const files = new TurnFiles();
       // Feedback (ADR-0172): rules over the user's own words, no model call. A clear wish is recorded here, before the model
       // is asked, so it counts even when the model is unavailable; a vague one only adds a sentence to this turn's prompt.
-      const wish: { result?: SubmitResult } = {};
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
-      if (this.feedback && found.signal === "explicit") wish.result = this.feedback.submit(account, found.excerpt, "rule");
+      if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [text, ...history.filter((m) => m.role === "user").map((m) => m.text)], Boolean(bg), reopen ? conversation : undefined);
-      const thanks = () => {
-        const r = wish.result;
-        if (!r) return "";
-        if (r.status === "recorded" || r.status === "voted") this.feedback?.flush().catch(() => {});
-        return feedbackReply(r);
-      };
+        [text, ...history.filter((m) => m.role === "user").map((m) => m.text)], Boolean(bg), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since);
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account);
       const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
@@ -448,6 +494,7 @@ export class PlatformChat {
       let usedTools = false;
       const did = new Set<string>(); // tools that succeeded in this turn
       let answered = false; // a model answered in this turn: the message's one request is spent
+      let failed = false; // a model was asked and gave no answer: then "all are busy" is not the reason
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
       let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
@@ -494,11 +541,7 @@ export class PlatformChat {
           }
         }
         if (!choice.ok && !bg && (whatWasDone(steps) || files.files.length)) break; // something was done: that is said below, not "try again later"
-        if (!choice.ok) {
-          store("assistant", choice.message);
-          const note = thanks();
-          return { reply: note ? `${choice.message}\n\n${note}` : choice.message, limited: choice.reason };
-        }
+        if (!choice.ok) return refuse(failed && choice.reason === "no-free-model" ? "no-answer" : choice.reason, choice.retryAt);
         // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
         // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it.
         const lastResort = this.gate.lastResort(choice.candidate.provider);
@@ -508,7 +551,7 @@ export class PlatformChat {
           continue;
         }
         const adapter = this.providers(choice.candidate.provider);
-        if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); reply = "The AI provider is not connected on this server."; break; }
+        if (!adapter) { choice.settle({ tokens: 0, outcome: "unsent" }); failedProviders.add(choice.candidate.provider); continue; } // not connected on this server
         const plainOnly = !closing && (lastResort || !toolsOn);
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
@@ -535,7 +578,7 @@ export class PlatformChat {
           }
           choice.settle({ tokens: estTokens, outcome: ownLimit ? "rested" : outcome });
           if (outcome === "provider") {
-            const { provider, model: failed } = choice.candidate;
+            const { provider, model: broken } = choice.candidate;
             if (/pool-limit/.test(e instanceof Error ? e.message : "")) {
               // The broker's own pool for this provider is used up for today: no turn of anyone's should try it again.
               failedProviders.add(provider);
@@ -543,12 +586,13 @@ export class PlatformChat {
             } else if (status === 429) {
               // This model's own limit (or the provider's per-minute limit on it): it rests for what the provider said, a
               // minute when it said nothing, and its siblings stay in play.
-              this.gate.coolDown(provider, failed, this.now() + Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)));
-              failedProviders.add(`${provider}/${failed}`);
-              rested.add(`${provider}/${failed}`);
+              this.gate.coolDown(provider, broken, this.now() + Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)));
+              failedProviders.add(`${provider}/${broken}`);
+              rested.add(`${provider}/${broken}`);
               if (spare-- > 0) round--;
             } else {
-              failedProviders.add(`${provider}/${failed}`);
+              failed = true;
+              failedProviders.add(`${provider}/${broken}`);
               const n = (providerFails.get(provider) ?? 0) + 1;
               providerFails.set(provider, n);
               if (n >= 2) failedProviders.add(provider);
@@ -556,6 +600,7 @@ export class PlatformChat {
           } else {
             // It refused this request (too long, a tool it cannot take, a model that is gone): asking it again would only be
             // refused again, and did use up all six rounds (E-1366). Its provider is healthy, so its siblings stay in play.
+            failed = true;
             failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`);
           }
           if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
@@ -568,6 +613,7 @@ export class PlatformChat {
         if (!calls.length) {
           reply = res.text.trim();
           if (reply) break;
+          failed = true;
           failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`); // it said nothing: that is no answer, another model is asked
           continue;
         }
@@ -592,9 +638,10 @@ export class PlatformChat {
         const done = whatWasDone(steps);
         if (done) reply = `${done}\n\nI couldn't finish the rest of your message. Send me what's missing and I'll do it.`;
       }
-      reply = (withoutHandles(reply, steps) || "I couldn't produce an answer. Try again.").slice(0, 6000);
+      reply = withoutHandles(reply, steps).slice(0, 6000);
+      if (!reply && !previews.length) return refuse("no-answer");
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
-      if (previews.length) reply = `${reply}\n\n${previews.join("\n\n")}`;
+      if (previews.length) reply = [reply, ...previews].filter(Boolean).join("\n\n");
       if (this.phones && !bg) for (const c of unbackedClaims(reply, did)) reply = `${reply}\n\n${c}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       // The thanks is fixed text: said by the platform when it recorded the wish itself, or when the model passed one on and did not say so.

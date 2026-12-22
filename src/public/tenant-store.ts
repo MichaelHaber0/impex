@@ -285,6 +285,14 @@ export class Tenant {
     });
   }
 
+  /** Takes back a message nobody could answer: it is asked again later, and is stored then (E-1443). */
+  dropMessage(id: number) {
+    this.tx(() => {
+      const r = this.db.prepare("DELETE FROM messages WHERE id = ? AND account = ? RETURNING bytes").get(id, this.account);
+      if (r) this.charge(-Number(r.bytes));
+    });
+  }
+
   private readMessage(r: Record<string, unknown>): StoredMessage {
     const id = Number(r.id);
     return { id, role: String(r.role) as Role, at: Number(r.at), text: unseal<string>(this.key, String(r.body), `message:${this.account}:${String(r.conversation)}:${id}`) };

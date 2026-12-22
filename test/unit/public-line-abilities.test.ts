@@ -11,7 +11,7 @@ import { nextRun } from "../../src/public/work.ts";
 import { toDocx, parseMarkdown } from "../../src/tools/builtin/docs.ts";
 import { writeXlsx } from "../../src/tools/builtin/data.ts";
 import { documentText } from "../../src/public/media.ts";
-import { alice, bob, origin, setup, until, type S, type Script, type Step } from "./public-line-helper.ts";
+import { alice, bob, origin, setup, until, wav, type S, type Script, type Step } from "./public-line-helper.ts";
 
 // ---- Stop ----
 
@@ -28,7 +28,6 @@ test("E-1320: \"stop\" means what IMPEX is doing; only STOP in capitals disconne
 
 // ---- Calls ----
 
-const wav = (mark = "") => { const pcm = Buffer.alloc(16_000 * 2); pcm.write(mark, 0, "utf8"); const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); return Buffer.concat([h, pcm]); };
 /** The call page's own requests, with the host and origin the proxy passes on. */
 function caller(s: S) {
   let cookie = "";

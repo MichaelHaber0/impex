@@ -27,7 +27,7 @@ function chat(t: TestContext, script: Script, models = ["a", "b", "c"]) {
   const now = () => Date.now() + clock.ahead;
   const asked: AdapterRequest[] = [];
   const platform = createPlatform({
-    accounts, dataDir: "/nonexistent", memoryLimit: 1e12, now,
+    accounts, dataDir: "/nonexistent", memoryLimit: 1e12, now, feedback: { mailer: { async send() { return true; } } as never },
     webFetch: (async () => new Response(page, { headers: { "content-type": "text/html" } })) as typeof fetch,
     policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 1e9 } }],
     candidates: models.map((model) => ({ provider: "groq", model, price: { input: 0, output: 0 }, tier: "efficient" as const, context: 128_000, tools: model !== "plain" })),
@@ -262,4 +262,103 @@ test("E-1441: while only a model without tools is free, a file is not answered f
   s.platform.gate.coolDown("groq", "a", Date.now() + 60_000);
   assert.equal((await s.say("can i get a dog?")).reply, "plain");
   assert.match(s.asked.at(-1)!.system, /cannot open[^.]*file/);
+});
+
+// ---- E-1443: when no free model can answer ----
+
+const NIGHT = Date.parse("2026-12-22T21:00:00Z"); // 10 PM in Berlin, 4 PM in New York; a day's allowance ends at midnight UTC
+const inThree = (s: ReturnType<typeof chat>, at = NIGHT) => { s.clock.ahead = at - Date.now(); };
+const JARGON = /verified|UTC|operator|provider|\bpool\b|limit(?:ed)? reached|model broker/i;
+
+test("E-1443: every refusal says in plain words what is wrong and when it is over, on the person's own clock", async (t) => {
+  const s = chat(t, () => ({ text: "ok" }));
+  inThree(s);
+  const refused = async (o: { keep?: boolean } = {}) => { const r = await s.platform.chat.turn(s.account, s.conversation, "what is the capital of peru", o); assert.doesNotMatch(r.reply, JARGON); return r; };
+  s.platform.control.update("test", { userRequestsPerDay: 0 });
+  assert.equal((await refused()).reply, "You've used up today's free allowance. It resets in 3 hours. Please try again then.");
+  s.platform.state.set(s.account, "zone", "America/New_York");
+  assert.equal((await refused({ keep: true })).reply, "You've used up today's free allowance. It resets today at 7:00 PM. I've kept your message and will answer it after that.");
+  s.platform.control.update("test", { userRequestsPerDay: 60, inferenceOff: true });
+  assert.equal((await refused({ keep: true })).reply, "My AI is paused right now. I've kept your message and will answer it when it's back.");
+  s.platform.control.update("test", { inferenceOff: false });
+  for (const m of ["a", "b", "c"]) s.platform.gate.coolDown("groq", m, NIGHT + 3_600_000);
+  assert.equal((await refused()).reply, "All of my free AI models are busy right now. Please try again in a few minutes.");
+  assert.equal((await refused({ keep: true })).reply, "All of my free AI models are busy right now. I've kept your message and will answer as soon as one is free.");
+});
+
+test("E-1443: a message that is kept leaves no trace until it is answered, and the model is told how old it is", async (t) => {
+  const s = chat(t, () => ({ text: "Sorry, that time has passed." }), ["a"]);
+  s.platform.gate.coolDown("groq", "a", Date.now() + 40 * 60_000);
+  const sent = Date.now(), before = s.history().length, bytes = s.platform.store.tenant(s.account).usage().bytes;
+  const r = await s.platform.chat.turn(s.account, s.conversation, "remind me in 20 minutes to move the laundry", { keep: true });
+  assert.equal(r.limited, "no-free-model");
+  assert.ok(r.again! > sent && r.again! <= sent + 15 * 60_000 + 1_000, "asked again soon: a model may be back earlier than it said");
+  assert.deepEqual([s.history().length, s.platform.store.tenant(s.account).usage().bytes], [before, bytes]);
+  s.clock.ahead += 41 * 60_000;
+  assert.equal((await s.platform.chat.turn(s.account, s.conversation, "remind me in 20 minutes to move the laundry", { keep: true, waited: { since: sent, times: 1 } })).reply, "Sorry, that time has passed.");
+  assert.match(s.asked[0]!.messages.at(-1)!.text, /^\[[^\]]*not the user's words[^\]]*sent 41 minutes ago[^\]]*\]\nremind me in 20 minutes/);
+  assert.deepEqual(s.history().slice(before), ["remind me in 20 minutes to move the laundry", "Sorry, that time has passed."]);
+});
+
+test("E-1443: \"in an hour\" counts from when it was sent, not from when a model was free again", async (t) => {
+  const s = chat(t, ({ req, last }) => req.messages.at(-1)!.role === "tool" ? { text: req.messages.at(-1)!.text.split("\n")[0]! } : { tools: [["set_reminder", { text: "Move the laundry", in_minutes: Number(/in (\d+)/.exec(last.split("]\n").at(-1)!)![1]) }]] }, ["a"]);
+  const due = () => s.platform.jobs.waiting(s.account, "reminder").map((x) => x.runAt);
+  const late = async (words: string, joined = false) => { const sent = Date.now() + s.clock.ahead; s.clock.ahead += 41 * 60_000; const r = await s.platform.chat.turn(s.account, s.conversation, words, { keep: true, waited: { since: sent, times: 0, ...(joined ? { joined } : {}) } }); return { sent, r }; };
+  const { sent } = await late("remind me in 60 minutes to move the laundry");
+  assert.ok(Math.abs(due()[0]! - (sent + 60 * 60_000)) < 5_000, new Date(due()[0]!).toISOString());
+  const gone = await late("remind me in 20 minutes to feed the cat");
+  assert.match(gone.r.reply, /that time has already passed/i);
+  assert.equal(due().length, 1);
+  s.platform.jobs.cancel(s.account, s.platform.jobs.waiting(s.account, "reminder")[0]!.id);
+  const mixed = await late("you there?\nremind me in 60 minutes to move the laundry", true);
+  assert.ok(due()[0]! - mixed.sent > 100 * 60_000, "words that came later count from now: whose minutes they are is not known");
+});
+
+test("E-1443: a message is not kept when something was already done for it", async (t) => {
+  const s = chat(t, ({ n }) => {
+    if (n === 1) return { tools: [["set_reminder", { text: "Pick up the cake", in_minutes: 30 }]] };
+    throw new ProviderFailure("model broker: provider", { status: 502 });
+  });
+  const r = await s.platform.chat.turn(s.account, s.conversation, "remind me to pick up the cake in 30 min and tell me a joke", { keep: true });
+  assert.equal(r.again, undefined);
+  assert.match(r.reply, /^Reminder set: “Pick up the cake”/);
+});
+
+test("E-1443: models that fail instead of answering: kept a few times with longer waits, then given up in plain words", async (t) => {
+  const s = chat(t, () => { throw new ProviderFailure("model broker: provider", { status: 502 }); }, ["a"]);
+  const ask = (times: number, since = s.platform ? Date.now() + s.clock.ahead : 0) => { s.clock.ahead += 3_600_000; return s.platform.chat.turn(s.account, s.conversation, "hi", { keep: true, ...(times ? { waited: { since, times } } : {}) }); };
+  const first = await ask(0);
+  assert.match(first.reply, /didn't answer just now\. I've kept your message and will try again in a few minutes\./);
+  const gap = (r: { again?: number }) => Math.round((r.again! - (Date.now() + s.clock.ahead)) / 60_000);
+  assert.deepEqual([gap(first), gap(await ask(1)), gap(await ask(3))], [2, 5, 15]);
+  const last = await ask(5);
+  assert.equal(last.again, undefined);
+  assert.match(last.reply, /couldn't get an answer to “hi”/);
+  assert.equal(s.history().at(-1), last.reply);
+});
+
+test("E-1443: whether to ask again is looked up without asking a model, and nobody is texted at night after a long wait", async (t) => {
+  const s = chat(t, () => ({ text: "ok" }), ["a"]), hour = 3_600_000;
+  const berlin = (time: string) => Date.parse(`2026-12-23T${time}:00+01:00`);
+  s.clock.ahead = berlin("02:00") - Date.now();
+  s.platform.state.set(s.account, "zone", "Europe/Berlin");
+  const when = (since: number) => s.platform.chat.notBefore(s.account, since);
+  assert.equal(when(berlin("01:50")), undefined, "just written: they are awake");
+  const morning = when(berlin("01:50") - 3 * hour)!;
+  assert.ok(Math.abs(morning - berlin("08:00")) < 60_000, new Date(morning).toISOString());
+  s.platform.gate.coolDown("groq", "a", berlin("02:05"));
+  assert.ok(Math.abs(when(berlin("01:50"))! - berlin("02:05")) < 60_000);
+  assert.equal(s.asked.length, 0);
+  assert.equal(s.platform.gate.health()[0]!.fails, 0);
+});
+
+test("E-1443: a wish in a message that is kept is passed on once", async (t) => {
+  const s = chat(t, () => ({ text: "ok" }), ["a"]);
+  s.platform.gate.coolDown("groq", "a", Date.now() + 3_600_000);
+  const words = "I wish you could order me a pizza";
+  const first = await s.platform.chat.turn(s.account, s.conversation, words, { keep: true });
+  s.clock.ahead += 2 * 3_600_000;
+  const again = await s.platform.chat.turn(s.account, s.conversation, words, { keep: true, waited: { since: Date.now(), times: 1 } });
+  assert.match(first.reply, /Passed to Michael/);
+  assert.doesNotMatch(again.reply, /passed to Michael/i);
 });
