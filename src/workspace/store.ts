@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { renameRetry } from "../shared/fs-retry.ts";
-import { cleanRelative, resolveInside, scanFiles, WorkspacePathError } from "./paths.ts";
+import { cleanRelative, namesFolder, resolveInside, scanFiles, WorkspacePathError } from "./paths.ts";
 
 export interface WorkspaceQuotas {
   /** Bytes of files/ in one workspace. */
@@ -159,8 +159,20 @@ export class Workspace {
     if (holder !== undefined && holder !== worker) throw new ClaimError(`${rel} is claimed by worker ${holder}.`);
   }
 
+  /** An empty folder, for a path the caller wrote as one ("notes/"). Writing a file makes its folders by itself. */
+  makeFolder(rel: string): string {
+    const clean = cleanRelative(rel);
+    const dir = this.resolve(clean);
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isFile()) throw new WorkspacePathError(`"${clean}" is a file, not a folder. Delete it (workspace_move without "to") or use another folder name.`);
+    fs.mkdirSync(dir, { recursive: true });
+    this.resolve(clean); // recheck nothing was swapped for a link
+    this.touch();
+    return clean;
+  }
+
   write(rel: string, content: string | Buffer, o: { worker?: string } = {}): { path: string; bytes: number; created: boolean } {
     const clean = cleanRelative(rel);
+    if (namesFolder(rel)) throw new WorkspacePathError(`"${clean}/" names a folder: give the file a name too, for example ${clean}/notes.md. Nothing was written.`);
     this.checkClaim(clean, o.worker);
     const file = this.resolve(clean);
     const data = typeof content === "string" ? Buffer.from(content, "utf8") : content;
@@ -201,16 +213,23 @@ export class Workspace {
     this.touch();
   }
 
-  move(from: string, to: string, o: { worker?: string } = {}): void {
-    const a = cleanRelative(from), b = cleanRelative(to);
+  /** Returns where it went. "archive/" means into that folder, except for a folder moved to a new name ("drafts/" to "final/"). */
+  move(from: string, to: string, o: { worker?: string } = {}): string {
+    const a = cleanRelative(from);
+    const src = this.resolve(a);
+    const info = fs.lstatSync(src, { throwIfNoEntry: false });
+    const named = cleanRelative(to);
+    const into = namesFolder(to) && !(info?.isDirectory() && !fs.lstatSync(this.resolve(named), { throwIfNoEntry: false }));
+    const b = into ? `${named}/${a.split("/").at(-1)!}` : named;
     this.checkClaim(a, o.worker);
     this.checkClaim(b, o.worker);
-    const src = this.resolve(a), dst = this.resolve(b);
-    if (!fs.lstatSync(src, { throwIfNoEntry: false })) throw new WorkspacePathError(`No ${a} in this workspace.`);
+    const dst = this.resolve(b);
+    if (!info) throw new WorkspacePathError(`No ${a} in this workspace.`);
     if (fs.lstatSync(dst, { throwIfNoEntry: false })) throw new WorkspacePathError(`${b} already exists.`);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     renameRetry(src, dst);
     this.touch();
+    return b;
   }
 
   // ------------------------------------------------------------------ provenance

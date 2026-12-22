@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { namesFolder } from "../../workspace/paths.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
 import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
@@ -592,6 +593,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: writeInput,
     async run(i) {
       const file = path.resolve(i.path);
+      if (namesFolder(i.path)) throw new Error(`${i.path} names a folder: give the file a name too. Folders are made with the files in them.`);
       const exists = fs.existsSync(file);
       if (exists && !i.overwrite) throw new Error(`${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
       guardWrite(file);

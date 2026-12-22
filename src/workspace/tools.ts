@@ -10,7 +10,7 @@ import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { storeArtifact } from "../tools/builtin/artifacts.ts";
 import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, MIME, readZip, validateFile } from "./artifacts.ts";
 import { CapabilityRegistry, explainNoChoice } from "./capabilities.ts";
-import { cleanRelative } from "./paths.ts";
+import { cleanRelative, namesFolder } from "./paths.ts";
 import type { RunResult, SandboxBackend } from "./sandbox.ts";
 import { PROGRESS_STATES, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "./store.ts";
 
@@ -150,7 +150,9 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, content: z.string().max(1_000_000), worker }).strict(),
     async run(i) {
-      const r = get(i.workspace).write(i.path, i.content, by(i.worker));
+      const ws = get(i.workspace);
+      if (namesFolder(i.path) && !i.content) return `Made the empty folder ${ws.makeFolder(i.path)}/ (workspace_files lists files only). Files go straight in: their folders are made as needed.`;
+      const r = ws.write(i.path, i.content, by(i.worker));
       return `${r.created ? "Created" : "Replaced"} ${r.path} (${r.bytes} bytes).`;
     },
   };
@@ -177,7 +179,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel, to: rel.optional(), worker }).strict(),
     async run(i) {
       const ws = get(i.workspace);
-      if (i.to) { ws.move(i.path, i.to, by(i.worker)); return `Moved ${cleanRelative(i.path)} to ${cleanRelative(i.to)}.`; }
+      if (i.to) return `Moved ${cleanRelative(i.path)} to ${ws.move(i.path, i.to, by(i.worker))}.`;
       ws.remove(i.path, by(i.worker));
       return `Deleted ${cleanRelative(i.path)}.`;
     },

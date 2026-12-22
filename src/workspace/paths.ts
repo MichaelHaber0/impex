@@ -11,6 +11,9 @@ const DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout
 
 export class WorkspacePathError extends Error {}
 
+/** A path written as a folder ("notes/"). `cleanRelative` drops the slash, so a write to it made a file that stood in the folder's place (E-1420). */
+export const namesFolder = (input: string): boolean => /[\\/]\s*$/.test(input);
+
 /** The canonical form of a workspace-relative path (forward slashes), or an error that says why it is refused. */
 export function cleanRelative(input: string): string {
   if (typeof input !== "string") throw new WorkspacePathError("A workspace path must be text.");
@@ -37,12 +40,16 @@ export function resolveInside(root: string, rel: string): string {
   const back = path.relative(base, target);
   if (back.startsWith("..") || path.isAbsolute(back)) throw new WorkspacePathError("That path leaves the workspace.");
   let at = base;
-  for (const part of clean.split("/")) {
+  const parts = clean.split("/");
+  for (const [i, part] of parts.entries()) {
     at = path.join(at, part);
     const info = fs.lstatSync(at, { throwIfNoEntry: false });
     if (!info) break; // the rest does not exist yet
     if (info.isSymbolicLink()) throw new WorkspacePathError("Links are not followed inside a workspace.");
     if (info.isFile() && info.nlink > 1) throw new WorkspacePathError("Hard-linked files are not used inside a workspace.");
+    if (info.isFile() && i < parts.length - 1) {
+      throw new WorkspacePathError(`"${parts.slice(0, i + 1).join("/")}" is a file, not a folder, so nothing can be in it. Delete it (workspace_move without "to") or use another folder name.`);
+    }
   }
   return target;
 }

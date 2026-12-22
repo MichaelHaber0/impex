@@ -5,6 +5,7 @@
 import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { namesFolder } from "../../workspace/paths.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -266,6 +267,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: writeInput,
     async run({ path: p, content, append }) {
       const file = path.resolve(p);
+      if (namesFolder(p)) throw new Error(`${p} names a folder: give the file a name too. Folders are made with the files in them.`);
       const refusal = fileWriteRefusal(guarded, file);
       if (refusal) throw new Error(refusal);
       fs.mkdirSync(path.dirname(file), { recursive: true });
