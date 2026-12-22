@@ -12,6 +12,7 @@
 //   must still be open when it takes over, so it earns its own evidence, and it inherits the requirement.
 // - Every accepted update that changes the plan's shape (new steps, a supersede) gets a new version and a log line.
 import { z } from "zod";
+import { parseLooseJson } from "../models/providers/tool-args.ts";
 import type { ToolSpec } from "../models/types.ts";
 import { extractRequirements, type Requirement } from "./requirements.ts";
 
@@ -78,6 +79,86 @@ const PlanInput = z.object({
     }
   });
 });
+
+const STATUS_WORDS: ReadonlyArray<[RegExp, PlanStepStatus]> = [
+  [/^(?:completed?|finished)$/i, "done"],
+  [/^(?:in[ -]progress|active|started|ongoing)$/i, "in_progress"],
+  [/^(?:to[ _-]?do|not[ _-]started|open|planned)$/i, "pending"],
+];
+/** The note of a done step sent without one: `unbackedDone` has checked the claim against the task's own record. */
+const RECORD_NOTE = "no note given; IMPEX's record shows a tool step that succeeded for it";
+const PLAN_EXAMPLE = 'A plan looks like this: {"steps":[{"title":"Find the file","status":"done","note":"products.csv, 8 rows"},{"title":"Clean it","status":"in_progress"}]}';
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const cut = (v: unknown, max: number): unknown => (typeof v === "string" && v.trim().length > max ? `${v.trim().slice(0, max - 1)}…` : v);
+/** A step's title, under whichever name; one that is too long is cut the same way each time, so it stays the same step. */
+const titleOf = (s: Record<string, unknown>): unknown => cut(s.title ?? s.content ?? s.step ?? s.task, 200);
+/** A title for comparing: small letters, its number left out. */
+const bareTitle = (t: string) => t.toLowerCase().replace(/^\W*(?:step\s+)?\d+\s*[.):]\s*/, "").replace(/\s+/g, " ").trim();
+
+/**
+ * Titles of the plan that a sent title means without repeating it: its number left out, or more detail behind it. Only an
+ * open step, and only when nothing else sent could mean the same one; a shorter title may leave part of the work out.
+ */
+function meantTitles(sent: readonly string[], previous: Plan | undefined): Map<string, string> {
+  const exact = new Set(sent.map((t) => t.trim().toLowerCase()));
+  const open = (previous?.steps ?? []).filter((s) => OPEN_STATUSES.has(s.status) && !exact.has(s.title.toLowerCase()));
+  const pairs = sent.flatMap((t) => {
+    const long = bareTitle(t);
+    const fits = open.filter(({ title }) => {
+      const own = bareTitle(title);
+      return long === own || (own.length >= 12 && long.startsWith(own) && /^[^\p{L}\p{N}]/u.test(long.slice(own.length)));
+    });
+    return fits.length === 1 ? [[t, fits[0]!.title] as const] : [];
+  });
+  return new Map(pairs.filter(([, own]) => pairs.filter(([, other]) => other === own).length === 1));
+}
+
+/**
+ * A plan in the forms small models send it, read as the plan it is (E-1462: 4 of 13 plan calls of one live run were refused
+ * for their form, 3 of them in a row just before the document was to be written): the list under another name or as JSON
+ * text, a step as a bare title or with smaller steps inside it, "completed" for done, a note left out on a step that is
+ * already finished or that the record will judge. What a step claims is held to the same rules as before.
+ */
+function planForm(sent: unknown, previous: Plan | undefined, judged: boolean): unknown {
+  const readText = (v: unknown): unknown => {
+    const read = typeof v === "string" ? parseLooseJson(v, { close: true }) : undefined;
+    return read?.ok ? read.value : v;
+  };
+  const input = readText(sent);
+  if (!isRecord(input)) return sent;
+  const { steps, plan, todos, ...rest } = input;
+  let list = readText(steps ?? plan ?? todos);
+  if (Array.isArray(list) && list.length === 1 && isRecord(list[0]) && Array.isArray(list[0].steps) && titleOf(list[0]) === undefined) list = list[0]; // the plan itself, in a list
+  let head = rest;
+  if (isRecord(list) && Array.isArray(list.steps)) {
+    head = { ...rest, ...(rest.goal === undefined && list.goal !== undefined ? { goal: list.goal } : {}), ...(rest.approach === undefined && list.approach !== undefined ? { approach: list.approach } : {}) };
+    list = list.steps;
+  }
+  if (!Array.isArray(list)) return input;
+  const inside = (s: unknown) => (isRecord(s) && Array.isArray(s.steps) ? s.steps as unknown[] : []);
+  const flat = list.flatMap((s) => [s, ...inside(s)]);
+  const meant = meantTitles(flat.flatMap((s) => { const t = isRecord(s) ? titleOf(s) : s; return typeof t === "string" ? [t] : []; }), previous);
+  const own = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s]));
+  const out = flat.flatMap((raw): unknown[] => {
+    const s = typeof raw === "string" ? { title: raw } : raw;
+    if (!isRecord(s)) return [s];
+    const sent = titleOf(s);
+    const title = typeof sent === "string" ? meant.get(sent) ?? sent : sent;
+    const old = typeof title === "string" ? own.get(title.trim().toLowerCase()) : undefined;
+    if (s.status === undefined && !old && inside(s).length) return []; // a heading over the smaller steps, not a step
+    const word = typeof s.status === "string" ? s.status.trim() : s.status ?? old?.status ?? "pending";
+    const status = typeof word === "string" ? STATUS_WORDS.find(([re]) => re.test(word))?.[1] ?? word : word;
+    const given = typeof s.note === "string" ? s.note.trim() : s.note;
+    const note = given || (old && old.status === status ? old.note : undefined)
+      || (judged && status === "done" && typeof title === "string" && !ANSWER_STEP.test(title) ? RECORD_NOTE : undefined);
+    return [{
+      ...(title === undefined ? {} : { title }), status,
+      ...(s.check === undefined ? {} : { check: cut(s.check, 200) }), ...(note === undefined ? {} : { note: cut(note, 300) }),
+      ...(s.after === undefined ? {} : { after: s.after }), ...(s.replacedBy === undefined ? {} : { replacedBy: s.replacedBy }),
+    }];
+  });
+  return { ...head, ...(head.goal === undefined ? {} : { goal: cut(head.goal, 300) }), ...(head.approach === undefined ? {} : { approach: cut(head.approach, 300) }), steps: out };
+}
 
 function jsonSchema(): Record<string, unknown> {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(PlanInput) as Record<string, unknown>;
@@ -286,11 +367,13 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   return closed.length ? { plan: { ...plan, steps }, closed: closed.sort((a, b) => a - b) } : { plan, closed: [] };
 }
 
-export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evidence?: PlanEvidence): PlanUpdate {
-  const parsed = PlanInput.safeParse(input);
+/** `record`: what the task has done, for judging the update; "accepted" for a call that was judged when it was made (a restart). */
+export function applyPlanUpdate(previous: Plan | undefined, input: unknown, record?: PlanEvidence | "accepted"): PlanUpdate {
+  const evidence = record === "accepted" ? undefined : record;
+  const parsed = PlanInput.safeParse(planForm(input, previous, record !== undefined));
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ");
-    return { ok: false, error: `Invalid input for update_plan: ${issues}` };
+    return { ok: false, error: `Invalid input for update_plan: ${issues}. ${PLAN_EXAMPLE}` };
   }
   const goal = parsed.data.goal ?? previous?.goal;
   const approach = parsed.data.approach ?? previous?.approach;

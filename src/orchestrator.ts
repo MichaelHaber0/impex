@@ -293,7 +293,7 @@ function replayPlan(history: ChatMessage[], seed: Plan | undefined): { plan: Pla
     if (message.role !== "tool" || message.isError) continue;
     const call = calls?.find((candidate) => candidate.name === PLAN_TOOL.name && candidate.id === message.toolCallId);
     if (call) {
-      const update = applyPlanUpdate(plan, call.input);
+      const update = applyPlanUpdate(plan, call.input, "accepted");
       if (update.ok) plan = update.plan;
       else refused = true;
     }
