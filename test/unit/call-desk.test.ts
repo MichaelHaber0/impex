@@ -121,7 +121,7 @@ test("sentences in quick succession are one request; \"stop\" said over IMPEX on
 test("over HTTP: preview does not use the link, other sites are refused, cookie is scoped, audio is checked, the call ends", async (t) => {
   const { app, desk, key } = setup(t, [{ reply: "Sunny today." }]);
   let heard = "what is the weather"; const spoke: string[] = [];
-  const routes = createCallRoutes({ desk, logger: app.logger, voice: { transcribe: async () => heard, speechEngine: () => "groq", speak: async (x) => { spoke.push(x); return { audio: Buffer.from("RIFF"), mime: "audio/wav" }; } },
+  const routes = createCallRoutes({ desk, logger: app.logger, voice: { transcribe: async () => heard, speechEngine: () => "groq", speak: async (x: string) => { spoke.push(x); return { audio: Buffer.from("RIFF"), mime: "audio/wav" }; } },
     readBody: async (req, max) => { const c: Buffer[] = []; let n = 0; for await (const b of req) { n += (b as Buffer).length; if (n > max) throw new Error("too large"); c.push(b as Buffer); } return Buffer.concat(c); } });
   const server = http.createServer(async (req, res) => { if (!(await routes(req, res, new URL(req.url!, "http://x")))) res.writeHead(404).end(); });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); t.after(() => { server.closeAllConnections(); server.close(); });
