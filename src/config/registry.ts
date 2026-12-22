@@ -169,6 +169,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_SELF_IMPROVE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019)." },
   { name: "IMPEX_CLAUDE_FIX", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan." },
   { name: "IMPEX_FENCE_PROXY", section: "safety", where: "server", type: "url", values: "off, or a proxy URL", about: "Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy." },
+  { name: "IMPEX_OWNER_NAME", section: "safety", where: "any", type: "text", values: "a name", default: "Michael", about: "Who this IMPEX works for, as its own instructions, tools and notes call them (an install for somebody else sets it by itself)." },
   { name: "IMPEX_VAULT_CHAT_UNLOCK", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "on", about: "off: Telegram's /vault create and /vault unlock are refused, so the passphrase is typed in the IMPEX window only (Settings, Vault)." },
   { name: "IMPEX_VAULT_REMEMBER", section: "safety", where: "server", type: "choice", values: "file", about: "file: after a one-time remember, the server keeps the vault key in a 0600 file so connectors come back after a restart." },
 

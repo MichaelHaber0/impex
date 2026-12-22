@@ -42,6 +42,7 @@ import { writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
+import { setOwnerName } from "./shared/owner.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
@@ -526,6 +527,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   setOwnGitOwners(config.ownGitOwners);
+  setOwnerName(config.ownerName); // before the tools are built: their descriptions say the name
   const secrets = [
     config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
@@ -878,7 +880,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The three stores the sync shares between PC and server reload when their file changes (ADR-0037).
   const memory = reloading(path.join(config.dataDir, "memory.json"), () => createMemoryStore(path.join(config.dataDir, "memory.json"), now));
   // How Michael likes to be answered, read from his own messages (ADR-0135); saved as preference notes in memory.json.
-  const learner = createPreferenceLearner({ memory: () => memory, file: path.join(config.dataDir, "learning.json"), mode: () => config.memoryLearning, now });
+  const learner = createPreferenceLearner({ memory: () => memory, file: path.join(config.dataDir, "learning.json"), mode: () => config.memoryLearning, now, who: config.ownerName });
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);

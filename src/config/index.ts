@@ -68,6 +68,8 @@ export interface Config {
   paidServices: PaidService[];
   /** Telegram's "/vault create" and "/vault unlock" (IMPEX_VAULT_CHAT_UNLOCK): off, the passphrase is typed in the window only (ADR-0374). */
   vaultChatUnlock: boolean;
+  /** Who this IMPEX works for, as its own instructions say it (IMPEX_OWNER_NAME, E-301). */
+  ownerName: string;
   /** Outbound SMS: IMPEX's Twilio number and Michael's number, both with country code. */
   sms?: { from: string; to: string };
   /** A Windows notification when IMPEX has something to say and the chat window is not open. */
@@ -133,6 +135,8 @@ export class ConfigError extends Error {
 
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 const onOff = z.enum(["on", "off"]);
+/** A name, not a sentence: it goes into IMPEX's own instructions. */
+export const OWNER_NAME = /^\p{L}[\p{L}\p{M}\p{N} .'\u2019-]{0,39}$/u;
 
 // The settings this loader checks. Each one's default and the text of its error message ("expected ...", which never
 // echoes the value) come from its row in the settings table (registry.ts), the one place a setting is described.
@@ -166,6 +170,7 @@ const FIELDS = {
   IMPEX_CUSTOM_HISTORY_CHARS: int(4_000, 4_000_000),
   IMPEX_CUSTOM_PRIVATE: onOff,
   IMPEX_VAULT_CHAT_UNLOCK: onOff,
+  IMPEX_OWNER_NAME: z.string().regex(OWNER_NAME),
   IMPEX_DESKTOP_NOTIFY: onOff,
   IMPEX_SESSION_LOG: onOff,
   IMPEX_SESSION_IDLE_MIN: int(5, 1440),
@@ -495,6 +500,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
     vaultChatUnlock: read("IMPEX_VAULT_CHAT_UNLOCK") === "on",
+    ownerName: read("IMPEX_OWNER_NAME") ?? "Michael",
     goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000, pingMs: goalPingHours * 3_600_000, concurrency: goalConcurrency }),
     notify: Object.freeze({ ratePerHour: notifyRate, ...(dailySummary ? { daily: dailySummary } : {}), ...(weeklySummary ? { weekly: weeklySummary } : {}) }),
     proactive,

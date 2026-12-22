@@ -25,6 +25,7 @@ export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
 import { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes, deepLimits } from "./brain/code-modes.ts";
+import { own, ownerName } from "./shared/owner.ts";
 export { PROVIDER_NAMES };
 
 // Static on purpose: no timestamps or per-session data, so the prompt cache stays valid.
@@ -343,7 +344,7 @@ export function personalityPrompt(settings: PersonalitySettings): string {
   const custom = settings.customPersonality?.trim();
   if (custom) parts.push(`Custom personality: ${custom}`);
   if (!parts.length) return "";
-  return ["Apply Michael's reply preferences together. They take precedence over the default writing style and apply within any delivery constraints.", ...parts].join("\n");
+  return [own("Apply Michael's reply preferences together. They take precedence over the default writing style and apply within any delivery constraints."), ...parts].join("\n");
 }
 
 // Goes after the memory in the system prompt, so the cached prefix is unchanged. Open steps by number and
@@ -353,7 +354,7 @@ function continuingNote(objective: string, plan: Plan | undefined, afterStop = f
   const open = plan && !c.ok ? ` Open plan steps: ${describeOpen(c.open, plan)}.` : "";
   return afterStop
     ? `Continuing after IMPEX stopped in the middle of this task: ${objective.slice(0, 300)}.${open} Everything above already happened.`
-    : `Continuing: ${objective.slice(0, 300)}.${open} Michael's message below says to carry on with that task.`;
+    : `Continuing: ${objective.slice(0, 300)}.${open} ${ownerName()}'s message below says to carry on with that task.`;
 }
 
 /** Short single-line chat with nothing that asks for a tool group: answered by the fastest models. */
@@ -414,10 +415,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
         }
       }
-      const groupPrompt = opts.groupPrompt?.([...groups]) ?? "";
-      const system = [base, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      const groupPrompt = own(opts.groupPrompt?.([...groups]) ?? "");
+      const system = [own(base), own(AUTONOMY_PROMPT[autonomy]), groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? own(ULTRA_CODE_PROMPT) : "", deep ? own(DEEP_CODE_PROMPT) : "", h.spoken ? own(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): the same blocks that carry rules, without the method and the personality.
-      const compactStatic = compactBase === undefined ? undefined : [compactBase, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      const compactStatic = compactBase === undefined ? undefined : [own(compactBase), own(AUTONOMY_PROMPT[autonomy]), groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? own(ULTRA_CODE_PROMPT) : "", deep ? own(DEEP_CODE_PROMPT) : "", h.spoken ? own(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
       // "That's wrong" as an inline reply to an older message is not about the last task.
       if (!h.carriedOn && !elsewhere) try {
         opts.onUserTurn?.(session.id, text);

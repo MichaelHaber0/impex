@@ -21,6 +21,8 @@ const RELATIVE = new RegExp(String.raw`(?<![\w./\\-])[\w-][\w./\\-]*\.(?:${RECOR
 /** Tools that only replace a file: what they return says nothing of what was in it. */
 const REPLACES = new Set(["write_file", "write_document", "workspace_write"]);
 const WORKSPACE_ID = /^w-[a-z0-9]{12}$/;
+/** Inputs that are words, not a path: a search for ".ics" names no calendar of his. */
+const WORDS = /^(?:query|q|question|objective|task|goal|text|content|body|subject|message|title|prompt|note|reason|description|pattern|instructions?)$/i;
 const MAX_MARKS = 5_000;
 
 let marks = new Set<string>();
@@ -66,7 +68,7 @@ function named(input: unknown): Named {
           const w = m[1] ?? m[2] ?? m[0];
           if (w.length <= 500) { add(w); n.words.add(nameOf(keyOf(w))); }
         }
-      } else if (v.length <= 500 && !v.includes("\n")) add(v);
+      } else if (v.length <= 500 && !v.includes("\n") && !WORDS.test(key)) add(v);
     } else if (v && typeof v === "object" && depth < 4) for (const [k, x] of Object.entries(v)) if (k !== "workspace") walk(x, Array.isArray(v) ? key : k, depth + 1);
   };
   walk(i, "", 0);

@@ -207,6 +207,10 @@ test("E-93: saved mail, contact cards and a table of people are private whoever 
     assert.notEqual(session.messages.find((m) => m.role === "tool")?.isError, true, "the file was read");
     assert.equal(session.messages.find((m) => m.role === "tool")?.privateData === true, isPrivate, f);
   }
+  for (const input of [{ query: "how do I open a file ending in .ics" }, { question: "which program reads .eml" }, { objective: "explain what is in a .vcf" }]) {
+    assert.equal(readsPrivateFile("web_search", input, "Open it with a calendar app."), false, "words are not a file: " + JSON.stringify(input));
+  }
+  assert.equal(readsPrivateFile("read_document", { path: "My contacts.vcf" }, "BEGIN:VCARD"), true);
   assert.equal(readsPrivateFile("fetch_url", { url: "https://data.example.com/staff.csv" }, "name,email\nA,a@example.com"), false, "a table on the web is public");
 });
 

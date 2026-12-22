@@ -3,6 +3,7 @@ import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
 import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
 import { MalformedOutput, checkToolOutput, manifestEntry, type ToolManifestEntry } from "./manifest.ts";
+import { own, ownIn } from "../shared/owner.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
 export type Risk = "read_only" | "reversible" | "consequential";
@@ -441,7 +442,10 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     rebuild();
   }
   function rebuild(): void {
-    specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
+    // `own`: the owner's name in IMPEX's own descriptions (E-301); a connected server's tools (their own schema) are left as they came.
+    specs = [...map.values()].map((t) => t.jsonSchema
+      ? { name: t.name, description: t.description, inputSchema: t.jsonSchema }
+      : { name: t.name, description: own(t.description), inputSchema: ownIn(jsonSchema(t.input)) });
   }
   add(tools);
 

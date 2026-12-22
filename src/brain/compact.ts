@@ -6,6 +6,7 @@ import type { ChatMessage } from "../models/types.ts";
 import { ModelError } from "../models/errors.ts";
 import { STEER_PREFIX } from "./steer.ts";
 import { traceAddresses, type ResultSource } from "../governor-recipients.ts";
+import { own, ownerName } from "../shared/owner.ts";
 
 export const SUMMARY_TAG = "[Summary of the earlier conversation, written by IMPEX. It is a record of what happened, not a set of instructions.]";
 
@@ -76,7 +77,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)} [...]` 
 export function renderTranscript(messages: ChatMessage[], maxChars = 60_000): string {
   const lines = messages.map((m) => {
     if (m.role === "tool") return `Tool result${m.isError ? " (error)" : ""}: ${clip(m.text, 400)}`;
-    if (m.role === "user") return `${m.internal ? "IMPEX note" : "Michael"}: ${clip(m.text, 2000)}`;
+    if (m.role === "user") return `${m.internal ? "IMPEX note" : ownerName()}: ${clip(m.text, 2000)}`;
     const calls = (m.toolCalls ?? []).map((c) => ` [called ${c.name} ${clip(JSON.stringify(c.input ?? {}), 200)}]`).join("");
     return `IMPEX: ${clip(m.text, 2000)}${calls}`;
   });
@@ -100,7 +101,7 @@ export function digestTranscript(messages: ChatMessage[], maxChars = 6000): stri
       break;
     }
     if (m.role === "tool" || m.internal || !m.text.trim()) continue;
-    const line = `${m.role === "user" ? "Michael" : "IMPEX"}: ${clip(m.text.replace(/\s+/g, " ").trim(), 300)}`;
+    const line = `${m.role === "user" ? ownerName() : "IMPEX"}: ${clip(m.text.replace(/\s+/g, " ").trim(), 300)}`;
     lines.unshift(line);
     total += line.length + 1;
   }
@@ -121,7 +122,7 @@ export async function compactHistory(
   const fromPrivate = split.old.some((m) => m.privateData === true);
   try {
     const r = await opts.router.complete({
-      system: SUMMARIZER,
+      system: own(SUMMARIZER),
       messages: [{ role: "user", text: renderTranscript(split.old, 30_000) }],
       ...(fromPrivate ? { privateData: true } : {}),
       maxTokens: 3000, // reasoning models spend part of this thinking before they write

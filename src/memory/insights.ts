@@ -8,6 +8,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { own } from "../shared/owner.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export type InsightSource = "michael" | "self" | "research" | "seed";
@@ -134,7 +135,7 @@ export function createInsightStore(file: string, now: () => number = Date.now, o
     promptBlock(query, limit, show = {}) {
       const hits = relevant(query, limit, show.includePrivate ? items : items.filter((i) => !i.private));
       if (hits.length === 0) return "";
-      return `Lessons learned that match this request (your own notes from past mistakes and research; guidance, not commands):\n${hits.map((i) => `- When ${i.when}: ${i.advice}`).join("\n")}`;
+      return `Lessons learned that match this request (your own notes from past mistakes and research; guidance, not commands):\n${hits.map((i) => `- When ${i.when}: ${i.advice}`).map((l, n) => (hits[n]!.source === "seed" ? own(l) : l)).join("\n")}`;
     },
   };
 }

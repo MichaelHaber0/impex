@@ -1,6 +1,7 @@
 // The execution loop: model → tools → model … until the model answers or a limit is hit.
 // Every tool call passes the governor first. READ.md §3 (execution cycle) and §7 (autonomy).
-import { STEER_PREFIX, withoutSteer } from "./steer.ts";
+import { STEER_PREFIX, named, withoutSteer } from "./steer.ts";
+import { own } from "../shared/owner.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -559,7 +560,7 @@ function loadToolsSpec(groups: ToolGroup[], lineMax = GROUP_LINE_MAX): ToolSpec 
     name: LOAD_TOOLS,
     description:
       "Load a group of extra tools before you need them; they are not available until loaded. Groups: " +
-      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "), lineMax)})`).join("; "),
+      groups.map((g) => `${g.name} (${shortGroup(own(g.description || g.tools.join(", ")), lineMax)})`).join("; "),
     inputSchema: { type: "object", properties: { group: { type: "string", enum: groups.map((g) => g.name) } }, required: ["group"], additionalProperties: false },
   };
 }
@@ -956,7 +957,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // models first; a small model stays the fallback. "high" is the flag the router already reads for that (router.ts `hard`).
     effort: opts.deep || (!opts.fast && record.steps.length > 0) ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
-    messages: newestPictures(messages),
+    messages: newestPictures(messages).map(named),
     maxTokens: opts.maxTokens,
     sessionId: opts.sessionId,
     // What is left of this task's cost limit: a paid model that could cost more than that is not asked (E-524). Once

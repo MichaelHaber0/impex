@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-293 settings in use, 19 retired. 134 are read once at start by `src/config/` (Loader: yes):
+294 settings in use, 19 retired. 135 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -125,6 +125,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SELF_IMPROVE` | `off` | on \| off | PC or server | yes | Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019). |
 | `IMPEX_CLAUDE_FIX` | `off` | on \| off | PC or server | no | on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan. |
 | `IMPEX_FENCE_PROXY` |  | off, or a proxy URL | server | no | Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy. |
+| `IMPEX_OWNER_NAME` | `Michael` | a name | PC or server | yes | Who this IMPEX works for, as its own instructions, tools and notes call them (an install for somebody else sets it by itself). |
 | `IMPEX_VAULT_CHAT_UNLOCK` | `on` | on \| off | PC or server | yes | off: Telegram's /vault create and /vault unlock are refused, so the passphrase is typed in the IMPEX window only (Settings, Vault). |
 | `IMPEX_VAULT_REMEMBER` |  | file | server | no | file: after a one-time remember, the server keeps the vault key in a 0600 file so connectors come back after a restart. |
 
