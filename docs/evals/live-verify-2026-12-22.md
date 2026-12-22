@@ -9,7 +9,7 @@ that need a Groq key, a channel or the mail account cannot pass here. Command: `
 | 1 | main d00a93c | FAIL, 276 s: the end-of-life year was missing | FAIL, 715 s: 25 of 25 `site_build` calls refused, three workspaces, never checked |
 | 2 | first fixes (E-1280..E-1287) | FAIL, 514 s: every fact right, but the task ran to its limit re-filing the same claims (E-1289) | FAIL, 3 s: "Provider returned error" ended the task (E-1288) |
 | 3 | + E-1288, E-1289 | FAIL, 392 s: every fact verified in the report, then the answer was thrown away for one unopened address (E-1291) | **PASS**, 1,347 s: four pages, wholesale form filled and sent in Chrome, 10 site checks, last one PASS, 6 of 7 specs refused on the way, zip delivered. IMPEX still called its own task "incomplete" (E-1293, E-1294) |
-| 4 | + E-1290..E-1292 | @@RES4@@ | not run again |
+| 4 | + E-1290..E-1292 | **PASS**, 349 s: official source cited, Node 26 and its end of life 2029-04-30 match the official schedule, no false contradiction | not run again |
 
 The notification row was run once on d00a93c: the goal finished and the inbox recorded it; it fails here only because no channel is
 configured. The everyday baseline on d00a93c for three jobs was 1 of 3 (two ran out of time); it was not run again.
