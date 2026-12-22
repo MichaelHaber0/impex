@@ -567,8 +567,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // Its free plan's 8,000 tokens a minute (console.groq.com/docs/rate-limits, read 2026-12-16) is not set here: the first
       // reply's headers say it, and the Groq adapter's own 15,000-character cap already sends the small-window form (ADR-0282).
       if (id === "groq") return { charsPerToken: 2.7, limits: { tpd: 200_000 } };
-      const limits = freeProvider(id)?.limits;
-      return limits ? { limits } : undefined;
+      const known = freeProvider(id);
+      return known?.limits || known?.ceiling ? { ...(known.limits ? { limits: known.limits } : {}), ...(known.ceiling ? { ceiling: known.ceiling } : {}) } : undefined;
     },
   });
   // Order: Configured providers in IMPEX_MODEL_ORDER. Each contributes every model it has for IMPEX

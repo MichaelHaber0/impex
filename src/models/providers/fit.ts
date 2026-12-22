@@ -168,6 +168,21 @@ export function fitRequest(messages: ChatMessage[], maxChars: number): ChatMessa
   return kept;
 }
 
+/**
+ * What a request weighs as the JSON it travels in (the chat form nearly every free provider takes): quotes, line breaks and
+ * the wrapping of each message, call and tool make it 5 to 30% heavier than IMPEX's own count of its text. For a provider
+ * whose ceiling is counted that way (E-1544). Pictures are left out: such a provider cannot see them.
+ */
+export function wireChars(system: string, messages: readonly ChatMessage[], tools: readonly ToolSpec[] | undefined): number {
+  const wired = messages.map((m) =>
+    m.role === "tool" ? { role: "tool", tool_call_id: m.toolCallId ?? "", content: m.text }
+    : m.role === "assistant" && m.toolCalls?.length
+      ? { role: "assistant", content: m.text || null, tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })) }
+    : { role: m.role, content: m.text });
+  return JSON.stringify([{ role: "system", content: system }, ...wired]).length
+    + (tools?.length ? JSON.stringify(tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }))).length : 0);
+}
+
 /** Below this budget a model gets the tool list in its short form. */
 export const SLIM_BELOW = 40_000;
 
