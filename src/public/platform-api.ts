@@ -3,6 +3,7 @@
 // SameSite=Strict) and /admin/ (operator bearer token). The account always comes from the session cookie.
 import { REMINDER_KIND, type ReminderPayload } from "./reminders.ts";
 import type { Job } from "./jobs.ts";
+import { STEP_KIND } from "./work.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { CHALLENGE_TTL, opaque, SESSION_TTL, type Accounts } from "./accounts.ts";
@@ -171,7 +172,7 @@ export function platformApi(o: PlatformOptions) {
     const lvl = resources().level;
     const short = lvl === "restrict" || lvl === "reject";
     // Only the kinds this worker answers: the iMessage line's jobs ("imessage") go back through its own outbox.
-    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(short ? [REMINDER_KIND] : ["turn", REMINDER_KIND]);
+    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(short ? [REMINDER_KIND] : ["turn", REMINDER_KIND], [STEP_KIND]);
     if (!job) return;
     if (job.kind === REMINDER_KIND) { void remind(job as unknown as Job<ReminderPayload>); return; }
     working = true;
@@ -477,5 +478,5 @@ export function platformApi(o: PlatformOptions) {
     throw new HttpError(404, "Not found.");
   }
 
-  return { handle, metrics, work, close() { clearInterval(worker); } };
+  return { handle, metrics, work, level: () => resources().level, close() { clearInterval(worker); } };
 }

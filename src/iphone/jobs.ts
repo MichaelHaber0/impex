@@ -13,7 +13,7 @@
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { NotAttempted } from "../tools/outcome.ts";
-import { parseLocal } from "../scheduler/time.ts";
+import { parseLocal } from "../shared/local-time.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 
 export const PARTS = ["plan", "device", "reach"] as const;
@@ -90,7 +90,7 @@ export function phoneDate(when: string, zone: string, now: number): string {
   const m = LOCAL.exec(when.trim());
   const [y, mo, d] = m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
   const real = new Date(Date.UTC(y, mo - 1, d));
-  if (!m || real.getUTCMonth() !== mo - 1 || real.getUTCDate() !== d) throw new NotAttempted(`"${when}" is not a date and time. Use his local time as YYYY-MM-DD HH:MM.`);
+  if (!m || real.getUTCMonth() !== mo - 1 || real.getUTCDate() !== d) throw new NotAttempted(`"${when}" is not a date and time. Use the local time as YYYY-MM-DD HH:MM.`);
   if (parseLocal(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`, zone) < now) throw new NotAttempted(`${when} has already passed. Check the date and use a time that is still to come.`);
   return `${MONTHS[mo - 1]} ${d}, ${y} at ${phoneClock(`${m[4]}:${m[5]}`)}`;
 }
@@ -112,9 +112,14 @@ export interface PhoneLink {
   take(text: string): boolean;
 }
 
-export function createPhoneLink(o: { file: string; send: (text: string) => Promise<void>; now?: () => number; waitMs?: number }): PhoneLink {
+/** Where one phone's code and shortcuts are kept: a file (the owner's line) or any other store of one value (a public account). */
+export type PhoneStore = { file: string } | { store: { read(): unknown; write(value: unknown): void } };
+
+export function createPhoneLink(o: PhoneStore & { send: (text: string) => Promise<void>; now?: () => number; waitMs?: number }): PhoneLink {
   const now = o.now ?? Date.now;
-  const store = jsonFile<State>(o.file, { parse: (d) => stateSchema.parse(objectOf(d)), empty: () => ({ parts: {} }), holds: "the iPhone shortcuts" });
+  const store: { read(): State; write(s: State): void } = "file" in o
+    ? jsonFile<State>(o.file, { parse: (d) => stateSchema.parse(objectOf(d)), empty: () => ({ parts: {} }), holds: "the iPhone shortcuts" })
+    : { read: () => stateSchema.parse(o.store.read() ?? {}), write: (s) => o.store.write(s) };
   const waiting = new Map<string, { part: Part; done?: (result: string) => void }>();
   const code = () => {
     const s = store.read();
@@ -183,4 +188,65 @@ export function createPhoneLink(o: { file: string; send: (text: string) => Promi
       return true;
     },
   };
+}
+
+// ---- What is asked for, checked the same way on every line ----
+
+const ON_OFF = z.enum(["on", "off"]);
+const digits = (s: string) => s.replace(/\D/g, "");
+
+/** The phone number `to` is, when one of these texts holds it; undefined when it is no number or nobody wrote it. */
+export function writtenNumber(to: string, said: readonly string[]): string | undefined {
+  const plain = to.trim();
+  if (!isNumber(plain)) return undefined;
+  const d = digits(plain);
+  const same = (other: string) => { const x = digits(other); return x.length >= 7 && (x === d || (x.length === 10 && d === `1${x}`) || (d.length === 10 && x === `1${d}`)); };
+  return said.some((t) => (t.match(/\+?\d[\d\s().-]{5,}\d/g) ?? []).some(same)) ? plain : undefined;
+}
+export const isNumber = (plain: string) => /^\+?[\d\s().-]{7,20}$/.test(plain) && digits(plain).length >= 7;
+
+/** A link the phone may open: a web page and nothing else (an app link could start an action in that app). */
+function phoneUrl(raw: string): string {
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new NotAttempted(`"${raw}" is not a full address. It must start with https://.`); }
+  if (u.protocol !== "https:" || u.username || u.password) throw new NotAttempted("Only an https:// address can be opened on the iPhone.");
+  return u.href;
+}
+
+export const phoneInput = z.object({
+  action: z.enum(["alarm", "timer", "reminder", "event", "note", "quiet", "volume", "brightness", "flashlight", "power", "battery", "where", "open"])
+    .describe("quiet: Do Not Disturb. power: Low Power Mode. where: the phone's address now."),
+  text: z.string().min(1).max(500).optional().describe("The alarm's label, the reminder's or event's title, or the note."),
+  at: z.string().max(20).optional().describe("Local time. alarm: HH:MM. reminder, event: YYYY-MM-DD HH:MM."),
+  until: z.string().max(20).optional().describe("event: when it ends, YYYY-MM-DD HH:MM."),
+  minutes: z.number().int().min(1).max(1440).optional().describe("timer"),
+  percent: z.number().int().min(0).max(100).optional().describe("volume, brightness"),
+  turn: ON_OFF.optional().describe("quiet, flashlight, power"),
+  url: z.string().max(1500).optional().describe("open: an https address. The phone must be unlocked."),
+}).strict();
+export type PhoneDo = z.infer<typeof phoneInput>;
+type Do = PhoneDo;
+
+/** What the phone's owner asks for in one call, as the lines the shortcut reads. */
+export function jobFor(i: Do, zone: string, now: number): Job {
+  const need = <K extends keyof Do>(key: K): NonNullable<Do[K]> => {
+    if (i[key] === undefined) throw new NotAttempted(`"${i.action}" needs "${key}".`);
+    return i[key] as NonNullable<Do[K]>;
+  };
+  switch (i.action) {
+    case "alarm": return { part: "plan", action: "alarm", a: phoneClock(need("at")), b: i.text ?? "Alarm" };
+    case "timer": return { part: "plan", action: "timer", a: String(need("minutes")) };
+    case "reminder": return { part: "plan", action: "reminder", a: need("text"), b: phoneDate(need("at"), zone, now) };
+    case "event": {
+      const from = need("at"), to = need("until");
+      const job: Job = { part: "plan", action: "event", a: need("text"), b: phoneDate(from, zone, now), c: phoneDate(to, zone, now) };
+      if (to.replace("T", " ") <= from.replace("T", " ")) throw new NotAttempted("The event must end after it starts.");
+      return job;
+    }
+    case "note": return { part: "plan", action: "note", a: need("text") };
+    case "volume": case "brightness": return { part: "device", action: i.action, a: String(need("percent")) };
+    case "quiet": case "flashlight": case "power": return { part: "device", action: i.action, a: need("turn") };
+    case "battery": case "where": return { part: "device", action: i.action };
+    case "open": return { part: "reach", action: "open", a: phoneUrl(need("url")) };
+  }
 }

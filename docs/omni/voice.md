@@ -24,7 +24,7 @@ no open UDP port and no media server: each sentence is a small HTTPS request, wh
 | Job | Free choice | Notes |
 |-|-|-|
 | Speech to text | Groq Whisper (free key: 20 requests a minute, 2,000 a day) or a local server (`IMPEX_LOCAL_STT_URL`) | 20 sentences a minute is enough for one caller at a time |
-| Text to speech | the phone's own voice, always there; Cloudflare Aura, Kokoro or Piper on the server when set up | a failed server voice switches the call to the phone's voice |
+| Text to speech | the phone's own voice, always there; Cloudflare Aura, Kokoro, Piper or Groq on the server when set up and quick | the server's voice is tried before the call; slower than 2.5 s for the greeting, or 5 s for a sentence, and the phone speaks (E-1223) |
 
 Local engines, measured on a 4-core cloud Xeon without a GPU, a 7.5 s sentence (one run each, warm):
 
@@ -37,6 +37,16 @@ Local engines, measured on a 4-core cloud Xeon without a GPU, a 7.5 s sentence (
 All three Whisper sizes wrote all three test sentences correctly but for style ("9.30"), on a clean synthetic voice; real rooms are harder.
 **Recommendation:** the server (1 GB, about 370 MB free) must not host speech: Groq hears, the phone speaks. On a 24 GB free Arm server:
 base.en plus Kokoro. For the public product use Kokoro or Aura, not the ryan voice.
+
+## The iPhone (first real call, 2026-12-22)
+The first call was silent both ways. The server's Kokoro folder had no model in it, so every sentence failed; the page then used the iPhone's own
+voice, which iOS keeps silent while a page holds the microphone, and which cuts the microphone off
+([WebKit 218815](https://bugs.webkit.org/show_bug.cgi?id=218815), [a developer's account](https://samueleddy.com/writing/ios-safari-audio-sessions/)).
+Now on iPhone and iPad: the greeting is spoken inside the tap; while the phone's voice talks the microphone is given back and the Mute button
+says Interrupt; a dead microphone is opened again by itself; "I can't hear you" tries the other way of making sound. With a quick server voice
+the microphone stays open and he interrupts by talking, as before. The log says, without words, how each answer was played (`call_played`),
+whether the microphone gave sound (`call_mic`) and when he pressed that button (`call_no_sound`).
+Tested in Chromium with a stand-in for the iPhone's voice that is silent while a microphone is held; only a real iPhone can confirm it.
 
 ## Measured, whole path
 `local`: real page in headless Chromium (iPhone 15 size), real voice detection, base.en and Piper, scripted model, 2026-12-21.

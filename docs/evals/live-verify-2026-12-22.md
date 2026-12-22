@@ -20,7 +20,9 @@ currently too busy"), the model wrote the credits by hand and the check failed t
 (E-1296). Both form and navigation flows passed in Chrome. Research FAIL (115 s): the right answer was refused because it linked the
 github.com page of a file read from raw.githubusercontent.com (E-1291, fixed in this branch), then PASS on the rerun.
 Asking Commons from the container showed a third fault: scaled pictures moved to thumb.wikimedia.org, which was refused (E-1297). After the
-fixes `site_image` alone saved 2 of 3 pictures live there; the third was turned away (HTTP 429). The whole website test was not run again.
+fixes `site_image` alone saved 2 of 3 pictures live there; the third was turned away (HTTP 429). The whole website test
+then ran once more in the container on c686ee6 with every fix in: **PASS** (1,335 s, 2 of 3 specs refused, 5 checks, the last PASS, form and
+navigation flows passed, zip delivered), without pictures: `auto` asks before `site_image` once the web was read, and nobody answered (E-1298).
 
 ## What it says
 - The faults were IMPEX's own in every failed run, not only weak models: refusals that did not say what was accepted, a check that

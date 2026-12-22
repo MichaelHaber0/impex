@@ -28,15 +28,41 @@ export function aboutMail(text: string, recent: readonly string[] = []): boolean
   return text.length <= 60 && ELLIPTICAL.test(text) && recent.slice(-4).some((t) => MAIL_WORDS.test(t));
 }
 
+/** Tools only a message about them needs (ADR-0345): every tool's description is paid for on every call, out of about 8,000 free tokens a minute. */
+const TIMES = /\b(?:remind(?:er)?s?|alarms?|every|daily|weekly|weekdays?|schedules?|calendar|events?|appointments?|tomorrow|tonight|o'?clock|noon|midnight|\d{1,2}(?::\d\d)? ?[ap]\.?m)\b/i;
+const TOPICS: { tools: readonly string[]; words: RegExp }[] = [
+  { tools: ["iphone_setup", "iphone_do", "iphone_send_text"],
+    words: /\b(?:i ?phones?|my (?:phone|cell)|shortcuts?|alarms?|timers?|flash ?light|torch|brightness|volume|low power|battery|do not disturb|dnd|calendar|(?:apple |new )?notes? (?:on|in) my|where am i|open (?:the |this |my )?(?:link|page|site)|(?:text|message|sms) (?:\+?\(?\d|my \w+|him|her|them|someone)|from my (?:own )?(?:phone )?number)\b|\btext (?:to )?\+?\(?\d/i },
+  { tools: ["start_job"],
+    words: /\b(?:research|reports?|compar\w+|analy[sz]\w+|investigat\w+|competitors?|suppliers?|options|plan|proposal|in the background|long(?:er)? job|step by step|(?:every|all|each) of|deep dive|find (?:me )?(?:\d+|several|all|the best)|jobs?)\b/i },
+  { tools: ["schedule_job", "list_jobs", "cancel_job"],
+    words: /\b(?:every (?:single )?(?:day|morning|evening|night|week\w*|hour|mon|tues?|wednes|thurs?|fri|satur|sun)\w*|daily|weekly|each (?:day|morning|week|evening)|recurring|repeat(?:ing|edly)?|on a schedule|scheduled?|jobs?|in the background|what'?s running|cancel)\b/i },
+  { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
+];
+/** What makes room first when a message is about several of these at once. */
+const FIRST_OUT = ["email_compose", "email_read", "email_search", "email_list", "submit_feedback", "make_spreadsheet", "cancel_reminder", "list_reminders", "read_page", "research"];
+
+/** The topic tools this message (or, for a short answer, the talk just before it) is about. */
+function onTopic(text: string, recent: readonly string[], zoneKnown: boolean): Set<string> {
+  const short = text.trim().length <= 60;
+  const talk = short ? recent.slice(-2).join("\n") : "";
+  const on = new Set(TOPICS.filter((t) => t.words.test(text) || (talk !== "" && t.words.test(talk))).flatMap((t) => t.tools));
+  if (!zoneKnown && (TIMES.test(text) || (short && /\b(?:time zone|(?:which|what) city)\b/i.test(talk)))) on.add("set_timezone");
+  return on;
+}
+
 /**
- * At most `max` of `all`, in their own order. At or under the limit nothing is cut. Over it, a mail turn keeps every
- * mail tool and a few general ones; any other turn keeps every general tool and the four mail tools that read or start
- * a draft. Never more than `max`, whatever tools are added later: what does not fit is dropped from the end.
+ * At most `max` of `all`, in their own order. Topic tools (iPhone, longer jobs, time zone) go only with a message about
+ * them. At or under the limit nothing else is cut. Over it, a mail turn keeps every mail tool and a few general ones; any
+ * other turn keeps every general tool and the four mail tools that read or start a draft, and FIRST_OUT makes room.
  */
-export function offerTools(all: readonly ToolSpec[], text: string, recent: readonly string[] = [], max = MAX_OFFERED_TOOLS): ToolSpec[] {
-  if (all.length <= max) return [...all];
+export function offerTools(all: readonly ToolSpec[], text: string, recent: readonly string[] = [], max = MAX_OFFERED_TOOLS, zoneKnown = true): ToolSpec[] {
+  const topical = new Set(TOPICS.flatMap((t) => t.tools)), on = onTopic(text, recent, zoneKnown);
+  let list = all.filter((s) => !topical.has(s.name) || on.has(s.name));
+  if (list.length <= max) return list;
   const isMail = (s: ToolSpec) => s.name.startsWith("email_");
   const mail = aboutMail(text, recent);
-  const keep = (s: ToolSpec) => mail ? isMail(s) || WITH_MAIL.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name);
-  return all.filter(keep).slice(0, max);
+  list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
+  if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
+  return list.slice(0, max);
 }

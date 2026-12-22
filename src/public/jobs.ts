@@ -73,9 +73,10 @@ export class JobQueue {
   /**
    * The next job by priority and fairness, within the running limits; undefined when there is none or no room.
    * `kinds` keeps a worker to the jobs it knows how to finish (the web worker and the iMessage worker share the queue
-   * and its limits, but a reply must go back the way its message came).
+   * and its limits, but a reply must go back the way its message came). `beside`: running jobs of these kinds do not hold
+   * back the account's next one, so a due reminder does not wait minutes for a step of a longer job (ADR-0345).
    */
-  claim<P = unknown>(kinds?: readonly string[]): Job<P> | undefined {
+  claim<P = unknown>(kinds?: readonly string[], beside: readonly string[] = []): Job<P> | undefined {
     this.recover();
     const now = this.now();
     return this.tx(() => {
@@ -83,10 +84,11 @@ export class JobQueue {
       if (running >= this.limits.global) return undefined;
       if (kinds && !kinds.length) return undefined;
       const only = kinds ? ` AND j.kind IN (${kinds.map(() => "?").join(", ")})` : "";
+      const aside = beside.length ? ` AND r.kind NOT IN (${beside.map(() => "?").join(", ")})` : "";
       const row = this.db.prepare(`SELECT j.* FROM jobs j LEFT JOIN job_fairness f ON f.account = j.account
         WHERE j.status = 'queued' AND j.run_at <= ?${only}
-          AND (SELECT COUNT(*) FROM jobs r WHERE r.account = j.account AND r.status = 'running') < ?
-        ORDER BY j.priority DESC, COALESCE(f.served, 0) ASC, j.run_at ASC LIMIT 1`).get(now, ...(kinds ?? []), this.limits.perAccount);
+          AND (SELECT COUNT(*) FROM jobs r WHERE r.account = j.account AND r.status = 'running'${aside}) < ?
+        ORDER BY j.priority DESC, COALESCE(f.served, 0) ASC, j.run_at ASC LIMIT 1`).get(now, ...(kinds ?? []), ...beside, this.limits.perAccount);
       if (!row) return undefined;
       const lease = randomUUID();
       const leaseUntil = now + this.limits.leaseMs;
