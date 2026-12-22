@@ -19,6 +19,9 @@ lines cannot take calls and every phone route is billed. The call page of ADR-01
 - One HTTPS request per sentence and server-sent events back. No WebRTC, no TURN, no new dependency.
 - `IMPEX_CALLS=off` switches it off.
 
+- Added 2026-12-22 (E-1223): on iPhone and iPad the phone's own voice and the microphone take turns, because iOS allows only one; the server's voice
+  is used only when a try before the call shows that it is quick.
+
 ## Rejected
 - A SIP adapter behind a switch: it could not be tested at $0, and Omni asks for no placeholders.
 - LiveKit or raw WebRTC: a media server and UDP relay beside a 1 GB service, for little.
