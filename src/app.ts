@@ -837,6 +837,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
   const voice = createVoice({
     ...(piper ? { piper } : {}),
+    ...(piper && piper === kokoro && fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { spare: { exe: piperExe, model: voiceFile } } : {}),
     ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
     ...(config.voice.enabled && config.secrets.elevenLabsApiKey && paidAllowed("elevenlabs") ? { elevenLabsApiKey: config.secrets.elevenLabsApiKey } : {}),
     ...(config.voice.enabled && config.voice.localStt ? { localStt: config.voice.localStt } : {}),

@@ -1060,11 +1060,13 @@
      "test/unit/voice-call.test.ts",
      "test/unit/call-desk.test.ts",
      "test/unit/call-words.test.ts",
+     "test/unit/call-server-voice.test.ts",
+     "test/unit/voice-spare.test.ts",
      "test/unit/photon-voice-wish.test.ts",
      "test/unit/speak-long.test.ts"
     ]
    },
-   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), never on an iPhone or a live model; voice:smoke not run; the public iMessage line has no call link; phone and FaceTime calls to the shared line are impossible at $0."
+   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), once on an iPhone, silent both ways (E-1223; fixed, not yet heard on a phone); voice:smoke not run; the public iMessage line has no call link; phone and FaceTime calls to the shared line are impossible at $0."
   },
   {
    "id": "native-email",
