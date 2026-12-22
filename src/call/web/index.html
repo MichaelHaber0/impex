@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151515">
+<meta name="robots" content="noindex">
+<title>Talk to IMPEX</title>
+<link rel="stylesheet" href="/call/call.css">
+<script type="module" src="/call/call.js"></script>
+</head>
+<body data-state="ready">
+<main>
+  <header>
+    <h1>IMPEX</h1>
+    <p id="state" role="status" aria-live="polite">Ready when you are</p>
+  </header>
+  <canvas id="wave" width="640" height="240" aria-hidden="true"></canvas>
+  <p id="note">IMPEX keeps the words of this call in your iMessage conversation, not the recording.</p>
+  <div id="before"><button id="start" type="button">Start talking</button></div>
+  <div id="during" hidden>
+    <button id="mute" type="button" aria-pressed="false">Mute</button>
+    <button id="end" type="button">End call</button>
+  </div>
+  <details id="words" hidden><summary>Show the words</summary><div id="log" tabindex="0" aria-label="What was said"></div></details>
+</main>
+<noscript>Turn on JavaScript for this page to talk to IMPEX.</noscript>
+</body>
+</html>

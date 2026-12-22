@@ -1,0 +1,11 @@
+# Live calls (ADR-0320). Import inside the existing owner HTTPS site block (the one with impex-photon.caddy). Only /call is
+# opened: the page is useless without a one-time link that IMPEX sends to the paired phone.
+@impex_call path /call /call/*
+handle @impex_call {
+    request_body {
+        max_size 1MB
+    }
+    reverse_proxy 127.0.0.1:7700 {
+        flush_interval -1
+    }
+}

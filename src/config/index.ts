@@ -79,7 +79,7 @@ export interface Config {
   /** ADR-0273: checks the delivered products he asked it to watch; everyMs is the pause between checks of a healthy one. */
   maintenance: { enabled: boolean; everyMs: number };
   /** Speech in and out on the server (Groq Whisper and Orpheus, or ElevenLabs for the voice). */
-  voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
+  voice: { enabled: boolean; calls: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
   telegramChats: number[];
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
   /** `owner`: Michael's own addresses (E-131): "send me", "cc me" bind to them, with the connected mail accounts'. */
@@ -178,6 +178,7 @@ const FIELDS = {
   IMPEX_MAINTENANCE: onOff,
   IMPEX_MAINTENANCE_MIN: int(5, 1440),
   IMPEX_VOICE: onOff,
+  IMPEX_CALLS: onOff,
   IMPEX_STT_MODEL: z.string().min(1).max(100),
   IMPEX_TTS_MODEL: z.string().min(1).max(100),
   IMPEX_CALENDAR_ICS: z.string().regex(/^https:\/\/\S+$/),
@@ -492,7 +493,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     notify: Object.freeze({ ratePerHour: notifyRate, ...(dailySummary ? { daily: dailySummary } : {}), ...(weeklySummary ? { weekly: weeklySummary } : {}) }),
     proactive,
     maintenance,
-    voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
+    voice: Object.freeze({ enabled: voiceOn, calls: voiceOn && read("IMPEX_CALLS") === "on", sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,
     crossProjectLinks,

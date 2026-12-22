@@ -58,6 +58,7 @@ import { describeTrigger } from "../scheduler/triggers.ts";
 import { localWhen, localZone } from "../scheduler/time.ts";
 import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
+import { createCallRoutes } from "../call/routes.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
@@ -336,6 +337,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
   const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
   const photonChannel = startPhotonChannel(app, photon, receiptFile, undefined, { welcome: true });
+  const callRoutes = createCallRoutes({ desk: app.calls, voice: app.voice, readBody, logger: app.logger });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -380,6 +382,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         warnedProxy = true;
         app.logger.warn("proxy_not_trusted", { hint: "set IMPEX_TRUST_PROXY=xff (Caddy, nginx) or cloudflare (cloudflared)" });
       }
+      // A live call opened from iMessage (ADR-0320): its own one-time key and cookie, no IMPEX sign-in.
+      if (await callRoutes(req, res, url)) return;
       const file = req.method === "GET" ? files.get(route) : undefined;
       if (file) {
         res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
