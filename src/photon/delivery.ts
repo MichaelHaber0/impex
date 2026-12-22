@@ -93,9 +93,10 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
      * `queued` runs in the same transaction that writes the parts (ordered lines with their own connection): what the
      * reply answers is then done exactly when the reply is safely written, whatever is killed when.
      */
-    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; queued?: () => void } = {}): Promise<DeliveryState[]> {
+    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean; queued?: () => void } = {}): Promise<DeliveryState[]> {
       const origin = opts.origin ?? "reply:" + randomUUID();
-      let rendered = renderReply(text);
+      // `exact`: lines a shortcut on the phone reads (ADR-0316); nothing in them is Markdown.
+      let rendered: ReturnType<typeof renderReply> = opts.exact ? { messages: [text] } : renderReply(text);
       const contents: OutboundContent[] = [];
       if (rendered.file) {
         // Upload first: the opening says the full reply is attached, so it is only sent once the file exists.

@@ -1006,6 +1006,25 @@
    "gaps": "Live device verification is open: no real two-way iMessage round trip is recorded."
   },
   {
+   "id": "iphone-shortcuts",
+   "area": "channels",
+   "name": "The owner's iPhone through Apple Shortcuts, no computer",
+   "status": "experimental",
+   "paths": [
+    "src/iphone"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/iphone-jobs.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1204",
+    "E-1205"
+   ],
+   "gaps": "Tested against a pretend iPhone only. It cannot see the screen or tap inside other apps."
+  },
+  {
    "id": "cross-channel-continuity",
    "area": "channels",
    "name": "One conversation and its goals across Telegram, iMessage, email and web",

@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| The owner's iPhone through Shortcuts, no computer (ADR-0316, E-1203..E-1205; replaces closed PR 186) | Claude | review | branch `claude/project-thread-si791c`, draft PR; `test/unit/iphone-jobs.test.ts`; pretend iPhone only; next: merge and deploy on the owner's word, then the live check E-1204 |
 | Project Omni, first part: live call from an iMessage link, voice notes on request, capability, Photon, competitor and voice documents (ADR-0320, ADR-0321, E-1220..E-1222) | Claude | review | branch `claude/project-thread-wdb1oq`, draft PR; `call-desk`, `call-words`, `photon-voice-wish`, `speak-long` tests; real browser and speech, scripted model; next: deploy on the owner's word, one real call |
 | Public iMessage line under load: load test and root-cause fixes (ADR-0305, E-1160..E-1170) | Claude | review | branch `claude/project-thread-k6nxx9`, draft PR on top of PR 163; `npm run load:imessage`, `test/unit/public-line-load.test.ts`; simulated only; next: a measured run on the server (owner) |
 | Interrupted tasks go on by themselves after a restart, nothing outside done twice (ADR-0301, E-1140..E-1146) | Claude | review | branch `claude/project-thread-q903fk`, contains PR 182; `test/unit/resume.test.ts`, `failure-injection.test.ts` (real kills); not live, not deployed |

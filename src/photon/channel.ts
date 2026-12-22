@@ -20,6 +20,8 @@ import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
 import { toPlainText } from "./render.ts";
 import { createLineView } from "./line-view.ts";
+import { createPhoneLink } from "../iphone/jobs.ts";
+import { IPHONE_DESCRIPTION, IPHONE_GROUP, IPHONE_TOOLS, iphoneTools } from "../iphone/tools.ts";
 import { RESTARTING } from "../shared/stopping.ts";
 import { createVoiceMode } from "../call/voice-mode.ts";
 import { splitCallReply, VOICE_NOTE_HINT } from "../call/words.ts";
@@ -73,6 +75,8 @@ export const WELCOME_TEXT = [
 export interface PhotonChannelOptions {
   /** Send the welcome text once to a freshly paired owner (the server turns it on; tests leave it off). */
   welcome?: boolean;
+  /** How long an iPhone job waits for the phone's answer (tests shorten it). */
+  phoneWaitMs?: number;
   /** Encodes a voice reply as M4A (tests pass a stub; the default uses ffmpeg). */
   encodeVoice?: (wav: Buffer) => Promise<Buffer>;
 }
@@ -156,6 +160,24 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   const chatMap = path.join(app.config.dataDir, "photon-chats.json");
   app.imessage = createLineView({ status: () => connector.status(), outbox, receiptFile, mapFile: chatMap, sessions: app.sessions });
+  // His iPhone, through the shortcuts this chat starts (ADR-0316): the tools exist only while the line is paired.
+  const phone = createPhoneLink({
+    file: path.join(app.config.dataDir, "iphone-shortcuts.json"),
+    ...(options.phoneWaitMs !== undefined ? { waitMs: options.phoneWaitMs } : {}),
+    async send(text) {
+      const chat = connector.currentChat();
+      if (!chat) throw new Error("No paired iMessage line, so nothing was sent.");
+      await delivery.sendText(chat, text, { exact: true });
+    },
+  });
+  let phoneTools = false;
+  function offerPhone(on: boolean) {
+    if (on === phoneTools) return;
+    phoneTools = on;
+    if (!on) return app.tools.remove(IPHONE_TOOLS);
+    app.tools.add(iphoneTools({ link: phone, contact: app.contactNamed }));
+    app.tools.describeGroup(IPHONE_GROUP, IPHONE_DESCRIPTION);
+  }
   // The one gate for any file IMPEX hands to the owner, whether it came with a reply or from a finished goal.
   async function sendOwnerFile(chat: string, file: string): Promise<void> {
     const resolved = await fs.realpath(file);
@@ -220,6 +242,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     if (current) welcomeOnce(current);
     if (activeChat && activeChat !== current) hub.onMessage(activeChat, "/stop");
     activeChat = current;
+    offerPhone(Boolean(current));
     if (!current) {
       leave?.();
       leave = undefined;
@@ -362,6 +385,11 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           } catch { /* the chat is disconnected: nothing to answer */ }
           continue;
         }
+        // The answer of a shortcut on his iPhone (ADR-0316): it settles the waiting job and is never a request.
+        if (work.content.type === "text" && phone.take(work.content.text)) {
+          ackPhotonWork(receiptFile, [rowId]);
+          continue;
+        }
         newest.set(chat, work.messageId);
         let text = "";
         let attachments: Attachments | undefined;
@@ -435,6 +463,6 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     /** Hands over anything the aggregator still holds, then waits for the hub (tests, shutdown). */
     async idle() { aggregator.flushAll(); await hub.idle(); },
     outbox,
-    close() { leaveCalls(); clearInterval(timer); aggregator.flushAll(); stop.abort(RESTARTING); leave?.(); delete app.imessage; },
+    close() { leaveCalls(); clearInterval(timer); aggregator.flushAll(); stop.abort(RESTARTING); leave?.(); offerPhone(false); delete app.imessage; },
   };
 }
