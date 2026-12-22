@@ -25,6 +25,10 @@ Date: 2026-12-22. Status: accepted (draft PR). Issues: E-1360 to E-1370. Builds 
    read "I couldn't produce an answer". **What goes to Groq is fitted to 17,000 characters, and the tool list counts when a
    model is picked (E-1367).** New provider files propose 90 requests a day for each Groq model, not 900 (E-1368).
 
+## Checked live (PC, branch code outside the installed IMPEX, real Groq key, made-up text, 2026-12-22)
+Six tool groups (68,852 characters of tools), marked private: gpt-oss-120b answered with 3,744 input tokens, qwen3.8-27b with
+4,037. The refusal of E-1361 did not come up in that run, so that path is mocked only, like the rest.
+
 ## Not done, on purpose
 No second account, no key rotation across accounts, no scripted web chats: each breaks a provider's terms. No paid model.
 

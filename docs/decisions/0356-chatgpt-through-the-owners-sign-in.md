@@ -20,6 +20,6 @@ the server reaches it with `pc_do`.
 - Never for the public line: one person's plan must not serve others.
 
 ## Checked
-Live on the PC with codex-cli 0.169.1, 2026-12-22, the same switches started by hand, before `multi_agent`, `memories`, `goals`,
-`hooks`, `image_generation`, `view_image` and `skill_search` were added to the list: "17*23" gave 391 in 9 s; asked to read a file in
-its own folder it answered that it cannot. The tool inside IMPEX is mocked in `test/unit/second-opinion.test.ts`.
+Live on the PC, 2026-12-22, codex-cli 0.169.1: the tool's own code (outside the installed IMPEX) asked "17 times 23" and got 391 in
+11 s; asked for the names of the files around it, ChatGPT answered that it cannot see them. Choosing the tool in a real
+conversation, the daily cap and the refusals are mocked (`test/unit/second-opinion.test.ts`).

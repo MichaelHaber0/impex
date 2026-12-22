@@ -13,7 +13,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   private request is refused for size; a reply cap (Groq's OTPM) is learned; a model that refuses for hours is asked once a day;
   unattended work leaves half of each small daily allowance to the owner; on the public line a model that refuses is left and the next answers.
 - `second_opinion` (ADR-0356): asks ChatGPT through the owner's own Codex sign-in on his PC, text only, 10 a day, never private
-  data, unattended work or the public line. The program was checked live by hand, the tool itself is mocked.
+  data, unattended work or the public line. Its code answered live on the PC (2026-12-22); a model picking it in a real chat is mocked.
 - Cost (ADR-0211, ADR-0214, mocked): the router skips a paid model whose worst case exceeds the task's remaining budget; `cost_report` and `GET /v1/costs` read the usage ledger by day, model and session and flag a $0 breach; the rules and the free against paid list are in `docs/cost-architecture.md`.
 - Model router (`src/models/router.ts`): Claude → Groq, retries, rate-limit waits, budgets; model calls go through it only.
 - Credit-aware model choice (ADR-0015): Claude model and effort default to `auto` (Opus → Sonnet → Haiku → free Groq models
