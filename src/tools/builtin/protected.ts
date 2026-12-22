@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
 import { realish } from "../../shared/realpath.ts";
+import { splitCommand } from "../../shared/command-text.ts";
 import { commandSegments } from "./trust.ts";
 
 /**
@@ -27,7 +28,7 @@ export const SAFETY_CODE: readonly string[] = [
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
-  "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
+  "src/shared/realpath.ts", "src/shared/command-text.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts",
 ];
@@ -43,6 +44,8 @@ export interface ProtectedOptions {
   selfRoot?: string | undefined;
   /** IMPEX's data folder, wherever IMPEX_DATA_DIR put it. */
   dataDir?: string | undefined;
+  /** Whose shell a command is written for: PowerShell on "win32", bash elsewhere. Default: this computer. */
+  platform?: NodeJS.Platform | undefined;
 }
 
 const slashLower = (s: string) => s.split(/[\\/]/).join("/").toLowerCase();
@@ -131,9 +134,20 @@ function readsOnly(program: string, args: string[]): boolean {
  */
 export function commandWritesProtected(command: string, cwd: string, o: ProtectedOptions, depth = 0): string | undefined {
   if (!o.selfRoot) return undefined;
-  const dataDir = o.dataDir ?? path.join(o.selfRoot, "data");
+  // Read twice: as it is written, where every line of a text it carries counts as a command, and as the shell reads it,
+  // where an escaped quote (`it\'s; rm ...`) or a command inside double quotes ("$(rm ...)") hides nothing (E-1548).
+  const split = splitCommand(command, (o.platform ?? process.platform) === "win32");
+  for (const reading of new Set([command, split.command, ...split.quoted])) {
+    const refusal = segmentsWriteProtected(commandSegments(reading), cwd, o, o.selfRoot, depth);
+    if (refusal) return refusal;
+  }
+  return undefined;
+}
+
+function segmentsWriteProtected(segments: string[][], cwd: string, o: ProtectedOptions, selfRoot: string, depth: number): string | undefined {
+  const dataDir = o.dataDir ?? path.join(selfRoot, "data");
   let dir = path.resolve(cwd);
-  for (const raw of commandSegments(command)) {
+  for (const raw of segments) {
     const words = raw.map(unquote);
     let start = 0;
     while (start < words.length && /^[A-Za-z_]\w*=/.test(words[start]!)) start++; // X=1 cmd

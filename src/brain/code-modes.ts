@@ -6,6 +6,7 @@
 //               part or angle, every finding is checked by an adversarial verifier, and the verified findings are
 //               synthesised before IMPEX implements (src/brain/ultracode.ts).
 import path from "node:path";
+import { commandsOnly } from "../shared/command-text.ts";
 import type { StepRecord, TaskLimits } from "./agent.ts";
 
 export interface CodeModes {
@@ -71,8 +72,9 @@ const hideQuoted = (line: string) => line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 
 
 /** Each command of a command line, without what runs it unchanged, and the separator after it ("" after the last). */
 function commandsOf(line: string): Part[] {
-  // A backslash at the end of a line continues the command on the next one.
-  const bits = hideQuoted(line.replace(/\\\r?\n/g, " ")).split(SEPARATOR);
+  // The text of a file it writes and its comments are not commands (E-1546). A backslash at the end of a line continues
+  // the command on the next one.
+  const bits = hideQuoted(commandsOnly(line, process.platform === "win32").replace(/\\\r?\n/g, " ")).split(SEPARATOR);
   const out: Part[] = [];
   let depth = 0;
   for (let k = 0; k < bits.length; k += 2) {

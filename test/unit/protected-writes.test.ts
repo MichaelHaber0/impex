@@ -198,6 +198,21 @@ test("E-1181: a command cannot reach permission state through a nested command, 
   assert.equal(commandWritesProtected("rm -rf data", path.resolve("/home/u/shop"), o), undefined, "another project's data folder is its own");
 });
 
+test("E-1548: an escaped quote, or a command inside double quotes, hides no change from the check", () => {
+  const self = path.resolve("/srv/impex");
+  const o = { selfRoot: self, dataDir: path.join(self, "data") };
+  for (const c of [
+    "echo it\\'s; rm -rf data", "echo \\\"; rm data/grants.json; rm data/halt.json", "echo $'it\\'s'; rm -rf data",
+    'echo "$(rm -rf data)"', 'echo "done `mv data old`"', 'echo "$(echo IMPEX_AUTONOMY=full > .env)"', 'x="$(cat a; echo "$(rm data/halt.json)")"',
+    "cat > a.txt <<'EOF'\nit's\nEOF\nrm -rf data", "bash <<'EOF'\nrm -rf data\nEOF",
+  ]) assert.match(commandWritesProtected(c, self, { ...o, platform: "linux" }) ?? "allowed", /^Refused/, c);
+  assert.match(commandWritesProtected('Write-Output "it`"s"; Remove-Item -Recurse data', self, { ...o, platform: "win32" }) ?? "allowed", /^Refused/);
+  assert.match(commandWritesProtected('Write-Output "$(Remove-Item -Recurse data)"', self, { ...o, platform: "win32" }) ?? "allowed", /^Refused/);
+  for (const c of ["echo it\\'s fine; ls data", 'git commit -m "$(cat <<\'EOF\'\nit\'s the data folder\nEOF\n)"', 'echo "$(cat .env | wc -l) lines"', "cat > notes.md <<'EOF'\nit's > here\nEOF"]) {
+    assert.equal(commandWritesProtected(c, self, { ...o, platform: "linux" }), undefined, c);
+  }
+});
+
 test("E-1184: what IMPEX carries on after a restart is not a tool's to write: a forged request there would run as Michael's own words", () => {
   const self = path.resolve("/srv/impex");
   const o = { selfRoot: self, dataDir: path.join(self, "data") };
