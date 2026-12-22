@@ -29,7 +29,9 @@
     ],
     "units": [
      "test/unit/router.test.ts",
-     "test/unit/router-resilience.test.ts"
+     "test/unit/router-resilience.test.ts",
+     "test/unit/model-limits-e1360.test.ts",
+     "test/unit/public-model-limits.test.ts"
     ]
    },
    "liveEvidence": "2026-12-13: free keyless models answered through the router in a container at $0 (docs/benchmark/RESULTS.md) and on the deployed PC and server (docs/engineering/HANDOFF.md, 2026-12-13 deploy of main 0cbd3cd to the PC and server)."

@@ -148,6 +148,13 @@ export class ModelPool {
 }
 
 /**
+ * The most a request to Groq may weigh: its free models take 8,000 tokens a minute, the reply (2,000) counted
+ * (console.groq.com/docs/rate-limits, read 2026-12-22). A longer one is refused with 413 whatever the time of day, so
+ * the adapter shortens the earlier conversation and older tool results to this first (E-1367).
+ */
+const GROQ_CHARS = 17_000;
+
+/**
  * One transport per provider whose key the broker was given (IMPEX_BROKER_<KEY NAME>, e.g. IMPEX_BROKER_GROQ_API_KEY).
  * Base URLs are fixed in code; keyless endpoints are never used (no account, so no known allowance or terms).
  */
@@ -156,13 +163,13 @@ export function modelTransports(env: Record<string, string | undefined>, fetchFn
   // Open endpoints are used only when the owner names them (IMPEX_BROKER_KEYLESS=kilo,horde,...): they have no account, so
   // their allowance and terms are the policy file's word, and the file still has to list them as reviewed (ADR-0175).
   const keylessOn = new Set((env.IMPEX_BROKER_KEYLESS ?? "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean));
-  const add = (id: string, baseUrl: string, keyEnv: string) => {
+  const add = (id: string, baseUrl: string, keyEnv: string, chars = 120_000) => {
     const apiKey = env[`IMPEX_BROKER_${keyEnv}`]?.trim();
     // Cloudflare's address names the account: the broker's own one (ADR-0160). Without it the key is not used.
     const url = apiKey ? resolveBaseUrl(baseUrl, env.IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID) : undefined;
-    if (apiKey && url) out.set(id, new OpenAiCompatProvider({ baseUrl: url, apiKey, id: id as ProviderId, maxHistoryChars: 120_000, ...(fetchFn ? { fetch: fetchFn } : {}) }));
+    if (apiKey && url) out.set(id, new OpenAiCompatProvider({ baseUrl: url, apiKey, id: id as ProviderId, maxHistoryChars: chars, ...(fetchFn ? { fetch: fetchFn } : {}) }));
   };
-  add("groq", GROQ_BASE_URL, "GROQ_API_KEY");
+  add("groq", GROQ_BASE_URL, "GROQ_API_KEY", GROQ_CHARS);
   for (const p of FREE_PROVIDERS) if (p.keyEnv && !p.keyless && p.id !== "ollama") add(p.id, p.baseUrl, p.keyEnv);
   for (const p of BROKER_PROVIDERS) {
     if (!(p.keyless || p.anonymousKey) || !keylessOn.has(p.id)) continue;

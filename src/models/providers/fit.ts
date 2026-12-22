@@ -72,6 +72,44 @@ export function tinyTools(tools: ToolSpec[], keep: ReadonlySet<string> = new Set
   return tools.map((t) => (keep.has(t.name) ? t : { name: t.name, description: firstSentence(t.description, 100), inputSchema: bareSchema(t.inputSchema) as Record<string, unknown> }));
 }
 
+/** A tool by its name and its line only: what is left of one whose parameters do not fit. The registry answers a wrong call with what is missing. */
+const nameOnly = (t: ToolSpec): ToolSpec => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: {} } });
+
+/**
+ * The small-window tool list cut to `room` characters (E-1360). A conversation that loaded five connector groups carried
+ * about 50,000 characters of tools into every later request, which no free Groq model could take, however short the
+ * message was. The tools in no group always stay. The loaded groups follow, the one used last first, each whole while it
+ * fits; of the newest group that does not fit whole, the tools that fit stay whole and the others keep their name and
+ * line. Older groups that do not fit wait to be loaded again. The list keeps its order, so an unchanged choice is an
+ * unchanged prompt prefix.
+ */
+export function toolsWithin(tools: ToolSpec[], groups: readonly (readonly string[])[], room: number): ToolSpec[] {
+  const size = (t: ToolSpec) => JSON.stringify(t).length + 1;
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const grouped = new Set(groups.flat());
+  const chosen = new Map<string, ToolSpec>(tools.filter((t) => !grouped.has(t.name)).map((t) => [t.name, t]));
+  let left = room - [...chosen.values()].reduce((n, t) => n + size(t), 0);
+  groups.forEach((names, i) => {
+    const members = names.flatMap((n) => byName.get(n) ?? []).filter((t) => !chosen.has(t.name));
+    const whole = members.reduce((n, t) => n + size(t), 0);
+    if (whole <= left) {
+      for (const t of members) chosen.set(t.name, t);
+      left -= whole;
+    } else if (i === 0) {
+      const short = members.map(nameOnly);
+      let spare = left - short.reduce((n, t) => n + size(t), 0);
+      members.forEach((t, j) => {
+        const more = size(t) - size(short[j]!);
+        const fits = more <= spare;
+        if (fits) spare -= more;
+        chosen.set(t.name, fits ? t : short[j]!);
+      });
+      left = Math.min(left, spare);
+    }
+  });
+  return tools.flatMap((t) => chosen.get(t.name) ?? []);
+}
+
 export const TRIMMED ="[The rest of this earlier result was dropped to fit the model. Call the tool again if you need it.]";
 const KEEP_OLD = 300; // what stays of an older result: enough to remember what it was
 const KEEP_NEW = 1500; // the least a recent result is cut to

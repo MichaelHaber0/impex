@@ -178,7 +178,8 @@ function lastLine(text: string): string {
 export interface AskOptions {
   cwd: string;
   prompt: string;
-  schema: Record<string, unknown>;
+  /** The answer's JSON Schema; without one the answer is plain text. */
+  schema?: Record<string, unknown>;
   /** Resume this conversation instead of starting one. */
   sessionId?: string;
   timeoutMs: number;
@@ -218,6 +219,21 @@ export interface CodexConfig {
   model?: string;
   /** read-only for the executive and the auditor: neither edits files. */
   sandbox: "read-only";
+  /** A plain question and a plain answer (ADR-0356): no saved session, none of the owner's Codex settings, and none of its tools for files, commands, connected apps, memories or browsing. */
+  textOnly?: boolean;
+}
+
+/**
+ * Codex features switched off for a plain question. Read-only is not enough there: the sandbox may still read any file, and
+ * `apps` and `memories` reach what the owner connected to ChatGPT. Checked against codex-cli 0.169.1 on 2026-12-22: asked to
+ * read a file in its own folder, it answered that it cannot.
+ */
+export const CODEX_TEXT_ONLY_OFF = ["shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "multi_agent", "goals", "memories", "hooks", "view_image", "skill_search"] as const;
+
+/** Where the official Codex CLI is on this computer (the folder the owner installed it in), as the start of a command. */
+export function codexCommand(home: string = os.homedir()): string[] {
+  const js = path.join(home, "impex-tools", "codex", "node_modules", "@openai", "codex", "bin", "codex.js");
+  return fs.existsSync(js) ? [process.execPath, js] : [];
 }
 
 /** The thread id from `codex exec --json` output (the `thread.started` event). */
@@ -266,10 +282,11 @@ export class CodexAgent implements AgentPort {
     const id = crypto.randomBytes(4).toString("hex");
     const schemaFile = o.scratch(`${this.party}-${id}.schema.json`);
     const outFile = o.scratch(`${this.party}-${id}.answer.json`);
-    fs.writeFileSync(schemaFile, JSON.stringify(o.schema));
+    if (o.schema) fs.writeFileSync(schemaFile, JSON.stringify(o.schema));
     // Checked against codex-cli 0.169.1 `exec --help` and `exec resume --help`: the sandbox is an option of `exec`
     // itself (given before `resume`); the output options belong to whichever command runs; `-` reads the prompt from stdin.
-    const flags = ["--json", "--skip-git-repo-check", "--output-schema", schemaFile, "-o", outFile, ...(this.config.model ? ["-m", this.config.model] : [])];
+    const flags = ["--json", "--skip-git-repo-check", ...(o.schema ? ["--output-schema", schemaFile] : []), "-o", outFile,
+      ...(this.config.textOnly ? ["--ephemeral", "--ignore-user-config", "--ignore-rules", "-c", 'web_search="disabled"', ...CODEX_TEXT_ONLY_OFF.flatMap((f) => ["--disable", f])] : []), ...(this.config.model ? ["-m", this.config.model] : [])];
     const sandbox = ["--sandbox", this.config.sandbox];
     const rest = o.sessionId ? ["exec", ...sandbox, "resume", ...flags, o.sessionId, "-"] : ["exec", ...sandbox, ...flags, "-"];
     const { cmd, args } = this.argv(rest);
