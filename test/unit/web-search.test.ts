@@ -250,6 +250,16 @@ test("E-1460: a task that holds private data never sends its questions to the ag
   assert.ok(!(await (async () => { const plain = network({ "www.bing.com": new Response(bingPage(ABOUT_IT)) }); await webSearch.run({ query: HEAT_PUMP }, on(plain)); return plain.hosts(); })()).includes(AGENT_HOST), "nor does the search every other part of IMPEX uses");
 });
 
+test("E-1460: a question with somebody's address or number in it stays away from the agent search; years and amounts do not", async () => {
+  const goesTo = async (query: string) => {
+    const net = network({ [AGENT_HOST]: () => new Response(agentAnswer(AGENT_RESULTS)) });
+    await createWebSearch({ agentSearch: true }).run({ query }, on(net)).catch(() => undefined); // where nothing else answers, search is down
+    return net.hosts().includes(AGENT_HOST);
+  };
+  for (const q of ["who is jane.doe@example.com", "whose number is +1 (415) 555-0100", "call 020 7946 0958 back", "is 4111 1111 1111 1111 a valid card"]) assert.equal(await goesTo(q), false, q);
+  for (const q of ["best laptops 2025 2026", "inflation 2023 2024 2025 2026", "news 2026-12-22", "flat for 1 200 000 euro", "raspberry pi 5 8gb @ 80 dollars", "RFC 9110 section 15.5.2"]) assert.equal(await goesTo(q), true, q);
+});
+
 test("E-1460: when the agent search refuses or breaks, the next source is asked", async () => {
   for (const [what, answer] of Object.entries({
     limit: () => new Response("too many requests", { status: 429 }),

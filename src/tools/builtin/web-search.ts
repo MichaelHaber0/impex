@@ -126,6 +126,13 @@ const AGENT_SEARCH_URL = "https://mcp.parallel.ai/mcp";
 const PASSAGES_CHARS = 3000;
 const PASSAGE_CHARS = 500;
 
+/** An email address, or a number long enough to be somebody's phone, card or account: not for a service that learns from it. */
+function namesSomeone(query: string): boolean {
+  const numbers = query.replace(/\b\d{4}-\d\d-\d\d\b/g, "|").match(/\d[\d\s().-]*\d/g) ?? []; // dates apart
+  return /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(query) ||
+    numbers.some((n) => n.replace(/\D/g, "").length >= 10 && !n.split(/\D+/).every((part) => /^(?:19|20)\d\d$/.test(part)));
+}
+
 /** Its answer: JSON, or one server-sent event that holds it. A refusal inside the answer is a refusal. */
 function parseAgentSearch(body: string, room: number): { refused: boolean; results: SearchResult[] } {
   try {
@@ -202,7 +209,8 @@ const REFUSALS = new Set([202, 401, 402, 403, 429]);
 export interface SearchSources {
   /**
    * Also ask the free search made for agents. Its terms let it learn from what it is asked, so it is for Michael's own
-   * tasks, never for one that holds private data (the rule for models, ADR-0109) and never for a public user's.
+   * tasks, never for one that holds private data (the rule for models, ADR-0109), a question that names somebody's address or
+   * number, or a public user's.
    */
   agentSearch?: boolean;
   /** Also ask Wikipedia when no search engine answers. Not for finding a company's site or a customer. */
@@ -222,7 +230,7 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
     vouchesForUrls: true,
     input,
     run({ query, maxResults = 5, freshness }, ctx) {
-      const askAgent = agentSearch && !taskHoldsPrivate();
+      const askAgent = agentSearch && !taskHoldsPrivate() && !namesSomeone(query);
       const deadline = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
       return serialized(deadline, async () => {
         const ask = async (url: string, init: RequestInit) => {
