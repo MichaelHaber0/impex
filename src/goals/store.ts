@@ -5,6 +5,8 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import type { Plan } from "../brain/plan.ts";
+import type { Deed } from "./record.ts";
 
 export const GOAL_STATUSES = ["active", "blocked", "done", "failed", "cancelled"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
@@ -67,6 +69,13 @@ export interface Goal {
   program?: "unexercised" | "exercised";
   /** Times its "done" was refused because the program was never exercised (MAX_PROGRAM_REFUSALS, then blocked). */
   programRefusals?: number;
+  /** ADR-0363: the goal's own record over all its sessions, from tool results (record.ts): what was changed, and the pages opened. */
+  did?: Deed[];
+  read?: string[];
+  /** The request's own numbered requirements and where each stands, carried from session to session (E-1425). */
+  plan?: Plan;
+  /** Sessions in a row whose "done" or report IMPEX refused while nothing changed (MAX_REFUSALS, then blocked). */
+  refusals?: number;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */

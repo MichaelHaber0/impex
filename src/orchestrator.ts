@@ -1,6 +1,7 @@
 import { runWithOrigin, saidIn } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type EarlierWork, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import type { IncompleteReason } from "./brain/completion.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
@@ -156,6 +157,10 @@ export interface Reply {
   notices: string[];
   steps: StepRecord[];
   plan?: Plan; // the task's plan, when it made one
+  /** The answer was replaced: why it did not pass the evidence checks (IMPEX's own words). */
+  refused?: string;
+  /** Why the task did not end "done" (ADR-0125); absent for one that did. */
+  incomplete?: IncompleteReason[];
 }
 
 export interface HandleOptions {
@@ -189,6 +194,10 @@ export interface HandleOptions {
   /** The mission (goal id) or scheduled task (job id) an unattended run works for (ADR-0244). */
   mission?: string;
   job?: string;
+  /** A goal's work session (ADR-0363): what its earlier sessions did and read, and where the request's own requirements stand. */
+  earlier?: EarlierWork & { plan?: Plan };
+  /** Whether an answer is only a progress note of work that goes on ("GOAL: continue"), not the final answer. */
+  interim?: (answer: string) => boolean;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
   /**
@@ -276,8 +285,8 @@ export function isContinuation(text: string, previous?: { status: TaskStatus }):
  * The plan of a task, rebuilt from its transcript: the requirements taken from the objective first (ADR-0125: they are
  * not a tool call, so a task cut off before the model's first update_plan lost them), then every accepted update.
  */
-export function restorePlan(history: ChatMessage[], objective?: string): Plan | undefined {
-  const seed = objective === undefined ? undefined : planFromObjective(objective);
+export function restorePlan(history: ChatMessage[], objective?: string, from?: Plan): Plan | undefined {
+  const seed = from ?? (objective === undefined ? undefined : planFromObjective(objective));
   const seeded = replayPlan(history, seed);
   // A transcript written before ADR-0125 (or by another extractor) may not keep the seeded titles: its updates would all be
   // refused and the progress they hold lost, so it is replayed as it was written (review of PR 98).
@@ -368,8 +377,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const objective = continuing ? session.messages[taskStart]!.text : text;
       const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
       const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : text;
-      const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), objective) : undefined;
-      const carried = plan && !checkCompletion(plan).ok ? plan : undefined;
+      // An unattended run's requirements are the request's own (E-1425): the text it was started with also holds a goal's notes.
+      const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), h.unattended ? h.request ?? "" : objective, h.earlier?.plan) : h.earlier?.plan;
+      const carried = plan && (h.unattended || !checkCompletion(plan).ok) ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
       const wanted = [...new Set([...(opts.preload?.(query) ?? []), ...(ultra || deep ? ["code"] : [])])];
       // Without an intent matcher nothing says the message is only chat.
@@ -484,6 +494,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
           traceFrom: session.messages,
           ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
+          ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read } } : {}),
+          ...(h.interim ? { interim: h.interim } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;
@@ -528,6 +540,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         notices: r.notices,
         steps: r.record.steps,
         ...(r.record.plan ? { plan: r.record.plan } : {}),
+        ...(r.refused ? { refused: r.refused } : {}),
+        ...(r.record.incomplete ? { incomplete: r.record.incomplete } : {}),
       };
     },
   };
