@@ -353,6 +353,20 @@ test("E-1525: a correction of the request that is being answered is read by that
   assert.ok(words(2).includes("Now it has four lines."), "and the talk goes on from there");
 });
 
+test("E-1525: a correction sent as an inline reply to an older answer is about that answer, not about the request that is running", async () => {
+  const { hub, sent, words, until } = talk([{ reply: "Dinner with Dana is at 5 pm." }, { delayMs: 150, then: { reply: "Most adults need seven to nine hours of sleep." } }, { reply: "At 6 pm then." }]);
+  hub.onMessage(1, "when is dinner with dana");
+  await hub.idle();
+  hub.onMessage(1, "write me a long report about sleep");
+  await until(2);
+  hub.onMessage(1, "no make it 6 pm", undefined, undefined, [{ said: "Dinner with Dana is at 5 pm." }]);
+  await until(3);
+  assert.ok(words(2).includes("no make it 6 pm"), "a message of its own, not one the report reads");
+  assert.ok(words(2).some((t) => /inline reply/.test(t) && t.includes("Dinner with Dana is at 5 pm.")), "with what it replies to");
+  await hub.idle();
+  assert.deepEqual(sent, ["Dinner with Dana is at 5 pm.", "At 6 pm then.", "Most adults need seven to nine hours of sleep."]);
+});
+
 test("E-1525: a correction that comes too late for the task is the next message of the same talk", async () => {
   const { hub, app, words, until } = talk([{ reply: "At 5 pm." }, { reply: "At 6 pm then." }]);
   const handle = app.orchestrator.handle.bind(app.orchestrator);

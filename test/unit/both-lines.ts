@@ -9,12 +9,14 @@ import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { plainNotes } from "../../src/shared/plain-notes.ts";
+import { replyContextLine } from "../../src/shared/quoted.ts";
 import { testApp } from "./helpers.ts";
 
 /** What a scripted model answers: words, or tool calls. */
 export interface Says { text?: string; calls?: { name: string; input: unknown }[] }
 export interface Asked { model: string; system: string; tools: string[]; messages: { role: string; text: string }[] }
-export type Ask = (text: string, o?: { voice?: "line" | "note" | true; spoken?: boolean }) => Promise<string>;
+/** `replyTo`: the message is an inline reply to this one of IMPEX's. */
+export type Ask = (text: string, o?: { voice?: "line" | "note" | true; spoken?: boolean; replyTo?: string }) => Promise<string>;
 export type Line = (script: Says[], body: (ask: Ask, calls: Asked[]) => Promise<void>, o?: { fetch?: typeof fetch }) => Promise<void>;
 
 const NO_WEB = (async () => { throw new Error("no web in this test"); }) as unknown as typeof fetch;
@@ -32,7 +34,7 @@ export const ownersLine: Line = async (script, body, o = {}) => {
     const calls: Asked[] = [];
     await body(async (text, w = {}) => {
       const before = groq.calls.length;
-      const r = await app.orchestrator.handle(session, text, w.spoken ? { spoken: true } : {});
+      const r = await app.orchestrator.handle(session, text, { ...(w.spoken ? { spoken: true } : {}), ...(w.replyTo ? { quoted: [{ said: w.replyTo }] } : {}) });
       calls.push(...groq.calls.slice(before).map(seen));
       return [r.text, plainNotes(r.notices)].filter(Boolean).join("\n\n"); // as every chat shows it
     }, calls);
@@ -62,7 +64,7 @@ export const publicLine: Line = async (script, body, o = {}) => {
     const account = accounts.createPasswordAccount("u@example.com", "hash", Date.now())!;
     platform.store.provision(account, Date.now());
     const conversation = platform.store.tenant(account).createConversation("c", Date.now()).id;
-    await body(async (text, w = {}) => (await platform.chat.turn(account, conversation, text, w.voice ? { voice: w.voice } : {})).reply, calls);
+    await body(async (text, w = {}) => (await platform.chat.turn(account, conversation, text, { ...(w.voice ? { voice: w.voice } : {}), ...(w.replyTo ? { quoted: [replyContextLine(w.replyTo)] } : {}) })).reply, calls);
   } finally { accounts.close(); rmSync(dir, { recursive: true, force: true }); }
 };
 

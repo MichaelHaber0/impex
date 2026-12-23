@@ -30,7 +30,7 @@ import { tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant
 import { askedBefore, askedSomething, COMMON_SENSE, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../shared/common-sense.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
-import { quoteLines } from "../shared/quoted.ts";
+import { quoteLines, repliesTo } from "../shared/quoted.ts";
 
 /**
  * How this user likes to be answered, read from their own message (ADR-0135), the same reader as the owner's. Here the
@@ -381,7 +381,8 @@ export class PlatformChat {
       // "No", "that's not it", "no i meant ...": about the question before it, so it gets that question's notes and tools (ADR-0379).
       const saidBefore = history.filter((m) => m.role === "user").map((m) => m.text);
       const answeredBefore = history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "";
-      const rejected = Boolean(answeredBefore) && rejectsAnswer(text) && !askedSomething(answeredBefore);
+      const aboutLast = repliesTo(answeredBefore, o.quoted); // an inline reply to an older message is about that one
+      const rejected = aboutLast && Boolean(answeredBefore) && rejectsAnswer(text) && !askedSomething(answeredBefore);
       const about = rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : text;
       const r = t.recall(bg ? bg.said : about, { now: this.now() });
       const context = [
@@ -442,7 +443,7 @@ export class PlatformChat {
         messages.push({ role: "tool", toolCallId: call.id, text: (out.isError ? forThisUser(out.text) : out.text).slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
         return out;
       };
-      const only = bg || images.length || fileTexts.length || o.quoted?.length ? undefined
+      const only = bg || images.length || fileTexts.length || !aboutLast ? undefined
         : songCall(this.songs, `${account}:${conversation}`, { text, said: saidBefore, answered: answeredBefore }, Date.now());
       if (only) {
         const call: ToolCall = { id: "first", name: only.name, input: only.input };

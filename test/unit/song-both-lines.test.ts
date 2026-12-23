@@ -26,6 +26,16 @@ for (const [line, run] of LINES) {
     }, web(musicServices({ songs: SONGS })));
   });
 
+  test(`${line}: an inline reply to the answer about a song is about that song; one to an older message is not`, async () => {
+    await run(says("The bins go out on Tuesday.", "Wednesday then."), async (ask, calls) => {
+      const bins = await ask("when do the bins go out");
+      const song = await ask("finish the lyrics take me out to the ball game");
+      assert.equal(await ask("continue", { replyTo: song }), "Next: “Buy me some peanuts and Cracker Jack”");
+      assert.equal(calls.length, 1, "no model was asked about the song");
+      assert.equal(await ask("no", { replyTo: bins }), "Wednesday then.");
+    }, web(musicServices({ songs: SONGS })));
+  });
+
   test(`${line}: a song that is not found is said so, whatever a model makes up`, async () => {
     await run(says(INVENTED, INVENTED, INVENTED, INVENTED), async (ask, calls) => {
       const reply = await ask("finish the lyrics take me out to the ball game");

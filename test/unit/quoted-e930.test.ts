@@ -12,7 +12,7 @@ import { createChatHub } from "../../src/chat/hub.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { createCourier } from "../../src/notify/courier.ts";
 import { createAggregator, type BatchMeta } from "../../src/photon/aggregate.ts";
-import { quotedFrom, quotedNote, quotesMessage } from "../../src/shared/quoted.ts";
+import { quotedFrom, quotedNote, quotesMessage, repliesTo, replyContextLine } from "../../src/shared/quoted.ts";
 import { runTelegramBot, type TelegramApi, type TgUpdate } from "../../src/telegram/bot.ts";
 import { testApp } from "./helpers.ts";
 import { setup } from "./photon-kit.ts";
@@ -240,6 +240,11 @@ test("E-930: reading what a quote was cut from", () => {
   assert.equal(quotedNote([]), undefined);
   assert.match(quotedNote([{ reaction: "❤️" }]) ?? "", /reacted ❤️ to: one of the messages in this chat/);
   assert.ok((quotedNote([{ said: "x".repeat(9000) }]) ?? "").length < 2300);
+  // "No" as an inline reply to the last answer is about it, like a "no" without one; to an older message it is about that one.
+  const song = 'That\'s "Daisy Bell" by The Bicycles. It goes on: ...';
+  assert.equal(repliesTo(song, undefined), true);
+  assert.equal(repliesTo(song, [replyContextLine(song)]), true);
+  assert.equal(repliesTo(song, [replyContextLine(song), replyContextLine('Dana wrote: "see you at 5"')]), false);
 });
 
 test("E-1480: on Telegram too, 'yes' as a reply to an older message leaves the open question open, and to the question itself is a yes", async (t) => {
