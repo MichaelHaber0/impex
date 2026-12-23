@@ -79,6 +79,23 @@ test("E-1602: a file IMPEX made again under its name reaches the phone once, as 
   app.close();
 });
 
+test("E-1775: two files of one name that the answer names apart both reach the phone", async () => {
+  const make = (id: string, who: string) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name: "create_artifact", input: { name: "invoice.md", format: "md", content: `Invoice for ${who}` } }] });
+  let folder = "";
+  const of = (who: string) => fs.readdirSync(path.join(folder, "chat-artifacts")).find((id) => readArtifact(folder, id)!.bytes.includes(who))!;
+  const { app, dataDir } = testApp({ gemini: [make("a", "Alice"), make("b", "Bob"), { get reply() { return `Alice: [invoice.md](/v1/artifacts/${of("Alice")})\nBob: [invoice.md](/v1/artifacts/${of("Bob")})`; } }] });
+  folder = app.config.dataDir;
+  const files: string[] = [];
+  const hub = createChatHub<number>(app, {
+    name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"),
+    sendOne: async () => {}, sendArtifact: async (_chat, id) => void files.push(readArtifact(app.config.dataDir, id)!.bytes.toString("utf8")),
+  });
+  hub.onMessage(1, "make an invoice for Alice and one for Bob");
+  await hub.idle();
+  assert.deepEqual(files, ["Invoice for Alice", "Invoice for Bob"]);
+  app.close();
+});
+
 // Bug B-10: the queue of received messages lived in memory only; a restart dropped it without a word.
 test("a restart: a message that never started is handled, one that was being worked on is reported and not run again", async () => {
   const { app, gemini, dataDir } = testApp({ gemini: [{ reply: "the weather is fine" }] });

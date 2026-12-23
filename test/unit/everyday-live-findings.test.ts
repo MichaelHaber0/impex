@@ -125,6 +125,17 @@ test("E-1602: a file made again under its name is one file in the answer, the la
   }
 });
 
+test("E-1775: two files of one name that the answer names apart are two files, each at its own address", async () => {
+  let folder = "";
+  const of = (who: string) => fs.readdirSync(path.join(folder, "chat-artifacts")).find((id) => readArtifact(folder, id)!.bytes.includes(who))!;
+  const invoice = (id: string, who: string) => uses(id, "create_artifact", { name: "invoice.md", format: "md", content: `Invoice for ${who}` });
+  const { r } = await job("Make an invoice for Alice and one for Bob.", (dir) => [createArtifactTool(folder = dir)], [
+    invoice("a", "Alice"), invoice("b", "Bob"),
+    { get reply() { return `Alice: [invoice.md](/v1/artifacts/${of("Alice")})\nBob: [invoice.md](https://v1/artifacts/${of("Bob")})`; } },
+  ]);
+  assert.equal(r.text, `Alice: [invoice.md](/v1/artifacts/${of("Alice")})\nBob: [invoice.md](/v1/artifacts/${of("Bob")})`);
+});
+
 // ---------------------------------------------------------------- E-1603: "Friday, December 23, 2026" is a Wednesday
 
 const NOW = Date.UTC(2026, 11, 23, 12);

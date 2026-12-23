@@ -925,10 +925,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const filesMade = () => new Map([...artifacts].map(([at, name]) => [name, at]));
   /**
    * A file of this task under the address its tool gave it (E-1597): free models wrote "https://v1.artifacts/<id>" around the
-   * right id in three of nine answers, and such a link opens nothing.
+   * right id in three of nine answers, and such a link opens nothing. Two files of one name that the answer names apart (an
+   * invoice for Alice and one for Bob) are two files, each at its own address (E-1775).
    */
   const ownLinks = (text: string) => [...artifacts].reduce((said, [made, name]) => {
-    const id = ARTIFACT_PATH.exec(made)?.[1], at = filesMade().get(name)!;
+    const apart = [...artifacts].filter(([path, same]) => same === name && text.includes(ARTIFACT_PATH.exec(path)?.[1] ?? path)).length > 1;
+    const id = ARTIFACT_PATH.exec(made)?.[1], at = apart ? made : filesMade().get(name)!;
     if (!id || !said.includes(id)) return said;
     return said.replace(new RegExp(`\\[[^\\]\\n]*${id}[^\\]\\n]*\\](?=\\()`, "g"), () => `[${name}]`)
       .replace(new RegExp(`[^\\s()[\\]<>"'\`|*]{0,200}${id}(?:[./?#][^\\s()[\\]<>"'\`|*]*[\\p{L}\\p{N}])?`, "gu"), () => at);
