@@ -43,6 +43,21 @@ export function fileWish(words: string): FileKind | undefined {
   return m ? (m[1] ? "pdf" : m[2] ? "xlsx" : "docx") : undefined;
 }
 
+const WANTED = /\b(?:send|make|create|write|put|give|get|export|save|turn|convert|generate|build|produce|prepare|draft|compile|want|need|as|in|into|to)\b/i;
+const ASKED_ABOUT = /\b(?:how (?:do|does|can|could|would|should|to)|why|where (?:do|does|can|to)|what (?:is|are|does)|can i|could i|may i|is there an?|way to|explain|difference)\b[^,;]*$/i;
+/**
+ * The file a chat message asks IMPEX for, which it then makes itself when no model did (E-1626). Narrower than fileWish, which
+ * reads what a job is for: "how do I merge two PDFs" is a question about files, and a pasted job ad names one too.
+ */
+export function asksForFile(words: string): FileKind | undefined {
+  if (words.length > 600) return undefined;
+  for (const part of words.split(/(?<=[.?!])\s+|\n+/)) for (const m of part.matchAll(new RegExp(FILE_WORD, "gi"))) {
+    const upTo = part.slice(0, m.index + m[0].length);
+    if (WANTED.test(upTo) && !ASKED_ABOUT.test(upTo)) return fileWish(part);
+  }
+  return undefined;
+}
+
 function documentOf(markdown: string, pdf: boolean, filename: string, title?: string): TurnFile {
   const ext = pdf && pdfHolds(markdown) ? "pdf" : "docx", name = safeName(filename, ext), blocks = parseMarkdown(markdown);
   const heading = blocks.find((b) => b.kind === "heading") as { text?: string } | undefined, called = (title ?? heading?.text ?? name.replace(/\.\w+$/, "")).slice(0, 200);

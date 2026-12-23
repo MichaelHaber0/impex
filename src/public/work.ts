@@ -12,7 +12,7 @@ import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { AccountState } from "./account-state.ts";
 import { sayWhen } from "./clock.ts";
-import { aside, shortened } from "./closing.ts";
+import { aside, inShort, shortened } from "./closing.ts";
 import { fileFrom, fileWish, type TurnFile } from "./files.ts";
 import type { Job, JobQueue } from "./jobs.ts";
 import { seal, subkey, unseal } from "./seal.ts";
@@ -57,8 +57,6 @@ const stop = (s: string) => /[….!?]$/.test(s) ? s : `${s}.`;
 
 /** Minutes until a step that no model answered is tried again: soon, because the one that hung is asked last by then (E-1617). */
 const RETRY_MIN = [1, 3, 10, 20, 30];
-/** What the chat says of a result that is in the file as a whole: its beginning, without the tables. */
-const inShort = (result: string) => shortened(result.replace(/^\|.*\|[ \t]*\n?/gm, "").replace(/\n{3,}/g, "\n\n"), 900);
 const MAKES_FILE = /\b(?:pdf|word|docx|excel|xlsx|spreadsheet|sheet|document|file)s?\b/i;
 
 /**

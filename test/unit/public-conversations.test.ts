@@ -566,3 +566,59 @@ test("E-1624: a message every model failed on is asked again with more time and 
   await turn({ times: 0 });
   assert.deepEqual(s.asked.map((r) => r.patient ?? false), [true, false, true, false, false]);
 });
+
+test("E-1625: the names the tools have inside never reach the person, unless they wrote them or it is code", async (t) => {
+  // Seen live on 2026-12-23, under a PDF: "(sent with my reply, Word-format via make_document)".
+  const reply = "I made the report: Trip.pdf (sent with my reply, Word-format via make_document).\n\nThe prices are from `web_search` and read_page; my_notes.txt is untouched.\n\n```\nset_reminder(5)\n```";
+  const s = chat(t, () => ({ text: reply }));
+  assert.equal((await s.say("write the report")).reply, "I made the report: Trip.pdf.\n\nThe prices are from web search and read page; my_notes.txt is untouched.\n\n```\nset_reminder(5)\n```");
+  assert.equal((await chat(t, () => ({ text: "web_search is one of my tools." })).say("what is web_search")).reply, "web_search is one of my tools.");
+});
+
+// ---- E-1626: a file that was asked for in the chat ----
+
+const report = `# Dog walkers in Portland\n\n${["One is the cheapest and walks two dogs at a time.", "Two takes puppies and sends a photo after each walk.", "Three works at night as well, for a higher price."].join(" ")}\n\n| Who | Price |\n|-|-|\n| One | $25 |\n| Two | $30 |\n\n## What to choose\n\n${Array.from({ length: 12 }, (_, i) => `Reason ${i + 1} is about ${["price", "distance", "reviews", "insurance"][i % 4]} number ${i + 1}.`).join(" ")}`;
+const looking = (closing: string): Script => ({ req, can, n }) => (can("web_search") ? { tools: [["web_search", { query: `dog walkers ${n}` }]] } : req.tools?.length ? { tools: [["search_memory", { query: `dogs ${n}` }]] } : { text: closing });
+
+test("E-1626: a chat turn that used up its rounds still brings the file: IMPEX makes it from the reply, and the model is told so", async (t) => {
+  // Seen live on 2026-12-23: after six rounds of reading, "I don't have a document tool available in this chat, so I can't produce a file for you."
+  const s = chat(t, looking(report));
+  const r = await s.say("compare dog walkers in Portland and send me a PDF");
+  assert.deepEqual(r.files?.map((f) => [f.name, f.mime, f.bytes.subarray(0, 5).toString("latin1")]), [["Dog walkers in Portland.pdf", "application/pdf", "%PDF-"]]);
+  const last = s.asked.at(-1)!;
+  assert.match(last.messages.at(-1)!.text, /IMPEX makes the PDF from your reply/);
+  assert.equal(last.patient, true, "a whole document takes longer than a chat answer");
+  assert.match(r.reply, /^# Dog walkers in Portland\n\nOne is the cheapest[\s\S]*The whole of it is in Dog walkers in Portland\.pdf\.$/);
+  assert.doesNotMatch(r.reply, /\| One \|/, "the table is in the file");
+  assert.match(s.history().at(-1)!, /\[Sent Dog walkers in Portland\.pdf\]$/);
+  // Without a wish for a file the closing request is the one it was.
+  const plain = chat(t, looking("One is the cheapest."));
+  assert.equal((await plain.say("compare dog walkers in Portland")).files, undefined);
+  assert.doesNotMatch(plain.asked.at(-1)!.messages.at(-1)!.text, /from your reply/);
+});
+
+test("E-1626: a report written into the chat instead of a file becomes the file, without the words that it cannot be done", async (t) => {
+  const s = chat(t, () => ({ text: `I can't create PDF files here, but this is what I found.\n\n${report}` }));
+  const r = await s.say("compare dog walkers in Portland and give it to me as a pdf");
+  assert.deepEqual(r.files?.map((f) => f.name), ["Dog walkers in Portland.pdf"]);
+  assert.doesNotMatch(r.reply, /can't create/);
+  assert.match(r.files![0]!.bytes.toString("latin1"), /^%PDF-/);
+  const sheet = await chat(t, () => ({ text: report })).say("compare dog walkers in Portland, in a spreadsheet");
+  assert.deepEqual(sheet.files?.map((f) => f.name), ["Dog walkers in Portland.xlsx"]);
+});
+
+test("E-1626: no file comes from a question back, a short answer, a question about files, or a pasted text that names one", async (t) => {
+  const none = async (asked: string, reply: string) => { const r = await chat(t, () => ({ text: reply })).say(asked); assert.deepEqual([r.files, r.reply], [undefined, reply], asked); };
+  await none("make me a pdf about dog walkers", "Which city are you in?");
+  await none("write a pdf about dogs", "Dogs are great company. ".concat("They need a walk twice a day, and one of them is longer than the other. ").trim());
+  await none("how do I merge two pdfs on my mac", report);
+  await none("can i turn a word document into a pdf for free", report);
+  await none(`summarize this job ad: ${"We walk dogs in all weather. ".repeat(25)} Send your CV as a PDF to the office.`, report);
+});
+
+test("E-1626: \"here is your PDF\" without a file is corrected, unless one was sent before", async (t) => {
+  const s = chat(t, ({ last }) => (/send it again/.test(last) ? { text: "Yes, I made the PDF." } : /table/.test(last) ? { tools: [["make_spreadsheet", { filename: "prices", columns: ["Who"], rows: [["One"]] }]] } : /Made prices/.test(last) ? { text: "I've made the spreadsheet." } : { text: "I've attached the PDF with the dog walkers." }));
+  assert.match((await s.say("dog walkers as a pdf please")).reply, /^I've attached the PDF with the dog walkers\.\n\nTo be clear: no file was made\. Text .+ and I'll make it\.$/);
+  assert.equal((await s.say("send me a table of them as a spreadsheet")).reply, "I've made the spreadsheet.");
+  assert.equal((await s.say("did you send it again?")).reply, "Yes, I made the PDF.");
+});

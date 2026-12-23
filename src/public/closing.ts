@@ -4,6 +4,7 @@
 // a model is asked once more for words alone, with what the tools gave written out as plain text (a model that takes no
 // tools can read it too). If none is left for that, the person reads what was really done, from the tools' own results.
 import type { ToolCall } from "../models/types.ts";
+import type { FileKind } from "./files.ts";
 
 /** Rounds in which a turn may use its tools, and tries after them for the answer alone. */
 export const ROUNDS = 6, CLOSING_TRIES = 3, CLOSING_MS = 30_000;
@@ -42,14 +43,20 @@ function shares(lengths: readonly number[], room: number): number[] {
   return out;
 }
 
-/** The last request of a turn: the message, what was done for it, and nothing left to do but answer. */
-export function closingRequest(said: string, steps: readonly Step[], clip: (text: string, max: number) => string): string {
+const NAMED: Record<FileKind, string> = { pdf: "PDF", docx: "Word file", xlsx: "spreadsheet" };
+/**
+ * The last request of a turn: the message, what was done for it, and nothing left to do but answer. `file`: the kind of file
+ * that was asked for and that no tool has made yet. IMPEX then makes it from the reply (E-1626): told only that it has no
+ * tools left, a model answered "I can't produce a file for you".
+ */
+export function closingRequest(said: string, steps: readonly Step[], clip: (text: string, max: number) => string, file?: FileKind): string {
   const room = shares(steps.map((s) => s.text.length), RESULTS);
   return [
     `The user's message: ${JSON.stringify(said.slice(0, 2_000))}`,
     "What you did for it so far (your own record, not the user's words):",
     ...steps.map((s, i) => `${i + 1}. ${s.call.name} ${JSON.stringify(s.call.input ?? {}).slice(0, 300)}${s.failed ? " (failed)" : ""}\n${clip(s.text, room[i]!)}`),
-    "Now write your reply to the user. You have no more tool calls for this message, so do not announce another step. Say what was done and what you found, web facts with their link, and say plainly what you could not find out.",
+    file ? `The user wants a ${NAMED[file]}, and IMPEX makes the ${NAMED[file]} from your reply and sends it. So reply with ${file === "xlsx" ? "a sentence or two and then the whole table as one Markdown table (| … |) with all its rows" : "the whole finished document itself, in Markdown: # title, ## sections, | tables |"}, and write nothing about files, tools or another step. Web facts with their link; say plainly in it what you could not find out.`
+      : "Now write your reply to the user. You have no more tool calls for this message, so do not announce another step. Say what was done and what you found, web facts with their link, and say plainly what you could not find out.",
   ].join("\n\n");
 }
 
@@ -98,6 +105,24 @@ export function shortened(text: string, max: number): string {
   if (text.length <= max) return text;
   const sources = (/(?:\n\[\d{1,3}\] https?:\/\/\S+)+\s*$/.exec(text)?.[0].trimEnd() ?? "").slice(0, max / 2);
   return `${text.slice(0, max - sources.length - 1).replace(/\s+\S{0,40}$/, "")}…${sources}`;
+}
+
+/** What the chat says of a text that is in a file as a whole: its beginning, without the tables. */
+export const inShort = (text: string) => shortened(text.replace(/^\|.*\|[ \t]*\n?/gm, "").replace(/\n{3,}/g, "\n\n"), 900);
+
+const DENIES = /(?<=^|\n|[.!?][ \t])(?:[^.!?\n]*\bI(?:['’]m| am)?\b[^.!?\n]{0,40}(?:\bcan['’]?t|\bcannot|\bunable\b|\bnot able\b|\bdon['’]?t have|\bdo not have)\b[^.!?\n]*\b(?:pdfs?|files?|documents?|docx|word|spreadsheets?|excel|attach\w*)\b[^.!?\n]*?)(?:[,;:]? but\b[^.!?\n]*)?[.!?:]+[ \t]*/gi;
+/** The same for a text whose file IMPEX makes itself: that it cannot make one is not true, and a greeting is no part of it (E-1626). */
+export function asDocument(text: string): string {
+  const told = text.replace(DENIES, ""), title = /^#{1,2} /m.exec(told);
+  return (title && title.index < 400 ? told.slice(title.index) : told).trim();
+}
+
+/** The names the tools have inside say nothing to a person: a bracket about one goes, anywhere else it becomes words (E-1625). */
+export function withoutToolNames(reply: string, names: readonly string[], asked: string): string {
+  const inside = names.filter((n) => n.includes("_") && !asked.includes(n)).join("|");
+  if (!inside || !new RegExp(`\\b(?:${inside})\\b`).test(reply)) return reply;
+  const bracket = new RegExp(`[ \\t]*\\([^()\\n]*\\b(?:${inside})\\b[^()\\n]*\\)`, "g"), bare = new RegExp(`\`?\\b(${inside})\\b(?:\\(\\))?\`?`, "g");
+  return reply.split(/(```[\s\S]*?(?:```|$))/).map((part, i) => i % 2 ? part : part.replace(bracket, "").replace(bare, (_all, name: string) => name.replaceAll("_", " "))).join("");
 }
 
 /** The reply without what the turn's tools told the model alone: small models repeat a result word for word (E-1446, E-1448). */
