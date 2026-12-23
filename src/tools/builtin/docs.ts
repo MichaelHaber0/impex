@@ -16,8 +16,10 @@ import { noteWritten } from "./trust.ts";
 
 export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
+  /** A "\n" in it is a new line, as in an address. */
   | { kind: "para"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  /** `start`: the first number of a list that goes on after text between its points. */
+  | { kind: "list"; ordered: boolean; items: string[]; start?: number }
   | { kind: "table"; rows: string[][] }
   | { kind: "rule" };
 
@@ -25,20 +27,20 @@ export function parseMarkdown(md: string): Block[] {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
   const out: Block[] = [];
   let para: string[] = [];
-  const flush = () => { if (para.length) { out.push({ kind: "para", text: para.join(" ") }); para = []; } };
+  const flush = () => { if (para.length) { out.push({ kind: "para", text: para.join("").trimEnd() }); para = []; } };
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i]!;
     const t = l.trim();
     if (!t) { flush(); continue; }
-    const h = /^(#{1,3})\s+(.*)$/.exec(t);
-    if (h) { flush(); out.push({ kind: "heading", level: h[1]!.length as 1 | 2 | 3, text: h[2]! }); continue; }
+    const h = /^(#{1,6})\s+(.*)$/.exec(t);
+    if (h) { flush(); out.push({ kind: "heading", level: Math.min(h[1]!.length, 3) as 1 | 2 | 3, text: h[2]! }); continue; }
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { flush(); out.push({ kind: "rule" }); continue; }
     if (/^\|.*\|$/.test(t)) {
       flush();
       const rows: string[][] = [];
       for (; i < lines.length && /^\|.*\|$/.test(lines[i]!.trim()); i++) {
         const cells = lines[i]!.trim().slice(1, -1).split("|").map((c) => c.trim());
-        if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue; // the |---| line
+        if (cells.every((c) => (rows.length === 1 ? /^:?-+:?$/ : /^:?-{2,}:?$/).test(c))) continue; // the |---| line
         rows.push(cells);
       }
       i--;
@@ -49,17 +51,17 @@ export function parseMarkdown(md: string): Block[] {
     if (b || n) {
       flush();
       const ordered = Boolean(n);
-      const items: string[] = [];
+      const items: string[] = [], start = Number(/^\d{1,6}/.exec(t)?.[0] ?? 1);
       for (; i < lines.length; i++) {
         const m = (ordered ? /^\s*\d+[.)]\s+(.*)$/ : /^\s*[-*•]\s+(.*)$/).exec(lines[i]!);
         if (!m) break;
         items.push(m[1]!);
       }
       i--;
-      out.push({ kind: "list", ordered, items });
+      out.push({ kind: "list", ordered, items, ...(ordered && start !== 1 ? { start } : {}) });
       continue;
     }
-    para.push(t);
+    para.push(t.replace(/\\$/, ""), /(?: {2}|\\)$/.test(l) || t.length < 45 ? "\n" : " "); // wrapped text has long lines, an address or "Yours, Kim" short ones
   }
   flush();
   return out;
@@ -88,7 +90,7 @@ const x = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(
 // ---------------------------------------------------------------- HTML (and so PDF)
 export function toHtml(blocks: Block[], title: string): string {
   const inline = (s: string) => runs(s).map((r) => {
-    const t = x(r.text);
+    const t = x(r.text).replace(/\n/g, "<br>");
     if (r.link) return `<a href="${x(r.link)}">${t}</a>`;
     if (r.bold) return `<strong>${t}</strong>`;
     if (r.italic) return `<em>${t}</em>`;
@@ -100,7 +102,7 @@ export function toHtml(blocks: Block[], title: string): string {
       case "heading": return `<h${b.level}>${inline(b.text)}</h${b.level}>`;
       case "para": return `<p>${inline(b.text)}</p>`;
       case "rule": return "<hr>";
-      case "list": return `<${b.ordered ? "ol" : "ul"}>${b.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${b.ordered ? "ol" : "ul"}>`;
+      case "list": return `<${b.ordered ? "ol" : "ul"}${b.start ? ` start="${b.start}"` : ""}>${b.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${b.ordered ? "ol" : "ul"}>`;
       case "table": return `<table>${b.rows.map((r, i) => `<tr>${r.map((c) => (i === 0 ? `<th>${inline(c)}</th>` : `<td>${inline(c)}</td>`)).join("")}</tr>`).join("")}</table>`;
     }
   }).join("\n");
@@ -119,7 +121,7 @@ export function toDocx(blocks: Block[], title: string): Buffer {
   const links: string[] = [];
   const run = (r: Run, extra = "") => {
     const props = `${r.bold ? "<w:b/>" : ""}${r.italic ? "<w:i/>" : ""}${r.code ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>' : ""}${r.link ? '<w:color w:val="1D4ED8"/><w:u w:val="single"/>' : ""}${extra}`;
-    const t = `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ""}<w:t xml:space="preserve">${x(r.text)}</w:t></w:r>`;
+    const t = `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ""}<w:t xml:space="preserve">${x(r.text).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">')}</w:t></w:r>`;
     if (!r.link) return t;
     links.push(r.link);
     return `<w:hyperlink r:id="rIdL${links.length}">${t}</w:hyperlink>`;
@@ -130,7 +132,7 @@ export function toDocx(blocks: Block[], title: string): Buffer {
       case "heading": return para(b.text, `Heading${b.level}`);
       case "para": return para(b.text);
       case "rule": return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="CBD5E1"/></w:pBdr></w:pPr></w:p>';
-      case "list": return b.items.map((it, n) => para(it, "ListParagraph", b.ordered ? `${n + 1}.\t` : "•\t")).join("");
+      case "list": return b.items.map((it, n) => para(it, "ListParagraph", b.ordered ? `${(b.start ?? 1) + n}.\t` : "•\t")).join("");
       case "table": {
         const cols = Math.max(...b.rows.map((r) => r.length));
         const border = '<w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/><w:insideV w:val="single" w:sz="4" w:color="CBD5E1"/>';

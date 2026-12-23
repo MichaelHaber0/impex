@@ -263,6 +263,22 @@ test("E-1613: a source mark in an answer or a document comes with its link, and 
   assert.equal(plain.reply, "One is cheap. Two is good, one is open late, and a third is far.", "nothing to read aloud");
 });
 
+test("E-1614: who asks for a PDF gets a PDF; a text its letters cannot show comes as a Word file, and IMPEX knows why", async () => {
+  const results: string[] = [];
+  const s = setup((req) => {
+    const tool = lastTool(req);
+    if (tool) { results.push(tool.text); return { text: "Here it is." }; }
+    const russian = /русск/.test(req.messages.findLast((m) => m.role === "user")!.text);
+    return { calls: [{ name: "make_document", input: { filename: "Packing list.pdf", format: "pdf", markdown: russian ? "# Список\n\nПаспорт" : "# Packing list\n\n- passport" } }] };
+  });
+  const a = s.make("a@example.test");
+  const pdf = (await s.platform.chat.turn(a.id, a.conv, "make me a packing list as a pdf")).files![0]!;
+  assert.deepEqual([pdf.name, pdf.mime, pdf.bytes.subarray(0, 5).toString()], ["Packing list.pdf", "application/pdf", "%PDF-"]);
+  const word = (await s.platform.chat.turn(a.id, a.conv, "список на русском, pdf")).files![0]!;
+  assert.deepEqual([word.name, word.bytes.subarray(0, 2).toString()], ["Packing list.docx", "PK"]);
+  assert.match(results.at(-1)!, /^Made Packing list\.docx .*Word file.*PDF/s);
+});
+
 test("E-1613: Wikipedia's own footnote marks are not taken for this answer's sources", async () => {
   const url = "https://en.wikipedia.org/wiki/Lisbon", turn = new WebTurn(`what does ${url} say`, "");
   const page = '<html><body><p>Lisbon<sup><a href="#n1">[1]</a></sup> has 575,739 people.<sup>[2]</sup><sup>[citation needed]</sup></p></body></html>';

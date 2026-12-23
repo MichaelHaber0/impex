@@ -27,7 +27,7 @@ const NO_VOICE = "(I can't make voice notes right now, so here it is in writing.
 /** What IMPEX says it can do names only what works here now: calls may be off, and the server may have no voice of its own. */
 export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "Text me what you need. For example:",
-  "• Research with sources, comparisons, plans, letters. Ask for a Word or Excel file and I'll send one.",
+  "• Research with sources, comparisons, plans, letters. Ask for a Word, PDF or Excel file and I'll send one.",
   "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time.",
   "• \"Every weekday at 8, send me the news about…\"",
   "• Reminders, the weather, and things to remember for you. \"Forget that\" deletes them.",
