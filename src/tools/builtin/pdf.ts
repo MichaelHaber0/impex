@@ -70,9 +70,11 @@ function wrap(text: string, size: number, width: number, bold = false): Placed[]
     if (word[0]!.line || (x > 0 && x + gap + word.reduce((n, p) => n + textWidth(p.text, p.font, size), 0) > width)) next(); else x += gap;
     for (const p of word) {
       let rest = p.text;
-      while (rest.length > 1 && x + textWidth(rest, p.font, size) > width) {
-        let n = rest.length - 1;
-        while (n > 1 && x + textWidth(rest.slice(0, n), p.font, size) > width) n--;
+      while (rest.length > 1) {
+        let n = 0; // the letters that still fit, counted from the left: the time grows with the word's length, not with its cube (E-1785)
+        for (let w = x; n < rest.length && (w += textWidth(rest[n]!, p.font, size)) <= width; n++);
+        if (n === rest.length) break;
+        n = Math.max(1, n);
         put(p, rest.slice(0, n));
         rest = rest.slice(n);
         next();

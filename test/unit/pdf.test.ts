@@ -47,3 +47,14 @@ test("E-1614: which texts a PDF's letters can show", () => {
   for (const ok of ["Crème brûlée, Größe, €5 – “ok” ✅ 🎉 → done", "¿Qué tal, señor?", ""]) assert.equal(pdfHolds(ok), true, ok);
   for (const no of ["Привет", "Łódź", "你好", "שלום", "नमस्ते", "١٢٣"]) assert.equal(pdfHolds(no), false, no);
 });
+
+test("E-1785: a word of many thousand letters takes no longer than any other text, and every letter of it is on the page", () => {
+  for (const [name, md, letters] of [
+    ["one word of 12,000 letters", "a".repeat(12_000), 12_000],
+    ["thirty columns with a word of 1,000 letters each", `|${" h |".repeat(30)}\n|${" - |".repeat(30)}\n|${` ${"a".repeat(1000)} |`.repeat(30)}`, 30_000],
+  ] as const) {
+    const start = performance.now(), raw = pdf(md), ms = performance.now() - start;
+    assert.equal(shown(raw).reduce((n, p) => n + p.text.replace(/[^a]/g, "").length, 0), letters, name);
+    assert.ok(ms < 2000, `${name}: the line answered nobody for ${Math.round(ms)} ms`);
+  }
+});
