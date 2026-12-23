@@ -13,6 +13,14 @@ export interface HealNote { at: string; reason: string; broken: string }
 
 interface BootState { failures: number; lastFailure?: string }
 
+/** Full disk, taken port, no memory or handles left, a disk that fails: older code meets the same (E-1550). */
+const THE_COMPUTER = new Set(["ENOSPC", "EDQUOT", "EADDRINUSE", "ENOMEM", "EMFILE", "ENFILE", "EIO", "EROFS"]);
+
+/** Whether this error comes from the computer IMPEX runs on, so that putting older code back would not help. */
+export function notTheCode(e: unknown): boolean {
+  return e instanceof Error && THE_COMPUTER.has(String((e as NodeJS.ErrnoException).code));
+}
+
 /** A fingerprint of every file under src: names, sizes and contents. */
 export function sourceStamp(srcDir: string): string {
   const h = crypto.createHash("sha256");
@@ -93,30 +101,41 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
 /**
  * Run IMPEX under the guard: `start` imports and runs it (a dynamic import, so even a change that breaks loading
  * is caught). `onRunning` is called once it is up; after a minute of running, its source becomes the last good one.
- * `onRefused` is called when the start was turned away for a reason outside the code (IMPEX runs already): that is no
- * failure of the code, and counting it put the old code back over an update after two clicks on the icon (E-1550).
+ * `onRefused` is called when the start was turned away for a reason outside the code (IMPEX runs already, its port is
+ * taken, the disk is full): that is no failure of the code, and counting it put the old code back over an update after
+ * two clicks on the icon (E-1550). `onCrash` is called when an error nobody caught is about to end IMPEX: within the
+ * first minute that is as much a broken change as a start that fails, and nothing else would ever undo it (E-1554).
  */
-export async function guarded(o: { root: string; dataDir: string; start: (onRunning: () => void, onRefused: (reason: string) => void) => Promise<void>; log?: (line: string) => void }): Promise<void> {
+export async function guarded(o: {
+  root: string; dataDir: string; log?: (line: string) => void;
+  start: (onRunning: () => void, onRefused: (reason: string) => void, onCrash: (e: unknown) => void) => Promise<void>;
+}): Promise<void> {
   const guard = createGuard(o);
   const log = o.log ?? ((l: string) => console.error(l));
   let up = false;
-  let refused = false;
+  let settled = false; // this run is judged: it was good for a minute, or it was refused, or it is counted
+  const words = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+  const failed = (reason: string) => {
+    settled = true;
+    try {
+      const r = guard.failed(reason);
+      if (r === "restored") log("Self-heal: IMPEX failed to start twice with changed code, so the last good version of its code was put back. It starts again now.");
+    } catch (e) {
+      log(`Self-heal failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   const onRunning = () => {
     up = true;
-    setTimeout(() => { try { if (guard.good()) log("Self-heal: this code is now the last good version."); } catch (e) { log(`Self-heal: could not save the last good version (${e instanceof Error ? e.message : String(e)}).`); } }, 60_000).unref();
+    setTimeout(() => { settled = true; try { if (guard.good()) log("Self-heal: this code is now the last good version."); } catch (e) { log(`Self-heal: could not save the last good version (${e instanceof Error ? e.message : String(e)}).`); } }, 60_000).unref();
   };
+  const onCrash = (e: unknown) => { if (!settled && !notTheCode(e)) failed(words(e)); };
   let reason = "";
   try {
-    await o.start(onRunning, () => { refused = true; });
+    await o.start(onRunning, () => { settled = true; }, onCrash);
   } catch (e) {
-    reason = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    reason = words(e);
     process.exitCode = 1;
   }
-  if (up || refused || process.exitCode !== 1) return;
-  try {
-    const r = guard.failed(reason || "IMPEX stopped before it was running");
-    if (r === "restored") log("Self-heal: IMPEX failed to start twice with changed code, so the last good version of its code was put back. It starts again now.");
-  } catch (e) {
-    log(`Self-heal failed: ${e instanceof Error ? e.message : String(e)}`);
-  }
+  if (up || settled || process.exitCode !== 1) return;
+  failed(reason || "IMPEX stopped before it was running");
 }

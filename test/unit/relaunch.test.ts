@@ -6,11 +6,11 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { relaunch, RETRY_WAITS_MS, type RelaunchDeps, type Started } from "../../src/cli/relaunch.ts";
+import { realDeps, relaunch, RETRY_WAITS_MS, type RelaunchDeps, type Started } from "../../src/cli/relaunch.ts";
 import { relaunchNote, type UpdateMarker } from "../../src/self/restart.ts";
 
 /** A scripted world: each start either comes up or exits at once; `upAlready` is a copy someone else started. */
-function world(o: { outcomes: Array<"up" | "exits">; restored?: string[]; oldAliveFor?: number; upAlready?: boolean }) {
+function world(o: { outcomes: Array<"up" | "exits">; restored?: string[]; oldAliveFor?: number; upAlready?: boolean; reused?: boolean }) {
   let oldChecks = 0;
   let up = Boolean(o.upAlready);
   const starts: Started[] = [];
@@ -19,6 +19,7 @@ function world(o: { outcomes: Array<"up" | "exits">; restored?: string[]; oldAli
   const slept: number[] = [];
   const d: RelaunchDeps = {
     alive: () => oldChecks++ < (o.oldAliveFor ?? 0),
+    reused: () => Boolean(o.reused),
     kill: () => {},
     sleep: async (ms) => void slept.push(ms),
     start() {
@@ -74,6 +75,34 @@ test("an old process that will not end is stopped before the new one starts", as
   await relaunch({ pid: 42 }, w.d);
   assert.equal(killed, 1);
   assert.match(w.lines.join("\n"), /old process 42 still running after 30 s/);
+});
+
+test("E-1551: another program that got the old process's number is never stopped", async () => {
+  const w = world({ outcomes: ["up"], oldAliveFor: 1000, reused: true });
+  let killed = 0;
+  w.d.kill = () => void killed++;
+  assert.equal(await relaunch({ pid: 42 }, w.d), "up");
+  assert.equal(killed, 0);
+  assert.match(w.lines.join("\n"), /process 42 is another program by now/);
+  // The real check, on a real program: it began before the restart was asked for (it is the old IMPEX) or after (it is not).
+  const other = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)"], { stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((r) => other.stdout.once("data", r));
+  try {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-reused-"));
+    const job = (at: number | undefined) => ({ pid: other.pid!, ...(at === undefined ? {} : { at: new Date(at).toISOString() }), port: 1, entry: "x", args: [], root: dataDir, dataDir, currentSet: path.join(dataDir, "none"), env: {} });
+    assert.equal(realDeps(job(Date.now())).reused(other.pid!), false);
+    assert.equal(realDeps(job(Date.now() - 10 * 60_000)).reused(other.pid!), true);
+    assert.equal(realDeps(job(undefined)).reused(other.pid!), false, "a job that does not say when: as before");
+  } finally { other.kill("SIGKILL"); }
+});
+
+test("the log of a restart ends with its outcome, whatever it is (the desktop window reads it, E-1553)", async () => {
+  const last = async (w: ReturnType<typeof world>) => { await relaunch({ pid: 1 }, w.d); return w.lines.at(-1); };
+  assert.equal(await last(world({ outcomes: ["up"] })), "restart over: up");
+  assert.equal(await last(world({ outcomes: [], upAlready: true })), "restart over: up");
+  assert.equal(await last(world({ outcomes: [] })), "restart over: failed");
+  assert.equal(await last(world({ outcomes: ["exits", "exits", "exits", "exits", "up"], restored: ["src/app.ts"] })), "restart over: rolled-back");
+  assert.equal(await last(world({ outcomes: [], restored: ["src/app.ts"] })), "restart over: failed");
 });
 
 test("the real helper: the first start dies, the retry comes up, and the program's own output is in data/relaunch-last.log", { timeout: 60_000 }, async () => {

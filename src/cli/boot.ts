@@ -23,7 +23,7 @@ import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVau
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
-import { createGuard } from "../self/guard.ts";
+import { createGuard, notTheCode } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
 import { describeInterrupted, journalAsService, recoverInterrupted } from "../brain/open-tasks.ts";
 import type { TaskRecord } from "../brain/agent.ts";
@@ -113,7 +113,7 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
         setTimeout(() => process.exit(SERVICE_RESTART_CODE), 8_000).unref(); // whatever still holds the process open
         return;
       }
-      startRelauncher({ pid: process.pid, port, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env: cleanEnv() }, helper);
+      startRelauncher({ pid: process.pid, at: new Date().toISOString(), port, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env: cleanEnv() }, helper);
       stop();
       setTimeout(() => process.exit(0), 8_000).unref(); // whatever still holds the process open
     })();
@@ -283,9 +283,10 @@ export function takeTelegramLock(token: string, dir: string = process.env.IMPEX_
 
 /**
  * Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. `onRefused`: this
- * start was turned away because IMPEX runs already, which says nothing about the code (E-1550).
+ * start was turned away for a reason outside the code (IMPEX runs already, the port is taken, the disk is full; E-1550).
+ * `onCrash`: an error nobody caught is about to end the program.
  */
-export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void; onRefused?: (reason: string) => void } = {}): Promise<void> {
+export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void; onRefused?: (reason: string) => void; onCrash?: (e: unknown) => void } = {}): Promise<void> {
   loadEnvFile(".env");
   loadStoredKeys();
   let app: App | undefined;
@@ -304,7 +305,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     process.once("exit", release); // also when a restart ends the process with process.exit
     app = createApp(config);
     const a = app;
-    noteCrashes(a.logger);
+    noteCrashes(a.logger, { onCrash: hooks.onCrash });
     if (cutOff) a.logger.warn("last_run_cut_off", { startedAt: cutOff.startedAt, lastSignOfLife: lastSign });
     // Tells the executive controller (its own clone) where this IMPEX keeps its conversation reviews (ADR-0185).
     if (a.sessionLog) writeSessionPointer(a.sessionLog.dir);
@@ -461,9 +462,9 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     a.logger.info("stopped", { why: ac.signal.aborted ? "asked to stop or restart" : "nothing left to run" });
   } catch (e) {
     noteFailedStart(app?.logger, dataDir, e, e instanceof AlreadyRunning);
-    if (e instanceof AlreadyRunning) hooks.onRefused?.(e.message);
+    if (e instanceof AlreadyRunning || notTheCode(e)) hooks.onRefused?.(e instanceof Error ? e.message : String(e));
     // Plain words first (ADR-0103); the technical line is for whoever helps, with any key in it blanked out.
-    console.error(explainLines(e));
+    console.error(`\n${explainLines(e)}`);
     if (!(e instanceof ConfigError)) console.error(`  (Technical detail: ${(app?.logger.redact(e instanceof Error ? e.message : String(e)) ?? (e instanceof Error ? e.message : String(e))).split("\n")[0]!.slice(0, 300)})`);
     process.exitCode = 1;
   } finally {

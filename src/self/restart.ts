@@ -10,6 +10,8 @@ import { LOADED_FROM_FILES } from "../config/env-file.ts";
 
 export interface RestartJob {
   pid: number;
+  /** When the restart was asked for: a program that began later under this number is not the old IMPEX (E-1551). */
+  at?: string;
   port: number;
   /** The script this process was started with, and its arguments. */
   entry: string;

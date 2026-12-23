@@ -51,9 +51,9 @@ if (!token) {
   await guarded({
     root: path.resolve(import.meta.dirname, "../.."),
     dataDir: process.env.IMPEX_DATA_DIR ?? "./data",
-    start: async (onRunning, onRefused) => {
+    start: async (onRunning, onRefused, onCrash) => {
       const { runInterfaces } = await import("./boot.ts");
-      await runInterfaces(undefined, { onRefused, onRunning: () => { onRunning(); if (!process.env.IMPEX_NO_WINDOW) openWindow(); } });
+      await runInterfaces(undefined, { onRefused, onCrash, onRunning: () => { onRunning(); if (!process.env.IMPEX_NO_WINDOW) openWindow(); } });
     },
   });
 }

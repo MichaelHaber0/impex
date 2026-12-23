@@ -14,7 +14,7 @@ const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, powerMonito
 const { spawn, execFile, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createKeeper, openOutput, lastWords } = require("./keeper.cjs");
+const { createKeeper, createOutput, helperAtWork } = require("./keeper.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const WEB = path.join(ROOT, "src", "http", "web");
@@ -46,8 +46,7 @@ const PORT = Number(E.IMPEX_API_PORT) || 7700;
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = (E.IMPEX_API_TOKEN || "").trim();
 const NODE = arg("node") || process.env.IMPEX_NODE || "node";
-const DATA = path.resolve(ROOT, (process.env.IMPEX_DATA_DIR || E.IMPEX_DATA_DIR || "data").trim());
-const OUTPUT = path.join(DATA, "window-start.log"); // what IMPEX prints when this app started it
+const output = createOutput(path.join(app.getPath("userData"), "impex-output.log")); // what IMPEX prints when this app started it
 
 // ---------- one app ----------
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
@@ -55,14 +54,17 @@ let win = null;
 let tray = null;
 let quitting = false;
 let startupWake = false;
-let opening = false;
+let opening = false; // the app's page is being loaded
+let dead = false; // it could not be loaded: what is on the screen is an error page
+let said = { state: "starting" }; // what the keeper said last
+let waitingFor = ""; // what the waiting page says
 
 // Opened again (the icon, the pet, the wake word): bring the window forward with the newest version of the app.
-app.on("second-instance", (_e, argv) => {
-  const wake = argv.includes("--wake");
+app.on("second-instance", (_e, argv) => openAgain(argv.includes("--wake")));
+function openAgain(wake) {
   showWindow(wake);
   if (!wake && win && !win.isDestroyed() && win.webContents.getURL().startsWith(BASE)) win.webContents.reloadIgnoringCache();
-});
+}
 
 async function healthy() {
   try { const r = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
@@ -70,7 +72,7 @@ async function healthy() {
 
 /** Start IMPEX. It runs on by itself when this app quits. */
 function startImpex() {
-  const out = openOutput(OUTPUT);
+  const out = output.open();
   try {
     const child = spawn(NODE, [path.join(ROOT, "src", "cli", "app.ts")], {
       cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, IMPEX_NO_WINDOW: "1" },
@@ -82,32 +84,46 @@ function startImpex() {
   }
 }
 
-/** IMPEX is restarting itself: its helper writes a line at every step, and its longest silence is one wait of 90 s. */
-function restarting() {
-  try { return Date.now() - fs.statSync(path.join(DATA, "relaunch-last.log")).mtimeMs < 120_000; } catch { return false; }
-}
+/** IMPEX is restarting itself. The data folder is read from .env each time: it can move while this app runs. */
+const restarting = () => helperAtWork(path.join(path.resolve(ROOT, (process.env.IMPEX_DATA_DIR || env().IMPEX_DATA_DIR || "data").trim()), "relaunch-last.log"));
 
-const TEXT = { starting: "Starting…", down: "IMPEX stopped. It is started again…", failed: "IMPEX did not start. Trying again by itself…" };
-let waitingFor = "";
+const TEXT = {
+  starting: "Starting…",
+  slow: "Still starting. This takes longer than usual…",
+  failed: "IMPEX did not start. Trying again by itself…",
+  down: "IMPEX stopped. It is started again…",
+};
+/** The app's page is open: it says itself when it has lost IMPEX, and what Michael typed in it stays. */
+const appOpen = () => !dead && win.webContents.getURL().startsWith(BASE);
 
 /** What the keeper found: open the app once IMPEX answers, and say on the waiting page what is going on until then. */
-function showState({ state, why }) {
-  if (quitting || !win || win.isDestroyed() || opening) return;
-  if (win.webContents.getURL().startsWith(BASE)) return; // the app is open, and says itself when it has lost IMPEX
-  if (state === "up") {
+function showState(state) {
+  said = state;
+  if (quitting || !win || win.isDestroyed() || opening || appOpen()) return;
+  if (said.state === "up") {
     opening = true;
+    dead = false;
     waitingFor = "";
     load(startupWake).finally(() => { opening = false; });
     startupWake = false;
     return;
   }
-  const text = why ? `${TEXT.failed}\n${why}` : TEXT[state];
+  const text = said.why ? `${TEXT[said.state]}\n${said.why}` : TEXT[said.state];
   if (text === waitingFor) return;
   waitingFor = text;
+  dead = false;
   win.loadURL(waitingPage(text)).catch(() => {}); // cut off by the next page
 }
 
-const keeper = createKeeper({ healthy, start: startImpex, restarting, why: () => lastWords(OUTPUT), show: showState });
+let notice = null; // kept, or a click on it does nothing once it is swept away
+function tellOwner(why) {
+  if (quitting || !Notification.isSupported()) return;
+  notice = new Notification({ title: "IMPEX does not answer", body: `${why.split("\n")[0] || "It did not start."} IMPEX keeps trying by itself.`, icon: ICON });
+  notice.on("click", () => openAgain(false));
+  notice.show();
+}
+
+const keeper = createKeeper({ healthy, start: startImpex, restarting, why: output.lastWords, show: showState, tell: tellOwner });
 
 const appUrl = (wake) => `${BASE}/#token=${encodeURIComponent(TOKEN)}${wake ? "&wake=1" : ""}`;
 
@@ -141,11 +157,18 @@ function createWindow(wake) {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith(BASE) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
-  // A page that failed to load (IMPEX restarting): try again shortly.
-  win.webContents.on("did-fail-load", (_e, code, _d, url) => { if (code !== -3 && url.startsWith(BASE)) setTimeout(() => void load(false), 2000); });
+  // The app's page could not be loaded (IMPEX is gone or restarting): the waiting page says so, and the keeper goes on.
+  win.webContents.on("did-fail-load", (_e, code, _d, url, mainFrame) => {
+    if (code === -3 || !mainFrame || !url.startsWith(BASE)) return;
+    dead = true;
+    opening = false;
+    showState(said.state === "up" ? { state: "down" } : said);
+    setTimeout(() => void keeper.now(), 2000);
+  });
   win.webContents.on("before-input-event", () => { lastKey = Date.now(); });
   startupWake ||= wake;
   waitingFor = "";
+  opening = dead = false;
   showState({ state: "starting" });
   void keeper.now();
 }
@@ -261,7 +284,7 @@ function makeTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
     { label: "Check for updates", click: () => checkForUpdates(true) },
-    { label: "Restart IMPEX", click: () => fetch(`${BASE}/v1/restart`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}" }).catch(() => {}) },
+    { label: "Restart IMPEX", click: () => fetch(`${BASE}/v1/restart`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}" }).catch(() => void keeper.now()) }, // gone already: start it
     { type: "separator" },
     { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ args: loginArgs() }).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, path: process.execPath, args: loginArgs() }) },
     { type: "separator" },

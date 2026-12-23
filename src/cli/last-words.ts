@@ -24,10 +24,11 @@ export function placeOf(e: unknown): string | undefined {
  * From now on an error nobody caught is written to the log before it ends IMPEX. It still ends it (going on after an
  * unknown error is not safe; the service manager or the window starts IMPEX again), with the same exit code as before.
  */
-export function noteCrashes(logger: Pick<Logger, "error" | "redact">, o: { exit?: (code: number) => void; print?: (text: string) => void } = {}): void {
+export function noteCrashes(logger: Pick<Logger, "error" | "redact">, o: { onCrash?: ((e: unknown) => void) | undefined; exit?: (code: number) => void; print?: (text: string) => void } = {}): void {
   process.on("uncaughtException", (e: unknown, origin: string) => {
     try { logger.error("crashed", { error: nameOf(e), origin, detail: logger.redact(text(e)).slice(0, SHORT), at: placeOf(e) }); } catch { /* the log may be what broke */ }
     try { (o.print ?? ((t) => void fs.writeSync(2, t)))(`${logger.redact(e instanceof Error ? e.stack ?? text(e) : text(e))}\nIMPEX stopped: an error nobody caught (${origin}).\n`); } catch { /* no terminal */ }
+    try { o.onCrash?.(e); } catch { /* it ends all the same */ }
     (o.exit ?? ((code) => process.exit(code)))(1);
   });
 }

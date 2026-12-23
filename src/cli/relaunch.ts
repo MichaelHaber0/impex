@@ -14,12 +14,15 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { restoreSet } from "../self/journal.ts";
+import { stillRunning } from "../shared/running.ts";
 import type { RestartJob, UpdateMarker } from "../self/restart.ts";
 
 export interface Started { exitCode: number | null; pid?: number | undefined }
 
 export interface RelaunchDeps {
   alive(pid: number): boolean;
+  /** Whether the program under this number is not the old IMPEX: it began after the restart was asked for (E-1551). */
+  reused(pid: number): boolean;
   kill(pid: number): void;
   sleep(ms: number): Promise<void>;
   /** Start the program; its output goes to the log. */
@@ -39,6 +42,7 @@ export const ANSWER_WITHIN_MS = 90_000;
 async function gone(pid: number, d: RelaunchDeps): Promise<void> {
   for (let i = 0; i < 60 && d.alive(pid); i++) await d.sleep(500);
   if (!d.alive(pid)) return;
+  if (d.reused(pid)) return d.log(`process ${pid} is another program by now; the old one is gone`);
   d.log(`old process ${pid} still running after 30 s: stopping it`);
   try { d.kill(pid); } catch { /* already gone */ }
   for (let i = 0; i < 20 && d.alive(pid); i++) await d.sleep(500);
@@ -69,8 +73,14 @@ async function startUntilUp(d: RelaunchDeps, label: string, tries: { n: number }
   return false;
 }
 
-/** The whole restart. Never throws. */
+/** The whole restart. Never throws. Its last line is the outcome: the desktop window waits for it (keeper.cjs). */
 export async function relaunch(job: Pick<RestartJob, "pid">, d: RelaunchDeps): Promise<"up" | "rolled-back" | "failed"> {
+  const outcome = await restart(job, d);
+  d.log(`restart over: ${outcome}`);
+  return outcome;
+}
+
+async function restart(job: Pick<RestartJob, "pid">, d: RelaunchDeps): Promise<"up" | "rolled-back" | "failed"> {
   d.log(`restart of pid ${job.pid} begins`);
   await gone(job.pid, d);
   const tries = { n: 0 };
@@ -102,6 +112,7 @@ export function realDeps(job: RestartJob): RelaunchDeps {
     alive(pid) {
       try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
     },
+    reused: (pid) => job.at !== undefined && !stillRunning(pid, Date.parse(job.at)),
     kill: (pid) => void process.kill(pid),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     start() {

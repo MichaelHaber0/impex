@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { AlreadyRunning, takeLock } from "../../src/cli/boot.ts";
-import { createGuard, guarded, sourceStamp } from "../../src/self/guard.ts";
+import { createGuard, guarded, notTheCode, sourceStamp } from "../../src/self/guard.ts";
 import { processStartedAt, stillRunning } from "../../src/shared/running.ts";
 import { heldByRunningImpex } from "../../src/setup/data-folder.ts";
 
@@ -120,6 +120,55 @@ test("E-1550: a start refused because IMPEX runs already is not a broken change:
   } finally { process.exitCode = saved; }
 });
 
+test("E-1550: a full disk, a taken port and a computer out of memory are not the code's fault; a missing part or a bug is", () => {
+  for (const code of ["ENOSPC", "EDQUOT", "EADDRINUSE", "ENOMEM", "EMFILE", "ENFILE", "EIO", "EROFS"]) assert.equal(notTheCode(Object.assign(new Error("x"), { code })), true, code);
+  for (const code of ["ERR_MODULE_NOT_FOUND", "ENOENT", "EACCES", "ERR_INVALID_ARG_TYPE", undefined]) assert.equal(notTheCode(Object.assign(new Error("x"), { code })), false, String(code));
+  assert.equal(notTheCode(new TypeError("x is not a function")), false);
+  assert.equal(notTheCode("ENOSPC"), false, "only a real system error counts, not a text");
+});
+
+test("E-1550: the real entry point, its port taken by another program: said in the log, nothing counted against the code", async () => {
+  const dir = tmp("impex-port-taken-");
+  const s = net.createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
+  try {
+    const a = await startApp(dir, { env: { IMPEX_API_PORT: String((s.address() as net.AddressInfo).port) } });
+    assert.equal(await a.exited, 1, a.stderr());
+    assert.match(a.stderr(), /port is already in use/);
+    const line = logLines(path.join(dir, "data")).find((l) => l.event === "start_failed");
+    assert.match(String(line?.detail), /EADDRINUSE/, a.stderr());
+    assert.equal(fs.existsSync(path.join(dir, "data", "self-heal", "boot.json")), false, "nothing was counted against the code");
+  } finally { s.close(); }
+});
+
+test("E-1554: a change that breaks IMPEX within its first minute is undone like one that stops it from starting", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const root = tmp("impex-first-minute-");
+  fs.mkdirSync(path.join(root, "src"));
+  const write = (text: string) => fs.writeFileSync(path.join(root, "src", "app.ts"), text);
+  const now = () => fs.readFileSync(path.join(root, "src", "app.ts"), "utf8");
+  write("export const good = 1;\n");
+  createGuard({ root, dataDir: "data" }).good();
+  const lines: string[] = [];
+  /** One run: up, then an error nobody caught after `ms`. */
+  const run = (ms: number, e: unknown) => guarded({ root, dataDir: "data", log: (l) => void lines.push(l), start: async (onRunning, _refused, onCrash) => { onRunning(); t.mock.timers.tick(ms); onCrash(e); } });
+  write("export const broken = 2;\n");
+  await run(20_000, new TypeError("x is not a function"));
+  assert.match(now(), /broken/, "once might be bad luck");
+  await run(20_000, new TypeError("x is not a function"));
+  assert.match(now(), /good/, "twice in a row: the last good code is back");
+  assert.match(createGuard({ root, dataDir: "data" }).takeNote()?.reason ?? "", /TypeError: x is not a function/);
+  assert.ok(lines.some((l) => /last good version/.test(l)));
+
+  write("export const fine = 3;\n");
+  for (let i = 0; i < 3; i++) await run(61_000, new TypeError("x is not a function"));
+  assert.match(now(), /fine/, "after a full minute the code is the last good one: a later error undoes nothing");
+
+  write("export const deployed = 4;\n");
+  for (let i = 0; i < 3; i++) await run(5_000, Object.assign(new Error("no space left on device, write"), { code: "ENOSPC" }));
+  assert.match(now(), /deployed/, "a full disk is not the code's fault");
+});
+
 test("E-1550, E-1552: the real entry point, refused by a running IMPEX: exit 1, the reason in the log, no failure counted", async () => {
   const dir = tmp("impex-refused-real-");
   const data = path.join(dir, "data");
@@ -162,6 +211,7 @@ test("E-1552: an error nobody caught ends IMPEX as before, and leaves what and w
   assert.match(a.stderr(), /something broke[\s\S]*crash-after-start\.ts/, "the terminal and the service's journal still get the whole error");
   assert.doesNotMatch(a.stderr(), /gsk_boottest/, "there too without the key");
   assert.equal(fs.existsSync(path.join(dir, "data", "impex.lock")), false, "its lock is released");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "data", "self-heal", "boot.json"), "utf8")).failures, 1, "E-1554: it broke within its first minute, which counts like a start that failed");
 });
 
 test("E-1552: a run that was cut off is noted by the next start, with its last sign of life", async () => {
