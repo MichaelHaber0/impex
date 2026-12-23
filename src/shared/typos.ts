@@ -95,7 +95,7 @@ export function says(text: string, words: RegExp): boolean {
 }
 
 // The words of a whole-message order to IMPEX itself ("stop", "wait a minute", "keep going", "status"), and words one slip from them.
-const ORDER_WORDS = "stop cancel pause hold wait continue proceed resume finish going ahead keep carry status update progress everything emergency".split(" ");
+const ORDER_WORDS = "stop cancel pause hold wait continue proceed resume finish going ahead keep carry again retry status update progress everything emergency".split(" ");
 const NOT_ORDERS = new Set("cancer cancers chancel parse passe confine continual continuum finnish gong curry statue process prowess emergence".split(" "));
 
 /**

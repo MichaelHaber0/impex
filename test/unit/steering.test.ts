@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { startHttpServer } from "../../src/http/server.ts";
 import { STEER_PREFIX } from "../../src/orchestrator.ts";
+import { GOT_NOTHING } from "../../src/brain/agent.ts";
 import { saidIn } from "../../src/brain/initiative.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -105,6 +106,19 @@ test("E-1528: a change that comes in on a finished answer replaces it, and the m
   await post("/v1/steer", { session: run.session, text: "add butter" });
   assert.equal((await run.done).at(-1)!.reply.text, "Milk, eggs, bread, butter.");
   assert.match(gemini.calls[1]!.messages.at(-2)!.text, /has not seen your answer above/);
+});
+
+// E-1532: the answer that was ready went away with the error of the next one.
+test("E-1532: when no model answers the further question, he still gets the answer that was ready", async (t) => {
+  const { app, post, stream } = await server([slow(300, { reply: "2+2 is 4." }), { fail: { status: 401, message: "Invalid API Key" } }], t);
+  const run = await stream("What is 2+2?");
+  await post("/v1/steer", { session: run.session, text: "and 3+3?" });
+  const last = (await run.done).at(-1)!;
+  assert.match(String(last.reply?.text), /^2\+2 is 4\.\n\nNone of my models could answer that\./);
+  // Both questions, the first answer and why there is no second one stay in the talk.
+  const kept = app.sessions.load(run.session)!.messages;
+  assert.deepEqual(kept.filter((m) => !m.internal).map((m) => m.text), ["What is 2+2?", "2+2 is 4.", STEER_PREFIX + "and 3+3?"]);
+  assert.equal(kept.at(-1)!.text, GOT_NOTHING);
 });
 
 test("steering a conversation that is not working says so, and asks for a session and text", async (t) => {

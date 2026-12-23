@@ -11,7 +11,7 @@ import { stoppedByRestart } from "../shared/stopping.ts";
 import { isSmallTalk } from "../shared/small-talk.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
-import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
+import { ModelError, plainFailure, stoppedByTaskCap, worthRetrying } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
@@ -69,6 +69,10 @@ export interface ApprovalRequest {
 
 /** After a finished answer that a new message of his came in on, before it was sent (E-1528). */
 const NOT_SEEN = "[IMPEX - automatic note, not a message from Michael] He has not seen your answer above: it was not sent. Write one complete answer that takes his new message into account.";
+/** Kept with a request that got no answer (E-1532): without it "try again" reached a model that had never seen the request. */
+export const GOT_NOTHING = "[IMPEX - automatic note, not a message from Michael] No model could answer this, and he was told so.";
+export const STOPPED_BEFORE = "[IMPEX - automatic note, not a message from Michael] He stopped this before you had answered.";
+const NO_WORDS = 'None of my models gave me an answer to that. Say "try again" and I\'ll ask them once more.';
 const GOES_ALONG = "[IMPEX - automatic note, not a message from Michael] Your answer above goes out together with your next one, so do not repeat it. Answer his new message.";
 
 /** What the model is told when Michael was asked and said neither yes nor no. */
@@ -1458,13 +1462,18 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           if (hesitantAnswer && newMessages.at(-1) === hesitantAnswer) newMessages[newMessages.length - 1] = assistantShown(hesitantAnswer);
         }
         else if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); // no rest of a cut-off reply: drop the request for it
-        const text = (said && !uiGate(record.steps).ok ? said + UI_UNVERIFIED : said) + setupLinks;
+        // No model wrote a word: he reads that, and what was done, not an empty message or an inner note (E-1532).
+        const silent = !keep && r.stopReason !== "refusal" && !said.trim();
+        const done = silent ? recordAccount(record.steps).filter((line) => line.endsWith(": done")) : [];
+        const words = !silent ? said : done.length ? `No model wrote an answer, but this was done:\n${done.join("\n")}` : opts.unattended ? NO_WORDS.split(" Say ")[0]! : NO_WORDS;
+        const text = (words && !uiGate(record.steps).ok ? words + UI_UNVERIFIED : words) + setupLinks;
         // E-330 (ADR-0205): the model's chances to close its steps are used up; the runtime closes the ones its own record backs,
         // but only for a task nothing else contradicts (a check that failed or an action left unsettled keeps it incomplete).
         let openNow = open;
         if (open.length && plan && keep && !problem && evidence.ok) openNow = closeStepsFromRecord(open);
         if (openNow.length && plan) notices.push(`Plan not finished: ${describeOpen(openNow, plan)}.`);
-        const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
+        if (silent && !opts.unattended) newMessages.push({ role: "user", text: GOT_NOTHING, internal: true });
+        const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 || (silent && !opts.unattended) ? withoutPictures(newMessages) : [];
         const closedWithExceptions = plan?.steps.some((step) => step.status === "failed" || step.status === "skipped");
         const unconfirmedAction = unconfirmedActionNow();
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
@@ -1838,7 +1847,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const led = ledBy(draft, draftBy);
       const text = led ? withDownloads(led.text) + led.note + uiTail() : withDownloads(checked(draft)) + ownNote();
       if (messages.at(-1)?.internal && messages.at(-1)?.role === "assistant") messages.push({ role: "assistant", text });
-      return { text, messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+      return { text: whole(text), messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
     if (pieces.length && last && !cancelled) {
       // Asking for the rest of a cut-off reply failed: what arrived is still the answer.
@@ -1847,15 +1856,26 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       if (messages.at(-1)?.text === CUT_OFF) messages.pop();
       return { text: whole(withDownloads(UNFINISHED + checked(pieces.join(""))) + ownNote()), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
+    if (unsent && last && !cancelled) {
+      // Only his further question got no answer: the one that was ready goes out (E-1532).
+      finish("incomplete", opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200)));
+      const messages: ChatMessage[] = [...withoutPictures(pairUp(newMessages)), { role: "user", text: GOT_NOTHING, internal: true }];
+      return { text: whole(opts.logger.redact(plainFailure(e))), messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+    }
     // IMPEX is going down, he did not stop it: the task stays open in the journal and the next start carries it on (E-1141).
     if (cancelled && stoppedByRestart(opts.signal)) openTask.leave();
     else finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
-    // Actions that already ran must stay in history, or the model may plan to repeat them.
-    if (record.steps.length > 0 && err instanceof Error) {
-      (err as Error & { completed?: ChatMessage[] }).completed = withoutPictures(pairUp(newMessages));
+    // Actions that already ran must stay in history, or the model may plan to repeat them. A request he waited for stays too when it
+    // may still be answered: his "try again" or "go on" is about it (E-1532). Not one the models refused for its length or for what it
+    // holds: every later request would carry it. A restart goes on by itself, and nobody says "try again" to an unattended run.
+    const waited = !opts.unattended && (cancelled ? !stoppedByRestart(opts.signal) : worthRetrying(e));
+    if ((record.steps.length > 0 || waited) && err instanceof Error) {
+      const kept = withoutPictures(pairUp(newMessages));
+      if (waited) kept.push({ role: "user", text: cancelled ? STOPPED_BEFORE : GOT_NOTHING, internal: true });
+      (err as Error & { completed?: ChatMessage[] }).completed = kept;
       // ADR-0182: a tool step that succeeded before the failure is progress; a goal's outage clock and hang count start again.
-      (err as Error & { madeProgress?: boolean }).madeProgress = record.steps.some((s) => s.ok && !s.denied);
+      if (record.steps.length > 0) (err as Error & { madeProgress?: boolean }).madeProgress = record.steps.some((s) => s.ok && !s.denied);
     }
     throw err;
   }

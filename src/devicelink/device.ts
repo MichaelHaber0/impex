@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ApprovalRequest, Reply, Session } from "../orchestrator.ts";
 import { approvalQuestion } from "../shared/approval.ts";
+import { plainNotes } from "../shared/plain-notes.ts";
 
 /** What the installer's consent screen wrote (`device.json` in the app folder). */
 export interface DeviceSettings {
@@ -163,7 +164,7 @@ export function createDeviceRunner(o: DeviceRunnerOptions) {
       throw e;
     }
     o.audit("done", { status: reply.status, tools: reply.steps.map((s) => `${s.tool}:${s.ok ? "ok" : s.denied ? "denied" : "failed"}`) });
-    const notices = reply.notices.map((n) => `! ${n}`).join("\n");
+    const notices = plainNotes(reply.notices);
     return [reply.text.replace(/\bMichael\b/g, o.name), notices].filter(Boolean).join("\n\n") || "Done.";
   };
 }

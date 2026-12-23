@@ -104,7 +104,7 @@ test("a new thread starts a new conversation; attachments are mentioned, not rea
 test("a failed task still gets a reply (the error) and is marked read", async () => {
   const { channel, calls } = setup([mail()], [{ fail: { status: 400 } }]);
   await channel.pollOnce();
-  assert.match(calls.sent[0]?.body ?? "", /^Error:/);
+  assert.match(calls.sent[0]?.body ?? "", /^None of my models could answer that\. Say "try again"/);
   assert.deepEqual(calls.markRead, ["e1"]);
 });
 

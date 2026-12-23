@@ -1,12 +1,12 @@
 import { runWithOrigin, saidIn } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, PROVIDER_NAMES, type ApprovalRequest, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
 import type { ToolRegistry } from "./tools/registry.ts";
 import type { Autonomy } from "./governor.ts";
-import { clearOldResults, compactHistory, goesOn, historyChars, lastTaskStart, recentFrom } from "./brain/compact.ts";
+import { clearOldResults, compactHistory, goesOn, historyChars, lastTaskStart, recentFrom, saysRetry } from "./brain/compact.ts";
 
 // The orchestrator is the public surface for interfaces (CLI, later WhatsApp/email):
 // they import model-layer types from here, never from models/ directly.
@@ -276,11 +276,14 @@ export { MEMORY_IN_PROMPT };
 
 interface LastTask { status: TaskStatus; plan?: Plan }
 
-/** "continue", "yes", "ok": a short go-ahead that carries on the previous task rather than starting a new one. */
-export function isContinuation(text: string, previous?: { status: TaskStatus }): boolean {
+/**
+ * "continue", "yes", "ok": a short go-ahead that carries on the previous task rather than starting a new one. "try again" is one
+ * only when the request before it got no answer (`unanswered`); after an answer it turns that answer down (common-sense.ts).
+ */
+export function isContinuation(text: string, previous?: { status: TaskStatus }, unanswered = false): boolean {
   const t = text.trim();
   if (t.length === 0 || /\n/.test(t)) return false;
-  return goesOn(t) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
+  return goesOn(t) || (unanswered && saysRetry(t)) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
 }
 
 /**
@@ -391,10 +394,13 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const previous = lastTasks.get(session.id);
       const taskStart = lastTaskStart(session.messages);
       const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep ? undefined : firstCallFor(session, text, h.talk);
-      const continuing = !firstCall && taskStart >= 0 && (h.resume === true || isContinuation(text, previous));
+      const last = session.messages.at(-1);
+      const unanswered = last?.internal === true && (last.text === GOT_NOTHING || last.text === STOPPED_BEFORE); // kept by the task that got no answer (E-1532)
+      const continuing = !firstCall && taskStart >= 0 && (h.resume === true || isContinuation(text, previous, unanswered));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
-      const { said: saidBefore, answered } = talkBefore(session);
+      const { said: saidBefore, answered: lastAnswer } = talkBefore(session);
+      const answered = unanswered ? "" : lastAnswer; // that was to an earlier request
       // "No", "that's not it", "no i meant ...": about the question before it, so it gets that question's notes and tools (ADR-0379).
       const rejected = !continuing && !firstCall && !h.unattended && !h.carriedOn && Boolean(answered) && rejectsAnswer(text) && !askedSomething(answered);
       const query = continuing ? `${objective}\n${answered.slice(0, 500)}` : rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : text;

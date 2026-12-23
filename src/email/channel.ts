@@ -12,7 +12,8 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { App } from "../app.ts";
-import { formatError } from "../cli/commands.ts";
+import { plainFailure } from "../models/errors.ts";
+import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { approvalQuestion, yesOrNo } from "../shared/approval.ts";
@@ -268,10 +269,10 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
         return awaitAnswer(mail.threadId, asked, req, more);
       });
       if (!r.reply && !r.say) { if (r.again === undefined && !stoppedByRestart(opts.signal)) finished(work); return; }
-      text = r.reply ? [r.reply.text, r.reply.notices.map((n) => `! ${n}`).join("\n")].filter(Boolean).join("\n\n") || "(no reply)" : r.say!;
+      text = r.reply ? [r.reply.text, plainNotes(r.reply.notices)].filter(Boolean).join("\n\n") || "(no reply)" : r.say!;
     } catch (e) {
       if (stoppedByRestart(opts.signal)) return;
-      text = app.logger.redact(formatError(e));
+      text = app.logger.redact(plainFailure(e));
     }
     const unsent: Unsent = {
       to: sender, subject: reSubject(mail), body: text, mailId: mail.id, tries: 0,

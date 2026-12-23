@@ -22,9 +22,12 @@ export const CLEARED = "[The rest of this tool result was cleared: it belongs to
 const KEEP_OF_OLD_RESULT = 400;
 
 const YES = "(?:yes|yep|yeah|yup|ok(?:ay)?|sure|alright)", ONWARD = "(?:continue|go on|go ahead|keep going|do it|go|proceed|carry on|resume|finish(?: it)?)";
-const GO_ON = new RegExp(`^(?:(?:${YES}|please|pls|plz|and|so|now|well)[\\s,.!]+)*${ONWARD}(?:[\\s,.!]+(?:${YES}|please|pls|plz|then|now|thanks|thank you|thx|with (?:it|that|this)|(?:from )?where (?:you|we|u) (?:left off|stopped|were)))*[\\s.!?]*$|^${YES}(?:[\\s,.!]+(?:${YES}|please|pls|plz|then))*[\\s.!?]*$`, "i");
+const GO_ON = new RegExp(`^(?:(?:${YES}|please|pls|plz|and|so|now|well|actually)[\\s,.!]+)*${ONWARD}(?:[\\s,.!]+(?:${YES}|please|pls|plz|then|now|thanks|thank you|thx|with (?:it|that|this)|(?:from )?where (?:you|we|u) (?:left off|stopped|were)))*[\\s.!?]*$|^${YES}(?:[\\s,.!]+(?:${YES}|please|pls|plz|then))*[\\s.!?]*$`, "i");
 /** A short go-ahead ("continue", "ok go on", "yes please"), mistyped or not: it carries on what came before and asks nothing new. */
 export const goesOn = (text: string): boolean => text.length <= 60 && (GO_ON.test(text.trim()) || GO_ON.test(asOrder(text.trim())));
+const RETRY = new RegExp(`^(?:(?:${YES}|please|pls|plz|and|so|now|well|actually|hey|impex)[\\s,.!]+)*(?:(?:t(?:ry|yr)|ask|do|send|run|answer)(?: (?:it|that|this|me|them))*(?: (?:again|now|once more|one more time))+|again|retry(?: (?:it|that|this))?|once more|one more time|(?:(?:what|how) about )?now)(?:[\\s,.!]+(?:please|pls|plz|then|now|thanks|thank you|thx))*[\\s.!?]*$`, "i");
+/** "Try again", "again", "ok try now": means the request before it, when that one got no answer (E-1532). */
+export const saysRetry = (text: string): boolean => text.length <= 60 && (RETRY.test(text.trim()) || RETRY.test(asOrder(text.trim())));
 // A message he sent while a task ran belongs to that task (E-1142): read as a new request, it hid what the task had already
 // done from the replay guard when the task was carried on.
 const startsTask = (m: ChatMessage) => m.role === "user" && !m.internal && !m.text.startsWith(STEER_PREFIX) && !(m.continuation ?? goesOn(m.text));

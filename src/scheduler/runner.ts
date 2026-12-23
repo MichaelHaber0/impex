@@ -1,7 +1,8 @@
 // Runs due scheduled tasks through the normal engine (same governor, limits and budget).
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
-import { isTemporaryFailure } from "../models/errors.ts";
+import { isTemporaryFailure, plainReason } from "../models/errors.ts";
+import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { withLogContext } from "../shared/logger.ts";
@@ -217,7 +218,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       // It messaged him itself during the run: sending the reply as well would tell him twice.
       if (reply.steps.some((s) => s.tool === "notify_michael" && s.ok)) continue;
       // Which model answered is noise in a message that arrives hours later; a real problem (an unfinished plan) is not.
-      const notices = reply.notices.filter((n) => !/ unavailable \(|^Switched to /.test(n)).map((n) => `! ${n}`).join("\n");
+      const notices = plainNotes(reply.notices.filter((n) => !/ unavailable \(|^Switched to /.test(n)));
       const body = [reply.text, notices].filter(Boolean).join("\n\n");
       // A short heading only: the reply is the message itself, the task's full instructions are not repeated.
       await send(`Scheduled: ${short(job.objective)}\n\n${body}`, session.id, body);
@@ -247,7 +248,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
         else app.logger.info("schedule_failed_again", { job: job.id, kind: d.failure.kind });
         continue;
       }
-      await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(formatError(e))}`);
+      await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(plainReason(e))}`);
     }
   }
   return ran;

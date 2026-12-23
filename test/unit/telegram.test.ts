@@ -94,7 +94,7 @@ test("model failures are reported in the chat, not crashing the bot", async () =
   const { app } = testApp({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "hi" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
-  assert.match(sent[0]?.text ?? "", /All model providers failed/);
+  assert.match(sent[0]?.text ?? "", /^None of my models could answer that\. .*Say "try again"/); // plain words (E-1532)
 });
 
 test("long replies are split under Telegram's 4096-character limit", () => {

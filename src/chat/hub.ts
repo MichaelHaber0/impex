@@ -7,6 +7,8 @@ import path from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
+import { plainFailure } from "../models/errors.ts";
+import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { almostAnswers, answersWithMore, approvalQuestion, yesOrNo } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
@@ -521,7 +523,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       const reply = outcome.reply;
       opts.sessionLog?.task(rec(chat), reply, Date.now() - (item.at ?? Date.now()));
-      const notices = reply.notices.map((n) => `! ${n}`).join("\n");
+      const notices = plainNotes(reply.notices);
       const { emoji, text: said } = takeReaction(reply.text);
       let reactedOk = false;
       if (emoji && opts.react && item.messageId !== undefined) {
@@ -561,7 +563,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       await send(chat, timedOut
         ? "I stopped this request after " + Math.ceil(timeoutMs / 60_000) + " minutes. Send it again in a smaller part if you still need it."
         : stop.signal.aborted ? "Stopped."
-        : opts.signal.aborted ? (stoppedByRestart(opts.signal) && !attachments?.images?.length ? "I'm restarting. I'll go on with this by myself when I'm back." : "Stopped.") : app.logger.redact(formatError(e)));
+        : opts.signal.aborted ? (stoppedByRestart(opts.signal) && !attachments?.images?.length ? "I'm restarting. I'll go on with this by myself when I'm back." : "Stopped.") : app.logger.redact(plainFailure(e)));
     } finally {
       if (timeLimit) clearTimeout(timeLimit);
       if (progress) clearTimeout(progress);

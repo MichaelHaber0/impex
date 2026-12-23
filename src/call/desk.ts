@@ -8,8 +8,8 @@ import { spoken } from "../public/call.ts";
 import type { Logger } from "../shared/logger.ts";
 import { splitCallReply } from "./words.ts";
 
-/** An error report: provider names and codes are for reading, not for hearing. */
-const FAILED = /^\w*Error: /;
+/** Something broke inside IMPEX (`plainReason` in models/errors.ts): what the program said about it is for reading, not for hearing. */
+const FAILED = /^Something went wrong on my side: /;
 /** What IMPEX adds under an answer: its check of the work, and notices. He must know it is there, and read it. */
 const REMARK = /(?:^|\n+)(?:IMPEX's check of what was made|! |\(Answered by a small model )[\s\S]*$/;
 /** A line with only a link: texted, so not worth the words "a link". */
