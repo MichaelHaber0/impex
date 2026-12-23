@@ -432,3 +432,28 @@ test("E-1436: the audit is told how to open a checklist in a workspace, and what
   assert.match(k.gemini.calls[5]!.messages.at(-1)!.text, /- course\/acceptance\.md in the workspace w-copy[a-z0-9]{8} \(workspace_read\)/); // a copy of it (E-1564)
   assert.equal(k.app.workspaces.get(k.ws())!.read("course/acceptance.md").toString("utf8"), box(false));
 });
+
+// ---------------------------------------------------------------- E-1577: a question nobody is there to answer
+
+test("E-1577: a goal that wants to read an address it made up after outside text goes on at once, and nobody is asked", async () => {
+  // Live: it read the price pages of six companies and then tried one of them with "?currency=USD". IMPEX asked for permission, nobody
+  // was there, and after ten minutes of waiting the goal was told that Michael had declined.
+  const script = (): FakeStep[] => [
+    calls("fetch_url", () => ({ url: "https://coffee.test/prices" })),
+    calls("fetch_url", () => ({ url: "https://coffee.test/prices?currency=USD" })),
+    { reply: "I read the prices.\nGOAL: continue" },
+  ];
+  const k = goalKit(script, "Compare the prices of coffee makers.");
+  const opened = pageStub(k.app), asked: string[] = [];
+  await runGoalRound(k.app, k.goal(), { signal, restMs: 0, approve: async (_goal, req) => { asked.push(req.tool); return true; } });
+  assert.deepEqual([asked, opened], [[], ["https://coffee.test/prices"]]);
+  const told = k.gemini.calls[2]!.messages.at(-1)!;
+  assert.match(told.text, /nobody is here to be asked[\s\S]*without what follows "\?"/);
+  assert.doesNotMatch(told.text, /declined/);
+
+  // In a chat he is there: he is asked, and his yes opens it.
+  const chat = testApp({ gemini: script() }, {}, { workspaceOutputs: tmp() });
+  const seen = pageStub(chat.app);
+  await chat.app.orchestrator.handle(chat.app.orchestrator.createSession(), "Compare the prices of coffee makers.", { approve: async (req) => { asked.push(req.tool); return true; } });
+  assert.deepEqual([asked, seen], [["fetch_url"], ["https://coffee.test/prices", "https://coffee.test/prices?currency=USD"]]);
+});

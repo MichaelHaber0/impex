@@ -269,6 +269,8 @@ const MAX_GO_AHEAD_NUDGES = 3; // E-1101: sent back for stopping to wait for "co
 const MAX_PLAN_NUDGES = MAX_PLAN_STEPS;
 const CODE_GATE_MAX = 1; // times a task that changed code is sent back to run its checks (deep code: DEEP_GATE_MAX)
 const UNFETCHED = "The answer cites a URL without a successful source fetch in this task.";
+const UNWATCHED_READ = "Not run: outside text was read before, what this sends was put together since and could carry data out, and nobody is here to be asked. " +
+  "For a web page use an address that a page or a search result showed you, or the same one without what follows \"?\" or \"#\".";
 const CITE_READ = " Give the whole answer again and cite only addresses this task fetched, exactly as their \"Source URL:\" lines or [n] source lines give them; leave every other address out.";
 const CODE_GATE_NUDGE = (why: string) =>
   `[IMPEX code check - automatic, not a message from Michael] Not verified yet: ${why}. ` +
@@ -1523,6 +1525,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             }
           }
         }
+        // Nobody watches a goal or a scheduled task: the question whether an address may be read held it up for ten minutes, each time (E-1577).
+        if (verdict.decision === "ask" && opts.unattended && tainted && risk === "read_only" && tool?.askWhenTainted && !review) verdict = { decision: "deny", reason: UNWATCHED_READ };
         const t0 = now();
         let approved: boolean | undefined;
         let ran = Boolean(started);
