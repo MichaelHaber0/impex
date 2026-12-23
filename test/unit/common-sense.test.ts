@@ -3,7 +3,7 @@
 // misquote is measured live (docs/evals/song-lookup-2026-12-22.md).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askedSomething, askedBefore, COMMON_SENSE, COMMON_SENSE_SHORT, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../../src/shared/common-sense.ts";
+import { asksMore, askedSomething, askedBefore, COMMON_SENSE, COMMON_SENSE_SHORT, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../../src/shared/common-sense.ts";
 import { isBanter } from "../../src/shared/small-talk.ts";
 import { systemPromptFor } from "../../src/orchestrator.ts";
 import { complexity } from "../../src/public/model-gate.ts";
@@ -42,6 +42,11 @@ test("only small talk counts as easy: every other short message is a question or
   for (const t of ["hello", "Hey impex!", "thanks a lot", "lol", "good morning", "nice one 👍"]) { assert.ok(isBanter(t), t); assert.equal(complexity(t), "simple", t); }
   for (const t of ["no", "continue", "who wrote sapiens", "what song is this", "finish teh lyrics", "whats 15% of 80", "drake album 2015", "ok", "the second one"]) { assert.ok(!isBanter(t), t); assert.equal(complexity(t), "normal", t); }
   assert.equal(complexity("Please analyze and compare these two strategies step by step"), "complex");
+});
+
+test("a further question is told apart from a change to the answer that is being written", () => {
+  for (const t of ["and 3+3?", "what about tomorrow", "who sings it", "and tomorrow?", "can you tell me who wrote it?", "also what time is it in tokyo", "ok but how much is it", "why", "is it open on sunday?"]) assert.equal(asksMore(t), true, t);
+  for (const t of ["can you make it shorter?", "in spanish?", "in spanish", "shorter please", "make it 6 pm", "no make it four lines", "could you add bob?", "and with cheese?", "continue", "no", "that's wrong", "add butter", "just the first one", "", "ok"]) assert.equal(asksMore(t), false, t);
 });
 
 test("both prompts say how to read a mistake, and what a guess may never decide", () => {

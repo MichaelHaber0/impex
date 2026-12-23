@@ -10,9 +10,12 @@ import type { ErrorClass } from "../tools/outcome.ts";
 export interface Unsettled {
   tool: string;
   /** replaced: it failed, and the plan was then changed to do that step another way (ADR-0125); said, not held against "done". */
-  state: "failed" | "refused" | "declined" | "unknown" | "replaced";
+  state: "failed" | "refused" | "declined" | "unanswered" | "unknown" | "replaced";
   detail: string;
 }
+
+/** He was asked and gave no yes or no: that is not his decision, so it is never told as one (E-1527). */
+const notSaid = (s: StepRecord) => (s.unanswered === "silence" ? "Michael did not answer in time" : "Michael wrote something else instead of a yes");
 
 const sortKeys = (v: unknown): unknown =>
   v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])])) : v;
@@ -113,8 +116,8 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
     // or a decline (a replan must not route around a permission).
-    const state: Unsettled["state"] = unknown ? "unknown" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
-    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : reason(s) });
+    const state: Unsettled["state"] = unknown ? "unknown" : s.unanswered ? "unanswered" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
+    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : s.unanswered ? notSaid(s) : reason(s) });
   });
   return [...out.values()];
 }
@@ -389,7 +392,7 @@ export function taskEvidence(steps: readonly StepRecord[], answer?: string, repl
 
 const line = (u: Unsettled) =>
   u.state === "unknown" ? `- ${u.tool}: outcome unknown (${u.detail}). It may or may not have happened; check before doing it again.`
-  : u.state === "refused" ? `- ${u.tool} was not run: ${u.detail}`
+  : u.state === "refused" || u.state === "unanswered" ? `- ${u.tool} was not run: ${u.detail}`
   : u.state === "declined" ? `- ${u.tool} was not run: Michael declined it.`
   : u.state === "replaced" ? `- ${u.tool} failed (${u.detail}); the plan was changed to do that step another way.`
   : `- ${u.tool} failed: ${u.detail}`;
@@ -445,7 +448,7 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
     latest.set(key, { s, at: prior?.at ?? i });
   });
   return [...latest.entries()].sort((a, b) => a[1].at - b[1].at).map(([key, { s }]) => {
-    const outcome = s.ok ? "done" : s.unknown ? "outcome unknown" : s.approved === false ? "not run (Michael declined it)" : s.denied ? `not run (${reason(s)})` : `failed (${reason(s)})`;
+    const outcome = s.ok ? "done" : s.unknown ? "outcome unknown" : s.unanswered ? `not run (${notSaid(s)})` : s.approved === false ? "not run (Michael declined it)" : s.denied ? `not run (${reason(s)})` : `failed (${reason(s)})`;
     return `- ${key}: ${outcome}`;
   });
 }

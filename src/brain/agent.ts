@@ -1,6 +1,7 @@
 // The execution loop: model → tools → model … until the model answers or a limit is hit.
 // Every tool call passes the governor first. READ.md §3 (execution cycle) and §7 (autonomy).
 import { STEER_PREFIX, withoutSteer } from "./steer.ts";
+import { asksMore } from "../shared/common-sense.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -57,7 +58,22 @@ export interface ApprovalRequest {
   input: unknown;
   risk: Risk;
   reason: string;
+  /**
+   * Set by whoever asked when the action was not approved and Michael did not say no either: nobody answered in time, or he
+   * wrote something else, which then goes on as a message of its own (E-1526, E-1527).
+   */
+  unanswered?: "silence" | "other";
 }
+
+/** After a finished answer that a new message of his came in on, before it was sent (E-1528). */
+const NOT_SEEN = "[IMPEX - automatic note, not a message from Michael] He has not seen your answer above: it was not sent. Write one complete answer that takes his new message into account.";
+const GOES_ALONG = "[IMPEX - automatic note, not a message from Michael] Your answer above goes out together with your next one, so do not repeat it. Answer his new message.";
+
+/** What the model is told when Michael was asked and said neither yes nor no. */
+const UNANSWERED = {
+  silence: "Not run: Michael did not answer the question in time. Do not ask again now. Go on with what does not need it, and say in your answer that this waits for his yes.",
+  other: "Not run: instead of yes or no, Michael wrote something else. If a message of his follows, it is about this: do what it says, and ask again for the changed action. If none follows, leave this and say that it was not done.",
+} as const;
 
 export interface StepRecord {
   tool: string;
@@ -65,6 +81,8 @@ export interface StepRecord {
   ok: boolean;
   denied?: boolean;
   approved?: boolean; // set when Michael was asked
+  /** He was asked and said neither yes nor no (see `ApprovalRequest`). */
+  unanswered?: "silence" | "other";
   output: string; // first 500 characters
   latencyMs: number;
   source?: ToolResult["source"];
@@ -145,6 +163,8 @@ export interface TaskOptions {
   compactSystem?: string;
   maxTokens: number;
   sessionId: string;
+  /** The conversation this request belongs to, when it runs beside another one in a conversation of its own (E-1525). */
+  talk?: string;
   limits: TaskLimits;
   tasksFile: string;
   /** What started the task when Michael did not (ADR-0090/0095): recorded so a restart never replays it as his request. */
@@ -598,7 +618,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const signal = opts.signal ?? NEVER;
   let taintedNow = (): boolean => false;
   // `tainted` is read when a tool runs (E-131: a contact saved after outside text is marked so); it is set further down.
-  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, get tainted() { return taintedNow(); } };
+  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, talk: opts.talk ?? opts.sessionId, get tainted() { return taintedNow(); } };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
@@ -813,9 +833,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
   let steered = false; // a steered message makes even small talk a real request (it may need tools)
-  const takeSteer = (): boolean => {
+  const takeSteer = (): string[] => {
     const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
-    if (!got.length) return false;
+    if (!got.length) return got;
     steered = true;
     for (const t of got) {
       newMessages.push({ role: "user", text: STEER_PREFIX + t });
@@ -823,8 +843,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       for (const u of urlsIn(t)) knownUrls.add(u);
     }
     opts.logger.info("task_steered", { taskId: record.id, messages: got.length });
-    return true;
+    checkpoint(); // whoever sent it here lets go of it now: a restart must find it in the conversation
+    return got;
   };
+  /** A finished answer that a further question of his came in on: he has not seen it, so it goes out with the next one (E-1528). */
+  let unsent = "";
+  const whole = (text: string): string => (unsent ? `${unsent}\n\n${text}` : text);
   const sources = new Set<string>(fetchedBefore(continuedTask)); // pages this task read before it was continued
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
@@ -1140,10 +1164,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         text += tail;
         finish("limit");
-        return { text: withDownloads(text), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+        return { text: whole(withDownloads(text)), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
-      if (takeSteer()) only = undefined; // he wrote something else in the meantime: an ordinary task from here on
+      if (takeSteer().length) only = undefined; // he wrote something else in the meantime: an ordinary task from here on
       if (only && record.modelCalls >= FIRST_CALL_TRIES) return endWith(only.otherwise);
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       if (only) specs = specs.filter((t) => t.name === only!.name);
@@ -1199,8 +1223,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Michael wrote while this answer was being written (ADR-0095): keep the answer and work on with his message.
         if (!limitReached() && opts.inbox) {
           const before = newMessages.length;
-          if (!isEmpty(r) && r.stopReason !== "refusal") newMessages.push({ ...assistant, text: pieces.join("") + r.text });
-          if (takeSteer()) {
+          const finished = isEmpty(r) || r.stopReason === "refusal" ? "" : pieces.join("") + r.text;
+          if (finished) newMessages.push({ ...assistant, text: finished });
+          const got = takeSteer();
+          if (got.length) {
+            // The model would take it for sent and answer "Done, I added Bob" to someone who has never seen the list (E-1528).
+            const more = finished !== "" && got.every(asksMore) && evidenceProblem(finished) === undefined;
+            if (finished) newMessages.splice(before + 1, 0, { role: "user", text: more ? GOES_ALONG : NOT_SEEN, internal: true });
+            unsent = more ? whole(finished) : "";
             pieces.length = 0;
             continue;
           }
@@ -1390,7 +1420,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (uncovered.length && !openNow.length && !closedWithExceptions) notices.push(`Not every requirement of the request was done: ${uncovered.map((r) => r.id).join(", ")}.`);
         if (!completion.done) record.incomplete = completion.reasons;
         finish(completion.done ? "done" : "incomplete");
-        return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
+        return { text: whole(text), messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
       pieces.length = 0; // text before a tool turn is not part of the final answer
@@ -1522,6 +1552,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         const t0 = now();
         let approved: boolean | undefined;
+        let unanswered: ApprovalRequest["unanswered"];
         let ran = Boolean(started);
         let result: ToolResult;
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
@@ -1567,9 +1598,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
-            approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason });
+            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason };
+            approved = await opts.approve(question);
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
-            if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
+            if (!approved) unanswered = question.unanswered;
+            if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
               if (risk !== "read_only") checkpoint(call);
@@ -1607,6 +1640,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           tool: call.name, input: artifactInput ?? call.input, ok: !result.isError,
           ...(denied ? { denied: true } : {}),
           ...(approved !== undefined ? { approved } : {}),
+          ...(unanswered ? { unanswered } : {}),
           output: result.text.slice(0, 500), latencyMs: now() - t0,
           ...(result.source && !result.isError ? { source: result.source } : {}),
           ...(tool ? { risk } : {}),
@@ -1751,7 +1785,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       finish("incomplete", opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200)));
       const messages = withoutPictures(pairUp(newMessages));
       if (messages.at(-1)?.text === CUT_OFF) messages.pop();
-      return { text: withDownloads(UNFINISHED + checked(pieces.join(""))) + ownNote(), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+      return { text: whole(withDownloads(UNFINISHED + checked(pieces.join(""))) + ownNote()), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
     // IMPEX is going down, he did not stop it: the task stays open in the journal and the next start carries it on (E-1141).
     if (cancelled && stoppedByRestart(opts.signal)) openTask.leave();

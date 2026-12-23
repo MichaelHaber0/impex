@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { STEER_PREFIX } from "../../src/brain/steer.ts";
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
@@ -110,10 +111,9 @@ test("the HTTP client never puts the bot token in errors", async () => {
 });
 
 test("a message sent before the approval question is never taken as the answer", async () => {
-  const { app, sentNotes } = appWithSendTool([
+  const { app, gemini, sentNotes } = appWithSendTool([
     { delayMs: 30, then: { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "bob" } }] } },
     { reply: "Not sent." },
-    { reply: "answer to the queued message" },
   ]);
   const sent: Array<{ chat: number; text: string }> = [];
   const ac = new AbortController();
@@ -131,7 +131,7 @@ test("a message sent before the approval question is never taken as the answer",
         sent.push({ chat: 0, text: "__answered" });
         return [msg("no")]; // the real answer, after the question
       }
-      if (sent.some((m) => m.text.startsWith("answer to the queued message")) || step > 200) ac.abort();
+      if (sent.some((m) => m.text.startsWith("Not sent.")) || step > 200) ac.abort();
       return [];
     },
     async sendMessage(chat, text) {
@@ -140,7 +140,9 @@ test("a message sent before the approval question is never taken as the answer",
   };
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal: ac.signal });
   assert.equal(sentNotes(), 0, "the early 'ok' did not approve");
-  assert.ok(sent.some((m) => m.text.startsWith("answer to the queued message")), "the queued 'ok' was handled as its own request");
+  // Said while the task was running and nothing by itself: the task reads it (E-1525), as a message and not as a yes.
+  assert.equal(gemini.calls.length, 2);
+  assert.ok(gemini.calls[1]!.messages.some((m) => m.text === `${STEER_PREFIX}ok`), "the early 'ok' was read");
 });
 
 test("allowlisted group chats only accept allowlisted senders", async () => {

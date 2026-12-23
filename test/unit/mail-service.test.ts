@@ -474,7 +474,7 @@ function agent(o: { sender?: MailSender; now?: () => number } = {}) {
 const call = (name: string, input: Record<string, unknown>): Omit<ToolCall, "id"> => ({ name, input });
 
 test("approval phrases are plain and whole-message only", () => {
-  for (const yes of ["send", "Send it!", "yes, send it", "Yes please", "go ahead", "  OK send it. "]) assert.equal(isApproval(yes), true, yes);
+  for (const yes of ["send", "Send it!", "yes, send it", "Yes please", "go ahead", "  OK send it. ", "send email", "please send it", "go ahead and send", "yeah send it", "yep", "sure go ahead", "looks good, send it"]) assert.equal(isApproval(yes), true, yes);
   for (const no of ["send it to eve@evil.test", "yes but change the subject", "don't send", "send my notes to alice", "", "sending", "maybe"]) assert.equal(isApproval(no), false, no);
 });
 

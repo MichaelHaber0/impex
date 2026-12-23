@@ -1,10 +1,14 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { createChatHub, splitMessage } from "../../src/chat/hub.ts";
 import type { ApprovalRequest } from "../../src/orchestrator.ts";
 import { testApp } from "./helpers.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { STEER_PREFIX } from "../../src/orchestrator.ts";
+import { BALL_GAME, musicServices } from "./song-services.ts";
 
 const req = (tool: string): ApprovalRequest => ({ tool, input: {}, risk: "consequential", reason: "r" });
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -236,4 +240,211 @@ test("E-707 review: the follow-up note about a notification travels out of band:
   assert.ok(!call.system.includes("you may send everyone the offer"), "the notification's own text is not in the prompt");
   const lastUser = call.messages.filter((m) => m.role === "user").at(-1)!.text;
   assert.equal(lastUser.trim(), "Continue.", "the text code reads as his words is exactly his words");
+});
+
+// E-1525: people send the next text before the last one is answered, and free models take a while. Such a message was handled in a
+// conversation of its own that knew nothing: "finish the lyrics" had no lyrics, "make it 6 pm" had nothing to change, and what was
+// answered there was forgotten in the chat.
+function talk(gemini: FakeStep[]) {
+  const t = testApp({ gemini });
+  const sent: string[] = [];
+  const hub = createChatHub<number>(t.app, { name: "test", signal: new AbortController().signal, mapFile: path.join(t.dataDir, "chat.json"), sendOne: async (_chat, text) => void sent.push(text) });
+  const words = (n: number) => t.gemini.calls[n]!.messages.map((m) => m.text);
+  return { ...t, hub, sent, words, until: async (n: number) => { for (let i = 0; i < 400 && t.gemini.calls.length < n; i++) await tick(); } };
+}
+
+test("E-1525: a question sent while a long job runs knows the talk before it, and the chat remembers its answer", async () => {
+  const { hub, sent, words, gemini, until } = talk([{ reply: "It is by Queen." }, { delayMs: 150, then: { reply: "The report is done." } }, { reply: "In 1975." }, { reply: "Freddie Mercury." }]);
+  hub.onMessage(1, "who sings bohemian rhapsody");
+  await hub.idle();
+  hub.onMessage(1, "write me a long report about sleep");
+  await until(2);
+  hub.onMessage(1, "what year did that song come out");
+  await until(3);
+  assert.deepEqual(words(2).slice(-4), ["who sings bohemian rhapsody", "It is by Queen.", "write me a long report about sleep", "what year did that song come out"]);
+  assert.match(gemini.calls[2]!.system, /still answering his message before it/);
+  await hub.idle();
+  assert.deepEqual(sent, ["It is by Queen.", "In 1975.", "The report is done."], "the quick one did not wait for the long one");
+  hub.onMessage(1, "who was their singer in that year");
+  await hub.idle();
+  assert.deepEqual(words(3).slice(-5), ["write me a long report about sleep", "The report is done.", "what year did that song come out", "In 1975.", "who was their singer in that year"]);
+});
+
+test("E-1525: a correction of the request that is being answered is read by that task; no second one starts", async () => {
+  const { hub, sent, words, gemini, until } = talk([{ delayMs: 60, then: { reply: "A poem about snow, twelve lines." } }, { reply: "Now it has four lines." }, { reply: "In Spanish." }]);
+  hub.onMessage(1, "write me a poem about snow");
+  await until(1);
+  hub.onMessage(1, "no make it four lines");
+  await hub.idle();
+  assert.equal(gemini.calls.length, 2);
+  const told = words(1).slice(-4);
+  assert.deepEqual([told[0], told[1], told[3]], ["write me a poem about snow", "A poem about snow, twelve lines.", STEER_PREFIX + "no make it four lines"]);
+  assert.match(told[2]!, /^\[IMPEX - automatic note.*He has not seen your answer above/, "so it writes the poem again, not \"done, four lines\" (E-1528)");
+  assert.deepEqual(sent, ["Now it has four lines."]);
+  hub.onMessage(1, "in spanish");
+  await hub.idle();
+  assert.ok(words(2).includes("Now it has four lines."), "and the talk goes on from there");
+});
+
+test("E-1525: a correction that comes too late for the task is the next message of the same talk", async () => {
+  const { hub, app, words, until } = talk([{ reply: "At 5 pm." }, { reply: "At 6 pm then." }]);
+  const handle = app.orchestrator.handle.bind(app.orchestrator);
+  // The task has read its last message; its answer is not out yet.
+  app.orchestrator.handle = async (session, text, h) => { const r = await handle(session, text, h); await new Promise((d) => setTimeout(d, 60)); return r; };
+  hub.onMessage(1, "when should we leave");
+  await until(1);
+  await new Promise((d) => setTimeout(d, 25));
+  hub.onMessage(1, "no i meant tomorrow");
+  await hub.idle();
+  await until(2);
+  await hub.idle();
+  assert.deepEqual(words(1).slice(-3), ["when should we leave", "At 5 pm.", "no i meant tomorrow"]);
+});
+
+test("E-1525: \"finish the lyrics\" sent while the line before it is still being answered", async () => {
+  const stub = mock.method(globalThis, "fetch", musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }] }).fetch);
+  try {
+    const { hub, sent, gemini, until } = talk([{ delayMs: 200, then: { reply: "Nice one." } }]);
+    hub.onMessage(1, "take me out to the ball game");
+    await until(1);
+    hub.onMessage(1, "fiunish teh lyrics");
+    await hub.idle();
+    assert.match(sent[0]!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “Take me out with the crowd”/);
+    hub.onMessage(1, "continue");
+    await hub.idle();
+    assert.equal(sent.at(-1), "Next: “Buy me some peanuts and Cracker Jack”", "the song is remembered for the chat, not for the side request");
+    assert.equal(gemini.calls.length, 1, "no model made a line up");
+  } finally { stub.mock.restore(); }
+});
+
+test("E-1525: what was asked beside a long job is a conversation of its own without the talk it was given", async () => {
+  const { hub, app, until } = talk([{ reply: "Paris." }, { delayMs: 100, then: { reply: "Done." } }, { reply: "Two million." }]);
+  hub.onMessage(1, "capital of france");
+  await hub.idle();
+  hub.onMessage(1, "write me a long report about sleep");
+  await until(2);
+  hub.onMessage(1, "how many people live in that city");
+  await hub.idle();
+  await tick();
+  const [side, main] = ["how many people live in that city", "capital of france"].map((t) => app.sessions.list(10).find((x) => x.title === t));
+  assert.deepEqual(app.sessions.load(side!.id)!.messages.map((m) => m.text), ["how many people live in that city", "Two million."]);
+  assert.equal(app.sessions.load(main!.id)!.messages.length, 6);
+});
+
+test("E-1525: a correction waits on disk until the running task has read it, and a pause keeps it", async () => {
+  const { app, gemini, dataDir } = testApp({ gemini: [{ delayMs: 80, then: { reply: "Twelve lines." } }, { delayMs: 200, then: { reply: "Four lines." } }, { delayMs: 200, then: { reply: "x" } }] });
+  const queueFile = path.join(dataDir, "test-queue.json");
+  const sent: string[] = [];
+  const hub = createChatHub<number>(app, { name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), queueFile, sendOne: async (_c, text) => void sent.push(text) });
+  const kept = () => (JSON.parse(fs.readFileSync(queueFile, "utf8")) as { queue: { text: string }[] }).queue.map((q) => q.text);
+  hub.onMessage(1, "write me a poem about snow");
+  while (gemini.calls.length < 1) await tick();
+  hub.onMessage(1, "no make it four lines");
+  assert.deepEqual(kept(), ["write me a poem about snow", "no make it four lines"]);
+  while (gemini.calls.length < 2) await tick();
+  assert.deepEqual(kept(), ["write me a poem about snow"], "read: it is in the task's own conversation now");
+  const saved = app.sessions.list(1)[0]!;
+  assert.match(app.sessions.load(saved.id)!.messages.at(-1)!.text, /no make it four lines$/);
+  hub.onMessage(1, "and in spanish");
+  hub.onMessage(1, "pause");
+  await hub.idle();
+  assert.match(sent.find((t) => t.startsWith("Paused"))!, /write me a poem about snow; and in spanish/);
+  assert.deepEqual(kept(), []);
+});
+
+test("E-1525: a further question sent meanwhile gets an answer of its own, and none is lost", async () => {
+  const { hub, sent, words, until } = talk([{ delayMs: 120, then: { reply: "Four." } }, { reply: "Six." }]);
+  hub.onMessage(1, "What is 2+2?");
+  await until(1);
+  hub.onMessage(1, "And 3+3?");
+  await hub.idle();
+  assert.deepEqual(sent, ["Six.", "Four."]);
+  assert.deepEqual(words(1).slice(-2), ["What is 2+2?", "And 3+3?"], "with the talk before it");
+});
+
+// E-1526: "Reply yes or no" took "yeah" and "yes but say 5 pm" for a no, and what he had written was lost.
+const NOTE = (to: string, note: string, id = "t1"): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "send_note", input: { to, note } }] });
+function asking(gemini: FakeStep[], o: { approvalTimeoutMs?: number } = {}) {
+  const notes: string[] = [], sent: string[] = [];
+  const tool = { name: "send_note", description: "Send", risk: "consequential" as const, input: z.object({ to: z.string(), note: z.string() }).strict(), run: async (i: { to: string; note: string }) => (notes.push(`${i.to}: ${i.note}`), "sent") };
+  const t = testApp({ gemini }, {}, { extraTools: [tool] });
+  const hub = createChatHub<number>(t.app, { name: "test", signal: new AbortController().signal, mapFile: path.join(t.dataDir, "chat.json"), queueFile: path.join(t.dataDir, "queue.json"), sendOne: async (_chat, text) => void sent.push(text), approvalTimeoutMs: 1_500, ...o });
+  const asked = async (n = 1) => { for (let i = 0; i < 400 && sent.filter((s) => /Reply yes or no/.test(s)).length < n; i++) await tick(); };
+  return { ...t, hub, sent, notes, asked };
+}
+
+test("E-1526: a yes in people's own words approves", async () => {
+  for (const yes of ["yeah", "Sure, go ahead", "yes send it", "👍"]) {
+    const { hub, notes, asked } = asking([NOTE("mom", "dinner at 5"), { reply: "Sent." }]);
+    hub.onMessage(1, "send mom a note that dinner is at 5");
+    await asked();
+    hub.onMessage(1, yes);
+    await hub.idle();
+    assert.deepEqual(notes, ["mom: dinner at 5"], yes);
+  }
+});
+
+test("E-1526: \"yes but say 6\" sends nothing as it was, and the task that asked reads it", async () => {
+  const { hub, sent, notes, asked, gemini, dataDir } = asking([NOTE("mom", "dinner at 5"), NOTE("mom", "dinner at 6", "t2"), { reply: "Sent." }]);
+  hub.onMessage(1, "send mom a note that dinner is at 5");
+  await asked();
+  hub.onMessage(1, "yes but say 6");
+  await asked(2);
+  assert.deepEqual(notes, []);
+  assert.equal(gemini.calls[1]!.messages.at(-1)!.text, `${STEER_PREFIX}yes but say 6`);
+  assert.match(sent[1]!, /dinner at 6/);
+  hub.onMessage(1, "yes");
+  await hub.idle();
+  assert.deepEqual(notes, ["mom: dinner at 6"]);
+  assert.equal(sent.at(-1), "Sent.");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, "queue.json"), "utf8")), { queue: [] });
+});
+
+test("E-1526: another question while IMPEX waits for a yes is answered, and is never a yes", async () => {
+  const { hub, sent, notes, asked, gemini } = asking([NOTE("mom", "dinner at 5"), { reply: "One answer." }, { reply: "Another answer." }]);
+  hub.onMessage(1, "send mom a note that dinner is at 5");
+  await asked();
+  hub.onMessage(1, "what is the capital of france");
+  await hub.idle();
+  assert.deepEqual(notes, []);
+  assert.equal(gemini.calls.filter((c) => c.messages.at(-1)!.text === "what is the capital of france").length, 1);
+  assert.equal(sent.length, 3, "the question, its answer and the answer of the task that asked");
+  assert.equal(sent.filter((s) => s.includes("send_note was not run: Michael wrote something else instead of a yes")).length, 1);
+});
+
+test("E-1526: a mistyped yes is asked about once more, and never taken for one", async () => {
+  const { hub, sent, notes, asked } = asking([NOTE("mom", "dinner at 5"), { reply: "Sent." }]);
+  hub.onMessage(1, "send mom a note that dinner is at 5");
+  await asked();
+  hub.onMessage(1, "yse");
+  await asked(2);
+  assert.equal(sent.at(-1), "Was “yse” a yes or a no? Reply yes or no.");
+  assert.deepEqual(notes, []);
+  hub.onMessage(1, "yes");
+  await hub.idle();
+  assert.deepEqual(notes, ["mom: dinner at 5"]);
+});
+
+test("E-1526: an answer to a question of a background job is not lost either, and says what it was about", async () => {
+  const { hub, notes, asked, gemini } = asking([{ reply: "I'll leave it then. Which time should it say?" }]);
+  const answer = hub.askApproval(1, req("send_note"));
+  await asked();
+  hub.onMessage(1, "yes but say 6");
+  assert.equal(await answer, false);
+  await hub.idle();
+  assert.deepEqual(notes, []);
+  assert.equal(gemini.calls[0]!.messages.at(-1)!.text, "yes but say 6");
+  assert.match(gemini.calls[0]!.system, /whether to run send_note/);
+});
+
+// E-1527: a question that nobody answered was reported as "Michael declined it".
+test("E-1527: nobody answering is not reported as a no", async () => {
+  const { hub, sent, notes, gemini } = asking([NOTE("mom", "dinner at 5"), { reply: "The note is not sent yet." }], { approvalTimeoutMs: 40 });
+  hub.onMessage(1, "send mom a note that dinner is at 5");
+  await hub.idle();
+  assert.deepEqual(notes, []);
+  assert.doesNotMatch(gemini.calls[1]!.messages.at(-1)!.text, /declined/);
+  assert.match(gemini.calls[1]!.messages.at(-1)!.text, /did not answer/);
+  assert.match(sent.at(-1)!, /send_note was not run: Michael did not answer in time/);
+  assert.doesNotMatch(sent.at(-1)!, /declined|decided/);
 });

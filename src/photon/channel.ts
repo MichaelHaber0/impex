@@ -265,7 +265,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       },
       async ask(req) {
         const chat = connector.currentChat();
-        return chat ? hub.askApproval(chat, req, stop.signal) : false;
+        if (chat) return hub.askApproval(chat, req, stop.signal);
+        req.unanswered = "silence";
+        return false;
       },
     });
   };

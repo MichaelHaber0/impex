@@ -194,6 +194,8 @@ export interface HandleOptions {
   job?: string;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
+  /** The conversation this request belongs to, when it runs beside another one in a session of its own (E-1525). */
+  talk?: string;
   /**
    * This message carries on the task the conversation was cut off in (IMPEX stopped in the middle of it): handled as
    * a continuation of that task, so its actions that may have happened are not run again (the replay guard of
@@ -367,10 +369,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     said: session.messages.slice(-RECENT_SAID).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)),
     answered: session.messages.findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "",
   });
-  const firstCallFor = (session: Session, text: string): FirstCall | undefined => {
+  const firstCallFor = (session: Session, text: string, talk = session.id): FirstCall | undefined => {
     if (!opts.firstCall) return undefined;
     try {
-      return opts.firstCall({ sessionId: session.id, text, ...talkBefore(session) });
+      return opts.firstCall({ sessionId: talk, text, ...talkBefore(session) });
     } catch (e) {
       opts.logger.error("first_call_failed", { detail: e instanceof Error ? e.message : String(e) });
       return undefined;
@@ -388,7 +390,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const autonomy = autonomyNow();
       const previous = lastTasks.get(session.id);
       const taskStart = lastTaskStart(session.messages);
-      const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep ? undefined : firstCallFor(session, text);
+      const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep ? undefined : firstCallFor(session, text, h.talk);
       const continuing = !firstCall && taskStart >= 0 && (h.resume === true || isContinuation(text, previous));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
@@ -504,6 +506,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.noResume ? { noResume: true } : {}),
           ...(h.spoken || chit ? { fast: true } : h.unattended ? {} : { careful: true }),
           ...(h.signal ? { signal: h.signal } : {}),
+          ...(h.talk ? { talk: h.talk } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
           ...(h.unattended ? { unattended: h.unattended } : {}),

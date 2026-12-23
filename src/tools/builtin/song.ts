@@ -11,7 +11,7 @@ import { slips } from "../../shared/typos.ts";
 import { readCapped } from "./fetch-url.ts";
 
 export const SONG_GROUP = "songs";
-export const SONG_DESCRIPTION = "name a song from words in it, the next line of a lyric, whose song it is";
+export const SONG_DESCRIPTION = "a song from its words, the next line of its lyrics";
 
 const UA = { "user-agent": "IMPEX/1.0 (personal assistant)", accept: "application/json" };
 const TIMEOUT_MS = 8_000;
@@ -313,7 +313,7 @@ const NOTHING = "No song with those words was found. If you recognise it, call f
  * chat. `outside`: how that line marks words that came from the internet.
  */
 export function songTool(desk: SongDesk, o: { conversation?: (ctx: ToolContext) => string; outside?: (text: string) => string } = {}): Tool<SongInput> {
-  const conversation = o.conversation ?? ((ctx: ToolContext) => ctx.sessionId ?? ""), outside = o.outside ?? ((t: string) => t);
+  const conversation = o.conversation ?? ((ctx: ToolContext) => ctx.talk ?? ctx.sessionId ?? ""), outside = o.outside ?? ((t: string) => t);
   return {
     name: "find_song",
     description: "Find the real song from words in it (misspelled or half remembered is fine) or from its title, and the line that comes next. Use it for anything about lyrics; never write lyrics from memory.",

@@ -5,7 +5,7 @@ import { nearlySame } from "../brain/initiative.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 
 export const GOALS_GROUP = "goals";
-export const GOALS_DESCRIPTION = "long work you keep doing in the background across sessions";
+export const GOALS_DESCRIPTION = "long work in the background across sessions";
 export const GOALS_GRANTED = ["cancel_goal", "resume_goal", "pause_goal"] as const; // safe without asking
 
 export function describeGoal(g: Goal, now: number = Date.now(), halted = false): string {

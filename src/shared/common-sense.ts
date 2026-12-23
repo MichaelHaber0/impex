@@ -5,12 +5,9 @@
 // line of a song (song-words.ts), a name in a list. A guess is never used for who gets something or what goes away.
 
 /** Part of the system prompt on both lines. Kept short: it goes with every request. */
-export const COMMON_SENSE = "Common sense: people mistype, misquote and mix up names. Work out what they most likely mean from the whole message and the talk before it, "
-  + "answer that, and say in a few words what you read differently (\"Sapiens is by Harari, so...\"). Ask back only when two meanings are about equally likely. "
-  + "Never guess who gets a message or money, or what is deleted or cancelled: name the one you think they mean and ask. "
-  + "A line from a song, film or book is a quote, not news about their life. "
-  + "Never make up a fact, name, price, link, quote or lyrics: look it up, or say you are not sure. "
-  + "\"No\" or \"wrong\" means your last answer was wrong: read their words again and answer differently.";
+export const COMMON_SENSE = "Common sense: people mistype, misquote and mix up names. Answer what they most likely mean, read with the talk before it, and say briefly what you read differently "
+  + "(\"Sapiens is by Harari, so...\"). Ask only when two meanings are equally likely. Never guess who gets a message or money, or what is deleted or cancelled: name the one you think they mean and ask. "
+  + "A line from a song or film is a quote, not news about them. Never make up a fact, name, price, link, quote or lyrics: look it up or say you are not sure.";
 
 /** The same for a model whose allowance per minute cannot take the whole prompt (ADR-0282). */
 export const COMMON_SENSE_SHORT = "- People mistype and mix up names: answer what they most likely mean and say what you read differently. Never guess who gets a message or money, or what is deleted: ask. "
@@ -53,6 +50,23 @@ export function needsTalk(text: string): boolean {
   if (rejectsAnswer(text) || LEANS.test(text)) return true;
   const words = text.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) ?? [];
   return words.length > 0 && words.length <= 12 && words.every((w) => EMPTY.has(w.replace(/['’]/g, "")));
+}
+
+const LEAD = /^(?:(?:and|also|but|or|then|so|ok(?:ay)?|hey|oh|wait|actually|btw|by the way|please|pls)[\s,]+)+/i;
+const POLITE = /^(?:can|could|would|will) (?:you|u) (?:(?:please|pls|just|also|maybe) )*/i;
+const ASKS = /^(?:who|what|when|where|why|how|which|whose|whom|is|are|was|were|do|does|did|am|has|have|had|should|would|could|can|will)(?:['’]?s|['’]re|n['’]t)?\b/i;
+/** Says how the work at hand is to be: "make it shorter", "in spanish", "shorter", "add bob". */
+const ORDERS = new RegExp("^(?:(?:make|do|say|write|send|explain|translate|change|shorten|fix|finish|read|open|show|give|tell|try|put|keep|turn|redo|rewrite) (?:me )?(?:it|that|this|them|those|these|more|another)"
+  + "|add|remove|include|leave out|take out|use|skip|mention|instead|not|don['’]?t|with|without|only|just|in|(?:a (?:bit|little) |much )?(?:more|less|shorter|longer|simpler|bigger|smaller|faster|better|funnier|nicer))\\b", "i");
+
+/**
+ * Sent while an answer is being written, the message asks for something more ("and 3+3?", "what about tomorrow", "who sings it")
+ * instead of changing what was asked ("can you make it shorter?", "in spanish?"): it gets an answer of its own.
+ */
+export function asksMore(text: string): boolean {
+  const t = text.trim().replace(LEAD, ""), wish = t.replace(POLITE, "");
+  if (!t || rejectsAnswer(text) || ORDERS.test(wish)) return false;
+  return /\?\s*$/.test(t) || ASKS.test(t);
 }
 
 /** The reply before it asked something or offered to do something: then "no" answers that, and nothing was wrong. */

@@ -13,6 +13,8 @@ export interface ToolContext {
   fetch: typeof globalThis.fetch;
   /** The conversation the call belongs to (ADR-0095: background processes are kept per conversation). */
   sessionId?: string;
+  /** The conversation the person is in: the same, except for a request that runs beside another one in a conversation of its own (E-1525). */
+  talk?: string;
   /** The task has read outside text before this call (E-131: what a contact gets then is marked as from outside). */
   tainted?: boolean;
 }

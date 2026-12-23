@@ -1,0 +1,70 @@
+// What an answer to a yes or no question says, the same on every channel and on both lines (ADR-0379). A yes lets IMPEX
+// send, pay or delete something, so it is never guessed: the whole message has to be made of words people use for a yes
+// ("yeah", "sure, go ahead"). A yes or no with more in it ("yes but say 5 pm", "no, send it to Bob") is neither: it is a
+// message of its own, and whoever asked passes it on as one instead of losing it.
+import { slips } from "./typos.ts";
+
+const YES = [
+  "go ahead", "go for it", "go on then", "please do", "do so", "proceed", "you can", "you may", "of course", "for sure", "sure thing", "yes sir", "yessir", "all right",
+  "(?:sure )?why not", "that works", "works for me", "good to go", "let'?s do it", "ship it", "lgtm", "i approve(?: it| this| that)?", "i confirm(?: it| this| that)?", "do (?:it|that|this)",
+  "(?:sounds|looks|seems) (?:good|great|fine|right|ok|okay|perfect|correct)(?: to me)?", "(?:that|it)(?:'?s| is| looks| sounds) (?:fine|ok|okay|good|great|right|correct|perfect)(?: (?:with|by) me)?",
+  "(?:fine|ok|okay|good) (?:with|by) me", "y", "ye", "yes+", "yep+", "yup+", "yeah+", "yea+", "yeh", "yah", "ya", "ok", "okay", "okey", "okie", "k", "kk", "sure", "absolutely", "definitely", "certainly",
+  "totally", "affirmative", "approved?", "confirm(?:ed)?", "correct", "fine", "alright", "aight", "perfect", "go", "כן", "בטח", "אוקיי", "אוקי",
+];
+const NO = [
+  "no way", "no thanks", "no thank you", "not (?:now|yet|today|ok|okay|good|right|like that)", "(?:absolutely|definitely|certainly|of course|please|hell) (?:not|no|don'?t|do not)",
+  "(?:please )?(?:don'?t|do not)(?: (?:do|send|delete|remove|post|publish|pay|buy|run|save|write|call|email|text))?(?: (?:it|that|this|them|anything))?", "stop(?: it| that)?", "cancel(?: it| that| this)?", "leave it(?: alone| be)?",
+  "skip(?: it| that| this)?", "never ?mind", "forget (?:it|that|about it)", "hold off", "n", "no+", "nope+", "nop", "nah+", "naw", "never", "negative", "decline(?: it)?", "declined", "deny", "denied", "reject(?: it)?", "rejected", "לא",
+];
+/** Said along with an answer; by itself it answers nothing. */
+const ALONG = ["please", "pls", "plz", "thanks(?: a lot)?", "thank you", "thx", "ty", "man", "bro", "dude", "buddy", "sir", "mate", "impex", "now", "right now", "then", "cool", "great", "nice", "awesome", "lol", "haha"];
+/**
+ * "Send it" is a yes to a send and says nothing about a deletion: the act has to be the one that was asked about. Per kind:
+ * how people say it, and the words in a tool's name that mean it.
+ */
+const ACTS: Array<[said: string, tool: string]> = [
+  ["send mail email text message reply forward", "send reply forward"], ["delete remove trash clear", "delete remove trash clear"], ["post publish share", "post publish share"],
+  ["run start execute", "run start execute command shell process act"], ["pay buy order", "pay buy order purchase spend charge"], ["save write create add", "save write create add"],
+  ["install", "install"], ["restart reset", "restart reset"], ["edit change update", "edit change update write"], ["merge", "merge"], ["book", "book"],
+];
+const ACT = new RegExp(`^(?:and )?(${ACTS.flatMap(([said]) => said.split(" ")).join("|")})(?: (?:it|that|this|them|(?:the|that|this) (?:e ?mail|mail|message|draft|reply|note|text|file|post|page|site)))?(?: (?:now|off|out))?(?= |$)`);
+
+const one = (words: readonly string[]) => new RegExp(`^(?:${words.join("|")})(?= |$)`);
+const [YES_WORDS, NO_WORDS, ALONG_WORDS] = [one(YES), one(NO), one(ALONG)];
+
+const clean = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[’‘`´]/g, "'").replace(/[👍👌✅]/gu, " yes ").replace(/[👎❌🚫]/gu, " no ")
+  .replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
+
+/** The whole message is made of these words, with nothing said that they do not cover. */
+function only(said: string, words: RegExp, act?: (verb: string) => boolean): boolean {
+  let meant = false;
+  for (let rest = said; rest; ) {
+    const verb = act && ACT.exec(rest), hit = words.exec(rest) ?? (verb && act(verb[1]!) ? verb : null);
+    const got = hit ?? ALONG_WORDS.exec(rest);
+    if (!got) return false;
+    meant ||= hit !== null;
+    rest = rest.slice(got[0].length).trimStart();
+  }
+  return meant;
+}
+
+/** "yes" or "no" when the message is that and nothing else; `tool` is what the question was about ("send it" answers a send). */
+export function yesOrNo(text: string, tool = ""): "yes" | "no" | undefined {
+  if (text.length > 120) return undefined;
+  const said = clean(text);
+  if (only(said, NO_WORDS)) return "no";
+  const name = tool.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/);
+  return only(said, YES_WORDS, (verb) => ACTS.some(([words, about]) => words.split(" ").includes(verb) && about.split(" ").some((w) => name.includes(w)))) ? "yes" : undefined;
+}
+
+/** The message begins with a yes or a no and goes on: "yes but say 5 pm". It is about what was asked. */
+export function answersWithMore(text: string): boolean {
+  const said = clean(text.slice(0, 200));
+  return (YES_WORDS.test(said) || NO_WORDS.test(said)) && yesOrNo(text) === undefined;
+}
+
+/** One word that is a slip away from a yes or a no ("yse", "yed", "np"): worth asking again, never an answer. */
+export function almostAnswers(text: string): boolean {
+  const said = clean(text);
+  return /^\p{L}{2,6}$/u.test(said) && yesOrNo(said) === undefined && ["yes", "yeah", "yep", "sure", "okay", "no", "nope"].some((w) => slips(said, w, 1) === 1);
+}

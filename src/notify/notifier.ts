@@ -171,11 +171,12 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     },
     async ask(req, context) {
       const c = ordered().find((x) => x.ask);
-      if (!c?.ask) return false;
+      if (!c?.ask) { req.unanswered = "silence"; return false; }
       try {
         return await c.ask(req, context);
       } catch (e) {
         opts.logger.warn("ask_failed", { channel: c.name, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) });
+        req.unanswered = "silence"; // the question never reached him
         return false;
       }
     },

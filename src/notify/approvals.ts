@@ -48,7 +48,7 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
         resolve(approve);
       };
       const onAbort = () => done(false);
-      const timer = setTimeout(() => done(false), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+      const timer = setTimeout(() => { req.unanswered = "silence"; done(false); }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
       timer.unref?.();
       o.signal?.addEventListener("abort", onAbort, { once: true });
       const entry: PendingApproval = {

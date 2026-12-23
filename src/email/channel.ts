@@ -15,7 +15,7 @@ import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { isEmailAddress } from "../shared/address.ts";
-import { approvalQuestion, isYes } from "../shared/approval.ts";
+import { approvalQuestion, yesOrNo } from "../shared/approval.ts";
 import { pause } from "../shared/sleep.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
@@ -49,6 +49,8 @@ const MAX_PROCESSED = 1000;
 const SCAN_MAX = 200; // messages looked at per scan
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
 const APPROVAL_POLL_MS = 20_000;
+/** A line under a "yes" that changes what was asked, rather than a name or "Sent from my iPhone". */
+const CHANGES = /^(?:but|except|just|only|also|and|with|without|change|make|instead|add|remove|replace|use|say|however|wait|first|please|if|unless|not|don['’]?t)\b/i;
 
 export function impexAddress(account: string): string {
   const at = account.lastIndexOf("@");
@@ -205,8 +207,11 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     return /^re:/i.test(subject) ? subject : `Re: ${subject}`;
   };
 
-  /** Wait for Michael's next authentic message in the thread (delivered by scan): only a clear yes approves. */
-  async function awaitAnswer(threadId: string, asked: number): Promise<boolean> {
+  /**
+   * Wait for Michael's next authentic message in the thread (delivered by scan): only a clear yes approves. Anything that is
+   * neither yes nor no goes to the task that asked (`more`), or is answered as a message of its own (E-1526).
+   */
+  async function awaitAnswer(threadId: string, asked: number, req: ApprovalRequest, more?: string[]): Promise<boolean> {
     let got: Mail | undefined;
     const waiter = (mail: Mail) => void (got = mail);
     waiters.set(threadId, waiter);
@@ -220,9 +225,16 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       if (waiters.get(threadId) === waiter) waiters.delete(threadId);
     }
     const reply = got as Mail | undefined;
-    if (!reply) return false;
+    if (!reply) { req.unanswered = "silence"; return false; }
     await opts.gmail.markRead(reply.id, opts.signal).catch((e: unknown) => app.logger.warn("email_mark_read_failed", { detail: why(e) }));
-    return isYes(stripQuoted(reply.text).split("\n")[0] ?? "");
+    const own = stripQuoted(reply.text).trim(), lines = own.split("\n").map((l) => l.trim()).filter(Boolean);
+    // A yes on the first line counts with a signature under it, not with a change under it.
+    const said = yesOrNo(own, req.tool) ?? (CHANGES.test(lines[1] ?? "") ? undefined : yesOrNo(lines[0] ?? "", req.tool));
+    if (said || !own) return said === "yes";
+    req.unanswered = "other";
+    if (more) more.push(own);
+    else { queued.add(reply.id); queue.push({ mail: reply, sender: senderAddress(reply.from) }); }
+    return false;
   }
 
   async function answer({ mail, sender }: Command): Promise<void> {
@@ -241,18 +253,19 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     const work: Working = { sessionId: session.id, sender, mail: { id: mail.id, threadId: mail.threadId, subject: mail.subject, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) } };
     state.working = [...(state.working ?? []), work];
     save();
-    await reply(work, async (approve) => ({ reply: await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", { signal: opts.signal, approve }) }));
+    const more: string[] = []; // what he writes instead of a yes or no reaches the task that asked
+    await reply(work, async (approve) => ({ reply: await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", { signal: opts.signal, approve, inbox: () => more.splice(0) }) }), more);
   }
 
   /** Does the work and answers in its thread. IMPEX going down in the middle leaves it noted for the next start. */
-  async function reply(work: Working, run: (approve: (req: ApprovalRequest) => Promise<boolean>) => Promise<Outcome>): Promise<void> {
+  async function reply(work: Working, run: (approve: (req: ApprovalRequest) => Promise<boolean>) => Promise<Outcome>, more?: string[]): Promise<void> {
     const { sender, mail } = work;
     let text: string;
     try {
       const r = await run(async (req) => {
         const asked = now();
         await send(sender, reSubject(mail), approvalQuestion(req), mail);
-        return awaitAnswer(mail.threadId, asked);
+        return awaitAnswer(mail.threadId, asked, req, more);
       });
       if (!r.reply && !r.say) { if (r.again === undefined && !stoppedByRestart(opts.signal)) finished(work); return; }
       text = r.reply ? [r.reply.text, r.reply.notices.map((n) => `! ${n}`).join("\n")].filter(Boolean).join("\n\n") || "(no reply)" : r.say!;
@@ -352,7 +365,7 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
         state.threads[threadId] = sessionId;
         save();
       }
-      return awaitAnswer(threadId, asked);
+      return awaitAnswer(threadId, asked, req);
     },
     async run(everyMs = 60_000) {
       while (!opts.signal.aborted) {

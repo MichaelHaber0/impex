@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { STEER_PREFIX } from "../../src/brain/steer.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { createEmailChannel, impexAddress, isAuthentic, senderAddress, stripQuoted } from "../../src/email/channel.ts";
@@ -144,6 +145,36 @@ test("over email, 'no' declines", async () => {
   answerApprovals(g, "no thanks");
   await g.channel.pollOnce();
   assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME]); // the question and the final reply; nothing to bob
+});
+
+test("E-1526: over email, a yes in people's own words counts, with or without a name under it", async () => {
+  for (const yes of ["Yeah, go ahead", "Sure, send it", "Yes\n\nMichael\nSent from my iPhone"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob], [{ reply: "Sent." }]);
+    answerApprovals(g, yes);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, "bob@x.com", ME], yes);
+  }
+});
+
+test("E-1526: over email, a yes with a change sends nothing as it was, and the task that asked reads the change", async () => {
+  for (const said of ["Yes but say 20 minutes late", "Yes\nBut say 20 minutes late"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob, { reply: "Not sent yet." }]);
+    answerApprovals(g, said);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME], said);
+    assert.equal(g.gemini.calls[1]!.messages.at(-1)!.text, `${STEER_PREFIX}${said}`);
+    assert.doesNotMatch(g.calls.sent[1]!.body, /declined/);
+  }
+});
+
+test("E-1526: what he writes instead of an answer to a scheduled job's question is answered in that thread", async () => {
+  const g = setup([], [{ reply: "Which time should it say?" }]);
+  answerApprovals(g, "Yes but say 6", { threadId: "t9" });
+  const answer = g.channel.ask("IMPEX: approve a step", { tool: "email_send", input: {}, risk: "consequential", reason: "r" });
+  assert.equal(await answer, false);
+  assert.equal(await g.channel.pollOnce(), 1);
+  assert.match(g.gemini.calls[0]!.messages.at(-1)!.text, /Yes but say 6$/);
+  assert.equal(g.calls.sent.at(-1)!.body, "Which time should it say?");
 });
 
 test("over email, an approval from an unauthenticated sender does not count; silence declines after 10 minutes", async () => {

@@ -88,6 +88,25 @@ test("a message that arrives while the answer is being written sends IMPEX back 
   ]);
 });
 
+// E-1528: the answer that was ready when his next message came was left out of the reply, and the model took it for sent.
+test("E-1528: a further question that comes in on a finished answer does not cost him that answer", async (t) => {
+  const { gemini, post, stream } = await server([slow(300, { reply: "2+2 is 4." }), { reply: "3+3 is 6." }], t);
+  const run = await stream("What is 2+2?");
+  await post("/v1/steer", { session: run.session, text: "and 3+3?" });
+  assert.equal((await run.done).at(-1)!.reply.text, "2+2 is 4.\n\n3+3 is 6.");
+  const told = gemini.calls[1]!.messages.map((m) => m.text);
+  assert.match(told.at(-2)!, /goes out together with your next one/);
+  assert.equal(told.at(-1), STEER_PREFIX + "and 3+3?");
+});
+
+test("E-1528: a change that comes in on a finished answer replaces it, and the model knows he has not seen it", async (t) => {
+  const { gemini, post, stream } = await server([slow(300, { reply: "Milk, eggs, bread." }), { reply: "Milk, eggs, bread, butter." }], t);
+  const run = await stream("Write a shopping list for a cake.");
+  await post("/v1/steer", { session: run.session, text: "add butter" });
+  assert.equal((await run.done).at(-1)!.reply.text, "Milk, eggs, bread, butter.");
+  assert.match(gemini.calls[1]!.messages.at(-2)!.text, /has not seen your answer above/);
+});
+
 test("steering a conversation that is not working says so, and asks for a session and text", async (t) => {
   const { post } = await server([], t);
   assert.deepEqual((await post("/v1/steer", { session: "nope", text: "hi" })).data, { steered: false });

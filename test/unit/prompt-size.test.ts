@@ -22,7 +22,8 @@ test("a plain question's tool specs carry no long regex patterns and stay inside
   assert.deepEqual(long, [], "a date-time regex is validated by the server; the model needs only its format");
   const chars = JSON.stringify(req.tools ?? []).length;
   assert.ok(chars <= 14_400, `the tool specs are ${chars} characters (budget 14,400, up 100 for the two groups of ADR-0270 and ADR-0273; was 18,070)`);
-  assert.ok(req.system.length <= 4_800, `the system prompt is ${req.system.length} characters`);
+  // Up 470 for the common sense rule the owner asked for on 2026-12-22 (ADR-0379): it has to go with every request.
+  assert.ok(req.system.length <= 5_270, `the system prompt is ${req.system.length} characters`);
 });
 
 test("the load_tools listing says what each group is for in a short line, not a paragraph (E-419)", async () => {
