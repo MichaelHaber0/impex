@@ -24,6 +24,8 @@ export const MAX_LIMITS: RunLimits = { timeoutMs: 10 * 60_000, memoryMb: 1024, o
 export interface RunRequest {
   /** `node`: run one file; `test`: Node's test runner on the given files (all *.test.* files when none). */
   kind: "node" | "test";
+  /** The folder of the workspace to start in, as someone who opened the program there (E-1573); its top when unset. `entry` and `files` may be named from there or from the top. */
+  cwd?: string;
   entry?: string;
   files?: string[];
   args?: string[];
@@ -82,7 +84,7 @@ export const defaultMemoryProbe: MemoryProbe = async (pid) => {
   return undefined;
 };
 
-/** At most `global` runs at once, and `perTenant` for any one tenant; others wait up to `waitMs`, then are refused. */
+/** At most `global` runs at once, and `perTenant` for any one tenant; others wait up to `waitMs` in the order they came, then are refused. */
 export class RunLimiter {
   private running = 0;
   private byTenant = new Map<string, number>();
@@ -90,7 +92,9 @@ export class RunLimiter {
   readonly global: number;
   readonly perTenant: number;
   readonly waitMs: number;
-  constructor(o: { global?: number; perTenant?: number; waitMs?: number } = {}) {
+  private readonly what: string;
+  constructor(o: { global?: number; perTenant?: number; waitMs?: number; what?: string } = {}) {
+    this.what = o.what ?? "sandbox";
     this.global = o.global ?? 2;
     this.perTenant = o.perTenant ?? 1;
     this.waitMs = o.waitMs ?? 30_000;
@@ -101,8 +105,8 @@ export class RunLimiter {
   async acquire(tenant: string, signal?: AbortSignal): Promise<() => void> {
     const deadline = Date.now() + this.waitMs;
     while (!this.free(tenant)) {
-      if (signal?.aborted) throw new Error("Cancelled while waiting for a free sandbox.");
-      if (Date.now() >= deadline) throw new Error(`The sandbox is busy (${this.running} runs, limit ${this.global}; ${this.perTenant} per user). Try again shortly.`);
+      if (signal?.aborted) throw new Error(`Cancelled while waiting for a free ${this.what}.`);
+      if (Date.now() >= deadline) throw new Error(`The ${this.what} is busy (${this.running} runs, limit ${this.global}; ${this.perTenant} per user). Try again shortly.`);
       await new Promise<void>((r) => { const t = setTimeout(r, 200); this.queue.push(() => { clearTimeout(t); r(); }); });
     }
     this.running++;
@@ -223,13 +227,17 @@ export class NodePermissionBackend implements SandboxBackend {
     if (s.state !== "available") throw new Error(`The ${this.id} sandbox is ${s.state}: ${s.reason}`);
     const limits = clamp(req.limits);
     let entry: string | undefined, files: string[] | undefined;
+    const top = !req.cwd || /^\s*\.?[\\/]*\s*$/.test(req.cwd);
+    const folder = top ? "" : cleanRelative(req.cwd!);
+    if (folder && !fs.statSync(ws.resolve(folder), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`No folder ${folder} in this workspace.`);
+    const from = (file: string): string => { const f = cleanRelative(file); return folder && ws.exists(`${folder}/${f}`) ? `${folder}/${f}` : f; };
     if (req.kind === "node") {
       if (!req.entry) throw new Error("Say which file to run.");
-      entry = cleanRelative(req.entry);
+      entry = from(req.entry);
       if (!RUNNABLE.test(entry)) throw new Error("This sandbox runs JavaScript or TypeScript files (.js, .mjs, .cjs, .ts, .mts, .cts).");
       if (!ws.exists(entry)) throw new Error(`No file ${entry} in this workspace.`);
     } else {
-      files = (req.files?.length ? req.files.map(cleanRelative) : ws.list().map((f) => f.path).filter((f) => /\.test\.[cm]?[jt]s$/i.test(f)));
+      files = (req.files?.length ? req.files.map(from) : ws.list().map((f) => f.path).filter((f) => /\.test\.[cm]?[jt]s$/i.test(f) && (!folder || f.startsWith(`${folder}/`))));
       if (!files.length) throw new Error("No test files: name them *.test.ts or *.test.js, or list them.");
       for (const f of files) if (!RUNNABLE.test(f) || !ws.exists(f)) throw new Error(`No runnable test file ${f}.`);
     }
@@ -249,8 +257,9 @@ export class NodePermissionBackend implements SandboxBackend {
       }
       fs.mkdirSync(tmp, { recursive: true });
       const started = Date.now();
-      const child = spawn(this.node, sandboxArgs({ filesDir, memoryMb: limits.memoryMb, kind: req.kind, ...(entry ? { entry } : {}), ...(files ? { files } : {}), args }), {
-        cwd: filesDir,
+      const cwd = path.join(filesDir, folder), named = (f: string) => path.relative(cwd, path.join(filesDir, f));
+      const child = spawn(this.node, sandboxArgs({ filesDir, memoryMb: limits.memoryMb, kind: req.kind, ...(entry ? { entry: named(entry) } : {}), ...(files ? { files: files.map(named) } : {}), args }), {
+        cwd,
         env: { IMPEX_SANDBOX_RSS_MB: String(limits.memoryMb), TMP: tmp, TEMP: tmp, TMPDIR: tmp, NO_COLOR: "1", ...(process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,

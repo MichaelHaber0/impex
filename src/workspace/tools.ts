@@ -199,9 +199,9 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     },
   };
 
-  const run: Tool<{ workspace: string; kind: "node" | "test"; entry?: string | undefined; files?: string[] | undefined; args?: string[] | undefined; stdin?: string | undefined; timeout_s?: number | undefined; memory_mb?: number | undefined }> = {
+  const run: Tool<{ workspace: string; kind: "node" | "test"; cwd?: string | undefined; entry?: string | undefined; files?: string[] | undefined; args?: string[] | undefined; stdin?: string | undefined; timeout_s?: number | undefined; memory_mb?: number | undefined }> = {
     name: "workspace_run",
-    description: "Run a JavaScript or TypeScript file of a workspace (`node`, with `entry`), or its tests (`test`: Node's test runner on *.test.ts/*.test.js, or `files`), in a sandbox: workspace files only, no network, no other programs. Use \"type\": \"module\" in package.json for import syntax in .ts/.js. The result is the real exit code and output; tests that pass are recorded as verified.",
+    description: "Run a JavaScript or TypeScript file of a workspace (`node`, with `entry`), or its tests (`test`: Node's test runner on *.test.ts/*.test.js, or `files`), in a sandbox: workspace files only, no network, no other programs. A program kept in a folder: give the folder as `cwd`, so that the commands of its README run as written. Use \"type\": \"module\" in package.json for import syntax in .ts/.js. The result is the real exit code and output; tests that pass are recorded as verified.",
     risk: "reversible",
     contained: true,
     untrustedOutput: true,
@@ -210,6 +210,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({
       workspace: id,
       kind: z.enum(["node", "test"]),
+      cwd: z.string().max(400).optional(),
       entry: rel.optional(),
       files: z.array(rel).max(50).optional(),
       args: z.array(z.string().max(1000)).max(32).optional(),
@@ -222,11 +223,11 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const choice = registry.choose("execution");
       const backend = choice.chosen ? o.backends.find((b) => b.id === choice.chosen!.id) : undefined;
       if (!backend) return { text: explainNoChoice("execution", choice), failed: true };
-      const what = i.kind === "test" ? `tests ${i.files?.join(", ") || "(all)"}` : `node ${i.entry ?? "?"}`;
+      const what = `${i.kind === "test" ? `tests ${i.files?.join(", ") || "(all)"}` : `node ${i.entry ?? "?"}`}${i.cwd ? ` from the folder ${i.cwd}` : ""}`;
       let r: RunResult;
       try {
         r = await backend.run(ws, {
-          kind: i.kind, ...(i.entry ? { entry: i.entry } : {}), ...(i.files ? { files: i.files } : {}), ...(i.args ? { args: i.args } : {}), ...(i.stdin !== undefined ? { stdin: i.stdin } : {}),
+          kind: i.kind, ...(i.cwd ? { cwd: i.cwd } : {}), ...(i.entry ? { entry: i.entry } : {}), ...(i.files ? { files: i.files } : {}), ...(i.args ? { args: i.args } : {}), ...(i.stdin !== undefined ? { stdin: i.stdin } : {}),
           limits: { ...(i.timeout_s ? { timeoutMs: i.timeout_s * 1000 } : {}), ...(i.memory_mb ? { memoryMb: i.memory_mb } : {}) },
         }, ctx.signal);
       } catch (e) {
@@ -238,7 +239,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${verdict?.line ?? ""}${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
       // Node's own words name a switch that nobody here can pass, and not the reason: the path is outside the project (E-1561).
       const outside = /Use --allow-fs-(?:read|write) to manage permissions/.test(`${r.stdout}\n${r.stderr}`)
-        ? "The program asked for a file outside this workspace, which the sandbox never opens; no switch changes that. Give it a path relative to the workspace's own folder, where every program starts (for example data/test.json), not /tmp. os.tmpdir() is inside it too and is emptied after each run." : "";
+        ? "The program asked for a file outside this workspace, which the sandbox never opens; no switch changes that. Give it a path relative to the workspace's own folder, where a program starts without `cwd` (for example data/test.json), not /tmp. os.tmpdir() is inside it too and is emptied after each run." : "";
       const evidence = `${verdict?.evidence ?? `exit ${r.exitCode}`} (${r.backend})`;
       if (i.kind === "test" && r.ok) ws.record("verified", `Tests pass: ${what}`, { evidence });
       else ws.record(r.ok ? "completed" : "failed", `${what}`, { evidence: `${evidence}${r.stopped ? `, stopped: ${r.stopped}` : ""}` });

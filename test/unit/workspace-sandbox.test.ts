@@ -254,3 +254,42 @@ test("first", () => assert.match(run(), /ok/)); test("second", () => assert.matc
   const quiet = await backend.run(ws, { kind: "node", entry: "quiet.mjs" }, never);
   assert.deepEqual([quiet.exitCode, quiet.stdout.trim(), quiet.stderr], [0, "function", ""]);
 });
+
+test("E-1573: a program in a folder of the project runs from there, as its README says", async () => {
+  // Live: "node cli.js export expenses.csv --file sample-data.json" could only be started from the project's top. It exported
+  // 0 expenses there; 22 runs and seven scripts that change the folder themselves went into finding out whether the README is right.
+  const ws = workspace();
+  ws.write("tracker/cli.js", "const fs = require('fs'); const [from, to] = process.argv.slice(2);\nconst n = fs.existsSync(from) ? JSON.parse(fs.readFileSync(from, 'utf8')).length : 0;\nfs.writeFileSync(to, 'id'); console.log(`Exported ${n} expenses to ${to}`);\n");
+  ws.write("tracker/sample.json", "[1,2,3]");
+  ws.write("tracker/sample.test.js", "const { test } = require('node:test'); const fs = require('fs');\ntest('reads the sample next to it', () => { if (JSON.parse(fs.readFileSync('sample.json', 'utf8')).length !== 3) throw new Error('no'); });\n");
+  ws.write("other.test.js", "require('node:test').test('another program', () => {});\n");
+  const top = await backend.run(ws, { kind: "node", entry: "tracker/cli.js", args: ["sample.json", "out.csv"] }, never);
+  assert.match(top.stdout, /Exported 0 expenses/, "as before without a folder");
+  const there = await backend.run(ws, { kind: "node", cwd: "tracker", entry: "cli.js", args: ["sample.json", "out.csv"] }, never);
+  assert.match(there.stdout, /Exported 3 expenses to out\.csv/, there.stderr);
+  assert.deepEqual(there.changed, ["tracker/out.csv"], "what changed is named from the project's top");
+  // The same file named from the top is not a mistake to be punished.
+  assert.match((await backend.run(ws, { kind: "node", cwd: "tracker/", entry: "tracker/cli.js", args: ["sample.json", "out.csv"] }, never)).stdout, /Exported 3/);
+  assert.match((await backend.run(ws, { kind: "node", cwd: ".", entry: "tracker/cli.js", args: ["tracker/sample.json", "out.csv"] }, never)).stdout, /Exported 3/);
+  // Its tests: those of that folder, also the named ones.
+  const tests = await backend.run(ws, { kind: "test", cwd: "tracker" }, never);
+  assert.ok(tests.ok, tests.stdout + tests.stderr);
+  assert.match(tests.stdout, /reads the sample next to it/);
+  assert.doesNotMatch(tests.stdout, /another program/);
+  assert.ok((await backend.run(ws, { kind: "test", cwd: "tracker", files: ["sample.test.js"] }, never)).ok);
+  assert.equal((await backend.run(ws, { kind: "test", files: ["tracker/sample.test.js"] }, never)).ok, false);
+});
+
+test("E-1573: the start folder is one of the project's own", async () => {
+  const ws = workspace();
+  ws.write("a/main.js", "console.log(process.cwd());\n");
+  const out = tmp();
+  await assert.rejects(backend.run(ws, { kind: "node", cwd: "../..", entry: "a/main.js" }, never), /cannot go up/);
+  await assert.rejects(backend.run(ws, { kind: "node", cwd: out, entry: "a/main.js" }, never), /relative to the workspace/);
+  await assert.rejects(backend.run(ws, { kind: "node", cwd: "b", entry: "main.js" }, never), /No folder b in this workspace/);
+  await assert.rejects(backend.run(ws, { kind: "node", cwd: "a/main.js", entry: "main.js" }, never), /No folder a\/main\.js in this workspace/);
+  if (process.platform !== "win32") {
+    fs.symlinkSync(out, path.join(ws.filesDir, "link"));
+    await assert.rejects(backend.run(ws, { kind: "node", cwd: "link", entry: "a/main.js" }, never), /Links are not followed/);
+  }
+});
