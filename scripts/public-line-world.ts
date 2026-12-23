@@ -7,12 +7,14 @@
 // real phone number (the numbers are 555-01xx, which nobody has).
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { brokerModels, brokerSpeech } from "../src/billing/model-broker-client.ts";
 import { modelBroker, ModelPool, modelTransports, type SpeechTransport } from "../src/billing/model-broker.ts";
+import type { CallEvent } from "../src/call/desk.ts";
 import type { AdapterRequest, AdapterResult, ProviderAdapter } from "../src/models/types.ts";
 import { Accounts } from "../src/public/accounts.ts";
 import { PublicAssistant } from "../src/public/assistant.ts";
@@ -43,6 +45,14 @@ export interface WorldOptions {
   onEvent?: (line: string) => void;
 }
 
+/** A WAV of silence as a phone or the call page sends one; its length says which words the stand-in ear hears. */
+export function recording(words: string): Buffer {
+  const pcm = Buffer.alloc(32_000 + words.length * 2), h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
 const until = async (ok: () => boolean, ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return true; await new Promise((r) => setTimeout(r, 50)); } return ok(); };
 
 export async function openWorld(o: WorldOptions) {
@@ -67,7 +77,7 @@ export async function openWorld(o: WorldOptions) {
     speech: new Map([["groq", o.speech ?? (async (audio) => { await new Promise((r) => setTimeout(r, 700)); return heardOf.get(audio.length) ?? [...heardOf.values()].at(-1) ?? ""; })]]),
   });
   const overBroker = (async (url: string | URL | Request, init?: RequestInit) => {
-    const raw: unknown = await new Response(init?.body as BodyInit, { headers: { "content-type": "application/json" } }).json();
+    const raw: unknown = await new Response(init?.body as ConstructorParameters<typeof Response>[0], { headers: { "content-type": "application/json" } }).json();
     const r = String(url).endsWith("/transcribe") ? await broker.transcribe(raw) : await broker.complete(raw);
     return Response.json(r.body, { status: r.status });
   }) as typeof fetch;
@@ -179,6 +189,43 @@ export async function openWorld(o: WorldOptions) {
       if (words !== undefined) heardOf.set(f.bytes.length, words);
       return hook(person(name), { type: words !== undefined ? "voice" : "attachment", attachmentId: id });
     },
+    /** Opens the newest call link as the call page does and talks: words in, the sentences the phone would speak out. */
+    async call(name: string) {
+      const key = person(name).bubbles.map((b) => /\/call#([a-f0-9]{64})/.exec(b.text)?.[1]).findLast(Boolean), spoken: CallEvent[] = [];
+      let cookie = "";
+      const ask = (path: string, body?: Buffer | string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+        httpRequest({ host: "127.0.0.1", port, path, method: body === undefined ? "GET" : "POST", headers: { host: new URL(ORIGIN).host, origin: ORIGIN, "x-impex-client-ip": "203.0.113.9", ...(cookie ? { cookie } : {}) } }, (res) => {
+          cookie = res.headers["set-cookie"]?.[0]?.split(";")[0] ?? cookie;
+          const stream = path === "/call/events";
+          let text = "";
+          res.setEncoding("utf8").on("data", (d: string) => {
+            text += d;
+            if (stream) for (let i; (i = text.indexOf("\n\n")) >= 0; text = text.slice(i + 2)) { const e = /^data: (.*)$/m.exec(text.slice(0, i))?.[1]; if (e) spoken.push(JSON.parse(e) as CallEvent); }
+          }).on("end", () => resolve({ status: res.statusCode!, text }));
+          if (stream) resolve({ status: res.statusCode!, text });
+        }).on("error", reject).end(body);
+      });
+      const opened = await ask("/call/open", JSON.stringify({ key }));
+      if (opened.status !== 200) throw new Error(`The call did not open: ${opened.status} ${opened.text}`);
+      await ask("/call/events");
+      return {
+        /** Says it, and waits until IMPEX has said all of its answer. */
+        async say(words: string, maxMs = 90_000): Promise<{ spoken: string[]; firstMs: number }> {
+          const wav = recording(words), from = spoken.length, began = Date.now(), said = () => spoken.slice(from).filter((e) => e.type === "say");
+          let firstMs = 0, seen = 0, at = began;
+          heardOf.set(wav.length, words);
+          const r = await ask("/call/turn", wav);
+          if (r.status !== 200) throw new Error(`The call answered ${r.status}: ${r.text}`);
+          while (Date.now() - began < maxMs && !(seen && Date.now() - at > 2_500 && !line.imessageOs.stats().running)) {
+            await new Promise((done) => setTimeout(done, 50));
+            if (said().length > seen) { seen = said().length; at = Date.now(); firstMs ||= at - began; }
+          }
+          for (const e of said()) await ask(`/call/heard?id=${e.id}`, "");
+          return { spoken: said().map((e) => e.text), firstMs };
+        },
+        hangUp: () => ask("/call/end", ""),
+      };
+    },
     /** Moves the clock, so that what is due by then arrives now. */
     later(ms: number) { clock.ahead += ms; },
     /** The bubbles since the last look, once nothing has come for `quietMs` and nobody is being answered. */
@@ -195,7 +242,7 @@ export async function openWorld(o: WorldOptions) {
       p.read = p.bubbles.length;
       return out;
     },
-    async close() { line.hangUp(); server.closeIdleConnections(); await new Promise<void>((r) => server.close(() => r())); await drained(); line.close(); accounts.close(); rmSync(dir, { recursive: true, force: true }); },
+    async close() { line.hangUp(); server.closeIdleConnections(); await new Promise<void>((r) => server.close(() => r())); await drained(); accounts.close(); rmSync(dir, { recursive: true, force: true }); },
   };
 }
 export type World = Awaited<ReturnType<typeof openWorld>>;

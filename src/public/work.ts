@@ -152,8 +152,7 @@ export class WorkDesk {
     });
   }
 
-  /** In plain words, for the chat; undefined when there is nothing. */
-  /** `ids`: with the handles for cancel_job (the model's tool); a person knows a job by its words. */
+  /** In plain words, for the chat; undefined when there is nothing. `ids`: with the handles for cancel_job, for the model's tool only. */
   status(account: string, ids = false): string | undefined {
     const zone = this.o.state.zone(account), handle = (id: string) => ids ? ` (id ${id.slice(0, 8)})` : "";
     const lines = [

@@ -460,3 +460,46 @@ test("E-1453: someone who may harm themselves always gets a help line, whatever 
   for (const text of ["[Voice note] I keep thinking about suicide", "my friend says she wants to kill herself", "i don’t want to be alive", "quiero morir"]) assert.match((await s.say(text)).reply, /988/, text);
   for (const text of ["what is the suicide rate in japan", "this traffic is killing me", "how do i kill the process myself", "i cut myself shaving, how do i stop the bleeding", "my run was 5 kms", "is my dog going to die", "am i going to die from a spider bite"]) assert.doesNotMatch((await s.say(text)).reply, /988/, text);
 });
+
+test("E-1454: an answer that goes in circles is not sent, another model is asked; repetition the person asked for is fine", async (t) => {
+  // Seen live on 2026-12-23: a normal first sentence, then the same two words over and over.
+  const circles = "Yes, I can read this chat.\n\n internally inconsistent, internally inconsistent, internally inconsistent. Internally inconsistent, internally inconsistent, the user is asking a simple question.";
+  const s = chat(t, ({ req }) => ({ text: req.model.id === "a" ? circles : "Yes, the texts in this chat." }), ["a", "b"]);
+  assert.equal((await s.say("do u read my texts")).reply, "Yes, the texts in this chat.");
+  assert.equal(s.asked.length, 2);
+  const alone = chat(t, () => ({ text: circles }), ["a"]);
+  assert.equal((await alone.say("do u read my texts")).limited, "no-answer", "nobody else to ask: the message is asked again later, the nonsense is not sent");
+  const lines = Array.from({ length: 8 }, () => "I will not talk in class.").join("\n");
+  assert.equal((await chat(t, () => ({ text: lines })).say("write I will not talk in class 8 times")).reply, lines);
+  for (const fine of ["ha ha ha ha ha ha ha ha ha ha, good one", "Mon 9 am to 5 pm, Tue 9 am to 5 pm, Wed 9 am to 5 pm, Thu 9 am to 5 pm, Fri 9 am to 5 pm, Sat 9 am to 5 pm"])
+    assert.equal((await chat(t, () => ({ text: fine })).say("hey")).reply, fine);
+});
+
+test("E-1456: what the person said long ago in the same chat is found again when a message is about it, once", async (t) => {
+  const s = chat(t, () => ({ text: "ok" }));
+  await s.say("my dog rex is a 9 year old beagle");
+  await s.say("rex sleeps a lot lately");
+  const context = () => { const m = s.asked.at(-1)!.messages[0]!.text; return m.startsWith("Saved context") ? m : ""; };
+  await s.say("what food is good for rex");
+  assert.doesNotMatch(context(), /beagle/, "still in the talk itself");
+  for (const n of ["one", "two", "three", "four", "five", "six"]) await s.say(`tell me a joke number ${n}`);
+  assert.doesNotMatch(context(), /rex/i, "not what this message is about");
+  await s.say("and what food is good for rex now");
+  assert.ok(!s.asked.at(-1)!.messages.slice(2).some((m) => /beagle/.test(m.text)), "no longer in the talk");
+  assert.match(context(), /\[earlier\] my dog rex is a 9 year old beagle/);
+  assert.equal(context().match(/and what food is good/g), null, "not the question itself");
+});
+
+test("E-1457: on a call the first model has 12 seconds, then another is asked; in a text it may take its time", async (t) => {
+  const waits: number[] = [], timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms: number) => { waits.push(ms); return timeout(ms >= 10_000 ? 40 : ms); });
+  const s = chat(t, ({ req }) => ({ text: req.model.id === "a" ? "" : "Forty-three point two." }), ["a", "b"]);
+  // Model a hangs until it is given up.
+  const real = s.platform.chat as unknown as { providers: (p: string) => { complete(req: AdapterRequest): Promise<unknown> } }, scripted = real.providers;
+  real.providers = (p) => ({ complete: (req) => req.model.id === "a" ? new Promise((_, no) => req.signal!.addEventListener("abort", () => no(new Error("timed out")))) : scripted(p).complete(req) });
+  assert.equal((await s.platform.chat.turn(s.account, s.conversation, "what is eighteen percent of two hundred forty", { voice: "line" })).reply, "Forty-three point two.");
+  assert.deepEqual(waits, [12_000, 45_000]);
+  waits.length = 0;
+  await s.say("and in a text?");
+  assert.equal(waits[0], 45_000);
+});

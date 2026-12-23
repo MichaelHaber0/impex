@@ -308,3 +308,35 @@ test("E-1453: the help line is texted at once, also when \"all models are busy\"
   await until(() => s.sent.some((m) => m.type === "voice") && s.texts(alice).length > 0, "a voice note, and its words");
   assert.match(s.texts(alice).join(), /988/, "a number is for reading, not only for hearing");
 });
+
+// ---- E-1455: what IMPEX texts without a model is part of the conversation ----
+
+test("E-1455: the model knows what the person has already read: the welcome, the contact card, and answers that need no model", async (t) => {
+  const s = await setup(t, () => ({ text: "This is IMPEX, your AI assistant." }), { card: { name: "IMPEX", url: origin, welcome: "Welcome to IMPEX. You dream.", howTo: "1. Tap the card, then Add to Contacts." } });
+  await s.pair(alice);
+  await s.say(alice, "wtf is this");
+  const read = () => s.asked.at(-1)!.messages.map((m) => `${m.role}: ${m.text}`);
+  const [first, welcome, question] = read();
+  assert.equal(first, "user: Start IMPEX", "the person's own first text, without its one-time code");
+  assert.match(welcome!, /^assistant: You're connected to IMPEX\.[\s\S]*Welcome to IMPEX\. You dream\.[\s\S]*contact card[\s\S]*Add to Contacts/);
+  assert.equal(question, "user: wtf is this");
+  assert.match((await s.say(alice, "call me"))[0]!, /\/call#[0-9a-f]{64}/);
+  await s.say(alice, "it doesnt work");
+  assert.deepEqual(read().slice(-3), ["user: call me", "assistant: Tap to talk to me:\n[a link that opens the call]\nIt works once, for 10 minutes.", "user: it doesnt work"]);
+  assert.doesNotMatch(JSON.stringify(s.asked), /\/call#/, "a one-time link is never kept or sent to a model");
+  const [list] = await s.say(alice, "help");
+  await s.say(alice, "how does the second one work");
+  assert.deepEqual(read().slice(-3, -1), ["user: help", `assistant: ${list}`]);
+});
+
+// ---- E-1458: "what can u do" ----
+
+test("E-1458: the ways people ask what IMPEX can do get the true list at once; a question about something else is a question", async (t) => {
+  const s = await setup(t, () => ({ text: "from the model" }));
+  await s.pair(alice);
+  for (const ask of ["what can u do", "hey what can you do", "What do you do?", "so what can u do for me", "what can i do with this", "how can u help me", "what all can you do??", "what are you capable of"])
+    assert.match((await s.say(alice, ask))[0]!, /^Text me what you need/, ask);
+  assert.equal(s.asked.length, 0);
+  for (const ask of ["what can you do about my noisy neighbor", "what do you do when it rains", "what can i do with leftover rice"])
+    assert.deepEqual(await s.say(alice, ask), ["from the model"], ask);
+});

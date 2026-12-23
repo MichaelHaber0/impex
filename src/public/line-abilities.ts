@@ -18,7 +18,8 @@ const STATUS = /^(?:\/status|\/jobs|status(?: update)?|progress|(?:my|list(?: my
 /** These are a greeting when nothing is going on (E-1445). */
 const SMALL_TALK = /^(?:what are you|how(?:'s| is) it)\b/i;
 const WAITS = "Your last message is waiting for a free AI model. I'll answer it as soon as one is free.";
-const HELP = /^(?:\/help|\/commands|(?:so )?what can you do(?: for me)?)\s*[?!.]*$/i;
+/** Asked for the list in the ways people ask (E-1458): a model's own list took 18 seconds and left half of it out. */
+const HELP = /^(?:\/help|\/commands|(?:(?:hey|hi|ok(?:ay)?|so|and|cool|wait)[, ]+)*(?:what (?:all |else )?(?:can|do) (?:you|u|ya) do(?: for me)?|what can i (?:do (?:with (?:this|it|you|u)|here)|ask(?: (?:you|u))?)|how can (?:you|u) help(?: me)?|what are (?:you|u) (?:capable of|good (?:at|for))))\s*[?!.]*$/i;
 /** Voice notes are short: what does not fit is read, not heard. */
 const NOTE_CHARS = 1_200;
 const NO_VOICE = "(I can't make voice notes right now, so here it is in writing.)";

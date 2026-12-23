@@ -20,6 +20,8 @@ import { immediate } from "./sqlite-tx.ts";
 
 export type Layer = "fact" | "preference" | "instruction" | "rule" | "decision" | "project" | "business";
 const ALWAYS: readonly Layer[] = ["rule", "instruction", "preference"];
+/** How the first exchange of a text chat is kept: the start phrase without its one-time code, then the welcome (E-1455). */
+export const START_WORDS = "Start IMPEX";
 export type Role = "user" | "assistant";
 
 export interface Memory {
@@ -285,6 +287,13 @@ export class Tenant {
     });
   }
 
+  /** A text and the answer to it that no model wrote: part of the conversation too, so that the next message can be about it (E-1455). */
+  addExchange(conversation: string, said: string, answer: string, now = Date.now()) {
+    try {
+      this.tx(() => { this.addMessage(conversation, "user", said, now); this.addMessage(conversation, "assistant", answer, now); });
+    } catch (e) { if (!(e instanceof QuotaError || e instanceof NotFound)) throw e; } // a full store costs this note, never the answer
+  }
+
   /** Takes back a message nobody could answer: it is asked again later, and is stored then (E-1443). */
   dropMessage(id: number) {
     this.tx(() => {
@@ -427,7 +436,7 @@ export class Tenant {
    * What to give the model for one request: the account's rules, instructions and preferences, then the memories and
    * past user messages that share words with the request (bm25), never the whole history.
    */
-  recall(query: string, o: { scope?: string; limit?: number; maxRules?: number; now?: number } = {}): Recall {
+  recall(query: string, o: { scope?: string; limit?: number; maxRules?: number; now?: number; /** Messages the asker has in front of them. */ seen?: ReadonlySet<number> } = {}): Recall {
     const now = o.now ?? Date.now();
     const live = "account = ? AND (expires IS NULL OR expires > ?) AND disabled = 0 AND confirmed = 1 AND superseded_by IS NULL";
     const rules = this.db.prepare(`SELECT * FROM memories WHERE ${live} AND layer IN (${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?) ORDER BY updated DESC LIMIT ?`)
@@ -445,7 +454,7 @@ export class Tenant {
         const r = this.db.prepare(`SELECT * FROM memories WHERE id = ? AND ${live} AND layer NOT IN (${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?)`)
           .get(ref.slice(1), this.account, now, ...ALWAYS, o.scope ?? "");
         if (r && (r.scope === "" || r.scope === o.scope)) relevant.push(this.readMemory(r));
-      } else if (ref.startsWith("m") && messages.length < 3) {
+      } else if (ref.startsWith("m") && messages.length < 3 && !o.seen?.has(Number(ref.slice(1)))) {
         const r = this.db.prepare("SELECT * FROM messages WHERE id = ? AND account = ?").get(Number(ref.slice(1)), this.account);
         if (r) messages.push({ conversation: String(r.conversation), text: this.readMessage(r).text, at: Number(r.at) });
       }

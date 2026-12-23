@@ -22,7 +22,7 @@ import { reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
-import { CALL_LOOKUP_MS, CLOSING_MS, CLOSING_TRIES, closingRequest, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, NO_MORE_LOOKUPS, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
+import { CALL_FIRST_MS, CALL_LOOKUP_MS, CLOSING_MS, CLOSING_TRIES, closingRequest, goesInCircles, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, NO_MORE_LOOKUPS, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -31,7 +31,7 @@ import { publicFetch, webTools, WebTurn } from "./web.ts";
 import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type Waited } from "./limits.ts";
 import type { Choice, ModelGate } from "./model-gate.ts";
 import { askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type Said } from "./own-words.ts";
-import { QuotaError, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
+import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 
@@ -455,7 +455,8 @@ export class PlatformChat {
         if (reply) { store("assistant", reply); return { reply, memorySaved: kept.map((m) => m.id) }; }
       }
       const style = bg ? { saved: [], now: [] } : learnStyle(t, text);
-      const r = t.recall(bg ? bg.said : text, { now: this.now() });
+      // A text chat is one conversation for good: what was said before the last dozen messages is found by its words (E-1456).
+      const r = t.recall(bg ? bg.said : text, { now: this.now(), seen: new Set([...history.map((m) => m.id), ...(mine === undefined ? [] : [mine])]) });
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
       const sent = bg ? [] : t.files(conversation, this.now());
       const reopen = sent.some((f) => !fileTexts.some((x) => x.whole && x.name === f.name));
@@ -463,7 +464,7 @@ export class PlatformChat {
         ...(o.voice ? [`[for this message] ${o.voice === "line" ? LINE_CALL_STYLE : o.voice === "note" ? NOTE_STYLE : CALL_STYLE}`] : []),
         ...style.now.map((n) => `[for this message] ${n}`),
         ...r.rules.map((m) => `[${m.layer}] ${m.text}`), ...r.relevant.map((m) => `[${m.layer}${tenantDoubt(m, this.now()) ? `, ${tenantDoubt(m, this.now())}` : ""}] ${m.text}`),
-        ...(bg ? [] : r.messages).filter((m) => m.conversation !== conversation).map((m) => `[earlier] ${m.text.slice(0, 300)}`),
+        ...(bg ? [] : r.messages).map((m) => `[earlier] ${m.text.slice(0, 300)}`),
       ];
       const known = [...(reopen ? [`[files in this chat, newest first] ${sent.map((f) => `“${f.name}”`).join(", ")}`] : []), ...context];
       const messages: ChatMessage[] = [
@@ -508,6 +509,8 @@ export class PlatformChat {
       const opening = [...messages]; // the request as it was before any tool ran
       const steps: Step[] = [];
       const began = this.now();
+      const talk = history.slice(history[0]?.text === START_WORDS ? 2 : 0).map((m) => m.text); // the welcome names what IMPEX can do, which is no topic yet
+      const onCall = Boolean(o.voice) && o.voice !== "note";
       let lookups = 0;
       let closing = false; // the rounds are used up: words only, from what the tools gave (E-1440)
       for (let round = 0; ; round++) {
@@ -520,10 +523,10 @@ export class PlatformChat {
         }
         if (round >= ROUNDS + CLOSING_TRIES) break;
         // Enough read: the tools that act stay, so the file or the reminder that was asked for is still made.
-        const looked = lookups >= LOOKUP_ROUNDS || (lookups > 0 && !bg && this.now() - began >= (o.voice && o.voice !== "note" ? CALL_LOOKUP_MS : LOOKUP_MS));
+        const looked = lookups >= LOOKUP_ROUNDS || (lookups > 0 && !bg && this.now() - began >= (onCall ? CALL_LOOKUP_MS : LOOKUP_MS));
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
-        const offered = toolsOn && !closing ? offerTools(tools.specs(), text, history.map((m) => m.text), undefined, zone !== undefined).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
+        const offered = toolsOn && !closing ? offerTools(tools.specs(), text, talk, undefined, zone !== undefined).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
         const estTokens = Math.ceil((system.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
         const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
@@ -565,7 +568,7 @@ export class PlatformChat {
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.${reopen ? NO_FILES_NOW : ""}`,
           messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly && !closing ? { tools: offered } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
-          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : closing ? CLOSING_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
+          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : closing ? CLOSING_MS : onCall && !failed ? CALL_FIRST_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
@@ -619,6 +622,7 @@ export class PlatformChat {
         const calls: ToolCall[] = plainOnly || closing ? [] : res.toolCalls ?? [];
         if (!calls.length) {
           reply = res.text.trim();
+          if (goesInCircles(reply, text)) reply = "";
           if (reply) break;
           failed = true;
           failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`); // it said nothing: that is no answer, another model is asked

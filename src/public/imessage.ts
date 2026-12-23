@@ -21,7 +21,7 @@ import type { PlatformChat } from "./conversation.ts";
 import type { JobQueue } from "./jobs.ts";
 import { seal, subkey, unseal } from "./seal.ts";
 import { immediate } from "./sqlite-tx.ts";
-import { QuotaError, type TenantStore } from "./tenant-store.ts";
+import { QuotaError, START_WORDS, type TenantStore } from "./tenant-store.ts";
 
 export const PHRASE_TTL = 10 * 60_000;
 export const FREE_CAPACITY = 25;
@@ -124,8 +124,8 @@ export function createIMessagePilot(o: {
   onForget?: (account: string) => void;
   /** The answer to HELP: what works here now. */
   help?: () => string;
-  /** True where onPaired sends a welcome of its own. */
-  welcomed?: boolean;
+  /** The welcome that onPaired sends, as the person reads it. */
+  greeting?: string;
   /** Called after the start phrase activated a seat, with that message's binding (sends IMPEX's contact card). */
   onPaired?: (sender: { phone: string; line: string; linePhone: string; spaceId: string }, account: string) => void;
 }) {
@@ -235,7 +235,7 @@ export function createIMessagePilot(o: {
       { key: "imessage-start:global", max: 60, window: 600_000, sliding: true },
     ], at)) throw new StartError(429, "Too many attempts. Try again in 10 minutes.");
 
-    const phrase = `Start IMPEX ${randomBytes(18).toString("base64url")}`;
+    const phrase = `${START_WORDS} ${randomBytes(18).toString("base64url")}`;
     const decision = tx((): { row: Line & { phone: string }; next: "create" | "issued" } | StartError => {
       const row = line(handle);
       if (row?.state === "active" || row?.state === "pending") {
@@ -326,7 +326,10 @@ export function createIMessagePilot(o: {
             phrase = NULL, expires = NULL, updated = ? WHERE handle = ? AND state = 'pending' AND phrase = ? AND assignment = ?`)
             .run(account, conversation, space.data, sender.data, agent.data, at, handle, row.phrase!, row.assignment!).changes;
           if (changed !== 1) throw new Error("Pairing lost its line.");
-          outText(idemKey(`welcome:${receipt.message}`), handle, copy.welcome(Boolean(o.welcomed)));
+          const hello = copy.welcome(Boolean(o.greeting));
+          outText(idemKey(`welcome:${receipt.message}`), handle, hello);
+          // What the phone shows, without the one-time code: "what is this?" is a likely first message (E-1455).
+          store.tenant(account).addExchange(conversation, START_WORDS, [hello, o.greeting].filter(Boolean).join("\n\n"), at);
           paired = account;
           return "paired";
         });
@@ -355,7 +358,11 @@ export function createIMessagePilot(o: {
     // Only the word in capitals deletes: "stop" and the iPhone's own "Stop" mean what IMPEX is doing, as IMPEX itself says ("Send stop to cancel", E-1320).
     if (text === "STOP") { reply(copy.stop, true); return 204; }
     if (command === "STOP") { reply(copy.stopHint); return 204; }
-    if (command === "HELP") { reply(o.help?.() ?? lineHelp({ calls: false, voice: false })); return 204; }
+    if (command === "HELP") {
+      const list = o.help?.() ?? lineHelp({ calls: false, voice: false });
+      tx(() => { if (!seen(receipt)) store.tenant(row.account!).addExchange(row.conversation!, text, list, at); reply(list); });
+      return 204;
+    }
     if (row.phrase && row.expires && row.expires > at) {
       const a = Buffer.from(phraseDigest(handle, text), "hex"), e = Buffer.from(row.phrase, "hex");
       if (a.length === e.length && timingSafeEqual(a, e)) {

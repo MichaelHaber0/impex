@@ -94,7 +94,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
     ...(o.request ? { request: o.request } : {}), ...(o.now ? { now: o.now } : {}), log: (event) => log(event),
-    onForget: forget, welcomed: Boolean(contactCard.welcome),
+    onForget: forget, ...(contactCard.welcome ? { greeting: [contactCard.welcome, "[IMPEX's picture and contact card]", contactCard.howTo].filter(Boolean).join("\n\n") } : {}),
     help: () => lineHelp({ calls: Boolean(calls), voice: platform.chat.lineVoice.speechEngine() !== undefined }),
     onPaired: (sender, account) => {
       void imessageOs?.introduce(sender, account).catch((e: unknown) => log("public_imessage_card_failed", { status: String((e as { status?: unknown })?.status ?? "no_answer") }));
@@ -115,7 +115,11 @@ export function createIMessageLine(o: IMessageLineOptions) {
         ...(input?.spoken ? {} : { keep: true }), ...(input?.waited ? { waited: input.waited } : {}) }));
     },
     ready: (account, since) => platform.chat.notBefore(account, since),
-    intercept: (account, text, _signal, on) => abilities.intercept(account, text, on),
+    intercept: async (account, text, _signal, on) => {
+      const x = await abilities.intercept(account, text, on), conversation = x.reply && imessage.conversation(account);
+      if (conversation) platform.store.tenant(account).addExchange(conversation, text, x.reply!.replace(/https:\/\/\S+\/call#\S+/g, "[a link that opens the call]"), o.now?.());
+      return x;
+    },
     working: (account) => work.working(account),
     take: (account, text) => phones.take(account, text),
     ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),

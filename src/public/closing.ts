@@ -10,6 +10,8 @@ export const ROUNDS = 6, CLOSING_TRIES = 3, CLOSING_MS = 30_000;
 /** Reading the web: at most this many rounds of it, or this long. A caller hears silence meanwhile, so sooner on a call. */
 export const LOOKUPS: ReadonlySet<string> = new Set(["web_search", "read_page", "research"]);
 export const LOOKUP_ROUNDS = 4, LOOKUP_MS = 60_000, CALL_LOOKUP_MS = 20_000;
+/** On a call a model that hangs is given up after this long and another is asked, which may then take its time (E-1457). */
+export const CALL_FIRST_MS = 12_000;
 export const NO_MORE_LOOKUPS = "There are no more look-ups for this message. Do what is left with what you have, then answer, and say what you could not find out.";
 
 /** One tool call of the turn and what it gave. */
@@ -46,6 +48,21 @@ export function closingRequest(said: string, steps: readonly Step[], clip: (text
 /** What the turn really changed, a line each; empty when it changed nothing. */
 export function whatWasDone(steps: readonly Step[]): string {
   return [...new Set(steps.filter((s) => !s.failed && CHANGES.has(s.call.name)).map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
+}
+
+const WANTS_REPEATS = /\b(?:times|repeat\w*|over and over|lyrics?|songs?|sing|chorus)\b|\d\s*x\b/i;
+/** Is the model stuck, writing the same words again and again (E-1454, seen live)? Five times in a row, or one word 25 times. */
+export function goesInCircles(reply: string, asked: string): boolean {
+  if (WANTS_REPEATS.test(asked)) return false;
+  const w = reply.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  for (let p = 1; p <= Math.min(40, w.length / 5); p++) {
+    // `run`: words in a row that are the word `p` places before them.
+    for (let i = p, run = 0; i < w.length; i++) {
+      run = w[i] === w[i - p] ? run + 1 : 0;
+      if (run >= (p === 1 ? 24 : 4 * p) && (p === 1 || new Set(w.slice(i - p, i)).size > 1)) return true;
+    }
+  }
+  return false;
 }
 
 /** The reply without what the turn's tools told the model alone: small models repeat a result word for word (E-1446, E-1448). */
