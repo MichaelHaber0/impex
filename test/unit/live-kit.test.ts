@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import { leaveHome, runScenarios, setupHome } from "../../evals/live-kit.ts";
 import { FIXTURES, JOBS, scenariosFor } from "../../evals/everyday-live.ts";
+import { MORE_JOBS } from "../../evals/everyday-more-live.ts";
 import type { Autonomy } from "../../evals/live-kit.ts";
 
 const job = (name: string) => JOBS.filter((j) => j.name === name);
@@ -66,4 +67,25 @@ test("the weather and the currency job judge the figure, not only that there is 
   assert.match(problems("weather", "get_weather", forecast.replace("54 to 63°F (12 to 17°C)", "63°F (17°C)"), "Tomorrow: 12 °C.").join(), /does not give tomorrow's high of 63 or 17/, "the same all day");
   // Without the tool's own figure (a page was read instead) the older, looser check stands.
   assert.deepEqual(problems("exchange-rate", "fetch_url", "a page about currencies", "About 234 euros."), []);
+});
+
+test("the second set of everyday jobs: an empty answer passes none, and no name stands twice", () => {
+  const nothing = { replies: [], reply: { text: "" }, steps: [], app: { schedule: { list: () => [] }, lists: { show: () => "" } }, mail: { drafts: [], sent: [] } } as never;
+  assert.ok(MORE_JOBS.length >= 18, `${MORE_JOBS.length} jobs`);
+  for (const j of MORE_JOBS) assert.ok(j.check(nothing).length > 0, j.name);
+  const names = [...JOBS, ...MORE_JOBS].map((j) => j.name);
+  assert.equal(new Set(names).size, names.length, "a filter picks one job");
+});
+
+test("the weekly reminder is judged by the owner's clock, not the computer's", () => {
+  // The first live run called a right one wrong: 8:00 in New York is 13:00 on the container's clock.
+  const bins = MORE_JOBS.find((j) => j.name === "bins-weekly")!, before = process.env.IMPEX_TIMEZONE;
+  const problems = (nextRunAt: string) => bins.check({ replies: [], reply: { text: "Done." }, steps: [], app: { schedule: { list: () => [{ objective: "", message: "Take the bins out", repeat: "none", cron: "0 8 * * 1", nextRunAt }] } } } as never);
+  process.env.IMPEX_TIMEZONE = "America/New_York";
+  try {
+    assert.deepEqual(problems("2026-12-28T13:00:00.000Z"), []);
+    assert.match(problems("2026-12-28T08:00:00.000Z").join(), /not every Monday at 8/);
+  } finally {
+    if (before === undefined) delete process.env.IMPEX_TIMEZONE; else process.env.IMPEX_TIMEZONE = before;
+  }
 });
