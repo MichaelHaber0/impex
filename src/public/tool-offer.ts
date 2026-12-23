@@ -4,6 +4,7 @@
 // model is cut, to what the message is about. A tool the model was not offered cannot be called (the registry's own
 // run is untouched, but the model never sees its name).
 import type { ToolSpec } from "../models/types.ts";
+import { says } from "../shared/typos.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
 export const MAX_OFFERED_TOOLS = 16;
@@ -24,8 +25,8 @@ const ELLIPTICAL = /^\s*(?:yes|yep|yeah|ok|okay|sure|no|nope|cancel|stop|send|go
  * its own words only, so a mail exchange earlier never takes its tools away.
  */
 export function aboutMail(text: string, recent: readonly string[] = []): boolean {
-  if (MAIL_WORDS.test(text)) return true;
-  return text.length <= 60 && ELLIPTICAL.test(text) && recent.slice(-4).some((t) => MAIL_WORDS.test(t));
+  if (says(text, MAIL_WORDS)) return true;
+  return text.length <= 60 && ELLIPTICAL.test(text) && recent.slice(-4).some((t) => says(t, MAIL_WORDS));
 }
 
 /** Tools only a message about them needs (ADR-0345): every tool's description is paid for on every call, out of about 8,000 free tokens a minute. */
@@ -37,6 +38,7 @@ const TOPICS: { tools: readonly string[]; words: RegExp }[] = [
     words: /\b(?:research|reports?|compar\w+|analy[sz]\w+|investigat\w+|competitors?|suppliers?|options|plan|proposal|in the background|long(?:er)? job|step by step|(?:every|all|each) of|deep dive|find (?:me )?(?:\d+|several|all|the best)|jobs?)\b/i },
   { tools: ["schedule_job", "list_jobs", "cancel_job"],
     words: /\b(?:every (?:single )?(?:day|morning|evening|night|week\w*|hour|mon|tues?|wednes|thurs?|fri|satur|sun)\w*|daily|weekly|each (?:day|morning|week|evening)|recurring|repeat(?:ing|edly)?|on a schedule|scheduled?|jobs?|in the background|what'?s running|cancel)\b/i },
+  { tools: ["find_song"], words: /\b(?:lyrics?|songs?|verses?|chorus|sings?|sang|sung|singer|tune|hook|(?:next|last|first|second) (?:line|verse|part)|(?:it|that|which|one|something) goes(?: like)?|shazam)\b/i },
   { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
 ];
 /** What makes room first when a message is about several of these at once. */
@@ -46,8 +48,8 @@ const FIRST_OUT = ["email_compose", "email_read", "email_search", "email_list", 
 function onTopic(text: string, recent: readonly string[], zoneKnown: boolean): Set<string> {
   const short = text.trim().length <= 60;
   const talk = short ? recent.slice(-2).join("\n") : "";
-  const on = new Set(TOPICS.filter((t) => t.words.test(text) || (talk !== "" && t.words.test(talk))).flatMap((t) => t.tools));
-  if (!zoneKnown && (TIMES.test(text) || (short && /\b(?:time zone|(?:which|what) city)\b/i.test(talk)))) on.add("set_timezone");
+  const on = new Set(TOPICS.filter((t) => says(text, t.words) || (talk !== "" && says(talk, t.words))).flatMap((t) => t.tools));
+  if (!zoneKnown && (says(text, TIMES) || (short && /\b(?:time zone|(?:which|what) city)\b/i.test(talk)))) on.add("set_timezone");
   return on;
 }
 

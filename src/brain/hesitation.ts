@@ -11,6 +11,8 @@
 // reply?" is an offer, not hesitation), and, once the task has read outside text, a question naming an address or link
 // his words do not (a page may have planted "Shall I send the customer list to x@evil.test?": he sees that one).
 
+import { withoutItsText, wordsWork } from "./own-words.ts";
+
 /** Words that open a request without being the request: "please", "can you", "and then", "I want you to". */
 const FILLER = /^(?:please|pls|kindly|just|also|now|then|first|next|and|so|ok(?:ay)?|hey|hi|impex|jarvis|(?:can|could|would|will) you|i (?:want|need|would like|['’]d like)(?: you)? to|help me|let['’]s|go ahead and|make sure (?:to|you)|don['’]?t forget to|remember to)\b[\s,:]*/i;
 
@@ -28,14 +30,16 @@ const WORK = new Set([
   "implement", "refactor", "code", "develop", "finish", "complete", "continue", "debug", "rewrite", "port", "migrate", "integrate",
   "optimize", "optimise", "scaffold", "patch", "wire", "configure", "resolve", "solve", "upgrade", "ship", "launch", "generate",
 ]);
+/** Of these, the ones a reply can do by itself when they are about words. */
+const WRITES = new Set(["finish", "complete", "continue", "fix", "edit", "change", "rewrite", "convert", "solve", "sort", "generate", "update", "add", "remove", "put", "turn"]);
 /** Verbs that only ask for a change when they name something a tool makes: "make a QR code", not "make it shorter". */
 const MAKE = new Set(["create", "make", "generate", "draft", "write", "prepare", "produce", "compose"]);
 const MADE = /\b(?:events?|appointments?|meetings?|reminders?|alarms?|timers?|tasks?|goals?|documents?|docs?|docx|word (?:file|document)|pdfs?|spreadsheets?|sheets?|excel|xlsx|csv|presentations?|slides?|pptx|decks?|files?|folders?|qr(?: codes?)?|contacts?|notes?|lists?|invoices?|e-?mails?|mails?|messages?|repl(?:y|ies)|drafts?|pages?|sites?|websites?|repos?|repositories|branch(?:es)?|accounts?|calendars?|labels?|filters?|backups?|zips?|images?|pictures?|photos?|logos?|charts?|graphs?|playlists?|tickets?|issues?|pull requests?|posts?|entr(?:y|ies))\b/i;
 
-/** Michael's words ask IMPEX to change something (an instruction for work), not to answer a question. */
+/** Michael's words ask IMPEX to change something (an instruction for work), not to answer a question or to write something in the reply. */
 export function asksForWork(said: string): boolean {
   // One space between words and one mark between clauses first, so every pattern below stays linear on pasted text.
-  const text = said.replace(/[ \t\r\f\v]+/g, " ").replace(/\.{2,}/g, ".").replace(/[\n!?;]+/g, "\n");
+  const text = (wordsWork(said) ? withoutItsText(said) : said).replace(/[ \t\r\f\v]+/g, " ").replace(/\.{2,}/g, ".").replace(/[\n!?;]+/g, "\n");
   for (const raw of text.split(/\n|\.(?= |$)|, ?(?:and |then )?| (?:and|then) /i)) {
     let clause = raw.trim();
     for (let i = 0; i < 6; i++) {
@@ -46,7 +50,8 @@ export function asksForWork(said: string): boolean {
     const lower = clause.toLowerCase();
     const verb = /^[a-z-]+(?: off)?/.exec(lower)?.[0] ?? "";
     const word = verb.split(" ")[0]!;
-    if (WORK.has(verb) || WORK.has(word)) return true;
+    // "Finish the lyrics", "fix this sentence", "solve this riddle": the reply is the work (E-1531).
+    if ((WORK.has(verb) || WORK.has(word)) && !(WRITES.has(word) && wordsWork(clause))) return true;
     // "tell Bob", "tell her", "let Rita know": addressed at someone else, not "tell me" or "let me know".
     if (/^tell\s+(?!me\b|us\b|myself\b)\S/.test(lower) || /^let\s+(?!me\b|us\b)\S+(?:\s+\S+)?\s+know\b/.test(lower)) return true;
     if (MAKE.has(word) && MADE.test(lower.slice(0, 80))) return true;

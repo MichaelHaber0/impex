@@ -6,7 +6,7 @@ import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from
 import type { Logger } from "./shared/logger.ts";
 import type { ToolRegistry } from "./tools/registry.ts";
 import type { Autonomy } from "./governor.ts";
-import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart, recentFrom } from "./brain/compact.ts";
+import { clearOldResults, compactHistory, goesOn, historyChars, lastTaskStart, recentFrom } from "./brain/compact.ts";
 
 // The orchestrator is the public surface for interfaces (CLI, later WhatsApp/email):
 // they import model-layer types from here, never from models/ directly.
@@ -279,8 +279,8 @@ interface LastTask { status: TaskStatus; plan?: Plan }
 /** "continue", "yes", "ok": a short go-ahead that carries on the previous task rather than starting a new one. */
 export function isContinuation(text: string, previous?: { status: TaskStatus }): boolean {
   const t = text.trim();
-  if (t.length === 0 || t.length >= 30 || /\n/.test(t)) return false;
-  return GO_ON.test(t) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
+  if (t.length === 0 || /\n/.test(t)) return false;
+  return goesOn(t) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
 }
 
 /**

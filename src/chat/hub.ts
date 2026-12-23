@@ -18,6 +18,7 @@ import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { amendsJob, asksForCall, CALL_HINT } from "../call/words.ts";
+import { asksStatus, changesPlan, saysPause, saysResume, saysStop } from "./orders.ts";
 import { asksMore, needsTalk } from "../shared/common-sense.ts";
 import { withoutSteer } from "../brain/steer.ts";
 
@@ -246,14 +247,6 @@ const TALK = { messages: 8, chars: 1_500 };
 /** Adds to or corrects the request before it ("no, make it 6 pm", "also in spanish", "continue"), rather than asking something new. */
 const addsTo = (text: string): boolean => !asksMore(text) && (needsTalk(text) || (amendsJob(text) && !/^\s*(?:add|remove|use|don['’]?t|when)\b/i.test(text)));
 
-// Plain-word controls, honoured only while a task is running (idle, these words are ordinary messages): ask for status,
-// pause (stop now and keep the request for "continue"), or change the plan (stop, then do what comes after the words).
-const STATUS_WORDS = /^(?:\/status|status(?: update)?|progress|update|how(?:'s| is) it going|how(?:'s| is|’s) (?:the |my |that |our )[\w -]{2,40}? (?:coming(?: along)?|going)|how far along(?: are you)?|what are you (?:doing|working on)(?: now| right now)?|are you (?:still )?(?:working|there|on it))\s*[?!.]*$/i;
-const PAUSE_WORDS = /^(?:\/pause|pause(?: it| that| this| everything| all(?: of it)?| (?:for )?now)?|hold on|hold it|hold up|wait(?: a (?:sec|second|moment|minute))?)\s*[!.]*$/i;
-// The status reply offers "stop to cancel", so the bare word (and its plain variants) cancels like /stop while a task runs (E-410).
-const STOP_WORDS = /^(?:\/stop|(?:stop|cancel)(?: (?:it|that|this|all|everything|now))?)\s*[!.]*$/i;
-const RESUME_WORDS = /^(?:\/resume|(?:continue|carry on|pick up|resume)(?: from)? where (?:you|we) left off|continue|resume|go on|carry on|go ahead|keep going)\s*[!.]*$/i;
-const CHANGE_PLAN = /^(?:change (?:of )?(?:the )?plans?|new plan|change course|scratch that|forget that|never ?mind that)\b[\s:,.!\-]*(.*)$/is;
 const since = (at: number) => { const s = Math.max(1, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`; };
 const brief = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 100);
 
@@ -639,12 +632,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const words = text.trim().replace(/^\/+/, "");
       const tell = (line: string) => { state.call?.say(line, "command"); };
       const running = Boolean(state.abort) || state.side.size > 0;
-      const bareStop = STOP_WORDS.test(words);
+      const bareStop = saysStop(words);
       if (o.barge && bareStop) { tell("Okay."); return "command"; }
       const ops = plainOpsCommand(words);
       if (ops === "/unhalt") { tell("For safety I only lift the emergency stop by text. Text me: all clear."); return "command"; }
       if (state.waiter && !bareStop && !ops) { tell("I texted you a question first. Answer it there and I'll go on."); return "asking"; }
-      if (ops || (running && (bareStop || STATUS_WORDS.test(words) || PAUSE_WORDS.test(words) || CHANGE_PLAN.test(words))) || (!running && state.paused.length > 0 && RESUME_WORDS.test(words))) {
+      if (ops || (running && (bareStop || asksStatus(words) || saysPause(words) || changesPlan(words) !== undefined)) || (!running && state.paused.length > 0 && (saysResume(words) || bareStop))) {
         // Work he typed answers in the chat when it stops: the caller hears it too.
         if (bareStop && running && !state.spoken) tell("Stopped.");
         receive(chat, words, undefined, undefined, true);
@@ -698,13 +691,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         return;
       }
       if ((running || word.startsWith("/")) && !attachments) {
-        if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
+        if (asksStatus(word) && (running || word.startsWith("/"))) {
           seen("command");
           const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)}; ${j.progress.line()})`);
           void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}${spoken ? "" : "\nSend pause to hold it, or stop to cancel."}` : "Nothing is running.");
           return;
         }
-        if (!state.waiter && PAUSE_WORDS.test(word) && (running || word.startsWith("/"))) {
+        if (!state.waiter && saysPause(word) && (running || word.startsWith("/"))) {
           const held = [...state.jobs.values()].map((j) => [j.text, ...(j.item.about ?? []).map((m) => m.text)].join("; "));
           if (!running) { seen("command"); void send(chat, "Nothing is running."); return; }
           seen("command", state.inbox.length);
@@ -716,21 +709,20 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           void send(chat, `Paused: ${held.map((h) => `"${brief(h)}"`).join(", ")}. Say continue and I'll pick it up again.`);
           return;
         }
-        const change = !state.waiter && running ? CHANGE_PLAN.exec(word) : null;
-        if (change) {
+        const rest = !state.waiter && running ? changesPlan(word) : undefined;
+        if (rest !== undefined) {
           seen("command", state.inbox.length);
           forget(state.inbox.map((i) => i.entry));
           state.inbox.length = 0;
           state.paused = [];
           if (state.abort) state.abort.abort();
           for (const c of state.side) c.abort();
-          const rest = change[1]!.trim();
           if (rest) enqueue(chat, { ...call, text: rest, ...(messageId !== undefined ? { messageId } : {}) });
           else void send(chat, "Stopped. What should I do instead?");
           return;
         }
       }
-      if (!running && !state.waiter && state.paused.length && RESUME_WORDS.test(word)) {
+      if (!running && !state.waiter && state.paused.length && saysResume(word)) {
         seen("command");
         const again = state.paused;
         state.paused = [];
@@ -777,8 +769,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         void send(chat, "Emergency stop ON. Nothing that changes anything runs now, and what was running is ended. Reading and answering still work. /unhalt lifts it, /ops shows where things stand.");
         return;
       }
-      if (STOP_WORDS.test(word) && (running || word.startsWith("/")) && !attachments) {
+      if (saysStop(word) && (running || state.paused.length > 0 || word.startsWith("/")) && !attachments) {
         seen("command", state.inbox.length);
+        const held = running ? [] : state.paused.map((p) => `"${brief(p)}"`); // "never mind" after a pause: that request is not picked up again
         state.paused = [];
         forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
@@ -792,7 +785,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           forget([entry]);
           return [`"${what}"`];
         });
-        if (waiting.length) void send(chat, `Stopped. I won't go on with ${waiting.join(", ")}.`);
+        if (waiting.length || held.length) void send(chat, `Stopped. I won't go on with ${[...held, ...waiting].join(", ")}.`);
         else if (!any) void send(chat, "Nothing is running.");
         return;
       }

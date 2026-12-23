@@ -86,3 +86,23 @@ export function readable(text: string): string {
     return meant(low, TOPIC_WORDS) ?? w;
   });
 }
+
+/** True when what is looked for is in the message as typed, or in what its mistyped words were meant to be. */
+export function says(text: string, words: RegExp): boolean {
+  if (words.test(text)) return true;
+  const read = readable(text);
+  return read !== text && words.test(read);
+}
+
+// The words of a whole-message order to IMPEX itself ("stop", "wait a minute", "keep going", "status"), and words one slip from them.
+const ORDER_WORDS = "stop cancel pause hold wait continue proceed resume finish going ahead keep carry status update progress everything emergency".split(" ");
+const NOT_ORDERS = new Set("cancer cancers chancel parse passe confine continual continuum finnish gong curry statue process prowess emergence".split(" "));
+
+/**
+ * A message that is nothing but an order to IMPEX, with its mistyped words put right: "stpo" is "stop", "contineu" is "continue".
+ * Longer messages come back as they are, because there these words are part of something else.
+ */
+export function asOrder(text: string): string {
+  if (text.length > 60 || text.trim().split(/\s+/).length > 5) return text;
+  return text.replace(/\p{L}{3,}/gu, (w) => (NOT_ORDERS.has(w.toLowerCase()) ? w : meant(w, ORDER_WORDS) ?? w));
+}

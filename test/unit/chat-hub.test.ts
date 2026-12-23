@@ -142,13 +142,13 @@ test("sendText takes a whole reply unsplit (iMessage renders it itself); busy is
 
 // Plain-word controls while a task runs (the owner's wishlist, 2026-12-09): status, pause and continue, change the plan.
 function slowSetup(steps: Parameters<typeof testApp>[0]["groq"]) {
-  const { app, dataDir } = testApp({ groq: steps }, { IMPEX_MODEL_ORDER: "groq" });
+  const { app, dataDir, groq } = testApp({ groq: steps }, { IMPEX_MODEL_ORDER: "groq" });
   const sent: string[] = [];
   const hub = createChatHub<number>(app, {
     name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"),
     sendOne: async (_chat, text) => void sent.push(text),
   });
-  return { hub, sent, app };
+  return { hub, sent, app, groq };
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -224,6 +224,54 @@ test("the word stop is an ordinary message when nothing is running, and a senten
   await hub.idle();
   await pause(20);
   assert.ok(!sent.some((s) => /Nothing is running/.test(s)), sent.join("|"));
+});
+
+// E-1530: the control words were exact lists: "stpo", "?", "never mind" or "is it done yet" went to a model (or into the task) and
+// the work went on. The words themselves are tested in chat-orders.test.ts.
+test("E-1530: control words in people's own words and mistyped do what they mean while a task runs", async (t) => {
+  for (const [word, want] of [["stpo", "stop"], ["never mind", "stop"], ["puase", "pause"], ["?", "status"], ["is it done yet", "status"], ["cancer", "on"]] as const) {
+    const { hub, sent, app } = slowSetup([{ delayMs: 600_000, then: { reply: "late" } }, { reply: "A MODEL WAS ASKED" }]);
+    t.after(() => app.close());
+    hub.onMessage(1, "Build the bakery page");
+    await pause(30);
+    hub.onMessage(1, word);
+    await pause(60);
+    const did = sent.some((s) => /^Working on:/.test(s)) ? "status" : sent.some((s) => /^Paused:/.test(s)) ? "pause" : hub.busy(1) ? "on" : "stop";
+    assert.equal(did, want, word);
+    if (want !== "on") assert.ok(!sent.some((s) => /MODEL/.test(s)), `${word} costs no model call`);
+    hub.onMessage(1, "/stop");
+    await hub.idle();
+  }
+});
+
+test("E-1530: never mind after a pause drops the request; a later continue does not bring it back", async (t) => {
+  const { hub, sent, app, groq } = slowSetup([{ delayMs: 600_000, then: { reply: "late" } }, { reply: "Continue what?" }]);
+  t.after(() => app.close());
+  hub.onMessage(1, "Build the bakery page");
+  await pause(30);
+  hub.onMessage(1, "hold on");
+  await pause(30);
+  hub.onMessage(1, "nvm");
+  await pause(30);
+  assert.match(sent.at(-1)!, /^Stopped\. I won't go on with "Build the bakery page"\./);
+  hub.onMessage(1, "continue");
+  await hub.idle();
+  assert.equal(groq.calls[1]!.messages.at(-1)!.text, "continue");
+});
+
+test("E-1530: a mistyped continue picks a paused request up again, and an ok to the pause does not", async (t) => {
+  for (const [word, again] of [["contineu", true], ["ok continue", true], ["you can continue now", true], ["ok", false], ["thanks", false]] as const) {
+    const { hub, sent, app, groq } = slowSetup([{ delayMs: 600_000, then: { reply: "late" } }, { reply: "NEXT" }]);
+    t.after(() => app.close());
+    hub.onMessage(1, "Build the bakery page");
+    await pause(30);
+    hub.onMessage(1, "pause");
+    await pause(30);
+    hub.onMessage(1, word);
+    await hub.idle();
+    assert.ok(sent.some((s) => /NEXT/.test(s)), `${word}: ${sent.join("|")}`);
+    assert.equal(groq.calls.at(-1)!.messages.at(-1)!.text.startsWith("Continue the request that was paused"), again, word);
+  }
 });
 
 test("E-707 review: the follow-up note about a notification travels out of band: it is in the system hint, never in the text code reads as his words", async () => {

@@ -5,6 +5,7 @@
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { says } from "../shared/typos.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -105,7 +106,7 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
 
 /** The request names an action (email, message, reminder, booking, deploy) that no successful tool did in this task. */
 export function askedActionUndone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
-  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
+  return askedActions.some(({ ask, tool }) => says(objective, ask) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */

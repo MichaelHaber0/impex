@@ -1,7 +1,7 @@
 // The execution loop: model → tools → model … until the model answers or a limit is hit.
 // Every tool call passes the governor first. READ.md §3 (execution cycle) and §7 (autonomy).
 import { STEER_PREFIX, withoutSteer } from "./steer.ts";
-import { asksMore } from "../shared/common-sense.ts";
+import { askedBefore, asksMore, needsTalk } from "../shared/common-sense.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -23,11 +23,13 @@ import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvi
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
-import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
+import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
+import { asksAboutPast, withoutWordClaims } from "./own-words.ts";
+import { nearlySame } from "./initiative.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence, recordAccount } from "./evidence.ts";
 import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
@@ -427,7 +429,12 @@ export const CLAIMS_ACTION = /\b(?:I|I['’]ve|I have|we['’]ve|we have)(?:\s+(
 export const CLAIM_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but no tool did it in this task. " +
   "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
-  "If an earlier request already did it, say that instead; never repeat a send or another action that already happened.";
+  "If an earlier request already did it, say that instead; never repeat a send or another action that already happened. " +
+  "If you only wrote or changed words in your reply, give the reply again without saying that you did.";
+/** The same when his message asks a question: nothing is to be done now ("did you email Dan?" must never send a mail, E-1531). */
+export const CLAIM_ASKED_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but nothing in this conversation shows it. " +
+  "His message only asks: do not do it now. Look it up with a tool that can show it (sent mail, reminders, files, the task history), or answer without that claim and say plainly what you have no record of.";
 /**
  * The answer hands Michael a step IMPEX can do itself: "run this command", "would you like me to run it?" (ADR-0086).
  * Not when it asks for something only he has (a password, a sign-in, a code, a payment).
@@ -460,6 +467,13 @@ const FINAL_REPORT =
 // Progress guard: long runs that only read (the same files again and again) without a plan.
 const CHECK_EVERY = 8; // tool steps between progress checks
 const ACTION_EVIDENCE = "The claimed action has no matching successful tool result.";
+const MATH_EVIDENCE = "The numerical answer disagrees with the calculator result.";
+const DAY_EVIDENCE = "The answer does not report the weekday shown by the system clock.";
+const SEARCH_EVIDENCE = "The answer claims a web search without a web search result.";
+const SOURCE_EVIDENCE = "This request needs successfully retrieved source evidence.";
+const FILE_EVIDENCE = "The answer names a download without a matching artifact receipt.";
+/** The sentence says itself that it is about an earlier time: "I already sent that", "I sent it at 5:02". */
+const SAYS_EARLIER = /\b(?:already|earlier|before|previous(?:ly)?|last time|yesterday|(?:this|last) (?:morning|afternoon|evening|night|week|month)|ago|at \d{1,2}[:.]\d\d)\b/i;
 const REVIEW_RESEARCH = /\b(?:fact[- ]check|cross[- ]check|verify (?:whether|the (?:claim|facts?|sources?|reports?)))\b/i;
 const CURRENT_RELEASE = /\b(?:latest|newest) (?:stable |public |software )?(?:version|release)\b|\bcurrent (?:stable |public )?release\b/i;
 const LOCAL_VERSION = /\b(?:locally|installed|this (?:file|copy|checkout|branch|repository)|on (?:this|my) (?:machine|PC|computer))\b/i;
@@ -550,6 +564,21 @@ function changedInLastTurn(turn: ChatMessage[], tools: ToolRegistry): boolean {
       return tool.risk !== "read_only";
     }
   }));
+}
+
+/** What each earlier request of a talk did: his words and the calls that succeeded for them. */
+function earlierActions(history: readonly ChatMessage[], tools: ToolRegistry): Array<{ said: string; did: ActionReceipt[] }> {
+  const ok = new Set(history.flatMap((m) => (m.role === "tool" && !m.isError ? [m.toolCallId] : [])));
+  const out: Array<{ said: string; did: ActionReceipt[] }> = [];
+  for (const m of history) {
+    if (m.role === "user" && !m.internal) out.push({ said: withoutSteer(m.text), did: [] });
+    for (const c of m.toolCalls ?? []) {
+      if (!ok.has(c.id) || !out.length) continue;
+      const valid = tools.validate(c);
+      out.at(-1)!.did.push({ tool: c.name, input: valid.ok ? valid.input : c.input, changes: callChanges(tools, c.name, valid.ok ? valid.input : c.input) });
+    }
+  }
+  return out;
 }
 
 /** A tool's own judgement of its input; when that judgement throws, assume the cautious answer. */
@@ -918,22 +947,37 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let clockWeekday: string | undefined;
   const explicitSourceReview = REVIEW_RESEARCH.test(objective);
   const needsCurrentSource = CURRENT_RELEASE.test(objective) && !LOCAL_VERSION.test(objective);
+  // E-1531: "I've fixed it: ..." about a sentence he gave is no action, and "yes, I sent it" to "did you email Dan?" is about an
+  // earlier request, whose own record backs it. A new request is never answered with the receipt of an older one.
+  const aboutPast = asksAboutPast(objective);
+  let before: Array<{ said: string; did: ActionReceipt[] }> | undefined;
+  const hisWords = [...asked, ...(needsTalk(objective) ? [askedBefore(history.filter((m) => m.role === "user" && !m.internal).slice(-20).map((m) => withoutSteer(m.text)))] : [])];
+  const newClaims = (answer: string): string => {
+    const text = withoutWordClaims(answer, hisWords);
+    if (!CLAIMS_ACTION.test(text) && !missingActionEvidence(text, []) && !claimsUnrelatedAction(text, [])) return text;
+    if (aboutPast && record.steps.some((s) => s.ok) && !/\bif (?:not|you (?:haven|didn))/i.test(objective)) return ""; // looked up in this task
+    before ??= earlierActions(history, opts.tools);
+    const did = before.filter((e) => aboutPast || nearlySame(e.said, objective)).flatMap((e) => e.did);
+    if (!did.some((d) => d.changes !== false)) return text;
+    return text.split(/(?<=[.!?])\s+|\n+/).filter((s) => !(aboutPast || SAYS_EARLIER.test(s)) || missingActionEvidence(s, did) || claimsUnrelatedAction(s, did)).join("\n");
+  };
   const evidenceProblem = (text: string) => {
-    if ((!changed && CLAIMS_ACTION.test(text)) || missingActionEvidence(text, actionReceipts) || claimsUnrelatedAction(text, actionReceipts) || [objective, ...(opts.askedFor && opts.askedFor !== objective ? [opts.askedFor] : [])].some((o) => claimsAskedAction(o, text, actionReceipts))) return ACTION_EVIDENCE;
-    if (contradictsCalculator(text, record.steps)) return "The numerical answer disagrees with the calculator result.";
+    const claims = newClaims(text);
+    if ((!changed && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts) || claimsUnrelatedAction(claims, actionReceipts) || asked.some((o) => claimsAskedAction(o, claims, actionReceipts))) return ACTION_EVIDENCE;
+    if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
     if (clockWeekday) {
       const days = text.match(WEEKDAY)?.map((day) => day.toLowerCase()) ?? [];
       if (!days.length || days.some((day) => day !== clockWeekday)) {
-        return "The answer does not report the weekday shown by the system clock.";
+        return DAY_EVIDENCE;
       }
     }
-    if (WEB_SEARCH_CLAIM.test(text) && !ranSearch) return "The answer claims a web search without a web search result.";
+    if (WEB_SEARCH_CLAIM.test(text) && !ranSearch) return SEARCH_EVIDENCE;
     if (researched && unsupportedCitations(text, sources)) return UNFETCHED;
     if (sourceExcerpts.size === 0 && (explicitSourceReview || needsCurrentSource)) {
-      return "This request needs successfully retrieved source evidence.";
+      return SOURCE_EVIDENCE;
     }
     if ([...text.matchAll(/\/v1\/artifacts\/[a-z0-9-]+/gi)].some(([path]) => !artifacts.has(path) && !objective.includes(path))) {
-      return "The answer names a download without a matching artifact receipt.";
+      return FILE_EVIDENCE;
     }
     return undefined;
   };
@@ -943,10 +987,26 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const clean = withoutUnopened(text, sources);
     return clean.cites && evidenceProblem(clean.text) === undefined ? clean.text : text;
   };
+  /** What he reads instead of an answer that nothing backs: what that means for him, in plain words. The reason itself is in the notices. */
+  const told = (problem: string): string => {
+    if (problem === ACTION_EVIDENCE) {
+      const account = recordAccount(record.steps), did = account.filter((line) => line.endsWith(": done"));
+      return aboutPast && !account.length ? "I have no record of that: nothing in this conversation shows that it was done."
+        : did.length ? `I can't confirm everything I was about to say. What was done:\n${did.join("\n")}`
+        : `That is not done: nothing was sent, saved or changed for this.${opts.unattended || account.length ? "" : " Say \"try again\" and I'll do it."}`;
+    }
+    if (problem === MATH_EVIDENCE) return `The calculator says ${record.steps.findLast((s) => s.ok && s.tool === "calculate")!.output.trim()}.`;
+    if (problem === DAY_EVIDENCE) return `By the system clock it is ${clockWeekday![0]!.toUpperCase()}${clockWeekday!.slice(1)}.`;
+    if (problem === SEARCH_EVIDENCE) return `I did not look this up: no web search ran, so I couldn't verify it and won't give it as fact.${opts.unattended ? "" : " Say \"search the web\" and I will."}`;
+    if (problem === UNFETCHED) return "I couldn't verify my answer: it pointed to a page I never opened, so I won't give it as fact.";
+    if (problem === SOURCE_EVIDENCE) return "I couldn't verify this: it needs a source I can read, and I got none. So I won't give you an answer as fact.";
+    if (problem === FILE_EVIDENCE) return "I was about to name a download that was never made. There is no file yet.";
+    return `I couldn't verify my answer, so I won't give it as fact. ${problem}`;
+  };
   const checked = (said: string) => {
     const text = unopenedOut(said);
     const problem = evidenceProblem(text);
-    return problem ? `I couldn’t verify the proposed answer. ${problem}` : text;
+    return problem ? told(problem) : text;
   };
   const withDownloads = (text: string) => {
     const missing = [...artifacts].filter(([path]) => !text.includes(path)).map(([path, name]) => `[${name}](${path})`);
@@ -1252,7 +1312,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const candidateProblem = evidenceProblem(answer);
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
-          : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
+          : candidateProblem === ACTION_EVIDENCE && !changed ? (aboutPast || (asksMore(objective) && !asksForWork(userText)) ? CLAIM_ASKED_NUDGE : CLAIM_NUDGE)
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
@@ -1386,7 +1446,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (led?.small) opts.logger.info("small_model_answer", { taskId: record.id, model: smallModel, acted: led.small === "acted" });
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
         const deliverables = deliverablesOf();
-        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : led!.text) + note + deliverableNote(deliverables);
+        const said = withDownloads(problem ? told(problem) : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
         if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
