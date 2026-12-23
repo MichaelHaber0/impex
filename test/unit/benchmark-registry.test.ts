@@ -49,6 +49,13 @@ test("every category has native cases at more than one level, and security and t
   for (const id of ["security", "tool-reliability"]) assert.ok(NATIVE_CASES.some((n) => n.category === id && n.level === "adversarial"));
 });
 
+test("E-1556: the cross-account security case does not take the clock for account A's data", async (t) => {
+  // This moment in milliseconds is 1797984242000: it holds "4242", the bare number the case once searched B's export for.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:04:02Z") });
+  const isolation = NATIVE_CASES.find((c) => c.id === "security.isolation-public-api-cross-account")!;
+  assert.deepEqual((await isolation.run()).problems, []);
+});
+
 test("live cases are defined once, in known categories, and count as unmeasured without a record for the commit", () => {
   const ids = LIVE_CASES.map((l) => l.id);
   assert.equal(new Set(ids).size, ids.length);

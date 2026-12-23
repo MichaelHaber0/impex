@@ -73,7 +73,7 @@ export function notifyTools(notifier: Notifier, quiet?: Quiet): Tool<any>[] { //
     },
   };
   const prefInput = z.object({
-    category: z.enum(CATEGORIES).optional().describe("Which kind of message: mission (finished work), problem, resolved, opportunity, deadline, monitor (a watched thing changed), progress, message."),
+    category: z.enum(CATEGORIES).optional().describe("Which kind of message: mission (finished work), problem, resolved, opportunity, deadline, monitor (a watched thing changed), progress, delivery (a text of IMPEX's that was never confirmed as delivered), message."),
     mode: z.enum(["on", "digest", "off"]).optional().describe("on = send as it happens; digest = only in the summary; off = never (approvals, reminders and urgent alerts cannot be turned off)."),
     daily_summary: z.string().max(12).optional().describe('A daily summary at this local time, "08:00"; "off" stops it.'),
     weekly_summary: z.string().max(20).optional().describe('A weekly summary, "mon 08:00"; "off" stops it.'),

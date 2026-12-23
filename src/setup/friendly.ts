@@ -31,7 +31,7 @@ const SETTING_HINTS: Array<[RegExp, string]> = [
 export function explain(e: unknown, o: { nodeVersion?: string } = {}): Explained {
   const msg = text(e);
   const c = code(e);
-  if (e instanceof ConfigError && /already running/.test(msg)) return { what: msg, fix: "Use the IMPEX window that is already open (or the tray icon). To start fresh, close it first." };
+  if (e instanceof ConfigError && /already running/.test(msg)) return { what: msg, fix: "Use the IMPEX window that is already open (or the tray icon). To start it fresh, choose \"Restart IMPEX\" in the tray. If it does not answer, restart the computer." };
   if (e instanceof ConfigError && !/^Invalid configuration/.test(msg)) return { what: msg, fix: "If that does not make sense, run \"npm run doctor\": it checks everything and says what to change." };
   if (e instanceof ConfigError) {
     const lines = msg.split("\n").map((l) => l.replace(/^\s*-\s*/, "").trim()).filter((l) => l && !/^Invalid configuration:?$/.test(l));
@@ -42,6 +42,12 @@ export function explain(e: unknown, o: { nodeVersion?: string } = {}): Explained
   }
   if (c === "EADDRINUSE") {
     return { what: "IMPEX could not start because its port is already in use. Most likely another IMPEX is already running.", fix: "Look for the IMPEX window or the system tray icon and use that one. If you are sure nothing else runs, restart the computer or set another IMPEX_API_PORT in .env." };
+  }
+  if (c === "EACCES" && (e as NodeJS.ErrnoException).syscall === "listen") {
+    return { what: "IMPEX could not start because this computer keeps its port for something else (on Windows often Hyper-V, WSL or Docker).", fix: "Restart the computer, which usually frees it. If this comes back, set another IMPEX_API_PORT in .env." };
+  }
+  if (e instanceof Error && e.name === "JsonFileUnreadable") {
+    return { what: `IMPEX could not read one of its own files: ${msg}.`, fix: "Most often a virus scan, a backup or a sync program holds the file for a moment, and IMPEX tries again by itself. If this stays, restart the computer." };
   }
   if (c === "EACCES" || c === "EPERM") return { what: "IMPEX is not allowed to write in its folder.", fix: "Move the IMPEX folder out of a protected place (not Program Files or a synced read-only folder), or start it as the user who owns the folder." };
   if (c === "ENOSPC") return { what: "The disk is full.", fix: "Free some space and start again." };

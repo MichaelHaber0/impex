@@ -4,9 +4,9 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { parseEnv } from "node:util";
+import { parseSettings } from "../config/env-file.ts";
 import { isEntryPoint } from "../shared/entry.ts";
-import { disableImpexAutostart, impexShortcut, runShell, shortcutScript as shortcutScriptFor, type Shortcut } from "../setup/autostart.ts";
+import { disableImpexAutostart, enableImpexAutostart, impexShortcut, runShell, shortcutScript as shortcutScriptFor, type Shortcut } from "../setup/autostart.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const envFile = path.join(root, ".env");
@@ -24,7 +24,7 @@ function updateEnv(): string[] {
   const buf = fs.existsSync(envFile) ? fs.readFileSync(envFile) : Buffer.alloc(0);
   const utf16 = (buf[0] === 0xff && buf[1] === 0xfe) || (buf.length > 1 && buf[1] === 0x00);
   const text = utf16 ? buf.toString("utf16le") : buf.toString("utf8");
-  const lines = missingSettings(parseEnv(text.replace(/^﻿/, "")), () => randomBytes(24).toString("base64url"));
+  const lines = missingSettings(parseSettings(text.replace(/^﻿/, "")), () => randomBytes(24).toString("base64url"));
   if (lines.length) {
     const addition = `${text.length && !text.endsWith("\n") ? "\r\n" : ""}${lines.join("\r\n")}\r\n`;
     fs.appendFileSync(envFile, utf16 ? Buffer.from(addition, "utf16le") : addition);
@@ -46,7 +46,7 @@ if (isEntryPoint(import.meta.url)) {
     console.log(`Start menu: ${await ps(shortcutScript("Programs"))}`);
     // Already starting with Windows: the shortcut there now starts the desktop app too.
     if (!process.argv.includes("--no-autostart") && (await ps("Test-Path (Join-Path ([Environment]::GetFolderPath('Startup')) 'IMPEX.lnk')")) === "True" && !process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await ps(shortcutScript("Startup"))}`);
-    if (process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await ps(shortcutScript("Startup"))}`);
+    if (process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await enableImpexAutostart()}`);
     if (process.argv.includes("--no-autostart")) {
       await disableImpexAutostart();
       console.log("IMPEX no longer starts with Windows.");
