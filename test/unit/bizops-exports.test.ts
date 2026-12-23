@@ -243,3 +243,13 @@ test("E-970: a hostile page of unclosed tags is read in linear time (was a lazy 
   const p = extractPage("<html><head><title>T &amp; C</title><style>h1{}</style></head><body><header><h2>Deals</h2></header><script>var x='<h1>no</h1> $1.00'</script><h1>Sale</h1><li>Cup $2.00</li></body></html>");
   assert.equal(p.title, "T & C"); assert.deepEqual(p.headlines, ["Deals", "Sale"]); assert.deepEqual(p.items.map((i) => [i.name, i.price]), [["Cup", 200]]);
 });
+
+test("a competitor's page with Turkish capital letters is read like any other: the letter whose small form is longer moves nothing (E-1461)", () => {
+  const capitals = "İNDİRİM İSTANBUL ".repeat(20);
+  const product = JSON.stringify({ "@type": "Product", name: "Glass Teapot", offers: { price: "24.50", priceCurrency: "USD" } });
+  const shop = (words: string) => `<html><head><title>Shop</title></head><body><p>${words}</p><h1>Sale</h1><script>var x = "<h1>no</h1>"</script><h2>Mugs</h2><script type="application/ld+json">${product}</script></body></html>`;
+  const page = extractPage(shop(capitals));
+  assert.deepEqual(page.items.map((i) => [i.name, i.price]), [["Glass Teapot", 2450]]);
+  assert.deepEqual(page.headlines, ["Sale", "Mugs"]);
+  assert.deepEqual(page, extractPage(shop("indirim")));
+});

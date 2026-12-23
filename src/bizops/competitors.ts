@@ -3,7 +3,7 @@
 // added or removed, a new title or headings, a page that could not be read. Everything taken from a page is untrusted
 // data: it is stored and shown only as cleaned, length-capped, quoted excerpts, never as instructions.
 import { createHash } from "node:crypto";
-import { htmlToText } from "../shared/html.ts";
+import { htmlToText, lowerInPlace } from "../shared/html.ts";
 import { formatMoney, parseMoney, pct } from "./money.ts";
 import { clean, quoted } from "./report.ts";
 
@@ -81,7 +81,7 @@ function structuredItems(html: string, o: ExtractOptions): PageItem[] {
   };
   // Linear scan: find an opening tag, then its closing tag once; an unclosed block ends the search (no rescans).
   const open = /<script\b[^<>]{0,2000}?type\s*=\s*["']?application\/ld\+json["']?[^<>]{0,2000}>/gi;
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   for (let blocks = 0, m = open.exec(html); m && blocks < MAX_LD_BLOCKS; blocks++, m = open.exec(html)) {
     const start = m.index + m[0].length, end = lower.indexOf("</script", start);
     if (end < 0) break;
@@ -106,7 +106,7 @@ function structuredItems(html: string, o: ExtractOptions): PageItem[] {
  * page when it is never closed. Unlike a lazy regex this never rescans the rest of the page for each unclosed opening.
  */
 export function stripElements(html: string, names: string[]): string {
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   const open = new RegExp(`<(${names.join("|")})\\b`, "gi");
   let out = "", at = 0;
   for (let m = open.exec(html); m; m = open.exec(html)) {
@@ -122,7 +122,7 @@ export function stripElements(html: string, names: string[]): string {
 
 /** The inner text of each `<tag>...</tag>` (tags as a regex alternation of names), in one forward pass, at most `max`. */
 function inner(html: string, tag: string, max: number): Array<{ name: string; body: string }> {
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   const open = new RegExp(`<(${tag})\\b[^<>]{0,2000}>`, "gi");
   const none = new Map<string, number>(); // no closing tag of this name after this position
   const out: Array<{ name: string; body: string }> = [];

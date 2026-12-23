@@ -34,6 +34,7 @@ const toolCall = (id: string, name: string, input: unknown): FakeStep => ({ repl
 test("the prompt teaches computational thinking and names no tool group by its contents", () => {
   for (const word of ["Fundamental truths", "Decompose", "Recognize patterns", "Abstract", "Design the algorithm", "verify", "Debug"]) assert.match(SYSTEM_PROMPT, new RegExp(word));
   assert.ok(SYSTEM_PROMPT.length < 3400, "the always-sent prompt stays small for the free models");
+  assert.match(SYSTEM_PROMPT, /8\. Report: the result first \(steps 1-7 stay out of the answer\)/, "a small model printed the method as its answer (E-1479)");
   for (const absent of ["schedule_task", "start_goal", "connect_service", "run_command"]) assert.equal(SYSTEM_PROMPT.includes(absent), false);
 });
 

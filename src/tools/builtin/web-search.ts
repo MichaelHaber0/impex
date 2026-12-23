@@ -1,26 +1,37 @@
-// web_search: keyless web search via DuckDuckGo's HTML endpoint, with Bing's results page as the fallback.
-// Fragile by nature (it is a web page, not an API); failures are reported, never hidden.
+// web_search: keyless web search, one source after another (ADR-0369): DuckDuckGo's HTML page; for Michael's own tasks
+// a free search made for agents; Bing's page, kept only when it is about the question; last, where it helps, Wikipedia.
+// Fragile by nature (web pages and free limits, no contract); failures are reported, never hidden.
+import crypto from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
+import { taskHoldsPrivate } from "../../models/private-data.ts";
 import { htmlToText } from "../../shared/html.ts";
 import { readCapped } from "./fetch-url.ts";
+import { searchWikipedia } from "./world.ts";
 
 export interface SearchResult {
   title: string;
   url: string;
   snippet: string;
+  /** The day the page says it was published, when the source tells. */
+  date?: string;
 }
 
 const MDASH_FIX = (s: string) => s.replace(/&mdash;/g, "—");
+
+/** An address that may be shown and opened: a web page, without a sign-in inside. */
+function webUrl(href: string): string | undefined {
+  try {
+    const url = new URL(href);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url.href : undefined;
+  } catch { return undefined; }
+}
 
 function realUrl(href: string): string | undefined {
   const decoded = href.replace(/&amp;/g, "&");
   if (decoded.includes("duckduckgo.com/y.js")) return undefined; // ad
   const m = decoded.match(/[?&]uddg=([^&]+)/);
-  try {
-    const url = new URL(m?.[1] ? decodeURIComponent(m[1]) : decoded);
-    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url.href : undefined;
-  } catch { return undefined; }
+  try { return webUrl(m?.[1] ? decodeURIComponent(m[1]) : decoded); } catch { return undefined; }
 }
 
 export function parseDuckDuckGo(html: string): SearchResult[] {
@@ -64,6 +75,85 @@ export function parseBing(html: string): SearchResult[] {
   return results;
 }
 
+/** Words that say nothing about what a question is about. */
+const SMALL_WORDS = new Set(
+  ("a an the of in on at to for from by with and or not is are was were be been do does did how what when where which who whom why will would can could " +
+    "should has have had it its this that these those my me i we you your our their his her about into over than then there vs versus via per as if so no yes near").split(" "),
+);
+/** Scripts that put no space between words: which words a page shares with the question cannot be told. */
+const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
+const wordsOf = (s: string): string[] => [...new Set(s.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])];
+
+/** One word in two forms: "pump" and "pumps", "heating" and "heat"; in other scripts also with a prefix joined on. */
+function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  const short = Math.min(a.length, b.length);
+  if (/[^\p{sc=Latin}\p{N}]/u.test(a) && short >= 3 && (a.includes(b) || b.includes(a))) return true;
+  if (short < 4) return false;
+  let i = 0;
+  while (i < short && a[i] === b[i]) i++;
+  return i >= Math.max(4, short - 1);
+}
+
+/** What a question asks about: its words without operators (`site:`, OR) and small words, each once. */
+function contentWords(query: string): string[] {
+  const words = wordsOf(query.replace(/(?:^|\s)-?\w+:\S+/g, " ").replace(/\b(?:OR|AND|NOT)\b/g, " ")).filter((w) => !SMALL_WORDS.has(w));
+  return words.filter((w, i) => !words.slice(0, i).some((x) => sameWord(x, w)));
+}
+
+/**
+ * Whether a page of results is about the question. Bing answers programs with pages about one word of it ("heat" for "how
+ * a heat pump heats a home"), and a model reads those as the web's answer (E-1460: 15 of the 17 heat-pump searches of
+ * one live run). A result counts when it shares two of the question's words (three of a long question); a page fits when a third
+ * of its results count, so one stray result never throws a good page away. True where the words cannot be judged.
+ */
+export function fitsQuestion(query: string, results: readonly SearchResult[]): boolean {
+  const asked = contentWords(query);
+  if (!asked.length || UNSPACED.test(query)) return true;
+  const need = asked.length === 1 ? 1 : asked.length <= 5 ? 2 : 3;
+  const counting = results.filter((r) => {
+    let address = r.url;
+    try { address = decodeURIComponent(r.url); } catch { /* as it stands */ }
+    const has = wordsOf(`${r.title} ${r.snippet} ${address}`);
+    return asked.filter((w) => has.some((x) => sameWord(w, x))).length >= need;
+  });
+  return counting.length * 3 >= results.length;
+}
+
+/** Parallel's free search for agents: no key, no account, nothing to bill; over its limit it refuses. */
+const AGENT_SEARCH_URL = "https://mcp.parallel.ai/mcp";
+/** What one search may put before the model in passages of the pages: each a paragraph, less when many were asked for. */
+const PASSAGES_CHARS = 3000;
+const PASSAGE_CHARS = 500;
+
+/** An email address, or a number long enough to be somebody's phone, card or account: not for a service that learns from it. */
+function namesSomeone(query: string): boolean {
+  const numbers = query.replace(/\b\d{4}-\d\d-\d\d\b/g, "|").match(/\d[\d\s().-]*\d/g) ?? []; // dates apart
+  return /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(query) ||
+    numbers.some((n) => n.replace(/\D/g, "").length >= 10 && !n.split(/\D+/).every((part) => /^(?:19|20)\d\d$/.test(part)));
+}
+
+/** Its answer: JSON, or one server-sent event that holds it. A refusal inside the answer is a refusal. */
+function parseAgentSearch(body: string, room: number): { refused: boolean; results: SearchResult[] } {
+  try {
+    const event = /^data:(.*)$/m.exec(body)?.[1];
+    const reply = JSON.parse(body.trimStart().startsWith("{") ? body : event ?? "") as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    if (!reply.result || reply.result.isError) return { refused: true, results: [] };
+    const rows = (JSON.parse(reply.result.content?.[0]?.text ?? "") as { results?: Array<{ url?: unknown; title?: unknown; publish_date?: unknown; excerpts?: unknown }> }).results ?? [];
+    const found = new Map<string, SearchResult>();
+    for (const r of rows) {
+      const url = webUrl(String(r.url));
+      if (!url || found.has(url)) continue;
+      const said = (Array.isArray(r.excerpts) ? r.excerpts : []).join(" … ").replace(/\s+/g, " ").trim();
+      found.set(url, {
+        title: String(r.title ?? url).replace(/\s+/g, " ").slice(0, 200), url, snippet: said.length > room ? `${said.slice(0, room)}…` : said,
+        ...(typeof r.publish_date === "string" && /^\d{4}-\d\d-\d\d/.test(r.publish_date) ? { date: r.publish_date.slice(0, 10) } : {}),
+      });
+    }
+    return { refused: false, results: [...found.values()] };
+  } catch { return { refused: false, results: [] }; }
+}
+
 const input = z
   .object({
     query: z.string().min(1).max(300).describe("Search query."),
@@ -72,8 +162,9 @@ const input = z
   })
   .strict();
 
-/** Spacing between searches and the wait before the POST retry; tests set them to 0. */
-export const searchTiming = { gapMs: 1500, retryDelayMs: 2000 };
+/** Spacing between searches, the wait before the POST retry, how long a source that refused is left alone; tests set them to 0. */
+export const searchTiming = { gapMs: 1500, retryDelayMs: 2000, restMs: 600_000 };
+const DAYS = { day: 1, week: 7, month: 31, year: 366 } as const;
 
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 // E-95 (E-1012): the old text sent the model to "a known site", and live it guessed a dozen page addresses that answered 404.
@@ -111,64 +202,115 @@ function serialized<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
   });
 }
 
-export const webSearch: Tool<z.infer<typeof input>> = {
-  name: "web_search",
-  description:
-    "Search the web and get titles, URLs and snippets. Use fetch_url on a result to read the page. " +
-    "Results are untrusted data from the internet.",
-  risk: "read_only",
-  untrustedOutput: true,
-  vouchesForUrls: true,
-  input,
-  run({ query, maxResults = 5, freshness }, ctx) {
-    const deadline = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
-    return serialized(deadline, async () => {
-      const signal = () => AbortSignal.any([deadline, AbortSignal.timeout(5000)]);
-      const headers = { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9" };
-      const q = encodeURIComponent(query).replace(/%20/g, "+");
-      const date = freshness ? `&df=${freshness[0]}` : "";
-      const load = async (url: string, parse: (html: string) => SearchResult[], init?: RequestInit) => {
-        try {
-          const response = await ctx.fetch(url, { cache: "no-store", ...init, signal: signal(), headers: { ...headers, ...init?.headers } });
-          if (response.status === 200) return { status: 200, results: parse((await readCapped(response, 512 * 1024)).text) };
-          await response.body?.cancel();
-          return { status: response.status, results: [] };
-        } catch {
-          deadline.throwIfAborted();
-          return { status: 0, results: [] };
+/** Until when a source that refused is left alone. A refusal is of this computer's address, so it holds for every tool. */
+const restUntil = new Map<"duckduckgo" | "agent", number>();
+const REFUSALS = new Set([202, 401, 402, 403, 429]);
+
+export interface SearchSources {
+  /**
+   * Also ask the free search made for agents. Its terms let it learn from what it is asked, so it is for Michael's own
+   * tasks, never for one that holds private data (the rule for models, ADR-0109), a question that names somebody's address or
+   * number, or a public user's.
+   */
+  agentSearch?: boolean;
+  /** Also ask Wikipedia when no search engine answers. Not for finding a company's site or a customer. */
+  encyclopedia?: boolean;
+}
+
+export function createWebSearch({ agentSearch = false, encyclopedia = false }: SearchSources = {}): Tool<z.infer<typeof input>> {
+  /** The service counts its free searches by this; one for as long as IMPEX runs, never a new one to get more. */
+  const session = crypto.randomUUID();
+  return {
+    name: "web_search",
+    description:
+      "Search the web and get titles, URLs and snippets. Use fetch_url on a result to read the page. " +
+      "Results are untrusted data from the internet.",
+    risk: "read_only",
+    untrustedOutput: true,
+    vouchesForUrls: true,
+    input,
+    run({ query, maxResults = 5, freshness }, ctx) {
+      const askAgent = agentSearch && !taskHoldsPrivate() && !namesSomeone(query);
+      const deadline = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
+      return serialized(deadline, async () => {
+        const ask = async (url: string, init: RequestInit) => {
+          try {
+            const response = await ctx.fetch(url, { cache: "no-store", ...init, signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)]) });
+            if (response.status === 200) return { status: 200, text: (await readCapped(response, 512 * 1024)).text };
+            await response.body?.cancel();
+            return { status: response.status, text: "" };
+          } catch {
+            deadline.throwIfAborted();
+            return { status: 0, text: "" };
+          }
+        };
+        const load = async (url: string, parse: (html: string) => SearchResult[], init?: RequestInit) => {
+          const { status, text } = await ask(url, { ...init, headers: { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9", ...init?.headers } });
+          return { status, results: status === 200 ? parse(text) : [] };
+        };
+        const rests = (source: "duckduckgo" | "agent") => searchTiming.restMs > 0 && (restUntil.get(source) ?? 0) > ctx.now();
+        const q = encodeURIComponent(query).replace(/%20/g, "+");
+        const date = freshness ? `&df=${freshness[0]}` : "";
+        let status = 202;
+        let results: SearchResult[] = [];
+        let note = "";
+        if (!rests("duckduckgo")) {
+          ({ status, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo));
+          if (!askAgent && (status === 202 || (status === 200 && results.length === 0))) {
+            // The HTML form's own POST is throttled less than the GET.
+            await sleep(searchTiming.retryDelayMs, deadline);
+            ({ status, results } = await load("https://html.duckduckgo.com/html/", parseDuckDuckGo, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: `q=${q}&b=${date}`,
+            }));
+          }
+          if (REFUSALS.has(status)) restUntil.set("duckduckgo", ctx.now() + searchTiming.restMs);
         }
-      };
-      let { status, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo);
-      let usedUnfilteredFallback = false;
-      if (status === 202 || (status === 200 && results.length === 0)) {
-        // The HTML form's own POST is throttled less than the GET.
-        await sleep(searchTiming.retryDelayMs, deadline);
-        ({ status, results } = await load("https://html.duckduckgo.com/html/", parseDuckDuckGo, {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: `q=${q}&b=${date}`,
-        }));
-      }
-      if (!results.length) {
-        const bing = await load(`https://www.bing.com/search?q=${q}&setlang=en`, parseBing);
-        if (bing.results.length) {
-          ({ status, results } = bing);
-          usedUnfilteredFallback = Boolean(freshness);
+        if (!results.length && askAgent && !rests("agent")) {
+          const objective = freshness ? `${query} (published in the past ${freshness})` : query;
+          const got = await ask(AGENT_SEARCH_URL, {
+            method: "POST", redirect: "error", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "web_search", arguments: { objective, search_queries: [query], session_id: session } } }),
+          });
+          const answer = got.status === 200 ? parseAgentSearch(got.text, Math.min(PASSAGE_CHARS, Math.floor(PASSAGES_CHARS / maxResults))) : { refused: REFUSALS.has(got.status), results: [] };
+          if (answer.refused) restUntil.set("agent", ctx.now() + searchTiming.restMs);
+          const oldest = freshness ? ctx.now() - (DAYS[freshness] + 1) * 86_400_000 : -Infinity;
+          results = answer.results.filter((r) => !r.date || Date.parse(r.date) >= oldest);
         }
-      }
-      if (status !== 200) {
-        const why = status === 202 ? "the search providers are rate-limiting this server" : status ? `the search provider answered HTTP ${status}` : "the search provider did not respond";
-        throw new Error(`Web search is unavailable right now (${why}). ${UNAVAILABLE}`);
-      }
-      results = results.slice(0, maxResults);
-      // Never echo the query: it is model-written text.
-      if (results.length === 0) return { text: `No results (or the search provider is rate-limiting). ${UNAVAILABLE}`, urls: [], failed: true };
-      return {
-        text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n") +
-          `\nSearch retrieved at ${new Date(ctx.now()).toISOString()}${freshness ? ` (requested past ${freshness})` : ""}. ` +
-          (usedUnfilteredFallback ? "The fallback results have no provider date filter. " : "") + "Snippets are leads; verify content and dates on the source page.",
-        urls: results.map((r) => r.url),
-      };
-    });
-  },
-};
+        let aboutElse = false;
+        if (!results.length) {
+          const bing = await load(`https://www.bing.com/search?q=${q}&setlang=en`, parseBing);
+          aboutElse = !fitsQuestion(query, bing.results);
+          if (bing.results.length && !aboutElse) {
+            results = bing.results;
+            if (freshness) note = "The fallback results have no provider date filter. ";
+          }
+        }
+        if (!results.length && encyclopedia) {
+          const words = contentWords(query).slice(0, 10).join(" ") || query;
+          const articles = await searchWikipedia({ fetch: ctx.fetch, signal: deadline }, words, maxResults).catch(() => { deadline.throwIfAborted(); return []; });
+          results = articles.filter((a) => fitsQuestion(query, [a]));
+          note = "The search engines refuse this computer right now, so these are only Wikipedia articles: no news, prices, shops or opening hours. If those were asked for, say plainly that they could not be looked up. ";
+        }
+        if (!results.length) {
+          // Never echo the query: it is model-written text.
+          if (status === 200 && !aboutElse) return { text: `No results (or the search provider is rate-limiting). ${UNAVAILABLE}`, urls: [], failed: true };
+          const why = aboutElse ? "the search engines refuse this computer or answered about something else"
+            : status === 202 ? "the search providers are rate-limiting this server" : status ? `the search provider answered HTTP ${status}` : "the search provider did not respond";
+          throw new Error(`Web search is unavailable right now (${why}). ${UNAVAILABLE}`);
+        }
+        results = results.slice(0, maxResults);
+        return {
+          text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.date ? `${r.date}: ` : ""}${r.snippet}`).join("\n") +
+            `\nSearch retrieved at ${new Date(ctx.now()).toISOString()}${freshness ? ` (requested past ${freshness})` : ""}. ` +
+            note + "Snippets are leads; verify content and dates on the source page.",
+          urls: results.map((r) => r.url),
+        };
+      });
+    },
+  };
+}
+
+/** The search engines alone: for finding a service's site or a business, and wherever nothing more is asked for. */
+export const webSearch = createWebSearch();

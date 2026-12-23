@@ -3,12 +3,23 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 
+/** round(x, places) on the number as it is written: 1.005 is 1.01 to two places, although the stored number lies just below it (E-1598). */
+function round(x: number, places = 0): number {
+  if (!Number.isInteger(places) || Math.abs(places) > 15) throw new Error("round() takes a whole number of places");
+  if (Number.isInteger(x) && places >= 0) return x;
+  const shift = (n: number, by: number) => {
+    const [digits, power = "0"] = String(n).split("e");
+    return Number(`${digits}e${Number(power) + by}`);
+  };
+  return shift(Math.round(shift(Number(x.toPrecision(15)), places)), -places);
+}
+
 const FUNCTIONS: Record<string, (...a: number[]) => number> = {
-  sqrt: Math.sqrt, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil,
+  sqrt: Math.sqrt, abs: Math.abs, round, floor: Math.floor, ceil: Math.ceil,
   ln: Math.log, log: Math.log10, exp: Math.exp, sin: Math.sin, cos: Math.cos, tan: Math.tan,
   min: Math.min, max: Math.max, mod: (a, b) => a % b, pow: Math.pow,
 };
-const ARITY: Record<string, number> = { mod: 2, pow: 2 }; // min/max take any number; the rest take one
+const ARITY: Record<string, number> = { mod: 2, pow: 2 }; // min/max take any number, round one or two; the rest take one
 const CONSTANTS: Record<string, number> = { pi: Math.PI, e: Math.E };
 
 type Token = { t: "num"; v: number } | { t: "id"; v: string } | { t: "op"; v: string };
@@ -81,7 +92,7 @@ export function evaluate(src: string): number {
         const args = [expr()];
         while (take(",")) args.push(expr());
         expect(")");
-        const want = ARITY[tok.v] ?? (tok.v === "min" || tok.v === "max" ? args.length : 1);
+        const want = ARITY[tok.v] ?? (tok.v === "min" || tok.v === "max" || (tok.v === "round" && args.length === 2) ? args.length : 1);
         if (args.length !== want) throw new Error(`${tok.v}() takes ${want} value${want === 1 ? "" : "s"}`);
         return fn(...args);
       }

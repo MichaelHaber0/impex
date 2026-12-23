@@ -526,8 +526,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
         }
         if (opts.sendArtifact) {
-          const ids = new Set([...sources.matchAll(/\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map((match) => match[1]!));
-          for (const id of [...ids].slice(0, 5)) {
+          // By file name: a file made again under its name is sent once, as the last one (E-1602).
+          const made = new Map([...sources.matchAll(/(?:\[([^\]\n]+)\]\()?\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map(([, name, id]) => [name ?? id!, id!]));
+          for (const id of [...new Set(made.values())].slice(0, 5)) {
             try { await opts.sendArtifact(chat, id); }
             catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
           }

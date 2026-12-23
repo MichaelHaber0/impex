@@ -9,16 +9,18 @@ import { mergeDocs } from "../../src/cli/sync.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 
 const ctx = { signal: new AbortController().signal } as never;
+/** The words of a result: these tools also say whether it shows private data (E-1477). */
+const words = (r: unknown): string => (typeof r === "string" ? r : (r as { text: string }).text);
 
 test("contacts: saving matches by email or name, links a person to their company, finds by anything", async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-contacts-")), "contacts.json");
   let t = Date.parse("2026-11-21T10:00:00Z");
   const store = createContactStore(file, () => t);
   const tools = Object.fromEntries(contactTools(store).map((x) => [x.name, x]));
-  assert.match(String(await tools.contact_save!.run({ name: "Dana Ruiz", emails: ["dana@bedbarn.com"], company: "Bed Barn", role: "buyer", tags: ["lead", "Saunders"] }, ctx)), /^Added:\n\[c_\w+\] Dana Ruiz \(person, buyer at Bed Barn\)/);
+  assert.match(words(await tools.contact_save!.run({ name: "Dana Ruiz", emails: ["dana@bedbarn.com"], company: "Bed Barn", role: "buyer", tags: ["lead", "Saunders"] }, ctx)), /^Added:\n\[c_\w+\] Dana Ruiz \(person, buyer at Bed Barn\)/);
   t += 1000;
   // Same email: an update, not a second Dana.
-  assert.match(String(await tools.contact_save!.run({ name: "Dana Ruiz", emails: ["DANA@bedbarn.com", "dana.r@gmail.com"], phones: ["973-555-0100"] }, ctx)), /^Updated:/);
+  assert.match(words(await tools.contact_save!.run({ name: "Dana Ruiz", emails: ["DANA@bedbarn.com", "dana.r@gmail.com"], phones: ["973-555-0100"] }, ctx)), /^Updated:/);
   assert.equal(store.list().filter((c) => c.kind === "person").length, 1);
   const company = store.resolve("Bed Barn")!;
   assert.equal(company.kind, "company");
@@ -27,11 +29,11 @@ test("contacts: saving matches by email or name, links a person to their company
   await tools.contact_note!.run({ who: "dana@bedbarn.com", note: "Sent pricing for bamboo sheets", contacted_by: "email" }, ctx);
   await tools.contact_save!.run({ name: "Linen Hub", kind: "company", tags: ["supplier"] }, ctx);
   await tools.contact_link!.run({ a: "Linen Hub", b: "Bed Barn", relation: "supplier of" }, ctx);
-  const found = String(await tools.contact_find!.run({ query: "bamboo" }, ctx));
+  const found = words(await tools.contact_find!.run({ query: "bamboo" }, ctx));
   assert.match(found, /Dana Ruiz/);
   assert.match(found, /last contact: 2026-11-21 by email: Sent pricing for bamboo sheets/);
   assert.match(found, /reach: dana@bedbarn.com, dana.r@gmail.com, 973-555-0100/);
-  assert.match(String(await tools.contact_find!.run({ query: "Bed Barn" }, ctx)), /supplier of\) of Linen Hub|\(supplier of\) of Linen Hub/);
+  assert.match(words(await tools.contact_find!.run({ query: "Bed Barn" }, ctx)), /supplier of\) of Linen Hub|\(supplier of\) of Linen Hub/);
   await assert.rejects(tools.contact_note!.run({ who: "nobody@x.com", note: "hi" }, ctx), /No contact matches/);
 
   // It survives a restart, and deleting removes the links to it.

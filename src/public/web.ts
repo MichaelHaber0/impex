@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
 import { fetchPublic, fetchUrl } from "../tools/builtin/fetch-url.ts";
-import { webSearch } from "../tools/builtin/web-search.ts";
+import { createWebSearch } from "../tools/builtin/web-search.ts";
 
 /** A standard fetch for the search tool, through fetchPublic (private addresses refused; the egress proxy when set). */
 export const publicFetch: typeof fetch = async (input, init) => {
@@ -122,6 +122,8 @@ const searchInput = z.object({
   query: z.string().trim().min(1).max(200).describe("What to search for, in the user's words."),
   freshness: z.enum(["day", "week", "month", "year"]).optional(),
 }).strict();
+/** Never the agent search: its terms let it learn from what it is asked, and a public user's words are not for that. */
+const engines = createWebSearch({ encyclopedia: true });
 const readInput = z.object({ url: z.string().min(1).max(500).describe("A URL from a web_search result or that the user wrote.") }).strict();
 
 export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
@@ -142,7 +144,7 @@ export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
   async function find({ query, freshness }: z.infer<typeof searchInput>, ctx: ToolContext): Promise<{ text: string; urls: string[]; failed: boolean }> {
     const why = turn.leaks(query);
     if (why) throw new Error(why);
-    const out = await webSearch.run({ query, maxResults: 6, ...(freshness ? { freshness } : {}) }, ctxFor(ctx));
+    const out = await engines.run({ query, maxResults: 6, ...(freshness ? { freshness } : {}) }, ctxFor(ctx));
     const r = typeof out === "string" ? { text: out } : out;
     for (const u of r.urls ?? []) { try { turn.vouched.add(new URL(u).href); } catch { /* skip */ } }
     turn.tainted = true;
