@@ -15,7 +15,7 @@ import { createPlatform } from "../../src/public/platform.ts";
 import { documentText } from "../../src/public/media.ts";
 import { parsePlan } from "../../src/public/research.ts";
 import { webTools, WebTurn } from "../../src/public/web.ts";
-import { fileFrom, fileWish, safeName } from "../../src/public/files.ts";
+import { asksForFile, fileFrom, fileWish, safeName } from "../../src/public/files.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
 
 searchTiming.gapMs = 0;
@@ -286,6 +286,12 @@ test("E-1617: which words ask for a file, and what it is called", () => {
     ["compare them and send me a pdf", "pdf"], ["put it in a spreadsheet", "xlsx"], ["as an excel sheet pls", "xlsx"], ["write the report as a Word file", "docx"], ["give it to me as a document", "docx"], ["a PDF comparison report", "pdf"],
     ["summarize the pdf i sent and look up the rules", undefined], ["what does my pdf say about pets", undefined], ["find the best excel course", undefined], ["compare 3 pdf readers for mac", undefined], ["word on the street", undefined],
   ] as const) assert.equal(fileWish(words), kind, words);
+  // In the chat only a request makes one, never a question about files (E-1626).
+  for (const [words, kind] of [
+    ["what are the best 3 vacuums under $300, send a pdf", "pdf"], ["how do I make sourdough? put it in a pdf", "pdf"], ["plz write my cover letter. pdf format, send it as pdf", "pdf"], ["make me an excel budget", "xlsx"], ["i want the comparison in excel", "xlsx"], ["write a letter to my landlord and make it a word document", "docx"],
+    ["how do i merge two pdfs on mac", undefined], ["whats the best way to send a pdf", undefined], ["what's a docx", undefined], ["can i turn a word document into a pdf for free", undefined], ["the pdf is wrong, fix the price", undefined], ["did you get my pdf?", undefined], ["i sent you a pdf", undefined],
+    [`what does this ad want? ${"We walk dogs. ".repeat(45)}Send your CV as a PDF.`, undefined],
+  ] as const) assert.equal(asksForFile(words), kind, words);
   assert.equal(safeName("Research the 3 best budget robot vacuums (affordable models), compare their key specs", "pdf"), "Research the 3 best budget robot vacuums affordable models.pdf");
   assert.equal(fileFrom("# Robot vacuums compared\n\ntext", "pdf", "the job")!.name, "Robot vacuums compared.pdf");
   assert.equal(fileFrom("text", "docx", "The job")!.name, "The job.docx");
@@ -323,5 +329,5 @@ test("E-1460: when the engines refuse, a public user gets Wikipedia's articles, 
   const r = typeof out === "string" ? { text: out } : out;
   assert.match(r.text, /only Wikipedia articles[\s\S]*<\/web-data/);
   assert.ok(turn.vouched.has("https://en.wikipedia.org/wiki/Eiffel_Tower"), "it may be opened");
-  assert.deepEqual([...new Set(hosts)], ["html.duckduckgo.com", "www.bing.com", "en.wikipedia.org"]);
+  assert.deepEqual([...new Set(hosts)], ["html.duckduckgo.com", "www.bing.com", "mwmbl.org", "en.wikipedia.org"]);
 });

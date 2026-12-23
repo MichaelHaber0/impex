@@ -158,7 +158,8 @@ test("the person's own iPhone: set up by text, tested, an alarm set; the phone's
     return { text: "chat" };
   });
   await s.pair(alice); await s.pair(bob);
-  assert.match((await s.say(alice, "set an alarm for 7"))[0]!, /not connected.*Call iphone_setup/s);
+  assert.match((await s.say(alice, "set an alarm for 7"))[0]!, /not connected/);
+  assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /not connected.*Call iphone_setup/s, "the model is told the way; the person never reads a tool's inner name (E-1625)");
   const setupTexts = await s.say(alice, "connect my iPhone");
   assert.match(setupTexts[0]!, /iOS 27/); assert.match(setupTexts[1]!, /^Make a shortcut named IMPEX plan/);
   const turns = s.asked.length;

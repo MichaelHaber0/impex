@@ -9,7 +9,7 @@ import type { Tool } from "../tools/registry.ts";
 import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
 import type { Control } from "./control.ts";
 import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type SubmitResult } from "./feedback.ts";
-import { fileTools, TurnFiles, type TurnFile } from "./files.ts";
+import { asksForFile, fileFrom, fileTools, fileWish, TurnFiles, type TurnFile } from "./files.ts";
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
@@ -23,7 +23,7 @@ import { REMINDER_KIND, reminderTools, timerFor } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
-import { added, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, whatWasDone, withoutHandles, type Step } from "./closing.ts";
+import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -545,13 +545,15 @@ export class PlatformChat {
       let lookups = 0;
       let closing = false; // the rounds are used up: words only, from what the tools gave (E-1440)
       let written = "", goOns = 0, unfinished = false; // the parts so far of an answer longer than one call may write (E-1621)
+      const wants = o.voice ? undefined : bg ? (bg.files === false ? undefined : fileWish(bg.said)) : asksForFile(text); // the file IMPEX makes itself when no tool did (E-1626)
+      const madeNone = () => (files.files.length ? undefined : wants);
       for (let round = 0; ; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         if (!closing && round >= ROUNDS) {
           if (!steps.length || written) break;
           closing = true;
           round = ROUNDS;
-          messages.splice(0, messages.length, ...opening, { role: "user", text: closingRequest(text, steps, (x, max) => web.clip(x, max)) });
+          messages.splice(0, messages.length, ...opening, { role: "user", text: closingRequest(text, steps, (x, max) => web.clip(x, max), madeNone()) });
         }
         if (round >= ROUNDS + CLOSING_TRIES) break;
         // Enough read: the tools that act stay, so the file or the reminder that was asked for is still made.
@@ -595,7 +597,7 @@ export class PlatformChat {
         const adapter = this.providers(choice.candidate.provider);
         if (!adapter) { choice.settle({ tokens: 0, outcome: "unsent" }); failedProviders.add(choice.candidate.provider); continue; } // not connected on this server
         const plainOnly = !closing && (lastResort || !toolsOn);
-        const patient = bg || (Boolean(o.waited?.times) && !o.waited!.joined && this.now() - began < RETRY_PATIENT_MS);
+        const patient = bg || (((o.waited?.times && !o.waited.joined) || (closing && madeNone())) && this.now() - began < RETRY_PATIENT_MS);
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.${reopen ? NO_FILES_NOW : ""}`,
@@ -703,7 +705,16 @@ export class PlatformChat {
         const done = whatWasDone(steps);
         if (done) reply = `${done}\n\nI couldn't finish the rest of your message. Send me what's missing and I'll do it.`;
       }
-      reply = web.linked(shortened(withoutHandles(reply, steps), REPLY_CHARS), o.voice ? "speech" : "chat");
+      reply = withoutToolNames(withoutHandles(reply, steps), tools.specs().map((x) => x.name), bg ? `${bg.said}\n${text}` : text);
+      // A question back or a sentence is no document; what has a title or a table is one.
+      const kind = bg ? undefined : madeNone(), whole = kind && reply.length >= (closing ? 200 : /^(?:#{1,3} |\|)/m.test(reply) ? 300 : 700) ? asDocument(reply) : "";
+      const made = whole ? fileFrom(web.linked(whole, "document"), kind!, text) : undefined;
+      if (made) {
+        files.add(made);
+        did.add("make_document");
+        reply = `${inShort(whole)}\n\nThe whole of it is in ${made.name}.`;
+      }
+      reply = web.linked(shortened(reply, REPLY_CHARS), o.voice ? "speech" : "chat");
       if (unfinished && reply && !o.voice && !bg) reply = `${reply}\n\n${THE_REST}`;
       // What was deleted is said in the tool's own words, and the stored chat keeps only that it happened (E-1611).
       const told = forgets && forgot.says!(reply) ? whatWasDone(steps.filter((x) => x.call.name !== "forget_memory")) : reply;
@@ -716,7 +727,8 @@ export class PlatformChat {
       if (!reply && !previews.length) return refuse("no-answer");
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = [reply, ...previews].filter(Boolean).join("\n\n");
-      if (this.phones && !bg) for (const c of unbackedClaims(reply, did)) reply = `${reply}\n\n${c}`;
+      if (history.some((m) => m.role === "assistant" && m.text.includes("[Sent "))) did.add("make_document"); // it may speak of that one
+      if (!bg) for (const c of unbackedClaims(reply, did, Boolean(this.phones))) reply = `${reply}\n\n${c}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       const help = bg ? "" : helpLine(text);
       if (help && !namesHelpLine(reply)) reply = `${reply}\n\n${help}`;
