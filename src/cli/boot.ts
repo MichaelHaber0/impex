@@ -22,16 +22,16 @@ import { childEnv } from "../tools/builtin/pc.ts";
 import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
-import { SERVICE_RESTART_CODE, cleanEnv, installHelper, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
-import { createGuard, notTheCode } from "../self/guard.ts";
+import { SERVICE_RESTART_CODE, cleanEnv, installHelper, nextPort, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker, type UpdateMarker } from "../self/restart.ts";
+import { canListen, createGuard, notTheCode, type HealNote } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
 import { describeInterrupted, journalAsService, recoverInterrupted } from "../brain/open-tasks.ts";
 import type { TaskRecord } from "../brain/agent.ts";
 import { createResumeDesk } from "./resume.ts";
-import { RESTARTING } from "../shared/stopping.ts";
+import { RESTARTING, TURNED_AWAY_CODE } from "../shared/stopping.ts";
 import { stillRunning } from "../shared/running.ts";
 import { whileLocked } from "../shared/fs-retry.ts";
-import { lastSignOfLife, noteCrashes, noteFailedStart } from "./last-words.ts";
+import { lastSignOfLife, noteCrashes, noteFailedStart } from "../self/last-words.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "http";
@@ -77,18 +77,20 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
 /**
  * Self-restart (ADR-0029): report what the last restart did, keep a known-good copy of the restart helper,
  * and give the app the way to restart (it needs the local web server, whose /health the helper watches, or systemd).
+ * `marker`: what that restart left. `healed`: self-heal has put the last good code back since, and says so itself (E-1727).
  */
-function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | undefined, stop: () => void): void {
+function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | undefined, stop: () => void, marker: UpdateMarker | undefined, healed: boolean): void {
   const { dataDir } = a.config;
-  const marker = takeMarker(dataDir);
   if (marker?.rolledBack) {
     void a.notifier.notify(
       `I changed my own code ("${marker.note}") but the changed program did not start, so I put the previous code back and am running that. Restored: ${(marker.restored ?? []).join(", ") || "nothing"}.`,
       { title: "IMPEX: update undone", kind: "result" },
     ).catch(() => {});
   } else if (marker) {
-    self.journal.commit(marker.note);
-    void a.notifier.notify(`I restarted and am now running my updated code: ${marker.note}\nSay "undo your last change" to put the previous code back.`, { title: "IMPEX updated itself", kind: "result" }).catch(() => {});
+    const changed = self.journal.pending().length > 0;
+    self.journal.commit(healed ? `${marker.note} (did not start: self-heal put the last good code back)` : marker.note);
+    if (changed && !healed) void a.notifier.notify(`I restarted and am now running my updated code: ${marker.note}\nSay "undo your last change" to put the previous code back.`, { title: "IMPEX updated itself", kind: "result" }).catch(() => {});
+    else if (!healed) void a.notifier.notify(`I restarted and am back. ${marker.note}`.trim(), { title: "IMPEX restarted", kind: "result" }).catch(() => {});
   }
   const how = marker ? relaunchNote(marker) : undefined;
   if (how) {
@@ -100,6 +102,14 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
   const service = restartMode() === "service"; // under systemd: exit and let it start IMPEX again
   if (!service && (port === undefined || !entry)) return;
   let restarting = false;
+  /** Whatever still holds the process open (a request that does not end) gets a few seconds; the log says that it ended (E-1729). */
+  const end = (code: number) => {
+    stop();
+    setTimeout(() => {
+      a.logger.info("stopped", { why: "asked to restart; something still held it open after 8 s" });
+      process.exit(code);
+    }, 8_000).unref();
+  };
   a.setRestarter(async (note) => {
     if (restarting) return "A restart is already under way.";
     restarting = true;
@@ -109,13 +119,13 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
       await wait(1_500);
       if (service || port === undefined || !entry) {
         process.exitCode = SERVICE_RESTART_CODE;
-        stop();
-        setTimeout(() => process.exit(SERVICE_RESTART_CODE), 8_000).unref(); // whatever still holds the process open
-        return;
+        return end(SERVICE_RESTART_CODE);
       }
-      startRelauncher({ pid: process.pid, at: new Date().toISOString(), port, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env: cleanEnv() }, helper);
-      stop();
-      setTimeout(() => process.exit(0), 8_000).unref(); // whatever still holds the process open
+      const env = cleanEnv();
+      let next = port;
+      try { next = nextPort(env, path.join(self.root, ".env")); } catch { /* it cannot be read at the moment: the start will say so */ }
+      startRelauncher({ pid: process.pid, at: new Date().toISOString(), port: next, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env }, helper);
+      end(0);
     })();
     return "Restarting in a moment. The chat window reconnects by itself, and I will say there when I am back on the new code.";
   });
@@ -229,9 +239,11 @@ export interface HeldLock { pid: number; startedAt?: string }
  * wiped saved reminders). Takes data/impex.lock, replacing one left by a process that is gone; returns its release.
  * `onLeft` is told about a lock that was left behind: that run was cut off, it did not end by itself.
  */
-export function takeLock(dataDir: string, pid: number = process.pid, name = "impex.lock", onLeft?: (held: HeldLock) => void): () => void {
+export function takeLock(dataDir: string, pid: number = process.pid, name = "impex.lock", onLeft?: (held: HeldLock) => void, alive: (pid: number, since?: number) => boolean = stillRunning): () => void {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, name);
+  const read = () => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } };
+  let left: HeldLock | undefined;
   for (let attempt = 0; ; attempt++) {
     try {
       const fd = fs.openSync(file, "wx");
@@ -239,11 +251,13 @@ export function takeLock(dataDir: string, pid: number = process.pid, name = "imp
       fs.closeSync(fd);
       break;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) throw e;
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 5) throw e;
+      if (!read()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_000); // made a moment ago: its text follows
+      const text = read();
       let held: number | undefined;
       let startedAt: string | undefined;
       try {
-        const data = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown; startedAt?: unknown };
+        const data = JSON.parse(text) as { pid?: unknown; startedAt?: unknown };
         held = Number(data.pid);
         if (typeof data.startedAt === "string") startedAt = data.startedAt;
       } catch { /* unreadable: stale */ }
@@ -252,13 +266,16 @@ export function takeLock(dataDir: string, pid: number = process.pid, name = "imp
       // without its exit handler, and Windows soon gives that pid to another program. The same happens without a
       // reboot when IMPEX was killed (E-1551): stillRunning compares when the program under that pid began.
       const beforeBoot = since < Date.now() - os.uptime() * 1000 - 5_000;
-      if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && stillRunning(held, since)) {
+      if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && alive(held, since)) {
         throw new AlreadyRunning(`IMPEX is already running (pid ${held}); use self_restart or /reset instead of starting another copy.`);
       }
-      whileLocked(() => fs.rmSync(file, { force: true })); // Windows: a scanner may hold it for a moment
-      if (held && Number.isSafeInteger(held)) onLeft?.({ pid: held, ...(startedAt ? { startedAt } : {}) });
+      // That question takes a second on Windows. Another start may have cleared the same lock away meanwhile and taken it: only
+      // the text this start has judged is removed (E-1712).
+      const gone = whileLocked(() => { if (read() !== text) return false; fs.rmSync(file, { force: true }); return true; }); // Windows: a scanner may hold it for a moment
+      if (gone && held && Number.isSafeInteger(held)) left = { pid: held, ...(startedAt ? { startedAt } : {}) };
     }
   }
+  if (left) onLeft?.(left);
   return () => {
     try {
       if ((JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown }).pid === pid) fs.rmSync(file, { force: true });
@@ -282,11 +299,12 @@ export function takeTelegramLock(token: string, dir: string = process.env.IMPEX_
 }
 
 /**
- * Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. `onRefused`: this
- * start was turned away for a reason outside the code (IMPEX runs already, the port is taken, the disk is full; E-1550).
- * `onCrash`: an error nobody caught is about to end the program.
+ * Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error, one of its own when this start
+ * was turned away for a reason `outside` the code (IMPEX runs already, the port is taken, the disk is full; E-1550, E-1720).
+ * `onCrash`: an error nobody caught is about to end the program. `freePort`: the port the guard has asked for already, before any of
+ * this code was loaded.
  */
-export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void; onRefused?: (reason: string) => void; onCrash?: (e: unknown) => void } = {}): Promise<void> {
+export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: number | undefined; onRunning?: (app: App) => void; onFailed?: (reason: string, outside: boolean) => void; onCrash?: (e: unknown) => void } = {}): Promise<void> {
   loadEnvFile(".env");
   loadStoredKeys();
   let app: App | undefined;
@@ -303,6 +321,9 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     const lastSign = lastSignOfLife(dataDir); // before this start writes to the log itself
     release = takeLock(dataDir, process.pid, "impex.lock", (held) => { cutOff = held; });
     process.once("exit", release); // also when a restart ends the process with process.exit
+    // Before anything else: the window starts IMPEX again every minute while the port is taken, and each of those starts brought up the
+    // tool servers, waited 15 s for them and took up tasks first (E-1716).
+    if (config.secrets.apiToken && (!only || only === "http") && hooks.freePort !== config.apiPort) await canListen(config.apiPort);
     app = createApp(config);
     const a = app;
     noteCrashes(a.logger, { onCrash: hooks.onCrash });
@@ -378,7 +399,17 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     void mcpWork.then(() => desk.start()); // after the tool servers answered, as before (E-1045)
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
-    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING));
+    const marker = a.self && takeMarker(config.dataDir);
+    let healed: HealNote | undefined;
+    // It healed itself (ADR-0065): say so once.
+    try {
+      healed = createGuard({ root: path.resolve(import.meta.dirname, "../.."), dataDir: config.dataDir }).takeNote();
+      if (healed) {
+        a.logger.warn("self_healed", { reason: healed.reason, broken: healed.broken });
+        void a.notifier.notify(`My code failed to start twice after a change (${marker?.note ? `"${marker.note}"; ` : ""}${healed.reason.slice(0, 160)}), so I put back the last version that worked. I'm running on it now. The broken version is saved in ${healed.broken} if you want it looked at.`, { title: "IMPEX fixed itself", kind: "message" }).catch(() => {});
+      }
+    } catch { /* never in the way of starting */ }
+    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed));
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
     nightlyTests(a);
     dailyModelScout(a);
@@ -450,23 +481,18 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       void a.connections.refresh().catch(() => { /* logged by the manager; never in the way */ });
     }, 60_000).unref();
     hooks.onRunning?.(a);
-    // It healed itself (ADR-0065): say so once.
-    try {
-      const healed = createGuard({ root: path.resolve(import.meta.dirname, "../.."), dataDir: a.config.dataDir }).takeNote();
-      if (healed) {
-        a.logger.warn("self_healed", { reason: healed.reason, broken: healed.broken });
-        void a.notifier.notify(`My code failed to start twice after a change (${healed.reason.slice(0, 160)}), so I put back the last version that worked. I'm running on it now. The broken version is saved in ${healed.broken} if you want it looked at.`, { title: "IMPEX fixed itself", kind: "message" }).catch(() => {});
-      }
-    } catch { /* never in the way of starting */ }
     await done;
     a.logger.info("stopped", { why: ac.signal.aborted ? "asked to stop or restart" : "nothing left to run" });
   } catch (e) {
     noteFailedStart(app?.logger, dataDir, e, e instanceof AlreadyRunning);
-    if (e instanceof AlreadyRunning || notTheCode(e)) hooks.onRefused?.(e instanceof Error ? e.message : String(e));
+    const outside = e instanceof AlreadyRunning || notTheCode(e, path.resolve(dataDir), hooks.freePort);
+    process.exitCode = outside ? TURNED_AWAY_CODE : 1;
+    const said = e instanceof Error ? e.message : String(e);
+    const detail = (app?.logger.redact(said) ?? said).split("\n")[0]!.slice(0, 300);
+    hooks.onFailed?.(`${e instanceof Error ? e.name : "Error"}: ${detail}`, outside);
     // Plain words first (ADR-0103); the technical line is for whoever helps, with any key in it blanked out.
     console.error(`\n${explainLines(e)}`);
-    if (!(e instanceof ConfigError)) console.error(`  (Technical detail: ${(app?.logger.redact(e instanceof Error ? e.message : String(e)) ?? (e instanceof Error ? e.message : String(e))).split("\n")[0]!.slice(0, 300)})`);
-    process.exitCode = 1;
+    if (!(e instanceof ConfigError)) console.error(`  (Technical detail: ${detail})`);
   } finally {
     ac.abort(RESTARTING); // stop anything that did start
     app?.close();

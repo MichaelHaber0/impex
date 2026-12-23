@@ -11,10 +11,14 @@ const SHORT = 300;
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const nameOf = (e: unknown): string => (e instanceof Error ? (e.name && e.name !== "Error" ? e.name : e.constructor.name) : typeof e);
 
-/** The first place in IMPEX's own code on the stack ("src/photon/channel.ts:212"), else the first place there is. */
+/**
+ * The first place in IMPEX's own code on the stack ("src/photon/channel.ts:212"), else the first place there is. Code that
+ * cannot be loaded is no place on the stack: Node names it on a line above the error ("file:///.../src/brain/agent.ts:12").
+ */
 export function placeOf(e: unknown): string | undefined {
   if (!(e instanceof Error) || !e.stack) return undefined;
-  const places = [...e.stack.matchAll(/(?:file:\/\/)?([^\s()]+\.(?:ts|mts|cts|js|mjs|cjs)):(\d+):\d+/g)].map((m) => ({ file: m[1]!.replace(/\\/g, "/"), line: m[2]! }));
+  const unloadable = /^(?:file:\/\/)?(\S.*\.(?:ts|mts|cts|js|mjs|cjs)):(\d+)\r?\n/.exec(e.stack);
+  const places = unloadable ? [{ file: unloadable[1]!.replace(/\\/g, "/"), line: unloadable[2]! }] : [...e.stack.matchAll(/(?:file:\/\/)?([^\s()]+\.(?:ts|mts|cts|js|mjs|cjs)):(\d+):\d+/g)].map((m) => ({ file: m[1]!.replace(/\\/g, "/"), line: m[2]! }));
   const own = places.find((p) => !p.file.includes("/node_modules/") && !p.file.startsWith("node:"));
   const at = own ?? places[0];
   return at ? `${at.file.replace(/^.*\/(?=(?:src|test|scripts|evals|node_modules)\/)/, "")}:${at.line}` : undefined;
@@ -41,7 +45,21 @@ export function noteFailedStart(logger: Logger | undefined, dataDir: string, e: 
   } catch { /* the folder itself may be what is wrong */ }
 }
 
-/** When the run before this one last wrote to its log. */
+/** When the run before this one last wrote to its log. Starts that failed since then wrote there too: they are not its life (E-1713). */
 export function lastSignOfLife(dataDir: string): string | undefined {
-  try { return fs.statSync(path.join(dataDir, "log.jsonl")).mtime.toISOString(); } catch { return undefined; }
+  try {
+    const fd = fs.openSync(path.join(dataDir, "log.jsonl"), "r");
+    try {
+      const size = fs.fstatSync(fd).size;
+      const tail = Buffer.alloc(Math.min(size, 1024 * 1024)); // three days of a start every minute that fails
+      fs.readSync(fd, tail, 0, tail.length, size - tail.length);
+      for (const line of tail.toString("utf8").split("\n").reverse()) {
+        try {
+          const { ts, event } = JSON.parse(line) as { ts?: unknown; event?: unknown };
+          if (typeof ts === "string" && event !== "start_failed" && event !== "start_refused") return ts;
+        } catch { /* cut off */ }
+      }
+    } finally { fs.closeSync(fd); }
+  } catch { /* no log yet */ }
+  return undefined;
 }

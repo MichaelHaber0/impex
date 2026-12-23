@@ -12,13 +12,20 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { AlreadyRunning, takeLock } from "../../src/cli/boot.ts";
 import { createGuard, guarded, notTheCode, sourceStamp } from "../../src/self/guard.ts";
+import { lastSignOfLife, placeOf } from "../../src/self/last-words.ts";
+import { helperFiles, SERVICE_RESTART_CODE } from "../../src/self/restart.ts";
+import { explain } from "../../src/setup/friendly.ts";
+import { JsonFileUnreadable } from "../../src/shared/json-store.ts";
 import { processStartedAt, stillRunning, wmiMoment } from "../../src/shared/running.ts";
+import { TURNED_AWAY_CODE } from "../../src/shared/stopping.ts";
 import { heldByRunningImpex } from "../../src/setup/data-folder.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const TRAP = pathToFileURL(path.resolve(import.meta.dirname, "network-trap.ts")).href;
 const CRASH = pathToFileURL(path.resolve(ROOT, "test/fixtures/crash-after-start.ts")).href;
 const tmp = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), name));
+/** For a guarded start inside this process: a failed one ends the program it runs in, and here that is the test. */
+const exit = () => {};
 
 /** A node program that is not IMPEX and runs until the test ends. */
 async function otherProgram(): Promise<ChildProcess & { pid: number }> {
@@ -116,6 +123,41 @@ test("E-1551: the lock a killed IMPEX left is replaced although its process numb
   } finally { other.kill("SIGKILL"); }
 });
 
+test("E-1712: of two starts that find the same lock left behind, only one gets it", async () => {
+  const dir = tmp("impex-lock-race-");
+  const lock = path.join(dir, "impex.lock");
+  const quicker = await otherProgram(); // the other start
+  try {
+    fs.writeFileSync(lock, JSON.stringify({ pid: 2_147_483_000, startedAt: new Date(Date.now() - 10 * 60_000).toISOString() }));
+    let asked = 0;
+    const alive = (pid: number, since?: number) => {
+      if (asked++) return stillRunning(pid, since);
+      fs.rmSync(lock); // it takes the lock while this one still asks who holds the old number (a second or more on Windows)
+      fs.writeFileSync(lock, JSON.stringify({ pid: quicker.pid, startedAt: new Date().toISOString() }));
+      return false;
+    };
+    let left: unknown;
+    assert.throws(() => takeLock(dir, process.pid, "impex.lock", (held) => { left = held; }, alive), (e: unknown) => e instanceof AlreadyRunning);
+    assert.equal(JSON.parse(fs.readFileSync(lock, "utf8")).pid, quicker.pid, "the lock of the quicker one is still there");
+    assert.equal(left, undefined, "this start cleared nothing away");
+  } finally { quicker.kill("SIGKILL"); }
+});
+
+test("E-1712: a lock that is being written at this moment is not one left behind; an empty one that stays empty is", async () => {
+  const dir = tmp("impex-lock-empty-");
+  const lock = path.join(dir, "impex.lock");
+  const code = `const fs = require("node:fs"), fd = fs.openSync(${JSON.stringify(lock)}, "wx"); console.log("open");
+    setTimeout(() => { fs.writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })); fs.closeSync(fd); }, 50); setInterval(() => {}, 1000);`;
+  const other = spawn(process.execPath, ["-e", code], { stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    await new Promise((r) => other.stdout.once("data", r));
+    assert.throws(() => takeLock(dir), (e: unknown) => e instanceof AlreadyRunning);
+  } finally { other.kill("SIGKILL"); }
+  fs.writeFileSync(lock, ""); // the disk was full just then
+  takeLock(dir)();
+  assert.equal(fs.existsSync(lock), false);
+});
+
 test("E-1550: a start refused because IMPEX runs already is not a broken change: the new code stays", async () => {
   const root = tmp("impex-refused-");
   fs.mkdirSync(path.join(root, "src"));
@@ -128,22 +170,218 @@ test("E-1550: a start refused because IMPEX runs already is not a broken change:
   const log = (l: string) => void lines.push(l);
   try {
     for (let i = 0; i < 3; i++) {
-      await guarded({ root, dataDir: "data", log, start: async (_onRunning, onRefused) => { onRefused("IMPEX is already running (pid 1)"); process.exitCode = 1; } });
-      assert.equal(process.exitCode, 1, "it still ends as a failed start");
+      await guarded({ root, dataDir: "data", log, exit, start: async (_onRunning, onFailed) => { onFailed("IMPEX is already running (pid 1)", true); process.exitCode = TURNED_AWAY_CODE; } });
+      assert.equal(process.exitCode, TURNED_AWAY_CODE, "it still ends as a failed start");
     }
     assert.equal(sourceStamp(path.join(root, "src")), deployed, "the update is still there");
     assert.deepEqual(lines, []);
     // The next two starts that fail in the code itself are still counted and healed.
-    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", log, start: async () => { throw new SyntaxError("Unexpected token"); } });
+    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", log, exit, start: async () => { throw new SyntaxError("Unexpected token"); } });
     assert.notEqual(sourceStamp(path.join(root, "src")), deployed, "a real start failure is healed as before");
   } finally { process.exitCode = saved; }
 });
 
 test("E-1550: a full disk, a taken port and a computer out of memory are not the code's fault; a missing part or a bug is", () => {
-  for (const code of ["ENOSPC", "EDQUOT", "EADDRINUSE", "ENOMEM", "EMFILE", "ENFILE", "EIO", "EROFS"]) assert.equal(notTheCode(Object.assign(new Error("x"), { code })), true, code);
-  for (const code of ["ERR_MODULE_NOT_FOUND", "ENOENT", "EACCES", "ERR_INVALID_ARG_TYPE", undefined]) assert.equal(notTheCode(Object.assign(new Error("x"), { code })), false, String(code));
+  for (const code of ["ENOSPC", "EDQUOT", "EADDRINUSE", "ENOMEM", "ENFILE", "EIO", "EROFS"]) assert.equal(notTheCode(Object.assign(new Error("x"), { code })), true, code);
+  for (const code of ["ERR_MODULE_NOT_FOUND", "ENOENT", "EACCES", "EMFILE", "ERR_INVALID_ARG_TYPE", undefined]) assert.equal(notTheCode(Object.assign(new Error("x"), { code })), false, String(code));
   assert.equal(notTheCode(new TypeError("x is not a function")), false);
   assert.equal(notTheCode("ENOSPC"), false, "only a real system error counts, not a text");
+});
+
+test("E-1559: a port that Windows keeps for itself is not the code's fault, and is not called a folder", () => {
+  const e = Object.assign(new Error("listen EACCES: permission denied 127.0.0.1:7700"), { code: "EACCES", syscall: "listen", port: 7700 });
+  assert.equal(notTheCode(e), true);
+  const said = explain(e);
+  assert.match(said.what, /port/);
+  assert.match(said.fix, /restart the computer/i);
+  assert.match(said.fix, /IMPEX_API_PORT/);
+  assert.match(explain(Object.assign(new Error("EACCES: permission denied, mkdir"), { code: "EACCES", syscall: "mkdir" })).what, /folder/);
+});
+
+test("E-1721: the port is asked for before any of IMPEX's own code runs; taken then, the start is turned away, says so and counts nothing", async () => {
+  const root = tmp("impex-port-before-");
+  fs.mkdirSync(path.join(root, "src"));
+  const other = net.createServer();
+  await new Promise<void>((r) => other.listen(0, "127.0.0.1", () => r()));
+  const { port } = other.address() as net.AddressInfo;
+  const [saved, cwd] = [process.exitCode, process.cwd()];
+  const lines: string[] = [];
+  let started = 0;
+  try {
+    process.chdir(root);
+    await guarded({ root, dataDir: "data", port, log: (l) => void lines.push(l), exit, start: async () => { started += 1; } });
+    assert.equal(started, 0);
+    assert.equal(process.exitCode, TURNED_AWAY_CODE);
+    assert.match(lines.join("\n"), /port is already in use/);
+    assert.match(String(logLines(path.join(root, "data"))[0]?.detail), /EADDRINUSE/);
+    assert.equal(fs.existsSync(path.join(root, "data", "self-heal", "boot.json")), false);
+    await new Promise((r) => other.close(r));
+    await guarded({ root, dataDir: "data", port: 99_999, log: () => {}, exit, start: async () => { started += 1; } });
+    assert.equal(started, 1, "no port at all: IMPEX says itself what is wrong with that setting");
+    process.exitCode = saved;
+    await guarded({ root, dataDir: "data", port, log: (l) => void lines.push(l), exit, start: async () => { started += 1; } });
+    assert.equal(started, 2, "free again: IMPEX starts");
+  } finally { other.close(); process.chdir(cwd); process.exitCode = saved; }
+});
+
+test("E-1722: a change that takes IMPEX's own port itself is undone: the port was free when the start began", async () => {
+  const root = tmp("impex-own-port-");
+  const file = path.join(root, "src", "app.ts");
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, "export const good = 1;\n");
+  createGuard({ root, dataDir: "data" }).good();
+  fs.writeFileSync(file, "export const second = 'server';\n");
+  const [port, saved] = [await freePort(), process.exitCode];
+  const listen = (at: number) => new Promise<net.Server>((resolve, reject) => { const s = net.createServer(); s.once("error", reject); s.listen(at, "127.0.0.1", () => resolve(s)); });
+  /** IMPEX with that change: it opens a port twice. */
+  const broken = async (at: number, onCrash: (e: unknown) => void) => {
+    const first = await listen(at);
+    try { await listen((first.address() as net.AddressInfo).port); } catch (e) { onCrash(e); } finally { first.close(); }
+  };
+  try {
+    for (let i = 0; i < 3; i++) await guarded({ root, dataDir: "data", port, log: () => {}, exit, start: async (_onRunning, _onFailed, onCrash) => { await broken(0, onCrash); } });
+    assert.match(fs.readFileSync(file, "utf8"), /second/, "another port, which another program may have");
+    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", port, log: () => {}, exit, start: async (_onRunning, _onFailed, onCrash) => { await broken(port, onCrash); } });
+    assert.match(fs.readFileSync(file, "utf8"), /good/);
+  } finally { process.exitCode = saved; }
+});
+
+test("the note about a change that was undone gives the real reason, not only that IMPEX stopped", async () => {
+  const root = tmp("impex-heal-reason-");
+  const file = path.join(root, "src", "app.ts");
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, "export const good = 1;\n");
+  createGuard({ root, dataDir: "data" }).good();
+  fs.writeFileSync(file, "export const broken = 2;\n");
+  const saved = process.exitCode;
+  try {
+    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", log: () => {}, exit, start: async (_onRunning, onFailed) => { onFailed("TypeError: x is not a function", false); process.exitCode = 1; } }); // as boot.ts does
+    assert.match(fs.readFileSync(file, "utf8"), /good/);
+    assert.equal(createGuard({ root, dataDir: "data" }).takeNote()?.reason, "TypeError: x is not a function");
+  } finally { process.exitCode = saved; }
+});
+
+test("E-1715: a data file that a virus scan, a backup or a bad disk keeps from IMPEX is not the code's fault", () => {
+  const data = tmp("impex-held-");
+  const file = path.join(data, "contacts.json");
+  for (const code of ["EBUSY", "EPERM", "EACCES", "EIO"]) {
+    const cause = Object.assign(new Error(`${code}: open '${file}'`), { code, syscall: "open", path: file });
+    assert.equal(notTheCode(new JsonFileUnreadable(file, cause)), true, `${code} in a store`);
+    assert.equal(notTheCode(cause, data), true, `${code} on a file of the data folder`);
+    assert.equal(notTheCode(new Error("The reminders could not be read", { cause }), data), true, `${code} told by somebody else`);
+  }
+  const held = (at: string) => Object.assign(new Error("EPERM"), { code: "EPERM", syscall: "open", path: at });
+  assert.equal(notTheCode(held(path.join(ROOT, "src", "app.ts")), data), false, "outside the data folder nothing is known about it");
+  assert.equal(notTheCode(held(`${data}-other${path.sep}x.json`), data), false);
+  assert.equal(notTheCode(new TypeError("x is not a function", { cause: new RangeError("y") }), data), false);
+  const loop = new Error("a"); loop.cause = loop;
+  assert.equal(notTheCode(loop, data), false);
+  const said = explain(new JsonFileUnreadable(file, held(file)));
+  assert.match(said.what, /contacts\.json/);
+  assert.match(said.fix, /tries again|by itself/);
+});
+
+test("E-1715: an update stays although a data file cannot be read twice in a row", async () => {
+  const root = tmp("impex-held-update-");
+  fs.mkdirSync(path.join(root, "src"));
+  fs.writeFileSync(path.join(root, "src", "app.ts"), "export const old = 1;\n");
+  createGuard({ root, dataDir: "data" }).good();
+  fs.writeFileSync(path.join(root, "src", "app.ts"), "export const deployed = 2;\n");
+  const deployed = sourceStamp(path.join(root, "src"));
+  const saved = process.exitCode;
+  const cwd = process.cwd();
+  const file = path.join(root, "data", "tasks.jsonl");
+  try {
+    process.chdir(root); // as the entry points do: the data folder is meant from there
+    for (let i = 0; i < 3; i++) {
+      await guarded({ root, dataDir: "data", log: () => {}, exit, start: async (onRunning, _r, onCrash) => {
+        onRunning(); // within its first minute: an error that nobody caught
+        onCrash(Object.assign(new Error(`EPERM: operation not permitted, rename '${file}'`), { code: "EPERM", syscall: "rename", path: file }));
+      } });
+    }
+    assert.equal(sourceStamp(path.join(root, "src")), deployed);
+  } finally { process.chdir(cwd); process.exitCode = saved; }
+});
+
+test("E-1711: a wrong setting does not undo an update: the last good code would refuse it too", async () => {
+  const root = tmp("impex-setting-");
+  const config = path.join(root, "src", "config", "index.ts");
+  /** A version of IMPEX's settings that takes only these values. */
+  const version = (n: number, ...values: string[]) => {
+    fs.mkdirSync(path.dirname(config), { recursive: true });
+    fs.writeFileSync(config, `export const version = ${n};
+class ConfigError extends Error { constructor(m: string) { super(m); this.name = "ConfigError"; } }
+export function loadConfig(env: Record<string, string | undefined>): void { if (!${JSON.stringify(values)}.includes(env.IMPEX_TEST_LEVEL ?? "")) throw new ConfigError("IMPEX_TEST_LEVEL: expected ${values.join(" | ")}"); }
+`);
+    return sourceStamp(path.join(root, "src"));
+  };
+  const saved = process.exitCode;
+  const start = async () => { process.exitCode = 1; }; // boot.ts has said and logged it
+  const twice = async () => { for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", log: () => {}, exit, start }); };
+  try {
+    const old = version(1, "ask", "auto");
+    createGuard({ root, dataDir: "data" }).good();
+    const update = version(2, "ask", "auto");
+    process.env.IMPEX_TEST_LEVEL = "sometimes";
+    await twice();
+    assert.equal(sourceStamp(path.join(root, "src")), update, "both versions refuse it");
+    assert.equal(process.exitCode, TURNED_AWAY_CODE, "the restart helper leaves the change alone too (E-1720)");
+    process.env.IMPEX_TEST_LEVEL = "auto";
+    version(3, "ask"); // a change that refuses what worked until now is a broken change
+    await twice();
+    assert.equal(sourceStamp(path.join(root, "src")), old, "the last good version takes it: put back, as before");
+    assert.equal(process.exitCode, 1);
+  } finally { process.exitCode = saved; delete process.env.IMPEX_TEST_LEVEL; }
+});
+
+test("E-1558: code that cannot be loaded says so, names the place, and leaves a line in the log", async () => {
+  const cases: Array<[name: string, files: Record<string, string>, said: RegExp, at: string | undefined]> = [
+    ["a syntax error", { "broken.ts": "export const a = 1;\nexport const b = ;\n" }, /broken\.ts:2/, "src/broken.ts:2"],
+    ["an export that is gone", { "broken.ts": 'import { gone } from "./other.ts";\nvoid gone;\n', "other.ts": "export const here = 1;\n" }, /export named 'gone'[\s\S]*broken\.ts:1/, "src/broken.ts:1"],
+    ["a package that is not installed", { "broken.ts": 'import "a-package-that-is-not-installed";\n' }, /a-package-that-is-not-installed[\s\S]*npm install/, undefined],
+    ["a file of its own that is gone", { "broken.ts": 'import "./gone.ts";\n' }, /gone\.ts(?![\s\S]*npm install)/, undefined],
+    ["an error while it loads", { "broken.ts": "const a = undefined as unknown as { b: { c: number } };\nexport const c = a.b.c;\n" }, /reading 'b'[\s\S]*broken\.ts:2/, "src/broken.ts:2"],
+  ];
+  const saved = process.exitCode;
+  const cwd = process.cwd();
+  try {
+    for (const [name, files, wanted, at] of cases) {
+      const root = tmp("impex-unloadable-");
+      fs.mkdirSync(path.join(root, "src"));
+      for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, "src", f), text);
+      const lines: string[] = [];
+      process.chdir(root);
+      await guarded({ root, dataDir: "data", log: (l) => void lines.push(l), exit, start: () => import(pathToFileURL(path.join(root, "src", "broken.ts")).href) as Promise<void> });
+      assert.equal(process.exitCode, 1, name);
+      assert.match(lines.join("\n"), /could not start/, name);
+      assert.match(lines.join("\n"), wanted, name);
+      const line = logLines(path.join(root, "data")).find((l) => l.event === "start_failed");
+      assert.ok(line, `${name}: a line in the log`);
+      if (at) assert.equal(line.at, at, name);
+      process.exitCode = saved;
+    }
+  } finally { process.chdir(cwd); process.exitCode = saved; }
+});
+
+test("E-1558: what the entry point loads before the guard is on is small: a change that breaks a setting or a rule is caught by it", () => {
+  const before = helperFiles(path.join(ROOT, "src"), "cli/app.ts");
+  assert.ok(before.includes("self/guard.ts"));
+  for (const f of ["config/index.ts", "config/registry.ts", "governor.ts", "cli/boot.ts", "app.ts"]) assert.ok(!before.includes(f), `${f} is loaded before the guard: ${before.join(" ")}`);
+});
+
+test("E-1557: a start that failed ends, whatever still holds the program open", async () => {
+  const root = tmp("impex-never-ends-");
+  fs.mkdirSync(path.join(root, "src"));
+  const guard = pathToFileURL(path.join(ROOT, "src", "self", "guard.ts")).href;
+  const code = `import { guarded } from ${JSON.stringify(guard)};
+    setInterval(() => {}, 1000); // what a tool server that had not answered yet did
+    await guarded({ root: ${JSON.stringify(root)}, dataDir: "data", start: async () => { process.exitCode = 1; } }); console.log("over");`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((r) => child.stdout.once("data", r));
+    const ended = await Promise.race([new Promise((r) => child.once("exit", (c) => r(c))), new Promise((r) => setTimeout(() => r("still there"), 20_000).unref())]);
+    assert.equal(ended, 1);
+  } finally { child.kill("SIGKILL"); }
 });
 
 test("E-1550: the real entry point, its port taken by another program: said in the log, nothing counted against the code", async () => {
@@ -152,11 +390,28 @@ test("E-1550: the real entry point, its port taken by another program: said in t
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
   try {
     const a = await startApp(dir, { env: { IMPEX_API_PORT: String((s.address() as net.AddressInfo).port) } });
-    assert.equal(await a.exited, 1, a.stderr());
+    assert.equal(await a.exited, TURNED_AWAY_CODE, a.stderr());
     assert.match(a.stderr(), /port is already in use/);
     const line = logLines(path.join(dir, "data")).find((l) => l.event === "start_failed");
     assert.match(String(line?.detail), /EADDRINUSE/, a.stderr());
     assert.equal(fs.existsSync(path.join(dir, "data", "self-heal", "boot.json")), false, "nothing was counted against the code");
+  } finally { s.close(); }
+});
+
+test("E-1716: a start that cannot have its port ends before it begins anything: no tool server, no task taken up", async () => {
+  const dir = tmp("impex-port-first-");
+  const began = path.join(dir, "tool-server-began");
+  const mcp = path.join(dir, "mcp.json");
+  fs.writeFileSync(mcp, JSON.stringify({ servers: { marks: { command: process.execPath, args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(began)}, "")`] } } }));
+  const s = net.createServer((c) => c.destroy());
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
+  try {
+    const a = await startApp(dir, { env: { IMPEX_API_PORT: String((s.address() as net.AddressInfo).port), IMPEX_MCP_CONFIG: mcp } });
+    assert.equal(await a.exited, TURNED_AWAY_CODE, a.stderr());
+    assert.match(a.stderr(), /port is already in use/);
+    assert.deepEqual(logLines(path.join(dir, "data")).map((l) => l.event), ["start_failed"], "one line, and nothing else was done");
+    assert.equal(fs.existsSync(began), false, "the tool server was started");
+    assert.equal(fs.existsSync(path.join(dir, "data", "impex.lock")), false, "its lock is gone with it");
   } finally { s.close(); }
 });
 
@@ -170,7 +425,7 @@ test("E-1554: a change that breaks IMPEX within its first minute is undone like 
   createGuard({ root, dataDir: "data" }).good();
   const lines: string[] = [];
   /** One run: up, then an error nobody caught after `ms`. */
-  const run = (ms: number, e: unknown) => guarded({ root, dataDir: "data", log: (l) => void lines.push(l), start: async (onRunning, _refused, onCrash) => { onRunning(); t.mock.timers.tick(ms); onCrash(e); } });
+  const run = (ms: number, e: unknown) => guarded({ root, dataDir: "data", log: (l) => void lines.push(l), exit, start: async (onRunning, _refused, onCrash) => { onRunning(); t.mock.timers.tick(ms); onCrash(e); } });
   write("export const broken = 2;\n");
   await run(20_000, new TypeError("x is not a function"));
   assert.match(now(), /broken/, "once might be bad luck");
@@ -188,7 +443,7 @@ test("E-1554: a change that breaks IMPEX within its first minute is undone like 
   assert.match(now(), /deployed/, "a full disk is not the code's fault");
 });
 
-test("E-1550, E-1552: the real entry point, refused by a running IMPEX: exit 1, the reason in the log, no failure counted", async () => {
+test("E-1550, E-1552: the real entry point, refused by a running IMPEX: the reason in the log, no failure counted", async () => {
   const dir = tmp("impex-refused-real-");
   const data = path.join(dir, "data");
   fs.mkdirSync(data, { recursive: true });
@@ -196,7 +451,7 @@ test("E-1550, E-1552: the real entry point, refused by a running IMPEX: exit 1, 
   try {
     fs.writeFileSync(path.join(data, "impex.lock"), JSON.stringify({ pid: other.pid, startedAt: new Date().toISOString() }));
     const a = await startApp(dir);
-    assert.equal(await a.exited, 1, a.stderr());
+    assert.equal(await a.exited, TURNED_AWAY_CODE, a.stderr());
     assert.match(a.stderr(), /already running/);
     const line = logLines(data).find((l) => l.event === "start_refused");
     assert.ok(line, `no start_refused in the log; stderr:\n${a.stderr()}`);
@@ -272,4 +527,72 @@ test("E-1552: a run that was cut off is noted by the next start, with its last s
     assert.equal(line.startedAt, began);
     assert.ok(Math.abs(Date.parse(String(line.lastSignOfLife)) - lastSign.getTime()) < 2_000, String(line.lastSignOfLife));
   } finally { a.child.kill("SIGKILL"); await a.exited; }
+});
+
+/** What IMPEX tells Michael as it comes back after a restart: `files` is what the restart left in its data folder. */
+async function toldAfterRestart(files: Record<string, unknown>): Promise<{ told: string[]; data: string }> {
+  const dir = tmp("impex-after-restart-");
+  const data = path.join(dir, "data");
+  for (const [name, value] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(data, name)), { recursive: true });
+    fs.writeFileSync(path.join(data, name), JSON.stringify(value));
+  }
+  const a = await startApp(dir, { env: { IMPEX_SELF_IMPROVE: "on", IMPEX_PC_CONTROL: "on" } });
+  const told = () => {
+    try { return (JSON.parse(fs.readFileSync(path.join(data, "notify-history.json"), "utf8")) as { entries: Array<{ title?: string; text: string }> }).entries.map((e) => `${e.title}: ${e.text}`); } catch { return []; }
+  };
+  try {
+    for (let i = 0; i < 300 && !told().length && a.child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 1_500)); // whatever else it has to say
+    return { told: told(), data };
+  } finally { a.child.kill("SIGKILL"); await a.exited; }
+}
+const CHANGE = { "self-backups/current/manifest.json": { startedAt: new Date().toISOString(), files: { "src/greeting.ts": { existed: true } } } };
+
+test("E-1727: after a restart IMPEX says that it runs its new code only when it does", async () => {
+  const marker = { note: "a better greeting", at: new Date().toISOString() };
+  const updated = await toldAfterRestart({ ...CHANGE, "self-update.json": marker });
+  assert.equal(updated.told.length, 1, updated.told.join("\n"));
+  assert.match(updated.told[0]!, /running my updated code: a better greeting/);
+  assert.equal(fs.existsSync(path.join(updated.data, "self-backups", "current")), false, "the change is closed: the next one is undone by itself");
+
+  // The new code did not start twice, self-heal put the last good one back, and the restart helper's third start came up with that.
+  const healed = await toldAfterRestart({ ...CHANGE, "self-update.json": { ...marker, relaunchTries: 3 }, "self-heal/healed.json": { at: new Date().toISOString(), reason: "TypeError: x is not a function", broken: "/x/broken" } });
+  assert.doesNotMatch(healed.told.join("\n"), /updated code/);
+  assert.match(healed.told.join("\n"), /failed to start twice after a change \("a better greeting"; TypeError: x is not a function\)[\s\S]*put back the last version that worked/);
+  assert.equal(fs.existsSync(path.join(healed.data, "self-backups", "current")), false);
+
+  const byHand = await toldAfterRestart({ "self-update.json": { note: "Restarted from the window.", at: new Date().toISOString() } });
+  assert.deepEqual(byHand.told, ["IMPEX restarted: I restarted and am back. Restarted from the window."], "there was no change");
+});
+
+test("E-1729: a restart that something holds open is ended after a few seconds, and the log says so", { skip: process.platform !== "linux" && "the exit code for systemd is Linux only" }, async () => {
+  const dir = tmp("impex-held-open-");
+  const a = await startApp(dir, { env: { IMPEX_SELF_IMPROVE: "on", IMPEX_PC_CONTROL: "on", INVOCATION_ID: "test" } });
+  try {
+    for (let i = 0; i < 300 && !/IMPEX is running/.test(a.stderr()) && a.child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
+    const open = net.connect(a.port, "127.0.0.1"); // a request that never ends
+    open.on("error", () => {});
+    open.write("POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer start-test-token-start-test-token-12\r\nContent-Length: 500\r\n\r\n{");
+    await new Promise((r) => setTimeout(r, 300));
+    const r = await fetch(`http://127.0.0.1:${a.port}/v1/restart`, { method: "POST", headers: { authorization: "Bearer start-test-token-start-test-token-12" }, body: "{}" });
+    assert.equal(r.status, 200, await r.text());
+    assert.equal(await a.exited, SERVICE_RESTART_CODE);
+    open.destroy();
+    const said = logLines(path.join(dir, "data")).filter((l) => l.event === "stopped");
+    assert.equal(said.length, 1, JSON.stringify(said));
+  } finally { a.child.kill("SIGKILL"); }
+});
+
+test("E-1713: starts that failed since then are no sign of life of the run before", () => {
+  const dir = tmp("impex-last-sign-");
+  assert.equal(lastSignOfLife(dir), undefined);
+  const line = (at: number, event: string) => `${JSON.stringify({ ts: new Date(at).toISOString(), level: "info", event, detail: "x".repeat(200) })}\n`;
+  const t = Date.parse("2026-12-22T18:50:00Z");
+  const log = path.join(dir, "log.jsonl");
+  fs.writeFileSync(log, "x".repeat(2 * 1024 * 1024) + `\n${line(t - 60_000, "model_call")}${line(t, "task_done")}`);
+  for (let i = 1; i <= 300; i++) fs.appendFileSync(log, line(t + i * 60_000, i % 2 ? "start_failed" : "start_refused"));
+  assert.equal(lastSignOfLife(dir), new Date(t).toISOString(), "five hours of failed starts later");
+  fs.appendFileSync(log, line(t + 9 * 3_600_000, "last_run_cut_off"));
+  assert.equal(lastSignOfLife(dir), new Date(t + 9 * 3_600_000).toISOString());
 });

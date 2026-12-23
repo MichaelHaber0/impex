@@ -8,11 +8,13 @@ const root = path.resolve(import.meta.dirname, "../..");
 // .env first, as `npm run app` does (E-88): with IMPEX_DATA_DIR only in .env, the guard's notes went to <root>/data
 // while IMPEX used the other folder (after a move off OneDrive, that recreated data/ there).
 loadEnvFile(path.join(root, ".env"));
+const port = process.env.IMPEX_API_TOKEN?.trim() ? Number(process.env.IMPEX_API_PORT) || 7700 : undefined; // no sign-in code: no HTTP API
 await guarded({
   root,
   dataDir: process.env.IMPEX_DATA_DIR ?? "./data",
-  start: async (onRunning, onRefused, onCrash) => {
+  port,
+  start: async (onRunning, onFailed, onCrash) => {
     const { runInterfaces } = await import("./boot.ts"); // imported here, so even code that cannot load is caught
-    await runInterfaces(undefined, { onRunning: () => onRunning(), onRefused, onCrash });
+    await runInterfaces(undefined, { freePort: port, onRunning: () => onRunning(), onFailed, onCrash });
   },
 });

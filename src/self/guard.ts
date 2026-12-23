@@ -6,20 +6,44 @@
 // Michael what happened. Node built-ins only: nothing a broken change can break.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { TURNED_AWAY_CODE } from "../shared/stopping.ts";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export interface HealNote { at: string; reason: string; broken: string }
 
 interface BootState { failures: number; lastFailure?: string }
 
-/** Full disk, taken port, no memory or handles left, a disk that fails: older code meets the same (E-1550). */
-const THE_COMPUTER = new Set(["ENOSPC", "EDQUOT", "EADDRINUSE", "ENOMEM", "EMFILE", "ENFILE", "EIO", "EROFS"]);
+/** Full disk, taken port, no memory left, a disk that fails: older code meets the same (E-1550). Not EMFILE: too many files open in IMPEX itself. */
+const THE_COMPUTER = new Set(["ENOSPC", "EDQUOT", "EADDRINUSE", "ENOMEM", "ENFILE", "EIO", "EROFS"]);
 
-/** Whether this error comes from the computer IMPEX runs on, so that putting older code back would not help. */
-export function notTheCode(e: unknown): boolean {
-  return e instanceof Error && THE_COMPUTER.has(String((e as NodeJS.ErrnoException).code));
+/** What Windows says of a file that a virus scan, a backup or a sync client holds. */
+const HELD = new Set(["EBUSY", "EPERM", "EACCES"]);
+
+/**
+ * Whether this error comes from the computer IMPEX runs on, so that putting older code back would not help. Also a port the
+ * system keeps for itself (Windows: Hyper-V, WSL and Docker reserve ranges, E-1559), and a data file somebody else holds or
+ * that cannot be read (E-1715), which a store tells with the real error as its cause. `freePort`: IMPEX's own port, which nobody
+ * had when this start began. When it is taken now, a change to IMPEX took it, and older code would help (E-1722).
+ */
+export function notTheCode(e: unknown, dataDir?: string, freePort?: number): boolean {
+  if (!(e instanceof Error)) return false;
+  const { code, syscall, path: file, port } = e as NodeJS.ErrnoException & { port?: number };
+  if (freePort !== undefined && port === freePort && syscall === "listen") return false;
+  if (THE_COMPUTER.has(String(code)) || e.name === "JsonFileUnreadable") return true;
+  if (code === "EACCES" && syscall === "listen") return true;
+  if (HELD.has(String(code)) && dataDir !== undefined && file !== undefined && !path.relative(dataDir, file).startsWith("..") && !path.isAbsolute(path.relative(dataDir, file))) return true;
+  return e.cause !== e && notTheCode(e.cause, dataDir, freePort);
 }
+
+/** Throws what opening this port would throw: another program has it, or Windows keeps it for itself. */
+export const canListen = (port: number): Promise<void> => new Promise((resolve, reject) => {
+  const s = net.createServer();
+  s.once("error", reject);
+  s.listen(port, "127.0.0.1", () => s.close(() => resolve()));
+});
 
 /** A fingerprint of every file under src: names, sizes and contents. */
 export function sourceStamp(srcDir: string): string {
@@ -89,6 +113,19 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
       write(stateFile, { failures: 0 } satisfies BootState);
       return "restored";
     },
+    /**
+     * Whether the last good version refuses these settings as well: then a setting is wrong, and undoing an update would not
+     * help (E-1711). When that version cannot be asked, the code stays the suspect.
+     */
+    async refusesSettings(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+      try {
+        const old = (await import(pathToFileURL(path.join(good, "config", "index.ts")).href)) as { loadConfig(env: NodeJS.ProcessEnv): unknown };
+        old.loadConfig(env);
+        return false;
+      } catch (e) {
+        return e instanceof Error && e.name === "ConfigError";
+      }
+    },
     /** Once per heal: what happened, for Michael. */
     takeNote(): HealNote | undefined {
       const n = read<HealNote>(noteFile);
@@ -101,24 +138,29 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
 /**
  * Run IMPEX under the guard: `start` imports and runs it (a dynamic import, so even a change that breaks loading
  * is caught). `onRunning` is called once it is up; after a minute of running, its source becomes the last good one.
- * `onRefused` is called when the start was turned away for a reason outside the code (IMPEX runs already, its port is
- * taken, the disk is full): that is no failure of the code, and counting it put the old code back over an update after
+ * `onFailed` is called with the reason when the start failed. `outside`: it was turned away for a reason outside the code (IMPEX
+ * runs already, the disk is full): that is no failure of the code, and counting it put the old code back over an update after
  * two clicks on the icon (E-1550). `onCrash` is called when an error nobody caught is about to end IMPEX: within the
  * first minute that is as much a broken change as a start that fails, and nothing else would ever undo it (E-1554).
+ * `port` is asked for before any of IMPEX's own code is loaded: taken then, another program has it, and a start that would fail in the
+ * end begins nothing (E-1716, E-1721). A start that failed ends the program (`exit`): it is started again only once it is gone, and a
+ * tool server that was still connecting could hold it open for ever (E-1557).
  */
 export async function guarded(o: {
-  root: string; dataDir: string; log?: (line: string) => void;
-  start: (onRunning: () => void, onRefused: (reason: string) => void, onCrash: (e: unknown) => void) => Promise<void>;
+  root: string; dataDir: string; port?: number | undefined; log?: (line: string) => void; exit?: (code: number) => void;
+  start: (onRunning: () => void, onFailed: (reason: string, outside: boolean) => void, onCrash: (e: unknown) => void) => Promise<void>;
 }): Promise<void> {
   const guard = createGuard(o);
+  const data = path.resolve(o.dataDir); // where IMPEX itself has it
   const log = o.log ?? ((l: string) => console.error(l));
   let up = false;
-  let settled = false; // this run is judged: it was good for a minute, or it was refused, or it is counted
+  let settled = false; // this run is judged: it was good for a minute, or it was turned away, or it is counted
+  let reason = "";
   const words = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
-  const failed = (reason: string) => {
+  const failed = (why: string) => {
     settled = true;
     try {
-      const r = guard.failed(reason);
+      const r = guard.failed(why);
       if (r === "restored") log("Self-heal: IMPEX failed to start twice with changed code, so the last good version of its code was put back. It starts again now.");
     } catch (e) {
       log(`Self-heal failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -128,14 +170,42 @@ export async function guarded(o: {
     up = true;
     setTimeout(() => { settled = true; try { if (guard.good()) log("Self-heal: this code is now the last good version."); } catch (e) { log(`Self-heal: could not save the last good version (${e instanceof Error ? e.message : String(e)}).`); } }, 60_000).unref();
   };
-  const onCrash = (e: unknown) => { if (!settled && !notTheCode(e)) failed(words(e)); };
-  let reason = "";
+  const onFailed = (why: string, outside: boolean) => { reason = why; settled ||= outside; };
+  const onCrash = (e: unknown) => { if (!settled && !notTheCode(e, data, o.port)) failed(words(e)); };
+
+  // A port that is no port at all is a wrong setting: IMPEX says so itself.
+  const taken = o.port === undefined ? undefined : await canListen(o.port).then(() => undefined, (e: NodeJS.ErrnoException) => (e.syscall === "listen" ? e : undefined));
+  if (taken) {
+    process.exitCode = TURNED_AWAY_CODE;
+    settled = true;
+    try {
+      (await import("./last-words.ts")).noteFailedStart(undefined, data, taken, false);
+      log(`\n${(await import("../setup/friendly.ts")).explainLines(taken)}\n  (Technical detail: ${taken.message})`);
+    } catch { log(`\nIMPEX could not start: ${taken.message}`); }
+    return;
+  }
   try {
-    await o.start(onRunning, () => { settled = true; }, onCrash);
+    await o.start(onRunning, onFailed, onCrash);
   } catch (e) {
+    // `start` says and logs what goes wrong in it. What it throws is code that cannot even be loaded: nobody said so yet (E-1558).
     reason = words(e);
     process.exitCode = 1;
+    log(`\nIMPEX could not start: a part of its own code cannot be loaded.\n  ${reason}`);
+    try {
+      const { noteFailedStart, placeOf } = await import("./last-words.ts"); // imported here: it may be the part that is broken
+      const at = placeOf(e);
+      if (at) log(`  In ${at}.`);
+      noteFailedStart(undefined, data, e, false);
+    } catch { /* said above */ }
+    log(/^Cannot find package /.test(e instanceof Error ? e.message : "")
+      ? "  What to do: run \"npm install\" in the IMPEX folder once."
+      : "  What to do: nothing yet. When a change broke it, IMPEX puts the last version that worked back after the second failed start.");
   }
-  if (up || settled || process.exitCode !== 1) return;
-  failed(reason || "IMPEX stopped before it was running");
+  if (up || (process.exitCode !== 1 && process.exitCode !== TURNED_AWAY_CODE)) return;
+  setTimeout(() => (o.exit ?? ((code) => process.exit(code)))(Number(process.exitCode)), 3_000).unref();
+  if (!settled && await guard.refusesSettings()) {
+    settled = true;
+    process.exitCode = TURNED_AWAY_CODE;
+  }
+  if (!settled) failed(reason || "IMPEX stopped before it was running");
 }

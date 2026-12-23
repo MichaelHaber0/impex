@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { LOADED_FROM_FILES } from "../config/env-file.ts";
+import { LOADED_FROM_FILES, loadEnvFile } from "../config/env-file.ts";
 
 export interface RestartJob {
   pid: number;
@@ -68,6 +68,16 @@ export function cleanEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined && !LOADED_FROM_FILES.has(k) && k !== "IMPEX_RELAUNCH") out[k] = v;
   return out;
+}
+
+/**
+ * The port the next start will answer on, read as that start reads it: `env`, then the .env file as it is now. It may name another one
+ * since this IMPEX began, and the helper that watched the old port ended the new IMPEX every 90 s (E-1723).
+ */
+export function nextPort(env: Record<string, string>, file: string): number {
+  const next: Record<string, string | undefined> = { ...env };
+  loadEnvFile(file, next);
+  return Number(next.IMPEX_API_PORT) || 7700;
 }
 
 /** The helper and every local module it imports at run time (type-only imports are erased), relative to src/. */

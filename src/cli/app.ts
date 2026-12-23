@@ -5,9 +5,10 @@ import { loadStoredKeys } from "../config/keys.ts";
 import { guarded } from "../self/guard.ts";
 import { ensureFirstRun } from "../setup/first-run.ts";
 import { finishPendingDataMove } from "../setup/data-folder.ts";
-import { explainLines } from "../setup/friendly.ts";
+import { TURNED_AWAY_CODE } from "../shared/stopping.ts";
 import { openImpexWindow } from "../desktop/launch.ts";
 export { appBrowser } from "../desktop/launch.ts";
+// Nothing else is imported up here: what loads before the guard below is on, a broken change to it is not caught (E-1558).
 
 process.chdir(path.resolve(import.meta.dirname, "../..")); // the icon may start us from anywhere
 // First start (ADR-0103): a copy that was never set up makes its own .env (a private sign-in code, the recommended
@@ -16,7 +17,7 @@ try {
   const first = ensureFirstRun(".env");
   if (first.created || first.added.length) console.log("First start: IMPEX set itself up. It needs no keys to begin; the window shows you where to add a free one.");
 } catch (e) {
-  console.error(`Could not make the .env file. ${explainLines(e)}`);
+  console.error(`Could not make the .env file. ${(await import("../setup/friendly.ts")).explainLines(e)}`);
 }
 loadEnvFile(".env");
 loadStoredKeys();
@@ -39,8 +40,10 @@ async function alreadyRunning(): Promise<boolean> {
 }
 
 if (!token) {
-  console.error("IMPEX has no sign-in code and could not make one. Run once: npm run setup");
-  process.exitCode = 1;
+  const why = "IMPEX has no sign-in code and could not make one.";
+  console.error(`${why} Run once: npm run setup`);
+  (await import("../self/last-words.ts")).noteFailedStart(undefined, process.env.IMPEX_DATA_DIR ?? "./data", new Error(why), false);
+  process.exitCode = TURNED_AWAY_CODE;
 } else if (await alreadyRunning()) {
   openWindow();
 } else {
@@ -52,9 +55,10 @@ if (!token) {
   await guarded({
     root: path.resolve(import.meta.dirname, "../.."),
     dataDir: process.env.IMPEX_DATA_DIR ?? "./data",
-    start: async (onRunning, onRefused, onCrash) => {
+    port,
+    start: async (onRunning, onFailed, onCrash) => {
       const { runInterfaces } = await import("./boot.ts");
-      await runInterfaces(undefined, { onRefused, onCrash, onRunning: () => { onRunning(); openWindow(); } });
+      await runInterfaces(undefined, { freePort: port, onFailed, onCrash, onRunning: () => { onRunning(); openWindow(); } });
     },
   });
 }

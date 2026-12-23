@@ -7,10 +7,11 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { realDeps, relaunch, RETRY_WAITS_MS, type RelaunchDeps, type Started } from "../../src/cli/relaunch.ts";
-import { relaunchNote, type UpdateMarker } from "../../src/self/restart.ts";
+import { nextPort, relaunchNote, type UpdateMarker } from "../../src/self/restart.ts";
+import { TURNED_AWAY_CODE } from "../../src/shared/stopping.ts";
 
-/** A scripted world: each start either comes up or exits at once; `upAlready` is a copy someone else started. */
-function world(o: { outcomes: Array<"up" | "exits">; restored?: string[]; oldAliveFor?: number; upAlready?: boolean; reused?: boolean }) {
+/** A scripted world: each start comes up, exits at once, is turned away or hangs; `upAlready` is a copy someone else started. */
+function world(o: { outcomes: Array<"up" | "exits" | "turned away" | "hangs">; restored?: string[]; oldAliveFor?: number; upAlready?: boolean; reused?: boolean }) {
   let oldChecks = 0;
   let up = Boolean(o.upAlready);
   const starts: Started[] = [];
@@ -24,7 +25,7 @@ function world(o: { outcomes: Array<"up" | "exits">; restored?: string[]; oldAli
     sleep: async (ms) => void slept.push(ms),
     start() {
       const outcome = o.outcomes[starts.length] ?? "exits";
-      const child: Started = { exitCode: outcome === "up" ? null : 1, pid: 1000 + starts.length };
+      const child: Started = { exitCode: { up: null, hangs: null, exits: 1, "turned away": TURNED_AWAY_CODE }[outcome], pid: 1000 + starts.length };
       starts.push(child);
       if (outcome === "up") up = true;
       return child;
@@ -66,6 +67,32 @@ test("when nothing comes up: roll back if there is a change set, and in every ca
   const back = world({ outcomes: ["exits", "exits", "exits", "exits", "up"], restored: ["src/app.ts"] });
   assert.equal(await relaunch({ pid: 1 }, back.d), "rolled-back");
   assert.deepEqual(back.marker, { rolledBack: true, restored: ["src/app.ts"] });
+});
+
+test("E-1720: starts turned away for a reason outside the code (a taken port, a wrong setting) do not undo the change", async () => {
+  const away = "turned away" as const;
+  const w = world({ outcomes: [away, away, away, away, "up"], restored: ["src/app.ts"] });
+  let undone = 0;
+  const { restore } = w.d;
+  w.d.restore = () => { undone += 1; return restore(); };
+  assert.equal(await relaunch({ pid: 1 }, w.d), "failed");
+  assert.equal(undone, 0, "older code would be turned away as well");
+  assert.deepEqual(w.marker, { relaunchFailed: true, relaunchTries: 4 }, "the next start hears of it");
+  assert.match(w.lines.join("\n"), /outside the code[\s\S]*restart over: failed$/);
+  for (const other of ["exits", "hangs"] as const) {
+    const mixed = world({ outcomes: [away, away, other, away, "up"], restored: ["src/app.ts"] });
+    assert.equal(await relaunch({ pid: 1 }, mixed.d), "rolled-back", `one of them ${other}: that may be the change`);
+  }
+});
+
+test("E-1723: a restart waits for IMPEX at the port that .env names now, not at the one it had when it began", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-next-port-")), ".env");
+  assert.equal(nextPort({}, file), 7700, "no .env: the port IMPEX takes by itself");
+  fs.writeFileSync(file, "IMPEX_API_TOKEN=x\nIMPEX_API_PORT=7800\n");
+  assert.equal(nextPort({ PATH: "x" }, file), 7800);
+  assert.equal(nextPort({ IMPEX_API_PORT: "7900" }, file), 7900, "a port given from outside counts more, as in every start");
+  fs.writeFileSync(file, Buffer.from("\ufeffIMPEX_API_PORT=7801\r\n", "utf16le"));
+  assert.equal(nextPort({}, file), 7801, "as Windows' editors save it");
 });
 
 test("an old process that will not end is stopped before the new one starts", async () => {
