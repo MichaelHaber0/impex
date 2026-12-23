@@ -2,7 +2,7 @@
 // Deterministic, outside the model: it reads the runtime's facts (the plan, the step records' evidence, the gates)
 // and never the model's account of itself. Every reason it gives is recorded on the task, so a task that did not end
 // "done" says why, and a test can hold each rule on its own.
-import { OPEN_STATUSES, satisfied, uncoveredRequirements, type Plan, type PlanStep } from "./plan.ts";
+import { looksUp, OPEN_STATUSES, satisfied, uncoveredRequirements, type Plan, type PlanStep } from "./plan.ts";
 
 export type IncompleteReason =
   | "open_steps" // a plan step is pending or in progress
@@ -22,6 +22,8 @@ export interface CompletionFacts {
   plan?: Plan;
   /** The request in its own words, to tell a step it names from one the model added. */
   objective?: string;
+  /** The request dictated its message or reminder, and a tool did it (`dictatedActionDone`). */
+  dictatedDone?: boolean;
   /** An action with noReplay ran and did not confirm its outcome. */
   unconfirmedAction: boolean;
   /** The deterministic answer check (sources, claims) found a problem. */
@@ -46,12 +48,14 @@ const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|m
 
 /**
  * The plan steps given up with work left undone. Not among them (E-1590): a step the model skipped because the case it was
- * planned for did not come up, and a commit or push in a request that names no version control. A requirement of the request
- * and a step that was tried and failed always count.
+ * planned for did not come up, and a commit or push in a request that names no version control; and a look-up, skipped or
+ * failed, before a message or reminder he dictated and a tool then did (E-1607). A requirement of the request and any other
+ * step that was tried and failed always count.
  */
-export function givenUp(plan: Plan | undefined, objective: string | undefined): PlanStep[] {
+export function givenUp(plan: Plan | undefined, objective: string | undefined, dictatedDone = false): PlanStep[] {
+  const notNeeded = (s: PlanStep) => dictatedDone && !s.req?.length && looksUp(s.title);
   const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || (KEEPS_IN_GIT.test(s.title) && objective !== undefined && !NAMES_GIT.test(objective)));
-  return (plan?.steps ?? []).filter((s) => s.status === "failed" || (s.status === "skipped" && !nothingLost(s)));
+  return (plan?.steps ?? []).filter((s) => (s.status === "failed" || (s.status === "skipped" && !nothingLost(s))) && !notNeeded(s));
 }
 
 export interface Completion {
@@ -63,7 +67,7 @@ export function decideCompletion(f: CompletionFacts): Completion {
   const reasons: IncompleteReason[] = [];
   const steps = f.plan?.steps ?? [];
   if (steps.some((s) => OPEN_STATUSES.has(s.status))) reasons.push("open_steps");
-  if (givenUp(f.plan, f.objective).length) reasons.push("steps_failed_or_skipped");
+  if (givenUp(f.plan, f.objective, f.dictatedDone).length) reasons.push("steps_failed_or_skipped");
   if (f.plan && steps.some((s) => s.status === "superseded" && !satisfied(f.plan!, s.title))) reasons.push("replacement_unfinished");
   if (uncoveredRequirements(f.plan).length) reasons.push("requirement_uncovered");
   if (f.unconfirmedAction) reasons.push("action_unconfirmed");

@@ -108,6 +108,29 @@ export function askedActionUndone(objective: string, successfulSteps: readonly A
   return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
+// A message whose words and address he gave ("Email bob@x.test that we meet at 3"), or a reminder whose time he gave.
+const HIS_WORDS = /\b(?:that|saying|to say)\s+\S/i, HIS_ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d\s().-]{6,}\d/;
+const HIS_REMINDER = /\bremind me\b[^.!?\n]*\s(?:to|that)\s+\S/i;
+const HIS_TIME = /\b(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m|\d{1,2}:\d{2}|at \d{1,2}|noon|midnight|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:\d+|an?) (?:minute|hour|day|week|month)s?)\b/i;
+// Something in it has to be found out first: a second instruction to look, words that stand for what he does not say, or where to read it.
+const TO_FIND_OUT = new RegExp([
+  /(?:^|[.!?;:,\n]|\b(?:and|then|also|but|please|first)\b)\W*(?:find|locate|look|search|read|open|get|fetch|collect|gather|identify|list|compare|research|analy[sz]e|calculate|compute|determine|check|verify|see|pick|choose|count|extract)\b/,
+  /\b(?:current(?:ly)?|latest|newest|whether|who|whose|what|which|where|how (?:much|many|long|far)|attach\w*|enclos\w*|here(?:['’]s| is| are))\b/,
+  /\b(?:in|from|on|per|by|of|see)\s+(?:my|our|the|his|her|their|your)\s+(?:\w+\s+){0,2}(?:calendar|inbox|mailbox|e-?mails?|contacts?|notes?|files?|folder|documents?|docs?|spreadsheet|sheet|crm|records?|website|site|page|list|thread)\b/,
+].map((r) => r.source).join("|"), "i");
+
+/**
+ * The request dictates its message or reminder (the words, and the address or the time) and a tool did it. Whatever the model
+ * wanted to look up first was not needed for it (E-1607). In doubt false: an address or a fact he did not give was needed.
+ */
+export function dictatedActionDone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  if (objective.length > 2000) return false; // pasted text, not a sentence he dictates
+  const message = HIS_WORDS.test(objective) && HIS_ADDRESS.test(objective);
+  const reminder = HIS_REMINDER.test(objective) && HIS_TIME.test(objective) && !/\b(?:before|after|until|once|when)\b/i.test(objective);
+  return (message || reminder) && !TO_FIND_OUT.test(objective)
+    && askedActions.some(({ ask }) => ask.test(objective)) && !askedActionUndone(objective, successfulSteps);
+}
+
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
 export function claimsAskedAction(objective: string, answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
   const reply = answer.trim();

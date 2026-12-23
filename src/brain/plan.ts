@@ -317,6 +317,8 @@ const CHANGING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(
 
 /** A step that looks something up or works it out: whatever a result showed can be its finding. */
 const LOOKING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:find|locate|look|search|read|open|load|get|fetch|collect|gather|identify|list|compare|research|profile|analy[sz]e|calculate|compute|determine|decide|choose|pick|count|extract|examine|explore|understand)\b/i;
+/** The same for a step that is judged by its title alone; "Check with Dana" and "Check that it was sent" are no look-ups. */
+export const looksUp = (title: string): boolean => LOOKING_STEP.test(title) || /^\W*(?:\d+[.)]\s*)?check(?!\s+(?:with|that)\b)/i.test(title);
 /** A step whose product is the model's own words: they are in what the task then made of them. */
 const WORDS_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:translate|draft|compose|outline|rewrite|rephrase|reword|brainstorm)\b/i;
 /** A step that checks earlier work, or reaches somebody else: the result of another step never shows that it happened. */

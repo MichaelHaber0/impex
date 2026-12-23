@@ -171,3 +171,23 @@ test("E-1603: an answer with a wrong weekday goes back once with the right one, 
   assert.equal(still.r.messages.at(-1)!.text, still.r.text);
   assert.equal(still.calls.length, 2);
 });
+
+// ---------------------------------------------------------------- E-1607: the mail was sent word for word, and the task was "incomplete"
+
+test("E-1607: a dictated mail that went out is a done task though the look into the calendar was given up", async () => {
+  const calendar: Tool<any> = { name: "google_calendar_events", description: "Events.", risk: "read_only", input: z.object({}).strict(), run: async () => { throw new Error("The calendar is not connected."); } };
+  const mail: Tool<any> = { name: "email_send", description: "Send a mail.", risk: "consequential", noReplay: true, input: z.object({ to: z.string(), subject: z.string(), body: z.string() }).strict(), run: async (i: { to: string }) => `Sent to ${i.to}.` };
+  const plan = (look: string, send: string) => ({ steps: [
+    { title: "Find the meeting details (which meeting, current schedule)", status: look, note: "the calendar cannot be read" },
+    { title: "Send the email to bob@example.test", status: send, note: "email_send says it is sent" },
+  ] });
+  const { r } = await job("Email bob@example.test that our meeting moves to Thursday at 3pm.", () => [calendar, mail], [
+    uses("a", "update_plan", plan("in_progress", "pending")),
+    uses("b", "google_calendar_events", {}),
+    uses("c", "email_send", { to: "bob@example.test", subject: "Our meeting", body: "Our meeting moves to Thursday at 3pm." }),
+    uses("d", "update_plan", plan("skipped", "done")),
+    { reply: "Sent to bob@example.test: the meeting moves to Thursday at 3pm. I could not read the calendar." },
+  ]);
+  assert.deepEqual([r.record.status, r.record.incomplete], ["done", undefined]);
+  assert.deepEqual(r.notices, []);
+});

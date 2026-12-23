@@ -20,7 +20,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -1350,14 +1350,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (open.length && plan && keep && !problem && evidence.ok) openNow = closeStepsFromRecord(open);
         if (openNow.length && plan) notices.push(`Plan not finished: ${describeOpen(openNow, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
-        const closedWithExceptions = givenUp(plan, objective).length > 0;
+        const dictatedDone = dictatedActionDone(objective, actionReceipts);
+        const closedWithExceptions = givenUp(plan, objective, dictatedDone).length > 0;
         const unconfirmedAction = unconfirmedActionNow();
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
         if (unconfirmedAction) notices.push("An attempted action has an unconfirmed outcome.");
         if (problem) notices.push(problem);
         // The completion controller (ADR-0125): one deterministic decision from the runtime's facts, reasons recorded.
         const completion = decideCompletion({
-          ...(plan ? { plan } : {}), objective, unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
+          ...(plan ? { plan } : {}), objective, dictatedDone, unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
           appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
           ...(deliverables.length ? { deliverableOk: askingHim || deliverables.every((d) => !d.problems.length) } : {}),
         });
@@ -1715,7 +1716,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const deliverables = deliverablesOf();
         const asking = draft.trim().length < 600 && /\?\s*$/.test(draft.trim());
         settled = decideCompletion({
-          plan: plan!, objective, unconfirmedAction: unconfirmedActionNow(), answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: true, cutOff: false,
+          plan: plan!, objective, dictatedDone: dictatedActionDone(objective, actionReceipts), unconfirmedAction: unconfirmedActionNow(), answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: true, cutOff: false,
           appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
           ...(deliverables.length ? { deliverableOk: asking || deliverables.every((d) => !d.problems.length) } : {}),
         }).done;
