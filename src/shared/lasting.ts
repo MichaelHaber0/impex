@@ -10,6 +10,8 @@ interface Matter {
   asks?: string;
   /** The question itself. */
   asked?: RegExp;
+  /** What they only tell, and it matters for that too: "my head is killing me". */
+  told?: RegExp;
   /** More words that make a taste one of this kind ("I hate cilantro"). */
   things?: string;
   /** Says it all by itself. */
@@ -35,21 +37,25 @@ const MATTERS: Record<Topic, Matter> = {
   },
   place: { asks: "weather forecast nearby local delivery neighborhood", fact: /\b(?:i|we)(?:'?m|'?re| am| are)? (?:just |recently )?(?:live|living|moved|moving|based|staying) (?:in|to|at|near|on)\b|\b(?:my|our) (?:new |home )?address\b|\bhometown\b|\bhome base\b/i },
   work: {
-    asked: /\bwhere (?:do|did) i work\b|\bwho do i work for\b|\bmy (?:job|work|profession|occupation|employer|company|career)\b|\bwhat do i do(?: for (?:a living|work)| all day)?\s*[?!.]*$/i,
-    fact: new RegExp(`\\bi(?:'ve| have)? (?:also |currently |still |now )?work(?:ed)? (?:as|at|for|in|with)\\b|\\bi(?:'?m| am) (?:currently |now )?working (?:as|at|for)\\b|\\bmy (?:job|profession|occupation|company|business|employer) (?:is|makes|sells|does)\\b|\\bi(?:'?m| am) (?:an? |the |head |in )?(?:[\\w-]+ ){0,2}${TRADE}\\b|\\bi (?:teach|study)\\b|\\b(?:i|we) (?:run|own|founded|manage|opened|started|have) (?:an?|the|my|our|two|three) (?:[\\w'-]+ ){0,3}${FIRM}\\b|\\bi(?:'?m| am) (?:self[- ]employed|retired|unemployed|studying)\\b|\\bi(?:'ve| have)? (?:just )?(?:got|found|started|landed|took|have) (?:an?|my|the) (?:[\\w-]+ ){0,3}(?:job|gig|internship)\\b`, "i"),
+    asked: /\bwhere (?:do|did) i work\b|\bwho do i work for\b|\bmy (?:job|work|profession|occupation|employer|company|career)\b|\bwhat do i do(?: for (?:a living|work)| all day)?\s*[?!.]*$|\bwho(?:'?s| is|)? work(?:s|ing) (?:for|with) (?:me|us)\b|\b(?:my|our) (?:team|crew|staff|employees|workers|guys)\b/i,
+    fact: new RegExp(`\\bi(?:'ve| have)? (?:also |currently |still |now )?work(?:ed)? (?!best|better|hard)(?:[\\w-]+ ){0,3}(?:as|at|for|in|with)\\b|\\b(?:it'?s|we'?re|there'?s) (?:just |only )?(?:me and|(?:two|three|four|five|six|seven|\\d+) of us)\\b|\\b(?:my|our) (?:team|crew|staff|employees|workers|guys)\\b|\\bi(?:'?m| am) (?:currently |now )?working (?:as|at|for)\\b|\\bmy (?:job|profession|occupation|company|business|employer) (?:is|makes|sells|does)\\b|\\bi(?:'?m| am) (?:an? |the |head |in )?(?:[\\w-]+ ){0,2}${TRADE}\\b|\\bi (?:teach|study)\\b|\\b(?:i|we) (?:run|own|founded|manage|opened|started|have) (?:an?|the|my|our|two|three) (?:[\\w'-]+ ){0,3}${FIRM}\\b|\\bi(?:'?m| am) (?:self[- ]employed|retired|unemployed|studying)\\b|\\bi(?:'ve| have)? (?:just )?(?:got|found|started|landed|took|have) (?:an?|my|the) (?:[\\w-]+ ){0,3}(?:job|gig|internship)\\b`, "i"),
   },
   family: {
     asked: /\b(?:my|our) (?:family|relatives|kids|children)\b/i,
     fact: new RegExp(`\\bmy (?:[\\w-]+ )?${KIN}\\b[^.!?]{0,20}\\b(?:is|are|was|called|named|turns?|turned)\\b|\\b(?:i|we)(?:'ve| have)(?: got)? (?:[\\w-]+ ){0,2}(?:${KIN}|siblings|dogs?|cats?)\\b|\\b(?:i|we)(?: just)? (?:got|adopted) (?:an?|two) (?:[\\w-]+ ){0,2}(?:dog|puppy|cat|kitten)s?\\b|\\b(?:mom|mum|mother|dad|father|parent) (?:of|to) (?:an?|one|two|three|four|five|six|\\d|twins|triplets)\\b|\\bi(?:'?m| am) (?:married|engaged|single|divorced|widowed|an? (?:dad|father|mom|mum|mother|parent|grand\\w+))\\b`, "i"),
   },
   food: {
-    asks: "dinner lunch breakfast brunch supper snack recipe cook cooking meal menu restaurant takeout groceries bake baking dessert eat hungry potluck catering",
+    asks: "dinner lunch breakfast brunch supper snack recipe cook cooking meal menu restaurant takeout groceries bake baking dessert eat hungry potluck catering cocktail barbecue bbq picnic",
+    // A party and an evening out are about food and drink as well.
+    asked: /\b(?:throw|plan|host|hav(?:e|ing)|organi[sz]e|birthday|dinner|holiday|christmas|office|pool|graduation|engagement|retirement) (?:an?|the|my|our|his|her)? ?(?:[\w-]+ ){0,2}part(?:y|ies)\b|\b(?:suggest|recommend|find|pick|know|any|which|what|good|nice|cool|best) (?:(?:me|us|an?|the|some|good|nice|cool|new|local) )*(?:bars?|pubs?|brewery|winery)\b|\bhappy hour\b|\bnight out\b/i,
     things: "food taste flavor cheese fish seafood shrimp shellfish meat beef pork chicken lamb egg mushroom olive onion garlic tomato cilantro coriander spinach broccoli kale tofu nut peanut almond spicy vegetable fruit chocolate coffee tea wine beer pasta rice pizza sushi burger salad soup curry bread cake pineapple banana avocado coconut mayo mustard pickle bacon oyster sugar salt caffeine alcohol carb dairy sandwich milk butter yogurt cereal juice soda noodle steak turkey bean",
-    fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|diabet\w+|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|(?:don'?t|do not|doesn'?t|can'?t|cannot|won'?t|refuses to|never|stopped) (?:eat|eating|drink|drinking))\b/i,
+    fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|diabet\w+|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|sober|alcoholic|(?:quit|stopped|gave up) (?:drinking|alcohol|booze)|(?:don'?t|do not|doesn'?t|can'?t|cannot|won'?t|refuses to|never|stopped) (?:eat|eating|drink|drinking))\b/i,
   },
   health: {
-    asks: "medicine medication pill drug dose supplement vitamin melatonin painkiller ibuprofen aspirin advil tylenol aleve naproxen acetaminophen paracetamol antibiotic prescription headache migraine fever flu cough nausea",
-    fact: /\b(?:blood (?:thinners?|pressure|sugar)|medications?|meds|prescri\w+|pacemaker|insulin|epilep\w+|seizures?|kidney|liver|thyroid|heart (?:condition|disease|attack|failure|problems?)|asthma\w*|pregnant|breastfeeding|diabet\w+|hypertension|migraines|allergic to (?:penicillin|aspirin|ibuprofen|antibiotics|latex))\b|\b(?:i|he|she)(?:'?m| am|'?s| is)? (?:take|takes|taking|on) (?:my |a |his |her )?(?:[\w-]+ )?(?:\d+ ?mg|pills?|metoprolol|warfarin|eliquis|xarelto|lisinopril|metformin|statins?|prednisone|ssris?|antidepressants?|birth control|antibiotics)\b/i,
+    asks: "medicine medication pill drug dose supplement vitamin melatonin painkiller ibuprofen aspirin advil tylenol aleve naproxen acetaminophen paracetamol antibiotic prescription headache migraine fever flu cough nausea emergency",
+    asked: /\bfirst[- ]aid\b/i,
+    told: /\b(?:my|his|her) (?:head|stomach|tummy|throat|chest)(?:'?s| is)? (?:hurts?|hurting|aches?|aching|pounding|killing)\b|\b(?:headache|migraine|fever|nause\w+)\b|\b(?:i|he|she)(?:'?m| am|'?s| is)? (?:feel(?:s|ing)? )?(?:so |really |kinda |a bit )?(?:sick|ill|dizzy|nauseous|unwell)\b(?! of\b)/i,
+    fact: /\b(?:allerg(?:y|ic|ies)|blood (?:thinners?|pressure|sugar)|medications?|meds|prescri\w+|pacemaker|insulin|epilep\w+|seizures?|kidney|liver|thyroid|heart (?:condition|disease|attack|failure|problems?)|asthma\w*|pregnant|breastfeeding|diabet\w+|hypertension|migraines)\b|\b(?:i|he|she)(?:'?m| am|'?s| is)? (?:take|takes|taking|on) (?:my |a |his |her )?(?:[\w-]+ )?(?:\d+ ?mg|pills?|metoprolol|warfarin|eliquis|xarelto|lisinopril|metformin|statins?|prednisone|ssris?|antidepressants?|birth control|antibiotics)\b/i,
   },
   body: {
     asks: "workout exercise gym run jog yoga stretch marathon hike lift fitness swim pilates",
@@ -62,15 +68,15 @@ const MATTERS: Record<Topic, Matter> = {
     fact: /\b(?:passport|visa (?:expires|runs|is)|(?:afraid|scared|terrified) of (?:flying|planes|heights)|(?:hates?|can'?t stand|dislikes?) (?:flying|planes|to fly)|rather (?:take the (?:train|bus)|drive|fly)|(?:aisle|window) seat|frequent flyer|known traveler|(?:air|car|sea)sick|wheelchair|stairs)\b/i,
   },
   likes: {
-    asked: /\bwhat (?:do|did) i (?:like|love|enjoy|hate|dislike)\b|\bwhat am i into\b|\bmy (?:hobb(?:y|ies)|interests?|likes|tastes?|passions?)\b/i,
-    fact: /\bi(?:'?m| am)? (?:really |absolutely |just |also |still )*(?:love|like|enjoy|hate|adore|can'?t stand|into|obsessed with|crazy about|a (?:big |huge )?fan of) (?!it\b|that\b|this\b|those\b|these\b|them\b|him\b|her\b|you\b|your\b|u\b|how\b|when\b|what\b|where\b|the (?:first|second|third|last|other|new|idea|way|look|sound|one)\b|to (?:know|see|have|get|go|be|buy|book|ask|do|say|admit|bother|bug|interrupt)\b)\w|\bmy (?:hobb(?:y|ies)|passion)(?: is| are)\b/i,
+    asked: /\bwhat (?:do|did) i (?:like|love|enjoy|hate|dislike)\b|\bwhat am i into\b|\bmy (?:hobb(?:y|ies)|interests?|likes|tastes?|passions?)\b|\b(?:something|anything|things?) (?:fun|to do)\b|\bwhat (?:should|can|could) (?:i|we) do (?:this|on|tonight|today|tomorrow|for fun)\b|\bdate night\b/i,
+    fact: /\bi(?:'?m| am)? (?:really |absolutely |just |also |still )*(?:love|like|enjoy|hate|adore|can'?t stand|into|obsessed with|crazy about|a (?:big |huge )?fan of) (?!it\b|that\b|this\b|those\b|these\b|them\b|him\b|her\b|you\b|your\b|u\b|how\b|when\b|what\b|where\b|the (?:first|second|third|last|other|new|idea|way|look|sound|one)\b|to (?:know|see|have|get|go|be|buy|book|ask|do|say|admit|bother|bug|interrupt)\b)\w|\bmy (?:hobb(?:y|ies)|passion)(?: is| are)\b|\bi (?:also |still )?(?:play|paint|collect|surf|ski|climb|knit|sew|sing|dance|garden|volunteer) (?!it\b|that\b|this\b|with (?:it|him|her)\b)\w|\b(?:learning|practi[cs]ing) (?:the |to )?\w/i,
   },
   clothes: {
     asks: "shoe sneaker boot shirt jacket coat dress pants jeans sweater outfit clothes suit tshirt hoodie sandal",
     fact: /\b(?:size|wears?(?: an?)?)\b[^.!?]{0,20}\b(?:\d{1,2}(?:\.5)?|x{0,3}[sml]|small|medium|large)\b/i,
   },
-  screen: { asks: "movie film show series watch netflix documentary cinema", things: "horror comedy thriller romance anime scary action western actor" },
-  reading: { asks: "book novel read audiobook", things: "author fiction biography poetry" },
+  screen: { asks: "movie film show series watch netflix documentary cinema", things: "horror comedy thriller romance anime scary action western actor", fact: /\b(?:watched|watching|re-?watch\w*|binged|bing(?:e|ing))\b(?! (?:the|my|his|her|our|your|out|over|for) ?(?:kids?|baby|dog|cat|child\w*|game|match|weight|video|\b))/i },
+  reading: { asks: "book novel read audiobook", things: "author fiction biography poetry", fact: /\b(?:finished|started|stopped|love|loved|enjoyed|been|currently|i'?m|am|still) reading (?!it\b|that\b|this\b|the (?:e?mail|report|contract|news|manual|label)\b)\w/i },
   music: { asks: "song music playlist band album concert", things: "jazz rock pop rap country classical techno singer" },
   // How their days go, for "plan my day" and "what time should I".
   rhythm: {
@@ -115,7 +121,7 @@ const BEFORE_IT = "^((?:(?:just|also|still|now|currently|recently|finally|and|bu
 const LEFT_OUT: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${BEFORE_IT}(?=(?:working|living|staying|moving|training|studying|teaching|taking|trying|allergic|lactose|vegetarian|vegan|pescatarian|diabetic|pregnant|married|divorced|engaged|widowed|retired|unemployed|self[- ]employed|into|obsessed|afraid|scared|terrified)\\b)`, "i"), "$1i'm "],
   [new RegExp(`${BEFORE_IT}(?=(?:(?:proud|single|busy|working|new) )?(?:mom|mum|mother|dad|father|parent) (?:of|to)\\b)`, "i"), "$1i'm a "],
-  [new RegExp(`${BEFORE_IT}(?=(?:have|had|got|gotta|adopted|moved|started|quit|stopped|gave up|cut|love|hate|prefer|enjoy|can'?t|cannot|don'?t|never|hurt|broke|sprained|tore|twisted|pulled|turned|wear|need|want|been)\\b)`, "i"), "$1i "],
+  [new RegExp(`${BEFORE_IT}(?=(?:have|had|got|gotta|adopted|moved|started|finished|quit|stopped|gave up|cut|watched|saw|binged|read|played|love|hate|prefer|enjoy|can'?t|cannot|don'?t|never|hurt|broke|sprained|tore|twisted|pulled|turned|wear|need|want|been)\\b)`, "i"), "$1i "],
 ];
 /** The sentences of a text; one of more than 400 characters is no remark about oneself but something pasted. */
 const sentencesOf = (said: string): string[] => said.slice(0, 4_000).replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => s.length <= 400);
@@ -140,8 +146,11 @@ export function mattersFor(request: string): Topic[] {
   const words = wordsOf(request);
   // "Book me a hotel" is about no book.
   const booking = /\bbook (?:me|us|it|an?|the|my|our|this|that)\b/i.test(request);
-  return TOPICS.filter((t) => MATTERS[t].asked?.test(request) || words.some((w) => ASKS.get(t)!.has(w.stem) && !(booking && t === "reading")) || t === "place" && NEAR_ME.test(request) || t === "food" && /\b(?:cook|eat|make for (?:dinner|lunch))\b/i.test(request));
+  return TOPICS.filter((t) => MATTERS[t].asked?.test(request) || MATTERS[t].told?.test(request) || words.some((w) => ASKS.get(t)!.has(w.stem) && !(booking && t === "reading")) || t === "place" && NEAR_ME.test(request) || t === "food" && /\b(?:cook|eat|make for (?:dinner|lunch))\b/i.test(request));
 }
+
+/** What matters for something they only tell: their migraines for "my head is killing me". */
+export const mattersForTold = (text: string): Topic[] => { const t = text.replace(/[’`]/g, "'"); return TOPICS.filter((x) => MATTERS[x].told?.test(t)); };
 
 /** Whether a text is about this kind of thing at all: "swap the chicken" is about food. */
 export const speaksOf = (text: string, topic: Topic): boolean => wordsOf(text).some((w) => THINGS.get(topic)!.has(w.stem));

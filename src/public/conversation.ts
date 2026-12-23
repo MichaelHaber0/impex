@@ -36,7 +36,7 @@ import { askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type
 import { START_WORDS, type StoredTalk } from "./talk-index.ts";
 import { QuotaError, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
-import { talkLine, type Found } from "../shared/recall.ts";
+import { heldThenNear, talkLine, type Found } from "../shared/recall.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 
 /**
@@ -60,9 +60,10 @@ export function learnStyle(t: Tenant, text: string): { saved: string[]; now: str
   return { saved, now };
 }
 
-/** Stands before earlier talk that came up by itself, and in its place when what they ask for did not (ADR-0387). */
+/** Stands before earlier talk that came up by itself; in its place when what they ask for did not; and after lines that only come near it (ADR-0387). */
 const EARLIER = "Earlier talk that may bear on this message. Use what fits as if you simply remember it; do not do again what was asked then; where two differ the later one counts, and what the user says now counts most:";
 const NOT_FOUND = "The user refers to something from before that did not turn up by itself. Look for it with search_memory (other words, or the day) before you answer. If it is not there, say so in one line; never make it up.";
+const ONLY_NEAR = "These lines only come near what the user asks for. If it is not in them, look for it with search_memory (other words, or the day) before you answer; never make it up.";
 /** What was really said in it, without the frame it is shown in. */
 const wordsIn = ({ talk }: Found<StoredTalk>): string => [talk.said, talk.answer, talk.lead?.question, talk.lead?.said].filter(Boolean).join("\n");
 
@@ -225,7 +226,7 @@ export class PlatformChat {
         const now = clock(), zone = state?.zone(t.account);
         const r = t.recall(query, { limit: 8, now, zone, mine: forgot.mine, searching: true });
         web.addPrivate([...r.relevant.map((m) => m.text), ...r.messages.map(wordsIn)].join("\n")); // the model has now seen these words: they may not leave in a later search
-        return [...r.relevant.map((m) => `- ${m.text}${tenantDoubt(m, now) ? ` (${tenantDoubt(m, now)})` : ""}`), ...r.messages.map((f) => `- ${talkLine(f, { now, zone, said: 300, answer: 300, who: "The user" })}`)].join("\n") || "Nothing found.";
+        return [...r.relevant.map((m) => `- ${m.text}${tenantDoubt(m, now) ? ` (${tenantDoubt(m, now)})` : ""}`), ...heldThenNear(r.messages.map((f) => ({ line: `- ${talkLine(f, { now, zone, said: 300, answer: 300, who: "The user" })}`, near: f.alike === true })))].join("\n") || "Nothing found.";
       },
     };
     const w = webTools(web, this.fetch);
@@ -499,7 +500,8 @@ export class PlatformChat {
       const inFull = history.filter((m, i) => shown[i] === m.text && (m.role === "assistant" || history[i + 1]?.role !== "assistant" || shown[i + 1] === history[i + 1]!.text));
       const r = t.recall(bg ? bg.said : text, { now: this.now(), zone, before: history.filter((m) => m.role === "user").map((m) => m.text), seen: new Set(inFull.map((m) => m.id)), mine });
       const talked = bg ? [] : r.messages;
-      const earlier = talked.length ? [EARLIER, ...talked.map((f) => `[earlier] ${talkLine(f, { now: this.now(), zone, said: 220, answer: 200, who: "The user" })}`)] : r.missing && !bg ? [NOT_FOUND] : [];
+      const earlier = talked.length ? [EARLIER, ...talked.map((f) => `[earlier] ${talkLine(f, { now: this.now(), zone, said: 220, answer: 200, who: "The user" })}`)] : [];
+      if (r.missing && !bg) earlier.push(talked.length ? ONLY_NEAR : NOT_FOUND);
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
       const sent = bg ? [] : t.files(conversation, this.now());
       const reopen = sent.some((f) => !fileTexts.some((x) => x.whole && x.name === f.name));

@@ -2,6 +2,7 @@ import { linkLines } from "./links.ts";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { heldThenNear } from "../shared/recall.ts";
 import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
 import { FROM_OUTSIDE, type TalkMemory } from "./talk.ts";
 import { MEMORY_TOPICS, doubts } from "./topics.ts";
@@ -85,7 +86,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       // Private words are named, not quoted, while there is something else to go by: quoting them makes this task private.
       const open = taskHoldsPrivate() || options.privateOpen?.() || !hits.length && earlier.every((t) => t.private);
       if (open && earlier.some((t) => t.private)) holdPrivate();
-      const said = earlier.length ? ["Earlier talk, the latest last:", ...earlier.map((t) => (t.private && !open ? t.hint : t.line))] : [];
+      const said = earlier.length ? ["Earlier talk, the latest last:", ...heldThenNear(earlier.map((t) => ({ line: t.private && !open ? t.hint : t.line, near: t.near })))] : [];
       if (!hits.length) return said.length ? said.join("\n") : talk ? "Nothing in the notes or in earlier conversations. Try other words or the day; if it is not there, say so." : "No matching memories.";
       const lines = hits.map((m) => { const d = doubts(m, at, { assumption: true }); return `[${m.id}] (${m.kind}${d ? `, ${d}` : ""}) ${m.text}`; });
       // ADR-0259: only when the owner switched it on; his own notes only.

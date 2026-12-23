@@ -22,7 +22,7 @@ import { earlier, mostOf, readAsk, without, type Found } from "../shared/recall.
 import { wordsOf } from "../shared/words.ts";
 import { KEPT_FILES } from "./kept-files.ts";
 import { immediate } from "./sqlite-tx.ts";
-import { TALK_SCHEMA, TalkIndex, type StoredTalk } from "./talk-index.ts";
+import { KeptMeanings, TALK_SCHEMA, TalkIndex, type StoredTalk } from "./talk-index.ts";
 
 export type Layer = "fact" | "preference" | "instruction" | "rule" | "decision" | "project" | "business";
 const ALWAYS: readonly Layer[] = ["rule", "instruction", "preference"];
@@ -121,6 +121,8 @@ export class TenantStore {
   private readonly db: DatabaseSync;
   private readonly key: Buffer;
   private readonly indexKey: Buffer;
+  /** What the messages of those who wrote last mean, in memory only. */
+  readonly meanings = new KeptMeanings();
   readonly limits: TenantLimits;
 
   constructor(db: DatabaseSync, key: Buffer, limits: Partial<TenantLimits> = {}) {
@@ -148,7 +150,7 @@ export class TenantStore {
   /** The only way to reach an account's data; the id must come from an authenticated session. */
   tenant(account: string): Tenant {
     if (!account) throw new Error("No account.");
-    return new Tenant(this.db, this.key, createHmac("sha256", this.indexKey).update(account).digest(), account, this.limits);
+    return new Tenant(this.db, this.key, createHmac("sha256", this.indexKey).update(account).digest(), account, this.limits, this.meanings);
   }
 
   /** Documents past their time go, with the storage they used. Run at the start and once a day. */
@@ -207,14 +209,15 @@ export class Tenant {
   private readonly index: Buffer;
   readonly account: string;
   private readonly limits: TenantLimits;
+  private readonly meanings: KeptMeanings;
 
-  constructor(db: DatabaseSync, key: Buffer, index: Buffer, account: string, limits: TenantLimits) {
-    this.db = db; this.key = key; this.index = index; this.account = account; this.limits = limits;
+  constructor(db: DatabaseSync, key: Buffer, index: Buffer, account: string, limits: TenantLimits, meanings: KeptMeanings) {
+    this.db = db; this.key = key; this.index = index; this.account = account; this.limits = limits; this.meanings = meanings;
   }
 
   private tx<T>(work: () => T): T { return immediate(this.db, work); }
   private talk(mine?: number): TalkIndex {
-    return new TalkIndex({ db: this.db, account: this.account, key: this.index, open: (r) => this.readMessage(r), ...(mine === undefined ? {} : { mine }) });
+    return new TalkIndex({ db: this.db, account: this.account, key: this.index, open: (r) => this.readMessage(r), meanings: this.meanings, ...(mine === undefined ? {} : { mine }) });
   }
 
   /** Inside a transaction: reserve bytes for this account, or throw. */
@@ -296,6 +299,7 @@ export class Tenant {
   }
 
   deleteConversation(id: string): boolean {
+    this.meanings.drop(this.account);
     return this.tx(() => {
       const r = this.db.prepare(`SELECT c.bytes + COALESCE((SELECT SUM(bytes) FROM messages WHERE conversation = c.id AND account = c.account), 0)
         + COALESCE((SELECT SUM(bytes) FROM kept_files WHERE conversation = c.id AND account = c.account), 0) total
@@ -356,6 +360,7 @@ export class Tenant {
 
   /** Deletes notes, with the older wordings they took the place of, and messages. False: there was nothing of it. */
   erase(memories: readonly string[], messages: readonly number[]): boolean {
+    if (messages.length) this.meanings.drop(this.account);
     return this.tx(() => {
       this.talk().loosen(messages);
       const gone = [
@@ -370,6 +375,7 @@ export class Tenant {
 
   /** Deletes every message and kept document, and with `notes` every note; the conversations stay, empty. */
   eraseAll(notes: boolean): { files: number } {
+    this.meanings.drop(this.account);
     return this.tx(() => {
       const gone = (table: "memories" | "messages" | "kept_files") => this.db.prepare(`DELETE FROM ${table} WHERE account = ? RETURNING bytes`).all(this.account);
       const files = gone("kept_files"), rest = [...gone("messages"), ...(notes ? gone("memories") : [])];

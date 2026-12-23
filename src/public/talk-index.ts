@@ -3,10 +3,12 @@
 // account's own key, so the same word of two people has two different marks. A message is opened only when its marks fit what
 // is asked for, and only out of its own account. Rows and marks go with their message by triggers in the database, so also
 // when an older version of IMPEX deletes it; what such a version stored without them is caught up with bit by bit.
+// What a message means (shared/meaning.ts) is never written down: that is worked out in memory and goes when anything is deleted.
 import { createHmac } from "node:crypto";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { Span } from "../shared/days.ts";
-import { keysOf, leadOf, type Index, type Talk } from "../shared/recall.ts";
+import { Meanings } from "../shared/meaning.ts";
+import { aboutOf, keysOf, leadOf, type Index, type Talk } from "../shared/recall.ts";
 import { ASKED } from "./forget.ts";
 import { immediate } from "./sqlite-tx.ts";
 import type { StoredMessage } from "./tenant-store.ts";
@@ -38,19 +40,53 @@ const NOTHING = new Set([ASKED, START_WORDS]);
 /** How far back is looked for what a message is about. */
 const BACK = 8;
 
+/** What the messages of one account mean. Read are those from number `from` to number `to`; `at`: the time of each, by which it is known again. */
+interface Known { meanings: Meanings; at: Map<number, number>; from: number; to: number; used: number }
+/** Messages whose meaning is read before one answer, besides the new ones: some 30 milliseconds. */
+const PART = 2_000;
+/** The meanings of those who wrote last, so that a talk is not read anew for every message: 250 bytes for an exchange. */
+export class KeptMeanings {
+  private readonly accounts = new Map<string, Known>();
+  readonly most: number;
+  constructor(most = 10_000) { this.most = most; }
+
+  of(account: string, now = Date.now()): Known {
+    const known = this.accounts.get(account) ?? { meanings: new Meanings(), at: new Map(), from: Infinity, to: 0, used: now };
+    this.accounts.delete(account);
+    // Those who asked longest ago stand first. They make room, and an hour later they go anyway.
+    let all = known.meanings.size + [...this.accounts.values()].reduce((n, k) => n + k.meanings.size, 0);
+    for (const [id, k] of this.accounts) if (all > this.most || now - k.used > 3_600_000) { this.accounts.delete(id); all -= k.meanings.size; }
+    if (now - known.used > 3_600_000) return this.of(account, now);
+    this.accounts.set(account, known);
+    known.used = now;
+    return known;
+  }
+  holds(account: string): boolean { return this.accounts.has(account); }
+  drop(account: string) { this.accounts.delete(account); }
+}
+
+type Before = Pick<Talk, "said" | "answer" | "lead">;
+/** The exchange a message belongs to, after the one before it. */
+function goesOn(before: Before | undefined, m: StoredMessage): Before {
+  if (m.role === "assistant") return before && before.answer === undefined ? { ...before, answer: m.text } : { said: "", answer: m.text };
+  const said = NOTHING.has(m.text) ? "" : words(m.text), lead = said ? leadOf(said, before) : undefined;
+  return { said, ...(lead ? { lead } : {}) };
+}
+
 export class TalkIndex implements Index<StoredTalk> {
   private readonly db: DatabaseSync;
   private readonly account: string;
   private readonly key: Buffer;
   private readonly open: (row: Record<string, unknown>) => StoredMessage;
   private readonly mine: number | undefined;
+  private readonly meanings: KeptMeanings;
   private readonly lists = new Map<string, number[]>();
   private readonly loaded = new Map<number, StoredTalk | undefined>();
   private readonly statements = new Map<string, StatementSync>();
 
   /** `key`: the account's own index key. `mine`: the message that is being answered: neither it nor what came after it is earlier talk. */
-  constructor(o: { db: DatabaseSync; account: string; key: Buffer; open: (row: Record<string, unknown>) => StoredMessage; mine?: number }) {
-    this.db = o.db; this.account = o.account; this.key = o.key; this.open = o.open; this.mine = o.mine;
+  constructor(o: { db: DatabaseSync; account: string; key: Buffer; open: (row: Record<string, unknown>) => StoredMessage; meanings: KeptMeanings; mine?: number }) {
+    this.db = o.db; this.account = o.account; this.key = o.key; this.open = o.open; this.meanings = o.meanings; this.mine = o.mine;
   }
 
   private sql(text: string): StatementSync {
@@ -69,13 +105,7 @@ export class TalkIndex implements Index<StoredTalk> {
 
   /** What a message was said in reply to, out of the few before it. */
   private lead(conversation: string, id: number, said: string): Talk["lead"] {
-    let last: Pick<Talk, "said" | "answer" | "lead"> | undefined;
-    for (const m of this.around(conversation, id, "before", BACK)) {
-      if (m.role === "assistant") { last = last && last.answer === undefined ? { ...last, answer: m.text } : { said: "", answer: m.text }; continue; }
-      const theirs = NOTHING.has(m.text) ? "" : words(m.text), lead = theirs ? leadOf(theirs, last) : undefined;
-      last = { said: theirs, ...(lead ? { lead } : {}) };
-    }
-    return leadOf(said, last);
+    return leadOf(said, this.around(conversation, id, "before", BACK).reduce(goesOn, undefined as Before | undefined));
   }
 
   /** Takes a message in. Inside the transaction that stores it. */
@@ -136,6 +166,44 @@ export class TalkIndex implements Index<StoredTalk> {
   during(span: Span, most: number): StoredTalk[] {
     return this.sql("SELECT message FROM talk WHERE account = ? AND at >= ? AND at < ? AND exchange = message ORDER BY at DESC LIMIT ?")
       .all(this.account, span.from, span.to, Math.min(most, OPENED)).flatMap((r) => (this.mine !== undefined && Number(r.message) >= this.mine ? [] : this.load(Number(r.message)) ?? []));
+  }
+
+  like(text: string, most: number, again = false): { talk: StoredTalk; near: number }[] {
+    const known = this.meanings.of(this.account), found: { talk: StoredTalk; near: number }[] = [];
+    this.learn(known);
+    for (const { key, near } of known.meanings.nearest(text, most + 5)) {
+      if (this.mine !== undefined && key >= this.mine) continue;
+      const talk = this.load(key);
+      if (talk?.at === known.at.get(key)) { found.push({ talk: talk!, near }); continue; }
+      // Something was deleted behind its back, and the number may be another message's by now.
+      this.meanings.drop(this.account);
+      return again ? [] : this.like(text, most, true);
+    }
+    return found.slice(0, most);
+  }
+
+  /** Reads the meaning of what was stored since the last time, and of a part of what is older. */
+  private learn(known: Known) {
+    const fresh = known.from < Infinity ? Number(this.sql("SELECT COUNT(*) n FROM messages WHERE account = ? AND id > ?").get(this.account, known.to)!.n) : 0;
+    if (fresh) this.readBefore(known, Number.MAX_SAFE_INTEGER, fresh);
+    if (known.from > 0 && known.meanings.size < this.meanings.most) known.from = this.readBefore(known, Math.min(known.from, Number.MAX_SAFE_INTEGER), PART);
+  }
+  /** Reads the last messages before a number; gives the number of the oldest one, 0 when there are no more. */
+  private readBefore(known: Known, id: number, most: number): number {
+    const rows = this.sql("SELECT * FROM messages WHERE account = ? AND id < ? ORDER BY id DESC LIMIT ?").all(this.account, id, most + BACK).reverse(), last = new Map<string, Before>();
+    // The first few only say what the next ones are about.
+    const skip = rows.length < most + BACK ? 0 : BACK;
+    for (const [i, r] of rows.entries()) {
+      let m: StoredMessage;
+      try { m = this.open(r); } catch { continue; } // nobody's earlier talk
+      const conversation = String(r.conversation), before = last.get(conversation), now = goesOn(before, m);
+      last.set(conversation, now);
+      if (i < skip || m.role === "assistant" && before && before.answer === undefined) continue;
+      known.meanings.put(m.id, aboutOf(now));
+      known.at.set(m.id, m.at);
+      known.to = Math.max(known.to, m.id);
+    }
+    return skip ? Number(rows[skip]!.id) : 0;
   }
 
   private load(id: number): StoredTalk | undefined {

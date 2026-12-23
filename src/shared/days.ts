@@ -92,6 +92,8 @@ export function daysNamed(text: string, at: number, zone: string): Days {
   const sunday = today + (7 - weekday) % 7;
   for (let t of text.slice(0, 1_500).toLowerCase().replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
     const over = OVER.test(t) && !MOVED.test(t), every = weekly.length;
+    // "The 24th and 25th", "Jan 3, 4 and 6": each of them is a day.
+    for (let i = 0; i < 4; i++) t = t.replace(/\b(the \d{1,2}(?:st|nd|rd|th),? (?:(?:and|or|&) )?)(?=\d{1,2}(?:st|nd|rd|th)\b)/g, "$1the ").replace(new RegExp(`\\b(${MONTH} \\d{1,2}(?:st|nd|rd|th)?)(,? (?:(?:and|or|&) )?)(?=\\d{1,2}(?:st|nd|rd|th)?\\b(?! ?(?:[:/%$]|am\\b|pm\\b|\\d|people\\b|guests?\\b)))`, "g"), "$1$3$2 ");
     const each = (re: RegExp, what: (m: RegExpMatchArray) => void) => { t = t.replace(re, (...m) => { what(m as unknown as RegExpMatchArray); return " "; }); };
     if (!over) each(HOLIDAYS, (m) => { const [mm, d] = Object.entries(FEASTS).find(([how]) => new RegExp(`^(?:${how})$`, "i").test(m[0]))![1]; add(next(mm, d)); });
     each(/\bday after tomorrow\b/g, () => add(today + 2));

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createTalk } from "../../src/memory/talk.ts";
+import { heldThenNear } from "../../src/shared/recall.ts";
 import { createSessionStore } from "../../src/memory/sessions.ts";
 import { writeSessionArchive } from "../../src/sessionlog/archive.ts";
 import { afterRestartNote } from "../../src/brain/carry-on.ts";
@@ -207,7 +208,18 @@ test("a password or a card number is named, not quoted, outside a private chat; 
   assert.match(whole.text, /Sunflower7!/, "he asked for it: the model may open it, as private data");
   assert.equal(whole.private, true);
   assert.doesNotMatch(r.talk.block("what did I tell you about the weather service key", { chat: "here", private: true }), /sk_live|weather service is/);
-  assert.deepEqual(r.talk.search("weather service key"), []);
+  assert.deepEqual(r.talk.search("weather service key"), [], "what is private comes up by its words only");
+});
+
+test("a search says which lines hold none of its words and are only near in meaning", () => {
+  const r = rig();
+  r.save("back", [...both("the chiropractor is Dr. Feldman", "Noted.", 9 * DAY), ...both("the hall costs 700", "Okay.", 8 * DAY)]);
+  assert.deepEqual(r.talk.search("spine specialist").map((x) => [/Feldman/.test(x.line), x.near]), [[true, true]]);
+  assert.deepEqual(r.talk.search("chiropractor").map((x) => [/Feldman/.test(x.line), x.near]), [[true, false]]);
+  const line = (text: string, near: boolean) => ({ line: text, near });
+  assert.deepEqual(heldThenNear([line("a", true), line("b", false)]), ["b", "Without these words, only near in meaning:", "a"]);
+  assert.deepEqual(heldThenNear([line("a", true)]), ["Nothing holds these words; only near in meaning:", "a"]);
+  assert.deepEqual(heldThenNear([line("b", false)]), ["b"]);
 });
 
 test("one line per exchange: nothing he pasted can end the list or start a new block", () => {

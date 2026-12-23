@@ -8,6 +8,7 @@ import { FIRST, saidAt, SECOND, type Person } from "../../evals/recall-cases.ts"
 import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { createPlatform } from "../../src/public/platform.ts";
+import { KeptMeanings } from "../../src/public/talk-index.ts";
 import { Tenant, TenantStore } from "../../src/public/tenant-store.ts";
 import { leadOf, rank, readAsk, type Talk } from "../../src/shared/recall.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
@@ -164,6 +165,70 @@ test("what do you know about me: one thing of each kind out of all their talk, t
   assert.equal(r.said(r.A, "about the user", { searching: true, limit: 8 }).length, about.length);
 });
 
+const SALARY = "when do i get my salary", PAYCHECK = "my paycheck comes on the 15th";
+
+test("what shares no word is found by its meaning, and only among their own messages", () => {
+  const r = rig();
+  r.both(r.A, "we dont work with artificial turf, too many complaints", "Okay, no artificial turf.", 70 * DAY);
+  r.both(r.A, PAYCHECK, "Good to know.", 50 * DAY);
+  r.both(r.B, "my paycheck comes on the 1st", "Good to know.", 50 * DAY);
+  r.both(r.A, "we want the party outdoors", "Lovely. How many guests are you thinking?", 10 * DAY);
+  r.both(r.A, "around 80", "Then a garden would fit.", 10 * DAY - MIN);
+  const mine = r.A.addMessage(r.chat(r.A), "user", SALARY, NOW);
+  assert.deepEqual(r.said(r.A, SALARY, { mine }), [PAYCHECK], "never the question itself");
+  assert.deepEqual(r.said(r.B, SALARY), ["my paycheck comes on the 1st"]);
+  assert.ok(r.said(r.A, "do we put in fake grass").includes("we dont work with artificial turf, too many complaints"));
+  assert.ok(r.said(r.A, "how many people are we inviting").includes("around 80"));
+  // What is stored between two questions is there for the second, with what it was said in reply to.
+  r.both(r.B, "find me a plumber", "Sure! Which part of town?", 2 * MIN);
+  r.both(r.B, "the old harbor", "Harbor Plumbing has good reviews.", MIN);
+  assert.ok(r.said(r.B, "who did you say can fix our leaking sink").includes("the old harbor"));
+});
+
+test("what messages mean is kept in memory only, and goes with them", () => {
+  const r = rig(), changes = () => Number(r.db.prepare("SELECT total_changes() n").get()!.n);
+  const id = r.both(r.A, PAYCHECK, "Good to know.", 50 * DAY), before = changes();
+  assert.deepEqual(r.said(r.A, SALARY), [PAYCHECK]);
+  assert.equal(changes(), before, "nothing is written for it");
+  r.A.erase([], [id, id + 1]);
+  assert.deepEqual(r.said(r.A, SALARY), []);
+  assert.equal(r.both(r.A, "the pool opens at 9 on sundays", "Okay.", DAY), id, "the number of a deleted message is given to the next one");
+  assert.deepEqual(r.said(r.A, SALARY), []);
+  assert.deepEqual(r.said(r.A, "when can we go swimming"), ["the pool opens at 9 on sundays"]);
+  // Deleted by somebody else, as an older version of IMPEX beside this one would, and the numbers given to others.
+  r.db.prepare("DELETE FROM messages WHERE account = ?").run(r.A.account);
+  r.both(r.A, PAYCHECK, "Good to know.", 5 * DAY);
+  assert.deepEqual(r.said(r.A, "when can we go swimming"), []);
+  assert.deepEqual(r.said(r.A, SALARY), [PAYCHECK]);
+  for (const gone of [() => r.A.eraseAll(false), () => r.A.deleteConversation(r.chat(r.A))]) {
+    r.both(r.A, PAYCHECK, "Good to know.", 5 * DAY);
+    assert.equal(r.said(r.A, SALARY).length, 1);
+    gone();
+    if (!r.A.conversations().length) r.A.createConversation("again", NOW);
+    assert.deepEqual(r.said(r.A, SALARY), []);
+  }
+});
+
+test("the meanings of a long talk are read a part at a time, the newest first, and those of the ones who asked longest ago make room", () => {
+  const r = rig();
+  r.both(r.A, PAYCHECK, "Good to know.", 200 * DAY);
+  for (let i = 0; i < 2_600; i++) r.both(r.A, `story number ${i} about the lighthouse`, `Part ${i}.`, 100 * DAY - i * MIN);
+  r.both(r.A, "we dont work with artificial turf, too many complaints", "Okay, no artificial turf.", 9 * DAY);
+  const talk = r.again(r.A), said = (q: string) => talk.recall(q, { now: NOW, zone }).messages.map((m) => m.talk.said), TURF = "do we put in fake grass";
+  assert.equal(said(TURF).length, 1, "the newest at once");
+  for (let i = 0; i < 4 && !said(SALARY).length; i++);
+  assert.deepEqual(said(SALARY), [PAYCHECK], "the oldest after a few questions");
+
+  const kept = new KeptMeanings(30), fill = (account: string, n: number, now: number) => { const k = kept.of(account, now); for (let i = 0; i < n; i++) k.meanings.put(i, `the lighthouse ${i}`); };
+  fill("a", 20, 0); fill("b", 20, 1); fill("c", 5, 2);
+  assert.deepEqual([kept.of("a", 3).meanings.size, kept.of("b", 4).meanings.size, kept.of("c", 5).meanings.size], [0, 20, 5]);
+  assert.equal(kept.of("b", 4 * 3_600_000).meanings.size, 0, "and nobody's stay for longer than an hour");
+  fill("d", 40, 4 * 3_600_000);
+  assert.equal(kept.of("d", 4 * 3_600_000).meanings.size, 40, "the one who is asking keeps theirs");
+  kept.drop("d");
+  assert.equal(kept.of("d", 4 * 3_600_000).meanings.size, 0);
+});
+
 test("messages stored before this index existed, or by an older version after it, are found all the same, a part at a time", () => {
   const r = rig(), c = r.chat(r.A);
   r.both(r.A, "my locker number is 4471", "Okay.", 40 * DAY);
@@ -286,7 +351,7 @@ function line(t: TestContext, script: (o: { req: AdapterRequest; n: number }) =>
   t.after(() => accounts.close());
   const past = (said: string, answer: string, ago: number) => { tenant.addMessage(conversation, "user", said, NOW - ago); tenant.addMessage(conversation, "assistant", answer, NOW - ago + 5_000); };
   return {
-    platform, account, tenant, conversation, asked, searched, past,
+    platform, accounts, account, tenant, conversation, asked, searched, past,
     /** Twelve messages about nothing, so that what was said before is out of view. */
     chatter: () => { for (let i = 0; i < 6; i++) past(`tell me a riddle number ${i}`, "Here is one.", HOUR - i * MIN); },
     say: (text: string, o: object = {}) => platform.chat.turn(account, conversation, text, o),
@@ -310,6 +375,17 @@ test("in a turn: what belongs to the message stands beside it with its day, the 
   for (const text of ["hi", "tell me a joke", "translate good night to french"]) { await s.say(text); assert.equal(s.context(), "", text); }
   await s.say("what was that sushi place you found");
   assert.doesNotMatch(s.context(), /\[earlier\].*what was that sushi/, "not the same question asked a moment ago");
+});
+
+test("in a turn: with an account goes what is held in memory about its messages", async (t) => {
+  const s = line(t);
+  s.past(PAYCHECK, "Good to know.", 20 * DAY);
+  s.chatter();
+  await s.say(SALARY);
+  assert.match(s.context(), /paycheck comes on the 15th/);
+  assert.equal(s.platform.store.meanings.holds(s.account), true);
+  s.accounts.delete(s.account);
+  assert.equal(s.platform.store.meanings.holds(s.account), false);
 });
 
 test("in a turn: without their time zone no clock time and no day is claimed", async (t) => {
@@ -390,6 +466,10 @@ test("in a turn: search_memory finds by other words, by a day and through a slip
   query = "helicopter";
   await s.say("did i ever mention a helicopter");
   assert.match(s.results(), /Nothing found/);
+  // Without one of the words: said so, since it need not be what they mean.
+  query = "spine specialist";
+  await s.say("who did i go to for my back");
+  assert.match(s.results(), /^Nothing holds these words; only near in meaning:\n- [^\n]*"the chiropractor is Dr\. Feldman"/m);
 });
 
 test("in a turn: after a web page was read, words from earlier talk do not leave in a search, words of the frame around it do not count as theirs", async (t) => {
