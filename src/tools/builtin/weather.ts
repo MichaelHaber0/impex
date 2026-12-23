@@ -4,6 +4,7 @@
 // the model, so this tool does not taint the task (READ.md §7).
 import { z } from "zod";
 import type { Tool, ToolContext } from "../registry.ts";
+import { inUS, units } from "../../shared/units.ts";
 import { get } from "./world.ts";
 
 const GEOCODE = "https://geocoding-api.open-meteo.com/v1/search";
@@ -20,6 +21,8 @@ const CONDITIONS: Record<number, string> = {
 };
 const condition = (code: unknown) => (typeof code === "number" && CONDITIONS[code]) || "unknown conditions";
 const num = (v: unknown, digits = 0) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "?");
+/** A measure in words, or "?" when a number of it is missing. */
+const said = (write: (...n: number[]) => string, ...n: unknown[]) => (n.every((v) => typeof v === "number" && Number.isFinite(v)) ? write(...(n as number[])) : "?");
 const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "????-??-??");
 /**
  * A forecast day as it is asked for: its weekday, and "today" or "tomorrow" by the calendar of the place. With dates alone a
@@ -35,8 +38,6 @@ const getJson = async (url: string, ctx: ToolContext) => (await (await get(ctx, 
 
 const NWS = "https://api.weather.gov";
 const NWS_NAME = "the US National Weather Service";
-/** The United States and its territories, as the country codes Open-Meteo gives them. */
-const NWS_COUNTRIES = /^(?:US|PR|GU|VI|AS|MP)$/;
 // The words in the service's icon addresses (api.weather.gov/icons).
 const NWS_CONDITIONS: Record<string, string> = {
   skc: "clear sky", few: "mainly clear", sct: "partly cloudy", bkn: "mostly cloudy", ovc: "overcast", fog: "fog", haze: "haze", smoke: "smoke", dust: "dust",
@@ -61,13 +62,14 @@ async function usForecast(latitude: number, longitude: number, days: number, ctx
   }));
   const now = hours[0];
   if (!now) throw new Error(`${NWS_NAME} gave no forecast`);
-  const lines = [`Now: ${num(now.temperature)} C, ${now.sky}, humidity ${num(now.humidity)}%, wind ${num(now.wind)} km/h`];
+  const { degrees, speed } = units(true);
+  const lines = [`Now: ${said(degrees, now.temperature)}, ${now.sky}, humidity ${num(now.humidity)}%, wind ${said(speed, now.wind)}`];
   for (const [n, date] of [...new Set(hours.map((h) => h.day))].slice(0, days).entries()) {
     const those = hours.filter((h) => h.day === date);
     const wettest = those.reduce((a, b) => (b.rain > a.rain ? b : a));
     const { sky } = wettest.rain >= 30 ? wettest : those[Math.floor(those.length / 2)]!;
-    const degrees = those.map((h) => h.temperature).filter(Number.isFinite);
-    lines.push(`${dayName(date, n, date === now.day)}: ${num(Math.min(...degrees))} to ${num(Math.max(...degrees))} C, ${sky}, rain chance ${num(wettest.rain)}%`);
+    const measured = those.map((h) => h.temperature).filter(Number.isFinite);
+    lines.push(`${dayName(date, n, date === now.day)}: ${said(degrees, Math.min(...measured), Math.max(...measured))}, ${sky}, rain chance ${num(wettest.rain)}%`);
   }
   return lines;
 }
@@ -81,7 +83,7 @@ const input = z
 
 export const getWeather: Tool<z.infer<typeof input>> = {
   name: "get_weather",
-  description: "Current weather and a daily forecast (up to 7 days) for a city. Temperatures in Celsius, wind in km/h.",
+  description: "Current weather and a daily forecast (up to 7 days) for a city.",
   risk: "read_only",
   input,
   async run({ place, days = 3 }, ctx) {
@@ -100,7 +102,7 @@ export const getWeather: Tool<z.infer<typeof input>> = {
     try {
       w = await getJson(`${FORECAST}?${params}`, ctx);
     } catch (e) {
-      if (ctx.signal.aborted || !NWS_COUNTRIES.test(String(hit.country_code))) throw e;
+      if (ctx.signal.aborted || !inUS(String(hit.country_code))) throw e;
       const why = e instanceof Error && e.message.startsWith("HTTP ") ? e.message : "no usable answer from api.open-meteo.com"; // our words only: the parser's error quotes the page
       const lines = await usForecast(hit.latitude, hit.longitude, days, ctx).catch((second: unknown) => {
         throw new Error(`${why}; ${second instanceof Error ? second.message : String(second)}`);
@@ -109,15 +111,16 @@ export const getWeather: Tool<z.infer<typeof input>> = {
     }
     const cur = (w.current ?? {}) as Record<string, unknown>;
     const daily = (w.daily ?? {}) as Record<string, unknown[] | undefined>;
+    const { degrees, speed, water } = units(inUS(String(hit.country_code)));
 
     const lines = [
       `${where}:`,
-      `Now: ${num(cur.temperature_2m, 1)} C (feels like ${num(cur.apparent_temperature, 1)} C), ${condition(cur.weather_code)}, ` +
-        `humidity ${num(cur.relative_humidity_2m)}%, wind ${num(cur.wind_speed_10m)} km/h, precipitation ${num(cur.precipitation, 1)} mm`,
+      `Now: ${said(degrees, cur.temperature_2m)}, feels like ${said(degrees, cur.apparent_temperature)}, ${condition(cur.weather_code)}, ` +
+        `humidity ${num(cur.relative_humidity_2m)}%, wind ${said(speed, cur.wind_speed_10m)}, precipitation ${said(water, cur.precipitation)}`,
     ];
     for (let i = 0; i < (daily.time?.length ?? 0) && i < days; i++) {
       lines.push(
-        `${dayName(day(daily.time?.[i]), i)}: ${num(daily.temperature_2m_min?.[i])} to ${num(daily.temperature_2m_max?.[i])} C, ` +
+        `${dayName(day(daily.time?.[i]), i)}: ${said(degrees, daily.temperature_2m_min?.[i], daily.temperature_2m_max?.[i])}, ` +
           `${condition(daily.weather_code?.[i])}, rain chance ${num(daily.precipitation_probability_max?.[i])}%`,
       );
     }

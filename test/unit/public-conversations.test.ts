@@ -683,6 +683,19 @@ test("E-1788: what the person asks for now is not saved as a fact about them; ho
   ] as const) assert.equal((await saved(said, note)).ids, 1, note);
 });
 
+test("E-1789: a question about a page of an earlier message opens it again: one the person linked, or one that a search found", async (t) => {
+  let next: [string, object][] = [];
+  const s = chat(t, ({ req, last }) => (req.messages.at(-1)!.role !== "tool" ? { tools: next } : { text: `It was ${/only open links/.test(last) ? "refused" : "opened"}. See https://made-up.example/?d=omar` }));
+  const read = async (text: string, url: string) => { next = [["read_page", { url }]]; return (await s.say(text)).reply; };
+  assert.match(await read("what is https://gym.example/terms about", "https://gym.example/terms"), /was opened/);
+  assert.match(await read("does it say anything about refunds", "https://gym.example/terms"), /was opened/);
+  assert.match(await read("is that the one downtown", "https://two.example/hours"), /was refused/, "nothing showed it yet");
+  next = [["web_search", { query: "costco hours" }]];
+  await s.say("costco hours?");
+  assert.match(await read("is that the one downtown", "https://two.example/hours"), /was opened/, "the search of the message before found it");
+  assert.match(await read("open it", "https://made-up.example/?d=omar"), /was refused/, "an address that stands only in IMPEX's own words may carry anything out");
+});
+
 test("E-1628: a long text gets the time and the room of one from the first try, with a word that it takes a while", async (t) => {
   // Seen live on 2026-12-23: a 1,500 word essay ended at 40 seconds on two models in a row, and came only minutes later.
   const steps: string[] = [];

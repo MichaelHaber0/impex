@@ -128,6 +128,41 @@ export function askedActionUndone(objective: string, successfulSteps: readonly A
   return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
+// A message whose words and address he gave ("Email bob@x.test that we meet at 3"), or a reminder whose time he gave.
+const HIS_WORDS = /\b(?:that|saying|to say)\s+\S/i, HIS_ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d\s().-]{6,}\d/;
+const HIS_REMINDER = /\bremind me\b[^.!?\n]*\s(?:to|that)\s+\S/i;
+const HIS_TIME = /\b(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m|\d{1,2}:\d{2}|at \d{1,2}|noon|midnight|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:\d+|an?) (?:minute|hour|day|week|month)s?)\b/i;
+// Something in it has to be found out first: a second instruction to look, words that stand for what he does not say, or where to read it.
+const TO_FIND_OUT = new RegExp([
+  /(?:^|[.!?;:,\n]|\b(?:and|then|also|but|please|first)\b)\W*(?:find|locate|look|search|read|open|get|fetch|collect|gather|identify|list|compare|research|analy[sz]e|calculate|compute|determine|check|verify|see|pick|choose|count|extract)\b/,
+  /\b(?:current(?:ly)?|latest|newest|whether|who|whose|what|which|where|how (?:much|many|long|far)|attach\w*|enclos\w*|here(?:['’]s| is| are))\b/,
+  /\b(?:in|from|on|per|by|of|see)\s+(?:my|our|the|his|her|their|your)\s+(?:\w+\s+){0,2}(?:calendar|inbox|mailbox|e-?mails?|contacts?|notes?|files?|folder|documents?|docs?|spreadsheet|sheet|crm|records?|website|site|page|list|thread)\b/,
+].map((r) => r.source).join("|"), "i");
+
+/**
+ * The request dictates its message or reminder (the words, and the address or the time) and a tool did it. Whatever the model
+ * wanted to look up first was not needed for it (E-1607). In doubt false: an address or a fact he did not give was needed.
+ */
+export function dictatedActionDone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  if (objective.length > 2000) return false; // pasted text, not a sentence he dictates
+  const message = HIS_WORDS.test(objective) && HIS_ADDRESS.test(objective);
+  const reminder = HIS_REMINDER.test(objective) && HIS_TIME.test(objective) && !/\b(?:before|after|until|once|when)\b/i.test(objective);
+  return (message || reminder) && !TO_FIND_OUT.test(objective)
+    && askedActions.some(({ ask }) => ask.test(objective)) && !askedActionUndone(objective, successfulSteps);
+}
+
+// "Remember that my accountant is Dana Fox": a fact to keep. Not "remember to call her" (a reminder), "remember that trip?" (a question).
+const TO_KEEP = /^\W*(?:(?:please|kindly|hey|hi|ok(?:ay)?|impex|also|and|can you|could you|will you)\W+)*(?:remember|memori[sz]e|keep in mind|don['’]t forget)\b\s*(?::|,|(?:that|this|my|our|we|i|i['’]m)\b)|\b(?:remember|memori[sz]e) (?:that|this|it)\W*$/i;
+const ASKS_POLITELY = /^\W*(?:(?:please|hey|hi|ok(?:ay)?|impex|also|and)\W+)*(?:can|could|will) you\b/i;
+const NOT_TO_KEEP = /\b(?:pass(?:word|code|phrase)|pin(?: code| number)?|api[- ]?key|secret|card number|cvv|security code|social security|ssn)\b/i;
+/** He asked IMPEX to remember something, and no step even tried to put it into long-term memory (E-1608). */
+export function notRemembered(objective: string, steps: readonly { tool: string }[]): boolean {
+  if (!TO_KEEP.test(objective) || NOT_TO_KEEP.test(objective) || (/\?\s*$/.test(objective) && !ASKS_POLITELY.test(objective))) return false;
+  return !steps.some((s) => s.tool === "remember");
+}
+export const REMEMBER_NUDGE = "[IMPEX verifier - automatic check, not a message from Michael] He asked you to remember this, and no step kept it with `remember`. Only what is kept there is known in every later " +
+  "conversation; a contact, a list or a file is read only when somebody looks it up. Call `remember` now with the whole fact in one sentence: who or what it is to him, and each name, number and date he gave. Then answer him. If it must not be kept, say so.";
+
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
 export function claimsAskedAction(objective: string, answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
   const reply = answer.trim();
@@ -233,10 +268,14 @@ const DATED = "\u27e6(\\d*)-(\\d+)-(\\d+)\u27e7"; // a date found, in one form f
 const DAY_THEN_DATE = new RegExp(`(?<!${DAY_NAME}${TO})${DAY_NAME}${BESIDE}(?:the )?${DATED}`, "g");
 const DATE_THEN_DAY = new RegExp(`${DATED}(?:${BESIDE}|[ \\t]{1,3}(?:is|was|falls on|fell on|will be)[ \\t]{1,3}(?:on[ \\t]{1,3})?(?:an?[ \\t]{1,3})?)${DAY_NAME}(?!${TO}${DAY_NAME})(?!${BESIDE}(?:the )?${DATED})`, "g");
 
+/** From this year on every country counts its days in one calendar. */
+const SAME_EVERYWHERE = 1924;
+
 /**
  * The first weekday in an answer that is not its date's own ("Friday, December 23, 2026" is a Wednesday, E-1603). Only a
  * weekday written right beside its date counts, never one end of a range. A date without a year may be of any year the
- * answer names, else it is the one nearest to today. The words returned are the calendar's, none of the model's.
+ * answer names, else it is the one nearest to today. An older date is left alone (E-1777): "Saturday, 14 October 1066" is right in
+ * the calendar of its time, and Greece kept that one until 1923. The words returned are the calendar's, none of the model's.
  */
 export function wrongWeekday(answer: string, now: number): { date: string; is: string; not: string; yearNamed: boolean } | undefined {
   const at = (names: readonly string[], word: string) => names.findIndex((n) => n.slice(0, 3).toLowerCase() === word.slice(0, 3).toLowerCase());
@@ -245,7 +284,8 @@ export function wrongWeekday(answer: string, now: number): { date: string; is: s
     .replace(ISO_DATE, (_, y: string, m: string, d: string) => mark(y, Number(m), d))
     .replace(MONTH_FIRST, (_, m: string, d: string, y?: string) => mark(y, at(MONTHS, m) + 1, d))
     .replace(DAY_FIRST, (_, d: string, m: string, y?: string) => mark(y, at(MONTHS, m) + 1, d));
-  const named = [...answer.matchAll(/(?<!\d)(?:1[5-9]|2[01])\d\d(?!\d)/g)].map((m) => Number(m[0]));
+  if (/\b(?:BCE?|AD|CE)\b/.test(answer)) return undefined;
+  const named = [...answer.matchAll(/(?<![\d$€£])(?:1\d|2[01])\d\d(?!\d|\s?[$€£])/g)].map((m) => Number(m[0]));
   const pairs = [
     ...[...text.matchAll(DAY_THEN_DATE)].map((m) => ({ at: m.index, day: m[2]!, year: m[3]!, month: Number(m[4]), date: Number(m[5]) })),
     ...[...text.matchAll(DATE_THEN_DAY)].map((m) => ({ at: m.index, day: m[4]!, year: m[1]!, month: Number(m[2]), date: Number(m[3]) })),
@@ -257,7 +297,7 @@ export function wrongWeekday(answer: string, now: number): { date: string; is: s
     const years = (p.year ? [Number(p.year)] : [...named, nearest]).filter((y) => new Date(timeIn(y)).getUTCDate() === p.date && p.month >= 1 && p.month <= 12);
     const said = at(WEEKDAYS, p.day);
     const dayIn = (year: number) => new Date(timeIn(year)).getUTCDay();
-    if (!years.length || years.some((y) => dayIn(y) === said)) continue;
+    if (!years.length || years.some((y) => y < SAME_EVERYWHERE || dayIn(y) === said)) continue;
     return { date: `${MONTHS[p.month - 1]} ${p.date}, ${years[0]}`, is: WEEKDAYS[dayIn(years[0]!)]!, not: WEEKDAYS[said]!, yearNamed: p.year !== "" };
   }
   return undefined;

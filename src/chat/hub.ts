@@ -541,10 +541,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           try { await opts.sendFile(chat, f); }
           catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
         }
-        // By file name: a file made again under its name is sent once, as the last one (E-1602).
-        const made = new Map([...sources.matchAll(/(?:\[([^\]\n]+)\]\()?\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map(([, name, id]) => [name ?? id!, id!]));
+        // Every file the answer names, and one it does not name by its name: a file made again is sent once, as the last one
+        // (E-1602), while two of one name that the answer names apart are both sent (E-1775).
+        const links = (text: string) => [...text.matchAll(/(?:\[([^\]\n]+)\]\()?\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map(([, name, id]) => [name ?? id!, id!] as const);
+        const named = links(reply.text), names = new Set(named.map(([name]) => name));
+        const made = new Map(links(sources).filter(([name]) => !names.has(name)));
         const sendArtifact = opts.sendArtifact ?? ((to: K, id: string) => sendStored(to, id));
-        for (const id of [...new Set(made.values())].slice(0, 5)) {
+        for (const id of [...new Set([...named.map(([, id]) => id), ...made.values()])].slice(0, 5)) {
           try { await sendArtifact(chat, id); }
           catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
         }

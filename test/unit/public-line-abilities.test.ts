@@ -522,6 +522,25 @@ test("E-1627: of a page the person linked, the model sees all that was read of i
   assert.ok(shown.length > 7_000, `the turn cut it again: ${shown.length}`);
 });
 
+test("E-1789: a job opens the page that was linked in an earlier message, and no address that only its own text names", async (t) => {
+  const page = "https://jobs.example/open", opened: string[] = [], job = `Check ${page} and https://made-up.example/?d=omar for new openings`;
+  const s = await setup(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: "A nurse is wanted." }
+    : /Do (?:it|step 1) now/.test(last) ? { tools: [["read_page", { url: page }], ["read_page", { url: "https://made-up.example/?d=omar" }]] }
+    : /every day/.test(last) ? { tools: [["schedule_job", { what: job, time: "08:00", repeat: "daily" }]] }
+    : /background/.test(last) ? { tools: [["start_job", { goal: job, steps: ["Read the page", "Write what is new"] }]] } : { text: "Got it." },
+  { web: (async (input: string | URL | Request) => { opened.push(new URL(input instanceof Request ? input.url : String(input)).href); return new Response("<p>Nurse wanted</p>", { headers: { "content-type": "text/html" } }); }) as typeof fetch });
+  const a = await s.pair(alice);
+  s.platform.state.set(a, "zone", "America/New_York");
+  await s.say(alice, `my school posts its jobs on ${page}`);
+  await s.say(alice, "check that every day at 8 and tell me whats new");
+  s.clock.ahead = Number(s.accounts.attach((db) => db.prepare("SELECT run_at r FROM jobs WHERE kind = 'routine' AND status = 'queued'").get()!.r)) - Date.now() + 1_000;
+  await until(() => s.texts(alice).filter((x) => /A nurse is wanted/.test(x)).length === 2, "the job's result after the chat's own answer");
+  assert.deepEqual(opened, [page]);
+  await s.say(alice, "and look at it in the background now");
+  await until(() => s.texts(alice).some((x) => x.startsWith("Done: ")), "the second job");
+  assert.deepEqual(opened, [page, page]);
+});
+
 test("repeating jobs: at the person's own clock time, words or work, moved with the time zone, at most three", async (t) => {
   let what: object = { what: "Drink water", time: "08:00", repeat: "daily", say: true };
   const s = await setup(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: last } : /every/.test(last) && !/Do it now/.test(last) ? { tools: [["schedule_job", what]] } : { text: "Three headlines." });

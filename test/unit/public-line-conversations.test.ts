@@ -94,6 +94,17 @@ test("E-1781: a document on which the models failed four times is still a docume
   assert.deepEqual(s.texts(alice).slice(1), ["The rent is 1,450 dollars."]);
 });
 
+test("E-1628: \"I'm writing it now\" is said once, not again at every later try of a message that was kept", async (t) => {
+  const s = await setup(t, async () => { await new Promise((r) => setTimeout(r, 60)); throw Object.assign(new Error("down"), { status: 500 }); }, { progressMs: 20 });
+  await s.pair(alice);
+  await s.text(alice, "write me an essay of 1500 words about the history of tea");
+  for (const i of [1, 2]) {
+    await until(() => { void s.line.imessageOs.kick(); const { kept, running } = s.line.imessageOs.stats(); return s.asked.length >= i && kept > 0 && !running; }, `try ${i}`);
+    s.clock.ahead += 61 * 60_000;
+  }
+  assert.deepEqual(s.texts(alice).map((x) => x.slice(0, 18)), ["I'm writing it now", "My free AI models "]);
+});
+
 test("E-1443: a kept message is answered by the next run after a restart", async (t) => {
   const s = await setup(t, () => ({ text: "Lima." }));
   await s.pair(alice);

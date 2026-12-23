@@ -105,7 +105,7 @@ function csvCell(value: string) {
 export function createArtifactTool(dataDir: string): Tool<z.infer<typeof input>> {
   return {
     name: "create_artifact",
-    description: "Create a private downloadable text, Markdown, JSON or CSV file for the authenticated IMPEX web chat. Include the exact Markdown download link from the result.",
+    description: "Create a private text, Markdown, JSON or CSV file to download in the IMPEX web chat. Include the exact Markdown download link from the result.",
     risk: "reversible",
     newOwnDocument: () => true, // always a new private file under a random id: nothing is replaced and nothing leaves (E-1284)
     input,

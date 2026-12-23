@@ -36,7 +36,7 @@ export interface IMessageLineOptions {
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
   /** Overrides for the conversation layer (tests: quiet windows, inbound caps). */
-  layer?: Pick<Parameters<typeof createPublicIMessage>[0], "inboundLimits" | "contactCard" | "quietMs"> & { phoneWaitMs?: number; workEveryMs?: number; encodeVoice?: (sound: Buffer) => Promise<Buffer | undefined> };
+  layer?: Pick<Parameters<typeof createPublicIMessage>[0], "inboundLimits" | "contactCard" | "quietMs" | "progressMs"> & { phoneWaitMs?: number; workEveryMs?: number; encodeVoice?: (sound: Buffer) => Promise<Buffer | undefined> };
 }
 
 /**
@@ -127,7 +127,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
     },
     working: (account) => work.working(account),
     take: (account, text) => phones.take(account, text),
-    ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
+    ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.progressMs ? { progressMs: o.layer.progressMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
     request: loggingPhotonFetch((line) => log(line), o.request), ...(o.now ? { now: o.now } : {}), log,
   });
   // Due reminders go to the account's own iMessage chat; a deleted account's line rows go with it (E-452).

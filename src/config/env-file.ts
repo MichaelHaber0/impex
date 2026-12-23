@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseEnv } from "node:util";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { keepOwnersTime } from "../shared/local-time.ts";
 
 /** How a .env file was saved, so a rewrite keeps it that way (Windows editors and PowerShell save UTF-16). */
 export type EnvEncoding = "utf8" | "utf8-bom" | "utf16le" | "utf16le-bom" | "utf16be-bom";
@@ -31,19 +32,22 @@ export function loadedEnvFile(): string | undefined {
 
 /**
  * Load variables from a .env file into `env`. Variables already set (e.g. in the shell) win.
- * Returns false when the file does not exist.
+ * Returns false when the file does not exist. The first thing every IMPEX program does, so it also sets the program's clock.
  */
 export function loadEnvFile(file: string, env: Record<string, string | undefined> = process.env): boolean {
-  if (!fs.existsSync(file)) return false;
-  const parsed = parseEnv(decode(fs.readFileSync(file)));
-  if (env === process.env) loadedFile = path.resolve(file);
-  for (const [key, value] of Object.entries(parsed)) {
-    if (env[key] === undefined && value !== undefined) {
-      env[key] = value;
-      if (env === process.env) LOADED_FROM_FILES.add(key);
+  const found = fs.existsSync(file);
+  if (found) {
+    const parsed = parseEnv(decode(fs.readFileSync(file)));
+    if (env === process.env) loadedFile = path.resolve(file);
+    for (const [key, value] of Object.entries(parsed)) {
+      if (env[key] === undefined && value !== undefined) {
+        env[key] = value;
+        if (env === process.env) LOADED_FROM_FILES.add(key);
+      }
     }
   }
-  return true;
+  if (env === process.env) keepOwnersTime(); // IMPEX_TIMEZONE can stand in that file
+  return found;
 }
 
 // Rewriting .env (S-06). The file holds keys, so every rewrite is checked before it is written: the settings it gives

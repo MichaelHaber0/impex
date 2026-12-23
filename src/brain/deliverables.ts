@@ -6,7 +6,7 @@
 // Deterministic, no model call. What cannot be checked is said as not checked, never as checked (ADR-0094 transparency).
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
-import { codeGate } from "./evidence.ts";
+import { codeGate, filesMadeBy } from "./evidence.ts";
 import { asksForShortcut } from "../shortcuts/asked.ts";
 
 export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app" | "shortcut";
@@ -176,16 +176,6 @@ function contentOf(s: StepRecord): string {
   return parts.join("\n");
 }
 
-const pathsOf = (s: StepRecord): string[] => {
-  const i = inputOf(s);
-  // data_table makes a file only through save_as (its `file` is the table it read; a chart's own save_as is a page or image). E-421:
-  // a budget made with data_table alone was sent back as "no tool made a spreadsheet", and the call that did so failed.
-  if (s.tool === "data_table") return typeof i.save_as === "string" ? [i.save_as] : [];
-  const named = [i.path, i.name, i.file].filter((v): v is string => typeof v === "string");
-  const wrote = /\b(?:Wrote|Made|Saved)\s+(\S+\.[a-z0-9]{2,5})\b/i.exec(s.output)?.[1]; // write_document may rename .md to .docx
-  return wrote ? [...named, wrote] : named;
-};
-
 /** The made files that count for a deliverable, as step indexes. */
 function madeBy(d: Deliverable, steps: readonly StepRecord[]): number[] {
   const out: number[] = [];
@@ -196,7 +186,7 @@ function madeBy(d: Deliverable, steps: readonly StepRecord[]): number[] {
       return;
     }
     if (!FILE_MAKERS.has(s.tool)) return;
-    if (pathsOf(s).some((p) => d.exts.includes(extOf(p)))) out.push(idx);
+    if (filesMadeBy(s).some((p) => d.exts.includes(extOf(p)))) out.push(idx);
   });
   return out;
 }
@@ -336,7 +326,7 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
       return status;
     }
     const last = made[made.length - 1]!;
-    const files = [...new Set(made.flatMap((idx) => pathsOf(steps[idx]!).filter((p) => d.exts.includes(extOf(p)))))];
+    const files = [...new Set(made.flatMap((idx) => filesMadeBy(steps[idx]!).filter((p) => d.exts.includes(extOf(p)))))];
     const label = files.length ? files.map((f) => (f.split(/[\\/]/).pop() ?? "").replace(/[^\w.-]/g, "").slice(0, 40)).filter(Boolean).slice(0, 3).join(", ") || d.label : d.label;
     // A placeholder is not a finished deliverable.
     const fill = /\btemplates?\b/i.test(objective) ? undefined : made.map((idx) => placeholderIn(contentOf(steps[idx]!), d.kind === "app")).find(Boolean);

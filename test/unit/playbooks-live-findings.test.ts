@@ -37,6 +37,18 @@ test("E-38: a playbook's result that no step tried sends the model back; a tried
   assert.match(playbookResultMissing("do it", [step("use_skill", { name: "chase-invoices" })]) ?? "", /receivables_aging/);
 });
 
+test("E-1730: a Word or PDF file made with the project tools is the playbook's document, and is not asked for a second time", () => {
+  const letter = "Write a letter to Ms. Lopez and save it as note-es.docx";
+  const step = (tool: string, input: unknown, ok = true) => ({ tool, ok, input });
+  assert.equal(playbookResultMissing(letter, [step("workspace_make", { workspace: "w-tt8r0u5vwpt9", path: "note-es.docx", markdown: "Estimada Sra. López" })]), undefined);
+  assert.equal(playbookResultMissing("give me a weekly report on the business", [step("workspace_make", { path: "report-2026-12-21.pdf", markdown: "# Report" })]), undefined);
+  // The text alone is no document, and neither is another kind of file.
+  assert.match(playbookResultMissing(letter, [step("workspace_write", { path: "note-es.md", content: "Estimada Sra. López" })]) ?? "", /write_document/);
+  assert.match(playbookResultMissing(letter, [step("workspace_make", { path: "prices.xlsx", table: { columns: ["a"], rows: [] } })]) ?? "", /write_document/);
+  // A cleaned table stays the table tool's work: it counts and changes the rows itself, nobody types them again.
+  assert.match(playbookResultMissing("clean up customers.csv: remove duplicate customers", [step("workspace_make", { path: "customers-clean.xlsx" })]) ?? "", /data_table/);
+});
+
 test("E-39: write_document saves a report named .md or .txt as a real Word file instead of failing", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-docs-md-"));
   const [tool] = documentTools({ workspace: dir });

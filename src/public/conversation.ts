@@ -28,7 +28,7 @@ import { clockLine, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
 import { splitCallReply } from "../call/words.ts";
-import { publicFetch, webTools, WebTurn } from "./web.ts";
+import { publicFetch, urlsIn, webTools, WebTurn } from "./web.ts";
 import { weatherTool, type Forecasts } from "./weather.ts";
 import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type Waited } from "./limits.ts";
 import type { Choice, ModelGate } from "./model-gate.ts";
@@ -116,6 +116,8 @@ export const ALLOWANCES = { web_search: 40, read_page: 60, get_weather: 40, rese
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600 };
+/** Chats whose last web pages are held in memory: a few hundred kilobytes at most. */
+const SHOWN_CHATS = 200;
 
 const remember = z.object({
   text: z.string().trim().min(1).max(1000), kind: z.enum(["fact", "preference", "instruction", "rule", "decision", "project", "business"]).default("fact"),
@@ -168,6 +170,8 @@ export class PlatformChat {
   work: WorkDesk | undefined;
   /** Set where "call me" gives a link. */
   calls = false;
+  /** What the last turns of a chat found and listed on the web: its next question may be about one of these pages (E-1789). In memory only. */
+  private readonly shown = new Map<string, Pick<WebTurn, "vouched" | "listed">>();
   /** Told what a person had deleted, by a line that keeps notes of its own of what was said (`says`: whether a text would bring it back). */
   forgotten: ((account: string, says: (text: string) => boolean) => void) | undefined;
   /** Where the privacy page is, when the person is not already on the web site. */
@@ -290,7 +294,7 @@ export class PlatformChat {
       );
     }
     if (this.work) {
-      const j = workTools({ account: t.account, desk: this.work, userText, tainted: () => web.tainted, zone });
+      const j = workTools({ account: t.account, desk: this.work, userText, tainted: () => web.tainted, zone, links: (x) => urlsIn(x).filter((u) => web.vouched.has(u)) });
       abilities.push(
         declare({ tool: j.start, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.start_job }),
         declare({ tool: j.schedule, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.schedule_job }),
@@ -519,11 +523,16 @@ export class PlatformChat {
       const MAX_OUT = 2000; // a report goes out as make_document's argument, so the reply allowance must fit one
       const saved: string[] = [], asks: string[] = []; // asks: saved only if the person says yes to it
       const forgot: Forgot = { conversation, mine, lines: [] };
-      const web = new WebTurn(bg ? bg.said : text, [...context, ...history.map((m) => m.text)].join("\n"));
+      const web = new WebTurn(bg ? bg.said : text, [...context, ...history.map((m) => m.text)].join("\n"),
+        bg ? { shown: { vouched: new Set(bg.urls), listed: new Set() } } : { linked: history.filter((m) => m.role === "user").map((m) => m.text), shown: this.shown.get(conversation) });
+      if (!bg) {
+        this.shown.delete(conversation); // the newest at the end
+        this.shown.set(conversation, { vouched: web.vouched, listed: web.listed });
+        if (this.shown.size > SHOWN_CHATS) this.shown.delete(this.shown.keys().next().value!);
+      }
       // A picture or a file can carry instructions too: from here the web rules apply (no planted memories or reminders).
       if (images.length || fileTexts.length) web.tainted = true;
       for (const f of fileTexts) messages.push({ role: "user", text: web.wrap(`file ${f.name}`, f.text) });
-      if (bg) for (const u of bg.urls) web.vouched.add(u); // a search in an earlier step returned them
       if (bg?.earlier) { web.goOnFrom(bg.earlier); web.tainted = true; messages.push({ role: "user", text: web.wrap("the earlier steps of this job", bg.earlier) }); }
       const files = new TurnFiles();
       // Feedback (ADR-0172): rules over the user's own words, no model call. A clear wish is recorded here, before the model

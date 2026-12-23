@@ -9,6 +9,10 @@ to 0031 are `docs/decisions/0028-models-coding-self-edit.md`; Stage 4 (ADR-0086)
 Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 
 ## Models and routing
+- A free model that is writing is heard out (ADR-0370, E-1464): Kilo's answers come in pieces; the 20 seconds are for the first sign, then
+  a model may write up to its own full time while it is never silent for 10 seconds. The other providers answer whole, as before.
+- A gateway's list is read for more than the price: a model that stands on it under two names is in the rotation once (E-1731), and one whose own
+  description says that it only calls tools and never writes is not in it (E-1732). The scout, the capacity probe and `npm run doctor` go by the same rules.
 - Inside the free limits (ADR-0355, E-1360..E-1369, mocked with the refusals met live): loaded tool groups give way before a
   private request is refused for size; a reply cap (Groq's OTPM) is learned; a model that refuses for hours is asked once a day;
   unattended work leaves half of each small daily allowance to the owner; on the public line a model that refuses is left and the next answers.
@@ -50,6 +54,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   no word, a busy server's Retry-After is kept (15 min at most), failed connections are not counted (`ledger.unsent`), and
   timeouts on three providers at once bench nobody.
 - Paid models held back at $0 are named (ADR-0094). Services billed per use (SMS, ElevenLabs, `ask_chatgpt` through the OpenAI API) run only when `IMPEX_PAID_SERVICES` names them, whatever the budget: a tool that bills declares `paid` and the registry refuses it otherwise, before grants, approvals or autonomy, failing closed (E-85, E-89, `src/config/paid.ts`).
+- A new mail he dictates needs no private model (ADR-0371, E-1463); replies in a thread and anything after reading private data do.
+  A held read does not close the request: the rest of it goes on (E-1477).
 - Private business data (ADR-0109, S-02, `docs/decisions/0109-private-data-stays-off-training-providers.md`): each provider
   has a `dataUse` read from its own terms (`PROVIDER_TERMS` in `src/models/free-providers.ts`; Gemini, Mistral, OpenRouter
   and LLM7 may train, Kilo and Pollinations unknown); mail, contact, calendar, Drive and Business OS results are
@@ -75,6 +81,16 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Mocked only (stub `fetch` playing Groq's free tier); not run live on Groq.
 
 ## Agent loop, planning and evidence
+- Plans are read in the forms small models send them (E-1462): JSON text, other names for the list, "completed", steps inside steps, a
+  title with its number left out. What a step claims is held to the task's record as before.
+- What backs a plan step (ADR-0125): one result may back several steps whose notes repeat it (E-1474), if what was made (the tool, its input, its result) holds the
+  word that sets each step apart: an invoice for Bob is not backed by the offer for Alice (E-1774). A step resent in slightly other words is the same step (E-1591); open
+  steps joined into one are replaced by it, a draft of something else is not (E-1609, E-1774). A skipped step nothing called for keeps no job open: one planned for a case that did not come up, or all about
+  version control, but no push for something online (E-1590, E-1774). A call refused for its input did nothing (E-1595, E-1606, E-1735). The answer hands the finished file to Michael, never
+  a thing to somebody else (E-1605, E-1774); a look-up given up does not undo a dictated mail that went out (E-1607).
+- "Remember that …" with no step that tried `remember` goes back once (E-1608): the phone book alone does not say who somebody is.
+- What the answer is held to besides (E-1597, E-1602, E-1603): a made file's link is put right by its id and offered once, the newest, unless the answer names two of one name apart (E-1775); a weekday
+  that is not its date's own goes back once, for dates from 1924 on (E-1777). After 12 web reads outside a playbook the model is told to answer from them (E-1592).
 - Forwarded chat text (ADR-0286, E-456): a message forwarded into Telegram or WhatsApp is held in `inbox/attachments/` and never read as a command, an approval answer or Michael's request; the sandbox runs only on a patched Node (24.13.0 or 25.3.0+, E-454); a plan step that sends or posts something needs a successful non-read-only tool step before the model may mark it done (E-194). Mocked tests only.
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
@@ -139,6 +155,18 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.
 - Built-in: datetime, calculate, get_weather, web_search, fetch_url, memory, scheduler, MCP; `screen_read`/`screen_act` and
   image input; the `world` tools; on-demand tool groups (`load_tools`).
+- `web_search` asks one source after another (ADR-0369): DuckDuckGo; on the owner's own IMPEX, while the task holds no private data and the
+  question names nobody's address or number, Parallel's free search for agents; Bing only when its page is about the question; Wikipedia,
+  said as such. The public line never asks Parallel. `get_weather` turns to the US National Weather Service when Open-Meteo refuses (E-1467).
+- Pages are read article first, menus behind it, packed pages unpacked, in the encoding they name (E-1461, E-1465, E-1471); a site's odd status
+  is a refusal (E-1470). A link that a tool marked `listsLinks` (`fetch_url`, `research_read`) listed is read without a question, letter for letter (E-1469).
+  A site that turns programs away is said to do so, with what to do instead (E-1594).
+  Of a long page `find` shows the parts that have the words, a section named by them first and whole (E-1739, `src/shared/passages.ts`).
+- Tables keep what they were given (E-1596, E-1599..E-1601): ZIP codes, phone numbers and long ids stay text, rows and csv text are both taken, a row
+  with more cells than its header is refused with the line. Weather rows and the date tool name today, tomorrow and the weekday (E-1478, E-1593);
+  a currency rate is given in full, never rounded first (E-1733); the forecast has both units, first the one people read at the place (E-1770).
+- Every IMPEX program runs on the owner's clock (`IMPEX_TIMEZONE`, on a UTC server New York): "today", "until tomorrow", daily counts (E-1737).
+- The tools that make the file he asks for are loaded from the first step, whatever words he uses (`makerGroups`, E-1466).
 - Gmail search/read/draft/send (ADR-0009) over several accounts with an `account` argument, `email_accounts` and sends that
   never guess the account (ADR-0085, `src/email/accounts.ts`); `email_send` keeps a hash-only sent ledger
   (`data/email-sent.json`, ADR-0090); `google_calendar_delete` is consequential (E-26 to E-34).

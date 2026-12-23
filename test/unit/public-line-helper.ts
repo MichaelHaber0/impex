@@ -24,7 +24,7 @@ export type Script = (req: AdapterRequest, last: string) => Step | Promise<Step>
 export const wav = (mark = "") => { const pcm = Buffer.alloc(16_000 * 2); pcm.write(mark, 0, "utf8"); const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); return Buffer.concat([h, pcm]); };
 export const until = async (ok: () => boolean, what: string, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${what}`); };
 
-export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[] } = {}) {
+export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; progressMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[] } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "impex-parity-"));
   const key = o.key ?? randomBytes(32);
   const clock = { ahead: 0 };
@@ -69,7 +69,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     mode: "operator", projectId, apiKey: "test-key-0123456789abcdef", webhookSecret: `whsec_${secret.toString("base64")}`, testHandles: [alice, bob], now,
     accounts, platform, dbFile: join(dir, "imessage-os.sqlite"), cardUrl: origin, request, ...(o.calls === false ? {} : { callOrigin: origin }),
     log: (e) => { log.push(e); },
-    layer: { quietMs: 60, contactCard: o.card ?? { name: "IMPEX", url: origin, intro: "Tap the card." }, phoneWaitMs: o.phoneWaitMs ?? 1500, workEveryMs: o.workEveryMs ?? 15, encodeVoice: async (b) => Buffer.concat([Buffer.from("m4a:"), b]) },
+    layer: { quietMs: 60, ...(o.progressMs ? { progressMs: o.progressMs } : {}), contactCard: o.card ?? { name: "IMPEX", url: origin, intro: "Tap the card." }, phoneWaitMs: o.phoneWaitMs ?? 1500, workEveryMs: o.workEveryMs ?? 15, encodeVoice: async (b) => Buffer.concat([Buffer.from("m4a:"), b]) },
   });
   const { server } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin, platform: platform.api, trustProxy: true, imessage: line.imessage, imessageOs: line.imessageOs, ...(line.callRoutes ? { calls: line.callRoutes } : {}), now });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

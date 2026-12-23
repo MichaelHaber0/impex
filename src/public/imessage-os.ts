@@ -79,6 +79,8 @@ export interface PublicIMessageOptions {
   inboundLimits?: { perSenderPerMinute?: number; perSenderPerHour?: number; linePerMinute?: number };
   /** How long a message waits for the rest of what the person is typing (tests only). */
   quietMs?: number;
+  /** After how long an answer that takes its time is announced (tests only). */
+  progressMs?: number;
   /** Turns that may run at once; the rest wait their turn, first come first served (E-1167). Default 12. */
   maxTurns?: number;
   request?: typeof fetch;
@@ -387,7 +389,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     };
     let answered = false;
     let step = "";
-    const progress = setTimeout(() => { if (step && !answered && !spoken && !control.signal.aborted) void delivery.sendText(chat, PROGRESS[step] ?? "Still working on this.").catch(() => {}); }, PROGRESS_MS);
+    const fresh = batch.parts.some((p) => !p.waited); // a kept message: the person knows that its answer comes by itself, and it may take five tries
+    const progress = setTimeout(() => { if (step && fresh && !answered && !spoken && !control.signal.aborted) void delivery.sendText(chat, PROGRESS[step] ?? "Still working on this.").catch(() => {}); }, o.progressMs ?? PROGRESS_MS);
     progress.unref?.();
     const overdue = new AbortController();
     const limit = setTimeout(() => { overdue.abort(); run.free(); }, TURN_LIMIT_MS);

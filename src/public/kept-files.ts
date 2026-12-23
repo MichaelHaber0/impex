@@ -3,6 +3,7 @@
 // the text is kept the way messages are (sealed, counted, exported, deleted with the chat) and the model opens it again
 // with read_file. It is still somebody else's text: wrapped as untrusted, and the turn that reads it is tainted.
 import { z } from "zod";
+import { fitting, fold, wordsIn } from "../shared/passages.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import type { KeptFile, Tenant } from "./tenant-store.ts";
@@ -14,38 +15,6 @@ export const KEPT_FILES = { count: 5, chars: 100_000, days: 90 };
 const FIRST_CHARS = 20_000;
 /** What one read_file gives: together with the rest of the request it still fits a free model's minute (E-1367). */
 const READ_CHARS = 9_000;
-
-const COMMON = new Set("the and for are was with that this these those what when where which who why how does did can could should would will you your about from into have has had its is it in of on or to an as at be by do if me my we our us not any all there their they say says said tell file document doc page part much many need ok okay".split(" "));
-const fold = (t: string) => t.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase();
-/** "Subletting", "sublets" and "sublet" are one word here. */
-const stem = (w: string) => (w.length > 4 ? w.replace(/(?:ies|ing|ed|es|s|y)$/, "") : w.length === 4 ? w.replace(/s$/, "") : w).replace(/([bdgklmnprt])\1$/, "$1");
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
-const holds = (word: string) => (UNSPACED.test(word) ? (text: string) => text.includes(word) : ((re) => (text: string) => re.test(text))(new RegExp(`(?<![\\p{L}\\p{N}])${word}`, "u")));
-
-const BLOCK = 500, HEADING = 80;
-/** The text as paragraphs of at most BLOCK characters, cut where a line or a sentence ends. Together they are the text. */
-function paragraphs(text: string): string[] {
-  const out: string[] = [];
-  for (let from = 0; from < text.length;) {
-    const blank = text.indexOf("\n\n", from);
-    let to = blank < 0 ? text.length : blank + 2;
-    if (to - from > BLOCK) {
-      const part = text.slice(from, from + BLOCK);
-      const end = Math.max(part.lastIndexOf("\n"), part.lastIndexOf(". ") + 1);
-      to = from + (end > BLOCK / 4 ? end + 1 : BLOCK);
-    }
-    out.push(text.slice(from, to));
-    from = to;
-  }
-  return out;
-}
-
-const wordsIn = (find: string): string[] => [...new Set((fold(find).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => (w.length > 2 || /\d/.test(w) || UNSPACED.test(w)) && !COMMON.has(w)).map(stem))].slice(0, 12);
-/** What a question about a price or an hour looks for besides its words: an amount, a time of day (E-1627). */
-const KINDS: readonly (readonly [RegExp, RegExp])[] = [
-  [/[$€£]|\b(?:price\w*|cost\w*|fees?|how much|cheap\w*|budget|afford\w*|rent|salar\w*|pay\w*|deposit)\b/, /[$€£] ?\d|\d ?(?:[€£]|dollars?\b|euros?\b|usd\b|eur\b)/],
-  [/\b(?:hours?|open\w*|clos\w+|what time|check-?(?:in|out))\b/, /\b\d{1,2}(?::\d\d)? ?[ap]\.?m\b|\b\d{1,2}:\d\d\b/],
-];
 
 /** The whole text when it fits, else its first lines (what it is; a table's column names) and the parts that hold the words. */
 export function passages(text: string, find: string, max: number): string {
@@ -66,39 +35,6 @@ export function pageParts(text: string, find: string, max: number, share: number
   const beginning = cut.slice(0, at > cut.length / 2 ? at + 1 : cut.length), more = fitting(text.slice(beginning.length), find, max - beginning.length);
   return more ? `${beginning}${more}` : `${text.slice(0, max - 5)}\n[…]`;
 }
-/** The lines that hold two of the words, or the only one. */
-export function linesWith(lines: readonly string[], find: string): string[] {
-  const has = wordsIn(find).map(holds), need = Math.min(2, has.length);
-  return has.length ? lines.filter((l) => { const line = fold(l); return has.filter((h) => h(line)).length >= need; }) : [];
-}
-
-/** The first part and the best parts that hold the words, in their order; undefined when none does. */
-function fitting(text: string, find: string, max: number): string | undefined {
-  const parts = paragraphs(text);
-  const folded = parts.map(fold);
-  const score = parts.map(() => 0);
-  for (const has of [...wordsIn(find).map(holds), ...KINDS.flatMap(([asked, is]) => (asked.test(fold(find)) ? [(p: string) => is.test(p)] : []))]) {
-    const hits = folded.flatMap((p, i) => (has(p) ? [i] : []));
-    for (const i of hits) score[i]! += Math.log(1 + parts.length / hits.length); // a rare word says more than one found everywhere
-  }
-  const best = parts.map((_, i) => i).filter((i) => score[i]! > 0).sort((a, b) => score[b]! - score[a]! || a - b);
-  if (!best.length) return undefined;
-  const shown = new Set([0]);
-  const render = (set: ReadonlySet<number>) => {
-    let out = "";
-    parts.forEach((p, i) => { if (set.has(i)) out += `${i && !set.has(i - 1) ? "[…]\n" : ""}${p}${p.endsWith("\n") || i === parts.length - 1 ? "" : set.has(i + 1) ? "" : "\n"}`; });
-    return `${out}${set.has(parts.length - 1) ? "" : "[…]"}`;
-  };
-  for (const i of best) {
-    // A heading brings the text under it, a paragraph the heading over it.
-    const more = [i, ...(parts[i]!.length <= HEADING && i + 1 < parts.length ? [i + 1] : []), ...(i > 0 && parts[i - 1]!.length <= HEADING ? [i - 1] : [])];
-    const next = new Set([...shown, ...more]);
-    if (render(next).length > max) break;
-    for (const k of more) shown.add(k);
-  }
-  return render(shown);
-}
-
 /** One part of a long file, for reading on. */
 function partOf(text: string, part: number): string {
   const all = Math.ceil(text.length / READ_CHARS);

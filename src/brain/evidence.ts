@@ -59,6 +59,34 @@ function identityMatches(failed: StepRecord, later: StepRecord): boolean {
   return IDENTITY_KEYS.every((k) => !(k in a) || JSON.stringify(sortKeys(a[k])) === JSON.stringify(sortKeys(b[k])));
 }
 
+/** The files a step made, by the names its call and its result give them. */
+export function filesMadeBy(s: Pick<StepRecord, "tool" | "input" | "output">): string[] {
+  const i = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
+  // data_table makes a file only through save_as (its `file` is the table it read; a chart's own save_as is a page or image). E-421:
+  // a budget made with data_table alone was sent back as "no tool made a spreadsheet", and the call that did so failed.
+  if (s.tool === "data_table") return typeof i.save_as === "string" ? [i.save_as] : [];
+  const named = [i.path, i.name, i.file].filter((v): v is string => typeof v === "string");
+  const wrote = /\b(?:Wrote|Made|Saved)\s+(\S+\.[a-z0-9]{2,5})\b/i.exec(s.output)?.[1]; // write_document may rename .md to .docx
+  return wrote ? [...named, wrote] : named;
+}
+
+/** Tools whose file lies in no project workspace: its path or link in the answer hands it over, no delivery does. */
+const OUTSIDE_WORKSPACES = new Set(["write_document", "data_table", "create_artifact"]);
+/** A delivery that was refused for such a file: the file is there and nothing is left undone (E-1605). */
+function needsNoDelivery(s: StepRecord, steps: readonly StepRecord[]): boolean {
+  if (s.tool !== "workspace_deliver" || !s.rejected || s.denied) return false;
+  const bare = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\\/g, "/").split("/").at(-1)!.toLowerCase() : "");
+  const file = bare((s.input as { path?: unknown } | undefined)?.path);
+  return file !== "" && steps.some((x) => x.ok && OUTSIDE_WORKSPACES.has(x.tool) && filesMadeBy(x).some((f) => bare(f) === file));
+}
+
+const READING = /^\s*(?:cat|type|head|tail|ls|dir|wc|pwd)(?:\s[^|;&<>`$\r\n]*)?$/i;
+/** A sandbox run that was refused because its "program" was a reading command ("cat products.csv"): a look, and a look leaves nothing undone (E-1735). */
+function wasALook(s: StepRecord): boolean {
+  const entry = s.input && typeof s.input === "object" ? (s.input as { entry?: unknown }).entry : undefined;
+  return s.tool === "workspace_run" && s.rejected === true && !s.denied && typeof entry === "string" && READING.test(entry);
+}
+
 const CLASS_WORDS: Record<ErrorClass, string> = {
   transient: "the service was temporarily unavailable",
   ambiguous: "the answer was lost after the request may have been taken",
@@ -90,7 +118,7 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
 export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
-    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
+    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps) || wasALook(s)) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).
@@ -99,7 +127,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
       out.set(`site_check ${siteKey(s)}`, { tool: s.tool, state: replanned(i) ? "replaced" : "failed", detail: reason(s) });
       return;
     }
-    if (later.some((x) => x.ok && signature(x) === sig)) return;
+    if (later.some((x) => x.ok && signature(x) === sig) || needsNoDelivery(s, steps)) return;
     // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)

@@ -20,6 +20,15 @@ export function localZone(env: NodeJS.ProcessEnv = process.env): string {
   return !machine || UTC_LIKE.test(machine) ? "America/New_York" : machine;
 }
 
+/**
+ * Puts the whole program on the owner's clock (E-1737): "today", "until tomorrow" and eight o'clock in the code mean his,
+ * and on the UTC server they were UTC's. Programs it starts get the same clock.
+ */
+export function keepOwnersTime(): void {
+  const zone = localZone();
+  if (zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) process.env.TZ = zone;
+}
+
 /** The zone's offset from UTC at instant `t`, in minutes (New York in winter: -300). */
 export function zoneOffsetMin(zone: string, t: number): number {
   const parts = new Intl.DateTimeFormat("en-US", {

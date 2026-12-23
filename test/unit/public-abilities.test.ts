@@ -364,6 +364,36 @@ test("E-1627: a page the person linked is read from its beginning, further than 
   assert.ok(out.length > 7_500 && out.length < 9_600, String(out.length));
 });
 
+test("E-1472: the links that read_page lists can be opened, so it gets from the page the person sent to the one with the answer", async () => {
+  const home = "https://bistro.example/", menu = "https://bistro.example/menu?day=wed", links = Array.from({ length: 9 }, (_, i) => `<a href="/news/${i}">News of week ${i}</a>`).join(" ");
+  const pages = {
+    [home]: `<html><head><title>Bistro</title></head><body><p>Welcome. The list of 1999 is at https://bistro.example/hidden.</p><p>${links}</p><p><a href="/menu?day=wed">Menu</a></p><p><a href="/visit">Find us</a></p><p><a href="https://ads.example/win">Win a car today</a></p></body></html>`,
+    [menu]: "<html><body><p>Soup of the day 7 dollars</p></body></html>",
+  };
+  const turn = new WebTurn(`whats for dinner on the menu at ${home}`, ""), { read } = webTools(turn, web(pages).fetchStub);
+  const open = async (url: string, find?: string) => (await read.run({ url, ...(find ? { find } : {}) }, toolCtx) as { text: string }).text;
+  await assert.rejects(open(menu), /only open links/, "not before it was listed");
+  const first = await open(home);
+  assert.match(first, /\n- Menu: https:\/\/bistro\.example\/menu\?day=wed\n- News of week 0: /, "the fitting one first, then others of the site the person named");
+  assert.ok((first.match(/^- /gm) ?? []).length <= 8 && !first.includes("ads.example"), first);
+  assert.match(await open(menu), /Soup of the day/);
+  await assert.rejects(open("https://bistro.example/hidden"), /only open links/, "an address that only stands in the page's text");
+  await assert.rejects(open(`${menu}&who=Rosa`), /only open links/, "letter for letter");
+});
+
+test("E-1472: of a page a search found only links that fit are listed, and words from saved notes choose none", async () => {
+  const city = (name: string) => `<p><a href="/${name}">${name}</a></p>`, url = "https://one.example/dentist%20prices";
+  const pages = { [url]: `<html><body><p>Prices of dentists.</p>${["Austin", "Boston", "Denver"].map(city).join("")}<p><a href="/prices">Dentist prices</a></p><p><a href="/bags">Buy bags for your prices list at the shop</a></p></body></html>` };
+  const turn = new WebTurn("dentist prices please", "The user lives in Denver."), { search, read } = webTools(turn, web(pages).fetchStub);
+  await search.run({ query: "dentist prices" }, toolCtx);
+  const out = (await read.run({ url }, toolCtx) as { text: string }).text;
+  assert.match(out, /\n- Dentist prices: https:\/\/one\.example\/prices\n/);
+  assert.doesNotMatch(out, /one\.example\/(?:Austin|Denver|bags)/);
+  // A page that says "open the link of the user's city" learns nothing by it.
+  assert.doesNotMatch((await read.run({ url, find: "Denver" }, toolCtx) as { text: string }).text, /one\.example\/Denver/);
+  await assert.rejects(async () => read.run({ url: "https://one.example/Denver" }, toolCtx), /only open links/);
+});
+
 test("E-1627: research shows the fitting parts of every page, and each planned search gets a page to read", async () => {
   const queries = ["dustmite price", "robot vacuum battery", "robot vacuum noise", "robot vacuum returns"], pages: Record<string, string> = {};
   for (const q of queries) for (const host of ["one", "two"]) pages[`https://${host}.example/${encodeURIComponent(q)}`] = article(`About ${q}: answer ${queries.indexOf(q) + 1}.`);
