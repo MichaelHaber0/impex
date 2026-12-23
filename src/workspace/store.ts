@@ -37,7 +37,9 @@ export const DEFAULT_QUOTAS: WorkspaceQuotas = {
 
 export const PROGRESS_STATES = ["planned", "attempted", "completed", "verified", "failed", "blocked"] as const;
 export type ProgressState = (typeof PROGRESS_STATES)[number];
-export interface ProgressEntry { at: number; state: ProgressState; text: string; evidence?: string; by?: "tool" | "model" }
+/** `outside`: written by a task that had read outside text, so it may repeat what that said (E-1701). */
+export interface ProgressEntry { at: number; state: ProgressState; text: string; evidence?: string; by?: "tool" | "model"; outside?: boolean }
+export interface Checkpoint { id: string; label: string; at: number; outside?: boolean }
 
 const metaSchema = z.object({
   id: z.string(),
@@ -253,20 +255,20 @@ export class Workspace {
   }
 
   // ------------------------------------------------------------------ checkpoints
-  checkpoints(): Array<{ id: string; label: string; at: number }> {
+  checkpoints(): Checkpoint[] {
     const dir = path.join(this.dir, "checkpoints");
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir)
       .filter((n) => /^c-\d+-[a-z0-9]+$/.test(n))
       .map((n) => {
-        try { return { id: n, ...(JSON.parse(fs.readFileSync(path.join(dir, n, "checkpoint.json"), "utf8")) as { label: string; at: number }) }; }
+        try { return { id: n, ...(JSON.parse(fs.readFileSync(path.join(dir, n, "checkpoint.json"), "utf8")) as Omit<Checkpoint, "id">) }; }
         catch { return undefined; }
       })
-      .filter((c): c is { id: string; label: string; at: number } => Boolean(c))
+      .filter((c): c is Checkpoint => Boolean(c))
       .sort((x, y) => x.at - y.at || (x.id < y.id ? -1 : 1));
   }
 
-  checkpoint(label: string): string {
+  checkpoint(label: string, outside = false): string {
     const id = `c-${this.owner.now()}-${randomBytes(3).toString("hex")}`;
     const dir = path.join(this.dir, "checkpoints", id);
     const bytes = this.usage().bytes;
@@ -274,7 +276,7 @@ export class Workspace {
     fs.mkdirSync(dir, { recursive: true });
     if (fs.existsSync(this.filesDir)) fs.cpSync(this.filesDir, path.join(dir, "files"), { recursive: true, verbatimSymlinks: true });
     else fs.mkdirSync(path.join(dir, "files"));
-    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: label.slice(0, 200), at: this.owner.now() }));
+    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: label.slice(0, 200), at: this.owner.now(), ...(outside ? { outside } : {}) }));
     const all = this.checkpoints();
     for (const old of all.slice(0, Math.max(0, all.length - this.owner.quotas.checkpoints))) {
       fs.rmSync(path.join(this.dir, "checkpoints", old.id), { recursive: true, force: true });
@@ -307,8 +309,8 @@ export class Workspace {
   }
 
   // ------------------------------------------------------------------ progress
-  record(state: ProgressState, text: string, o: { evidence?: string; by?: "tool" | "model" } = {}): ProgressEntry {
-    const entry: ProgressEntry = { at: this.owner.now(), state, text: text.slice(0, 600), ...(o.evidence ? { evidence: o.evidence.slice(0, 600) } : {}), by: o.by ?? "tool" };
+  record(state: ProgressState, text: string, o: Pick<ProgressEntry, "evidence" | "by" | "outside"> = {}): ProgressEntry {
+    const entry: ProgressEntry = { at: this.owner.now(), state, text: text.slice(0, 600), ...(o.evidence ? { evidence: o.evidence.slice(0, 600) } : {}), by: o.by ?? "tool", ...(o.outside ? { outside: true } : {}) };
     fs.appendFileSync(path.join(this.dir, "progress.jsonl"), JSON.stringify(entry) + "\n");
     this.touch();
     return entry;

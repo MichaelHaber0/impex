@@ -219,6 +219,8 @@ export interface TaskOptions {
 export interface EarlierWork {
   did: readonly ActionReceipt[];
   read: readonly string[];
+  /** One of them read outside text (the web, mail, a connector). What it left in writing may repeat it, so this task starts as one that has read it (E-1701). */
+  outside?: boolean;
 }
 
 export interface TaskResult {
@@ -818,7 +820,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
-  let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
+  let tainted = opts.earlier?.outside === true || continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   taintedNow = () => tainted;
@@ -832,7 +834,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   traceBase.addResult(opts.system);
   traceBase.add(words);
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
-  const knownUrls = new Set(urlsIn(words)); // safe to fetch even when tainted (and links Michael adds while it runs)
+  // Safe to fetch even when tainted (and links Michael adds while it runs). A page an earlier session opened tells its site nothing new.
+  const knownUrls = new Set([...urlsIn(words), ...(opts.earlier?.read ?? [])]);
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   let userText = opts.unattended ? words : [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.

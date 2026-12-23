@@ -245,12 +245,15 @@ function dropCopies(app: App): void {
   } catch (e) { app.logger.warn("goal_audit_copies_kept", { detail: e instanceof Error ? e.message : String(e) }); }
 }
 
+/** For a check of the goal's work: nothing it did itself, but the checklist it reads was written by sessions that may have read outside text. */
+const wroteBefore = (app: App, goal: Goal) => ({ did: [], read: [], ...(app.goals.get(goal.id)?.outside ? { outside: true } : {}) });
+
 /** What of an audit's refuted ticks stands after a second look, a session that has not seen the first (E-1578). One that could not be made, or that looked at nothing, takes nothing away. */
 async function secondLook(app: App, goal: Goal, files: readonly string[], copies: readonly string[], first: readonly Refuted[], signal: AbortSignal): Promise<{ refuted: readonly Refuted[]; costUsd: number }> {
   try {
     const session = app.orchestrator.createSession(), items = first.map((r) => r.item);
     const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first), {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items) !== undefined,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items) !== undefined,
     });
     const refuted = looks(r.steps ?? []) ? standsAfter(first, verdictIn(answersIn(session.messages), items)) : first;
     app.logger.info("goal_audit_second_look", { goal: goal.id, refuted: first.length, stands: refuted.length });
@@ -284,7 +287,7 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
     const known = cut && before >= 3 ? given() : undefined;
     const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? AUDIT_GOES_ON : auditPrompt(goal.title, named, Object.values(copies), goal.confirmed?.length || open.some((o) => o.found) ? open : []), {
-      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items) !== undefined, ...(cut ? { resume: true } : {}),
+      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items) !== undefined, ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r?.steps ?? []);
     const costUsd = r?.costUsd ?? 0;
@@ -333,8 +336,9 @@ function stepsIn(app: App, messages: readonly ChatMessage[]): StepRecord[] {
 }
 
 /** The goal's own record brought up to date from its conversation (ADR-0363): the conversation is shortened as it grows, the record is not. */
-function recordOf(app: App, goal: Goal, messages: readonly ChatMessage[]): Required<Pick<Goal, "did" | "read">> {
+function recordOf(app: App, goal: Goal, messages: readonly ChatMessage[]): Required<Pick<Goal, "did" | "read">> & Pick<Goal, "outside"> {
   return {
+    ...(goal.outside || messages.some((m) => m.untrusted) ? { outside: true } : {}),
     did: mergeDeeds(goal.did, deedsIn(messages, (tool, input) => callChanges(app.tools, tool, input))),
     read: mergePages(goal.read, fetchedBefore(messages)),
   };
@@ -435,7 +439,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       unattended: GOAL_RUN,
       request: requestOf(goal),
       mission: goal.id,
-      earlier: { did: record.did.map((d) => ({ ...d, changes: true })), read: record.read, ...(goal.plan ? { plan: goal.plan } : {}) },
+      earlier: { did: record.did.map((d) => ({ ...d, changes: true })), read: record.read, ...(record.outside ? { outside: true } : {}), ...(goal.plan ? { plan: goal.plan } : {}) },
       interim: isProgressNote,
       onStep: (step) => {
         const next = nextPhase(phase, step, failedCheck);

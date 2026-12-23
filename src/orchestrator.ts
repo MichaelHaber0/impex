@@ -496,7 +496,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
           traceFrom: session.messages,
           ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
-          ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read } } : {}),
+          ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read, ...(h.earlier.outside ? { outside: true } : {}) } } : {}),
           ...(h.interim ? { interim: h.interim } : {}),
           ...(h.finding ? { finding: h.finding } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.

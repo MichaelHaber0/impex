@@ -89,6 +89,8 @@ export interface Goal {
   /** ADR-0363: the goal's own record over all its sessions, from tool results (record.ts): what was changed, and the pages opened. */
   did?: Deed[];
   read?: string[];
+  /** A session of it read outside text: its notes may repeat what a page said, so every later session starts with the same limits (E-1701). */
+  outside?: boolean;
   /** The request's own numbered requirements and where each stands, carried from session to session (E-1425). */
   plan?: Plan;
   /** Sessions in a row whose "done" or report IMPEX refused while nothing changed (MAX_REFUSALS, then blocked). */

@@ -47,22 +47,28 @@ function testVerdict(stdout: string, folder: string): { evidence: string; line: 
   return { evidence, line: ` ${pass} of ${all} tests pass, ${fail} fail${rest}${failed}.` };
 }
 
+/** What a summary tells of a project's progress: the last three entries of each state, and its last three checkpoints. */
+function told(ws: Workspace) {
+  const p = ws.progress();
+  return { steps: ["planned", "verified", "completed", "blocked", "failed"].map((state) => ({ state, last: p.filter((e) => e.state === state).slice(-3) })), checkpoints: ws.checkpoints().slice(-3), made: p[0] };
+}
+
+/** Something a summary shows was written after outside text (E-1701). A project's title and objective are as old as its first entry. */
+const tellsOutside = (ws: Workspace): boolean => { const t = told(ws); return [t.made, ...t.steps.flatMap((s) => s.last), ...t.checkpoints].some((e) => e?.outside); };
+
 function summary(ws: Workspace): string {
   const m = ws.meta;
-  const p = ws.progress();
-  const last = (state: string) => p.filter((e) => e.state === state).slice(-3).map((e) => `  - ${e.text}${e.evidence ? ` [evidence: ${e.evidence}]` : ""}`);
+  const { steps, checkpoints } = told(ws);
   const files = ws.list();
   const lines = [
     `Workspace ${m.id}: "${m.title}" (${m.status})`,
     `Objective: ${m.objective}`,
     `Files: ${files.length}${files.length ? ` (${files.slice(0, 25).map((f) => f.path).join(", ")}${files.length > 25 ? ", …" : ""})` : ""}`,
   ];
-  for (const s of ["planned", "verified", "completed", "blocked", "failed"]) {
-    const l = last(s);
-    if (l.length) lines.push(`${s[0]!.toUpperCase()}${s.slice(1)}:`, ...l);
+  for (const { state, last } of steps) {
+    if (last.length) lines.push(`${state[0]!.toUpperCase()}${state.slice(1)}:`, ...last.map((e) => `  - ${e.text}${e.evidence ? ` [evidence: ${e.evidence}]` : ""}`));
   }
-  const cps = ws.checkpoints();
-  if (cps.length) lines.push(`Checkpoints: ${cps.slice(-3).map((c) => `${c.id} (${c.label})`).join(", ")}`);
+  if (checkpoints.length) lines.push(`Checkpoints: ${checkpoints.map((c) => `${c.id} (${c.label})`).join(", ")}`);
   return lines.join("\n");
 }
 
@@ -96,7 +102,15 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       title: z.string().max(120).optional().describe("Title for a new workspace."),
       objective: z.string().max(2000).optional().describe("What the new workspace is for."),
     }).strict(),
-    async run(i) {
+    // The notes in a project are IMPEX's own words, also when a page it had just read put them there (E-1701).
+    untrustedOutput: true,
+    untrustedFor: (i) => {
+      if (i.id) { const ws = mine.get(i.id); return ws !== undefined && tellsOutside(ws); }
+      const hits = i.find ? mine.find(i.find) : [];
+      if (hits.length === 1) return tellsOutside(mine.get(hits[0]!.id)!);
+      return (i.find || i.title ? hits : mine.list()).some((m) => mine.get(m.id)?.progress()[0]?.outside);
+    },
+    async run(i, ctx) {
       if (i.id) return summary(get(i.id));
       if (i.find) {
         const hits = mine.find(i.find);
@@ -106,7 +120,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       }
       if (i.title) {
         const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}) });
-        ws.record("planned", i.objective ?? i.title, { by: "model" });
+        ws.record("planned", i.objective ?? i.title, { by: "model", outside: ctx.tainted });
         return `Created workspace ${ws.id}: "${ws.meta.title}". It is empty; write files with workspace_write.`;
       }
       const all = mine.list();
@@ -348,8 +362,8 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, state: z.enum(PROGRESS_STATES.filter((s) => s !== "verified") as ["planned", "attempted", "completed", "failed", "blocked"]), text: z.string().min(1).max(600) }).strict(),
-    async run(i) {
-      get(i.workspace).record(i.state, i.text, { by: "model" });
+    async run(i, ctx) {
+      get(i.workspace).record(i.state, i.text, { by: "model", outside: ctx.tainted });
       return `Recorded: ${i.state}.`;
     },
   };
@@ -361,9 +375,9 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, action: z.enum(["save", "restore", "changes"]), id: z.string().max(60).optional(), label: z.string().max(200).optional() }).strict(),
-    async run(i) {
+    async run(i, ctx) {
       const ws = get(i.workspace);
-      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label ?? "checkpoint")}.`;
+      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label ?? "checkpoint", ctx.tainted)}.`;
       const cp = i.id ?? ws.checkpoints().at(-1)?.id;
       if (!cp) return "No checkpoints yet.";
       if (i.action === "restore") { ws.restore(cp); ws.record("attempted", `Restored checkpoint ${cp}`, { by: "tool" }); return `Restored ${cp}.`; }

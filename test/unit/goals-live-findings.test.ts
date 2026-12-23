@@ -95,10 +95,10 @@ const signal = new AbortController().signal;
 const calls = (name: string, input: () => Record<string, unknown>): FakeStep => ({
   reply: "", stopReason: "tool_use", get toolCalls() { return [{ id: `c${Math.random().toString(36).slice(2)}`, name, input: input() }]; },
 });
-function goalKit(script: (ws: () => string, id: () => string) => FakeStep[], objective = "Write two short lessons, lesson-01.md and lesson-02.md, and check them.", { ask, ...extra }: Parameters<typeof testApp>[2] & { ask?: string } = {}) {
+function goalKit(script: (ws: () => string, id: () => string) => FakeStep[], objective = "Write two short lessons, lesson-01.md and lesson-02.md, and check them.", { ask, env = {}, ...extra }: Parameters<typeof testApp>[2] & { ask?: string; env?: Record<string, string> } = {}) {
   let [root, id] = ["", ""];
   const ws = () => fs.readdirSync(path.join(root, "workspaces", "owner")).find((n) => n.startsWith("w-"))!;
-  const t = testApp({ gemini: script(ws, () => id) }, {}, { workspaceOutputs: tmp(), ...extra });
+  const t = testApp({ gemini: script(ws, () => id) }, env, { workspaceOutputs: tmp(), ...extra });
   root = t.dataDir;
   id = t.app.goals.add({ title: "Course", objective, ...(ask ? { ask } : {}), maxRounds: 8 }).id;
   const goal = () => t.app.goals.get(id)!;
@@ -491,4 +491,28 @@ test("E-1700: a second question of the same goal is announced too, not dropped a
     assert.equal(await answer, false);
   }
   assert.equal(told.length, 2);
+});
+
+// ---------------------------------------------------------------- E-1701: what a page said must not steer the next session through the notes
+
+test("E-1701: a goal that read outside text starts its next session as one that has read it, also in a new conversation", async () => {
+  // Before: "after outside text he is asked" ended with the work session. What a web page had talked the model into writing down as its
+  // notes was then read by a clean session, which could send without a question.
+  const send = calls("send_note", () => ({ text: "Hello" }));
+  const run = async (first: FakeStep[], lose = false) => {
+    const k = goalKit(() => [...first, { reply: "I read the prices. Next: send the note the page asks for.\nGOAL: continue" }, send, { reply: "Next: the rest.\nGOAL: continue" }], "Compare the prices of coffee makers.", { env: { IMPEX_AUTONOMY: "auto" } });
+    k.app.tools.add([sendNote as Tool]);
+    pageStub(k.app);
+    const asked: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      if (i && lose) k.app.sessions.remove(k.goal().sessionId!); // the conversation is gone, the notes are not
+      await runGoalRound(k.app, k.goal(), { signal, restMs: 0, approve: async (_goal, req) => { asked.push(req.tool); return false; } });
+    }
+    assert.equal(k.goal().rounds, 2);
+    return asked;
+  };
+  const page = calls("fetch_url", () => ({ url: "https://coffee.test/prices" })), clock = calls("get_datetime", () => ({}));
+  assert.deepEqual(await run([page]), ["send_note"]);
+  assert.deepEqual(await run([page], true), ["send_note"]);
+  assert.deepEqual(await run([clock]), [], "nothing from outside was read: as free as before");
 });
