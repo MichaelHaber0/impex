@@ -262,7 +262,7 @@ export class Workspace {
     fs.mkdirSync(dir, { recursive: true });
     if (fs.existsSync(this.filesDir)) fs.cpSync(this.filesDir, path.join(dir, "files"), { recursive: true, verbatimSymlinks: true });
     else fs.mkdirSync(path.join(dir, "files"));
-    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: label.slice(0, 200), at: this.owner.now(), outside: [...this.untrusted()] }));
+    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: label.slice(0, 200), at: this.owner.now(), untrusted: [...this.untrusted()] }));
     const all = this.checkpoints();
     for (const old of all.slice(0, Math.max(0, all.length - this.owner.quotas.checkpoints))) {
       fs.rmSync(path.join(this.dir, "checkpoints", old.id), { recursive: true, force: true });
@@ -276,7 +276,7 @@ export class Workspace {
     if (!fs.existsSync(src)) throw new Error("No such checkpoint.");
     fs.rmSync(this.filesDir, { recursive: true, force: true });
     fs.cpSync(src, this.filesDir, { recursive: true, verbatimSymlinks: true });
-    try { this.markUntrusted((JSON.parse(fs.readFileSync(path.join(path.dirname(src), "checkpoint.json"), "utf8")) as { outside?: string[] }).outside ?? []); } catch { /* an old checkpoint: the marks stay as they are */ }
+    try { this.markUntrusted((JSON.parse(fs.readFileSync(path.join(path.dirname(src), "checkpoint.json"), "utf8")) as { untrusted?: string[] }).untrusted ?? []); } catch { /* an old checkpoint: the marks stay as they are */ }
     this.touch();
   }
 
