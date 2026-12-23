@@ -3,6 +3,7 @@
 // the text is kept the way messages are (sealed, counted, exported, deleted with the chat) and the model opens it again
 // with read_file. It is still somebody else's text: wrapped as untrusted, and the turn that reads it is tainted.
 import { z } from "zod";
+import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import type { KeptFile, Tenant } from "./tenant-store.ts";
 import type { WebTurn } from "./web.ts";
@@ -129,13 +130,25 @@ const forgetInput = z.object({ name: z.string().trim().min(1).max(120) }).strict
 /** The user's own words ask to have something deleted. */
 export const ASKS_TO_DELETE = /\b(?:delete|forget|remove|erase|clear|trash|get rid|borra\w*|elimina\w*|olvida\w*|supprime\w*|oublie\w*|l[öo]sch\w*|vergiss)\b/i;
 
+/** The file itself is to go, not something in it: "delete that file", but not "remove the second paragraph of my essay" (E-1782). */
+const TEXT_OF = /\b(?:copy|text|scan|version|files?|pdf|document|contents?)\s+of\b/gi, FROM_HERE = /\b(?:from|in|on)\s+(?:here|there|earlier|before|today|yesterday|last\s+\w+|(?:your|this|the|our)\s+(?:chat|memory|notes|side|system|servers?|storage|morning))\b/gi;
+const IN_IT = /\b(?:of|from|in|inside|within|on|out|off|del?|du|des|vo[nm]|aus|im|dans|en)\b|\b(?:paragraph|section|sentence|line|page|part|word|title|heading|clause|row|column|table|chapter|bullet|point|name|date|number|intro\w*|conclusion|ending|beginning|typo|mistake)s?\b/i;
+export function asksToDeleteFile(words: string): boolean {
+  return words.split(/[.!?;\n]+|,\s+|\b(?:and|then|but|y|et|und)\b/i).some((part) => {
+    const verb = ASKS_TO_DELETE.exec(part);
+    return Boolean(verb) && !IN_IT.test(part.slice(verb!.index + verb![0].length).replace(/^\s*of\b/i, "").replace(TEXT_OF, "").replace(FROM_HERE, ""));
+  });
+}
+const ANY_FILE = /^(?:(?:the|that|this|my|your|a|only|last)\s+)*(?:files?|documents?|docs?|pdfs?|spreadsheets?|sheets?|attachments?|text|it|that|this)$/i;
+
 export function keptFileTools(o: { tenant: Tenant; conversation: string; web: WebTurn; userText: string }): { read: Tool<z.infer<typeof readInput>>; forget: Tool<z.infer<typeof forgetInput>> } {
   const files = () => o.tenant.files(o.conversation);
-  const pick = (name: string | undefined): KeptFile => {
+  /** `sure`: to delete it, where the only file there is does not stand for any name a model gives (E-1782). */
+  const pick = (name: string | undefined, sure = false): KeptFile => {
     const all = files();
     const want = name && fold(name).trim();
-    const hit = want ? all.find((f) => fold(f.name) === want) ?? all.find((f) => fold(f.name).includes(want) || want.includes(fold(f.name).replace(/\.\w{1,5}$/, ""))) : undefined;
-    const one = hit ?? (all.length === 1 || !want ? all[0] : undefined); // the only one there is, whatever a model calls it
+    const hit = want ? all.find((f) => fold(f.name) === want) ?? (sure && want.length < 3 ? undefined : all.find((f) => fold(f.name).includes(want) || want.includes(fold(f.name).replace(/\.\w{1,5}$/, "")))) : undefined;
+    const one = hit ?? (all.length === 1 ? (!sure || ANY_FILE.test(name ?? "") ? all[0] : undefined) : want ? undefined : all[0]); // to read: the only one there is, whatever a model calls it
     if (!one) throw new Error(all.length ? `There is no file with that name. The files in this chat: ${all.map((f) => `“${plainName(f.name)}”`).join(", ")}.` : "There is no file in this chat any more. Ask the user to send it again.");
     return one;
   };
@@ -158,8 +171,9 @@ export function keptFileTools(o: { tenant: Tenant; conversation: string; web: We
       risk: "reversible", input: forgetInput,
       async run({ name }) {
         // Text in a file or on a page must not be able to delete another one.
-        if (!ASKS_TO_DELETE.test(o.userText)) throw new Error("Not deleted: only the user can ask for that.");
-        const f = pick(name);
+        if (!ASKS_TO_DELETE.test(o.userText)) throw new NotAttempted("Not deleted: only the user can ask for that.");
+        if (!asksToDeleteFile(o.userText)) throw new NotAttempted("Not deleted: they ask for something in a file to go, not for the file. Read it with read_file, then make the changed file under its name. If they do mean the file itself, ask.");
+        const f = pick(name, true);
         o.tenant.forgetFile(f.id);
         return `Deleted “${plainName(f.name)}”. I can't open it any more.`;
       },

@@ -15,9 +15,21 @@ const CLAIMS: { says: RegExp; needs: readonly string[]; note: string; anywhere?:
     needs: ["make_document", "make_spreadsheet"], note: "To be clear: no file was made. Text “make the file” and I'll make it.", anywhere: true },
 ];
 
-/** Sentences to add to `reply`, given the tools that succeeded in this turn. `line`: the account may have an iPhone and jobs. */
-export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = true): string[] {
+const GONE = /\b(?:deleted|erased|wiped|cleared|removed|forgotten|gone)\b|^\W*(?:all )?done\b/i;
+/** After a deletion that was refused, with nothing else done: does the reply say that it was done (E-1782)? */
+export const claimsDeleted = (reply: string): boolean => reply.split(/(?<=[.!?])\s+|\n+/).some((s) => GONE.test(s) && !NOT.test(s) && !/\bno(?:thing)?\b/i.test(s));
+
+const SAYS_UNSURE = new RegExp([
+  "\\b(?:has|have|had|did|does|was|is|could|can)(?:n['’]?t| not)\\b[^.!?\\n]{0,30}\\b(?:confirm\\w*|answer(?:ed)?|respond(?:ed)?|replied)\\b", "\\bno (?:confirmation|answer|response|reply)\\b",
+  "\\bcan(?:['’]?t| ?not) tell\\b", "\\b(?:not |un)sure\\b", "\\b(?:may|might)(?: or may not| not)? have\\b"].join("|"), "i");
+
+/**
+ * Sentences to add to `reply`, given the tools that succeeded in this turn. `line`: the account may have an iPhone and jobs.
+ * `unsure`: actions that nobody confirmed, each with its own sentence (E-1780): the person reads it unless the reply says as much,
+ * whatever else it says; "no text was sent" is as little known of them as that it was.
+ */
+export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = true, unsure: ReadonlyMap<string, string> = new Map()): string[] {
   const sentences = reply.split(/(?<=[.!?])\s+|\n+/);
-  return CLAIMS.filter((c) => (line || c.anywhere) && !c.needs.some((n) => did.has(n)) && sentences.some((s) => c.says.test(s) && !NOT.test(s)))
-    .flatMap((c) => (c.instead && did.has(c.instead.did) ? (c.instead.told.test(reply) ? [] : [c.instead.note]) : [c.note]));
+  return [...(SAYS_UNSURE.test(reply) ? [] : [...unsure.values()].filter((s) => !reply.includes(s))), ...CLAIMS.filter((c) => (line || c.anywhere) && !c.needs.some((n) => did.has(n) || unsure.has(n)) && sentences.some((s) => c.says.test(s) && !NOT.test(s)))
+    .flatMap((c) => (c.instead && did.has(c.instead.did) ? (c.instead.told.test(reply) ? [] : [c.instead.note]) : [c.note]))];
 }

@@ -22,8 +22,8 @@ import type { MailService } from "./mail/service.ts";
 import { REMINDER_KIND, reminderTools, timerFor } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
-import { unbackedClaims } from "./claims.ts";
-import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
+import { claimsDeleted, unbackedClaims } from "./claims.ts";
+import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -366,7 +366,6 @@ export class PlatformChat {
     return zone && now - since > 3_600_000 ? untilMorning(now, zone) : undefined;
   }
 
-  /** One user message in one conversation. The account id comes from the session; nothing here takes it from input. */
   /** A file IMPEX made stays with the chat like one the person sent: "make it shorter" needs its text (E-1629). */
   keepMade(account: string, conversation: string, files: readonly TurnFile[]): void {
     for (const f of files) if (f.text) {
@@ -375,6 +374,8 @@ export class PlatformChat {
   }
 
   /**
+   * One user message in one conversation. The account id comes from the session; nothing here takes it from input.
+   *
    * `quoted`: IMPEX's earlier messages this one is an inline reply to (the iMessage line's context lines). The model sees
    * them before the user's words; nothing else does: they are not stored as the user's message and never count as the
    * user's words for memory, reminders, recipients, approvals or feedback (E-450).
@@ -595,7 +596,7 @@ export class PlatformChat {
             continue;
           }
         }
-        if (!choice.ok && !bg && (whatWasDone(steps) || files.files.length || written)) break; // something was done: that is said below, not "try again later"
+        if (!choice.ok && !bg && (whatWasDone(steps) || whatIsUnsure(steps).size || files.files.length || written)) break; // something was done or may have been: that is said below, not "try again later"
         if (!choice.ok) return refuse(failed && choice.reason === "no-free-model" ? "no-answer" : choice.reason, choice.retryAt);
         // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
         // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it.
@@ -693,6 +694,8 @@ export class PlatformChat {
         for (const call of calls) {
           const look = LOOKUPS.has(call.name), not = look && looked ? NO_MORE_LOOKUPS : ran >= AT_ONCE || (look && read >= LOOKUPS_AT_ONCE) ? NOT_YET : undefined;
           if (not) { messages.push({ role: "tool", toolCallId: call.id, text: not, isError: true }); continue; }
+          const twice = tools.get(call.name)?.noReplay ? notTwice(call, steps) : undefined;
+          if (twice) { messages.push({ role: "tool", toolCallId: call.id, text: twice.text, ...(twice.failed ? { isError: true } : {}) }); continue; }
           ran++;
           if (look) read++;
           const slow = TOOL_MS[call.name] ?? 5_000;
@@ -700,7 +703,7 @@ export class PlatformChat {
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
           if (!out.isError) did.add(call.name);
           const given = web.clip(out.text, OUTPUT_CHARS[call.name] ?? 4000);
-          steps.push({ call, text: given, failed: out.isError });
+          steps.push({ call, text: given, failed: out.isError, ...(out.unknown ? { unknown: true } : {}) });
           messages.push({ role: "tool", toolCallId: call.id, text: given, ...(out.isError ? { isError: true } : {}) });
         }
         if (forgot.lines.length && onlyForgets(text)) break; // its own sentence is the whole answer
@@ -712,9 +715,10 @@ export class PlatformChat {
       if (forgets && !reply && onlyForgets(text)) reply = forgets;
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };
+      const unsure = whatIsUnsure(steps);
       if (!reply) {
-        const done = whatWasDone(steps);
-        if (done) reply = `${done}\n\nI couldn't finish the rest of your message. Send me what's missing and I'll do it.`;
+        const done = whatWasDone(steps), tried = [...unsure.values()].join("\n");
+        if (done || tried) reply = [done, tried, done ? "I couldn't finish the rest of your message. Send me what's missing and I'll do it." : "If you asked for anything else, send me that part again."].filter(Boolean).join("\n\n");
       }
       reply = withoutToolNames(withoutHandles(reply, steps), tools.specs().map((x) => x.name), bg ? `${bg.said}\n${text}` : text);
       // A question back or a sentence is no document; what has a title or a table is one.
@@ -739,7 +743,8 @@ export class PlatformChat {
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = [reply, ...previews].filter(Boolean).join("\n\n");
       if (history.some((m) => m.role === "assistant" && m.text.includes("[Sent "))) did.add("make_document"); // it may speak of that one
-      if (!bg) for (const c of unbackedClaims(reply, did, Boolean(this.phones))) reply = `${reply}\n\n${c}`;
+      if (!bg) for (const c of unbackedClaims(reply, did, Boolean(this.phones), unsure)) reply = `${reply}\n\n${c}`;
+      if (steps.some((x) => x.failed && x.call.name.startsWith("forget_")) && ![...did].some((n) => tools.get(n)?.risk !== "read_only") && claimsDeleted(reply)) reply = `${reply}\n\nTo be clear: nothing was deleted.`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       const help = bg ? "" : helpLine(text);
       if (help && !namesHelpLine(reply)) reply = `${reply}\n\n${help}`;

@@ -332,11 +332,12 @@ export class Tenant {
     });
   }
 
-  /** Deletes every message and kept document, and with `notes` every note; the conversations stay, empty. */
-  eraseAll(notes: boolean): { files: number } {
+  /** Deletes every message and kept document (or those of one `conversation`), and with `notes` every note; the conversations stay, empty. */
+  eraseAll(notes: boolean, conversation?: string): { files: number } {
     return this.tx(() => {
-      const gone = (table: "memories" | "messages" | "kept_files") => this.db.prepare(`DELETE FROM ${table} WHERE account = ? RETURNING bytes`).all(this.account);
-      const files = gone("kept_files"), rest = [...gone("messages"), ...(notes ? gone("memories") : [])];
+      const gone = (table: "messages" | "kept_files") => (conversation === undefined ? this.db.prepare(`DELETE FROM ${table} WHERE account = ? RETURNING bytes`).all(this.account)
+        : this.db.prepare(`DELETE FROM ${table} WHERE account = ? AND conversation = ? RETURNING bytes`).all(this.account, conversation));
+      const files = gone("kept_files"), rest = [...gone("messages"), ...(notes ? this.db.prepare("DELETE FROM memories WHERE account = ? RETURNING bytes").all(this.account) : [])];
       this.charge(-[...files, ...rest].reduce((n, r) => n + Number(r.bytes), 0));
       return { files: files.length };
     });

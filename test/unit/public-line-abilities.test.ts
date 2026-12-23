@@ -220,6 +220,69 @@ test("a text from the person's own number goes only to a number they typed, and 
   assert.match(r[0]!, /Nothing was sent: in a message where I read web pages/);
 });
 
+/** An iPhone whose shortcuts were set up and have answered before. */
+const hasPhone = (s: S, account: string) => { const at = new Date().toISOString(); s.platform.state.set(account, "iphone", { code: "K7Q2M9", parts: { plan: { sentAt: at, worksSince: at }, reach: { sentAt: at, worksSince: at } } }); };
+const jobsSent = (s: S) => s.sent.filter((m) => /^iPhone (?:plan|reach) /.test(m.text));
+
+test("E-1780: a text the phone has not confirmed may have gone out: no failing model makes IMPEX send it again, and the person reads what was tried", async (t) => {
+  for (const after of ["fails", "says nothing"]) {
+    const s = await setup(t, (r) => {
+      if (r.messages.at(-1)!.role !== "tool") return { tools: [["iphone_send_text", { to: "+12025550188", message: "Running late" }]] };
+      if (after === "fails") throw Object.assign(new Error("bad gateway"), { status: 502 });
+      return { text: "" };
+    }, { phoneWaitMs: 100 });
+    hasPhone(s, await s.pair(alice));
+    await s.text(alice, "text +12025550188 that I'm running late");
+    await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => !/^iPhone reach/.test(x)); }, `an answer when the model ${after}`);
+    for (let i = 0; i < 4; i++) { await s.settle(); s.clock.ahead += 20 * 60_000; }
+    assert.equal(jobsSent(s).length, 1, `sent once when the model ${after}`);
+    const said = s.texts(alice).filter((x) => !/^iPhone reach/.test(x));
+    assert.equal(said.length, 1, said.join(" | "));
+    assert.match(said[0]!, /I asked your iPhone to text \+12025550188, but it hasn't confirmed.*Messages before you send it again/s);
+    assert.doesNotMatch(said[0]!, /kept your message|no text was sent|Outcome unknown|iphone_|send me what's missing/i);
+  }
+});
+
+test("E-1780: within one message, what was not confirmed or is done already is not done a second time", async (t) => {
+  let n = 0;
+  const s = await setup(t, (r, last) => {
+    const did = r.messages.at(-1)!.role === "tool", words = r.messages.findLast((m) => m.role === "user")!.text;
+    if (/closing|record, not the user's/.test(last)) return { text: "Done." };
+    if (!did) n = 0;
+    if (/remind/.test(words)) return ++n <= 2 ? { tools: [["set_reminder", { text: "Call Dana", in_minutes: 30 }]] } : { text: "I'll remind you in 30 minutes." };
+    if (/alarm/.test(words)) return ++n === 1 ? { tools: [["iphone_do", { action: "alarm", at: "07:00", text: "Gym" }]] } : { text: "Your alarm is set for 7 AM." };
+    return ++n <= 2 ? { tools: [["iphone_send_text", { to: "+12025550188", message: n === 1 ? "Running late" : "I'm running late" }]] } : { text: "I sent the text to +12025550188." };
+  }, { phoneWaitMs: 100 });
+  const a = await s.pair(alice);
+  hasPhone(s, a);
+  await s.text(alice, "text +12025550188 that I'm running late");
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => /^I sent the text/.test(x)); }, "the answer");
+  assert.equal(jobsSent(s).length, 1, "not in other words either");
+  assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /Not run again.*may have happened/s);
+  assert.match(s.texts(alice).at(-1)!, /it hasn't confirmed/, "a claim is corrected with what is known");
+  assert.doesNotMatch(s.texts(alice).at(-1)!, /no text was sent/, "that is not known either");
+  await s.text(alice, "set an alarm for 7");
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => /^Your alarm is set/.test(x)); }, "the second answer");
+  assert.match(s.texts(alice).at(-1)!, /I sent the alarm to your iPhone, but it hasn't confirmed/);
+  await s.say(alice, "remind me to call Dana in 30 minutes, ok?");
+  assert.equal(s.platform.jobs.waiting(a, "reminder").length, 1, "one reminder");
+});
+
+test("E-1780: what certainly did nothing leaves the message as it was: it is kept and asked again", async (t) => {
+  let broken = true;
+  const s = await setup(t, (r) => {
+    if (r.messages.at(-1)!.role !== "tool") return { tools: [["iphone_send_text", { to: "+12025550999", message: "Running late" }]] };
+    if (broken) throw Object.assign(new Error("bad gateway"), { status: 502 });
+    return { text: "Which number is it?" };
+  });
+  hasPhone(s, await s.pair(alice));
+  assert.match((await s.say(alice, "text my mom that I'm late"))[0]!, /kept your message/);
+  broken = false;
+  s.clock.ahead += 5 * 60_000;
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => /Which number/.test(x)); }, "asked again");
+  assert.equal(jobsSent(s).length, 0);
+});
+
 // ---- Time zone ----
 
 test("the time zone is asked for once, kept per account, and used for what the person hears", async (t) => {
@@ -550,6 +613,9 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   assert.equal(unbackedClaims("I've started the research in the background.", none).length, 1);
   for (const honest of ["I can't set an alarm yet.", "Do you want me to set an alarm?", "Once the alarm is set you'll hear it.", "The text is long.", "I started with the research papers."]) assert.deepEqual(unbackedClaims(honest, none), [], honest);
   assert.deepEqual(unbackedClaims("Your alarm is set for 7 AM.", new Set(["iphone_do"])), []);
+  const unsure = new Map([["iphone_send_text", "It hasn't confirmed."]]); // E-1780
+  for (const sure of ["I sent the text to your mom.", "Done!", "It's on its way, no need to answer."]) assert.deepEqual(unbackedClaims(sure, none, true, unsure), ["It hasn't confirmed."], sure);
+  for (const honest of ["I tried to text them, but your phone didn't answer.", "Your phone hasn’t confirmed the text yet.", "The text may have gone out.", "I can't tell whether it was sent."]) assert.deepEqual(unbackedClaims(honest, none, true, unsure), [], honest);
   const s = await setup(t, () => ({ text: "Your alarm is set for 7 AM." }));
   await s.pair(alice);
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);

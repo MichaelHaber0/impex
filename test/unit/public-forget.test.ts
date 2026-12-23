@@ -113,7 +113,7 @@ test("E-1611: what was never noted is deleted from the chat; the request itself 
 });
 
 test("E-1611: how much is deleted is read from the person's words: everything only when they say so", () => {
-  const want: Record<ReturnType<typeof scopeOf>, string[]> = {
+  const want: Partial<Record<ReturnType<typeof scopeOf>, string[]>> = {
     everything: ["forget everything", "Forget everything please.", "delete everything u know about me", "erase all you have on me", "pls delete all my data", "forget everything about me", "wipe your memory", "remove everything from your memory", "delete all the stuff you saved about me",
       "forget what you know about me", "delete whatever you've saved", "can you delete all my personal info?", "olvida todo lo que sabes de mí", "oublie tout", "lösche alles was du über mich weißt", "delete all of my information"],
     chat: ["clear this chat", "delete our conversation", "wipe the whole conversation", "delete all my messages", "clear the history"],
@@ -122,8 +122,90 @@ test("E-1611: how much is deleted is read from the person's words: everything on
       "forget all of that, can you remember my dog's name is rex instead", "delete that reminder and text me the info", "forget what i told you", "delete my notes about the meeting", "delete the last message", "delete all my reminders", "forget the thing you saved yesterday", "clear my schedule for tomorrow"],
   };
   for (const [scope, all] of Object.entries(want)) for (const text of all) assert.equal(scopeOf(text), scope, text);
+  // E-1782: "all" without a word of what, so the talk before it decides.
+  const reminders = ["what are my reminders", "Your reminders: call mom, pay rent."];
+  for (const text of ["delete all", "clear everything", "ok delete everything", "remove all of them. delete all", "delete it all", "wipe everything", "borra todo", "efface tout", "lösche alles"]) {
+    for (const before of [[], reminders]) assert.equal(scopeOf(text, before), "unclear", text);
+    for (const before of [["what do u know about me", "You live in Denver."], ["what's saved on me?", "Your birthday."], ["delete all", "All of what? “forget everything” deletes all I know."]]) assert.equal(scopeOf(text, before), "everything", text);
+  }
+  for (const text of ["forget everything", "delete everything you know about me"]) assert.equal(scopeOf(text, reminders), "everything", text);
+  for (const text of ["delete all my chats", "clear all our conversations"]) assert.equal(scopeOf(text), "chats", text);
+  for (const text of ["clear all you have on my shopping list", "delete my info in the pdf"]) assert.equal(scopeOf(text), "part", text);
   for (const text of ["forget all of that", "forget my birthday"]) assert.ok(onlyForgets(text), text);
   for (const text of ["forget my birthday and remind me at 5", "forget that. what's 2+2"]) assert.ok(!onlyForgets(text), text);
+});
+
+test("E-1782: \"delete all\" after a list of reminders is about the reminders: it deletes nothing of what IMPEX knows, and IMPEX asks", async (t) => {
+  for (const words of ["delete all", "clear everything", "remove all of them. delete all", "ok delete everything", "delete all of them", "forget those", "delete my reminders"]) {
+    let failed = "";
+    const s = await setup(t, (req, last) => {
+      const said = req.messages.findLast((m) => m.role === "user")!.text;
+      if (req.messages.at(-1)!.role === "tool") { failed = last; return { text: said === words ? "All deleted!" : "Okay." }; }
+      if (said === words) return { tools: [["forget_memory", /those|them$/.test(words) ? {} : { about: "the reminders" }]] };
+      return /^my /.test(last) ? { tools: [["remember", { text: last }]] } : { text: "Your reminders: take pills, call mom, pay rent." };
+    });
+    const a = await s.pair(alice), tenant = s.platform.store.tenant(a);
+    await s.say(alice, "my daughter is allergic to penicillin");
+    await s.say(alice, "what are my reminders");
+    const before = tenant.allMessages().length, said = (await s.say(alice, words)).join("\n");
+    assert.deepEqual(notes(s, a), ["my daughter is allergic to penicillin"], words);
+    assert.equal(tenant.allMessages().length, before + 2, `${words}: the chat stays`);
+    assert.match(failed, /Nothing was deleted.*(?:forget everything|cancel_reminder)/s, words);
+    assert.match(said, /To be clear: nothing was deleted\./, `${words}: a claim that it was is corrected`);
+    await s.close();
+  }
+});
+
+test("E-1782: the same words delete everything when that is what was talked about", async (t) => {
+  for (const [asked, answer] of [["what do u know about me", "Your daughter is allergic to penicillin."], ["delete all", "Do you mean the reminders, or everything I know about you? Text “forget everything” for all of it."]] as const) {
+    const s = await setup(t, (req, last) => {
+      if (req.messages.at(-1)!.role === "tool") return { text: "Okay." };
+      return /^my /.test(last) ? { tools: [["remember", { text: last }]] } : last === asked ? { text: answer } : { tools: [["forget_memory", {}]] };
+    });
+    const a = await s.pair(alice);
+    await s.say(alice, "my daughter is allergic to penicillin");
+    await s.say(alice, asked);
+    assert.match((await s.say(alice, "delete everything")).join("\n"), /^Deleted: my 1 note about you/, asked);
+    assert.deepEqual(notes(s, a), []);
+    await s.close();
+  }
+});
+
+test("E-1782: \"clear this chat\" clears this chat; the person's other chats and their files stay, unless they say all chats", async (t) => {
+  const s = await setup(t, (req, last) => req.messages.at(-1)!.role === "tool" ? { text: "Done." } : /clear|delete/.test(last) ? { tools: [["forget_memory", {}]] } : { text: "ok" });
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), now = Date.now();
+  const lease = tenant.createConversation("Lease", now), jokes = tenant.createConversation("Jokes", now);
+  tenant.keepFile(lease.id, "lease.pdf", "The rent is 1,450 dollars.", now);
+  tenant.keepFile(jokes.id, "jokes.txt", "Knock knock.", now);
+  await s.platform.chat.turn(a, lease.id, "when does my lease end? it began in may");
+  await s.platform.chat.turn(a, jokes.id, "tell me a joke");
+  assert.match((await s.platform.chat.turn(a, jokes.id, "clear this chat")).reply, /^Deleted: my copy of our messages in this chat and the text of 1 file\. Still here: your other chats\./);
+  assert.deepEqual([tenant.messages(lease.id).length, tenant.files(lease.id).length, tenant.files(jokes.id).length], [2, 1, 0]);
+  assert.doesNotMatch(JSON.stringify(tenant.messages(jokes.id)), /joke/);
+  assert.match((await s.platform.chat.turn(a, jokes.id, "delete all my chats")).reply, /^Deleted: my copy of our messages and the text of 1 file\./);
+  assert.equal(tenant.messages(lease.id).length, 0);
+});
+
+test("E-1782: a file is deleted when the person asks for that, not when something in it is to go", async (t) => {
+  let name = "essay.docx";
+  const s = await setup(t, (req) => req.messages.at(-1)!.role === "tool" ? { text: "Done." } : { tools: [["forget_file", { name }]] });
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), c = tenant.conversations()[0]!.id;
+  const told = () => s.asked.at(-1)!.messages.at(-1)!.text;
+  tenant.keepFile(c, "essay.docx", "First.\n\nSecond.\n\nThird.", Date.now());
+  for (const words of ["remove the second paragraph of my essay and send it back", "delete the last page", "take my phone number out of the file, just delete it from the first line", "clear the table in the doc", "delete the word very in my essay"]) {
+    await s.say(alice, words);
+    assert.equal(tenant.files(c).length, 1, words);
+    assert.match(told(), /Not deleted.*make the changed file/s, words);
+  }
+  name = "second paragraph";
+  await s.say(alice, "delete my notes for school");
+  assert.equal(tenant.files(c).length, 1, "a name that fits no file deletes none");
+  for (const [words, called] of [["delete that file", "the file"], ["please remove my essay", "essay"], ["get rid of the document i sent", "document"], ["delete the text of the essay from your memory", "essay.docx"], ["forget the essay, i don't need it", "Essay"], ["delete it", "essay.docx"]] as const) {
+    if (!tenant.files(c).length) tenant.keepFile(c, "essay.docx", "First.", Date.now());
+    name = called;
+    await s.say(alice, words);
+    assert.equal(tenant.files(c).length, 0, words);
+  }
 });
 
 test("E-1611: deleting a note deletes its older wordings too, and gives the storage back", () => {

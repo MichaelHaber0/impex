@@ -27,12 +27,13 @@ export class TurnFiles {
   readonly files: TurnFile[] = [];
   private bytes = 0;
   add(f: TurnFile): string {
-    if (this.files.length >= FILE_LIMITS.perTurn) throw new Error(`At most ${FILE_LIMITS.perTurn} files per message.`);
-    if (this.bytes + f.bytes.length > FILE_LIMITS.totalBytes) throw new Error("These files are too large to send in one message.");
-    if (this.files.some((x) => x.name === f.name)) throw new Error(`A file named ${f.name} was already made in this message; pick another name.`);
-    this.files.push(f);
-    this.bytes += f.bytes.length;
-    return `Made ${f.name} (${Math.max(1, Math.round(f.bytes.length / 1024))} KB). It goes to the user with your reply; do not paste its content again.`;
+    // Made again under its name, with something changed: the newer one goes (E-1629).
+    const at = this.files.findIndex((x) => x.name === f.name), before = this.files[at]?.bytes.length ?? 0;
+    if (at < 0 && this.files.length >= FILE_LIMITS.perTurn) throw new Error(`At most ${FILE_LIMITS.perTurn} files per message.`);
+    if (this.bytes - before + f.bytes.length > FILE_LIMITS.totalBytes) throw new Error("These files are too large to send in one message.");
+    if (at < 0) this.files.push(f); else this.files[at] = f;
+    this.bytes += f.bytes.length - before;
+    return `Made ${f.name} (${Math.max(1, Math.round(f.bytes.length / 1024))} KB)${at < 0 ? "" : " in place of the one before"}. It goes to the user with your reply; do not paste its content again.`;
   }
 }
 

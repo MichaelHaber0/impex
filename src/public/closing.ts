@@ -3,6 +3,7 @@
 // reminder had been set. So reading the web ends early enough to act on what was found, and when the rounds are used up
 // a model is asked once more for words alone, with what the tools gave written out as plain text (a model that takes no
 // tools can read it too). If none is left for that, the person reads what was really done, from the tools' own results.
+import { isDeepStrictEqual } from "node:util";
 import type { ToolCall } from "../models/types.ts";
 import type { FileKind } from "./files.ts";
 
@@ -23,8 +24,8 @@ export const NO_MORE_LOOKUPS = "There are no more look-ups for this message. Do 
 export const AT_ONCE = 5, LOOKUPS_AT_ONCE = 3, CALLS_KEPT = 8;
 export const NOT_YET = "Not done yet: too many at once. Call it again if it is still needed.";
 
-/** One tool call of the turn and what it gave. */
-export interface Step { call: ToolCall; text: string; failed: boolean }
+/** One tool call of the turn and what it gave. `unknown`: the answer to an action was lost, so it may have happened (E-1780). */
+export interface Step { call: ToolCall; text: string; failed: boolean; unknown?: boolean }
 
 /** Tools that change something for the person. The first line of their result is a sentence they can read as it is. */
 const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
@@ -54,7 +55,7 @@ export function closingRequest(said: string, steps: readonly Step[], clip: (text
   return [
     `The user's message: ${JSON.stringify(said.slice(0, 2_000))}`,
     "What you did for it so far (your own record, not the user's words):",
-    ...steps.map((s, i) => `${i + 1}. ${s.call.name} ${JSON.stringify(s.call.input ?? {}).slice(0, 300)}${s.failed ? " (failed)" : ""}\n${clip(s.text, room[i]!)}`),
+    ...steps.map((s, i) => `${i + 1}. ${s.call.name} ${JSON.stringify(s.call.input ?? {}).slice(0, 300)}${s.unknown ? " (not confirmed: say neither that it was done nor that it failed)" : s.failed ? " (failed)" : ""}\n${clip(s.text, room[i]!)}`),
     file ? `The user wants a ${NAMED[file]}, and IMPEX makes the ${NAMED[file]} from your reply and sends it. So reply with ${file === "xlsx" ? "a sentence or two and then the whole table as one Markdown table (| … |) with all its rows" : "the whole finished document itself, in Markdown: # title, ## sections, | tables |"}, and write nothing about files, tools or another step. Web facts with their link; say plainly in it what you could not find out.`
       : "Now write your reply to the user. You have no more tool calls for this message, so do not announce another step. Say what was done and what you found, web facts with their link, and say plainly what you could not find out.",
   ].join("\n\n");
@@ -63,6 +64,28 @@ export function closingRequest(said: string, steps: readonly Step[], clip: (text
 /** What the turn really changed, a line each; empty when it changed nothing. */
 export function whatWasDone(steps: readonly Step[]): string {
   return [...new Set(steps.filter((s) => !s.failed && CHANGES.has(s.call.name)).map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
+}
+
+const PLANNED: Record<string, string> = { alarm: "alarm", timer: "timer", reminder: "reminder", event: "calendar event", note: "note" };
+/** Actions whose answer can get lost, as the person reads them: what was tried, and that only they can see whether it happened (E-1780). */
+const TRIED: Record<string, (input: Record<string, unknown>) => string> = {
+  iphone_send_text: (i) => `I asked your iPhone to text ${String(i.to)}, but it hasn't confirmed, so I can't tell whether that went out. Look in Messages before you send it again.`,
+  iphone_do: (i) => `I sent ${PLANNED[String(i.action)] ? `the ${PLANNED[String(i.action)]}` : "that"} to your iPhone, but it hasn't confirmed, so I can't tell whether it worked. Have a look before you ask again.`,
+  iphone_setup: (i) => i.test ? "I sent your iPhone a test, but it hasn't answered. Open the IMPEX shortcut in the Shortcuts app, turn off Confirm Before Run and run it once, then text me “test my iPhone”."
+    : "I couldn't make sure that all steps for your iPhone arrived. If some are missing, text me “connect my iPhone”.",
+  email_send: () => "I tried to send your email, but the mail service hasn't confirmed it, so I can't tell whether it went out. Ask me in a few minutes whether it was sent before you send it again.",
+};
+/** The turn's actions that may have happened, by tool, each with the sentence for the person. A message with one is never asked again by itself. */
+export function whatIsUnsure(steps: readonly Step[]): Map<string, string> {
+  return new Map(steps.filter((s) => s.unknown && CHANGES.has(s.call.name)).map((s) => [s.call.name,
+    TRIED[s.call.name]?.((s.call.input ?? {}) as Record<string, unknown>) ?? "I started on that, but it wasn't confirmed, so I can't tell whether it was done. Ask me to check before you send it again."]));
+}
+
+/** For a tool whose repeat would do it twice: why this call is not made. It worked already, or its answer was lost, also when a model now puts it in other words. */
+export function notTwice(call: ToolCall, steps: readonly Step[]): Step | undefined {
+  if (steps.some((s) => s.unknown && s.call.name === call.name)) return { call, failed: true, text: "Not run again: the earlier call for this message was never confirmed, so it may have happened already. Tell the user what you tried and that it is not confirmed." };
+  const same = steps.find((s) => !s.failed && s.call.name === call.name && isDeepStrictEqual(s.call.input, call.input));
+  return same && { call, failed: false, text: `Already done for this message, so not done again. ${same.text}` };
 }
 
 const WANTS_REPEATS = /\b(?:times|repeat\w*|over and over|lyrics?|songs?|sing|chorus)\b|\d\s*x\b/i;

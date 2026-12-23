@@ -640,6 +640,17 @@ test("E-1628: a long text gets the time and the room of one from the first try, 
   assert.deepEqual(s.asked.slice(4).map((r) => r.patient ?? false), [false, false, false, false, false]);
 });
 
+test("E-1629: a file made twice under one name in the same message goes out once, as it was made last", async (t) => {
+  const s = chat(t, ({ req }) => {
+    const made = req.messages.filter((m) => m.role === "tool").length;
+    return made < 2 ? { tools: [["make_document", { filename: "letter.pdf", format: "pdf", markdown: `# Letter\n\nI worked there for ${made + 2} years.` }]] } : { text: "Here is the letter." };
+  });
+  const r = await s.say("write me a short cover letter as a pdf");
+  assert.deepEqual(r.files!.map((f) => f.name), ["letter.pdf"]);
+  assert.match(r.files![0]!.text!, /3 years/);
+  assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /^Made letter\.pdf .*in place of the one before/, "not an error, which a model passed on as \"you should already have it\"");
+});
+
 test("E-1629: a file IMPEX made can be changed afterwards: its text stays with the chat like that of a file the person sent", async (t) => {
   // Its text was only in the model's own call for it, so "change it so it says 3 years" got a new letter from imagination.
   const letter = (years: string) => `# Cover letter\n\nDear Ms. Ruiz,\n\nI worked ${years} years at a diner in Salem.`;
