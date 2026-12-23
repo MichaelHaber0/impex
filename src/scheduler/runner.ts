@@ -20,6 +20,8 @@ export interface RunnerOptions {
   approve?: (job: Job, req: ApprovalRequest, sessionId: string) => Promise<boolean>;
   /** The clock a recovery retry is timed by (tests); the schedule store has its own. */
   now?: () => number;
+  /** How often reminders are looked for while a job is being worked on (tests; default 5 s). */
+  remindersEveryMs?: number;
 }
 
 /** A watch's reply meaning "nothing new": not delivered (ADR-0020). The marker must be the whole reply. */
@@ -72,8 +74,13 @@ const CARRY_ON =
 
 const claimed = new WeakMap<Schedule, Set<string>>();
 
+/** A job that needs no model: a reminder's words, or a watch that only tells him what plain code found. */
+const needsNoModel = (job: Job) => reminderText(job) !== undefined || job.trigger?.notifyOnly === true;
+
 /**
- * Run every due job once; returns how many ran. A repeating job is advanced even if it fails (the next run is its
+ * Run every due job once; returns how many ran. Jobs a model works on run one after another, and one can take an hour:
+ * what needs no model goes out first, and while such a job works, so a reminder is never late because of it (E-1489).
+ * A repeating job is advanced even if it fails (the next run is its
  * retry). A one-off job that needs a model stays, moved a few minutes on, until it has run or failed for good: a
  * temporary model failure (every model busy or down) must not erase a reminder that will never come again (audit E-33).
  * Two passes over the
@@ -81,19 +88,40 @@ const claimed = new WeakMap<Schedule, Set<string>>();
  * takes it (stage 4b, bug B-33).
  */
 export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptions): Promise<number> {
+  let quick = await pass(app, schedule, opts, needsNoModel);
+  let going: Promise<void> | undefined;
+  const clock = setInterval(() => {
+    going ??= pass(app, schedule, opts, needsNoModel)
+      .then((n) => void (quick += n), (e) => app.logger.error("schedule_run_failed", { detail: e instanceof Error ? e.message : String(e) }))
+      .finally(() => (going = undefined));
+  }, opts.remindersEveryMs ?? 5_000);
+  clock.unref();
+  try {
+    const worked = await pass(app, schedule, opts, (job) => !needsNoModel(job));
+    clearInterval(clock);
+    await going;
+    return worked + quick;
+  } finally {
+    clearInterval(clock);
+  }
+}
+
+/** One look at the schedule: every due job of the kind `wanted` that no other pass has taken. */
+async function pass(app: App, schedule: Schedule, opts: RunnerOptions, wanted: (job: Job) => boolean): Promise<number> {
   const taken = claimed.get(schedule) ?? new Set<string>();
   claimed.set(schedule, taken);
   const mine: string[] = [];
   try {
-    return await runDue(app, schedule, opts, (id) => (taken.has(id) ? false : (taken.add(id), mine.push(id), true)));
+    return await runDue(app, schedule, opts, wanted, (id) => (taken.has(id) ? false : (taken.add(id), mine.push(id), true)));
   } finally {
     for (const id of mine) taken.delete(id);
   }
 }
 
-async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: (id: string) => boolean): Promise<number> {
+async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted: (job: Job) => boolean, claim: (id: string) => boolean): Promise<number> {
   let ran = 0;
-  for (const job of schedule.due()) {
+  // Words before watches: a watch asks a website first.
+  for (const job of schedule.due().filter(wanted).sort((a, b) => Number(reminderText(a) === undefined) - Number(reminderText(b) === undefined))) {
     if (opts.signal.aborted) break;
     // Michael's emergency stop (ADR-0200): a plain reminder is only a message and still goes out; anything that needs the
     // model, a trigger check or a tool waits, still due, and runs after the resume.
@@ -201,6 +229,8 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
         unattended: "a scheduled task",
         request: job.objective,
         job: job.id,
+        // Nobody watches it who could press Stop, and the jobs after it wait (E-412).
+        maxTimeMs: app.config.goals.sessionMs,
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       }));

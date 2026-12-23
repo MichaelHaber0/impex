@@ -444,6 +444,9 @@ const WEB_SEARCH_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|already|als
 const LOCAL_CLOCK_QUESTION = /^(?:what(?: is|['’]s)? |(?:please )?(?:tell|show|give) me )(?:the )?(?:current )?(time|date|day(?: of the week)?|weekday)(?: is)?(?: it)?(?: today| right now| now)?[?.!]*$/i;
 const WEEKDAY = /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/gi;
 const MAX_CHECKS = 3; // ignored checks before the task stops with a report
+// Work that finds or does something new with every call is never stopped (ADR-0076: no limit on a task he can stop
+// himself), but a model that wanders off gets no other hint: after this many tool steps without a plan update it is asked to take stock.
+const TAKE_STOCK_EVERY = 96;
 /** Tools that build: their first use in a task waits for a plan. */
 const BUILD_TOOLS = new Set(["write_code", "edit_code", "write_file", "create_tool"]);
 const PLAN_BEFORE_BUILD =
@@ -745,7 +748,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let costCapped = false;
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
-    : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
+    : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${opts.limits.maxTimeMs < 600_000 ? `${Math.round(opts.limits.maxTimeMs / 1000)}s` : `${Math.round(opts.limits.maxTimeMs / 60_000)} min`})`
     : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
@@ -867,6 +870,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // before whose answer is new. A repeat is not progress for the plan's verifier turns either (E-128, OpenCode review).
   let freshSteps = 0;
   let checks = 0; // progress checks sent without a plan change since
+  let stockAt = TAKE_STOCK_EVERY; // steps since the last plan update at which it is asked to take stock
   let askedForPlan = false;
   let planGated = false;
   const actionRuns = new Map<string, number>(); // the latest action's signature -> times run in a row
@@ -1436,6 +1440,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             windowChanged = false;
             windowFresh = 0;
             checks = 0;
+            stockAt = TAKE_STOCK_EVERY;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
           newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
@@ -1678,6 +1683,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             checks += 1;
             newMessages.push({ role: "user", text: progressText(sincePlan), internal: true });
           }
+        } else if (sincePlan >= stockAt) {
+          stockAt = sincePlan + TAKE_STOCK_EVERY;
+          newMessages.push({ role: "user", text: progressText(sincePlan), internal: true });
         }
         window = 0;
         windowChanged = false;

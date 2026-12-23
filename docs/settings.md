@@ -99,7 +99,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_COMPACT_CHARS` | `120000` | an integer from 10000 to 2000000 | PC or server | yes | A conversation longer than this, in characters, has its older part summarized. |
 | `IMPEX_GOAL_ROUNDS` | `100` | an integer from 1 to 500 | PC or server | yes | Work sessions one background goal may use (ADR-0182: enough for a job of a day or more). |
 | `IMPEX_GOAL_HOURS` | `72` | an integer from 1 to 720 | PC or server | yes | Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count. |
-| `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on. |
+| `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on; a scheduled task stops after the same time and reports what it has. |
 | `IMPEX_GOAL_PING_HOURS` | `6` | an integer from 1 to 168 | PC or server | yes | A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent. |
 | `IMPEX_GOAL_CONCURRENCY` | `1` | an integer from 1 to 4 | PC or server | yes | How many background goals may work at the same time (ADR-0241); each has its own conversation, so they never share context. 1 is right for a small server. |
 | `IMPEX_MAINTENANCE_MIN` | `15` | minutes, 5 to 1440 | PC or server | yes | Minutes between two health checks of a healthy watched product. |

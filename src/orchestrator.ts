@@ -214,6 +214,8 @@ export interface HandleOptions {
   carriedOn?: boolean;
   /** Never carry this task on by itself after a restart: its limits live only as long as the process (a scoped PC job). */
   noResume?: boolean;
+  /** The longest this run may take before it reports what it has: for a run nobody watches. In a chat only his Stop ends a task (ADR-0076). */
+  maxTimeMs?: number;
 }
 
 export interface Orchestrator {
@@ -280,6 +282,11 @@ export function isContinuation(text: string, previous?: { status: TaskStatus }):
   const t = text.trim();
   if (t.length === 0 || t.length >= 30 || /\n/.test(t)) return false;
   return GO_ON.test(t) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
+}
+
+/** The task's limits with the run's own time on top: whichever is shorter. 0 in the settings means none (ADR-0076). */
+function withTime(limits: TaskLimits, maxTimeMs: number | undefined): TaskLimits {
+  return maxTimeMs ? { ...limits, maxTimeMs: limits.maxTimeMs > 0 ? Math.min(limits.maxTimeMs, maxTimeMs) : maxTimeMs } : limits;
 }
 
 const CARRY_ON = /^(?:continue|continiue|go on|keep going|carry on|resume|finish(?: it)?|so)[.!?]*$/i;
@@ -486,7 +493,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, continuing ? continuingNote(objective, carried, h.resume === true) : ""].filter(Boolean).join("\n\n") } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,
-          maxTokens: opts.maxTokens, sessionId: session.id, limits: deep ? deepLimits(opts.limits) : opts.limits, tasksFile: opts.tasksFile,
+          maxTokens: opts.maxTokens, sessionId: session.id, limits: withTime(deep ? deepLimits(opts.limits) : opts.limits, h.maxTimeMs), tasksFile: opts.tasksFile,
           ...(deep ? { deep: true } : {}),
           ...(opts.now ? { now: opts.now } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),

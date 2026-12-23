@@ -109,6 +109,15 @@ test("B-09: long research that keeps reading new things is not stopped as stalle
   assert.equal(texts(anthropic.calls.at(-1)!.messages).filter((t) => /since your last plan update/.test(t)).length, 0);
 });
 
+test("work that finds something new with every call is never stopped, but is asked to take stock now and then (E-412)", async () => {
+  const turns = Array.from({ length: 200 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `q${i}` }));
+  const { opts, anthropic } = setup([...turns, { reply: "Findings from 200 sources." }], { limits: { maxSteps: 1000, maxTimeMs: 0, maxCostUsd: 100, autoContinueMax: 0 } });
+  const r = await runTask(opts, [], "research this");
+  assert.equal(r.record.status, "done");
+  const asked = anthropic.calls.at(-1)!.messages.map((m) => /You have made (\d+) tool calls since your last plan update/.exec(m.text)?.[1]).filter(Boolean);
+  assert.deepEqual(asked, ["96", "192"]);
+});
+
 test("B-09: different calls that keep returning the same answer are circles, not progress", async () => {
   const same: Tool<{ q: string }> = { name: "lookup", description: "x", risk: "read_only", input: z.object({ q: z.string() }).strict(), run: async () => "no results" };
   const turns = Array.from({ length: 32 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `variant ${i}` }));
