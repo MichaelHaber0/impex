@@ -54,6 +54,9 @@ export const TIME = /(?<![\d.,:])([01]?\d|2[0-4])(?:[:.]([0-5]\d))?\s?([ap])\.?m
 /** The minutes since midnight of a match of `TIME`. */
 export const minutesOf = (m: RegExpMatchArray): number => (m[3] ? (Number(m[1]) % 12 + (/p/i.test(m[3]) ? 12 : 0)) * 60 + Number(m[2] ?? 0) : Number(m[4]) * 60 + Number(m[5]));
 const DAY = 24 * 60;
+/** Opening hours without minutes: "9-17", "10 until 14". Two times only in a line about days or opening. */
+export const HOURS = /(?<![\d.,:])([01]?\d|2[0-4])\s?(?:[-\u2013\u2014]|to|till|until|bis)\s?([01]?\d|2[0-4])(?![\d:]|[.,]\d|\s?[ap]\.?m\b)/gi;
+export const aboutHours = (line: string): boolean => /\b(?:mon|tue|wed|thu|fri|sat|sun)(?:day|s|sday|nesday|rs|rsday|urday)?s?\b|\b(?:daily|every ?day|week(?:days?|ends?)|open|opening|hours)\b/i.test(line);
 
 export const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g;
 const PHONE = /(?<![\w.,])[+(]?\d(?:[\s().\/\u00a0-]{0,3}\d){6,14}(?!\w)/g;
@@ -105,8 +108,9 @@ export function ownersWords(text: string): OwnersWords {
     address: (line) => fold(line).split(" ").every((w) => (w.length < 3 && !/\d/.test(w)) || has(w)),
     hours: (line) => {
       if (has(line)) return true;
-      const at = [...line.matchAll(TIME)], rest = line.replace(TIME, " "), days = rest.toLowerCase().match(/\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*/g) ?? [];
-      return at.length > 0 && at.every((m) => time(minutesOf(m))) && (rest.match(new RegExp(NUMBER, "g")) ?? []).every(number) && (everyDay || days.every((d) => all.includes(` ${d.slice(0, 3)}`)));
+      const at = [...line.matchAll(TIME)].map(minutesOf), bare = line.replace(TIME, " "), rest = bare.replace(HOURS, " "), days = rest.toLowerCase().match(/\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*/g) ?? [];
+      for (const m of bare.matchAll(HOURS)) at.push(Number(m[1]) * 60, Number(m[2]) * 60);
+      return at.length > 0 && at.every(time) && (rest.match(new RegExp(NUMBER, "g")) ?? []).every(number) && (everyDay || days.every((d) => all.includes(` ${d.slice(0, 3)}`)));
     },
   };
 }

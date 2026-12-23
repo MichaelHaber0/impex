@@ -98,9 +98,9 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
     case "stats":
       return wrap(`${h()}<dl class="stats">${s.items.map((it) => `<div class="stat"><dt>${esc(it.label)}</dt><dd>${esc(it.value)}</dd></div>`).join("")}</dl>`);
     case "pricing":
-      return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}<h3>${esc(p.name)}</h3><p class="price">${esc(p.price)}${p.period ? ` <small>${esc(p.period)}</small>` : ""}</p><ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}<h3>${esc(p.name)}</h3>${p.price || p.period ? `<p class="price">${[...(p.price ? [esc(p.price)] : []), ...(p.period ? [`<small>${esc(p.period)}</small>`] : [])].join(" ")}</p>` : ""}${p.features?.length ? `<ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>` : ""}${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
     case "testimonials":
-      return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote><p>${rich(t.quote)}</p></blockquote><figcaption>${esc(t.name)}${t.role ? `, ${esc(t.role)}` : ""}</figcaption></figure>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote><p>${rich(t.quote)}</p></blockquote>${t.name || t.role ? `<figcaption>${[t.name, t.role].flatMap((x) => (x ? [esc(x)] : [])).join(", ")}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "faq":
       return wrap(`${h()}<div class="faq">${s.items.map((q) => `<details><summary>${esc(q.q)}</summary><p>${rich(q.a)}</p></details>`).join("")}</div>`);
     case "gallery":
@@ -114,7 +114,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       return wrap(s.image ? `<div class="beside"><div>${words}</div>${img(s.image)}</div>` : words);
     }
     case "team":
-      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}<h3>${esc(p.name)}</h3><p class="muted">${esc(p.role)}</p>${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}<h3>${esc(p.name)}</h3>${p.role ? `<p class="muted">${esc(p.role)}</p>` : ""}${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
     case "list":
       return wrap(`${h()}<ul class="items">${s.items.map((it) => `<li><span class="name">${esc(it.name)}</span>${it.price ? `<span class="price">${esc(it.price)}</span>` : ""}${it.text ? `<p class="desc">${rich(it.text)}</p>` : ""}${it.image ? img(it.image) : ""}</li>`).join("")}</ul>`);
     case "info":

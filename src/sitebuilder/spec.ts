@@ -25,38 +25,39 @@ export const imageSchema = z.object({
   height: z.number().int().min(16).max(8000),
 }).strict();
 
-const action = z.object({ label: text(40), href: text(300), style: z.enum(["primary", "secondary", "accent"]).optional() }).strict();
-const base = { id: z.string().regex(slugRe).max(40).optional(), title: text(120).optional(), sample: z.boolean().optional().describe("true when the content is an example the owner has not given: it is shown with a visible 'Sample content' notice and the site is not publish-ready.") };
+// The limits are a fence against runaway text, not a rule of taste: a page wraps a long title, and a refusal costs a free model a minute (E-1403).
+const action = z.object({ label: text(80), href: text(500), style: z.enum(["primary", "secondary", "accent"]).optional() }).strict();
+const base = { id: z.string().regex(slugRe).max(40).optional(), title: text(200).optional(), sample: z.boolean().optional().describe("true when the content is an example the owner has not given: it is shown with a visible 'Sample content' notice and the site is not publish-ready.") };
 /** Every section but the hero and the call to action also takes a line under its title and buttons at its end. */
-const usual = { ...base, intro: text(600).optional(), actions: z.array(action).max(3).optional() };
+const usual = { ...base, intro: text(2000).optional(), actions: z.array(action).max(3).optional() };
 
 /** One field of a form (E-1404). There is no password, card or file field: a static site must not ask for those. */
 const fieldSchema = z.object({
-  label: text(80), type: z.enum(["text", "email", "tel", "textarea", "select", "checkbox", "number", "date", "url"]).default("text"),
-  required: z.boolean().optional(), options: z.array(text(80)).min(1).max(20).optional(), hint: text(160).optional(),
+  label: text(200), type: z.enum(["text", "email", "tel", "textarea", "select", "checkbox", "number", "date", "url"]).default("text"),
+  required: z.boolean().optional(), options: z.array(text(120)).min(1).max(60).optional(), hint: text(400).optional(),
 }).strict().refine((f) => f.type !== "select" || f.options !== undefined, "a select needs options");
 export type FormField = z.infer<typeof fieldSchema>;
 
 export const sectionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("hero"), ...base, eyebrow: text(60).optional(), text: text(400).optional(), actions: z.array(action).max(3).optional(), image: imageSchema.optional(), layout: z.enum(["center", "split"]).optional() }).strict(),
-  z.object({ type: z.literal("features"), ...usual, items: z.array(z.object({ title: text(80), text: text(400).optional(), icon: z.string().max(8).optional() }).strict()).min(1).max(12) }).strict(),
-  z.object({ type: z.literal("steps"), ...usual, items: z.array(z.object({ title: text(80), text: text(400).optional() }).strict()).min(2).max(8) }).strict(),
-  z.object({ type: z.literal("stats"), ...usual, items: z.array(z.object({ value: text(20), label: text(80) }).strict()).min(2).max(6) }).strict(),
-  z.object({ type: z.literal("pricing"), ...usual, plans: z.array(z.object({ name: text(40), price: text(30), period: text(20).optional(), features: z.array(text(120)).min(1).max(10), cta: action.optional(), featured: z.boolean().optional() }).strict()).min(1).max(4) }).strict(),
-  z.object({ type: z.literal("testimonials"), ...usual, items: z.array(z.object({ quote: text(500), name: text(60), role: text(80).optional() }).strict()).min(1).max(6) }).strict(),
-  z.object({ type: z.literal("faq"), ...usual, items: z.array(z.object({ q: text(200), a: text(1200) }).strict()).min(1).max(15) }).strict(),
-  z.object({ type: z.literal("gallery"), ...usual, images: z.array(imageSchema.extend({ caption: text(160).optional() }).strict()).min(1).max(24) }).strict(),
-  z.object({ type: z.literal("cta"), ...base, text: text(300).optional(), action, actions: z.array(action).max(2).optional().describe("More buttons beside it.") }).strict(),
+  z.object({ type: z.literal("hero"), ...base, eyebrow: text(120).optional(), text: text(1500).optional(), actions: z.array(action).max(3).optional(), image: imageSchema.optional(), layout: z.enum(["center", "split"]).optional() }).strict(),
+  z.object({ type: z.literal("features"), ...usual, items: z.array(z.object({ title: text(160), text: text(1500).optional(), icon: z.string().max(8).optional() }).strict()).min(1).max(40) }).strict(),
+  z.object({ type: z.literal("steps"), ...usual, items: z.array(z.object({ title: text(160), text: text(1500).optional() }).strict()).min(1).max(30) }).strict(),
+  z.object({ type: z.literal("stats"), ...usual, items: z.array(z.object({ value: text(40), label: text(160) }).strict()).min(1).max(24) }).strict(),
+  z.object({ type: z.literal("pricing"), ...usual, plans: z.array(z.object({ name: text(80), price: text(60).optional(), period: text(60).optional(), features: z.array(text(300)).max(30).optional(), cta: action.optional(), featured: z.boolean().optional() }).strict()).min(1).max(12) }).strict(),
+  z.object({ type: z.literal("testimonials"), ...usual, items: z.array(z.object({ quote: text(2000), name: text(100).optional(), role: text(160).optional() }).strict()).min(1).max(40) }).strict(),
+  z.object({ type: z.literal("faq"), ...usual, items: z.array(z.object({ q: text(400), a: text(5000) }).strict()).min(1).max(60) }).strict(),
+  z.object({ type: z.literal("gallery"), ...usual, images: z.array(imageSchema.extend({ caption: text(400).optional() }).strict()).min(1).max(60) }).strict(),
+  z.object({ type: z.literal("cta"), ...base, text: text(1500).optional(), action, actions: z.array(action).max(2).optional().describe("More buttons beside it.") }).strict(),
   z.object({
     type: z.literal("contact"), ...usual,
     form: z.boolean().optional().describe("A message form, sent to contact.formEndpoint or contact.email. Default true."),
-    formTitle: text(80).optional(), submitLabel: text(30).optional(), formNote: text(300).optional(),
-    fields: z.array(fieldSchema).min(1).max(12).optional().describe("The form's own fields; without them it asks for name, email and message."),
+    formTitle: text(160).optional(), submitLabel: text(60).optional(), formNote: text(1000).optional(),
+    fields: z.array(fieldSchema).min(1).max(40).optional().describe("The form's own fields; without them it asks for name, email and message."),
   }).strict(),
-  z.object({ type: z.literal("text"), ...usual, body: text(8000).describe("Paragraphs separated by a blank line; a line starting with '- ' is a bullet, '## ' a sub-heading, '1. ' a numbered item."), image: imageSchema.optional() }).strict(),
-  z.object({ type: z.literal("team"), ...usual, items: z.array(z.object({ name: text(60), role: text(80), bio: text(300).optional(), image: imageSchema.optional() }).strict()).min(1).max(12) }).strict(),
-  z.object({ type: z.literal("list"), ...usual, items: z.array(z.object({ name: text(80), text: text(300).optional(), price: text(30).optional(), image: imageSchema.optional() }).strict()).min(1).max(60) }).strict(),
-  z.object({ type: z.literal("info"), ...usual, groups: z.array(z.object({ label: text(60), lines: z.array(text(160)).min(1).max(12) }).strict()).min(1).max(6) }).strict(),
+  z.object({ type: z.literal("text"), ...usual, body: text(20_000).describe("Paragraphs separated by a blank line; a line starting with '- ' is a bullet, '## ' a sub-heading, '1. ' a numbered item."), image: imageSchema.optional() }).strict(),
+  z.object({ type: z.literal("team"), ...usual, items: z.array(z.object({ name: text(100), role: text(160).optional(), bio: text(1500).optional(), image: imageSchema.optional() }).strict()).min(1).max(60) }).strict(),
+  z.object({ type: z.literal("list"), ...usual, items: z.array(z.object({ name: text(160), text: text(1500).optional(), price: text(60).optional(), image: imageSchema.optional() }).strict()).min(1).max(200) }).strict(),
+  z.object({ type: z.literal("info"), ...usual, groups: z.array(z.object({ label: text(120), lines: z.array(text(400)).min(1).max(40) }).strict()).min(1).max(24) }).strict(),
   z.object({ type: z.literal("html"), ...usual, html: text(20000).describe("Your own markup for a section the other types cannot express. No <script>, no style attribute (the security policy blocks both): use classes from the stylesheet or assets/custom.css.") }).strict(),
 ]);
 export type Section = z.infer<typeof sectionSchema>;
@@ -86,34 +87,34 @@ export function sectionFields(types?: ReadonlySet<string>): string[] {
 
 export const pageSchema = z.object({
   slug: z.string().max(40).refine((s) => s === "" || slugRe.test(s), "lowercase words joined by '-', or empty for the home page"),
-  title: text(80),
-  description: text(200).optional().describe("The search-result description of the page (about 120 to 160 characters)."),
+  title: text(160),
+  description: text(500).optional().describe("The search-result description of the page (about 120 to 160 characters)."),
   nav: z.boolean().optional().describe("Show in the menu (default true)."),
-  sections: z.array(sectionSchema).min(1).max(20),
+  sections: z.array(sectionSchema).min(1).max(60),
 }).strict();
 export type Page = z.infer<typeof pageSchema>;
 
 const contactSchema = z.object({
   email: z.string().email().max(120).optional(),
-  phone: text(40).optional(),
-  address: text(200).optional(),
-  hours: z.array(text(80)).max(10).optional(),
+  phone: text(80).optional(),
+  address: text(300).optional(),
+  hours: z.array(text(160)).max(30).optional(),
   formEndpoint: z.string().url().startsWith("https://").max(300).optional().describe("An https address that receives the form (a free form service the owner has set up). Without it the form opens the visitor's email program."),
   source: z.enum(["owner", "research", "sample"]).optional().describe("Where the email, phone, address and hours come from (required when any is given): owner = the owner wrote them in the request; research = found on the business's own real page (give sourceUrl); sample = you made them up as an example (the site then shows a Sample content notice and is not publish-ready; a sample email must be on example.com). Never invent facts and call them the owner's."),
   sourceUrl: z.string().url().startsWith("https://").max(300).optional().describe("The page the details were read from, when source is research."),
 }).strict();
 
 const common = {
-  name: text(80),
-  tagline: text(160).optional(),
-  description: text(300).optional(),
+  name: text(120),
+  tagline: text(400).optional(),
+  description: text(1000).optional(),
   lang: z.string().regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/).default("en"),
   baseUrl: z.string().url().startsWith("https://").max(200).optional().describe("The final address, when it is known: enables canonical links, the sitemap and social tags."),
   design: designSchema.optional(),
   contact: contactSchema.optional(),
   footer: z.object({
-    text: text(300).optional(),
-    links: z.array(z.object({ label: text(40), href: text(300) }).strict()).max(12).optional(),
+    text: text(1000).optional(),
+    links: z.array(z.object({ label: text(80), href: text(500) }).strict()).max(40).optional(),
   }).strict().optional(),
 };
 
@@ -121,7 +122,7 @@ export const siteSchema = z.object({
   kind: z.literal("site").default("site"),
   ...common,
   headerAction: action.optional().describe("A button in the header (for example Book now)."),
-  pages: z.array(pageSchema).min(1).max(14),
+  pages: z.array(pageSchema).min(1).max(50),
 }).strict();
 
 export const appSchema = z.object({

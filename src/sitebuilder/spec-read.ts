@@ -3,7 +3,7 @@
 // and every refusal cost the whole description again. So what has one clear meaning is put in the schema's form; what the
 // builder cannot use is left out and named; a made-up fact is shown as the sample content it is. Refused is only what the
 // model has to settle: unfinished text, unsafe markup, a link to nowhere, a fact with no source on a real address.
-import { ownersWords, type OwnersWords } from "./owner-words.ts";
+import { fold, ownersWords, type OwnersWords } from "./owner-words.ts";
 import { exampleEndpoint, exampleHost, inventedFact, inventedPhone, nobodysEmail, pageFile, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
 
 type Obj = Record<string, unknown>;
@@ -56,6 +56,12 @@ const drop = (o: Obj, names: string): void => { const gone = new Set(list(names)
 const yes = (x: unknown): boolean | undefined => (typeof x === "boolean" ? x : typeof x === "string" ? (/^(?:true|yes|y|1|required|on)$/i.test(x.trim()) ? true : /^(?:false|no|n|0|optional|off)$/i.test(x.trim()) ? false : undefined) : undefined);
 /** A mark that must be true or false; anything else says nothing. */
 const mark = (o: Obj, field: string): void => { if (o[field] !== undefined) { const v = yes(o[field]); if (v === undefined) delete o[field]; else o[field] = v; } };
+/** What somebody marked as made up, under any name and in any words: { sample: "invented" }, { isPlaceholder: true } (E-1403). */
+function sampled(o: Obj): void {
+  if (says(o.sample)) o.sample = yes(o.sample) ?? !/^\W*(?:no|not|none|real|genuine|true|given|provided|from)\b/i.test(o.sample);
+  for (const k of Object.keys(o)) if (k !== "sample" && /^(?:is)?(?:sample|example|placeholder|fictional|fictitious|demo|dummy|mock|fake|invented|madeup)(?:content|data)?$/.test(flat(k)) && yes(o[k]) !== undefined) { if (yes(o[k])) o.sample = true; delete o[k]; }
+  mark(o, "sample");
+}
 const asText = (o: Obj, ...fields: string[]): void => { for (const f of fields) if (typeof o[f] === "number") o[f] = String(o[f]); };
 
 /** A copy without what says nothing: null anywhere, and blank text except where blank means something (the home page's slug, a decoration's alt). */
@@ -74,6 +80,8 @@ function solid(v: unknown): unknown {
 const TEXTS = "text intro introduction body description desc descr subtitle subheading subheadline subhead subtext tagline lead leadtext copy content paragraph paragraphs message summary blurb caption";
 const ITEM_TEXTS = "description desc descr body content copy detail details summary note blurb subtitle subtext tagline";
 const PICTURES = "picture photo img pic imageurl imagesrc photourl thumbnail thumb";
+/** What an item can be called by what it is: { dish: "Charred leeks" }. */
+const THINGS = "label product item step feature dish service project course drink beverage plate room class event workshop treatment package tour session program programme position benefit reason";
 /** "Ethiopia Guji — washed, jasmine and peach." is a name and what is said about it. */
 function named(said: string): { name: string; rest?: string } | undefined {
   const t = said.trim();
@@ -81,11 +89,32 @@ function named(said: string): { name: string; rest?: string } | undefined {
     if (m.index > 70) break;
     const name = t.slice(0, m.index).trim(), rest = t.slice(m.index + m[0].length).trim();
     if (name.length < 2 || !rest || (/\d$/.test(name) && /^\d/.test(rest))) continue; // "7:00 - 16:00" is not a name
+    if (!m[0].startsWith(":") && !/\s/.test(name) && /^\S+?(?::|\s+\d)/.test(rest)) continue; // nor is the "Mon" of "Mon - Fri: 9:00 - 17:00"
     return { name, rest: rest.charAt(0).toLocaleUpperCase() + rest.slice(1) };
   }
   if (t.length <= 80) return { name: t.replace(/[.\s]+$/, "") || t };
   const first = /^(.{2,80}?)[.!?]\s+(?=\S)/.exec(t);
   return first ? { name: first[1]!, rest: t.slice(first[0].length) } : undefined;
+}
+/** A span of time in any shape: "17-22", ["17:00", "22:00"], { open: "17:00", close: "22:00" }, { closed: true }. */
+function span(v: unknown): string {
+  if (Array.isArray(v)) return v.map(span).join(v.every(isObj) ? ", " : "-");
+  if (!isObj(v)) return v === false ? "closed" : String(v).trim();
+  const o = { ...v }, when = (x: unknown): boolean => says(x) || typeof x === "number";
+  if (Object.entries(o).some(([k, x]) => /^(?:is)?(?:open|closed)$/.test(flat(k)) && /^[a-z]+$/i.test(String(x)) && yes(x) === flat(k).endsWith("closed"))) return "closed";
+  take(o, "from", "open opens opening start starts", when); take(o, "to", "close closes closing end ends until", when);
+  const { from, to, ...rest } = o;
+  return [when(from) && when(to) ? `${from}-${to}` : [from, to].filter(when).join(" "), ...Object.values(rest).filter((x) => typeof x !== "boolean").map(span)].filter(Boolean).join(" ");
+}
+const dayOf = (x: unknown): string | undefined => (isObj(x) ? keyOf(x, ["day", "days", "weekday", "weekdays"], (d) => says(d) || (Array.isArray(d) && d.length > 0 && d.every(says))) : undefined);
+/** Opening hours in any shape, a line for each: "Monday: 17:00-22:00". */
+function hourLines(v: unknown): string[] {
+  if (Array.isArray(v)) return v.flatMap(hourLines);
+  if (!isObj(v)) return String(v).split(/\r?\n/).flatMap((l) => (l.length > 80 ? l.split(/[,;]\s+/) : [l])).map((l) => l.trim()).filter(Boolean);
+  const k = dayOf(v);
+  if (k === undefined) return Object.entries(v).map(([d, t]) => `${d}: ${span(t)}`);
+  const { [k]: day, ...rest } = v;
+  return [`${Array.isArray(day) ? day.join(", ") : String(day)}: ${span(rest)}`];
 }
 const slugify = (t: string): string => t.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
 
@@ -136,29 +165,56 @@ function picture(x: unknown): unknown {
 /** Names that say something to the page or to a shop system, not to a visitor. */
 const TECHNICAL = /^(?:id|key|slug|sku|gtin|ean|href|url|class|style|variant|type|kind|layout|emoji|colou?r|currency|order|index|position|target|alt|sample|title|name|text|price|bio|role|features?|period)$/;
 const TECHNICAL_WORD = /^(?:button|btn|link|cta|image|img|photo|picture|icon|aria|data)(?![a-z])|[A-Z_-](?:url|src|id|class|alt|name)$|(?:Url|URL|Src|Id|ID|Class|Alt|Name)$/;
+/** What is simply true of an item is said in a word. */
+const TRAITS = /^(?:vegan|vegetarian|spicy|halal|kosher|organic|fairtrade|handmade|seasonal|glutenfree|dairyfree|lactosefree|nutfree|sugarfree|decaf|limited|soldout|new)$/;
 /** What an item says under a name of its own is content too ("origin": "Guji", "notes": ["jasmine", "peach"]): it goes behind its text. */
 function ownWords(o: Obj, max: number): void {
   for (const k of Object.keys(o)) {
     if (TECHNICAL.test(flat(k)) || TECHNICAL_WORD.test(k)) continue;
-    const v = o[k], said = says(v) ? v.trim() : Array.isArray(v) && v.length && v.every(says) ? together(v, " ") : undefined;
+    const v = o[k], name = readable(k), said = says(v) ? v.trim() : Array.isArray(v) && v.length && v.every(says) ? together(v, " ") : yes(v) && TRAITS.test(flat(k)) ? name : undefined;
     if (said === undefined) continue;
-    const name = k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
-    const line = `${/^(?:badge|tag|label|points|bullets|highlights|facts)$/.test(name) ? "" : `${name.charAt(0).toUpperCase()}${name.slice(1)}: `}${said}${/[.!?]$/.test(said) ? "" : "."}`;
+    const line = `${said === name || /^(?:badge|tag|label|points|bullets|highlights|facts)$/i.test(name) ? "" : `${name}: `}${said}${/[.!?]$/.test(said) ? "" : "."}`;
     const before = says(o.text) ? `${o.text.trim()}${/[.!?:]$/.test(o.text.trim()) ? "" : "."} ` : "";
     if (before.length + line.length > max) continue; // named in the answer as not used
     o.text = before + line;
     delete o[k];
   }
 }
+/** A technical name as words: "business_name", "contactPerson" and "monthly-volume" are "Business name", "Contact person" and "Monthly volume". */
+function readable(k: string): string {
+  const t = k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+const technicalName = (t: string): boolean => /^[a-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)*$/.test(t.trim());
 const SIGNS: Record<string, string> = { usd: "$", eur: "€", gbp: "£", ils: "₪", jpy: "¥", cad: "CA$", aud: "A$" };
-/** A price that is only a number takes the sign of the currency beside it. */
+/** A price without a currency of its own takes the sign of the one beside it: "from 15" with EUR is "from €15". */
 function money(o: Obj): void {
   asText(o, "price");
   if (!says(o.currency)) return;
   const sign = SIGNS[flat(o.currency)] ?? (/^[^\w\s]{1,2}$/.test(o.currency.trim()) ? o.currency.trim() : undefined);
-  if (says(o.price) && /^[\d.,\s]+$/.test(o.price)) o.price = sign ? `${sign}${o.price.trim()}` : `${o.price.trim()} ${o.currency.trim()}`;
+  if (says(o.price) && /\d/.test(o.price) && !/\p{Sc}|\b(?:[A-Z]{3}|kr|Rs)\b/u.test(o.price)) o.price = sign ? o.price.trim().replace(/\d/, (d) => `${sign}${d}`) : `${o.price.trim()} ${o.currency.trim()}`;
   delete o.currency;
 }
+
+const rows = (v: unknown): v is Obj[] => Array.isArray(v) && v.length > 0 && v.every(isObj);
+const SIZES = /^(?:variants?|sizes?|options?|prices?|pricing|weights?|versions?)$/;
+/** A product sold in several sizes is one product: its prices stand beside it, or behind its text when they take more room. */
+function sizes(o: Obj): void {
+  const when = (x: unknown): boolean => says(x) || typeof x === "number";
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    if (!SIZES.test(flat(k)) || (!rows(v) && !isObj(v))) continue;
+    const each = rows(v) ? v.map((r) => { const c = { ...r }; take(c, "price", "cost amount"); money(c); take(c, "name", "label title size weight option variant quantity volume format", when); return [c.name, c.price]; }) : Object.entries(v);
+    if (!each.length || !each.every(([n, p]) => when(n) && when(p))) continue;
+    delete o[k];
+    const line = each.map(([n, p]) => `${String(n)} ${String(p)}`).join(", ");
+    if (o.price === undefined && line.length <= 60) o.price = line;
+    else o.text = [o.text, ...each.map(([n, p]) => `${String(n)}: ${String(p)}.`)].filter(says).join(" ");
+  }
+}
+
+/** What describes an item and never names it. */
+const REMARKS = /^(?:origin|region|weight|size|year|date|duration|time|when|where|location|allergens?|ingredients?|category|tags?|badge|level|author|colou?rs?|material|process|roast|status|unit|cost|amount|includes?)$/;
 
 /** The list a section of that type is made of. */
 const LISTS: Record<string, string> = { features: "items", steps: "items", stats: "items", testimonials: "items", faq: "items", team: "items", list: "items", pricing: "plans", gallery: "images", info: "groups" };
@@ -175,13 +231,16 @@ function item(type: string, x: unknown): unknown {
   switch (type) {
     case "features": case "steps": case "list": {
       const name = type === "list" ? "name" : "title";
-      take(o, name, "name title heading headline label product item step feature", says);
+      take(o, name, `name title heading headline ${THINGS}`, says);
+      // A word nobody foresaw, in the first place: { cocktail: "Smoked Negroni", price: 12 }. What stands further back is a remark.
+      const first = Object.keys(o)[0];
+      if (o[name] === undefined && first !== undefined && says(o[first]) && o[first].length <= 80 && !/^\d/.test(o[first]) && !list(ITEM_TEXTS).includes(flat(first)) && !TECHNICAL.test(flat(first)) && !TECHNICAL_WORD.test(first) && !REMARKS.test(flat(first))) { o[name] = o[first]; delete o[first]; }
       gather(o, "text", ITEM_TEXTS, " ");
-      if (type === "list") { take(o, "price", "cost amount"); money(o); take(o, "image", PICTURES); if (o.image !== undefined) o.image = picture(o.image); }
+      if (type === "list") { sizes(o); take(o, "price", "cost amount"); money(o); take(o, "image", PICTURES); if (o.image !== undefined) o.image = picture(o.image); }
       else if (type === "features") { take(o, "icon", "emoji symbol", says); if (typeof o.icon === "string" && (o.icon.length > 8 || !/[^\x20-\x7e]/.test(o.icon))) delete o.icon; } // the word "coffee" is no picture
       if (o[name] === undefined && says(o.text)) { const n = named(o.text); if (n) { o[name] = n.name; if (n.rest) o.text = n.rest; else delete o.text; } }
       if (type === "steps") for (const k of Object.keys(o)) if (/^(?:step|number|no|order|index)$/.test(flat(k)) && /^\d+\.?$/.test(String(o[k]))) delete o[k]; // the builder numbers them
-      ownWords(o, type === "list" ? 300 : 400);
+      ownWords(o, 1500);
       return o;
     }
     case "stats": take(o, "value", "number figure stat count amount"); take(o, "label", "title name text description caption unit", says); asText(o, "value", "label"); return o;
@@ -189,16 +248,28 @@ function item(type: string, x: unknown): unknown {
     case "faq": take(o, "q", "question title name heading", says); gather(o, "a", "answer text body description content response", " "); return o;
     case "team": take(o, "role", "title position job jobtitle", says); gather(o, "bio", "text description desc about body", " "); take(o, "image", `${PICTURES} avatar portrait`); if (o.image !== undefined) o.image = picture(o.image); return o;
     case "pricing":
-      take(o, "name", "title plan tier", says); take(o, "price", "cost amount"); take(o, "period", "per interval billing frequency", says); take(o, "features", "items includes benefits bullets perks", Array.isArray); take(o, "featured", "popular highlighted highlight recommended");
+      take(o, "name", "title plan tier", says); take(o, "price", "cost amount"); take(o, "period", "per interval billing frequency", says); take(o, "features", "items includes benefits bullets perks", Array.isArray);
+      // { highlight: "Best value" } is a word, { highlight: true } a mark. The builder's badge says "Most popular"; other words stay on the plan.
+      for (const k of Object.keys(o)) {
+        const v = o[k], on = yes(v);
+        if (!/^(?:is)?(?:featured|popular|mostpopular|highlight(?:ed)?|recommended)$/.test(flat(k)) || (on === undefined && !says(v))) continue;
+        delete o[k];
+        if (on !== undefined) o.featured ??= on;
+        else if (/popular/i.test(v as string)) o.featured = true;
+        else o.badge = says(o.badge) ? `${o.badge}. ${v as string}` : v;
+      }
+      if (says(o.badge) && /popular/i.test(o.badge)) { o.featured = true; delete o.badge; }
       take(o, "cta", "button action link", isObj); if (o.cta !== undefined) o.cta = button(o.cta);
       money(o); mark(o, "featured");
       // A plan has no text of its own: what it says about itself is the first thing it offers.
-      gather(o, "text", ITEM_TEXTS, " ");
-      if (says(o.text) && o.text.length <= 120 && Array.isArray(o.features) && o.features.length < 10) { o.features = [o.text, ...o.features]; delete o.text; }
+      gather(o, "text", `${ITEM_TEXTS} badge`, " ");
+      if (says(o.text) && o.text.length <= 300 && (o.features === undefined || Array.isArray(o.features))) { o.features = [o.text, ...(o.features as unknown[] | undefined ?? [])]; delete o.text; }
       return o;
     case "info":
-      take(o, "label", "title name heading", says); take(o, "lines", "items text value values content body details description line");
+      take(o, "label", "title name heading", says); take(o, "lines", "items text value values content body details description line hours times");
       if (says(o.lines)) o.lines = (o.lines as string).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      else if (isObj(o.lines)) o.lines = hourLines(o.lines);
+      else if (Array.isArray(o.lines)) o.lines = o.lines.flatMap((l) => (dayOf(l) === undefined ? [l] : hourLines(l)));
       return o;
     case "gallery": { const p = picture(o) as Obj; take(p, "caption", "text description desc title label", says); return p; }
   }
@@ -206,12 +277,14 @@ function item(type: string, x: unknown): unknown {
 }
 
 const TYPES: Record<string, string> = Object.fromEntries(Object.entries({
-  hero: "hero masthead jumbotron splash", features: "features benefits highlights values reasons whyus cards featuregrid featurelist services", steps: "steps process howitworks timeline",
+  hero: "hero masthead jumbotron splash herobanner heroheader heroimage cover", features: "features benefits highlights values reasons whyus cards featuregrid featurelist services", steps: "steps process howitworks timeline",
   stats: "stats statistics numbers metrics figures", pricing: "pricing plans pricingtable", testimonials: "testimonials testimonial reviews quotes quote", faq: "faq faqs questions qa", gallery: "gallery images photos",
   cta: "cta calltoaction ctabanner ctaband", contact: "contact contactform contactus form inquiry enquiry inquiryform enquiryform", text: "text richtext paragraph content about story prose markdown copy article",
   team: "team people staff members", list: "list products productlist productgrid menu catalog catalogue pricelist", info: "info details information hours openinghours location", html: "html custom markup",
 }).flatMap(([type, names]) => list(names).map((n) => [n, type])));
-const priced = (x: unknown): boolean => isObj(x) && Object.keys(x).some((k) => /^(?:price|cost|amount)$/.test(flat(k)));
+/** "about-section" and "Contact Block" are the types they name. */
+const typeOf = (word: string): string | undefined => TYPES[flat(word)] ?? TYPES[flat(word).replace(/(?:section|block|area)$/, "")];
+const priced = (x: unknown): boolean => isObj(x) && Object.entries(x).some(([k, v]) => /^(?:price|cost|amount)$/.test(flat(k)) || (SIZES.test(flat(k)) && rows(v) && v.some(priced)));
 /** The type a section with an unknown one is built as, by what it holds. */
 function nearest(o: Obj): string | undefined {
   const lists = Object.keys(o).filter((k) => Array.isArray(o[k]) && (o[k] as unknown[]).length > 0 && !BUTTONS.test(flat(k)));
@@ -225,52 +298,80 @@ function nearest(o: Obj): string | undefined {
 // ------------------------------------------------------------------ forms
 
 const FIELD_TYPES: Array<[string, RegExp]> = [
-  ["email", /e-?mail/i], ["tel", /^tel|phone|mobile|cell/i], ["textarea", /area|multi-?line|long|message|paragraph/i], ["select", /select|drop-?down|choice|radio|options?|list/i],
+  ["checkbox", /multi\w*[- ]?(?:select|choice)|checkboxes|checklist/i], ["text", /date-?time|^time/i], ["email", /e-?mail/i], ["tel", /^tel|phone|mobile|cell/i], ["textarea", /area|multi-?line|long|message|paragraph/i], ["select", /select|drop-?down|choice|radio|options?|list/i],
   ["checkbox", /check|bool|consent|agree|toggle/i], ["number", /num|int|quantity|amount/i], ["date", /date|day/i], ["url", /url|web|link/i], ["text", /text|string|name|input|line/i],
 ];
 /** What a static site must never ask for: it would travel by plain email or through somebody else's form service. */
 const SECRET = /\bpass(?:word|code|phrase)\b|\bpin\b(?! ?code)|\bcard (?:number|no)\b|\b(?:credit|debit) ?card\b|\bcvv?c?\b|\biban\b|\baccount number\b|\bsocial security\b|\bssn\b/i;
-function field(x: unknown): Obj | undefined {
+/** What a field says to the browser or to a form service, not to the visitor. */
+const FIELD_SETTINGS = /^(?:id|name|key|value|placeholder|example|autocomplete|autofocus|pattern|min|max|minlength|maxlength|step|rows|cols|width|size|order|validation|validate|class|style|layout|disabled|readonly|multiple|hidden|inputmode|aria\w*)$/;
+/** One question of a form in the builder's words. `left`: what it says and the builder cannot show. */
+function field(x: unknown): { field: Obj; left: string[] } | undefined {
   const o: Obj = says(x) ? { label: x } : isObj(x) ? { ...x } : {};
-  take(o, "label", "name title text question", says);
+  take(o, "label", "title text question", says);
+  if (!says(o.label)) take(o, "label", "name id key", says);
   if (!says(o.label)) return undefined;
-  take(o, "type", "kind input fieldtype", says); take(o, "required", "mandatory"); take(o, "options", "choices values", Array.isArray); take(o, "hint", "placeholder help helptext description example", says);
+  const asked = technicalName(o.label) ? readable(o.label) : o.label;
+  take(o, "type", "kind input fieldtype", says); take(o, "required", "mandatory"); take(o, "options", "choices values", Array.isArray);
+  gather(o, "hint", "help helptext helpertext description note", " "); take(o, "hint", "placeholder example", says);
   const words = `${says(o.type) ? o.type : ""}`, options = Array.isArray(o.options) ? o.options.map((v) => (isObj(v) ? v.label ?? v.text ?? v.name ?? v.value : v)).filter((v) => says(v) || typeof v === "number").map(String) : [];
   const byWord = words ? FIELD_TYPES.find(([, re]) => re.test(words))?.[0] : undefined;
-  const byLabel = options.length ? "select" : /e-?mail/i.test(o.label) ? "email" : /\b(?:phone|tel(?:ephone)?|mobile)\b/i.test(o.label) ? "tel" : /\b(?:message|comments?|notes?|anything else|tell us|details)\b/i.test(o.label) ? "textarea" : "text";
+  const byLabel = options.length ? "select" : /e-?mail/i.test(asked) ? "email" : /\b(?:phone|tel(?:ephone)?|mobile)\b/i.test(asked) ? "tel" : /\b(?:message|comments?|notes?|anything else|tell us|details)\b/i.test(asked) ? "textarea" : "text";
   let type = byWord ?? byLabel;
   if (type === "select" && !options.length) type = "text";
   if (type === "text" && options.length) type = "select";
-  const label = o.label.replace(/\s*\*\s*$/, "").trim();
-  return { label, type, ...(yes(o.required) ?? /\*\s*$/.test(o.label) ? { required: true } : {}), ...(options.length ? { options } : {}), ...(says(o.hint) && o.hint.trim() !== label ? { hint: o.hint } : {}) };
+  const label = asked.replace(/\s*\*\s*$/, "").trim();
+  return {
+    field: { label, type, ...(yes(o.required) ?? /\*\s*$/.test(asked) ? { required: true } : {}), ...(options.length ? { options } : {}), ...(says(o.hint) && o.hint.trim() !== label ? { hint: o.hint } : {}) },
+    left: Object.keys(o).filter((k) => !/^(?:label|type|required|options|hint)$/.test(k) && !FIELD_SETTINGS.test(flat(k)) && o[k] !== false),
+  };
 }
+const kindOf = (x: unknown): string => (isObj(x) && says(x.type) ? x.type : "");
+/** What a form service or a script fills in, never a visitor: { type: "hidden" }, "_gotcha", a honeypot, a captcha. */
+const unseen = (x: unknown): string | undefined => {
+  if (!isObj(x)) return undefined;
+  const name = [x.label, x.name, x.id].find(says) ?? kindOf(x);
+  return yes(x.hidden) || /hidden|captcha/i.test(kindOf(x)) || [x.name, x.id].some((n) => says(n) && /^_|honey-?pot|bot-?field|captcha/i.test(n)) ? name : undefined;
+};
+/** Every form of a site goes to one address: a form that names another one is told so. */
+const elsewhere = (wanted: string, address: string): string => `the form's own address ${short(wanted.replace(/^mailto:/i, ""), 80)} (every form of the site sends to ${address}; only one address can be set, in contact)`;
 function contactSection(o: Obj, note: (text: string) => void): void {
   const form = o.form;
   if (isObj(form)) {
     const f = { ...form };
-    take(o, "formTitle", "formheading"); if (o.formTitle === undefined) { take(f, "title", "heading headline name", says); if (says(f.title)) o.formTitle = f.title; }
+    take(o, "formTitle", "formheading"); take(f, "title", "heading headline", says);
+    if (says(f.name) && !technicalName(f.name)) take(f, "title", "name", says);
+    if (o.formTitle === undefined) { if (says(f.title)) o.formTitle = f.title; }
+    else if (says(f.title) && f.title !== o.formTitle) note(`the form's second title "${short(f.title)}"`);
     delete f.title;
     gather(f, "intro", "text description subtitle", " "); if (says(f.intro)) { o.intro = [o.intro, f.intro].filter(says).join(" "); delete f.intro; }
     for (const [to, names] of [["fields", "inputs questions items"], ["submitLabel", "submit submittext button buttontext buttonlabel submitbutton"], ["formNote", "note hint footnote disclaimer"], ["formEndpoint", "endpoint action url"], ["email", "recipient to sendto mail"]] as const) {
       take(f, to, names);
       if (o[to] === undefined && f[to] !== undefined) o[to] = isObj(f[to]) ? (f[to] as Obj).label ?? (f[to] as Obj).text : f[to];
+      else if (to === "email" && says(f.email) && f.email !== o.email) note(elsewhere(f.email, String(o.email)));
       delete f[to];
     }
     o.form = true;
     const left = Object.keys(f).filter((k) => !/^(?:id|name|type|method|enabled)$/.test(flat(k)));
     if (left.length) note(`form ${left.join(", ")}`);
-  } else if (typeof form === "string") o.form = yes(form) ?? true;
+  } else if (typeof form === "string") o.form = yes(form) ?? !/^\W*(?:no|none|not|without|off|disabled)\b/i.test(form);
   take(o, "fields", "formfields inputs", Array.isArray); take(o, "formTitle", "formheading", says); take(o, "formNote", "note formhint footnote", says);
   take(o, "submitLabel", "submit submittext submitbutton buttontext buttonlabel button", says);
   if (Array.isArray(o.fields)) {
-    const fields: Obj[] = [];
+    const fields: Obj[] = [], hidden: string[] = [];
     for (const x of o.fields) {
-      const f = field(x);
-      if (!f) { note("a form field without a label"); continue; }
+      const out = unseen(x);
+      if (out !== undefined) { hidden.push(out); continue; }
+      const read = field(x);
+      if (!read) { note("a form field without a label"); continue; }
+      const f = read.field;
+      if (/^(?:submit|button|reset)$/i.test(kindOf(x).trim())) { if (!/reset/i.test(kindOf(x))) o.submitLabel ??= f.label; continue; } // the form's button is no question
       if (SECRET.test(String(f.label)) || (isObj(x) && /password/i.test(String(x.type)))) { note(`the form field "${short(String(f.label), 40)}" (a site like this must not ask for passwords, card or account numbers)`); continue; }
       if (isObj(x) && /file|upload|attach/i.test(String(x.type))) { note(`the form field "${short(String(f.label), 40)}" (a file cannot be sent from a static site)`); continue; }
+      if (read.left.length) note(`the form field "${short(String(f.label), 40)}": ${read.left.slice(0, 5).join(", ")}`);
       fields.push(f);
     }
+    if (hidden.length) note(`form fields a visitor never sees: ${hidden.slice(0, 6).join(", ")}`);
     if (fields.length) o.fields = fields; else delete o.fields;
   }
 }
@@ -279,20 +380,21 @@ function contactSection(o: Obj, note: (text: string) => void): void {
 
 interface Found { left: string[]; changed: string[]; contact: Obj }
 
-function section(x: unknown, at: string, found: Found): unknown {
+/** One section. `first`: it stands at the top of its page, where a "banner" is the hero and not a call to action. */
+function section(x: unknown, at: string, found: Found, first = false): unknown {
   if (says(x)) return { type: "text", body: x };
   if (!isObj(x)) return x;
   const o: Obj = { ...x };
   take(o, "type", "kind sectiontype component", says);
   if (says(o.type)) {
-    const known = TYPES[flat(o.type)], as = known ?? nearest(o);
+    const known = first && /^(?:banner|header|welcome|intro)$/.test(flat(o.type)) ? "hero" : typeOf(o.type), as = known ?? nearest(o);
     if (as && !known) found.changed.push(`${at}: there is no section type "${short(o.type, 30)}", so it is built as "${as}".`);
     if (as) o.type = as;
   }
   const type = String(o.type);
   take(o, "title", "heading headline header sectiontitle name", says);
   asText(o, "title");
-  mark(o, "sample");
+  sampled(o);
   if (o.id !== undefined) { const id = slugify(String(o.id)); if (id) o.id = id; else delete o.id; }
   if (type === "contact") {
     contactSection(o, (t) => found.left.push(`${at}: ${t}`));
@@ -301,23 +403,33 @@ function section(x: unknown, at: string, found: Found): unknown {
       take(o, to, names);
       if (o[to] === undefined) continue;
       if (found.contact[to] === undefined) { found.contact[to] = o[to]; if (o.sample === true && found.contact.source === undefined) found.contact.source = "sample"; }
-      else if (JSON.stringify(found.contact[to]) !== JSON.stringify(o[to])) found.left.push(`${at}: ${to} (the site has another one in contact.${to})`);
+      else if (JSON.stringify(found.contact[to]) !== JSON.stringify(o[to])) found.left.push(`${at}: ${to === "email" ? elsewhere(String(o[to]), String(found.contact[to])) : `${to} (the site has another one in contact.${to})`}`);
       delete o[to];
     }
   }
   if (type === "html") { take(o, "html", "markup code content body", says); if (says(o.html)) { const c = cleaned(o.html); if (c.styles) found.changed.push(`${at}: ${c.styles} style attribute${c.styles > 1 ? "s" : ""} taken out (the site's security policy blocks inline styles; use classes and assets/custom.css).`); o.html = c.html; } }
   if (type === "text") for (const k of Object.keys(o)) if (/^(?:bullets|points|items|list)$/.test(flat(k)) && Array.isArray(o[k]) && (o[k] as unknown[]).every(says)) { o.body = [o.body, (o[k] as string[]).map((l) => `- ${l.trim()}`).join("\n")].filter(says).join("\n\n"); delete o[k]; }
-  const own = buttons(o);
+  // The main button of a call to action stays the main one, wherever it was written; a text with a body keeps the line above it.
+  const lead = type === "cta" && isObj(o.action) ? [button(o.action)] : [], above = type === "text" && says(o.body) && says(o.intro) ? o.intro : undefined;
+  if (lead.length) delete o.action;
+  if (above !== undefined) delete o.intro;
+  const own = [...lead, ...buttons(o)];
   if (type === "hero") take(o, "eyebrow", "kicker badge pretitle overline", says);
   gather(o, type === "hero" || type === "cta" ? "text" : type === "text" ? "body" : "intro", TEXTS, type === "text" ? "\n\n" : " ");
+  if (above !== undefined) o.intro = above;
   if (type === "cta" && own.length) o.action = own.shift();
   if (own.length > 3) { found.left.push(`${at}: the buttons ${own.slice(3).map((b) => `"${short(String((b as Obj).label ?? ""), 30)}"`).join(", ")} (three at most)`); own.length = 3; }
   if (own.length) o.actions = own;
   if ((type === "hero" || type === "text") && o.image === undefined) take(o, "image", PICTURES);
+  if (type === "hero" && o.image === undefined) take(o, "image", "backgroundimage backgroundimg backgroundpicture bgimage heroimage coverimage background cover", (v) => isObj(v) || (says(v) && /\.(?:jpe?g|png|webp|avif|gif|svg)$/i.test(v.trim())));
   if ((type === "hero" || type === "text") && o.image !== undefined) o.image = picture(o.image);
   if (o.layout !== undefined) { if (type === "hero" && typeof o.layout === "string") o.layout = /cent/i.test(o.layout) ? "center" : "split"; else delete o.layout; }
   const main = LISTS[type];
+  if (type === "info") namedGroups(o);
   if (main) {
+    // { "House Blend": { price: 18 } } and { "Do you ship?": "Yes." } are lists by name.
+    const map = o[main];
+    if (type !== "info" && type !== "gallery" && isObj(map)) o[main] = Object.entries(map).map(([name, v]) => (isObj(v) ? { name, ...v } : type === "stats" ? { label: name, value: v } : type === "pricing" ? { name, price: v } : type === "testimonials" ? { name, quote: v } : { name, text: v }));
     if (!Array.isArray(o[main])) {
       const lists = Object.keys(o).filter((k) => k !== "actions" && Array.isArray(o[k]) && (o[k] as unknown[]).length > 0);
       const from = lists.length === 1 ? lists[0] : lists.find((k) => /^(?:items|entries|list|cards|rows)$/.test(flat(k)) || TYPES[flat(k)] === type);
@@ -334,6 +446,59 @@ function section(x: unknown, at: string, found: Found): unknown {
     }
   }
   return o;
+}
+
+/** What an info section says under names of its own is a group each: { address: "48 Alder Row" }, { hours: { Mon: "9-17" } }, { monday: "9-17" }. */
+function namedGroups(o: Obj): void {
+  const given = o.groups === undefined ? keyOf(o, ["days", "schedule", "items", "entries"], (v) => rows(v) && v.every((d) => dayOf(d) !== undefined)) : undefined;
+  const groups: Obj[] = [], days: Obj = {}, whole = says(o.title) ? o.title : "Opening hours";
+  if (given !== undefined) { groups.push({ label: whole, lines: hourLines(o[given]) }); delete o[given]; }
+  for (const k of Object.keys(o)) {
+    const v = o[k], name = flat(k);
+    if (/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*$/.test(name) && !Array.isArray(v)) { days[readable(k)] = v; delete o[k]; continue; }
+    if (/^(?:type|title|id|sample|groups|actions|layout|style|lines|items|entries|list|details|variant|icon|columns?)$/.test(name) || list(TEXTS).includes(name) || BUTTONS.test(name) || PICTURES.split(" ").includes(name)) continue;
+    const lines = says(v) ? v.split(/\r?\n/) : typeof v === "number" ? [String(v)] : Array.isArray(v) && v.length && v.every((x) => says(x) || dayOf(x) !== undefined) ? v.flatMap((x) => (says(x) ? [x] : hourLines(x))) : isObj(v) && Object.values(v).length ? /hour|time|schedule/.test(name) ? hourLines(v) : [Object.values(v).filter((x) => says(x) || typeof x === "number").join(", ")] : [];
+    if (!lines.some(says)) continue;
+    groups.push({ label: readable(k), lines: lines.map((l) => l.trim()).filter(Boolean) });
+    delete o[k];
+  }
+  if (Object.keys(days).length) groups.push({ label: whole, lines: hourLines(days) });
+  // The only thing such a section says goes by the section's own title.
+  if (groups.length === 1 && o.groups === undefined && !["lines", "items", "entries", "list", "details"].some((k) => Array.isArray(o[k])) && /hour|time|schedule/i.test(String(groups[0]!.label))) groups[0]!.label = whole;
+  if (groups.length) o.groups = [...(Array.isArray(o.groups) ? o.groups : []), ...groups];
+}
+/** The list inside a category: its entries have names of their own. A product's sizes, pictures or links are no such list. */
+const inside = (entry: Obj): string[] => (priced(entry) ? [] : Object.keys(entry).filter((k) => { const v = entry[k]; return rows(v) && !BUTTONS.test(flat(k)) && !SIZES.test(flat(k)) && v.every((r) => keyOf(r, ["name", "title", "heading", "question", "q", ...list(THINGS)], says) !== undefined); }));
+/** A menu with categories, or questions by topic, is a list for each: the first keeps the title, the last the buttons. */
+function apart(x: unknown): unknown[] {
+  if (!isObj(x)) return [x];
+  const type = says(x.type) ? typeOf(x.type) : undefined;
+  if (!/^(?:list|faq|features|team)$/.test(type ?? "")) return [x];
+  const lists = Object.keys(x).filter((k) => rows(x[k]) && !BUTTONS.test(flat(k)));
+  let parts: Array<{ name: string; items: Obj[]; more?: Obj }> = [], used: string[] = [];
+  const maps = Object.keys(x).filter((k) => isObj(x[k]) && Object.values(x[k]).length > 0 && Object.values(x[k]).every(rows));
+  if (maps.length === 1 && !lists.length) { used = maps; parts = Object.entries(x[maps[0]!] as Obj).map(([name, items]) => ({ name, items: items as Obj[] })); }
+  else if (lists.length === 1) {
+    for (const entry of x[lists[0]!] as Obj[]) {
+      const own = inside(entry);
+      if (own.length !== 1) return [x];
+      const { [own[0]!]: items, ...more } = entry;
+      take(more, "title", "name heading category label topic group section", says);
+      const { title, ...rest } = more;
+      parts.push({ name: says(title) ? title : "", items: items as Obj[], more: rest });
+    }
+    used = lists;
+  } else if (lists.length > 1 && !lists.some((k) => /^(?:items|entries|images|fields|plans|groups)$/.test(flat(k)))) { used = lists; parts = lists.map((k) => ({ name: technicalName(k) ? readable(k) : k, items: x[k] as Obj[] })); }
+  if (!parts.length) return [x];
+  const head: Obj = { ...x }, last: Obj = {};
+  for (const k of used) delete head[k];
+  take(head, "title", "heading headline header sectiontitle name", says);
+  if (parts.length > 1) for (const k of Object.keys(head)) if (BUTTONS.test(flat(k))) { last[k] = head[k]; delete head[k]; }
+  const both = (a: unknown, b: string): string | undefined => (says(a) && b && flat(a) !== flat(b) && a.length + b.length < 118 ? `${a.trim()}: ${b}` : b || (says(a) ? a : undefined));
+  return parts.map((p, i) => {
+    const title = i === 0 ? both(head.title, p.name) : p.name;
+    return { ...(i === 0 ? head : { type: x.type, ...(x.sample !== undefined ? { sample: x.sample } : {}) }), ...p.more, ...(title ? { title } : {}), items: p.items, ...(i === parts.length - 1 ? last : {}) };
+  });
 }
 
 /** Markup without the builder's own marks and without inline styles, which the site's security policy ignores anyway. */
@@ -395,10 +560,19 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
   take(o, "description", "metadescription seodescription summary", says);
   take(o, "nav", "showinnav innav inmenu"); mark(o, "nav");
   if (!Array.isArray(o.sections)) take(o, "sections", "content blocks components body", Array.isArray);
+  sampled(o);
   const marked = yes(o.sample) ?? sample;
   drop(o, "sample type kind id layout order template");
   if (o.sections === undefined) { gather(o, "body", "text content intro", "\n\n"); if (says(o.body)) { o.sections = [{ type: "text", body: o.body }]; delete o.body; } }
-  if (Array.isArray(o.sections)) o.sections = o.sections.map((s, i) => { const r = section(s, `${at}.sections.${i}`, found); return marked && isObj(r) && r.sample === undefined ? { ...r, sample: true } : r; });
+  if (Array.isArray(o.sections)) {
+    const out: unknown[] = [];
+    for (const s of o.sections as unknown[]) {
+      const place = `${at}.sections.${out.length}`, parts = apart(s);
+      if (parts.length > 1) found.changed.push(`${place}: ${parts.length} lists in one ${String((s as Obj).type)} section, so each is a section of its own and the places after it move down by ${parts.length - 1}.`);
+      for (const p of parts) { const r = section(p, `${at}.sections.${out.length}`, found, out.length === 0); out.push(marked && isObj(r) && r.sample === undefined ? { ...r, sample: true } : r); }
+    }
+    o.sections = out;
+  }
   return o;
 }
 
@@ -457,16 +631,31 @@ function links(v: unknown, pages: Obj[], names: Map<string, Obj>, here?: Obj): v
   }
 }
 
-const pick = (v: unknown, options: Array<[string, RegExp]>): string | undefined => {
+/** "not playful", "no dark mode", "without serifs": the word behind it is not wanted. */
+const NOT = /\b(?:no|not|non|never|without|avoid|nothing|isn.?t|don.?t|less)\b[\s\w-]{0,12}$/i;
+/** The first of `options` a text asks for, passing over what it does not want. */
+const pick = (v: unknown, options: Array<[string, RegExp]>, unwanted = false): string | undefined => {
   const t = isObj(v) ? Object.values(v).filter(says).join(", ") : typeof v === "string" || typeof v === "number" ? String(v) : "";
   let best: string | undefined, at = Infinity;
-  for (const [value, re] of options) { const m = re.exec(t); if (m && m.index < at) { best = value; at = m.index; } }
+  for (const [value, re] of options) { const m = [...t.matchAll(new RegExp(re, "gi"))].find((x) => NOT.test(t.slice(Math.max(0, x.index - 24), x.index)) === unwanted); if (m && m.index < at) { best = value; at = m.index; } }
   return best;
 };
 const words = (...w: string[]): Array<[string, RegExp]> => w.map((x) => [x, new RegExp(`\\b${x}`, "i")]);
 const HEX = /#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/i;
+const SCHEMES = words("light", "dark");
+/** Light, dark, or both; "no dark mode" is light. */
+function scheme(v: unknown): string | undefined {
+  if (pick(v, [["auto", /\bauto|\bboth|\bsystem/i]])) return "auto";
+  const wanted = SCHEMES.filter((o) => pick(v, [o])).map(([value]) => value), not = pick(v, SCHEMES, true);
+  return wanted.length > 1 ? "auto" : wanted[0] ?? (not ? (not === "dark" ? "light" : "dark") : undefined);
+}
 function design(x: unknown, left: string[]): Obj | undefined {
-  const o: Obj = says(x) ? { mood: x } : isObj(x) ? { ...x } : {};
+  if (says(x)) { // a design in words is read for all it says
+    const all = design({ mood: x, brand: x, scheme: x, ...(/\b(?:sans|serifs?|mono(?:space)?|rounded (?:font|type|letter))/i.test(x) ? { fonts: x } : {}), ...(/\b(?:corner|edge)s?\b/i.test(x) ? { radius: x } : {}) }, []);
+    if (!all) left.push(`design "${short(x)}" (it takes mood: calm, bold, playful, elegant, technical, warm, minimal; brand: a colour like #2a6fdb; scheme: auto, light, dark; fonts: sans, serif, rounded, mono)`);
+    return all;
+  }
+  const o: Obj = isObj(x) ? { ...x } : {};
   take(o, "mood", "style tone vibe feel", says); take(o, "brand", "brandcolor brandcolour primary primarycolor primarycolour color colour accent accentcolor", says);
   if (o.brand === undefined) { const k = keyOf(o, ["colors", "colours", "palette"], isObj); if (k) { const c = o[k] as Obj; take(c, "brand", "primary main accent", says); if (says(c.brand)) { o.brand = c.brand; delete o[k]; } } }
   take(o, "scheme", "theme colorscheme colourscheme mode", says); take(o, "fonts", "font typography typeface fontfamily"); take(o, "radius", "corners borderradius cornerradius rounding");
@@ -474,7 +663,7 @@ function design(x: unknown, left: string[]): Obj | undefined {
   const read: Record<string, string | undefined> = {
     mood: pick(o.mood, words("calm", "bold", "playful", "elegant", "technical", "warm", "minimal")),
     brand: typeof o.brand === "string" ? HEX.exec(o.brand)?.[0] ?? (/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(o.brand.trim()) ? o.brand.trim() : undefined) : undefined,
-    scheme: pick(o.scheme, [...words("light", "dark"), ["auto", /\bauto|\bboth|\bsystem/i]]),
+    scheme: scheme(o.scheme),
     fonts: pick(o.fonts, [["sans", /\bsans/i], ["serif", /(?<!sans[- ])\bserif/i], ["rounded", /\brounded/i], ["mono", /\bmono/i]]),
     radius: size !== undefined ? (Number(size) <= 2 ? "sharp" : Number(size) <= 14 ? "soft" : "round") : pick(o.radius, [["sharp", /\bsharp|\bsquare|\bnone/i], ["soft", /\bsoft|\bsmall|\bmedium|\bsubtle/i], ["round", /\bround|\blarge|\bpill/i]]),
   };
@@ -491,19 +680,17 @@ function contact(o: Obj, left: string[]): void {
   take(o, "formEndpoint", "endpoint formurl formaction", says); take(o, "source", "origin", says); take(o, "sourceUrl", "url", says);
   if (says(o.formEndpoint)) {
     const to = o.formEndpoint.trim(), mail = /^mailto:([^?]+)/i.exec(to)?.[1];
-    if (mail) { if (o.email === undefined) o.email = mail; delete o.formEndpoint; }
+    if (mail) { if (o.email === undefined) o.email = mail; else if (o.email !== mail) left.push(elsewhere(mail, String(o.email))); delete o.formEndpoint; }
     else if (exampleEndpoint(to) || !/^https:/i.test(to)) { left.push(`contact.formEndpoint "${short(to, 80)}" (${/^https:/i.test(to) ? "it looks made up: only an address the owner has set up at a form service receives anything" : "it takes an https address"})`); delete o.formEndpoint; }
   }
   if (yes(o.sample) === true && o.source === undefined) o.source = "sample";
   drop(o, "sample");
   asText(o, "phone");
   if (isObj(o.address)) o.address = Object.values(o.address).filter((v) => says(v) || typeof v === "number").join(", ");
-  const time = (v: unknown): string => (Array.isArray(v) ? v.map(time).join("-") : isObj(v) ? Object.values(v).map(time).join(" ") : String(v));
-  if (typeof o.hours === "string") o.hours = o.hours.split(/\r?\n/).flatMap((l) => (l.length > 80 ? l.split(/[,;]\s+/) : [l])).map((l) => l.trim()).filter(Boolean);
-  else if (Array.isArray(o.hours)) o.hours = o.hours.map((h) => (isObj(h) ? time(h) : h));
-  else if (isObj(o.hours)) o.hours = Object.entries(o.hours).map(([d, t]) => `${d}: ${time(t)}`);
+  if (says(o.hours) || Array.isArray(o.hours) || isObj(o.hours)) o.hours = hourLines(o.hours);
   if (typeof o.source === "string" && !/^(?:owner|research|sample)$/.test(o.source)) {
-    const s = pick(o.source, [["sample", /sample|example|placeholder|made|demo|fiction|invent/i], ["research", /research|web|found|public|online/i], ["owner", /owner|user|request|client|provided|given/i]]);
+    // "not provided by the owner" and "to be confirmed by the client" are details nobody has given yet.
+    const s = /\b(?:not|no|nobody|none|yet|until|await\w*|waiting|pending|missing|unknown|unconfirmed|to be|tb[acd]|should|must|will|needs?|later|todo)\b|n.t\b/i.test(o.source) ? "sample" : pick(o.source, [["sample", /sample|example|placeholder|made|demo|fiction|invent/i], ["research", /research|web|found|public|online/i], ["owner", /owner|user|request|client|provided|given/i]]);
     if (s) o.source = s; else delete o.source;
   }
 }
@@ -525,11 +712,21 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   take(o, "design", "theme style branding look");
   if (o.design !== undefined) { const d = design(o.design, found.left); if (d) o.design = d; else delete o.design; }
   take(o, "contact", "contactinfo contactdetails contactinformation", isObj);
+  // Contact details at the top of the description are the site's, too.
+  for (const [to, names] of [["email", "mail emailaddress"], ["phone", "telephone tel phonenumber"], ["address", "location streetaddress"], ["hours", "openinghours businesshours"]] as const) {
+    take(o, to, names, (v) => says(v) || isObj(v) || Array.isArray(v));
+    if (o[to] === undefined || (o.contact !== undefined && !isObj(o.contact))) continue;
+    const c = isObj(o.contact) ? { ...o.contact } : {};
+    c[to] ??= o[to];
+    o.contact = c;
+    delete o[to];
+  }
   if (isObj(o.contact)) { const c = { ...o.contact }; contact(c, found.left); o.contact = c; found.contact = c; }
   if (says(o.footer)) o.footer = { text: o.footer };
   else if (isObj(o.footer)) { const f = { ...o.footer }; gather(f, "text", "copyright description note tagline", " "); if (Array.isArray(f.links)) f.links = f.links.map((l) => { const b = button(l); if (isObj(b)) delete b.style; return b; }); o.footer = f; }
   take(o, "headerAction", "headercta headerbutton navcta navaction", isObj);
   if (o.headerAction !== undefined) o.headerAction = button(o.headerAction);
+  sampled(o);
   const sample = yes(o.sample) ?? false;
   delete o.sample;
   if (o.kind === "app") { if (Array.isArray(o.views)) o.views = o.views.map((v) => { if (!isObj(v)) return v; const w = { ...v }; take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says); const s = slugOf(String(w.slug ?? w.title ?? "")); if (s) w.slug = s; if (says(w.html)) w.html = cleaned(w.html).html; return w; }); return o; }
@@ -604,20 +801,43 @@ function withoutUnknown(value: unknown, left: string[]): { value: unknown; parse
 }
 
 const EXAMPLE_EMAIL = "hello@example.com";
+/** An address that is the owner's as far as they gave it: its number, and at least half of its words. The rest is listed at the build. */
+function theirAddress(address: string, owner: OwnersWords): boolean {
+  const words = fold(address).split(" ").filter((w) => w.length > 2 || /\d/.test(w)), no = words.find((w) => /\d/.test(w));
+  return words.length > 0 && (no === undefined || owner.has(no)) && words.filter(owner.has).length * 2 >= words.length;
+}
+/**
+ * Details half given and half made up, called an example or left without a source: what the owner gave stays theirs and works, the
+ * rest is left out. As an example the whole form would write to nobody.
+ */
+function onlyTheirs(k: NonNullable<Spec["contact"]>, owner: OwnersWords): string[] {
+  const theirs = { email: k.email !== undefined && owner.email(k.email), phone: k.phone !== undefined && owner.phone(k.phone), address: k.address !== undefined && theirAddress(k.address, owner) };
+  if (!theirs.email && !theirs.phone && !theirs.address) return [];
+  const lost: string[] = [], some = (k.hours ?? []).some(owner.hours);
+  for (const f of ["email", "phone", "address"] as const) if (k[f] !== undefined && !theirs[f]) { lost.push(k[f]); delete k[f]; }
+  const hours = (k.hours ?? []).filter((h) => { const keep = owner.hours(h) || (some && /\bclosed\b/i.test(h) && !/\d/.test(h)); if (!keep) lost.push(h); return keep; });
+  if (hours.length) k.hours = hours;
+  else delete k.hours;
+  k.source = "owner";
+  delete k.sourceUrl;
+  return lost.length ? [`contact: ${lost.map((x) => `"${short(x, 60)}"`).join(", ")} ${lost.length > 1 ? "are" : "is"} not in the owner's words and ${lost.length > 1 ? "were" : "was"} left out; what the owner gave stays. If you read ${lost.length > 1 ? "them" : "it"} on this business's own page, give contact.source "research" and that page as contact.sourceUrl.`] : [];
+}
 /** Facts nobody vouches for are shown as examples (E-897, E-1403): a visible notice on the page, and never publish-ready. */
 function honest(spec: Spec, said: string): string[] {
   const out: string[] = [], k = spec.contact, owner = said.trim() ? ownersWords(said) : undefined;
   if (k && (k.email || k.phone || k.address || k.hours?.length)) {
+    if (owner && (k.source === "sample" || k.source === undefined)) out.push(...onlyTheirs(k, owner));
     const real = k.email !== undefined && !exampleHost(k.email.split("@").at(-1) ?? "");
     const fake = [...(k.phone && (inventedPhone(k.phone) || inventedFact(k.phone, owner)) && !owner?.phone(k.phone) ? ["phone" as const] : []), ...(k.address && inventedFact(k.address, owner) ? ["address" as const] : [])];
     const his = owner !== undefined && (k.email === undefined || owner.email(k.email)) && (k.phone === undefined || owner.phone(k.phone)) && (k.address === undefined || owner.address(k.address)) && (k.hours ?? []).every(owner.hours);
+    // The owner's own details are theirs, whatever the model wrote or forgot about their source.
+    if (his) { k.source = "owner"; delete k.sourceUrl; }
     const vouched = k.source === "owner" || (k.source === "research" && k.sourceUrl !== undefined);
     if (k.source === "sample") { if (real) { out.push(`contact.email "${k.email}" was replaced by ${EXAMPLE_EMAIL}: an example address on a real domain can reach a real company.`); k.email = EXAMPLE_EMAIL; } }
     else if (vouched && (fake.length || (k.email !== undefined && nobodysEmail(k.email)))) {
       if (real) for (const f of fake) { out.push(`contact.${f} "${k[f]}" looks made up and was left out. Give the owner's real one, or none.`); delete k[f]; }
       else { out.push(`contact: ${fake.map((f) => `"${k[f]}"`).join(" and ") || `"${k.email}"`} looks made up, so all contact details are shown as sample content. Give the real ones with source "owner" or "research".`); k.source = "sample"; delete k.sourceUrl; }
-    } else if (!vouched && his) k.source = "owner";
-    else if (!vouched && !real) { out.push(`contact.source ${k.source ? `"${k.source}" has no sourceUrl` : "is missing"}, so the contact details are shown as sample content. If the owner gave them, correct contact.source to "owner".`); k.source = "sample"; }
+    } else if (!vouched && !real) { out.push(`contact.source ${k.source ? `"${k.source}" has no sourceUrl` : "is missing"}, so the contact details are shown as sample content. If the owner gave them, correct contact.source to "owner".`); k.source = "sample"; }
   }
   if (spec.kind === "site") spec.pages.forEach((p, pi) => p.sections.forEach((s, si) => {
     if (s.sample) return;

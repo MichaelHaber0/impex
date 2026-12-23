@@ -127,7 +127,7 @@ test("two texts for one place are both kept", async () => {
     { type: "text", title: "Story", intro: "It began in a garage.", body: "Now we have a drum roaster." },
   ]))).page("index.html");
   assert.match(home, /Weekly\. Never older than ten days\./);
-  assert.match(home, /It began in a garage\.<\/p>\s*<p>Now we have a drum roaster/);
+  assert.match(home, /<h2[^>]*>Story<\/h2>\s*<p[^>]*>It began in a garage\.<\/p>[^]*<p>Now we have a drum roaster/, "the line under the title stays there");
 });
 
 test("a section type that does not exist is built as the nearest one, and the answer says so", async () => {

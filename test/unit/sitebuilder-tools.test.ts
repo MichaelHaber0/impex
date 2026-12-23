@@ -227,8 +227,8 @@ test("E-1285: the model is told the fields of a section: all of them in the plan
   assert.equal(refused.failed, true);
   assert.match(refused.text, /\nfaq: items: \[\{ q, a \}\]\n/);
   assert.doesNotMatch(refused.text, /\nhero: /, "only the sections that were wrong");
-  const unknown = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "banner" }] }] } });
-  assert.match(unknown.text, /\nhero: /, "an unknown type: every type is shown");
+  const unknown = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "wobble" }] }] } });
+  assert.match(unknown.text, /\nhero: /, "an unknown type with nothing in it: every type is shown");
 });
 
 test("E-1286: one conversation's site stays in one workspace when the model renames it and leaves the workspace out", async () => {

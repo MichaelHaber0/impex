@@ -75,6 +75,8 @@ test("E-1414: what the owner did say is not listed, in whatever way it is writte
   same("The oven course is 1250 euros, the tasting 18.5 euros.", { type: "list", items: [{ name: "Oven course", price: "1.250 €" }, { name: "Tasting", price: "18,50 €" }, { name: "Oven course", price: "1 250 €" }, { name: "Oven course", price: "CHF 1'250" }, { name: "Oven", price: "$1,250.00" }] });
   same("The tasting costs eighteen dollars and we seat two hundred and fifty guests, twenty-five years now.", body("Tasting: $18. We seat 250 guests after 25 years."));
   same("We are open 7am to 3pm, Tuesday to Sunday.", { type: "info", groups: [{ label: "Hours", lines: ["Tue–Sun 7:00 am – 3:00 pm", "Tue-Sun 07:00-15:00"] }] });
+  same("Open Mon to Fri 9 to 5, Saturday 10-2.", { type: "info", groups: [{ label: "Hours", lines: ["Mon-Fri 9-17", "Mon-Fri: 09 – 17", "Mon-Fri 9:00-17:00", "Saturday 10 until 14", "Sat 10-2"] }] });
+  same("Open Mon to Fri 9 to 5, Saturday 10-2.", body("Come by: we are open Mon-Fri 9-17 and Saturday 10-14."));
   same("Open from 9 to 17.", { type: "info", groups: [{ label: "Hours", lines: ["Mon-Fri 09:00-17:00"] }] });
   same("Call us at (503) 246-8812.", body("Call +1 503-246-8812 or 503.246.8812 today."));
   same("Phone 020 7946 1958", body("Call +44 20 7946 1958."));

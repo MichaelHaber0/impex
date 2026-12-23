@@ -1,0 +1,184 @@
+// E-1403, second round (an independent reviewer with 30 more descriptions, 2026-12-23): opening hours came out as an article called
+// "Mon", a dish was named after its sauce, a menu with categories lost every dish, "not provided by the owner" was read as "from the
+// owner", and "no form" built a form. What has one clear meaning is built as meant; what is left out is named. No model, no network.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readSpec } from "../../src/sitebuilder/spec-read.ts";
+
+type Obj = Record<string, any>;
+const NAMED = "Build a website for Casa Lumbre.";
+const OWN = { contact: { email: "info@casalumbre.test", source: "owner" } };
+function read(sections: unknown[], more: Obj = {}, said = NAMED) {
+  const r = readSpec({ name: "Casa Lumbre", pages: [{ slug: "", title: "Home", sections }], ...more }, said);
+  assert.ok(r.spec?.kind === "site", JSON.stringify([r.problems, r.notes]));
+  return { spec: r.spec, sections: r.spec.pages[0]!.sections as Obj[], notes: r.notes.join("\n") };
+}
+const one = (section: Obj, more?: Obj) => { const r = read([section], more); return { ...r, section: r.sections[0]! }; };
+
+test("E-1403: opening hours are lines of days and times, in whatever shape they come", () => {
+  const days = { type: "hours", days: [{ day: "Monday", open: "17:00", close: "22:00" }, { day: "Tuesday", hours: "17-22" }, { day: "Sunday", closed: true }] };
+  assert.deepEqual(one(days).section, { type: "info", groups: [{ label: "Opening hours", lines: ["Monday: 17:00-22:00", "Tuesday: 17-22", "Sunday: closed"] }] });
+  assert.deepEqual(one({ type: "info", title: "When we cook", hours: { "Mon-Fri": "5pm-10pm", Sat: { open: "4pm", close: "11pm" } } }).section.groups, [{ label: "When we cook", lines: ["Mon-Fri: 5pm-10pm", "Sat: 4pm-11pm"] }]);
+  const groups = one({ type: "info", groups: [{ label: "Hours", lines: [{ day: "Mon", from: "9:00", to: "17:00" }] }, { label: "Address", lines: ["48 Alder Row"] }] }).section.groups;
+  assert.deepEqual(groups, [{ label: "Hours", lines: ["Mon: 9:00-17:00"] }, { label: "Address", lines: ["48 Alder Row"] }]);
+  const contact = (hours: unknown) => read([{ type: "text", body: "Hi." }], { contact: { ...OWN.contact, hours } }).spec.contact!.hours;
+  assert.deepEqual(contact([{ day: "Monday", open: "17:00", close: "22:00" }, { day: "Sunday", closed: true }]), ["Monday: 17:00-22:00", "Sunday: closed"]);
+  assert.deepEqual(contact({ "Mon-Fri": "5pm-10pm", Sat: { open: "4pm", close: "11pm" } }), ["Mon-Fri: 5pm-10pm", "Sat: 4pm-11pm"]);
+  // A range of days is not a name with something said about it.
+  const names = (items: string[]) => one({ type: "list", title: "Opening hours", items }).section.items;
+  assert.deepEqual(names(["Mon - Fri: 9:00 - 17:00", "Sat \u2013 Sun: closed"]), [{ name: "Mon - Fri", text: "9:00 - 17:00" }, { name: "Sat \u2013 Sun", text: "Closed" }]);
+  assert.deepEqual(names(["Monday - Friday 9am to 5pm", "Saturday 10am to 2pm"]), [{ name: "Monday - Friday 9am to 5pm" }, { name: "Saturday 10am to 2pm" }]);
+  assert.deepEqual(names(["Ethiopia Guji \u2014 washed, jasmine and peach."]), [{ name: "Ethiopia Guji", text: "Washed, jasmine and peach." }], "a name and what is said about it, as before");
+});
+
+test("E-1403: a dish, a service or a project is the name of its item, not a remark on it", () => {
+  const items = (type: string, list: Obj[]) => one({ type, title: "Ours", items: list }).section.items;
+  assert.deepEqual(items("menu", [{ dish: "Charred leeks", description: "Romesco and almonds", price: 9 }]), [{ name: "Charred leeks", text: "Romesco and almonds", price: "9" }]);
+  assert.deepEqual(items("services", [{ service: "Boiler repair", description: "Same day." }, { description: "We clear blocked drains.", service: "Drain cleaning" }]), [{ title: "Boiler repair", text: "Same day." }, { title: "Drain cleaning", text: "We clear blocked drains." }]);
+  assert.deepEqual(items("list", [{ project: "Harbour mural", description: "Forty metres of wall.", year: "2021" }]), [{ name: "Harbour mural", text: "Forty metres of wall. Year: 2021." }]);
+  assert.deepEqual(items("list", [{ cocktail: "Smoked Negroni", price: "$12" }]), [{ name: "Smoked Negroni", price: "$12" }], "a word nobody foresaw");
+  assert.deepEqual(items("menu", [{ name: "Clams", vegan: false, spicy: true, price: "$14" }]), [{ name: "Clams", text: "Spicy.", price: "$14" }]);
+});
+
+test("E-1403: a menu with categories becomes one list for each, with every dish", () => {
+  const starters = [{ name: "Charred leeks", price: "$9" }, { name: "Clams", price: "$14" }], mains = [{ name: "Oak roast lamb", price: "$32" }], after = { type: "text", title: "Book", body: "Call us." };
+  const want = [{ type: "list", title: "Our menu: Starters", items: starters }, { type: "list", title: "Mains", items: mains }, after];
+  for (const menu of [
+    { categories: [{ name: "Starters", items: starters }, { name: "Mains", items: mains }] }, { items: [{ title: "Starters", dishes: starters }, { title: "Mains", dishes: mains }] },
+    { categories: { Starters: starters, Mains: mains } }, { starters, mains },
+  ]) {
+    const r = read([{ type: "menu", title: "Our menu", ...menu }, after]);
+    assert.deepEqual(r.sections, want, JSON.stringify(menu));
+    assert.match(r.notes, /2 lists[^\n]*move down by 1/, "the places after it moved: a correction must know");
+  }
+  const faq = read([{ type: "faq", title: "Questions", items: [{ category: "Orders", questions: [{ question: "Do you ship?", answer: "Yes." }] }, { category: "Beans", questions: [{ question: "Whole beans?", answer: "Always." }] }] }]).sections;
+  assert.deepEqual(faq, [{ type: "faq", title: "Questions: Orders", items: [{ q: "Do you ship?", a: "Yes." }] }, { type: "faq", title: "Beans", items: [{ q: "Whole beans?", a: "Always." }] }]);
+});
+
+test("E-1403: the band at the top of a page is its hero, with its picture", () => {
+  const look = (src: string) => (src === "hero.jpg" ? { src: "assets/img/hero.jpg", alt: "An oak fire", width: 1200, height: 800 } : undefined);
+  for (const type of ["banner", "header", "welcome", "hero-section", "Hero Banner"]) {
+    const r = readSpec({ name: "Casa Lumbre", pages: [{ slug: "", title: "Home", sections: [{ type, heading: "Wood fired dinners", subheading: "Every night over oak", button: { text: "Mail us", link: "mailto:info@casalumbre.test" }, backgroundImage: "hero.jpg" }] }] }, NAMED, look);
+    assert.ok(r.spec?.kind === "site", type);
+    assert.deepEqual(r.spec.pages[0]!.sections[0], { type: "hero", title: "Wood fired dinners", text: "Every night over oak", actions: [{ label: "Mail us", href: "mailto:info@casalumbre.test" }], image: look("hero.jpg") }, type);
+  }
+  const later = read([{ type: "text", body: "Hi." }, { type: "banner", heading: "Dinner?", button: { text: "Mail us", link: "mailto:info@casalumbre.test" } }]).sections[1]!;
+  assert.equal(later.type, "cta", "further down it is a call to action");
+  assert.equal(read([{ type: "text", body: "Hi." }, { type: "about-section", text: "Two friends." }]).sections[1]!.type, "text");
+});
+
+test("E-1403: details the owner has yet to give are examples, the owner's own are theirs whatever the source says", () => {
+  const phone = "+1 503 246 8812", source = (word: string | undefined, said = NAMED) => read([{ type: "text", body: "Hi." }], { contact: { phone, ...(word ? { source: word } : {}) } }, said).spec.contact!.source;
+  for (const w of ["not provided by the owner", "to be provided by the owner", "owner has not given it yet", "awaiting the owner", "unknown", "needs confirmation from the client", "the owner should replace it"]) assert.equal(source(w), "sample", w);
+  for (const w of ["client", "provided by the owner", "given in the request", "user"]) assert.equal(source(w), "owner", w);
+  for (const w of ["sample", "made up", undefined, "research"]) assert.equal(source(w, `${NAMED} Phone (503) 246-8812.`), "owner", `the number stands in their words, marked ${w}`);
+});
+
+test("E-1403: a section somebody marked as made up is shown as an example, whatever the mark is called", () => {
+  const item = { quote: "Lovely.", name: "A. Guest" };
+  for (const mark of [{ sample: "made up" }, { sample: "yes, invented" }, { isSample: true }, { example: true }, { placeholder: true }, { fictional: true }, { demo: "true" }, { is_placeholder: "yes" }]) {
+    const r = one({ type: "testimonials", ...mark, items: [item] });
+    assert.equal(r.section.sample, true, JSON.stringify(mark));
+    assert.equal(r.notes, "", JSON.stringify(mark));
+  }
+  for (const mark of [{ sample: "no" }, { sample: false }, { isSample: false }, { sample: "real, from the owner" }]) assert.notEqual(one({ type: "testimonials", ...mark, items: [item] }).section.sample, true, JSON.stringify(mark));
+});
+
+test("E-1403: a design in words is read for all it says, and a \"not\" is a not", () => {
+  const design = (d: unknown) => read([{ type: "text", body: "Hi." }], { design: d }).spec.design;
+  assert.deepEqual(design("warm, dark, serif, brand colour #7a3b12"), { mood: "warm", scheme: "dark", fonts: "serif", brand: "#7a3b12" });
+  assert.deepEqual(design({ mood: "warm", scheme: "light and dark" }), { mood: "warm", scheme: "auto" });
+  assert.deepEqual(design({ mood: "not playful, rather elegant", scheme: "no dark mode, light" }), { mood: "elegant", scheme: "light" });
+  assert.deepEqual(design({ mood: "calm", scheme: "without dark mode" }), { mood: "calm", scheme: "light" }, "no dark means light");
+  assert.match(read([{ type: "text", body: "Hi." }], { design: "like a Sunday morning" }).notes, /design[^\n]*Sunday morning/, "nothing in it can be used: said");
+});
+
+test("E-1403: valid parts keep their place", () => {
+  const main = { label: "Mail us", href: "mailto:info@casalumbre.test" }, more = { label: "Call", href: "tel:+15032468812" };
+  assert.deepEqual(one({ type: "cta", title: "Dinner?", actions: [more], action: main }).section, { type: "cta", title: "Dinner?", actions: [more], action: main });
+  assert.deepEqual(one({ type: "text", title: "Fire", intro: "All of it over oak.", body: "Two friends opened it." }).section, { type: "text", title: "Fire", intro: "All of it over oak.", body: "Two friends opened it." });
+});
+
+test("E-1403: nothing is lost without a word: a plan's highlight, a currency beside words, contact details at the top", () => {
+  const plans = one({ type: "pricing", plans: [{ name: "Team", price: "12", currency: "EUR", highlight: "Best value", features: ["a"] }, { name: "Solo", price: "5", currency: "EUR", recommended: "Recommended", features: ["b"] }] }).section.plans;
+  assert.deepEqual(plans, [{ name: "Team", price: "\u20ac12", features: ["Best value", "a"] }, { name: "Solo", price: "\u20ac5", features: ["Recommended", "b"] }], "the badge of the builder says \"Most popular\": only where that was said");
+  assert.deepEqual(one({ type: "pricing", plans: [{ name: "Team", price: "12", badge: "Most popular", features: ["a"] }] }).section.plans, [{ name: "Team", price: "12", featured: true, features: ["a"] }]);
+  const prices = one({ type: "list", title: "Bread", items: [{ name: "Loaf", price: "from 15", currency: "EUR" }, { name: "Roll", price: "15-20", currency: "USD" }, { name: "Bun", price: "\u20ac3", currency: "EUR" }, { name: "Cake", price: "ab 30", currency: "NOK" }] }).section.items.map((i: Obj) => i.price);
+  assert.deepEqual(prices, ["from \u20ac15", "$15-20", "\u20ac3", "ab 30 NOK"]);
+  const top = read([{ type: "contact", title: "Write" }], { email: "info@casalumbre.test", phone: "+1 503 246 8812", address: { street: "48 Alder Row", city: "Portland" }, openingHours: { Mon: "9-17" } }, `${NAMED} info@casalumbre.test, +1 503 246 8812, 48 Alder Row, Portland, Mon 9-17`).spec.contact;
+  assert.deepEqual(top, { email: "info@casalumbre.test", phone: "+1 503 246 8812", address: "48 Alder Row, Portland", hours: ["Mon: 9-17"], source: "owner" });
+});
+
+test("E-1403: a form is read the way form services and frameworks write it", () => {
+  const form = (f: unknown, more: Obj = {}) => { const r = one({ type: "contact", title: "Write", form: f, ...more }, OWN); return { ...r, fields: (r.section.fields ?? []) as Obj[] }; };
+  const text = (label: string) => ({ label, type: "text" });
+  const submit = form({ fields: [text("Name"), { label: "Email", type: "email" }, { type: "submit", label: "Send inquiry" }, { type: "reset", label: "Clear" }] });
+  assert.deepEqual([submit.fields, submit.section.submitLabel], [[text("Name"), { label: "Email", type: "email" }], "Send inquiry"], "the button is no question");
+  const hidden = form({ fields: [text("Name"), { name: "_subject", type: "hidden", value: "New inquiry" }, { name: "_gotcha", type: "text", hidden: true }, { name: "bot-field" }, { type: "captcha", label: "Are you human?" }] });
+  assert.deepEqual(hidden.fields, [text("Name")]);
+  assert.match(hidden.notes, /_subject[^\n]*_gotcha[^\n]*bot-field[^\n]*Are you human/, "what a visitor never fills in is left out and named");
+  const names = form({ name: "wholesale-form", fields: [{ name: "business_name", type: "text", required: true }, { name: "contactPerson" }, { name: "email", type: "email" }, { id: "monthly-volume", type: "select", options: ["5 kg", "20 kg"] }, "Anything else?"] });
+  assert.deepEqual(names.fields.map((f) => f.label), ["Business name", "Contact person", "Email", "Monthly volume", "Anything else?"]);
+  assert.equal(names.section.formTitle, undefined, "a technical name is no title");
+  const kinds = form({ fields: [{ label: "Which days suit you?", type: "multi-select", options: ["Mon", "Wed"] }, { label: "When exactly?", type: "datetime-local" }, { label: "Which day?", type: "date" }, { label: "Tell us more", type: "multiline" }] }).fields.map((f) => f.type);
+  assert.deepEqual(kinds, ["checkbox", "text", "date", "textarea"], "several choices stay several, a time is not cut off");
+  for (const none of ["none", "no form", "No", "without a form", "off", false]) assert.equal(form(none).section.form, false, String(none));
+  assert.equal(form("a short message form").section.form, true);
+  const titles = form({ title: "Ask for a table", fields: ["Name"] }, { formTitle: "Reservations" });
+  assert.equal(titles.section.formTitle, "Reservations");
+  assert.match(titles.notes, /Ask for a table/);
+  const help = form({ fields: [{ label: "Guests", type: "number", placeholder: "2", help: "Eight at most.", default: "2" }] });
+  assert.equal(help.fields[0]!.hint, "Eight at most.");
+  assert.match(help.notes, /"Guests"[^\n]*default/);
+});
+
+test("E-1403: a form that should go to another address than the site's says that it does not", () => {
+  const to = "orders@casalumbre.test", note = /orders@casalumbre\.test[^\n]*info@casalumbre\.test/;
+  for (const section of [{ form: { action: `mailto:${to}`, fields: ["Name"] } }, { form: { to, fields: ["Name"] } }, { formEndpoint: `mailto:${to}` }, { email: to }, { form: { recipient: to } }]) assert.match(one({ type: "contact", title: "Wholesale", ...section }, OWN).notes, note, JSON.stringify(section));
+  assert.equal(one({ type: "contact", title: "Write", form: { to: "info@casalumbre.test" } }, OWN).notes, "", "the same address is no other one");
+});
+
+test("E-1403: opening hours and an address written as fields of an info section are its groups", () => {
+  assert.deepEqual(one({ type: "hours", title: "Hours", monday: "9-17", tuesday: { open: "9:00", close: "12:00" }, sunday: "closed" }).section, { type: "info", title: "Hours", groups: [{ label: "Hours", lines: ["Monday: 9-17", "Tuesday: 9:00-12:00", "Sunday: closed"] }] });
+  assert.deepEqual(one({ type: "location", title: "Visit", address: "48 Alder Row", opening_hours: ["Mon-Fri 9-17", "Sat 10-14"], parking: "Behind the house" }).section, { type: "info", title: "Visit", groups: [{ label: "Address", lines: ["48 Alder Row"] }, { label: "Opening hours", lines: ["Mon-Fri 9-17", "Sat 10-14"] }, { label: "Parking", lines: ["Behind the house"] }] });
+  assert.deepEqual(one({ type: "info", title: "Visit", groups: [{ label: "Address", lines: ["48 Alder Row"] }], hours: { Mon: "9-17" } }).section.groups, [{ label: "Address", lines: ["48 Alder Row"] }, { label: "Hours", lines: ["Mon: 9-17"] }]);
+});
+
+test("E-1403: a product with sizes stays one product, with every price", () => {
+  const items = (list: Obj[]) => one({ type: "list", title: "Coffee", items: list }).section.items;
+  assert.deepEqual(items([{ name: "Guji", variants: [{ size: "250 g", price: "$18" }, { size: "1 kg", price: 60 }] }, { name: "Kenya", sizes: [{ label: "250 g", price: "$20" }] }]), [{ name: "Guji", price: "250 g $18, 1 kg 60" }, { name: "Kenya", price: "250 g $20" }]);
+  assert.deepEqual(items([{ name: "Oak table", price: "from $900", options: [{ name: "With two benches from our workshop", price: "$1,300" }, { name: "With six chairs from our workshop", price: "$1,900" }] }]), [{ name: "Oak table", price: "from $900", text: "With two benches from our workshop: $1,300. With six chairs from our workshop: $1,900." }]);
+});
+
+test("E-1403: what a page can show is not refused for its length, its number or a detail nobody has", () => {
+  const w = (n: number) => "We cook over oak every night. ".repeat(Math.ceil(n / 30)).slice(0, n).trim(), many = (n: number, f: (i: number) => unknown) => Array.from({ length: n }, (_, i) => f(i));
+  const mail = { label: "Ask us for a wholesale price list for your cafe", href: "mailto:info@casalumbre.test" };
+  for (const s of [
+    { type: "hero", title: w(130), text: w(700) }, { type: "list", intro: w(900), items: [{ name: w(110), text: w(700), price: "from 12 euros a bag, 20 for two bags" }] }, { type: "features", items: many(20, () => ({ title: w(110), text: w(700) })) },
+    { type: "testimonials", items: many(9, () => ({ quote: w(900) })) }, { type: "team", items: [{ name: "Ana", bio: w(700) }] }, { type: "faq", items: many(25, () => ({ q: w(260), a: w(2_000) })) },
+    { type: "cta", title: "Dinner?", text: w(600), action: mail }, { type: "pricing", plans: [{ name: "Solo", price: "$1" }, { name: "Large", features: [w(200)] }, ...many(4, (i) => ({ name: `Plan ${i}`, price: "$2", features: ["x"] }))] },
+    { type: "steps", items: [{ title: "Book" }] }, { type: "steps", items: many(12, () => ({ title: "Book" })) }, { type: "stats", items: [{ value: "twenty-five years and more", label: "over oak" }] }, { type: "stats", items: many(9, (i) => ({ value: String(i), label: "x" })) },
+    { type: "info", groups: [{ label: "Address", lines: [w(300)] }] }, { type: "contact", submitLabel: "Send your wholesale inquiry to our roastery", formNote: w(600), fields: many(18, (i) => `Question ${i}`) },
+  ]) assert.deepEqual(readSpec({ name: "Casa Lumbre", ...OWN, pages: [{ slug: "", title: "Home", sections: [s] }] }, NAMED).problems, [], `${s.type}: ${JSON.stringify(s).slice(0, 80)}`);
+  read(many(30, () => ({ type: "text", body: "x" })), { tagline: w(250), description: w(600), contact: { ...OWN.contact, hours: many(14, (i) => `Day ${i}: 9-17`) } });
+  assert.deepEqual(readSpec({ name: "Casa Lumbre", pages: many(20, (i) => ({ slug: i ? `p${i}` : "", title: w(100), description: w(350), sections: [{ type: "text", body: "x" }] })) }, NAMED).problems, []);
+  // A section with nothing to show is still the model's to settle.
+  for (const s of [{ type: "text", title: "Only a title" }, { type: "features", title: "Only a title" }]) assert.equal(readSpec({ name: "Casa Lumbre", pages: [{ slug: "", title: "Home", sections: [s] }] }, NAMED).problems.length, 1);
+});
+
+test("E-1403: of contact details half given and half made up, the owner's own stay and work", () => {
+  const said = "A site for Casa Lumbre at 48 Alder Row, Portland. Write to info@casalumbre.test, we open Mon to Fri 9 to 5.";
+  const contact = (c: Obj, words = said) => { const r = readSpec({ name: "Casa Lumbre", contact: c, pages: [{ slug: "", title: "Home", sections: [{ type: "contact", title: "Write to us" }] }] }, words); return { k: r.spec!.contact, notes: r.notes.join("\n"), sample: r.spec!.kind === "site" && r.spec!.pages[0]!.sections[0]!.sample === true }; };
+  for (const source of [{ source: "sample" }, {}]) {
+    const r = contact({ email: "info@casalumbre.test", phone: "+1 503 246 8812", address: "48 Alder Row, Portland, OR 97204", hours: ["Mon-Fri 9-17", "Sat 10-14", "Sun closed"], ...source });
+    assert.deepEqual(r.k, { email: "info@casalumbre.test", address: "48 Alder Row, Portland, OR 97204", hours: ["Mon-Fri 9-17", "Sun closed"], source: "owner" });
+    assert.match(r.notes, /"\+1 503 246 8812".*"Sat 10-14".*left out/);
+    assert.equal(r.sample, false, "the form reaches the owner");
+  }
+  // Nothing of theirs, or only their hours: an example stays an example, a real address without a source stays the model's to settle.
+  const sample = { email: "hello@example.com", phone: "+1 503 246 8812", hours: ["Mon-Fri 9-17"], source: "sample" };
+  assert.deepEqual(contact(sample, "A site for a restaurant, open Mon to Fri 9 to 5").k, sample);
+  assert.deepEqual(contact({ email: "book@casalumbre.com", phone: "+1 503 246 8812" }, "A site for Casa Lumbre").k, { email: "book@casalumbre.com", phone: "+1 503 246 8812" });
+  // What the model says was read on a page, or came from the owner, keeps that source: the facts nobody gave are listed at the build.
+  assert.equal(contact({ email: "info@casalumbre.test", phone: "+1 503 246 8812", source: "owner" }).k!.phone, "+1 503 246 8812");
+});

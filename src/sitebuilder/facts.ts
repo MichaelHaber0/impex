@@ -3,7 +3,7 @@
 // off it; whether the owner said it can. A business nobody named is an example, on every page; for a business the owner named, the
 // numbers, prices, times, people, reviews and credentials that their words do not hold are listed for them to confirm, wherever
 // they stand. A miss is possible (a claim without a number or a name); what is listed is only what the owner's words lack.
-import { EMAIL, fold, MAGNITUDE, minutesOf, NUMBER, ownersWords, phonesIn, TIME, typings, type OwnersWords } from "./owner-words.ts";
+import { aboutHours, EMAIL, fold, HOURS, MAGNITUDE, minutesOf, NUMBER, ownersWords, phonesIn, TIME, typings, type OwnersWords } from "./owner-words.ts";
 import { isPlainWord } from "./picture-words.ts";
 import type { Section, Spec } from "./spec.ts";
 
@@ -135,6 +135,7 @@ function claims(whole: string, o: OwnersWords, people: boolean): string[] {
     each(rest.matchAll(PRICE), (m) => o.number(m[0]));
     each(phonesIn(rest), (m) => o.phone(m[0]), true);
     each(rest.matchAll(TIME), (m) => o.time(minutesOf(m)));
+    if (aboutHours(text)) each(rest.matchAll(HOURS), (m) => o.time(Number(m[1]) * 60) && o.time(Number(m[2]) * 60));
     each(rest.matchAll(COUNT), (m) => /^(?:\d|0\d)$/.test(m[0]) || o.number(m[0]) || o.has(m[0]));
     each(rest.matchAll(CREDENTIAL), (m) => o.has(m[0]) || o.has(m[0].replace(/ced$/i, "sed")) || o.has(m[0].replace(/sed$/i, "ced")));
     const names: string[] = [];
@@ -151,12 +152,12 @@ function claims(whole: string, o: OwnersWords, people: boolean): string[] {
 function unsaidIn(s: Section, o: OwnersWords, people: boolean): string[] {
   const out: string[] = [], priced = (what: string, price: string) => { if (/\d/.test(price) && !o.number(price)) out.push(`${what} ${price}`); };
   let rest: unknown = s;
-  if (s.type === "pricing") { s.plans.forEach((p) => priced(p.name, p.price)); rest = { ...s, plans: s.plans.map(({ price: _price, ...p }) => p) }; }
+  if (s.type === "pricing") { s.plans.forEach((p) => { if (p.price) priced(p.name, p.price); }); rest = { ...s, plans: s.plans.map(({ price: _price, ...p }) => p) }; }
   if (s.type === "list") { s.items.forEach((i) => { if (i.price) priced(i.name, i.price); }); rest = { ...s, items: s.items.map(({ price: _price, ...i }) => i) }; }
   if (s.type === "stats") { s.items.forEach((i) => { if (/\d/.test(i.value) && !o.number(i.value)) out.push(`${i.value} ${i.label}`); }); rest = { ...s, items: [] }; }
   if (s.type === "team") for (const i of s.items) if (!o.has(i.name) && i.name.split(/\s+/).some((w) => !isPlainWord(w))) out.push(i.name);
   // A review nobody gave is the owner's word against a law, not a detail.
-  if (s.type === "testimonials") { for (const i of s.items) if (!o.has(i.quote)) out.push(`the review by ${i.name}`); rest = { ...s, items: [] }; }
+  if (s.type === "testimonials") { for (const i of s.items) if (!o.has(i.quote)) out.push(i.name ? `the review by ${i.name}` : `the review "${i.quote.slice(0, 30).trim()}..."`); rest = { ...s, items: [] }; }
   return [...out, ...[...texts(rest)].flatMap((t) => claims(t, o, people))];
 }
 
