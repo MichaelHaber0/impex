@@ -8,8 +8,9 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
-import { fetchPublic, fetchUrl } from "../tools/builtin/fetch-url.ts";
+import { fetchPublic, fetchUrl, LINKS_HEAD } from "../tools/builtin/fetch-url.ts";
 import { createWebSearch } from "../tools/builtin/web-search.ts";
+import { linesWith, pageParts } from "./kept-files.ts";
 
 /** A standard fetch for the search tool, through fetchPublic (private addresses refused; the egress proxy when set). */
 export const publicFetch: typeof fetch = async (input, init) => {
@@ -44,12 +45,20 @@ export class WebTurn {
   private readonly userWords: Set<string>;
   /** Untrusted web text has entered the conversation. */
   tainted = false;
+  /** What is looked for: the last search and the user's own words. It chooses what is shown of a long page. */
+  search = "";
+  private readonly asked: string;
+  get lookingFor(): string { return `${this.search} ${this.asked}`; }
+  /** Pages the user linked in this message. */
+  readonly own: ReadonlySet<string>;
   private readonly marker = randomBytes(9).toString("hex");
 
   constructor(userText: string, privateContext: string) {
     this.userWords = contentWords(userText);
     this.privateWords = new Set([...contentWords(privateContext)].filter((w) => !this.userWords.has(w)));
-    for (const u of urlsIn(userText)) this.vouched.add(u);
+    this.own = new Set(urlsIn(userText));
+    for (const u of this.own) this.vouched.add(u);
+    this.asked = userText.replace(URL_IN_TEXT, " ").slice(0, 500);
   }
 
   /** Text from the user's private store the model has now seen (a search_memory result). */
@@ -124,26 +133,43 @@ const searchInput = z.object({
 }).strict();
 /** Never the agent search: its terms let it learn from what it is asked, and a public user's words are not for that. */
 const engines = createWebSearch({ encyclopedia: true });
-const readInput = z.object({ url: z.string().min(1).max(500).describe("A URL from a web_search result or that the user wrote.") }).strict();
+const readInput = z.object({
+  url: z.string().min(1).max(500).describe("A URL from a web_search result or that the user wrote."),
+  find: z.string().trim().max(200).optional().describe("For a long page: words for the part you need."),
+}).strict();
+/** How much of a page is looked through, and what is shown of it: more of one the user linked, whose beginning matters most. */
+const PAGE_CHARS = 60_000, FOUND = { chars: 5_000, share: 0.4 }, OWN = { chars: 9_000, share: 0.65 };
 
 export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
   const ctxFor = (ctx: ToolContext): ToolContext => ({ ...ctx, fetch: fetchImpl });
-  /** A vouched page's text, not yet wrapped (the caller wraps it). */
-  async function pageText(url: string, ctx: ToolContext, maxChars: number): Promise<{ href: string; text: string; failed: boolean; source?: ToolOutput["source"] }> {
+  /**
+   * A vouched page's text, not yet wrapped (the caller wraps it): the whole, or of a long page its beginning and the parts that
+   * fit what is looked for. Its links could not be opened from here; they took the room of the pages after it (E-1627).
+   */
+  async function pageText(url: string, ctx: ToolContext, o: { chars?: number; share?: number; find?: string } = {}): Promise<{ href: string; text: string; long?: number; failed: boolean; source?: ToolOutput["source"] }> {
     let href: string;
     try { href = new URL(url).href; } catch { throw new Error("Not a valid URL."); }
     if (!turn.vouched.has(href)) throw new Error("I can only open links from a web_search result or that the user wrote. Search first.");
-    const out = await fetchUrl.run({ url: href, maxChars }, ctxFor(ctx));
+    const out = await fetchUrl.run({ url: href, maxChars: PAGE_CHARS }, ctxFor(ctx));
     const r = typeof out === "string" ? { text: out } : out;
     turn.tainted = true;
     // Wikipedia's own "[2]" would be read as this turn's second source (E-1613).
     const text = WIKI.test(new URL(href).hostname) ? r.text.replace(FOOTNOTE, "") : r.text;
-    return { href, text, failed: Boolean(r.failed), ...(r.source ? { source: r.source } : {}) };
+    if (r.failed || !r.source) return { href, text: text.slice(0, 5_000), failed: Boolean(r.failed) };
+    const find = o.find || turn.lookingFor, { chars, share } = { ...(turn.own.has(href) ? OWN : FOUND), ...o };
+    const end = text.lastIndexOf("\n\nSource URL: "), page = text.slice(0, end), after = text.slice(end).split(`\n${LINKS_HEAD}\n`)[1] ?? "";
+    const day = r.source.publishedAt ? `(Published ${r.source.publishedAt.slice(0, 10)}, the page says.)` : ""; // when the server last changed the file says nothing
+    const links = linesWith(after.split("\n").filter(Boolean), find).slice(0, 3);
+    return {
+      href, text: [pageParts(page, find, chars, share), day, links.length && `Links on it: ${links.join(" ")}`].filter(Boolean).join("\n"),
+      ...(page.length > chars ? { long: page.length } : {}), failed: false, source: r.source,
+    };
   }
   /** A search whose results read_page may open; research uses it too. What comes back is not yet wrapped. */
   async function find({ query, freshness }: z.infer<typeof searchInput>, ctx: ToolContext): Promise<{ text: string; urls: string[]; failed: boolean }> {
     const why = turn.leaks(query);
     if (why) throw new Error(why);
+    turn.search = query;
     const out = await engines.run({ query, maxResults: 6, ...(freshness ? { freshness } : {}) }, ctxFor(ctx));
     const r = typeof out === "string" ? { text: out } : out;
     for (const u of r.urls ?? []) { try { turn.vouched.add(new URL(u).href); } catch { /* skip */ } }
@@ -164,9 +190,9 @@ export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
     name: "read_page",
     description: "Read a web page's text. Only pages from this conversation's web_search results or links the user wrote.",
     risk: "read_only", untrustedOutput: true, input: readInput,
-    async run({ url }, ctx): Promise<ToolOutput> {
-      const r = await pageText(url, ctx, 5000);
-      return { text: turn.wrap(r.href, r.failed ? r.text : `[${turn.number(r.href)}] ${r.href}\n${r.text}`), ...(r.failed ? { failed: true } : {}), ...(r.source ? { source: r.source } : {}) };
+    async run({ url, find }, ctx): Promise<ToolOutput> {
+      const r = await pageText(url, ctx, find ? { find } : {}), note = r.long ? `\n(Shown: its beginning and the parts that seemed to fit, of ${r.long.toLocaleString("en-US")} characters. For another part call read_page again with find.)` : "";
+      return { text: turn.wrap(r.href, r.failed ? r.text : `[${turn.number(r.href)}] ${r.href}\n${r.text}${note}`), ...(r.failed ? { failed: true } : {}), ...(r.source ? { source: r.source } : {}) };
     },
   };
   return { search, read, find, pageText };

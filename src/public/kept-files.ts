@@ -39,22 +39,49 @@ function paragraphs(text: string): string[] {
   return out;
 }
 
+const wordsIn = (find: string): string[] => [...new Set((fold(find).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => (w.length > 2 || /\d/.test(w) || UNSPACED.test(w)) && !COMMON.has(w)).map(stem))].slice(0, 12);
+/** What a question about a price or an hour looks for besides its words: an amount, a time of day (E-1627). */
+const KINDS: readonly (readonly [RegExp, RegExp])[] = [
+  [/[$€£]|\b(?:price\w*|cost\w*|fees?|how much|cheap\w*|budget|afford\w*|rent|salar\w*|pay\w*|deposit)\b/, /[$€£] ?\d|\d ?(?:[€£]|dollars?\b|euros?\b|usd\b|eur\b)/],
+  [/\b(?:hours?|open\w*|clos\w+|what time|check-?(?:in|out))\b/, /\b\d{1,2}(?::\d\d)? ?[ap]\.?m\b|\b\d{1,2}:\d\d\b/],
+];
+
 /** The whole text when it fits, else its first lines (what it is; a table's column names) and the parts that hold the words. */
 export function passages(text: string, find: string, max: number): string {
   if (text.length <= max) return text;
-  const words = [...new Set((fold(find).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => (w.length > 2 || /\d/.test(w) || UNSPACED.test(w)) && !COMMON.has(w)).map(stem))].slice(0, 12);
+  const found = fitting(text, find, max);
+  if (found) return found;
+  const why = wordsIn(find).length ? `(None of these words is in the file: ${find.trim().slice(0, 80)}. This is its beginning.)\n` : "";
+  return `${why}${text.slice(0, max - why.length - 5)}\n[…]`;
+}
+
+/**
+ * A long web page: its beginning in one piece (`share` of the room), then the parts further down that fit what is looked for.
+ * A review's picks, a shop's hours and a park's fees come late on their page (E-1627).
+ */
+export function pageParts(text: string, find: string, max: number, share: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, Math.floor(max * share)), at = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf(". ") + 1);
+  const beginning = cut.slice(0, at > cut.length / 2 ? at + 1 : cut.length), more = fitting(text.slice(beginning.length), find, max - beginning.length);
+  return more ? `${beginning}${more}` : `${text.slice(0, max - 5)}\n[…]`;
+}
+/** The lines that hold two of the words, or the only one. */
+export function linesWith(lines: readonly string[], find: string): string[] {
+  const has = wordsIn(find).map(holds), need = Math.min(2, has.length);
+  return has.length ? lines.filter((l) => { const line = fold(l); return has.filter((h) => h(line)).length >= need; }) : [];
+}
+
+/** The first part and the best parts that hold the words, in their order; undefined when none does. */
+function fitting(text: string, find: string, max: number): string | undefined {
   const parts = paragraphs(text);
   const folded = parts.map(fold);
   const score = parts.map(() => 0);
-  for (const has of words.map(holds)) {
+  for (const has of [...wordsIn(find).map(holds), ...KINDS.flatMap(([asked, is]) => (asked.test(fold(find)) ? [(p: string) => is.test(p)] : []))]) {
     const hits = folded.flatMap((p, i) => (has(p) ? [i] : []));
     for (const i of hits) score[i]! += Math.log(1 + parts.length / hits.length); // a rare word says more than one found everywhere
   }
   const best = parts.map((_, i) => i).filter((i) => score[i]! > 0).sort((a, b) => score[b]! - score[a]! || a - b);
-  if (!best.length) {
-    const why = words.length ? `(None of these words is in the file: ${find.trim().slice(0, 80)}. This is its beginning.)\n` : "";
-    return `${why}${text.slice(0, max - why.length - 5)}\n[…]`;
-  }
+  if (!best.length) return undefined;
   const shown = new Set([0]);
   const render = (set: ReadonlySet<number>) => {
     let out = "";

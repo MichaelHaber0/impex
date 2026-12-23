@@ -13,7 +13,7 @@ import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { documentText } from "../../src/public/media.ts";
-import { parsePlan } from "../../src/public/research.ts";
+import { parsePlan, researchTool } from "../../src/public/research.ts";
 import { webTools, WebTurn } from "../../src/public/web.ts";
 import { asksForFile, fileFrom, fileWish, safeName } from "../../src/public/files.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
@@ -330,4 +330,55 @@ test("E-1460: when the engines refuse, a public user gets Wikipedia's articles, 
   assert.match(r.text, /only Wikipedia articles[\s\S]*<\/web-data/);
   assert.ok(turn.vouched.has("https://en.wikipedia.org/wiki/Eiffel_Tower"), "it may be opened");
   assert.deepEqual([...new Set(hosts)], ["html.duckduckgo.com", "www.bing.com", "mwmbl.org", "en.wikipedia.org"]);
+});
+
+/** A long article: its beginning, 40 paragraphs about other things, the pick, 40 more, and a list of links as shops have it. */
+const filler = (from: number) => Array.from({ length: 40 }, (_, i) => `<p>Paragraph ${from + i} tells how floors were swept in ${1900 + from + i}, with brooms of straw, by people who had all day and no batteries to charge at night in the hall.</p>`).join("");
+const article = (pick: string) => `<html><head><title>The best cheap robot vacuums</title><meta property="article:published_time" content="2025-01-27T10:00:00Z"></head><body><p>We have tested robot vacuums for ten years. This is our guide.</p>${filler(1)}<h2>The best budget robot vacuum</h2><p>${pick}</p>${filler(41)}${Array.from({ length: 12 }, (_, i) => `<p><a href="https://shop.example/${i}?ref=${"x".repeat(150)}">Buy vacuum bags ${i} at the shop now</a></p>`).join("")}</body></html>`;
+const toolCtx = { signal: AbortSignal.timeout(20_000), now: Date.now } as never;
+
+test("E-1627: of a long page the model gets the beginning and the parts that fit what is looked for, not its first 5,000 characters", async () => {
+  // Seen live on 2026-12-23: "the page text I got was cut off before the actual picks."
+  const url = "https://one.example/best%20budget%20robot%20vacuum", pages = { [url]: article("The Dustmite Q5 costs $249 and runs for 180 minutes.") };
+  const turn = new WebTurn("research cheap robot vacuums for me", ""), { search, read } = webTools(turn, web(pages).fetchStub);
+  await search.run({ query: "best budget robot vacuum" }, toolCtx);
+  const out = await read.run({ url }, toolCtx) as { text: string };
+  assert.match(out.text, /We have tested robot vacuums for ten years[\s\S]*Paragraph 2 [\s\S]*\[…\]\n[\s\S]*\nThe best budget robot vacuum\nThe Dustmite Q5 costs \$249/);
+  assert.match(out.text, /Published 2025-01-27/);
+  assert.match(out.text, /call read_page again with find/);
+  assert.ok(out.text.length < 6_000, `${out.text.length}: with its marker it fits what a turn keeps of it`);
+  assert.doesNotMatch(out.text, /shop\.example/, "links that nobody asked about and that it could not open");
+  // The model says what it wants to see.
+  const more = await read.run({ url, find: "straw 1955" }, toolCtx) as { text: string };
+  assert.match(more.text, /Paragraph 55 /);
+  // A short page is shown whole, with nothing said about parts.
+  const small = "https://two.example/best%20budget%20robot%20vacuum";
+  assert.doesNotMatch((await read.run({ url: small }, toolCtx) as { text: string }).text, /again with find|\[…\]/);
+});
+
+test("E-1627: a page the person linked is read from its beginning, further than one a search found", async () => {
+  const url = "https://news.example/vacuums", turn = new WebTurn(`summarize ${url}`, ""), { read } = webTools(turn, web({ [url]: article("The Dustmite Q5 costs $249.") }).fetchStub);
+  const out = (await read.run({ url }, toolCtx) as { text: string }).text;
+  assert.match(out, /Paragraph 1 [\s\S]*Paragraph 25 [\s\S]*Dustmite Q5|Paragraph 1 [\s\S]*Paragraph 40 [\s\S]*Dustmite Q5/);
+  assert.doesNotMatch(out.slice(0, 5_500), /\[…\]/, "its beginning in one piece");
+  assert.ok(out.length > 7_500 && out.length < 9_600, String(out.length));
+});
+
+test("E-1627: research shows the fitting parts of every page, and each planned search gets a page to read", async () => {
+  const queries = ["dustmite price", "robot vacuum battery", "robot vacuum noise", "robot vacuum returns"], pages: Record<string, string> = {};
+  for (const q of queries) for (const host of ["one", "two"]) pages[`https://${host}.example/${encodeURIComponent(q)}`] = article(`About ${q}: answer ${queries.indexOf(q) + 1}.`);
+  const hosts = web(pages), turn = new WebTurn("compare robot vacuums", "");
+  // Every search has its own two sites here: the tool reads each site once.
+  let n = 0;
+  const fetchStub = (async (input: string | URL | Request, init?: RequestInit) => {
+    const asked = new URL(String(input instanceof Request ? input.url : input)), res = await hosts.fetchStub(asked.hostname === "html.duckduckgo.com" ? asked : asked.href.replace(/(one|two)\d\.example/, "$1.example"), init);
+    if (asked.hostname !== "html.duckduckgo.com") return res;
+    n++;
+    return new Response((await res.text()).replace(/(one|two)\.example/g, `$1${n}.example`), { status: 200, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  const out = await researchTool(turn, async () => queries.join("\n"), fetchStub).run({ question: "compare robot vacuums" }, toolCtx) as { text: string; urls: string[] };
+  for (const [i, q] of queries.entries()) assert.match(out.text, new RegExp(`About ${q}: answer ${i + 1}\\.`), q);
+  assert.ok(out.text.length < 16_000, `${out.text.length}: nothing of it is cut off by the turn`);
+  assert.equal(out.urls.length, 5);
+  assert.doesNotMatch(out.text, /shop\.example/);
 });
