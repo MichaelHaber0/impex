@@ -268,6 +268,17 @@ test("a longer job runs beside the chat, step by step with the earlier results, 
   assert.match((await s.say(alice, "status"))[0]!, /Nothing is running/);
 });
 
+test("E-1613: a long step hands on the list of its sources, and a long result reaches the person whole", async (t) => {
+  const long = (of: string, n: number) => Array.from({ length: n }, (_, i) => `${of} ${i + 1} is priced fairly.`).join(" ");
+  const s = await setup(t, jobScript({ onStep: (n) => ({ text: n === 1 ? `${long("Supplier", 150)} Best is A [1].\n\n[1] https://one.example/a\n[2] https://two.example/b` : n === 3 ? `${long("Offer", 180)} That was the last word.` : "compared" }) }));
+  await s.pair(alice);
+  await s.say(alice, "write me a report on suppliers");
+  await until(() => s.texts(alice).some((x) => /the last word/.test(x)), "the whole result", 6000);
+  const second = s.asked.find((r) => r.messages.some((m) => /Do step 2 now/.test(m.text)))!, earlier = second.messages.find((m) => /Supplier 1 is/.test(m.text))!.text;
+  assert.match(earlier, /…\n\[1\] https:\/\/one\.example\/a\n\[2\] https:\/\/two\.example\/b\n/);
+  assert.ok(earlier.length < 5_000, `${earlier.length} characters for the next step`);
+});
+
 test("\"stop\" ends a running job at once; another person's jobs go on and are not listed", async (t) => {
   const s = await setup(t, jobScript({ onStep: async (n) => { if (n === 1) await new Promise((r) => setTimeout(r, 400)); return undefined; } }));
   const a = await s.pair(alice), b = await s.pair(bob);

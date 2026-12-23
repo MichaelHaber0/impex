@@ -12,7 +12,7 @@ import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { AccountState } from "./account-state.ts";
 import { sayWhen } from "./clock.ts";
-import { aside } from "./closing.ts";
+import { aside, shortened } from "./closing.ts";
 import type { TurnFile } from "./files.ts";
 import type { Job, JobQueue } from "./jobs.ts";
 import { seal, subkey, unseal } from "./seal.ts";
@@ -240,7 +240,7 @@ export class WorkDesk {
       if (await this.o.deliver(account, "", { origin: `work:${row.id}:files:${n}`, files: r.files })) files = r.files.length;
       else r.reply += "\n(The file could not be sent.)";
     }
-    const done = [...b.done, r.reply.slice(0, WORK_LIMITS.resultChars)];
+    const done = [...b.done, n + 1 < total ? shortened(r.reply, WORK_LIMITS.resultChars) : r.reply]; // the last one is the person's answer: whole
     const talk = !b.quiet && n + 1 < total && this.now() - (b.told ?? row.created) >= PROGRESS_GAP_MS;
     const { waits: _waits, ...rest } = b;
     const next: Row<JobBody> = { ...row, body: { ...rest, done, files: b.files + files, urls: [...new Set([...b.urls, ...(r.urls ?? [])])].slice(-40), ...(talk ? { told: this.now() } : {}) } };

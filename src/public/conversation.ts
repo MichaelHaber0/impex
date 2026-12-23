@@ -23,7 +23,7 @@ import { REMINDER_KIND, reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
-import { AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, goesInCircles, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
+import { AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, goesInCircles, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, ROUNDS, shortened, whatWasDone, withoutHandles, type Step } from "./closing.ts";
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -214,7 +214,7 @@ export class PlatformChat {
       },
     };
     const w = webTools(web, this.fetch);
-    const f = fileTools(files);
+    const f = fileTools(files, (x) => web.linked(x, "document"));
     const abilities: Ability<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       declare({ tool: calculate, permissions: [], cost: "$0" }),
       declare({ tool: rememberTool, permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.remember }),
@@ -489,7 +489,7 @@ export class PlatformChat {
       if (images.length || fileTexts.length) web.tainted = true;
       for (const f of fileTexts) messages.push({ role: "user", text: web.wrap(`file ${f.name}`, f.text) });
       if (bg) for (const u of bg.urls) web.vouched.add(u); // a search in an earlier step returned them
-      if (bg?.earlier) { web.tainted = true; messages.push({ role: "user", text: web.wrap("the earlier steps of this job", bg.earlier) }); }
+      if (bg?.earlier) { web.goOnFrom(bg.earlier); web.tainted = true; messages.push({ role: "user", text: web.wrap("the earlier steps of this job", bg.earlier) }); }
       const files = new TurnFiles();
       // Feedback (ADR-0172): rules over the user's own words, no model call. A clear wish is recorded here, before the model
       // is asked, so it counts even when the model is unavailable; a vague one only adds a sentence to this turn's prompt.
@@ -667,7 +667,7 @@ export class PlatformChat {
         const done = whatWasDone(steps);
         if (done) reply = `${done}\n\nI couldn't finish the rest of your message. Send me what's missing and I'll do it.`;
       }
-      reply = withoutHandles(reply, steps).slice(0, 6000);
+      reply = web.linked(shortened(withoutHandles(reply, steps), 6000), o.voice ? "speech" : "chat");
       // What was deleted is said in the tool's own words, and the stored chat keeps only that it happened (E-1611).
       const told = forgets && forgot.says!(reply) ? whatWasDone(steps.filter((x) => x.call.name !== "forget_memory")) : reply;
       if (forgets && !reply.includes(forgets)) reply = `${forgets}\n\n${reply}`;

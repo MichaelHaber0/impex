@@ -47,7 +47,7 @@ export function researchTool(turn: WebTurn, plan: (question: string, signal: Abo
       for (const q of queries) {
         if (signal.aborted || sources.length >= RESEARCH_LIMITS.pages) break;
         let urls: string[] = [];
-        try { const r = await web.search.run({ query: q }, c); urls = typeof r === "string" ? [] : r.urls ?? []; } catch (e) { notes.push(`Search "${q}" failed: ${(e as Error).message.slice(0, 160)}`); continue; }
+        try { urls = (await web.find({ query: q }, c)).urls; } catch (e) { notes.push(`Search "${q}" failed: ${(e as Error).message.slice(0, 160)}`); continue; }
         let taken = 0;
         for (const u of urls) {
           if (taken >= RESEARCH_LIMITS.perQuery || sources.length >= RESEARCH_LIMITS.pages || signal.aborted) break;
@@ -67,7 +67,7 @@ export function researchTool(turn: WebTurn, plan: (question: string, signal: Abo
       if (!sources.length) {
         return { text: `Research found no readable pages (${queries.length} searches). ${notes.join(" ")} Tell the user plainly and answer from what you know, saying it is not checked against the web.`, failed: true };
       }
-      const pack = turn.wrap("research", sources.map((s, i) => `[${i + 1}] ${s.url}\n${s.text}`).join("\n\n"));
+      const pack = turn.wrap("research", sources.map((s) => `[${turn.number(s.url)}] ${s.url}\n${s.text}`).join("\n\n"));
       return {
         text: `Searched: ${queries.map((q) => `"${q}"`).join(", ")}. Read ${sources.length} pages.${notes.length ? ` ${notes.join(" ")}` : ""}\nCite sources as [n] with their URL. Say what you could not verify.\n\n${pack}`,
         urls: sources.map((s) => s.url),

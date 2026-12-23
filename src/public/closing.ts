@@ -73,6 +73,13 @@ export function goesInCircles(reply: string, asked: string): boolean {
   return false;
 }
 
+/** A long text cut to size: in its words, seen by the "…", and not in the list of sources at its end (E-1613). */
+export function shortened(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const sources = (/(?:\n\[\d{1,3}\] https?:\/\/\S+)+\s*$/.exec(text)?.[0].trimEnd() ?? "").slice(0, max / 2);
+  return `${text.slice(0, max - sources.length - 1).replace(/\s+\S{0,40}$/, "")}…${sources}`;
+}
+
 /** The reply without what the turn's tools told the model alone: small models repeat a result word for word (E-1446, E-1448). */
 export function withoutHandles(reply: string, steps: readonly Step[]): string {
   const ids = new Set(steps.filter((s) => HANDLES.has(s.call.name)).flatMap((s) => [...s.text.matchAll(/\bid ([0-9a-f]{8})\b/gi)].map((m) => m[1]!)));

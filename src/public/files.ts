@@ -45,14 +45,15 @@ const sheetInput = z.object({
   rows: z.array(z.array(cell).max(FILE_LIMITS.columns)).max(FILE_LIMITS.rows),
 }).strict();
 
-export function fileTools(out: TurnFiles): { document: Tool<z.infer<typeof docInput>>; spreadsheet: Tool<z.infer<typeof sheetInput>> } {
+/** `linked` puts the links of source marks into a document. */
+export function fileTools(out: TurnFiles, linked: (markdown: string) => string = (x) => x): { document: Tool<z.infer<typeof docInput>>; spreadsheet: Tool<z.infer<typeof sheetInput>> } {
   return {
     document: {
       name: "make_document",
       description: "Make a Word document (.docx) for the user: a report, plan, letter, proposal or summary. It is sent with your reply.",
       risk: "reversible", input: docInput,
       async run({ filename, markdown, title }) {
-        const blocks = parseMarkdown(markdown);
+        const blocks = parseMarkdown(linked(markdown));
         const name = safeName(filename, "docx");
         const heading = blocks.find((b) => b.kind === "heading") as { text?: string } | undefined;
         return out.add({ name, mime: MIME.docx, bytes: toDocx(blocks, (title ?? heading?.text ?? name.replace(/\.docx$/, "")).slice(0, 200)) });
