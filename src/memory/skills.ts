@@ -175,7 +175,7 @@ export function skillTools(store: SkillStore): Tool<any>[] {
     risk: "reversible",
     input: byName,
     async run({ name: n }) {
-      if (!store.remove(n)) throw new Error(`No skill named ${n}.`);
+      if (!store.remove(n)) throw new NotAttempted(`No skill named ${n}, so nothing was deleted. Saved skills: ${store.list().map((x) => x.name).join(", ") || "none"}.`);
       return `Deleted skill ${n}.`;
     },
   };

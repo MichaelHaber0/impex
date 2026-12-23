@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { localIso, localZone } from "../../scheduler/time.ts";
+import { zoneToShow } from "../../shared/zones.ts";
 
 const input = z
   .object({ timezone: z.string().optional().describe('IANA time zone, e.g. "Asia/Jerusalem". Defaults to the configured local zone.') })
@@ -13,16 +14,11 @@ export const getDatetime: Tool<z.infer<typeof input>> = {
   input,
   async run({ timezone }, ctx) {
     const now = new Date(ctx.now());
-    const zone = timezone ?? localZone(); // Michael's zone, also on the UTC server
-    let local: string;
-    try {
-      local = new Intl.DateTimeFormat("en-GB", {
-        timeZone: zone, weekday: "long", year: "numeric", month: "long", day: "numeric",
-        hour: "2-digit", minute: "2-digit", hour12: false,
-      }).format(now);
-    } catch {
-      throw new Error(`Unknown time zone: ${zone}`);
-    }
+    const zone = timezone === undefined ? localZone() : zoneToShow(timezone); // Michael's zone, also on the UTC server
+    const local = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone, weekday: "long", year: "numeric", month: "long", day: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+    }).format(now);
     return `UTC: ${now.toISOString()}\nLocal (${zone}): ${local}\nLocal ISO: ${localIso(now.getTime(), zone)}`;
   },
 };
@@ -41,7 +37,7 @@ export const dateMath: Tool<z.infer<typeof mathInput>> = {
   input: mathInput,
   async run(i, ctx) {
     if (i.to !== undefined && i.add_days !== undefined) throw new Error("Specify either to or add_days.");
-    const from = i.from ?? localIso(ctx.now(), i.timezone ?? localZone()).slice(0, 10);
+    const from = i.from ?? localIso(ctx.now(), i.timezone === undefined ? localZone() : zoneToShow(i.timezone)).slice(0, 10);
     const day = (s: string) => {
       const ms = Date.parse(s + "T00:00:00.000Z");
       if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== s) throw new Error(`Invalid calendar date: ${s}`);
