@@ -127,11 +127,12 @@ export interface ProbeRequest {
 }
 export type ProbeReply =
   | { ok: true; text: string; toolCalls?: ToolCall[]; native?: unknown; rate?: RateInfo; ms: number }
-  | { ok: false; kind: ErrorKind; status?: number; message: string; rate?: RateInfo; ms: number };
+  | { ok: false; kind: ErrorKind; status?: number; message: string; retryAfterMs?: number; rate?: RateInfo; ms: number };
 /** One call to exactly this model (no fallback to another). */
 export type ProbeCall = (provider: string, model: string, req: ProbeRequest) => Promise<ProbeReply>;
 
-function addedRight(call: ToolCall | undefined): boolean {
+/** The add tool was called with these two numbers, in either order. */
+export function calledAdd(call: ToolCall | undefined, x: number, y: number): boolean {
   if (!call || call.name !== PROBE_TOOL.name) return false;
   let input = call.input;
   if (typeof input === "string") {
@@ -142,7 +143,7 @@ function addedRight(call: ToolCall | undefined): boolean {
     }
   }
   const { a, b } = (input ?? {}) as { a?: unknown; b?: unknown };
-  return [Number(a), Number(b)].sort((x, y) => x - y).join() === "17,25";
+  return (Number(a) === x && Number(b) === y) || (Number(a) === y && Number(b) === x);
 }
 
 /** A refusal that means "not on this account's free tier", from its kind and the provider's own words. */
@@ -168,7 +169,7 @@ export async function testModel(call: ProbeCall, provider: string, model: string
   if (!first.ok) return refused(first, 1);
   const toolCall = first.toolCalls?.[0];
   if (!toolCall) return { status: "failed", reason: "did not call the tool", calls: 1, latencyMs: first.ms, ...(first.rate ? { rate: first.rate } : {}) };
-  if (!addedRight(toolCall)) return { status: "failed", reason: "called the tool with the wrong arguments", calls: 1, latencyMs: first.ms };
+  if (!calledAdd(toolCall, 17, 25)) return { status: "failed", reason: "called the tool with the wrong arguments", calls: 1, latencyMs: first.ms };
   if (!full) return { status: "verified", calls: 1, latencyMs: first.ms, ...(first.rate ? { rate: first.rate } : {}) };
   const second = await call(provider, model, {
     ...req,
