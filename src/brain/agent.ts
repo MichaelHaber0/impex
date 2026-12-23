@@ -15,7 +15,7 @@ import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-da
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
-import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
+import { type AskHim, isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
@@ -25,7 +25,7 @@ import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForG
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, evidenceNote, failingTools, recordFirst, taskEvidence } from "./evidence.ts";
 import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
@@ -151,6 +151,7 @@ export interface TaskOptions {
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
   autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
+  ask?: AskHim; // the interface puts a question of the task to him itself (E-1410)
   onStep?: (step: StepRecord) => void;
   /** Michael's standing rules (ADR-0090): checked by code before every tool call, at every autonomy level. */
   directives?: DirectiveGate;
@@ -590,7 +591,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const signal = opts.signal ?? NEVER;
   let taintedNow = (): boolean => false;
   // `tainted` is read when a tool runs (E-131: a contact saved after outside text is marked so); it is set further down.
-  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, get tainted() { return taintedNow(); } };
+  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, canAsk: Boolean(opts.approve ?? opts.ask), ...(opts.ask ? { ask: opts.ask } : {}), get tainted() { return taintedNow(); } };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
@@ -1405,7 +1406,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
-          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt, okChanges, changeOpenedAt });
+          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt, okChanges, changeOpenedAt, failing: failingTools(record.steps, replanned) });
           if (u.ok) {
             for (const st of u.plan.steps) {
               const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;

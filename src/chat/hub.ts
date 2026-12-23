@@ -131,6 +131,7 @@ export interface ChatHub<K extends string | number> {
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
+const QUESTION_TIMEOUT_MS = 15 * 60_000;
 
 /** The finished answer to a message whose work began at `at`, as the conversation holds it; undefined when it was not finished. */
 function answered(messages: ChatMessage[], at: string): string | undefined {
@@ -218,6 +219,8 @@ interface ChatState {
   /** Stops the task now running (/stop). */
   abort: AbortController | undefined;
   waiter: ((text: string) => void) | undefined;
+  /** Ends the wait without an answer of his (a control word came): a "no" to an approval, no answer to a question. */
+  decline?: (() => void) | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -326,19 +329,20 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const sendError = (e: unknown) => app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200);
 
   /** The next message from this chat that arrives AFTER now. Queued messages are never answers. */
-  function nextReply(state: ChatState, timeoutMs: number, signal: AbortSignal = opts.signal): Promise<string> {
+  function nextReply(state: ChatState, timeoutMs: number, signal: AbortSignal = opts.signal, declined = "no"): Promise<string> {
     if (signal.aborted) return Promise.resolve("");
     return new Promise((resolve) => {
       const done = (t: string) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
-        state.waiter = undefined;
+        state.waiter = state.decline = undefined;
         resolve(t);
       };
       const onAbort = () => done("");
       const timer = setTimeout(() => done(""), timeoutMs);
       signal.addEventListener("abort", onAbort, { once: true });
       state.waiter = done;
+      state.decline = () => done(declined);
     });
   }
 
@@ -352,6 +356,19 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : isYes(said) ? "yes" : "no" });
       return isYes(said);
+    });
+    state.approvals = answer.catch(() => {});
+    return answer;
+  }
+
+  /** A question of the task that runs in this chat (E-1410): asked here, and his next message is the answer. */
+  function askHere(chat: K, q: { question: string; kind: "text" | "done" }, signal: AbortSignal): Promise<string | undefined> {
+    const state = stateOf(chat);
+    const answer = state.approvals.then(async () => {
+      if (signal.aborted) return undefined;
+      state.call?.say("I need something from you for that. I texted you the question.", "command");
+      await sendChat(chat, q.kind === "done" ? `${q.question}\n\nReply "done" here when you did it.` : q.question);
+      return (await nextReply(state, QUESTION_TIMEOUT_MS, signal, "")) || undefined;
     });
     state.approvals = answer.catch(() => {});
     return answer;
@@ -486,6 +503,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         signal: taskSignal, onStep: progressOf.onStep, onPlan: progressOf.onPlan,
         ...(instructions ? { systemHint: instructions } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
+        ask: (q, signal) => askHere(chat, q, signal),
         say: (line) => void send(chat, line),
       }) : app.orchestrator.handle(session, (reacted ? `${reacted}\n\n` : "") + (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
         signal: taskSignal,
@@ -495,6 +513,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         ...(instructions || followNote ? { systemHint: [instructions, followNote].filter(Boolean).join("\n\n") } : {}),
         ...(item.call ? { spoken: true, inbox: () => item.call!.added.splice(0) } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
+        ask: (q, signal) => askHere(chat, q, signal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       }).then((reply) => ({ reply }));
       // Tools see which chat asked (a reminder set here is sent back here).
@@ -631,7 +650,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       };
       if (controlled !== undefined) {
         seen("control");
-        if (state.waiter) state.waiter("no"); // a switch is never an answer to a question: that question is declined
+        state.decline?.(); // a switch is never an answer to a question: that question is declined
         void Promise.resolve(controlled).then((answer) => send(chat, answer)).catch((e) => logErr("control_failed", e));
         return;
       }
@@ -710,7 +729,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
         app.halt.halt(opsText.slice(opsWord.length), "chat");
         app.logger.warn("halt_on", { by: "chat" });
-        for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); if (c.waiter) c.waiter("no"); }
+        for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); c.decline?.(); }
         app.processes?.stopAll("Michael's emergency stop");
         void send(chat, "Emergency stop ON. Nothing that changes anything runs now, and what was running is ended. Reading and answering still work. /unhalt lifts it, /ops shows where things stand.");
         return;
@@ -720,7 +739,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         state.paused = [];
         forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
-        if (state.waiter) state.waiter("no");
+        state.decline?.();
         const any = Boolean(state.abort) || state.side.size > 0;
         if (state.abort) state.abort.abort();
         for (const c of state.side) c.abort();

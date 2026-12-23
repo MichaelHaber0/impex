@@ -7,7 +7,7 @@ import { byTag, closest, describe, parseHtml, textOf, type Doc, type El } from "
 import { Findings, type Finding } from "./findings.ts";
 import { KIND_BY_ID } from "./kinds.ts";
 import { CREDITS_FILE, parseCredits } from "./images.ts";
-import { placeholderIn, scriptUrl } from "./spec.ts";
+import { exampleEndpoint, nobodysEmail, placeholderIn, scriptUrl } from "./spec.ts";
 
 export interface SiteFiles {
   root: string;
@@ -255,6 +255,12 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       if (!isSearch && fields.length > (mostFields.get(page) ?? 0)) { const flow = formFlow(doc, f, page); if (flow) { flowFor.set(page, flow); mostFields.set(page, fields.length); } }
       const action = f.attrs.action;
       if ((action === undefined || action === "" || action === "#") && !isApp) here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
+      // Where the message goes (E-1413): a made-up address loses it, and a real-looking one is only as good as its owner says.
+      const mail = /^mailto:([^?]*)/i.exec(action ?? "")?.[1], posts = /^https?:/i.test(action ?? "");
+      let marked = false;
+      for (let e: El | null = f; e; e = e.parent) if (e.attrs["data-impex-sample"] !== undefined) marked = true;
+      if (!marked && (mail !== undefined ? nobodysEmail(mail) : posts && exampleEndpoint(action!))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, which looks made up: nothing sent there reaches anybody.`, where: describe(f), fix: "Use the address the owner set up at a form service, or the owner's email (contact.email). With neither, leave both out: site_build then makes a form that says it is not connected yet." });
+      else if (posts) here({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `A form sends to ${action!.slice(0, 120)}. This check stops the message before it leaves this computer, so nobody has seen one arrive.`, where: describe(f), fix: "Once the site is published, send one real message and look where it arrives." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });
     }
     for (const f of byTag(doc, "iframe")) if (!f.attrs.title) here({ id: "iframe-title", severity: "major", category: "a11y", message: "An <iframe> has no title.", where: describe(f), fix: "Add a title attribute that says what it holds." });
@@ -271,7 +277,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     // --- files the page needs, third parties, inline code
     for (const l of byTag(doc, "link")) {
       const h = l.attrs.href;
-      if (!h || !/stylesheet|icon|preload|manifest/i.test(l.attrs.rel ?? "")) continue;
+      if (!h || /^data:/i.test(h) || !/stylesheet|icon|preload|manifest/i.test(l.attrs.rel ?? "")) continue; // data: is part of the page itself
       if (isExternal(h)) { here({ id: "external-resource", severity: "minor", category: "security", message: `A ${l.attrs.rel} loads from another site (${h.slice(0, 60)}): the visitor's address goes to a third party, and a strict security policy blocks it.`, where: describe(l), fix: "Copy the file into the site folder and link that." }); continue; }
       const r = resolveLocal(page, h);
       if (r && !site.files.has(r.file)) here({ id: "asset-missing", severity: "blocker", category: "functional", message: `The file ${h} does not exist (the page loads without it).`, where: describe(l), fix: "Add the file or correct the path." });

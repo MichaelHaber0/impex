@@ -55,7 +55,7 @@ export interface ResumeEntry {
 /** What one try came to. `again`: nothing to say yet, try again after this long. Neither: it ended without a word (he stopped it). */
 export interface Outcome { reply?: Reply; say?: string; again?: number }
 
-export type ResumeOptions = Pick<HandleOptions, "signal" | "approve" | "onStep" | "onPlan" | "systemHint"> & {
+export type ResumeOptions = Pick<HandleOptions, "signal" | "approve" | "ask" | "onStep" | "onPlan" | "systemHint"> & {
   /** A line to him before the result: that it goes on now, or why it waits. */
   say?: (text: string, about: "start" | "waiting") => void;
 };

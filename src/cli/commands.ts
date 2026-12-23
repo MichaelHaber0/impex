@@ -6,7 +6,7 @@ import { describeGoal } from "../goals/tools.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { describeRepeat } from "../scheduler/store.ts";
-import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type Plan, type PlanStep } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type HandleOptions, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
   session: Session;
@@ -371,6 +371,7 @@ export async function processLine(
   io: CliIO,
   signal?: AbortSignal,
   approve?: (req: ApprovalRequest) => Promise<boolean>,
+  ask?: HandleOptions["ask"],
 ): Promise<"continue" | "exit"> {
   const input = parseInput(line);
   if (input.type === "empty") return "continue";
@@ -383,6 +384,7 @@ export async function processLine(
       onPlan: planPrinter(io.out),
       onWait: (p, ms) => io.out(formatWait(p, ms)),
       ...(approve ? { approve } : {}),
+      ...(ask ? { ask } : {}),
     });
     if (r.text) io.out(r.text);
     for (const n of r.notices) io.out(`! ${n}`);

@@ -244,6 +244,9 @@ a:hover{text-decoration-thickness:2px}
 .hero.center h1,.hero.center .lead{margin-inline:auto}
 .hero-media{border-radius:calc(var(--radius) * 1.5);overflow:hidden;border:1px solid var(--border);background:var(--surface)}
 .hero-media img,.hero-media svg{width:100%;height:auto}
+.beside{display:grid;gap:var(--s6);align-items:center}
+.beside img{width:100%;border-radius:calc(var(--radius) * 1.5)}
+@media (min-width:56rem){.beside{grid-template-columns:1.1fr .9fr}}
 /* steps, stats */
 .steps{list-style:none;padding:0;margin:0;display:grid;gap:var(--s5);grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));counter-reset:step}
 .steps li{counter-increment:step;position:relative;padding-top:3.25rem}
@@ -299,7 +302,11 @@ input,select,textarea{font:inherit;color:var(--text);background:var(--surface);b
 textarea{min-height:9rem;resize:vertical}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline-offset:1px}
 input[type=checkbox],input[type=radio]{width:1.4rem;min-height:1.4rem;height:1.4rem;accent-color:var(--brand)}
-.check{display:flex;gap:var(--s3);align-items:flex-start}
+.check{display:flex;gap:var(--s3);align-items:center;min-height:44px}
+.check input{flex:none}
+.check label{font-weight:400;flex:1}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{padding:0;margin-bottom:var(--s2)}
 .error{color:var(--danger);font-weight:600}
 [aria-invalid=true]{border-color:var(--danger)}
 .notice{border-left:4px solid var(--brand);background:var(--surface-2);padding:var(--s4);border-radius:0 var(--radius) var(--radius) 0}

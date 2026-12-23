@@ -4,7 +4,7 @@ import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalReque
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
-import type { ToolRegistry } from "./tools/registry.ts";
+import type { AskHim, ToolRegistry } from "./tools/registry.ts";
 import type { Autonomy } from "./governor.ts";
 import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart, recentFrom } from "./brain/compact.ts";
 
@@ -166,6 +166,8 @@ export interface HandleOptions {
   onStep?: (step: StepRecord) => void;
   onPlan?: (plan: Plan) => void;
   approve?: (req: ApprovalRequest) => Promise<boolean>;
+  /** A chat that asks him itself and takes his next message as the answer (E-1410). Without it a question is a pop-up in the window. */
+  ask?: AskHim;
   onWait?: (provider: ProviderId, ms: number) => void;
   /** Pictures Michael attached to this message. They are shown to the model for this task and never stored. */
   images?: ImagePart[];
@@ -492,6 +494,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           },
           ...(h.onPlan ? { onPlan: h.onPlan } : {}),
           ...(h.approve ? { approve: h.approve } : {}),
+          ...(h.ask ? { ask: h.ask } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
           onRecord: (record) => {
             lastTasks.set(session.id, { status: record.status, ...(record.plan ? { plan: record.plan } : {}) });

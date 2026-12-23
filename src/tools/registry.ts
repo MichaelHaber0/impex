@@ -15,7 +15,14 @@ export interface ToolContext {
   sessionId?: string;
   /** The task has read outside text before this call (E-131: what a contact gets then is marked as from outside). */
   tainted?: boolean;
+  /** False: whoever started this task gave no way to put a question to Michael, so nobody would answer one (E-1407). */
+  canAsk?: boolean;
+  /** The chat this task runs in asks him itself; his next message there is the answer (E-1410). */
+  ask?: AskHim;
 }
+
+/** Puts a question to Michael where he is and gives his words back; undefined when none came. */
+export type AskHim = (q: { question: string; kind: "text" | "done" }, signal: AbortSignal) => Promise<string | undefined>;
 
 export interface Tool<I = unknown> {
   name: string;
@@ -90,6 +97,13 @@ export interface Tool<I = unknown> {
    * nothing is run and nothing leaves the computer, so on the auto level it is not a question after outside text was read.
    */
   newOwnDocument?(input: I): boolean;
+  /**
+   * For a reversible tool that sends a few words to one fixed, harmless service and otherwise stays in IMPEX's own workspace
+   * (E-1298): asked on the auto level after outside text was read, with Michael's own words of this task. Undefined: what leaves
+   * holds nothing the outside text could have put there, so the call runs. A reason: it is refused with that reason, which
+   * says what would pass; nobody is asked, because the tool can always be used with harmless words instead.
+   */
+  carriesOutsideText?(input: I, said: string): string | undefined;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**

@@ -87,7 +87,10 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
   assert.match(first.text, /No visible control named "Menu"\. It is on the page but hidden at this width \(1280px\): [^\n]*viewport: "mobile"/);
   assert.match(first.text, /Flow "menu on a phone" \(mobile\): passed/);
   assert.doesNotMatch(first.text, /"Send Message"\. It is on the page/);
-  assert.match(first.text, /Result: FAIL \(0 blocker, 4 major/, first.text);
+  // Four flows with a wrong name: the site is shown to work (its form was sent, the menu opens on a phone), so they are notes (E-1400).
+  assert.match(first.text, /Result: PASS \(0 blocker, 0 major/, first.text);
+  assert.equal(first.text.match(/^- \[minor\] flow-wrong /gm)?.length, 4, first.text);
+  assert.match(first.text, /cta-below-fold index\.html @mobile 360, tablet 768, desktop 1280, wide 1920: /, "one line for all widths");
   assert.doesNotMatch(first.text, /files are the same/);
 
   // Whether the pages are measured again is seen on their pictures, not on the clock: a browser may take 20 s to start (E-1393).

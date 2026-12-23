@@ -4,7 +4,7 @@
 // gives the same files (the year comes from `now`).
 import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
 import type { Credit } from "./images.ts";
-import { pageFile, safeHref, sectionId, type AppSpec, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
+import { hasForm, pageFile, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
 
 export interface Rendered {
   /** Every generated file, by path inside the site folder. They are rewritten on every build. */
@@ -68,33 +68,33 @@ const btn = (a: { label: string; href: string; style?: string | undefined }, i =
 
 interface Ctx { spec: SiteSpec; page: Page; tokens: Tokens; alt: { n: number }; sample: string[]; pageIndex: number }
 
-function head(s: Section, level: 2 | 3 = 2, center = false): string {
-  if (!s.title) return "";
+function head(s: Section, id: string): string {
   const intro = "intro" in s && s.intro ? `<p class="lead">${rich(s.intro)}</p>` : "";
-  return `<div class="section-head${center ? " center" : ""}"><h${level} id="${sectionId(s, 0)}-title">${esc(s.title)}</h${level}>${intro}</div>`;
+  return s.title || intro ? `<div class="section-head">${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${intro}</div>` : "";
 }
+const btns = (actions: ReadonlyArray<{ label: string; href: string; style?: string | undefined }> | undefined, before = 0): string => (actions?.length ? `<div class="btn-row">${actions.map((a, i) => btn(a, i + before)).join("")}</div>` : "");
 
 function renderSection(s: Section, idx: number, c: Ctx): string {
   const id = sectionId(s, idx);
   const alt = c.alt.n++ % 2 === 1;
   const wrap = (inner: string, o: { cls?: string; plain?: boolean } = {}) => {
     const sample = s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : "";
-    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}\n</div>\n</section>`;
+    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}${"actions" in s ? btns(s.actions) : ""}\n</div>\n</section>`;
   };
-  const h = (t = s.title ? head({ ...s, id } as Section) : "") => t;
+  const h = () => head(s, id);
   switch (s.type) {
     case "hero": {
       c.alt.n--;
       const image = s.image ?? undefined;
       const split = (s.layout ?? "split") === "split";
       const media = split ? `<div class="hero-media">${image ? img(image, { eager: true }) : `<img src="assets/hero.svg" alt="" width="600" height="420" fetchpriority="high">`}</div>` : "";
-      const actions = (s.actions ?? []).length ? `<div class="btn-row">${(s.actions ?? []).map(btn).join("")}</div>` : "";
+      const actions = btns(s.actions);
       return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? c.page.title)}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
     }
     case "features":
-      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}<h3>${esc(it.title)}</h3><p>${rich(it.text)}</p></article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}<h3>${esc(it.title)}</h3>${it.text ? `<p>${rich(it.text)}</p>` : ""}</article>`).join("")}</div>`);
     case "steps":
-      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li><h3>${esc(it.title)}</h3><p>${rich(it.text)}</p></li>`).join("")}</ol>`);
+      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li><h3>${esc(it.title)}</h3>${it.text ? `<p>${rich(it.text)}</p>` : ""}</li>`).join("")}</ol>`);
     case "stats":
       return wrap(`${h()}<dl class="stats">${s.items.map((it) => `<div class="stat"><dt>${esc(it.label)}</dt><dd>${esc(it.value)}</dd></div>`).join("")}</dl>`);
     case "pricing":
@@ -107,10 +107,12 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       return wrap(`${h()}<div class="gallery">${s.images.map((g) => `<figure>${img(g)}${g.caption ? `<figcaption>${esc(g.caption)}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "cta":
       c.alt.n--;
-      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}<div class="btn-row">${btn(s.action)}</div></div></div>\n</section>`;
+      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}${btns([s.action, ...(s.actions ?? [])])}</div></div>\n</section>`;
     case "contact": return wrap(`${h()}${contactBlock(s, c, id)}`);
-    case "text":
-      return wrap(`${h()}<div class="prose">${markdownLite(s.body)}</div>`);
+    case "text": {
+      const words = `${h()}<div class="prose">${markdownLite(s.body)}</div>`;
+      return wrap(s.image ? `<div class="beside"><div>${words}</div>${img(s.image)}</div>` : words);
+    }
     case "team":
       return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}<h3>${esc(p.name)}</h3><p class="muted">${esc(p.role)}</p>${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
     case "list":
@@ -125,6 +127,35 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
 /** A declared-sample contact value, marked so the page check knows it is the example the page says it is (E-899). */
 const mark = (spec: Spec, html: string): string => (sampleContact(spec) ? `<span data-impex-sample>${html}</span>` : html);
 
+const PLAIN_FORM: FormField[] = [{ label: "Your name", type: "text", required: true }, { label: "Your email", type: "email", required: true }, { label: "Message", type: "textarea", required: true }];
+/** The name a field is sent under: "email" and "name" so a form service knows whom to answer, else its label, which is what the owner reads in the message. */
+function fieldNames(fields: readonly FormField[]): string[] {
+  const used = new Set<string>();
+  return fields.map((f) => {
+    const usual = f.type === "email" ? "email" : f.type === "textarea" && /^message$/i.test(f.label) ? "message" : /^(?:your |full |contact )?name$/i.test(f.label) ? "name" : f.label;
+    let name = used.has(usual) ? f.label : usual;
+    for (let n = 2; used.has(name); n++) name = `${f.label} ${n}`;
+    used.add(name);
+    return name;
+  });
+}
+const COMPANY = /^(?:company|organi[sz]ation|business)$|\b(?:business|company|organi[sz]ation|cafe|café|restaurant|shop|firm) name\b/i;
+function formField(f: FormField, name: string, id: string): string {
+  const need = f.required ? " required" : "", hint = f.hint ? `<p class="hint" id="${id}-hint">${esc(f.hint)}</p>` : "", by = f.hint ? ` aria-describedby="${id}-hint"` : "";
+  const label = `<label for="${id}">${esc(f.label)}</label>`, n = `name="${esc(name)}"`;
+  const fills = f.type === "email" ? "email" : f.type === "tel" ? "tel" : f.type === "url" ? "url" : name === "name" ? "name" : COMPANY.test(f.label) ? "organization" : "";
+  if (f.type === "checkbox") {
+    const box = (text: string, i: number | undefined, value: string) => `<div class="check"><input id="${id}${i === undefined ? "" : `-${i + 1}`}" ${n} type="checkbox" value="${esc(value)}"${i === undefined ? need + by : ""}><label for="${id}${i === undefined ? "" : `-${i + 1}`}">${esc(text)}</label></div>`;
+    return f.options ? `<fieldset class="field"${by}><legend>${esc(f.label)}</legend>${f.options.map((x, i) => box(x, i, x)).join("")}${hint}</fieldset>` : `${box(f.label, undefined, "yes")}${hint}`;
+  }
+  const control = f.type === "textarea" ? `<textarea id="${id}" ${n}${need}${by}></textarea>`
+    : f.type === "select" ? `<select id="${id}" ${n}${need}${by}><option value="">Please choose</option>${(f.options ?? []).map((x) => `<option>${esc(x)}</option>`).join("")}</select>`
+    : `<input id="${id}" ${n} type="${f.type}"${fills ? ` autocomplete="${fills}"` : ""}${f.type === "number" ? ' min="0" step="any"' : ""}${need}${by}>`;
+  return `<div class="field">${label}${control}${hint}</div>`;
+}
+
+/** Where a form goes that nobody has given an address for: it can be filled in and tried, and says that it reaches nobody (E-1413). */
+const NOBODY = "mailto:hello@example.com";
 function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: string): string {
   const k = c.spec.contact ?? {};
   const details: string[] = [];
@@ -133,23 +164,27 @@ function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: stri
   if (k.address) details.push(`<dt>Address</dt><dd>${mark(c.spec, esc(k.address))}</dd>`);
   if (k.hours?.length) details.push(`<dt>Hours</dt>${k.hours.map((x) => `<dd>${mark(c.spec, esc(x))}</dd>`).join("")}`);
   const list = details.length ? `<dl class="info">${details.join("")}</dl>` : "";
-  if (s.form === false || (!k.email && !k.formEndpoint)) return `<div class="prose">${list}</div>`;
-  const post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="mailto:${esc(k.email!)}" enctype="text/plain"`;
+  if (!hasForm(s)) return `<div class="prose">${list}</div>`;
+  const nobody = unconnected(c.spec, s), post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="${nobody ? NOBODY : `mailto:${esc(k.email!)}`}" enctype="text/plain"`;
+  const fields = s.fields ?? PLAIN_FORM, names = fieldNames(fields), usual = ["name", "email", "message"];
   const form = `<form class="form" data-impex-form="contact" ${post} aria-labelledby="${id}-form-title">
-<h3 id="${id}-form-title">Send a message</h3>
-<div class="field"><label for="${id}-name">Your name</label><input id="${id}-name" name="name" type="text" autocomplete="name" required></div>
-<div class="field"><label for="${id}-email">Your email</label><input id="${id}-email" name="email" type="email" autocomplete="email" required></div>
-<div class="field"><label for="${id}-message">Message</label><textarea id="${id}-message" name="message" required></textarea></div>
+<h3 id="${id}-form-title">${esc(s.formTitle ?? "Send a message")}</h3>
+${fields.map((f, i) => formField(f, names[i]!, `${id}-${s.fields ? `field-${i + 1}` : usual[i]}`)).join("\n")}
 <div><button class="btn" type="submit">${esc(s.submitLabel ?? "Send message")}</button></div>
-${k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
+${s.formNote ? `<p class="hint">${rich(s.formNote)}</p>` : ""}${nobody ? `<p class="hint"><strong>This form is not connected yet:</strong> nothing sent here reaches anybody.</p>` : k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
 </form>`;
   return `<div class="grid">${list ? `<div>${list}</div>` : ""}<div>${form}</div></div>`;
 }
 
-const title = (spec: Spec, p: { title: string }, home: boolean): string => {
-  const t = home ? (spec.tagline ? `${spec.name}: ${spec.tagline}` : spec.name) : `${p.title} | ${spec.name}`;
-  return esc(t.length > 70 ? t.slice(0, 67) + "..." : t);
-};
+/** What a browser tab and a search result show: whole words, never cut in the middle (E-1408). */
+function title(spec: Spec, p: { title: string }, home: boolean): string {
+  if (!home) return esc(p.title.toLowerCase().includes(spec.name.toLowerCase()) ? p.title : `${p.title} | ${spec.name}`);
+  const fits = (t: string) => `${spec.name}: ${t}`.length <= 70;
+  let said = spec.tagline ?? "";
+  // As much of the tagline as fits, up to where a thought ends.
+  while (said && !fits(said)) { const at = Math.max(...[", ", "; ", ". ", " - ", " \u2013 ", " \u2014 "].map((x) => said.lastIndexOf(x))); said = at > 0 ? said.slice(0, at) : ""; }
+  return esc(said ? `${spec.name}: ${said}` : spec.name);
+}
 
 function shell(spec: Spec, t: Tokens, o: { page: string; pageTitle: string; description: string; home: boolean; body: string; nav: string; headerAction?: string; extraHead?: string; ld?: string; bodyClass?: string; scripts?: string; noindex?: boolean; now: Date; footer: string }): string {
   const url = spec.baseUrl ? spec.baseUrl.replace(/\/$/, "") : undefined;
@@ -273,13 +308,14 @@ function favicon(spec: Spec, t: Tokens): string {
 /** The host's security headers: one strict policy (no inline script or style, nothing from other origins). */
 export function headersFile(spec: Spec): string {
   const form = new Set<string>(["'self'"]);
-  if (spec.contact?.email) form.add("mailto:");
+  if (spec.contact?.email || (spec.kind === "site" && spec.pages.some((p) => p.sections.some((x) => unconnected(spec, x))))) form.add("mailto:");
   if (spec.contact?.formEndpoint) form.add(new URL(spec.contact.formEndpoint).origin);
   const csp = `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'self'; form-action ${[...form].join(" ")}; frame-ancestors 'none'; object-src 'none'`;
   return `/*\n  Content-Security-Policy: ${csp}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n  X-Frame-Options: DENY\n`;
 }
 
 const STARTER_CSS = "/* Your own styles. site_build never overwrites this file; the generated stylesheet is assets/styles.css. Use the tokens (var(--brand), var(--space), ...). */\n";
+const STARTER_SITE = "// Your own code for this site. site_build never overwrites this file. Every page loads it, so look first whether the element you want is on the page.\n";
 const STARTER_MAIN = "// Your app's code. site_build never overwrites this file. App.store keeps data in this browser; views are in index.html.\n";
 
 /** Every picture path a spec shows. */
@@ -337,9 +373,11 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {
     return { files, starters, tokens, pages, sample, notes };
   }
 
+  // The model is told to put its code there (instead of a <script> in an html section): the pages must load it (E-1402).
+  starters.set("assets/main.js", STARTER_SITE);
   pages = spec.pages.map((p) => ({ file: pageFile(p.slug), title: p.title }));
   const isSample = sampleContact(spec);
-  if (isSample) sample.push("Contact details (email, phone, address or hours made up as an example)");
+  if (isSample) sample.push(`Contact details (${(["email", "phone", "address", "hours"] as const).filter((f) => spec.contact?.[f]?.length).join(", ")} made up as an example)`);
   spec.pages.forEach((page, pageIndex) => {
     const ctx: Ctx = { spec, page, tokens, alt: { n: 0 }, sample, pageIndex };
     const first = page.sections[0];
@@ -359,7 +397,7 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {
     const file = pageFile(page.slug);
     files.set(file, shell(spec, tokens, {
       page: file, pageTitle: title(spec, page, page.slug === ""), description: description(page.description), home: page.slug === "",
-      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited),
+      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited), scripts: '<script src="assets/main.js"></script>',
     }));
   });
   const nav404 = `<ul><li><a href="index.html">Home</a></li></ul>`;

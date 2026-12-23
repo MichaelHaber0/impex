@@ -2,7 +2,7 @@ import readline from "node:readline";
 import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
-import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
+import { ModelError, type ApprovalRequest, type HandleOptions } from "../orchestrator.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
@@ -115,7 +115,16 @@ export async function repl(
           rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
           rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer)));
         });
-      const next = await processLine(app, state, line, io, ac.signal, approve);
+      // A question of the task itself: there is no pop-up in a terminal (E-1410).
+      const ask: HandleOptions["ask"] = ({ question, kind }, signal) =>
+        new Promise((resolve) => {
+          if (closed || signal.aborted) return resolve(undefined);
+          io.out(`  ? ${question}`);
+          signal.addEventListener("abort", () => resolve(undefined), { once: true });
+          rl.once("close", () => resolve(undefined));
+          rl.question(kind === "done" ? "    Press Enter when you did it: " : "    > ", { signal }, (said) => resolve(said.trim() || (kind === "done" ? "done" : undefined)));
+        });
+      const next = await processLine(app, state, line, io, ac.signal, approve, ask);
       inFlight = null;
       if (next === "exit") break;
       if (!closed) rl.prompt();

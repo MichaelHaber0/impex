@@ -11,17 +11,18 @@ import { makeZip } from "../workspace/artifacts.ts";
 import type { CapabilityRegistry } from "../workspace/capabilities.ts";
 import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
-import { checkSite, type Measured, type SiteReport } from "./check.ts";
+import { checkSite, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, handWrittenCredits, parseCredits, sealProblems, siteImageTool } from "./images.ts";
 import { scanSite } from "./check-static.ts";
-import { lineOf } from "./findings.ts";
-import { flowSchema } from "./flows.ts";
+import { lineOf, perFinding } from "./findings.ts";
+import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
 import { describePlan, planSite } from "./kinds.ts";
 import { renderSite } from "./render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
-import { featuresOf, lostFeatures, sectionFields, specProblems, specSchema, tidySpec, type Features, type Spec } from "./spec.ts";
+import { readSpec } from "./spec-read.ts";
+import { featuresOf, lostFeatures, pageFile, sectionFields, specProblems, unconnected, type Features, type Spec } from "./spec.ts";
 
 export const SITE_GROUP = "site";
 export const SITE_DESCRIPTION = "website and web app builder";
@@ -29,10 +30,11 @@ export const SITE_DESCRIPTION = "website and web app builder";
 /** How to work when this group is loaded: short, because it is sent with every call of the task. */
 export const SITE_PROMPT = `Website or app work: ask nothing the request already answers; decide the kind, the look and the pages yourself.
 1. site_plan: what a complete one needs. Collect the real facts (name, offer, address, hours, prices, contact) from the request and from research; never invent them; every contact detail says where it came from (contact.source: owner, research with sourceUrl, or sample). Where you have none, mark the section sample: true so it says so on the page.
-2. site_build from a spec (words and facts; the design system, layout, accessibility and security headers are generated). For an app, give the app part and the behaviour in assets/custom.css and assets/main.js.
-3. site_preview, then site_check with flows for every behaviour (click, type, expect). Read its findings, fix the cause, build again, check again until it passes with no blocker and no major finding.
-4. Say what the check measured and what it did not (the report says). A site tested only on its files, or with sample content left, is not finished: say so.
-5. site_package, then workspace_deliver. Never publish unasked: it needs the owner's own hosting account.`;
+2. A few pictures where they help: site_image, in plain English words; use the paths it answers in the spec. None found is fine.
+3. site_build from a spec (words and facts; the design system, layout, accessibility and security headers are generated). Your own styles and code go in assets/custom.css and assets/main.js.
+4. site_check. It opens every page and fills in and sends every form by itself; add flows for other behaviour (click, type, expect). Fix the cause of its findings, build again, check again until it passes with no blocker and no major finding.
+5. Say what the check measured and what it did not (the report says). A site tested only on its files, or with sample content left, is not finished: say so.
+6. site_package, then workspace_deliver. Never publish unasked: it needs the owner's own hosting account.`;
 
 export interface SiteToolOptions {
   store: WorkspaceStore;
@@ -50,6 +52,16 @@ export interface SiteToolOptions {
 }
 
 const wsId = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out to use (or create) the one for this site.");
+const wsLast = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out for the site this conversation built last.");
+/** The flows of the last checks, kept with the site (E-1399). Not part of it: scanSite leaves .site/ out of the digest and the package. */
+const FLOWS_FILE = ".site/flows.json", MAX_FLOWS = 12;
+const keptFlows = z.object({ flows: z.array(z.object({ flow: flowSchema, passed: z.boolean() })).max(MAX_FLOWS) });
+function rememberedFlows(ws: Workspace, dir: string): Remembered[] {
+  try { const r = keptFlows.safeParse(JSON.parse(ws.read(`${dir}/${FLOWS_FILE}`).toString("utf8"))); return r.success ? r.data.flows : []; } catch { return []; }
+}
+function rememberFlows(ws: Workspace, dir: string, flows: Remembered[]): void {
+  try { if (flows.length || ws.exists(`${dir}/${FLOWS_FILE}`)) ws.write(`${dir}/${FLOWS_FILE}`, JSON.stringify({ flows: flows.slice(0, MAX_FLOWS) })); } catch (e) { if (!(e instanceof QuotaError)) throw e; }
+}
 const dirIn = z.string().min(1).max(100).default("site").describe("The folder in the workspace that holds the site (default site).");
 const tail = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[...cut]` : s);
 
@@ -88,6 +100,22 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // site's name opened a new, empty workspace: live one site ended up scattered over three of them, none complete.
   const lastBuilt = new Map<string, { id: string; name: string }>();
   const siteDir = (dir: string): string => cleanRelative(dir);
+  /** The workspace a call means: the one it names, else the one this conversation built its last site in (E-1405). */
+  const siteAt = (wid: string | undefined, dir: string, sessionId: string | undefined): Workspace => {
+    const id = wid ?? lastBuilt.get(`${sessionId ?? ""}\n${dir}`)?.id, ws = id ? mine.get(id) : undefined;
+    if (ws) return ws;
+    if (wid) throw new Error(`No workspace ${wid} here.`);
+    const others = mine.list().filter((m) => /^Site: /.test(m.title)).slice(0, 4).map((m) => `${m.id} ("${m.title}")`);
+    throw new Error(`No site was built in ${dir === "site" ? "" : `${dir}/ in `}this conversation yet${others.length ? `. Say which one with workspace: ${others.join(", ")}.` : ": run site_build first."}`);
+  };
+  // Pictures are often fetched before the first build: the workspace they went into is where that build goes (E-1405).
+  const PICTURES_FIRST = "Site: not built yet", pictured = new Map<string, string>();
+  const forPictures = (wid: string | undefined, dir: string, sessionId: string | undefined): Workspace => {
+    const here = `${sessionId ?? ""}\n${dir}`, first = !lastBuilt.has(here), waiting = pictured.get(here);
+    const ws = wid || !first ? siteAt(wid, dir, sessionId) : (waiting && mine.get(waiting)) || mine.create({ title: PICTURES_FIRST, objective: "Pictures for a website that is about to be built" });
+    if (first) { pictured.delete(here); pictured.set(here, ws.id); if (pictured.size > 200) pictured.delete(pictured.keys().next().value as string); }
+    return ws;
+  };
   const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir).split("/"));
 
   // ---------------------------------------------------------------- plan
@@ -118,23 +146,22 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (!read.ok) return { text: `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`, failed: true };
         given = read.value;
       }
-      given = tidySpec(given);
-      const parsed = specSchema.safeParse(given);
-      if (!parsed.success) {
-        const lines = parsed.error.issues.slice(0, 12).map((e) => `- ${e.path.join(".") || "(spec)"}: ${e.message}`);
+      const read = readSpec(given);
+      if (!read.spec) {
+        const lines = read.problems.slice(0, 12).map((e) => `- ${e.at || "(spec)"}: ${e.message}`);
         // The fields of the section types that were wrong (all of them when a type itself is unknown), so the next spec can be right.
         const wrong = new Set<string>();
-        for (const e of parsed.error.issues) {
-          const at = e.path.indexOf("sections");
-          if (at < 0 || typeof e.path[at + 1] !== "number") continue;
-          const section = e.path.slice(0, at + 2).reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Record<PropertyKey, unknown>)[k] : undefined), given);
+        for (const e of read.problems) {
+          const at = /^(pages\.\d+\.sections\.\d+)(?:\.|$)/.exec(e.at)?.[1];
+          if (!at) continue;
+          const section = at.split(".").reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined), read.value);
           wrong.add(String((section as { type?: unknown } | undefined)?.type));
         }
         const fields = wrong.size ? sectionFields(wrong) : [];
         const shown = wrong.size > fields.length ? sectionFields() : fields;
         return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
       }
-      const spec: Spec = parsed.data;
+      const spec: Spec = read.spec;
       const dir = siteDir(i.dir);
       const here = `${ctx.sessionId ?? ""}\n${dir}`;
       const built = i.workspace ? undefined : lastBuilt.get(here);
@@ -142,10 +169,14 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (prior && prior.name !== spec.name) {
         return { text: `Nothing was written: this conversation already built "${prior.name}" in ${dir} of workspace ${prior.id}. To change that site, its name included, send workspace "${prior.id}" with the whole spec. For a different site, use another dir.`, failed: true };
       }
-      const ws = find(i.workspace ?? prior?.id, `Site: ${spec.name}`.slice(0, 80));
+      const waiting = pictured.get(here), pictures = waiting && mine.get(waiting)?.meta.status === "active" ? waiting : undefined;
+      const siteTitle = `Site: ${spec.name}`.slice(0, 80);
+      const ws = find(i.workspace ?? prior?.id ?? pictures, siteTitle);
       let credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
       const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`), stock: new Set(credits.map((c) => c.file)) });
       if (problems.length) return { text: `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, failed: true };
+      if (ws.meta.title === PICTURES_FIRST) ws.saveMeta({ title: siteTitle, objective: `Build and test: ${siteTitle}` });
+      pictured.delete(here);
       lastBuilt.delete(here);
       lastBuilt.set(here, { id: ws.meta.id, name: spec.name });
       if (lastBuilt.size > 200) lastBuilt.delete(lastBuilt.keys().next().value as string);
@@ -179,8 +210,11 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       else if (ws.exists(`${dir}/.site/dropped.json`)) ws.remove(`${dir}/.site/dropped.json`);
       // A removal the model says the owner asked for is not silent: it stays on record and site_check lists it in every report.
       const gone = before && i.removed ? lostFeatures(before, nowFeatures) : [];
+      // What worked with the part that went is not owed any more; a flow that never worked keeps its say.
+      if (i.removed) rememberFlows(ws, dir, rememberedFlows(ws, dir).map((f) => ({ ...f, passed: false })));
       if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
+      const nobody = spec.kind === "site" ? spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)) : [];
       const weakest = out.tokens.pairs.filter((p) => p.ratio < p.min);
       ws.record("completed", `Built ${out.pages.length} page(s) of "${spec.name}" into ${dir}/`, { evidence: `${out.files.size} generated files, design mood ${out.tokens.mood}, ${out.tokens.pairs.length} colour pairs checked${weakest.length ? `, ${weakest.length} below AA` : ", all AA"}`, by: "tool" });
       const lines = [
@@ -191,6 +225,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(i.removed && before ? [`Removed on purpose, as you said: ${i.removed}.`] : []),
         ...(kept.length ? [`Kept your files: ${kept.join(", ")}.`] : []),
         ...(out.sample.length ? [`Sample content on: ${out.sample.join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
+        ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address. Do not invent one; tell the owner.`] : []),
+        ...(read.notes.length ? [`Read differently from what you sent:\n${read.notes.map((n) => `- ${n}`).join("\n")}`] : []),
         ...out.notes,
         spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (edit the spec and rebuild, or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,
       ];
@@ -199,16 +235,15 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   // ---------------------------------------------------------------- preview
-  const preview: Tool<{ workspace: string; dir: string; action: "start" | "stop" | "status" }> = {
+  const preview: Tool<{ workspace?: string | undefined; dir: string; action: "start" | "stop" | "status" }> = {
     name: "site_preview",
     description: "Serve a workspace site on this computer (127.0.0.1 only, with the host's security headers) so it can be opened: with web_go (the workspace browser can open it) and checked with web_read screenshots, or by the owner on this computer. start, stop or status.",
     risk: "reversible",
     contained: true,
     group: SITE_GROUP,
-    input: z.object({ workspace: z.string().regex(/^w-[a-z0-9]{12}$/), dir: dirIn, action: z.enum(["start", "stop", "status"]).default("start") }).strict(),
-    async run(i): Promise<string> {
-      const ws = mine.get(i.workspace);
-      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
+    input: z.object({ workspace: wsLast, dir: dirIn, action: z.enum(["start", "stop", "status"]).default("start") }).strict(),
+    async run(i, ctx): Promise<string> {
+      const ws = siteAt(i.workspace, siteDir(i.dir), ctx?.sessionId);
       const key = `${ws.dir}|${siteDir(i.dir)}`;
       const have = live.get(key);
       if (i.action === "status") return have ? `Preview running: ${have.url}/ (serving ${siteDir(i.dir)}/).` : "No preview running.";
@@ -235,7 +270,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // The page part of the last complete check of each site, kept in memory with a digest of the files it measured (E-1390):
   // a second check that only tries another flow took the full 80 seconds again, 18 times in one task on the owner's PC.
   const measured = new Map<string, { digest: string; part: Measured }>();
-  const check: Tool<{ workspace: string; dir: string; flows?: unknown; pages?: string[] | undefined; kind?: string | undefined; staticOnly?: boolean | undefined; viewports?: Array<"mobile" | "tablet" | "desktop" | "wide"> | undefined }> = {
+  const check: Tool<{ workspace?: string | undefined; dir: string; flows?: unknown; pages?: string[] | undefined; kind?: string | undefined; staticOnly?: boolean | undefined; viewports?: Array<"mobile" | "tablet" | "desktop" | "wide"> | undefined }> = {
     name: "site_check",
     description: "Test a built site or app like a strict reviewer: opens every page in a real headless browser at mobile 360, tablet 768, desktop 1280 and wide 1920 (plus dark mode and a keyboard walk), measures overflow, text contrast, broken pictures, tap targets, text size, overlap, empty bands, console errors, failed requests, load speed on emulated Slow 4G and layout shift, reads every page's source (labels, alt text, headings, links, files, security), runs your flows (click, type, expect) for behaviour, each in a fresh private browser context, then crawls every reachable page by itself at mobile and desktop width, clicking every safe control (dead buttons, dead links, click errors), and reads the browser's accessibility tree (names, headings, landmarks, labels; automated, not a screen-reader pass). Returns findings with fixes, screenshots, and writes reports/site/site-report.md. PASS means no blocker and no major finding. Re-run after every fix; when only the flows changed it takes seconds. Without Chrome only the file checks run, and it says so.",
     risk: "reversible",
@@ -243,33 +278,40 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     timeoutMs: 15 * 60_000,
     group: SITE_GROUP,
     untrustedOutput: true, // page text, console errors and field values come from the site under test
-    untrustedFor: (i: { workspace: string }) => { try { const ws = mine.get(i.workspace); return !ws || ws.untrusted().size > 0; } catch { return true; } },
+    // Without a workspace it is one of the sites built last (the hook is not told which conversation asks): one with outside files is enough.
+    untrustedFor: (i: { workspace?: string | undefined; dir: string }) => {
+      try {
+        const ids = i.workspace ? [i.workspace] : [...lastBuilt].filter(([k]) => k.endsWith(`\n${siteDir(i.dir)}`)).map(([, v]) => v.id);
+        return !ids.length || ids.some((id) => { const ws = mine.get(id); return !ws || ws.untrusted().size > 0; });
+      } catch { return true; }
+    },
     input: z.object({
-      workspace: z.string().regex(/^w-[a-z0-9]{12}$/), dir: dirIn,
-      flows: z.array(flowSchema).max(12).optional().describe("Behaviour to test: [{ name, viewport?, steps: [{ do: \"click\", target: \"Add item\" }, { do: \"type\", target: \"Task\", text: \"Buy milk\", submit: true }, { do: \"expect\", text: \"Buy milk\" }] }]. Steps: goto, click, type, select, check, press, wait, expect, reload."),
+      workspace: wsLast, dir: dirIn,
+      flows: z.array(givenFlow).max(MAX_FLOWS).optional().describe("Behaviour to test: [{ name, viewport?, steps: [{ do: \"click\", target: \"Add item\" }, { do: \"type\", target: \"Task\", text: \"Buy milk\", submit: true }, { do: \"expect\", text: \"Buy milk\" }] }]. Steps: goto, click, type, select, check, press, wait, expect, reload. They are kept and run again at every later check; send only new or corrected ones."),
       pages: z.array(z.string().max(100)).max(20).optional().describe("Only these pages (default all)."),
       kind: z.string().max(30).optional().describe("The kind from site_plan (restaurant, local-service, saas, portfolio, shop, event, nonprofit, blog, web-app) to check completeness against."),
       staticOnly: z.boolean().optional().describe("Skip the browser (fast, but nothing is tested for real)."),
       viewports: z.array(z.enum(["mobile", "tablet", "desktop", "wide"])).optional(),
     }).strict(),
     async run(i, ctx): Promise<ToolOutput> {
-      const ws = mine.get(i.workspace);
-      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
       const dir = siteDir(i.dir);
+      const ws = siteAt(i.workspace, dir, ctx?.sessionId);
       const root = abs(ws, dir);
       if (!scanSite(root).files.size) throw new Error(`There is nothing in ${dir}/ to check; run site_build first or write the files.`);
       if (ctx?.signal?.aborted) return { text: "Stopped: the task was stopped before the site check began. Nothing was tested.", failed: true };
       if (busy) throw new Error("Another site check is running; wait for it to finish.");
       busy = true;
       try {
-        const flows = i.flows === undefined ? undefined : z.array(flowSchema).parse(i.flows);
+        const flows = i.flows === undefined ? undefined : z.array(givenFlow).parse(i.flows).map(namedFlow);
         const spa = scanSite(root).files.has("assets/app.js");
         // The report and its screenshots live in the workspace and count toward its quota (E-741): the last run's files are
         // removed first, screenshots are saved only while room is left for the report, and every write goes through ws.write.
         const place = `${ws.id}/${dir}`, digest = digestOf(root, i.kind);
         const had = measured.get(place);
         const whole = !i.pages && !i.viewports && !i.staticOnly;
-        const keep = whole && flows?.length && digest !== undefined && had?.digest === digest && Date.now() - had.part.at < 60 * 60_000
+        // The flows of earlier checks this call says nothing about (E-1399): a whole check runs them again, a partial one leaves them alone.
+        const earlier = rememberedFlows(ws, dir).filter((f) => !flows?.some((g) => sameName(g, f.flow)));
+        const keep = whole && digest !== undefined && had?.digest === digest && Date.now() - had.part.at < 60 * 60_000
           && had.part.screenshots.every((s) => ws.exists(`reports/site/${s.file}`)) ? had.part : undefined;
         const kept = new Set(keep?.screenshots.map((s) => `reports/site/${s.file}`));
         for (const f of ws.list("reports/site")) if (/\.(?:png|json|md)$/i.test(f.path) && !kept.has(f.path)) ws.remove(f.path);
@@ -285,7 +327,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: `${byHand.length ? `Not saved by site_image: ${byHand.slice(0, 6).join(", ")}. Editing credits.json cannot fix that. Run site_build again with a spec that leaves these pictures out (it then removes them), or that uses a picture site_image saves now.` : ""}${altered.length > byHand.length ? `${byHand.length ? " For the others: put" : "Put"} assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image.` : ""}` });
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
-        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
+        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         // Kept only if nothing changed while it was measured; a partial check of the same files leaves the older one alone.
         if (r.measured && digest !== undefined && digestOf(root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
         else if (had && had.digest !== digest) measured.delete(place);
@@ -293,18 +335,21 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
           ws.record("attempted", `Site check of ${dir}/ (stopped)`, { evidence: "the task was stopped during the check; the browser was closed", by: "tool" });
           return { text: `Stopped: the task was stopped during the site check, so the browser was closed and nothing is called tested. Partial findings so far: ${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor.`, failed: true };
         }
+        if (r.verification === "browser" && (whole || flows?.length)) rememberFlows(ws, dir, [...(r.remember ?? []), ...(whole ? [] : earlier)]);
         const saved = ws.exists("reports/site/site-report.json");
         const evidence = `${r.verification === "browser" ? "headless Chrome" : "files only"}: ${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor; ${r.pages.length} page(s), ${r.viewports.length} widths, ${r.flows.length} flow(s)`;
         ws.record(r.ok ? (r.complete ? "verified" : "completed") : "failed", `Site check of ${dir}/`, { evidence, by: "tool" });
-        const lines = r.findings.filter((f) => f.severity !== "info").slice(0, 40).map((f) => `- ${lineOf(f)}`);
-        const more = r.findings.filter((f) => f.severity !== "info").length - lines.length;
+        const listed = perFinding(r.findings.filter((f) => f.severity !== "info"));
+        const lines = listed.slice(0, 40).map((f) => `- ${lineOf(f)}`);
+        const more = listed.length - lines.length;
         const head = `Result: ${r.ok ? "PASS" : "FAIL"}${r.verification === "browser" && !r.complete ? " (PARTIAL: not every page at all four widths with the full crawl and accessibility tree, so not a full test)" : ""} (${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor, ${r.counts.info} info). ${r.verification === "browser" ? `Tested in headless Chrome at ${r.viewports.join(", ")}, dark mode, keyboard, accessibility tree${r.crawl ? " and an automatic crawl" : ""}, ${r.pages.length} page(s), ${r.flows.length} flow(s), ${(r.durationMs / 1000).toFixed(0)}s.` : "NOT tested in a browser: only the files were read (layout, contrast, console errors, keyboard and flows are unverified)."}`;
         const text = [
           head,
+          `Checked: ${dir}/ in workspace ${ws.id}.`,
           ...known.filter((f) => f.id === "feature-removed").map((f) => `${f.id}: ${f.message}`),
-          r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? "Passes, but not publish-ready yet (" + (r.verification !== "browser" ? "not tested in a browser" : "sample content or unfinished parts remain") + ")." : "Fix the blockers and majors, then run site_check again.",
+          r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? `Passes, but not publish-ready yet: ${notReady(r)}.` : "Fix the blockers and majors, then run site_check again.",
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
-          ...(r.flows.length ? r.flows.map((f) => `Flow "${f.name}" (${f.viewport}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`) : []),
+          ...(r.flows.length ? r.flows.map((f) => `Flow "${f.name}" (${f.viewport}${f.from ? (f.from === "check" ? ", made by the check itself" : ", from an earlier check") : ""}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`) : []),
           ...r.findings.filter((f) => f.id === "form-delivery-unknown").map((f) => `${f.id}: ${f.message}`), // an info finding that must be known (E-1397)
           ...(lines.length ? ["", ...lines, ...(more > 0 ? [`...and ${more} more in reports/site/site-report.md`] : [])] : []),
           ...(r.findings.some((f) => f.id === "stock-picture") ? [`Stock pictures: ${r.findings.filter((f) => f.id === "stock-picture").map((f) => f.where).join(", ")} come from Wikimedia Commons and are NOT photographs of the business; say so when you hand the site over.`] : []),
@@ -319,18 +364,17 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   // ---------------------------------------------------------------- package
-  const pack: Tool<{ workspace: string; dir: string; name?: string | undefined; stage?: boolean | undefined }> = {
+  const pack: Tool<{ workspace?: string | undefined; dir: string; name?: string | undefined; stage?: boolean | undefined }> = {
     name: "site_package",
     description: "Package a tested site as a ZIP (the site, TEST-REPORT.md, key screenshots, and free-hosting steps) at dist/<name>.zip in the workspace; hand it over with workspace_deliver. With stage: true the tested files are also copied, as a plain folder, to the host's outputs folder, where site_publish or cloudflare_pages_publish (both ask first) can publish them. Refuses a site that has not passed site_check since it last changed. Packaging does not publish anything.",
     risk: "reversible",
     contained: true,
     group: SITE_GROUP,
-    input: z.object({ workspace: z.string().regex(/^w-[a-z0-9]{12}$/), dir: dirIn, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/).optional(), stage: z.boolean().optional() }).strict(),
-    async run(i): Promise<string> {
-      const ws = mine.get(i.workspace);
-      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
+    input: z.object({ workspace: wsLast, dir: dirIn, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/).optional(), stage: z.boolean().optional() }).strict(),
+    async run(i, ctx): Promise<string> {
       const dir = siteDir(i.dir);
-      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; counts?: { blocker: number; major: number } } | undefined;
+      const ws = siteAt(i.workspace, dir, ctx?.sessionId);
+      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; counts?: { blocker: number; major: number }; findings?: Array<{ id: string }> } | undefined;
       try { report = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")); } catch { /* none */ }
       if (!report) throw new Error("There is no test report: run site_check first. A site is not packaged untested.");
       if (!report.ok) throw new Error(`The last site_check failed (${report.counts?.blocker} blocker, ${report.counts?.major} major). Fix them and check again.`);
@@ -363,12 +407,12 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         staged = ` The tested files are also in ${target}; to publish for free, the owner can approve site_publish (IMPEX's own address) or cloudflare_pages_publish with folder "${path.relative(rootWs, target).split(path.sep).join("/")}". Nothing was published.`;
       }
       ws.record("completed", `Packaged ${dir}/ as dist/${name}.zip`, { evidence: `${files.length} files, ${zip.length} bytes; tested ${report.verification}`, by: "tool" });
-      return `Packaged ${files.length} files (${Math.round(zip.length / 1024)} KB) as dist/${name}.zip in workspace ${ws.id}. Deliver it with workspace_deliver. It has the site, TEST-REPORT.md, screenshots and PUBLISHING.md. Nothing was published: that needs the owner's hosting account.${staged}${report.publishReady ? "" : " Not publish-ready: sample content remains or it was not tested in a real browser; say so when you hand it over."}`;
+      return `Packaged ${files.length} files (${Math.round(zip.length / 1024)} KB) as dist/${name}.zip in workspace ${ws.id}. Deliver it with workspace_deliver. It has the site, TEST-REPORT.md, screenshots and PUBLISHING.md. Nothing was published: that needs the owner's hosting account.${staged}${report.publishReady ? "" : ` Not publish-ready: ${notReady(report)}; say so when you hand it over.`}`;
     },
   };
 
   o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
-  return [plan, build, preview, check, pack, siteImageTool({ mine, group: SITE_GROUP, now, ...(o.pause ? { pause: o.pause } : {}) })];
+  return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, group: SITE_GROUP, now, ...(o.pause ? { pause: o.pause } : {}) })];
 }
 
 /** One digest of everything a check opens: every file's name and content, and the kind. None when the scan left files out. */

@@ -17,7 +17,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "carriesOutsideText" | "preAuthorized">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -142,6 +142,13 @@ export function checkTool(
     let own = false;
     try { own = tool.newOwnDocument(ctx.input) === true; } catch { own = false; }
     if (own) return { decision: "allow" };
+  }
+  // E-1298: a few plain words to one fixed service, on auto after outside text. Only words that text cannot have put there
+  // leave; anything else, and any doubt (the check throws), is refused and the model picks plain words. Never a question.
+  if (risk === "reversible" && ctx.autonomy === "auto" && ctx.tainted && ctx.input !== undefined && tool.carriesOutsideText) {
+    let why: string | undefined;
+    try { why = tool.carriesOutsideText(ctx.input, ctx.userText ?? ""); } catch { why = "its words could not be checked."; }
+    return why === undefined ? { decision: "allow" } : { decision: "deny", reason: `Not run: this task has read outside text, and ${why}` };
   }
   // His written, revocable consent covers this tool (ADR-0181): no question until the task has read outside text.
   if (!ctx.tainted) {

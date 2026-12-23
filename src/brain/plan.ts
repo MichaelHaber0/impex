@@ -197,7 +197,14 @@ export interface PlanEvidence {
    */
   okChanges?: number;
   changeOpenedAt?: ReadonlyMap<string, number>;
+  /** Tools whose newest result is a failure nothing settled, with the reason (E-1392, `failingTools`). */
+  failing?: ReadonlyMap<string, string>;
 }
+
+/** What a step calls a tool whose newest result is the one that counts: "Package and deliver" is site_package and workspace_deliver. */
+const TOOL_VERBS: Readonly<Record<string, RegExp>> = { check: /\b(?:check|test|verif)/i, build: /\b(?:re)?buil[dt]/i, package: /\bpackag/i, deliver: /\bdeliver/i, publish: /\bpublish/i };
+const namedTool = (title: string, tools: ReadonlyMap<string, string>): string | undefined =>
+  [...tools.keys()].find((t) => new RegExp(`(?<!\\w)${t.replace(/[^\w]/g, "\\$&")}(?!\\w)`, "i").test(title) || TOOL_VERBS[t.split("_").at(-1)!]?.test(title));
 
 /** A step whose result is the answer itself ("Summarize", "Report back"): the reply is its evidence, not a tool. */
 const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|explain|tell|write[- ]?up|present|conclu(?:de|sion))\b/i;
@@ -325,6 +332,18 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
       ...(replacedBy?.length ? { replacedBy } : {}),
     };
   });
+  // E-1392: a step that names a tool is not done while that tool's newest result is a failure. It stays open and the rest of the
+  // update counts: a refused update is often sent again unchanged by a small model.
+  const held: string[] = [];
+  for (const [i, s] of steps.entries()) {
+    const old = before.get(key(s.title));
+    const tool = s.status === "done" && old?.status !== "done" && evidence?.failing ? namedTool(s.title, evidence.failing) : undefined;
+    if (!tool) continue;
+    s.status = "in_progress";
+    if (old?.note) s.note = old.note;
+    else delete s.note;
+    held.push(`Step ${i + 1} stays in progress: the newest result of ${tool} is a failure (${evidence!.failing!.get(tool)}). Settle that first, or mark the step failed or skipped with the reason.`);
+  }
   const draft: Plan = { steps };
   const bare = steps.findIndex((s) => s.status === "superseded" && !s.replacedBy?.length);
   if (bare >= 0) return { ok: false, error: `Invalid input for update_plan: steps.${bare}.replacedBy: a superseded step needs replacedBy: the numbers of the steps that replace it` };
@@ -397,6 +416,6 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
   };
   const done = steps.filter((s) => s.status === "done").length;
   const finished = steps.every((s) => !OPEN_STATUSES.has(s.status));
-  const text = `Plan updated (${done}/${steps.length} done).\n${renderPlan(plan)}${finished ? "\nAll steps are finished; give your final answer." : ""}`;
+  const text = `Plan updated (${done}/${steps.length} done).\n${renderPlan(plan)}${held.length ? `\n${held.join("\n")}` : ""}${finished ? "\nAll steps are finished; give your final answer." : ""}`;
   return { ok: true, plan, text };
 }

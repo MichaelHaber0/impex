@@ -1,0 +1,218 @@
+// E-1403: free models wrote the right site under other field names and were refused over it, five times in each of the last two
+// real runs; every refusal cost them the whole description again. What has one clear meaning is now built as meant, what cannot
+// be used is left out and named in the answer, and made-up facts are shown as the sample content they are.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { Tool, ToolContext } from "../../src/tools/registry.ts";
+import { siteTools } from "../../src/sitebuilder/tools.ts";
+import { WorkspaceStore } from "../../src/workspace/store.ts";
+import { readSpec } from "../../src/sitebuilder/spec-read.ts";
+import { ALL } from "../fixtures/site-specs.ts";
+import { noSlugs, onePage, otherNames } from "../fixtures/site-dialects.ts";
+
+const ctx: ToolContext = { signal: new AbortController().signal, now: Date.now, fetch: (() => { throw new Error("no network in unit tests"); }) as never, sessionId: "s1" };
+const roots: string[] = [];
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "site-dialect-")); roots.push(d); return d; };
+after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+
+function kit() {
+  const store = new WorkspaceStore({ root: tmp() });
+  const tool = siteTools({ store, tenant: "owner", previewPorts: [], closers: [], outputsDir: path.join(tmp(), "outputs") }).find((t) => t.name === "site_build") as Tool<unknown>;
+  const build = async (spec: unknown) => {
+    const got = await tool.run(tool.input.parse({ spec }), ctx);
+    const out = typeof got === "string" ? { text: got, failed: false } : { failed: false, ...got };
+    const id = /w-[a-z0-9]{12}/.exec(out.text)?.[0];
+    const page = (f: string) => store.forTenant("owner").get(id!)!.read(`site/${f}`).toString("utf8");
+    return { ...out, page };
+  };
+  return { build };
+}
+const refused = (text: string) => /nothing was written/i.test(text);
+
+test("the description a real run was refused for in 50 places is built, with every word of it on the pages", async () => {
+  const out = await kit().build(otherNames());
+  assert.ok(!out.failed, out.text);
+  const home = out.page("index.html"), shop = out.page("shop.html"), wholesale = out.page("wholesale.html");
+  assert.match(home, /<a class="btn" href="shop\.html">Shop the coffee<\/a><a class="btn btn-secondary" href="wholesale\.html">Wholesale for cafes<\/a>/, "buttons with text and url");
+  assert.match(home, /A bag reaches your counter within days/, "a text section's text");
+  assert.match(home, /<h3>Packed the same day<\/h3>/, "a list called features");
+  assert.match(home, /<span class="name">Cafes and offices<\/span>[\s\S]*Wholesale lots from 5 kg up/, "an item that is one line of text");
+  assert.match(home, /Shop the tasting set<\/a>[\s\S]*Ask about wholesale<\/a>/, "both buttons of the call to action");
+  assert.match(home, /We answer within one working day/);
+  assert.match(shop, /<span class="name">Ethiopia Guji<\/span>[\s\S]*250 g \$18/, "the price stays where the model wrote it");
+  assert.match(shop, /<summary>Do you ship\?<\/summary><p>Yes, within the country/);
+  assert.match(out.page("about.html"), /<h3>Sample second name<\/h3>/);
+  for (const words of [/Wholesale inquiry for cafes/, /Tell us about your cafe/, /This form is a demo/, />Send wholesale inquiry</]) assert.match(wholesale, words);
+});
+
+test("what a description says and the builder cannot use is named in the answer, not dropped in silence", async () => {
+  const { text } = await kit().build(otherNames());
+  assert.match(text, /design\.brand[^\n]*Roast brown and cream/);
+  assert.match(text, /pages\.1\.sections\.1\.items[^\n]*points[^\n]*sku/);
+  const read = text.slice(text.indexOf("Read differently"));
+  assert.doesNotMatch(read, /radius|formEndpoint|contact\.phone|sample: false|pages\.\d\.sample/, "empty fields and marks that say nothing are not worth a line");
+  assert.ok(text.length < 2_600, `the answer stays short: ${text.length}`);
+});
+
+test("pages without a slug get the one their title and the site's own links say", async () => {
+  const out = await kit().build(noSlugs());
+  assert.ok(!out.failed, out.text);
+  assert.match(out.text, /index\.html, shop\.html, about\.html, wholesale\.html/);
+  const linked = await kit().build({ name: "Northfield Coffee", pages: [
+    { title: "Home", sections: [{ type: "hero", title: "Hi", actions: [{ label: "Our story", href: "/about" }, { label: "Beans", href: "shop.html" }] }] },
+    { title: "About us and the farm", sections: [{ type: "text", body: "Two people." }] },
+    { title: "Shop our beans", sections: [{ type: "text", body: "Three blends." }] },
+  ] });
+  assert.match(linked.text, /index\.html, about\.html, shop\.html/, linked.text);
+});
+
+test("a page title that repeats the site's name gives a short menu entry and is not doubled in the page title", async () => {
+  const out = await kit().build(noSlugs());
+  const shop = out.page("shop.html");
+  assert.match(shop, /<title>Shop \| Northfield Coffee<\/title>/);
+  assert.match(shop, /<h1>Shop<\/h1>/);
+  assert.match(shop, /<li><a href="index\.html">Home<\/a><\/li><li><a href="shop\.html" aria-current="page">Shop<\/a><\/li><li><a href="about\.html">About<\/a><\/li>/);
+});
+
+test("the refusals of the run on the owner's PC: a font by name, a third number without its label, one action on a hero", async () => {
+  const out = await kit().build(onePage([
+    { type: "hero", title: "Roasted weekly", action: { label: "Shop", href: "#stats" } },
+    { type: "stats", id: "stats", items: [{ value: "12", label: "farms" }, { value: 3, title: "roasts a week" }, { number: "2019", text: "the first batch" }] },
+  ], { design: { fonts: "Playfair Display, serif", mood: "warm and rustic" } }));
+  assert.ok(!out.failed, out.text);
+  const home = out.page("index.html");
+  assert.match(home, /<a class="btn" href="#stats">Shop<\/a>/);
+  assert.match(home, /<dt>roasts a week<\/dt><dd>3<\/dd>[\s\S]*<dt>the first batch<\/dt><dd>2019<\/dd>/);
+  assert.match(out.text, /Design: warm/);
+  assert.match(out.page("assets/styles.css"), /--font-body:Georgia/);
+});
+
+test("the refusals of the runs before: headline, two named buttons, an info section that is only words, a picture on a call to action", async () => {
+  const out = await kit().build(onePage([
+    { type: "hero", headline: "Coffee for cafes", subtitle: "Roasted on Mondays.", cta: { label: "Shop", href: "#visit" }, secondaryCta: { label: "Write to us", href: "mailto:hello@northfield.example" } },
+    { type: "info", id: "visit", title: "Visit", intro: "The roastery is open on roast days." },
+    { type: "cta", title: "Taste it", action: { label: "Shop", href: "#visit" }, image: { src: "assets/img/none.jpg", alt: "Beans", width: 800, height: 600 } },
+  ]));
+  assert.ok(!out.failed, out.text);
+  const home = out.page("index.html");
+  assert.match(home, /<h1[^>]*>Coffee for cafes<\/h1><p class="lead">Roasted on Mondays\.<\/p>/);
+  assert.match(home, /href="#visit">Shop<\/a><a class="btn btn-secondary" href="mailto:hello@northfield\.example">Write to us<\/a>/);
+  assert.match(home, /The roastery is open on roast days/);
+  assert.match(out.text, /pages\.0\.sections\.2[^\n]*image/, "a picture that is not shown is named");
+});
+
+test("two texts for one place are both kept", async () => {
+  const home = (await kit().build(onePage([
+    { type: "features", title: "Why us", items: [{ title: "Fresh", text: "Weekly.", description: "Never older than ten days." }] },
+    { type: "text", title: "Story", intro: "It began in a garage.", body: "Now we have a drum roaster." },
+  ]))).page("index.html");
+  assert.match(home, /Weekly\. Never older than ten days\./);
+  assert.match(home, /It began in a garage\.<\/p>\s*<p>Now we have a drum roaster/);
+});
+
+test("a section type that does not exist is built as the nearest one, and the answer says so", async () => {
+  const out = await kit().build(onePage([
+    { type: "products", title: "Beans", items: [{ title: "House Blend", description: "Milk-friendly.", cost: 15 }] },
+    { type: "reviews", title: "What people say", sample: true, items: [{ text: "Lovely.", author: "A. Customer" }] },
+    { type: "newsletter-banner", title: "Stay in touch", text: "News comes once a month." },
+  ]));
+  assert.ok(!out.failed, out.text);
+  const home = out.page("index.html");
+  assert.match(home, /<span class="name">House Blend<\/span><span class="price">15<\/span><p class="desc">Milk-friendly\.<\/p>/);
+  assert.match(home, /<blockquote><p>Lovely\.<\/p><\/blockquote><figcaption>A\. Customer/);
+  assert.match(home, /News comes once a month/);
+  assert.match(out.text, /newsletter-banner[^\n]*text/);
+});
+
+test("links are read as a visitor would mean them; one that leads nowhere is still refused", async () => {
+  const pages = (href: string) => ({ name: "Northfield Coffee", pages: [
+    { slug: "/", title: "Home", sections: [{ type: "hero", title: "Hi", actions: [{ label: "Go", href }] }, { type: "text", body: "Some words." }] },
+    { slug: "/wholesale.html", title: "Wholesale", sections: [{ type: "text", body: "Lots from 5 kg." }, { type: "contact", title: "Write", form: false }] },
+  ] });
+  for (const [said, meant] of [["/wholesale", "wholesale.html"], ["wholesale/", "wholesale.html"], ["Wholesale.html", "wholesale.html"], ["./wholesale.html#contact", "wholesale.html#contact-2"], ["/", "index.html"], ["home.html", "index.html"], ["#text", "#text-2"]] as const) {
+    const out = await kit().build(pages(said));
+    assert.ok(!out.failed, `${said}: ${out.text}`);
+    assert.ok(out.page("index.html").includes(`<a class="btn" href="${meant}">Go</a>`), said);
+  }
+  const dead = await kit().build(pages("prices.html"));
+  assert.ok(refused(dead.text) && /prices\.html/.test(dead.text), dead.text);
+});
+
+test("made-up facts are not refused any more: they are shown as sample content, and the answer says what is missing", async () => {
+  const out = await kit().build(onePage([
+    { type: "text", title: "Hours", body: "Call Jane Doe on 555-0100." },
+    { type: "text", title: "Beans", body: "Three blends." },
+  ], { contact: { phone: "(415) 555-0123", address: "12 Dock Road", source: "owner" } }));
+  assert.ok(!out.failed, out.text);
+  const home = out.page("index.html");
+  assert.match(home, /<section[^>]*id="text-1" data-impex-sample/);
+  assert.doesNotMatch(home, /<section[^>]*id="text-2" data-impex-sample/, "only the section that holds one");
+  assert.match(home, /The contact details on this site are examples/);
+  assert.match(out.text, /Sample content on: [^\n]*Contact details[^\n]*Hours/);
+  assert.match(out.text, /contact[^\n]*555-0123[^\n]*made up/);
+  assert.match(out.text, /pages\.0\.sections\.0[^\n]*invented (?:person|address or phone number)/);
+});
+
+test("a contact detail nobody vouches for is an example until somebody does; a real address is never turned into one", async () => {
+  const unsaid = await kit().build(onePage([{ type: "text", body: "Three blends." }], { contact: { address: "12 Dock Road", hours: ["Mon-Fri 7-15"] } }));
+  assert.ok(!unsaid.failed, unsaid.text);
+  assert.match(unsaid.page("index.html"), /The contact details on this site are examples/);
+  assert.match(unsaid.text, /contact\.source/);
+  const real = await kit().build(onePage([{ type: "text", body: "Three blends." }], { contact: { email: "hello@northfieldcoffee.com" } }));
+  assert.ok(refused(real.text) && /contact/.test(real.text), real.text);
+  const kept = await kit().build(onePage([{ type: "text", body: "Three blends." }], { contact: { email: "hello@northfieldcoffee.com", phone: "123-456-7890", source: "owner" } }));
+  assert.ok(!kept.failed, kept.text);
+  assert.match(kept.page("index.html"), /hello@northfieldcoffee\.com/);
+  assert.doesNotMatch(kept.page("index.html"), /123-456-7890|1234567890|Sample content/, "the made-up number is left out, the owner's address stands");
+  assert.match(kept.text, /123-456-7890/);
+  const sample = await kit().build(onePage([{ type: "text", body: "Three blends." }], { contact: { email: "hello@northfieldcoffee.com", source: "sample" } }));
+  assert.doesNotMatch(sample.page("index.html"), /northfieldcoffee\.com/, "a sample address must not reach a real company");
+  assert.match(sample.page("index.html"), /hello@example\.com/);
+});
+
+test("unfinished work and unsafe markup are still refused", async () => {
+  const cases: Array<[unknown[], RegExp]> = [
+    [[{ type: "text", body: "Lorem ipsum dolor sit amet." }], /Lorem ipsum/],
+    [[{ type: "text", body: "Welcome to [Your business name]." }], /bracketed field/],
+    [[{ type: "html", html: "<div>Hi</div><script>alert(1)</script>" }], /assets\/main\.js/],
+    [[{ type: "html", html: `<button onclick="go()">Go</button>` }], /addEventListener/],
+    [[{ type: "features", title: "Why us", items: [] }], /pages\.0\.sections\.0\.items/],
+    [[{ type: "hero", title: "Hi", actions: [{ label: "Go", href: "javascript:alert(1)" }] }], /not allowed/],
+  ];
+  for (const [sections, why] of cases) {
+    const out = await kit().build(onePage(sections));
+    assert.ok(out.failed && refused(out.text), JSON.stringify(sections));
+    assert.match(out.text, why);
+  }
+});
+
+test("markup that carries the builder's own marks or inline styles is cleaned, as the browser would ignore them", async () => {
+  const out = await kit().build(onePage([{ type: "html", title: "Beans", html: `<div class="grid" style="display:flex" data-impex-sample><p style='color:red'>Three blends = one love</p></div>` }]));
+  assert.ok(!out.failed, out.text);
+  assert.match(out.page("index.html"), /<div class="grid"><p>Three blends = one love<\/p><\/div>/);
+  assert.match(out.text, /style[^\n]*assets\/custom\.css/);
+});
+
+test("a description in the builder's own words comes back exactly as it was, with nothing to report", () => {
+  for (const [name, spec] of ALL) {
+    const given = structuredClone(spec()), out = readSpec(given);
+    assert.deepEqual(out.notes, [], name);
+    assert.deepEqual(out.spec, spec(), name);
+    assert.deepEqual(given, spec(), `${name}: the input is not changed`);
+  }
+});
+
+test("reading twice changes nothing more, and no input makes the reader throw", () => {
+  const once = readSpec(otherNames());
+  const twice = readSpec(structuredClone(once.spec));
+  assert.deepEqual(twice.spec, once.spec);
+  assert.deepEqual(twice.notes, []);
+  const odd: unknown[] = [null, undefined, 3, "text", [], {}, { name: 5 }, { name: "X", pages: null }, { name: "X", pages: [null, 3, "a"] }, { name: "X", pages: [{ sections: [null, 7, "words", []] }] },
+    { name: "X", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", actions: [null, "Go", 4], image: 7 }, { type: "contact", form: { fields: [null, 3, "Name"] } }, { type: "info", groups: [null, "x"] }, { type: "pricing", plans: {} }] }], contact: "me", design: "warm", footer: 3 },
+    JSON.parse('{"name":"X","__proto__":{"polluted":1},"pages":[{"__proto__":{"polluted":1},"slug":"","title":"Home","sections":[{"type":"text","body":"Hi","constructor":{"a":1}}]}]}')];
+  for (const v of odd) assert.doesNotThrow(() => readSpec(v), JSON.stringify(v));
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});

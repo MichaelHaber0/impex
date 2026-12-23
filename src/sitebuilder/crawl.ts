@@ -3,7 +3,7 @@
 // same-origin link it finds (a 404 on the preview is a dead link), and clicks every visible control that is safe to click:
 // buttons, summaries, tabs, menu items and links within the page. It does not submit forms, follow links to other sites,
 // start downloads or open new windows. A click that throws a JavaScript error is a finding; a button whose click changes
-// nothing at all (no navigation, no change to the page, no focus move, no dialog, no aria-expanded or similar change, no
+// nothing at all (no navigation, no change to the page, no focus move, no dialog or message box, no aria-expanded or similar change, no
 // scroll) and that has no click handler of its own is a dead button. It is bounded (pages, clicks per page, wall clock)
 // and stops when the task is stopped. What it cannot know: whether a change was the RIGHT change; that is the flows' job.
 import type { Finding } from "./findings.ts";
@@ -222,7 +222,7 @@ export async function crawlSite(open: () => Promise<PageSession>, o: CrawlOption
           const prep = await p.evaluate<{ x: number; y: number; covered: boolean } | null>(PREPARE(c.i)).catch(() => null);
           if (!prep) continue; // hidden or gone after an earlier click
           if (prep.covered) continue; // something lies on top: the layout checks and flows speak to that
-          const errorsBefore = p.capture.errors.length;
+          const errorsBefore = p.capture.errors.length, boxesBefore = p.boxes.length;
           sum.clicks++;
           await click(p, prep.x, prep.y);
           await sleep(220);
@@ -241,7 +241,7 @@ export async function crawlSite(open: () => Promise<PageSession>, o: CrawlOption
             else if (now !== url && /#\//.test(now)) { const k = now; if (!queued.has(k)) { queued.add(k); queue.push(k); } needsReload = true; }
             continue;
           }
-          const changed = seen.mutations > 0 || seen.scrolled || seen.focus || seen.aria || seen.dialogs || seen.title;
+          const changed = seen.mutations > 0 || seen.scrolled || seen.focus || seen.aria || seen.dialogs || seen.title || p.boxes.length > boxesBefore;
           if (changed || c.kind === "link") continue;
           // A button wired by the platform itself (a popover or command invoker) needs no click handler.
           const native = await p.evaluate<boolean>(`(() => { const e = document.querySelector('[data-impex-crawl="${c.i}"]'); return Boolean(e && (e.hasAttribute('popovertarget') || e.hasAttribute('commandfor') || e.hasAttribute('form'))); })()`).catch(() => false);

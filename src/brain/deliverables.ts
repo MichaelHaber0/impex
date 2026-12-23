@@ -237,7 +237,8 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   const wsOf = typeof buildIn.workspace === "string" ? buildIn.workspace : /workspace (w-[a-z0-9]{12})/.exec(steps[build]!.output)?.[1];
   const dir = dirOf(buildIn);
   // A check counts only for the folder and workspace that were built.
-  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && inputOf(x.s).workspace === wsOf);
+  const at = (s: StepRecord) => (typeof inputOf(s).workspace === "string" ? inputOf(s).workspace : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1]);
+  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && at(x.s) === wsOf);
   // Contact details say who gave them (E-897); made-up ones are named in the answer (E-898). The owner's own facts add no caveat line: a tested site needs none.
   const contact = (buildIn.spec as { contact?: { email?: unknown; phone?: unknown; address?: unknown; hours?: unknown; source?: unknown } } | undefined)?.contact;
   const given = contact ? (["email", "phone", "address", "hours"] as const).filter((f) => Array.isArray(contact[f]) ? contact[f].length > 0 : Boolean(contact[f])) : [];
@@ -276,7 +277,10 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   else if (partial) status.unchecked.push("the last site_check covered only some pages or widths, so the rest was not tested");
   else if (editedAfter) status.unchecked.push("files were changed after the last site_check, so what was tested is not what was made");
   else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
-  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  // Flows kept from an earlier check count as well (E-1399): the check names every flow it ran.
+  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length) && !/^Flow "[^\n]*" \(\w+(?:, from an earlier check)?\): /m.test(last.s.output)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  const pictures = steps.filter((s) => s.tool === "site_image");
+  if (pictures.length && !pictures.some((s) => s.ok)) status.unchecked.push("no pictures could be fetched for it, so it has none");
   if (/Stock pictures:/.test(last.s.output)) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
   return status;
 }

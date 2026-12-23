@@ -8,8 +8,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Tool, ToolContext } from "../tools/registry.ts";
-import type { TenantWorkspaces, Workspace } from "../workspace/store.ts";
+import type { Workspace } from "../workspace/store.ts";
 import { cleanRelative } from "../workspace/paths.ts";
+import { MAX_WORDS, phraseProblem } from "./picture-words.ts";
 import { placeholderIn } from "./spec.ts";
 
 export const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
@@ -319,9 +320,9 @@ export function candidates(api: unknown): Array<{ title: string; thumb: string; 
 const GENERIC_ALT = /\.(?:jpe?g|png|gif|webp|svg|avif)\b|^(?:image|img|photo|picture|screenshot|stock photo|pic)\b[\s\d_-]*$/i;
 const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture";
 
-export interface SiteImageInput { workspace: string; dir: string; query: string; alt: string; name?: string | undefined; width?: number | undefined }
+export interface SiteImageInput { workspace?: string | undefined; dir: string; query: string; alt: string; name?: string | undefined; width?: number | undefined }
 
-export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: () => Date; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
+export function siteImageTool(o: { /** The workspace a call means (E-1405). */ at: (workspace: string | undefined, dir: string, sessionId: string | undefined) => Workspace; group: string; now?: () => Date; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
   const now = o.now ?? (() => new Date());
   // After a search that stayed busy to the end, the next ones ask once: a site with six pictures must not wait six times.
   let askOnceUntil = 0;
@@ -331,10 +332,15 @@ export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: 
     risk: "reversible",
     group: o.group,
     untrustedOutput: true, // titles and author names come from Commons
+    // The phrase is all that leaves (to Wikimedia only); alt text and names stay in the workspace (E-1298).
+    carriesOutsideText: (i, said) => {
+      const why = phraseProblem(i.query, said);
+      return why && `the search phrase "${i.query.slice(0, 80)}" may carry some of it: ${why}. Search again with 2 to ${MAX_WORDS} everyday English words for what the picture shows, such as "coffee beans wooden table", or with words of the request itself.`;
+    },
     timeoutMs: 120_000,
     serviceFor: () => "wikimedia-commons",
     input: z.object({
-      workspace: z.string().regex(/^w-[a-z0-9]{12}$/),
+      workspace: z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out for the site this conversation builds."),
       dir: z.string().min(1).max(100).default("site").describe("The site's folder in the workspace (default site)."),
       query: z.string().trim().min(3).max(100).describe("What to search for, in English works best: \"sourdough bread loaf\", \"bicycle repair workshop\"."),
       alt: z.string().trim().min(8).max(200).describe("The alt text: what the picture will show the visitor, in the site's language. Required."),
@@ -342,9 +348,8 @@ export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: 
       width: z.number().int().min(480).max(1600).optional().describe("Width to fetch in pixels (default 1200)."),
     }).strict(),
     async run(i, ctx: ToolContext): Promise<string> {
-      const ws: Workspace | undefined = o.mine.get(i.workspace);
-      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
       const dir = cleanRelative(i.dir);
+      const ws = o.at(i.workspace, dir, ctx.sessionId);
       if (GENERIC_ALT.test(i.alt) || placeholderIn(i.alt)) throw new Error(`The alt text "${i.alt}" does not say what the picture shows. Describe it, e.g. "A sourdough loaf on a wooden board".`);
       const width = i.width ?? 1200;
       const once = now().getTime() < askOnceUntil;

@@ -100,6 +100,9 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
       return;
     }
     if (later.some((x) => x.ok && signature(x) === sig)) return;
+    // A picture that did not come, for a site that passed its full test afterwards: that test fails on a missing picture, so the
+    // site is finished without it (E-1298). That it has none is said with the site itself (`siteBuilderStatus`).
+    if (s.tool === "site_image" && !s.unknown && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s) && (typeof inputOf(s).workspace !== "string" || siteKey(x) === siteKey(s)))) return;
     // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
@@ -117,6 +120,24 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : reason(s) });
   });
   return [...out.values()];
+}
+
+/** What a step acted on, for "the newest result on the same thing": a website by its folder, anything else by its target fields. */
+const thing = (s: StepRecord): string => (s.tool.startsWith("site_") ? siteDirOf(s) : target(s));
+
+/**
+ * The tools of this task whose newest result on the same thing is a failure that nothing settled, with the reason (E-1392): a
+ * plan step that names one is not done yet. A tool whose success on another thing still stands (the mail to B went out, the one
+ * to A did not) is not among them.
+ */
+export function failingTools(steps: readonly StepRecord[], replanned?: (index: number) => boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const u of unsettledActions(steps, replanned)) {
+    if (u.state !== "failed" && u.state !== "refused") continue;
+    const stands = steps.some((x, i) => x.ok && x.tool === u.tool && !steps.slice(i + 1).some((y) => !y.ok && y.tool === x.tool && thing(y) === thing(x)));
+    if (!stands) out.set(u.tool, u.detail);
+  }
+  return out;
 }
 
 // Files whose change is code that a test or typecheck can prove. A README, a page of HTML or a config file is not
