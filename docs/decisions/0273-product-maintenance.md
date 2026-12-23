@@ -53,3 +53,6 @@ unattended run; wrapped with `restrained` in `src/app.ts`) and `maintenance_stat
 - On Windows `npm` needs a shell and is refused; use `node <file>` checks there (E-873).
 - Tested with a scripted stand-in repair agent (`test/unit/maintenance-acceptance.test.ts`), not a model, not a production
   app, no deploy (E-874: one live run with a free model on a real delivered site is still to do).
+
+Addendum 2026-12-23 (E-1695, ADR-0377): the repair goal starts as work after outside text, because it quotes the product's pages and logs.
+What it may do without a question is edit the product's folder; a command or a send that a page or log asks for is asked about or left out.

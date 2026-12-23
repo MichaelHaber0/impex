@@ -61,3 +61,13 @@ binds (a word read as a name by mistake never refuses a send he asked for); a se
 too. The delete and spend kinds now read their words as requests (`askedFor`), so "check my order" asks for no purchase.
 What is still open is ISSUES E-131.
 
+## Addendum 2026-12-23: what he tells IMPEX not to do (E-1745, E-1746, E-1747)
+"Read my mail but don't reply, forward or delete anything" was read as a wish to forward and to delete, and "delete nothing" as a wish to
+delete. All checks of his words now take out what he forbids first (`src/shared/forbids.ts`): the clause of a negation, what "or" adds to
+it, and every item of a list of things not to do. A comma alone starts something new ("don't wait, send it"), so a list has to show itself:
+a later "or" before a verb, an end such as "... anything", or a colon with a list under it. An exact text of his that says "don't" itself
+("tell her: don't ship it") stays his. The playbook hold (ADR-0101) and the public line (iPhone actions, texts, cancelling) read the same way.
+A destroying command needs his word for its kind: "format my text" lets nothing be deleted.
+Known misreadings, all but the first on the safe side (IMPEX says what it left out): "don't delete or, worse, forward it" still allows a
+forward; "can't you just reply to him?", "not now, but when the page changes send it" and "don't add attachments, send the text only, or
+forward it" are refused. English only, like the rest of this guard.

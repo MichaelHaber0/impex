@@ -577,13 +577,11 @@
     "units": [
      "test/unit/security-injection.test.ts",
      "test/unit/outside-text-files.test.ts",
-     "test/unit/his-own-words.test.ts"
+     "test/unit/his-own-words.test.ts",
+     "test/unit/what-he-forbids.test.ts"
     ]
    },
-   "issues": [
-    "E-1695"
-   ],
-   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits). Work handed on after outside text keeps its mark since ADR-0377, except repair goals of a watched product (E-1695)."
+   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits). Work handed on after outside text keeps its mark since ADR-0377. What the user forbids is read by plain code, in English; known misreadings are in ADR-0099 (2026-12-23)."
   },
   {
    "id": "ssrf-and-path-safety",

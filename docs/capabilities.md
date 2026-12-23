@@ -171,7 +171,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   requests, not nouns, and "email bob@x.com that"/"tell her"/"add the sender to my contacts" count, an address or name he
   wrote holding `email_send`'s recipients, an address after his own send word too, and delete/spend words read as
   requests as well (`src/governor-asked.ts`, E-81, E-90, E-91); a business profile's excluded domains
-  hold every outbound path.
+  hold every outbound path. What he tells IMPEX not to do is never read as asking for it, on the public line neither
+  (`src/shared/forbids.ts`, E-1745..E-1747; English only, known misreadings in the ADR).
 - ADR-0280 (`docs/decisions/0280-traceable-recipients.md`, E-256, E-131): at every autonomy level a draft, send, share or
   invitation goes only to addresses the task can trace (his words, results of tools that ran, his contacts, his own
   addresses; never the model's own text); "send me"/"cc me" bind to `IMPEX_OWNER_EMAILS` and the Gmail accounts, a name to

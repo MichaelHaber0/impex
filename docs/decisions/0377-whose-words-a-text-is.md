@@ -1,6 +1,6 @@
 # ADR-0377: whose words a text is travels with it
 
-Date: 2026-12-23. Status: accepted (PR #203). Issues: E-1690, E-1691, E-1692, E-1696, E-1698, E-1699. Builds on ADR-0014, 0066, 0086, 0087,
+Date: 2026-12-23. Status: accepted (PR #203). Issues: E-1690, E-1691, E-1692, E-1695, E-1696, E-1698, E-1699. Builds on ADR-0014, 0066, 0086, 0087,
 0097, 0181, 0280.
 
 ## Context
@@ -32,6 +32,9 @@ wherever a text comes back later that he did not write:
 6. **A goal's audit** goes by neither the title of such a goal nor his order: it checks, it does not do the work again.
 7. **His own wording is taken without what a chat puts in front** (`withoutSteer`: the note on a message sent while a task runs, the quote
    before a reaction).
+8. **A repair goal of a watched product starts marked** (ADR-0273, E-1695): it quotes the product's pages and logs. In such a run his standing
+   permission covers one thing, the edits inside the product's folder, because the repair is nothing else. It never covers a command there:
+   the repair could have written that file a moment ago. IMPEX's own checks after the repair run as before, confined to the folder.
 
 ## What still runs without a question
 What he asked for: a watch's own command, a job set up after reading a page with a command he gave, an uptime watch on `auto`, a feed's
@@ -42,7 +45,6 @@ links. Each has a test in `his-own-words.test.ts`, beside one failing-first test
 - On `auto` a run that a page, feed or mail started now asks before an action beyond his words; where nobody can answer, it is left out.
 - A link with a query from a changed page or mail asks, or is refused in an unattended run. Reminders with such a link are refused at `full`.
 - A PC that is not updated refuses background jobs and jobs written after outside text. Update both machines together.
-- Repair goals of a watched product (ADR-0273, E-891) quote the product's pages and logs and are not marked: a mark would suspend the standing
-  permission they work under. Open as E-1695.
+- A repair on `auto` asks before it runs a command, and unattended it goes on without one. IMPEX's own checks decide whether it is fixed.
 - What a goal's session writes for the next one is E-1701 (pull request 200).
 - Checked with simulated models and services only: no real page, mailbox or PC-server link.
