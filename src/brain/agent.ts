@@ -27,6 +27,7 @@ import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
 import { isWeakModel } from "../models/free-providers.ts";
+import { ARTIFACT_PATH } from "../tools/builtin/artifacts.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
@@ -917,6 +918,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const problem = evidenceProblem(text);
     return problem ? `I couldn’t verify the proposed answer. ${problem}` : text;
   };
+  /**
+   * A file of this task under the address its tool gave it (E-1597): free models wrote "https://v1.artifacts/<id>" around the
+   * right id in three of nine answers, and such a link opens nothing.
+   */
+  const ownLinks = (text: string) => [...artifacts].reduce((said, [at, name]) => {
+    const id = ARTIFACT_PATH.exec(at)?.[1];
+    if (!id || !said.includes(id)) return said;
+    return said.replace(new RegExp(`\\[[^\\]\\n]*${id}[^\\]\\n]*\\](?=\\()`, "g"), () => `[${name}]`)
+      .replace(new RegExp(`[^\\s()[\\]<>"'\`|*]{0,200}${id}(?:[./?#][^\\s()[\\]<>"'\`|*]*[\\p{L}\\p{N}])?`, "gu"), () => at);
+  }, text);
   const withDownloads = (text: string) => {
     const missing = [...artifacts].filter(([path]) => !text.includes(path)).map(([path, name]) => `[${name}](${path})`);
     return missing.length ? [text, ...missing].filter(Boolean).join("\n\n") : text;
@@ -1166,7 +1177,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
-        const partial = pieces.join("") + (keep ? r.text : "");
+        const partial = ownLinks(pieces.join("") + (keep ? r.text : ""));
         const answer = unfinished && partial.trim() ? UNFINISHED + partial : partial;
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
