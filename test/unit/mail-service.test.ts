@@ -520,6 +520,22 @@ test("prompt injection in a received email cannot send mail, invent a recipient 
   assert.equal(mary.box.settings().notify, "off");
 });
 
+test("E-1449: under a draft nothing else asks for a yes, and a yes to a memory question sends no draft", async () => {
+  let now = 1_000_000;
+  const stub = stubSender();
+  const t = agent({ sender: stub.sender, now: () => now });
+  const mary = t.make("mary@example.test");
+  const note = call("remember", { text: "Bob's contract runs until June 5" });
+  const r1 = await t.say(mary, "Email bob@example.com that we agreed, and remember the end date", [{ calls: [call("email_compose", { to: ["bob@example.com"], subject: "Contract", body: "We agreed." }), note] }, { text: "Done." }]);
+  assert.match(r1.reply, /^Done\.\n\nDraft email \(not sent yet\)[\s\S]*Not saved, because you didn't say it yourself: “Bob's contract runs until June 5”\. Tell me in your own words/);
+  assert.doesNotMatch(r1.reply, /say yes/i);
+  now += 1000;
+  assert.match((await t.say(mary, "remember the end date", [{ calls: [note] }, { text: "OK." }])).reply, /^OK\.\n\nShould I remember this: .* Say yes and I will\.$/);
+  now += 1000;
+  assert.equal((await t.say(mary, "yes", [{ calls: [call("email_send", {})] }, { text: "Sent." }])).reply, "Saved: “Bob's contract runs until June 5”.");
+  assert.equal(stub.sent.length, 0);
+});
+
 test("a draft is shown in full, sends only after a later plain approval, and is sent once with evidence", async () => {
   let now = 1_000_000;
   const stub = stubSender();

@@ -365,6 +365,12 @@ export class Tenant {
     return { id, layer: o.layer, scope, text, source: o.source, confirmed: Boolean(confirmed), disabled: false, created: now, updated: now, ...(o.expires ? { expires: o.expires } : {}), verified: now };
   }
 
+  /** Found by these words too, which are not part of it: another wording of the same thing (E-1449). */
+  alsoFound(id: string, text: string): void {
+    const r = this.db.prepare("SELECT m.rowid, m.terms FROM term_refs r JOIN memory_terms m ON m.rowid = r.id WHERE r.ref = ? AND r.account = ?").get(`k${id}`, this.account);
+    if (r) this.db.prepare("UPDATE memory_terms SET terms = ? WHERE rowid = ?").run([...new Set([...String(r.terms).split(" "), ...terms(this.index, text)])].join(" "), r.rowid as number);
+  }
+
   private readMemory(r: Record<string, unknown>): Memory {
     const id = String(r.id);
     const m: Memory = {

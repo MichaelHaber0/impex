@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { AdapterRequest, ChatMessage, ImagePart, ProviderAdapter, ProviderId, ToolCall } from "../models/types.ts";
 import { calculate } from "../tools/builtin/calculate.ts";
+import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
 import type { Control } from "./control.ts";
@@ -28,6 +29,7 @@ import { splitCallReply } from "../call/words.ts";
 import { publicFetch, webTools, WebTurn } from "./web.ts";
 import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type Waited } from "./limits.ts";
 import type { Choice, ModelGate } from "./model-gate.ts";
+import { askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type Said } from "./own-words.ts";
 import { QuotaError, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
@@ -119,15 +121,6 @@ const quoteNote = (quoted: readonly string[] | undefined) => {
 const lateNote = (w: Waited | undefined, now: number) => (!w || now - w.since < 3 * 60_000 ? ""
   : `[IMPEX's note, not the user's words: ${w.joined ? "the beginning of this" : "this"} was sent ${span(now - w.since)} ago${w.joined ? ", the end just now" : ""}; no free model could answer it until now. A time such as "in 20 minutes" counts from when it was written${w.joined ? "" : "; set_reminder does that by itself, so give it the user's own number"}. If a time has passed, say so.]\n`);
 
-const words = (t: string) => new Set((t.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2));
-
-/** A memory the model writes is confirmed only when every content word in it is the user's own, from this message. */
-export function inUsersWords(memory: string, userText: string): boolean {
-  const said = words(userText);
-  const m = [...words(memory)];
-  return m.length > 0 && m.every((w) => said.has(w));
-}
-
 /** Waits, or ends at once when the turn is cancelled. */
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -188,18 +181,23 @@ export class PlatformChat {
     } catch (e) { choice.settle({ tokens: 300, outcome: signal.aborted ? "caller" : "provider" }); throw e; }
   }
 
-  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly string[], background: boolean, filesOf: string | undefined, sentAt: number | undefined) {
-    const clock = this.now; // `this` inside a tool object is the tool, not the conversation
+  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], background: boolean, filesOf: string | undefined, sentAt: number | undefined, asks: string[]) {
+    const clock = this.now, state = this.state; // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
       async run({ text, kind, expires_in_days }) {
         if (claimsPermission(text)) throw new Error("Not saved: memory never gives permission.");
-        const own = inUsersWords(text, userText);
-        // After web text was read, only the user's own words may be saved: a page cannot plant a memory (ADR-0170).
+        // After web text was read, only this message's own words may be saved: a page cannot plant a memory (ADR-0170).
+        const own = inUsersWords(text, userText) ? text : ownSentence(text, web.tainted ? said.slice(0, 1) : said, web.tainted, state?.zone(t.account));
         if (web.tainted && !own) throw new Error("Not saved: after reading web pages I only save what the user said in their own words.");
-        const m = t.remember({ layer: kind as Layer, text, source: own ? "user" : "assistant", ...(expires_in_days ? { expires: clock() + expires_in_days * 86_400_000 } : {}) }, clock());
-        saved.push(m.id);
-        return own ? `Saved: “${text}”.` : "Saved as a suggestion; the user confirms it in Memory before it is used.";
+        const known = t.memories({ limit: 500 }, clock()).find((m) => m.text === (own ?? text) && m.confirmed === Boolean(own) && !m.disabled && !m.expired);
+        const m = known ?? t.remember({ layer: kind as Layer, text: own ?? text, source: own ? "user" : "assistant", ...(expires_in_days ? { expires: clock() + expires_in_days * 86_400_000 } : {}) }, clock());
+        if (own && own !== text) t.alsoFound(m.id, text);
+        if (!saved.includes(m.id)) saved.push(m.id);
+        if (own) return `Saved: “${own}”.`;
+        if (!state) return "Saved as a suggestion; the user confirms it in Memory before it is used.";
+        if (!asks.includes(m.id)) asks.push(m.id);
+        throw new NotAttempted("Not saved yet: the user did not say this themselves. They are asked right below your reply whether to keep it, so do not say that it is saved.");
       },
     };
     const recallTool: Tool<z.infer<typeof search>> = {
@@ -259,11 +257,10 @@ export class PlatformChat {
         declare({ tool: m.status, permissions: ["mail.read"], cost: "$0", perDay: A.email_status }),
       );
     }
-    const state = this.state;
     const zone = () => state?.zone(t.account);
     if (state) abilities.push(declare({ tool: timezoneTool({ account: t.account, state, tainted: () => web.tainted, now: this.now, changed: (z) => this.work?.rezone(t.account, z) }), permissions: ["tenant.settings"], cost: "$0", perDay: ALLOWANCES.set_timezone }));
     if (this.phones) {
-      const p = phoneTools({ link: this.phones.of(t.account), web, said, zone, now: this.now });
+      const p = phoneTools({ link: this.phones.of(t.account), web, said: said.map((m) => m.text), zone, now: this.now });
       abilities.push(
         declare({ tool: p.setup, permissions: ["tenant.iphone"], cost: "$0", perDay: ALLOWANCES.iphone_setup }),
         declare({ tool: p.act, permissions: ["tenant.iphone"], cost: "$0", perDay: ALLOWANCES.iphone_do }),
@@ -447,6 +444,14 @@ export class PlatformChat {
         return { reply, limited: "attachment" };
       }
       mine = store("user", [text, ...marks.filter((m) => m !== "[voice note]")].filter(Boolean).join(" "));
+      // The answer to "Should I remember this?" is this message or none. No model is needed for a yes (E-1449).
+      const asked = bg ? undefined : this.state?.get(account, "ask");
+      if (asked) this.state!.set(account, "ask", null);
+      if (Array.isArray(asked) && !images.length && !fileTexts.length && plainYes(text)) {
+        const kept = asked.filter((id: string) => t.confirm(id, turnStart)).map((id: string) => t.memory(id)!);
+        const reply = kept.map((m) => `Saved: “${m.text}”.`).join("\n");
+        if (reply) { store("assistant", reply); return { reply, memorySaved: kept.map((m) => m.id) }; }
+      }
       const style = bg ? { saved: [], now: [] } : learnStyle(t, text);
       const r = t.recall(bg ? bg.said : text, { now: this.now() });
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
@@ -465,7 +470,7 @@ export class PlatformChat {
         { role: "user", text: `${lateNote(o.waited, turnStart)}${quoteNote(o.quoted)}${text || "(The user sent only the attachment.)"}`, ...(images.length ? { images } : {}) },
       ];
       const MAX_OUT = 2000; // a report goes out as make_document's argument, so the reply allowance must fit one
-      const saved: string[] = [];
+      const saved: string[] = [], asks: string[] = []; // asks: saved only if the person says yes to it
       const web = new WebTurn(bg ? bg.said : text, [...context, ...history.map((m) => m.text)].join("\n"));
       // A picture or a file can carry instructions too: from here the web rules apply (no planted memories or reminders).
       if (images.length || fileTexts.length) web.tainted = true;
@@ -478,7 +483,7 @@ export class PlatformChat {
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [text, ...history.filter((m) => m.role === "user").map((m) => m.text)], Boolean(bg), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since);
+        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], Boolean(bg), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks);
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account);
       const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
@@ -639,6 +644,11 @@ export class PlatformChat {
         if (done) reply = `${done}\n\nI couldn't finish the rest of your message. Send me what's missing and I'll do it.`;
       }
       reply = withoutHandles(reply, steps).slice(0, 6000);
+      if (asks.length) {
+        const notes = asks.map((id) => t.memory(id)!.text);
+        if (!previews.length) this.state!.set(account, "ask", asks);
+        previews.push(previews.length ? notRemembered(notes) : askToRemember(notes));
+      }
       if (!reply && !previews.length) return refuse("no-answer");
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = [reply, ...previews].filter(Boolean).join("\n\n");

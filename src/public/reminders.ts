@@ -7,8 +7,8 @@ import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { sayWhen } from "./clock.ts";
 import { aside } from "./closing.ts";
-import { inUsersWords } from "./conversation.ts";
 import type { JobQueue } from "./jobs.ts";
+import { inUsersWords } from "./own-words.ts";
 
 export const REMINDER_KIND = "reminder";
 export interface ReminderPayload { text: string }
