@@ -228,6 +228,8 @@ export interface TaskOptions {
   askedFor?: string;
   /** The message asks for exactly what one tool does: that call is made before any model is asked (ADR-0378). */
   firstCall?: FirstCall;
+  /** Holds what an answer quotes against its source, the lines of a song (ADR-0378), and gives it back put right. */
+  checkAnswer?: (answer: string) => CheckedAnswer;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -243,6 +245,8 @@ export interface FirstCall {
   /** What is said when neither the call nor the model came to a finished reply. */
   otherwise: string;
 }
+/** `nudge`: what is sent back to the model, once; `note`: what he is told when the answer still says it. */
+export interface CheckedAnswer { text: string; nudge?: string; note?: string }
 /** Model calls such a task may take when the first call did not settle it. */
 const FIRST_CALL_TRIES = 3;
 
@@ -1308,7 +1312,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
         const partial = pieces.join("") + (keep ? r.text : "");
-        const answer = unfinished && partial.trim() ? UNFINISHED + partial : partial;
+        const wrote = unfinished && partial.trim() ? UNFINISHED + partial : partial;
+        const quoted = keep ? opts.checkAnswer?.(wrote) : undefined;
+        const answer = quoted?.text ?? wrote;
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
         const progress = `${freshSteps}/${plan?.steps.filter((s) => !OPEN_STATUSES.has(s.status)).length ?? 0}`;
@@ -1322,6 +1328,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? (aboutPast || (asksMore(objective) && !asksForWork(userText)) ? CLAIM_ASKED_NUDGE : CLAIM_NUDGE)
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
+          : quoted?.nudge ? quoted.nudge
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
@@ -1423,7 +1430,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (nudgeWith) {
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
-          newMessages.push(candidateProblem ? { ...assistant, internal: true } : held ?? assistant);
+          newMessages.push(candidateProblem || nudgeWith === quoted?.nudge ? { ...assistant, internal: true } : held ?? assistant);
           draft = answer;
           draftBy = r;
           pieces.length = 0;
@@ -1438,6 +1445,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         const written = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
+        const unsung = opts.checkAnswer?.(written).note;
+        if (unsung) notices.push(unsung);
         const proposed = unopenedOut(written);
         if (proposed !== written) notices.push("An address the answer named was never opened in this task, so it was left out.");
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
@@ -1457,7 +1466,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const said = withDownloads(problem ? told(problem) : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
+        if (keep) newMessages.push(problem || note || answer !== wrote || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) {

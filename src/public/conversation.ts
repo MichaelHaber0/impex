@@ -4,7 +4,7 @@
 import { z } from "zod";
 import type { AdapterRequest, ChatMessage, ImagePart, ProviderAdapter, ProviderId, ToolCall } from "../models/types.ts";
 import { calculate } from "../tools/builtin/calculate.ts";
-import { linkIn, songCall, SongDesk, songTool, withoutLink } from "../tools/builtin/song.ts";
+import { linkIn, songCall, songCheck, SongDesk, songTool, withoutLink } from "../tools/builtin/song.ts";
 import type { Tool } from "../tools/registry.ts";
 import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
 import type { Control } from "./control.ts";
@@ -448,6 +448,10 @@ export class PlatformChat {
         usedTools = true;
         if (!out.isError && out.answer) reply = spoken(out.answer);
       }
+      // Lines of a song a model quotes are held against the song (E-1539); one that is not in it goes back to the model once.
+      const since = Date.now();
+      const checked = (answer: string) => songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since }, Date.now());
+      let held = "";
       let answered = false; // a model answered in this turn: the message's one request is spent
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
@@ -553,7 +557,15 @@ export class PlatformChat {
         answered = true;
         model = choice.candidate.model;
         const calls: ToolCall[] = plainOnly ? [] : res.toolCalls ?? [];
-        if (!calls.length) { if (!only) reply = res.text.trim(); break; }
+        if (!calls.length) {
+          if (only) break;
+          reply = res.text.trim();
+          const back = held ? undefined : checked(reply).nudge;
+          if (!back) break;
+          held = reply;
+          messages.push({ role: "assistant", text: reply }, { role: "user", text: back });
+          continue;
+        }
         usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
         let found = "";
@@ -564,6 +576,11 @@ export class PlatformChat {
         reply = only ? found : res.text.trim();
       }
       if (only && !reply) reply = only.otherwise;
+      if (!only) {
+        const last = checked(reply.length < held.length / 3 ? held : reply); // no answer came to that, or only an excuse
+        reply = last.text;
+        if (last.note) notes.push(last.note);
+      }
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };

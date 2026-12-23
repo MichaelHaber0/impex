@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LINES, ownersLine, publicLine } from "./both-lines.ts";
-import { BALL_GAME, musicServices, type Services } from "./song-services.ts";
+import { BALL_GAME, DAISY, musicServices, type Services } from "./song-services.ts";
 
 const SONGS = [
   { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 },
@@ -49,6 +49,41 @@ for (const [line, run] of LINES) {
       assert.match(await ask(`finish the lyrics ${typed}`), /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “I don't care if I never get back”/);
       assert.equal(calls.length, 1, "one model call, for the spelling only");
     }, web(musicServices({ songs: SONGS, only: /peanuts/ })));
+  });
+
+  // Live on the public line, 2026-12-23: a card "with a line from daisy bell" came back with a line nobody ever sang (E-1539).
+  const DAISY_BELL = musicServices({ songs: [{ title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 6 }] });
+  const look = { calls: [{ name: "find_song", input: { words: "daisy bell", want: "lyrics" } }] };
+  const card = (l: string) => ({ text: `Happy birthday, Mom!\n\n"${l}"\n\nLove, Sam` });
+  const invented = "Daisy, Daisy, give me your hand, do you love me? I said yes";
+  const asked = "write a short birthday card for my mom with a line from daisy bell";
+
+  test(`${line}: a made-up line in a longer text goes back once, with the song's own line in hand`, async () => {
+    await run([look, card(invented), card("Daisy, Daisy, give me your answer, do")], async (ask, calls) => {
+      assert.equal(await ask(asked), card("Daisy, Daisy, give me your answer, do").text);
+      assert.equal(calls.length, 3);
+      const back = calls[2]!.messages.at(-1)!;
+      assert.equal(back.role, "user");
+      assert.match(back.text, /“Daisy, Daisy, give me your hand, do you love me\? I said yes” is not in the words of “Daisy Bell” by The Bicycles\..*word for word.*“Daisy, Daisy, give me your answer, do”/s);
+    }, web(DAISY_BELL));
+  });
+
+  test(`${line}: a line that stays made up is said to be no line of the song, a half-remembered one is put right without a model`, async () => {
+    await run([look, card(invented), card(invented)], async (ask) => {
+      assert.match(await ask(asked), /^Happy birthday, Mom!.*“Daisy, Daisy, give me your hand, do you love me\? I said yes” is my own wording, not a line of “Daisy Bell”\./s);
+    }, web(DAISY_BELL));
+    await run([look, card("I'm half crazy over the love of you")], async (ask, calls) => {
+      assert.equal(await ask(asked), card("I'm half crazy all for the love of you").text);
+      assert.equal(calls.length, 2);
+    }, web(DAISY_BELL));
+  });
+
+  test(`${line}: a line quoted without any lookup goes back to be checked`, async () => {
+    const meaning = (l: string) => ({ text: `The line "${l}" is about a couple too poor for a carriage.` });
+    await run([meaning("they rode away on wheels of silver"), look, meaning("I can't afford a carriage")], async (ask, calls) => {
+      assert.equal(await ask("what does the song daisy bell mean"), meaning("I can't afford a carriage").text);
+      assert.match(calls[1]!.messages.at(-1)!.text, /“they rode away on wheels of silver” was not checked against the song\. Call find_song/);
+    }, web(DAISY_BELL));
   });
 
   test(`${line}: other messages still go to a model with its usual tools`, async () => {

@@ -76,7 +76,7 @@ import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
-import { SONG_DESCRIPTION, SONG_GROUP, songCall, SongDesk, songTool } from "./tools/builtin/song.ts";
+import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool } from "./tools/builtin/song.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -1524,6 +1524,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     grants, // IMPEX may edit its own memory without asking
     autonomy,
     firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()),
+    checkAnswer: ({ sessionId, ...m }) => songCheck(songs, sessionId, m, now()),
     preload: (objective) => groupsFor(objective, tools.groups()),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { createPlatform } from "../../src/public/platform.ts";
+import { plainNotes } from "../../src/shared/plain-notes.ts";
 import { testApp } from "./helpers.ts";
 
 /** What a scripted model answers: words, or tool calls. */
@@ -33,7 +34,7 @@ export const ownersLine: Line = async (script, body, o = {}) => {
       const before = groq.calls.length;
       const r = await app.orchestrator.handle(session, text, w.spoken ? { spoken: true } : {});
       calls.push(...groq.calls.slice(before).map(seen));
-      return r.text;
+      return [r.text, plainNotes(r.notices)].filter(Boolean).join("\n\n"); // as every chat shows it
     }, calls);
   } finally { stub.mock.restore(); }
 };

@@ -75,6 +75,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Mocked only (stub `fetch` playing Groq's free tier); not run live on Groq.
 
 ## Agent loop, planning and evidence
+- Common sense on both lines (ADR-0379, E-1521..E-1538): a guess may decide what is looked up, opened or read, and the answer names it; it never
+  decides who gets a message or money or what is deleted, there IMPEX asks once. In code: typos in the words that choose tools, in control words
+  and in names (`src/shared/typos.ts`), "no" and "no i meant ..." about the last answer (`common-sense.ts`), messages sent while an answer is
+  being written, yes and no in other words (`yes-no.ts`), time zones as people say them (`zones.ts`), closest names for a file, app, list,
+  contact, connection or note that is not there, questions for approval in plain words with the reason (`approval.ts`), failures in plain words.
+  English word lists. Mocked, and nine live talks with free models in a container; not deployed.
 - Forwarded chat text (ADR-0286, E-456): a message forwarded into Telegram or WhatsApp is held in `inbox/attachments/` and never read as a command, an approval answer or Michael's request; the sandbox runs only on a patched Node (24.13.0 or 25.3.0+, E-454); a plan step that sends or posts something needs a successful non-read-only tool step before the model may mark it done (E-194). Mocked tests only.
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
@@ -134,6 +140,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`project-instructions.ts`, never untainted from a downloaded repo).
 
 ## Tools
+- Songs (ADR-0378, E-1520, E-1539, `find_song` in `src/tools/builtin/song.ts`, both lines): names a song from words in it, misspelled or half remembered, and
+  gives the next line out of the song's own text (Apple's and Deezer's search, LRCLIB; free, no key). The runtime looks it up before any model when
+  the message asks for just that; "continue" and "no" stay on the song. Six lines a song and conversation at most, then a link. Never a line from
+  memory: not found is said, and a line a model quotes in a longer answer (a card, a caption) is held against the song (`src/shared/song-quotes.ts`). Measured live from a container (`docs/evals/song-lookup-2026-12-22.md`); not deployed.
 - Capability registry, adapters, teams, strategy, PC scopes (ADR-0250..0253, mocked): `capabilities about "<need>"` ranks what exists and says use / connect / build an adapter / ask Michael; an adapter is a reviewed `node:`-only script tested in a Node permission sandbox and registered restricted (asks every run, revocable; only where self-written tools are allowed); `team` runs up to 8 owned parts in waves with a shared findings board and says "unproven" until 5 + 5 measured tasks; `data/strategy.jsonl` (counts only) nudges free-model order and gives estimates; the PC worker has six scopes (files, apps, input, screen, shell, browser) the owner turns off or on for a time by plain words.
 - Tool failures and prompt size (ADR-0215, mocked): anything a tool throws becomes its own words (never `[object Object]`, never a crash) cut at the answer cap; the always-sent tool specs are 13.8K characters (lists load with `schedule`, `delegate`/`team` with `delegation`), held by `test/unit/prompt-size.test.ts`; the server's first-call size is unmeasured (E-419).
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.

@@ -283,6 +283,32 @@
    "gaps": "Mocked only: /stop, steering and resume are not checked live. The emergency stop (a separate entry) was checked live on the PC and server on 2026-12-13."
   },
   {
+   "id": "common-sense",
+   "area": "agent",
+   "name": "Reading what people most likely mean: typos, mixed-up names, \"no\", \"continue\", yes in other words (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/common-sense.ts",
+    "src/shared/typos.ts",
+    "src/shared/yes-no.ts",
+    "src/shared/zones.ts",
+    "src/shared/approval.ts",
+    "src/governor-recipients.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/common-sense.test.ts",
+     "test/unit/typos.test.ts",
+     "test/unit/names.test.ts",
+     "test/unit/yes-no.test.ts",
+     "test/unit/chat-orders.test.ts",
+     "test/unit/approval-question.test.ts",
+     "test/unit/missing-names.test.ts"
+    ]
+   },
+   "gaps": "The word lists are English. What a model makes of the instruction was seen in nine live talks with free keyless models, one run each (docs/evals/song-lookup-2026-12-22.md), which is no rate. Not yet on the PC, the server or a phone."
+  },
+  {
    "id": "subagent-delegate",
    "area": "agent",
    "name": "Sub-agent delegation and team coding (delegate, ultracode)",
@@ -342,6 +368,25 @@
     ]
    },
    "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json)."
+  },
+  {
+   "id": "song-lookup",
+   "area": "tools",
+   "name": "A song from words in it, misspelled or half remembered, and its next line, out of the song's own text (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/song.ts",
+    "src/shared/song-words.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/song-words.test.ts",
+     "test/unit/song-lookup.test.ts",
+     "test/unit/song-both-lines.test.ts",
+     "test/unit/song-quotes.test.ts"
+    ]
+   },
+   "gaps": "Measured against the real services from a container (docs/evals/song-lookup-2026-12-22.md), not yet from the server or by a real text. Apple answers about 20 questions a minute from one address."
   },
   {
    "id": "web-search-and-pages",

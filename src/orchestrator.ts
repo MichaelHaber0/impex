@@ -1,6 +1,6 @@
 import { runWithOrigin, saidIn } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
@@ -267,6 +267,8 @@ export interface OrchestratorOptions {
    * his own words by code (ADR-0378). `said`: what he wrote before it, oldest first; `answered`: IMPEX's last reply.
    */
   firstCall?: (m: { sessionId: string; text: string; said: readonly string[]; answered: string }) => FirstCall | undefined;
+  /** Holds the lines of a song in an answer against the song (ADR-0378). `since`: when he wrote. */
+  checkAnswer?: (m: { sessionId: string; asked: string; answer: string; since: number }) => CheckedAnswer;
   now?: () => number;
 }
 
@@ -391,6 +393,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const ultra = Boolean(h.ultracode) || modes.ultracode;
       const deep = Boolean(h.deepcode) || modes.deepcode;
       const autonomy = autonomyNow();
+      const since = (opts.now ?? Date.now)();
       const previous = lastTasks.get(session.id);
       const taskStart = lastTaskStart(session.messages);
       const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep ? undefined : firstCallFor(session, text, h.talk);
@@ -506,6 +509,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(firstCall ? { firstCall } : {}),
+          ...(opts.checkAnswer ? { checkAnswer: (answer: string) => opts.checkAnswer!({ sessionId: h.talk ?? session.id, asked: continuing ? `${objective}\n${text}` : text, answer, since }) } : {}),
           ...(afterStop ? { afterStop: true } : {}),
           ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
           ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : {}),

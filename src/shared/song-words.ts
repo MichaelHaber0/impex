@@ -40,6 +40,9 @@ const OUT_OF_ONE = /\b(?:the|a|an|one|two|three|\d+|few|some|first|last|next|ope
 const TO_PLAY = /\b(?:play(?:s|ed|ing|lists?)?|spotify|volume|queue|pause|skip|download\w*|mp3|record\w*|upload\w*)\b/i;
 const TO_WRITE = /\b(?:writ(?:e|ing)|compose|make\s+up|rap|rhym\w+|rewrite|parody)\b/i;
 
+/** The message says itself that it is about a song there is: not a Bible verse, a line of a file, or a song to write. */
+export const saysSong = (text: string): boolean => says(text, /\b(?:lyrics?|songs?|chorus|sings?|sang|sung|singer)\b/i) && !TO_PLAY.test(text) && (!TO_WRITE.test(text) || OUT_OF_ONE.test(text));
+
 /**
  * Whether the song tool should be at hand for a message: it is about a song, or it is a bare line that asks nothing and could be
  * out of one. Nothing is looked up because of this: what people write about their day looks like that too, and stays here.
@@ -158,7 +161,7 @@ const bare = (word: string): string => {
   const w = word.normalize("NFKD").replace(/[\p{M}'’`´]+/gu, "").toLowerCase();
   return SAME[w] ?? w;
 };
-const wordsOf = (text: string) => text.match(/[\p{L}\p{N}]+(?:['’`´][\p{L}]+)*/gu) ?? [];
+export const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}]+(?:['’`´][\p{L}]+)*/gu) ?? [];
 /** The letters of a text in one row: "every day" and "everyday" are the same then. */
 export const letters = (text: string): string => wordsOf(text).map(bare).join("");
 
@@ -197,24 +200,30 @@ function closest(asked: string, text: string): { slips: number; end: number } {
   return best;
 }
 
+/** The song in one row of letters, and for each word of it where it stands: in the row, and in which line. */
+function laidOut(lines: readonly string[]) {
+  let row = "";
+  const words: { from: number; to: number; line: number; start: number; end: number }[] = [];
+  lines.forEach((l, line) => {
+    for (const m of l.matchAll(/[\p{L}\p{N}]+(?:['’`´][\p{L}]+)*/gu)) {
+      const from = row.length;
+      row += bare(m[0]);
+      words.push({ from, to: row.length, line, start: m.index, end: m.index + m[0].length });
+    }
+  });
+  return { row, words };
+}
+
 /** Where in a song the words are, however they were spelled; undefined when there is nothing to compare. */
 export function hear(words: string, lines: readonly string[]): Heard | undefined {
   const asked = letters(words).slice(0, LONGEST_ASKED);
   if (!asked || !lines.length) return undefined;
-  // The song in one row of letters, and for each word of it where it ends, in which line, and what is left of that line.
-  let row = "";
-  const ends: { at: number; line: number; rest: string }[] = [];
-  lines.forEach((l, line) => {
-    for (const m of l.matchAll(/[\p{L}\p{N}]+(?:['’`´][\p{L}]+)*/gu)) {
-      row += bare(m[0]);
-      ends.push({ at: row.length, line, rest: l.slice(m.index + m[0].length).replace(/^[\s,;:.\-–—!?"”)]+/, "") });
-    }
-  });
+  const { row, words: all } = laidOut(lines);
   const place = (part: string) => {
     const c = closest(part, row);
     // The end falls in the middle of a word when that word was misspelled: the word it is in counts as said.
-    const end = ends.find((e) => e.at >= c.end - 1) ?? ends[ends.length - 1]!;
-    return { score: 1 - c.slips / part.length, line: end.line, rest: end.rest };
+    const last = all.find((w) => w.to >= c.end - 1) ?? all[all.length - 1]!;
+    return { score: 1 - c.slips / part.length, line: last.line, rest: lines[last.line]!.slice(last.end).replace(/^[\s,;:.\-–—!?"”)]+/, "") };
   };
   const whole = place(asked);
   // Two halves in the wrong order, or a line left out in between: each part on its own, the last one says where we are.
@@ -224,6 +233,34 @@ export function hear(words: string, lines: readonly string[]): Heard | undefined
   const total = each.reduce((n, e) => n + e.p.length, 0);
   const score = each.reduce((n, e) => n + e.h.score * e.p.length, 0) / total;
   return score > whole.score ? { ...each[each.length - 1]!.h, score } : whole;
+}
+
+const backwards = (s: string) => s.split("").reverse().join("");
+/**
+ * The song's own words for a line somebody half remembers, and how close the two are. Over a line end they are whole lines, with a
+ * stroke between them; of a line that is hardly touched nothing is taken.
+ */
+export function ownWords(line: string, lines: readonly string[]): { score: number; words: string } | undefined {
+  const asked = letters(line).slice(0, LONGEST_ASKED);
+  if (!asked || !lines.length) return undefined;
+  const { row, words } = laidOut(lines);
+  const there = closest(asked, row);
+  // Where that stretch starts: the same search from its end backwards, no further than a stretch of that length can reach.
+  const near = row.slice(Math.max(0, there.end - Math.ceil(asked.length * 1.5) - 8), there.end);
+  const start = there.end - closest(backwards(asked), backwards(near)).end;
+  const inside = words.filter((w) => Math.min(w.to, there.end) - Math.max(w.from, start) >= (w.to - w.from) / 2);
+  const parts = [...new Set(inside.map((w) => w.line))].map((l) => {
+    const of = words.filter((w) => w.line === l);
+    const size = (list: typeof words) => list.reduce((n, w) => n + w.to - w.from, 0);
+    // "Give me your answer true": the slips stand for the few letters that are left of the line.
+    const left = of.filter((w) => w.from >= there.end), before = of.filter((w) => w.to <= start);
+    const said = of.filter((w) => inside.includes(w) || size(left) <= there.slips && left.includes(w) || size(before) <= there.slips && before.includes(w));
+    return { share: size(said) / size(of), all: of, said, text: lines[l]! };
+  });
+  const cut = (p: (typeof parts)[number], list: typeof words) => p.text.slice(list[0]!.start, list[list.length - 1]!.end);
+  const whole = parts.length > 1 ? parts.filter((p) => p.share >= 0.5) : [];
+  const own = whole.length ? whole.map((p) => cut(p, p.all)).join(" / ") : parts.length ? cut(parts[0]!, parts[0]!.share >= 0.85 ? parts[0]!.all : parts[0]!.said) : "";
+  return own ? { score: 1 - there.slips / asked.length, words: own } : undefined;
 }
 
 /**

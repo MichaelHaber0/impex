@@ -6,7 +6,8 @@
 // QUOTED lines of the song it is about.
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
-import { enough, fits, hear, letters, songAsk, songFollowUp, songLines, surely, type Heard, type SongAsk } from "../../shared/song-words.ts";
+import { checkLines } from "../../shared/song-quotes.ts";
+import { enough, fits, hear, letters, ownWords, songAsk, songFollowUp, songLines, surely, type Heard, type SongAsk } from "../../shared/song-words.ts";
 import { mended, slips } from "../../shared/typos.ts";
 import { readCapped } from "./fetch-url.ts";
 
@@ -20,6 +21,8 @@ const MAX_BYTES = 3 * 1024 * 1024;
 const CHECKED = 6;
 const VERSIONS = 8;
 const QUOTED = 6;
+/** Replies about songs that are remembered in a conversation: what they quoted may be quoted again. */
+const TOLD = 12;
 /** Conversations whose song is remembered. Each holds a few lyrics texts, and the public line has 180 MB for everything. */
 const REMEMBERED = 100;
 
@@ -42,8 +45,9 @@ export interface SongPlace extends Song {
   not: Rejected[];
   /** It was asked for by its title. */
   byTitle?: boolean;
-  /** The last reply about it. */
+  /** The last reply about it, and those before it, about other songs too. */
   answer?: string;
+  told?: string[];
   at: number;
 }
 interface Match extends Candidate { lines: string[]; score: number; line: number; rest: string }
@@ -59,8 +63,9 @@ export class SongDesk {
     return p;
   }
   put(conversation: string, place: SongPlace): void {
+    const told = [...(this.places.get(conversation)?.told ?? []), place.answer ?? ""].slice(-TOLD);
     this.places.delete(conversation);
-    this.places.set(conversation, place);
+    this.places.set(conversation, { ...place, told });
     if (this.places.size > REMEMBERED) this.places.delete(this.places.keys().next().value as string);
   }
 }
@@ -408,6 +413,29 @@ export function songCall(desk: SongDesk, conversation: string, m: { text: string
   }
   const ask = songAsk(m.text, m.said);
   return ask && { name: "find_song", input: ask, otherwise: NO_SONG };
+}
+
+/**
+ * An answer a model wrote, with the lines it quotes held against the song that was looked up since `since` (E-1539). A
+ * half-remembered line gets the song's own words right here. `nudge` goes back to the model, once; `note` is what the person reads
+ * when words that are not the song's are still in it.
+ */
+export function songCheck(desk: SongDesk, conversation: string, m: { asked: string; answer: string; since: number }, now: number): { text: string; nudge?: string; note?: string } {
+  const last = desk.get(conversation, now), song = last && last.at >= m.since ? last : undefined;
+  const c = checkLines({ asked: m.asked, answer: m.answer, lines: song?.lines ?? [], known: [m.asked, ...(last?.told ?? []), ...(last?.lines ?? [])] });
+  if (!c.wrong.length && !c.missing) return { text: c.text };
+  const said = c.wrong.map(quote).join(" and "), [is, line, it] = c.wrong.length > 1 ? ["are", "lines", "them"] : ["is", "line", "it"];
+  if (!song) return {
+    text: c.text,
+    nudge: `[IMPEX check] ${said} ${is === "is" ? "was" : "were"} not checked against the song. Call find_song with ${it}, then write the whole answer again with the words it gives you, or without the ${line}.`,
+    note: `I could not check ${said} against the song, so the words may not be exact.`,
+  };
+  const own = (c.wrong[0] && ownWords(c.wrong[0], song.lines)?.words) || refrain(song.lines) || song.lines[0]!;
+  return {
+    text: c.text,
+    nudge: `[IMPEX check] ${said ? `${said} ${is} not in the words of ${named(song)}.` : `A line of ${named(song)} was asked for, and there is none in your answer.`} Write the whole answer again with a line of the song, word for word: one that find_song gave you, or ${quote(own)}. Put no words of your own in quotation marks.`,
+    note: said ? `${said} ${is} my own wording, not ${is === "is" ? "a line" : "lines"} of “${song.title}”.` : `There is no line of “${song.title}” in this.`,
+  };
 }
 
 /** What a model is told when the words were not found: what it may still do, and what it may not. */
