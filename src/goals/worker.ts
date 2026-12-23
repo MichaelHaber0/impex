@@ -14,7 +14,7 @@ import { callChanges, type StepRecord } from "../brain/agent.ts";
 import type { IncompleteReason } from "../brain/completion.ts";
 import { renderPlan } from "../brain/plan.ts";
 import { fetchedBefore } from "../brain/verifier.ts";
-import { acceptanceVerdict, AUDIT_GOES_ON, auditPrompt, auditVerdict, briefFiles, discoverDocs, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, writtenDocs } from "./acceptance.ts";
+import { acceptanceVerdict, AUDIT_GOES_ON, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, stillToCheck, writtenDocs } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -218,8 +218,8 @@ export interface GoalRunOptions {
   now?: () => number;
 }
 
-/** What an independent audit came to: the ticks it refuted (none: it found nothing wrong), or why it says nothing (E-1439). */
-type Audit = { costUsd?: number } & ({ refuted: Refuted[] } | { missed: string; tooLittle?: true; goesOn?: true; retryAfterMs?: number; unnamed?: number });
+/** What an independent audit came to: the ticks it refuted (none: it found nothing wrong; `all`: it settled every one), or why it says nothing (E-1439). */
+type Audit = { costUsd?: number } & ({ refuted: Refuted[]; all: boolean } | { missed: string; tooLittle?: true; goesOn?: true; retryAfterMs?: number; unnamed?: number });
 const AUDIT_LIMIT_MIN = 30;
 
 /**
@@ -246,9 +246,9 @@ function dropCopies(app: App): void {
  * The independent audit of a "done" claim (acceptance.ts): a session of its own that tries to refute the ticks with tools. It can
  * only reopen items. An audit that fails to run, that looked at fewer than three things or that gives no verdict on every item is no
  * audit: it says why. One that was cut off goes on in its own conversation (`goal.claim.audit`), so what it proved stays proved
- * (E-1562, E-1563). `items`: the ticks it is to refute.
+ * (E-1562, E-1563). `open`: the ticks it is to refute; an audit after the first is asked for those only (E-1569).
  */
-async function runAudit(app: App, goal: Goal, files: readonly string[], items: readonly string[], projects: readonly Workspace[], signal: AbortSignal): Promise<Audit> {
+async function runAudit(app: App, goal: Goal, files: readonly string[], open: readonly Refuted[], projects: readonly Workspace[], signal: AbortSignal): Promise<Audit> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), AUDIT_LIMIT_MIN * 60_000);
   timer.unref?.();
@@ -261,17 +261,17 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], items: r
     if (!cut) app.goals.update(goal.id, { claim: { report: goal.claim?.report ?? "", audit: session.id, copies } });
     const named = files.map((f) => { const at = inWorkspaceOf(f, projects); return at ? `${at.rel} in the workspace ${copies[at.ws.id] ?? at.ws.id} (workspace_read)` : f; });
     const before = looks(stepsIn(app, session.messages));
-    const r = await app.orchestrator.handle(session, cut ? AUDIT_GOES_ON : auditPrompt(goal.title, named, Object.values(copies)), {
+    const r = await app.orchestrator.handle(session, cut ? AUDIT_GOES_ON : auditPrompt(goal.title, named, Object.values(copies), goal.confirmed?.length || open.some((o) => o.found) ? open : []), {
       signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"`, ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r.steps ?? []);
     const costUsd = r.costUsd;
     if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return { missed: "it looked at too little to count", tooLittle: true, costUsd }; }
-    const verdict = auditVerdict(r.text, items);
-    if (verdict?.failed.length) return { refuted: verdict.failed, costUsd };
-    if (verdict && !verdict.unnamed && (verdict.checked ?? items.length) >= items.length) return { refuted: [], costUsd };
-    app.logger.warn("goal_audit_no_verdict", { goal: goal.id, status: r.status, ...(verdict ?? {}), items: items.length });
-    const missed = !verdict ? "it ended with no verdict" : verdict.unnamed ? `it says ${verdict.unnamed} item(s) failed and not which` : `it settled only ${verdict.checked} of the ${items.length} items`;
+    const verdict = auditVerdict(r.text, open.map((o) => o.item));
+    if (verdict?.failed.length) return { refuted: verdict.failed, all: (verdict.checked ?? 0) >= open.length, costUsd };
+    if (verdict && !verdict.unnamed && (verdict.checked ?? open.length) >= open.length) return { refuted: [], all: true, costUsd };
+    app.logger.warn("goal_audit_no_verdict", { goal: goal.id, status: r.status, unnamed: verdict?.unnamed, checked: verdict?.checked, items: open.length });
+    const missed = !verdict ? "it ended with no verdict" : verdict.unnamed ? `it says ${verdict.unnamed} item(s) failed and not which` : `it settled only ${verdict.checked} of the ${open.length} items`;
     return { missed, goesOn: true, costUsd, ...(verdict?.unnamed ? { unnamed: verdict.unnamed } : {}) };
   } catch (e) {
     app.logger.warn("goal_audit_failed", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
@@ -315,15 +315,15 @@ function recordOf(app: App, goal: Goal, messages: readonly ChatMessage[]): Requi
   };
 }
 
-/** Where this goal's files are: IMPEX's own folder and workspace folder, and every project workspace it worked in (E-1436). */
-function placesOf(app: App, did: readonly Deed[]): ReturnType<typeof diskReaders> & { workspaces: Workspace[]; folders: string[]; given: (p: string) => boolean } {
+/** The folder that everything IMPEX does shares, and where a goal's files are: there, in IMPEX's own folder, and in every project workspace it worked in (E-1436). */
+const sharedFolder = () => path.join(process.cwd(), "workspace");
+function placesOf(app: App, did: readonly Deed[]): ReturnType<typeof diskReaders> & { workspaces: Workspace[]; given: (p: string) => boolean } {
   const workspaces = workspacesOf(did).flatMap((id) => { try { const ws = app.workspaces.get(id); return ws ? [ws] : []; } catch { return []; } });
-  const folders = [path.join(process.cwd(), "workspace"), ...workspaces.map((w) => w.filesDir)];
-  const readers = diskReaders([process.cwd(), ...folders]);
+  const readers = diskReaders([process.cwd(), sharedFolder(), ...workspaces.map((w) => w.filesDir)]);
   // "... the requirements: lessons and a README.md" names the README to write, not the one of IMPEX's own folder (E-1435).
   const ownReadme = path.join(process.cwd(), "readme.md").toLowerCase();
   const given = (p: string) => { const f = readers.locate(p); return f !== undefined && path.resolve(f).toLowerCase() !== ownReadme; };
-  return { ...readers, workspaces, folders, given };
+  return { ...readers, workspaces, given };
 }
 const wrotePaths = (did: readonly Deed[]): string[] => did.flatMap((d) => [d.input.path, d.input.file_path, d.input.file, d.input.filename, d.input.save_as, d.input.to].filter((p): p is string => Boolean(p)));
 
@@ -494,7 +494,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   const steps = [...before, ...(reply.steps ?? [])];
   // The acceptance gate (G-01/G-05): "done" with an open box in a checklist the goal wrote, or with a specification file
   // never turned into a checklist, is not done. The refusal goes to the next session in its notes.
-  const docs = mergeDocs(app.goals.get(goal.id)?.docs, writtenDocs(steps));
+  const docs = mergeDocs(app.goals.get(goal.id)?.docs, [...writtenDocs(steps), ...namedDocs(discoverDocs([sharedFolder()], Date.parse(goal.createdAt), [app.workspaceOutputs]), steps)]);
   let refusal = "";
   if (reply.refused) {
     // The report said something no tool result of the goal shows, so its words are not the goal's notes: what was noted before
@@ -503,13 +503,14 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     refusal = `${NOT_ACCEPTED} and not kept: ${reply.refused} Say only what a tool result shows. If something you said is not done yet, do it with the tool first.`;
   } else if (out.why) refusal = `\n\nYour "GOAL: done" does not count yet: ${out.why}.`;
   let audits = app.goals.get(goal.id)?.audits ?? 0;
-  let unproven = app.goals.get(goal.id)?.unproven;
+  let { unproven, confirmed } = app.goals.get(goal.id) ?? {};
   // E-1439: audits in a row that could not run to their end, and what he is told when the goal ends without one.
   let misses = app.goals.get(goal.id)?.auditMisses ?? 0;
   let unchecked = "";
-  const notProven = (list: readonly string[]) => {
-    refusal = `\n\nNot verified: the independent audit refuted ${list.length} claim(s) and no audit has cleared them since: ${list.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}.`;
-    out = { ...out, state: "blocked", needs: `Work sessions finished, but ${list.length} claim(s) the independent audit refuted were ticked again without a passing audit (${list.slice(0, 4).map((t) => t.slice(0, 60)).join("; ")}). They are not proven.` };
+  const notProven = (list: readonly Refuted[]) => {
+    refusal = `\n\nNot verified: the independent audit refuted ${list.length} claim(s) and no audit has cleared them since: ${list.slice(0, 6).map((r) => `"${r.item.slice(0, 80)}"`).join("; ")}.`;
+    const what = list.slice(0, 4).map((r) => `${r.item.slice(0, 60)}${r.found ? `: ${oneLine(r.found, 160)}` : ""}`);
+    out = { ...out, state: "blocked", needs: `Work sessions finished, but ${list.length} claim(s) the independent audit refuted were ticked again without a passing audit (${what.join("; ")}). They are not proven.` };
     app.logger.info("goal_done_unproven", { goal: goal.id, round, unproven: list.length });
   };
   const nowRecord = recordOf(app, { ...goal, ...record }, session.messages);
@@ -531,7 +532,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     app.logger.info("goal_done_program_unexercised", { goal: goal.id, round, refusals: programRefusals });
   }
   if (out.state === "done") {
-    const found = discoverDocs(places.folders, Date.parse(goal.createdAt));
+    const found = discoverDocs(places.workspaces.map((w) => w.filesDir), Date.parse(goal.createdAt));
     // A project opened only in this session may hold the brief too: a file older than the goal, which the goal did not write.
     const older = (p: string) => { try { return places.given(p) && fs.statSync(places.locate(p)!).mtimeMs < Date.parse(goal.createdAt); } catch { return false; } };
     const briefs = mergeDocs(specs, briefFiles(goal.objective, wrotePaths(nowRecord.did), older));
@@ -547,10 +548,11 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     } else if (verdict.checklists?.length) {
       // Every box is ticked and the checklist covers the brief: now someone who did not do the work tries to refute the ticks.
       const files = verdict.checklists.map((f) => places.locate(f) ?? f);
+      const open = stillToCheck(verdict.items ?? [], confirmed ?? [], unproven ?? []);
       // On the disk before it starts: whatever cuts it off, the next start goes on with the audit and not with the work (E-1562).
       app.goals.update(goal.id, { claim: { ...claim, report: out.report }, rounds, costUsd, docs, ...(program ? { program } : {}), ...nowRecord, ...(plan ? { plan } : {}), phase: "testing" });
       const stops = stopsOf(app, goal.id, opts.haltPollMs);
-      const audit = await withLogContext({ goal: goal.id, audit: audits + 1 }, () => runAudit(app, app.goals.get(goal.id)!, files, verdict.items ?? [], places.workspaces, AbortSignal.any([opts.signal, stops.signal]))).finally(stops.end);
+      const audit = await withLogContext({ goal: goal.id, audit: audits + 1 }, () => runAudit(app, app.goals.get(goal.id)!, files, open, places.workspaces, AbortSignal.any([opts.signal, stops.signal]))).finally(stops.end);
       if (opts.signal.aborted || stops.signal.aborted) return cutOffHere();
       costUsd += audit.costUsd ?? 0;
       if ("missed" in audit) {
@@ -573,7 +575,8 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
         const failed = audit.refuted.map((r) => r.item);
         audits += 1;
         misses = 0;
-        unproven = failed;
+        confirmed = confirmedAfter(confirmed ?? [], open, audit.refuted, audit.all);
+        unproven = audit.refuted.map((r) => ({ item: oneLine(r.item, 300), found: oneLine(r.found, 400) }));
         if (failed.length) {
           for (const f of files) {
             const text = places.read(f);
@@ -602,7 +605,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     app.logger.info("goal_done_not_accepted", { goal: goal.id, round, refusals });
   }
   const base = {
-    ...settled, claim: undefined, rounds, costUsd, errors: 0, docs, audits, unproven, auditMisses: misses || undefined, ...(program ? { program } : {}), programRefusals, refusals,
+    ...settled, claim: undefined, rounds, costUsd, errors: 0, docs, audits, unproven, confirmed, auditMisses: misses || undefined, ...(program ? { program } : {}), programRefusals, refusals,
     ...nowRecord, ...(plan ? { plan } : {}),
     notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES),
   };
@@ -618,7 +621,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     const report = [out.report || "Done.", unchecked, handed.note].filter(Boolean).join("\n\n");
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
     const told = tell(`Goal finished: ${goal.title}`, report, session.id, [...new Set([...filesIn(out.report ?? ""), ...handed.files])], { category: "mission", priority: "normal" });
-    app.goals.update(goal.id, { ...base, notes: clipEnd(report, MAX_NOTES), did: undefined, read: undefined, plan: undefined, status: "done" }); // finished: its record is the conversation
+    app.goals.update(goal.id, { ...base, notes: clipEnd(report, MAX_NOTES), did: undefined, read: undefined, plan: undefined, confirmed: undefined, status: "done" }); // finished: its record is the conversation
     app.goals.note(goal.id, "completed");
     await told;
   } else if (out.state === "blocked") {

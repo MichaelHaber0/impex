@@ -6,6 +6,7 @@ import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Plan } from "../brain/plan.ts";
+import type { Refuted } from "./acceptance.ts";
 import type { Deed } from "./record.ts";
 
 export const GOAL_STATUSES = ["active", "blocked", "done", "failed", "cancelled"] as const;
@@ -65,8 +66,10 @@ export interface Goal {
   specs?: string[];
   /** Independent audits of its "done" so far (at most MAX_AUDITS block it). */
   audits?: number;
-  /** What the last audit refuted. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
-  unproven?: string[];
+  /** What the last audit refuted, and what it found. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
+  unproven?: Refuted[];
+  /** The checklist items an audit has confirmed (acceptance.ts `confirmedAfter`): the next one settles the others (E-1569). */
+  confirmed?: string[];
   /** Audits in a row that could not run to their end (no model was free, out of time): they say nothing about the work (E-1439). */
   auditMisses?: number;
   /**
@@ -138,7 +141,10 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
   const backup = `${file}.bak`;
   const read = (f: string): Goal[] => {
     const data = JSON.parse(fs.readFileSync(f, "utf8")) as { goals?: Goal[] };
-    return Array.isArray(data.goals) ? data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string") : [];
+    const goals = Array.isArray(data.goals) ? data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string") : [];
+    // Up to 2026-12-22 a refuted item was kept without what was found.
+    for (const g of goals) if (g.unproven) g.unproven = (g.unproven as Array<Refuted | string>).map((r) => (typeof r === "string" ? { item: r, found: "" } : r));
+    return goals;
   };
   try {
     goals = read(file);
@@ -212,8 +218,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.faultSince;
       delete goal.paused;
       // A fresh allowance is one of checks too: a goal that ended because they were used up would end the same way at once, whatever
-      // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it.
-      if (!wasPausedOnly) for (const used of ["audits", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
+      // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it; what one confirmed is looked at again.
+      if (!wasPausedOnly) for (const used of ["audits", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
       // Something new from him is work again, also when only the last check was still to come (E-1562).
       if (goal.claim && (!wasPausedOnly || said?.trim())) { delete goal.claim; delete goal.cutOff; }
       Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });

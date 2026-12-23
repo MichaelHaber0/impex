@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acceptanceVerdict, checklistItems, auditVerdict, discoverDocs, diskReaders, mergeDocs, reopen, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
+import { acceptanceVerdict, checklistItems, auditVerdict, discoverDocs, diskReaders, MAX_AUDITS, mergeDocs, reopen, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -160,7 +160,7 @@ test("an audit that looked at nothing reopens nothing, and a goal whose audits a
 
   const spent = testApp({ gemini: [calc, { reply: "Done.\nGOAL: done" }] });
   const b = spent.app.goals.add({ title: "B", objective: "Build a small program and ship it", maxRounds: 4 });
-  spent.app.goals.update(b.id, { docs: [doc], audits: 2 });
+  spent.app.goals.update(b.id, { docs: [doc], audits: MAX_AUDITS });
   await runGoalRound(spent.app, spent.app.goals.get(b.id)!, { signal, restMs: 0 });
   assert.equal(spent.app.goals.get(b.id)!.status, "done");
 });
@@ -170,7 +170,7 @@ test("audits used up while the last one's refutations stand: 'done' is reported 
   fs.writeFileSync(doc, "## Acceptance\n- [x] Boss battles\n- [x] Pause menu\n");
   const { app } = testApp({ gemini: [calc, { reply: "Done.\nGOAL: done" }] });
   const g = app.goals.add({ title: "C", objective: "Build a small program and ship it", maxRounds: 4 });
-  app.goals.update(g.id, { docs: [doc], audits: 2, unproven: ["Boss battles"] });
+  app.goals.update(g.id, { docs: [doc], audits: MAX_AUDITS, unproven: [{ item: "Boss battles", found: "" }] });
   await runGoalRound(app, app.goals.get(g.id)!, { signal, restMs: 0 });
   const after = app.goals.get(g.id)!;
   assert.equal(after.status, "blocked");

@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { StepRecord } from "../../src/brain/agent.ts";
 import { unsettledActions } from "../../src/brain/evidence.ts";
 import { goalPrompt, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
+import { MAX_AUDITS } from "../../src/goals/acceptance.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { codeTools } from "../../src/tools/builtin/code.ts";
 import { fetchUrl } from "../../src/tools/builtin/fetch-url.ts";
@@ -342,7 +343,7 @@ test("E-1434: a goal he resumes after it stopped on its own checks gets those ch
   ]);
   const doc = path.join(tmp(), "acceptance.md");
   fs.writeFileSync(doc, "## Acceptance\n- [x] The lesson covers cooling\n");
-  k.app.goals.update(k.goal().id, { docs: [doc], audits: 2, unproven: ["The lesson covers cooling"], refusals: 4, programRefusals: 2, status: "blocked", needs: "Not proven." });
+  k.app.goals.update(k.goal().id, { docs: [doc], audits: MAX_AUDITS, unproven: [{ item: "The lesson covers cooling", found: "" }], refusals: 4, programRefusals: 2, status: "blocked", needs: "Not proven." });
   k.app.goals.resume(k.goal().id);
   const g = await k.round();
   assert.deepEqual([g.status, g.audits, g.unproven], ["done", 1, []], g.needs);
