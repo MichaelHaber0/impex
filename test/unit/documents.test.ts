@@ -66,6 +66,26 @@ test("write_document: .docx, .html, and .pdf through the browser; refuses other 
   await assert.rejects(noPdf!.run({ path: "y.pdf", content: MD }, ctx), /save as \.docx or \.html/);
 });
 
+test("write_document reads the file back and says so, so that nobody looks for a tool that can open it (E-1473)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-docs-"));
+  const twoPages = "%PDF-1.4\n1 0 obj << /Type /Pages /Count 2 >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page>> endobj";
+  const [tool] = documentTools({ workspace: dir, printPdf: async () => Buffer.from(twoPages) });
+  const ctx = { signal: new AbortController().signal } as never;
+  const write = async (name: string, content = MD) => String(await tool!.run({ path: name, content }, ctx));
+  for (const name of ["prices.docx", "prices.html"]) {
+    assert.match(await write(name), /Read back from the file: all of your text is in it \(\d+ words\), so the file itself needs no opening or checking\./, name);
+  }
+  assert.match(await write("prices.pdf"), /Read back from the file: a PDF of 2 pages, so the file itself needs no opening or checking\./);
+  // A character that no Word file can hold is dropped on purpose and is no loss.
+  assert.match(await write("bell.docx", "Ring\u0007 the  bell & <go>"), /all of your text is in it \(5 words\)/);
+  // The file on the disk decides, not the text that was handed in: here a table and more did not arrive.
+  const real = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", ((f: never, o: never) => (String(f).endsWith("lost.html") ? Buffer.from("<html><body><h1>Saunders Wholesale: Price List</h1></body></html>") : real(f, o))) as never);
+  const lost = await write("lost.html");
+  assert.match(lost, /Read back from the file: not all of your text is in it, for example "Prices for bulk orders as of November 2026/);
+  assert.doesNotMatch(lost, /needs no opening/);
+});
+
 test("transcribe_audio: recordings written down with the voice speech-to-text, saved if asked (ADR-0075)", async () => {
   const { transcribeTool } = await import("../../src/tools/builtin/docs.ts");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-audio-"));

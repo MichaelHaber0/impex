@@ -5,6 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
+import { htmlToText } from "../../shared/html.ts";
+import { officeText } from "../../shared/office-text.ts";
 import { z } from "zod";
 import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
@@ -83,7 +85,8 @@ export function runs(text: string): Run[] {
   return out;
 }
 
-const x = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g; // no Word file or page can hold these
+const x = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(CONTROL, "");
 
 // ---------------------------------------------------------------- HTML (and so PDF)
 export function toHtml(blocks: Block[], title: string): string {
@@ -154,6 +157,33 @@ export function toDocx(blocks: Block[], title: string): Buffer {
   ]);
 }
 
+/**
+ * What the file on the disk holds, read again after writing, for the tool's answer (E-1473). Told only "Wrote …", models went
+ * looking for a tool that opens a Word file, to check it, and there is not one in every setup: a finished research report ran
+ * out of time that way (live, 2026-12-23). A file that cannot be read back just now is left without the sentence.
+ */
+function readBack(file: string, blocks: Block[]): string {
+  const fine = "so the file itself needs no opening or checking.";
+  try {
+    const bytes = readChecked(file);
+    if (/\.pdf$/i.test(file)) {
+      const pages = (bytes.toString("latin1").match(/\/Type\s*\/Page(?![a-z])/g) ?? []).length;
+      return pages ? ` Read back from the file: a PDF of ${pages} page${pages === 1 ? "" : "s"}, ${fine}` : "";
+    }
+    const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+    const text = flat(/\.docx$/i.test(file) ? officeText(bytes) : htmlToText(bytes.toString("utf8")));
+    const pieces = blocks.flatMap((b) => (b.kind === "rule" ? [] : b.kind === "list" ? b.items : b.kind === "table" ? b.rows.flat() : [b.text]))
+      .map((p) => flat(runs(p).map((r) => r.text).join("").replace(CONTROL, "")));
+    let at = 0; // the pieces stand in the file in this order
+    for (const p of pieces) {
+      const i = text.indexOf(p, at);
+      if (i < 0) return ` Read back from the file: not all of your text is in it, for example "${p.slice(0, 80)}".`;
+      at = i + p.length;
+    }
+    return ` Read back from the file: all of your text is in it (${pieces.join(" ").split(" ").filter(Boolean).length} words), ${fine}`;
+  } catch { return ""; }
+}
+
 export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) => Promise<Buffer> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const resolve = (f: string) => inWorkspace(opts.workspace, f);
   // A new file in the workspace or the user's own folders is reversible; replacing one outside the workspace is not (E-446).
@@ -205,7 +235,7 @@ export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) =
       } else writeChecked(out, toHtml(blocks, title));
       noteWritten(out, ctx.tainted);
       const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());
-      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}`;
+      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}${readBack(out, blocks)}`;
     },
   };
   return [write];
