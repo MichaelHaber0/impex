@@ -342,11 +342,13 @@ async function line(t: TestContext) {
 
 test("a notice about a stuck text that gets stuck itself makes no further text", async (t) => {
   const s = await line(t);
-  await s.tell("Your report is ready."); // never confirmed, like everything after it
+  const arrives = async (text: string) => { await s.tell(text); s.states[`pho_msg_out${s.sent.length}`] = DELIVERED; };
+  await s.tell("Your report is ready."); // never confirmed, and neither is the notice about it
   await s.pass(HOUR);
-  await s.tell("Another update.");
-  s.states[`pho_msg_out${s.sent.length}`] = DELIVERED;
-  for (let i = 0; i < 12; i++) await s.pass(HOUR);
+  await arrives("Another update.");
+  await s.pass(HOUR);
+  await arrives("One more."); // the line works, so any other text that got stuck like the notice would be told
+  await s.pass(DAY); // and the limit of one notice a day is over
   const notices = s.texts().filter((x) => /^iMessage delivery/.test(x));
   assert.equal(notices.length, 1, s.texts().join("\n---\n"));
   assert.match(notices[0]!, /^iMessage delivery: 1 text not confirmed\n\nI don't know if this text reached you:\n• 8:\d\d AM: "Goal Your report is ready\."\n/);

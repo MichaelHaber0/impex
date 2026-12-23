@@ -29,7 +29,7 @@ const RETRY_MS = [1_000, 3_000, 8_000, 15_000, 30_000, 60_000, 120_000, 300_000]
 /** A wait this short is sat out by the sender itself; a longer one is left to the next `retryPending`. */
 const WAIT_HERE_MS = 10_000;
 
-/** How every delivery notice begins. A part that begins with it is never reported itself: a stuck notice makes no other notice. */
+/** How every delivery notice begins (its title, which the channel sends before the text). Such a part is never reported itself: a stuck notice makes no other notice. */
 const NOTICE = "iMessage delivery:";
 /** `failed`: at least one text is known not to have arrived. `elsewhere`: the line may not work, so not by a text on it. */
 export interface DeliveryNotice { title: string; text: string; failed: boolean; elsewhere: boolean }
