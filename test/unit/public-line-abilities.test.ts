@@ -205,7 +205,7 @@ test("the time zone is asked for once, kept per account, and used for what the p
   await s.say(alice, "remind me at 9 pm to call");
   assert.match(s.asked.at(-1)!.system, /time zone is not known/);
   assert.ok(s.asked.at(-1)!.tools!.some((x) => x.name === "set_timezone"));
-  assert.match((await s.say(alice, "I'm in Chicago"))[0]!, /Saved\. For the user it is now .* C[SD]T/);
+  assert.match((await s.say(alice, "I'm in Chicago"))[0]!, /^Time zone saved: it is now .* C[SD]T in Chicago\.$/);
   await s.say(alice, "remind me at 9 pm to call");
   assert.match(s.asked.at(-1)!.system, /America\/Chicago/);
   assert.equal(s.platform.state.zone(a), "America/Chicago"); assert.equal(s.platform.state.zone(b), undefined);
@@ -229,7 +229,7 @@ test("a longer job runs beside the chat, step by step with the earlier results, 
   s.platform.state.set(account, "zone", "America/New_York");
   assert.deepEqual(await s.say(alice, "Research and write me a report on suppliers as a Word file"), ["It's running. I'll text you."]);
   await until(() => s.asked.some((r) => r.messages.some((m) => /Do step 2 now/.test(m.text))), "step 2");
-  assert.match((await s.say(alice, "status"))[0]!, /“A report on suppliers”: step 2 of 3 \(Compare their prices\)\. Id [a-f0-9]{8}/);
+  assert.match((await s.say(alice, "status"))[0]!, /^“A report on suppliers”: step 2 of 3 \(Compare their prices\)\.$/);
   assert.deepEqual(await s.say(alice, "what's 2+2?"), ["chat: what's 2+2?"], "the chat is free meanwhile");
   s.clock.ahead += 60_000;
   go();
@@ -250,7 +250,7 @@ test("\"stop\" ends a running job at once; another person's jobs go on and are n
   const s = await setup(t, jobScript({ onStep: async (n) => { if (n === 1) await new Promise((r) => setTimeout(r, 400)); return undefined; } }));
   const a = await s.pair(alice), b = await s.pair(bob);
   await s.say(alice, "write me a report on suppliers"); await s.say(bob, "write me a report on suppliers");
-  const id = /Id ([a-f0-9]{8})/.exec(s.line.work.status(b)!)![1]!;
+  const id = /\(id ([a-f0-9]{8})\)/.exec(s.line.work.status(b, true)!)![1]!;
   assert.deepEqual(s.line.work.cancel(a, id), { why: "No running or repeating job has that id." }, "Alice cannot cancel Bob's");
   assert.deepEqual(await s.say(alice, "stop"), ["Stopped that job."]);
   assert.equal(s.line.work.status(a), undefined);
@@ -326,7 +326,7 @@ test("repeating jobs: at the person's own clock time, words or work, moved with 
   const toDue = () => { s.clock.ahead = Number(s.accounts.attach((db) => db.prepare("SELECT run_at r FROM jobs WHERE kind = 'routine' AND status = 'queued' ORDER BY created DESC, rowid DESC LIMIT 1").get()!.r)) - Date.now() + 1_000; };
   assert.match((await s.say(alice, "every day at 8 tell me to drink water"))[0]!, /time zone is not known/);
   s.platform.state.set(a, "zone", "America/New_York");
-  assert.match((await s.say(alice, "every day at 8 tell me to drink water"))[0]!, /Scheduled every day at 8:00 AM \(America\/New_York\), first .*8:00 AM E[SD]T/);
+  assert.match((await s.say(alice, "every day at 8 tell me to drink water"))[0]!, /^Scheduled: “Drink water”, every day at 8:00 AM, first (?:today|tomorrow) at 8:00 AM/);
   toDue();
   await until(() => s.texts(alice).includes("Drink water"), "the words");
   what = { what: "Send me the news", time: "09:00", repeat: "weekdays" };
@@ -337,7 +337,7 @@ test("repeating jobs: at the person's own clock time, words or work, moved with 
   s.platform.state.set(a, "zone", "Asia/Tokyo");
   assert.match(s.line.work.status(a)!, /“Drink water”: every day at 8:00 AM, next .*8:00 AM/);
   what = { what: "third one", time: "10:00", repeat: "weekly", weekday: "monday" };
-  assert.match((await s.say(alice, "every monday at 10 do the third one"))[0]!, /Scheduled every Monday at 10:00 AM/);
+  assert.match((await s.say(alice, "every monday at 10 do the third one"))[0]!, /^Scheduled: .*, every Monday at 10:00 AM/);
   assert.match((await s.say(alice, "every monday at 11 do another"))[0]!, /are the most/);
 });
 

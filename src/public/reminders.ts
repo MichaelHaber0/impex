@@ -6,6 +6,7 @@ import { z } from "zod";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { sayWhen } from "./clock.ts";
+import { aside } from "./closing.ts";
 import { inUsersWords } from "./conversation.ts";
 import type { JobQueue } from "./jobs.ts";
 
@@ -30,7 +31,7 @@ const NEAR = 2 * 3_600_000;
 export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
   // The first line of each result can be read by the person as it is (closing.ts); the id is for the model alone.
   const say = (at: number) => sayWhen(at, o.now(), o.zone?.());
-  const idNote = (id: string) => `(For cancel_reminder only, never shown to the user: id ${id.slice(0, 8)}.)`;
+  const idNote = (id: string) => aside(`id ${id.slice(0, 8)}, for cancel_reminder.`);
   const mine = new Set<string>(); // set in this very turn: two at once were both asked for
   const set: Tool<z.infer<typeof setInput>> = {
     name: "set_reminder",
@@ -63,7 +64,7 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
     name: "list_reminders", description: "List the user's upcoming reminders.", risk: "read_only", input: z.object({}).strict(),
     async run() {
       const r = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 20);
-      return r.length ? `Upcoming reminders. The ids are for cancel_reminder only: never show them to the user.\n${r.map((x) => `- “${x.payload.text}”, ${say(x.runAt)} (id ${x.id.slice(0, 8)})`).join("\n")}` : "No upcoming reminders.";
+      return r.length ? `Upcoming reminders: ${aside("the ids are for cancel_reminder.")}\n${r.map((x) => `- “${x.payload.text}”, ${say(x.runAt)} (id ${x.id.slice(0, 8)})`).join("\n")}` : "No upcoming reminders.";
     },
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
@@ -71,9 +72,10 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
     async run({ id }) {
       // The short id the user sees: matched among this account's own reminders only.
       const match = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).filter((x) => x.id.startsWith(id.toLowerCase()));
-      if (match.length !== 1) return match.length ? "That id matches several reminders; give more of it." : "No upcoming reminder has that id.";
+      if (match.length !== 1) throw new NotAttempted(match.length ? "That id matches several reminders; give more of it." : "No upcoming reminder has that id.");
       const { id: found, runAt, payload } = match[0]!;
-      return o.jobs.cancel(o.account, found) ? `Cancelled the reminder “${payload.text}” (${say(runAt)}).` : "It already went off or was cancelled.";
+      if (!o.jobs.cancel(o.account, found)) throw new NotAttempted("It already went off or was cancelled.");
+      return `Cancelled the reminder “${payload.text}” (${say(runAt)}).`;
     },
   };
   return { set, list, cancel };

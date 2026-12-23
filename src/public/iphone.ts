@@ -6,6 +6,7 @@ import { createPhoneLink, jobFor, PART_ABOUT, PARTS, phoneInput, writtenNumber, 
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { AccountState } from "./account-state.ts";
+import { aside } from "./closing.ts";
 import type { WebTurn } from "./web.ts";
 
 export const PHONE_TOOLS = ["iphone_setup", "iphone_do", "iphone_send_text"] as const;
@@ -77,7 +78,7 @@ export function phoneTools(o: { link: PhoneLink; web: WebTurn; said: readonly st
       const which: Part = part ?? (test ? [...PARTS].reverse().find((p) => o.link.state(p) === "sent") ?? "plan" : PARTS.find((p) => o.link.state(p) === "none") ?? "plan");
       if (test) { ready(which); return send({ part: which, action: "ping" }, `a test of the "${which}" shortcut`, ctx.signal); }
       await o.link.setUp(which);
-      return { text: `Texted the user the steps and the words to paste for "${which}" (${PART_ABOUT[which]}). Do not repeat them. It works only after they add the shortcut and a test answers.` };
+      return { text: `The steps and the words to paste for ${PART_ABOUT[which]} are in this chat.\n${aside(`part "${which}". Do not repeat them. It works only after they add the shortcut and a test answers.`)}` };
     },
   };
 

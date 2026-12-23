@@ -7,10 +7,12 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { localWhen, wallToInstant, zoneOffsetMin } from "../shared/local-time.ts";
+import { wallToInstant, zoneOffsetMin } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { AccountState } from "./account-state.ts";
+import { sayWhen } from "./clock.ts";
+import { aside } from "./closing.ts";
 import type { TurnFile } from "./files.ts";
 import type { Job, JobQueue } from "./jobs.ts";
 import { seal, subkey, unseal } from "./seal.ts";
@@ -71,7 +73,7 @@ export class WorkDesk {
   private readonly o: WorkOptions;
   private readonly db: DatabaseSync;
   private readonly key: Buffer;
-  private readonly now: () => number;
+  readonly now: () => number;
   private readonly timer: ReturnType<typeof setInterval>;
   private running: { job: Job; abort: AbortController; id: string } | undefined;
   private swept = 0;
@@ -151,11 +153,12 @@ export class WorkDesk {
   }
 
   /** In plain words, for the chat; undefined when there is nothing. */
-  status(account: string): string | undefined {
-    const zone = this.o.state.zone(account) ?? "UTC";
+  /** `ids`: with the handles for cancel_job (the model's tool); a person knows a job by its words. */
+  status(account: string, ids = false): string | undefined {
+    const zone = this.o.state.zone(account), handle = (id: string) => ids ? ` (id ${id.slice(0, 8)})` : "";
     const lines = [
-      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits ? ", waiting for a free model" : ""}`}. Id ${id.slice(0, 8)}.`),
-      ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}, next ${localWhen(b.next, zone)}. Id ${id.slice(0, 8)}.`),
+      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits ? ", waiting for a free model" : ""}`}${handle(id)}.`),
+      ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}, next ${sayWhen(b.next, this.now(), zone)}${handle(id)}.`),
     ];
     return lines.length ? lines.join("\n") : undefined;
   }
@@ -227,7 +230,7 @@ export class WorkDesk {
       this.o.jobs.fail(job, r.limited, wait);
       if (!b.waits) {
         this.save({ ...row, body: { ...b, waits: true } });
-        if (r.limited === "user-limit" && !b.quiet) await this.tell(row, `Today's free allowance is used up, so I go on with “${brief(b.goal)}” after midnight UTC. ${b.done.length} of ${total} steps are done.`, "allowance");
+        if (r.limited === "user-limit" && !b.quiet) await this.tell(row, `Today's free allowance is used up, so I go on with “${brief(b.goal)}” ${sayWhen(midnight, this.now(), this.o.state.zone(account))}. ${b.done.length} of ${total} steps are done.`, "allowance");
       }
       await this.sweep();
       return;
@@ -346,7 +349,7 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
     async run({ goal, steps }) {
       own();
       const id = o.desk.start(o.account, { goal, said: o.userText, steps });
-      return `Started (id ${id.slice(0, 8)}, ${steps.length} steps). Tell the user it is running, that you will text progress and the result, and that "status" shows how far it is and "stop" ends it. Do not do the work now.`;
+      return `Started: “${brief(goal)}”. Progress and the result will come as texts in this chat; "status" shows how far it is and "stop" ends it.\n${aside(`id ${id.slice(0, 8)}, ${steps.length} steps. Say that it is running and do not do the work now.`)}`;
     },
   };
   const schedule: Tool<z.infer<typeof scheduleInput>> = {
@@ -360,16 +363,16 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
       if (repeat === "weekly" && !weekday) throw new NotAttempted("Not scheduled: say which weekday.");
       const r = { what, said: o.userText, time, repeat, ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), say: say === true };
       const { id, next } = o.desk.schedule(o.account, r, zone);
-      return `Scheduled ${repeatWords(r)} (${zone}), first ${localWhen(next, zone)} (id ${id.slice(0, 8)}).`;
+      return `Scheduled: “${brief(what)}”, ${repeatWords(r)}, first ${sayWhen(next, o.desk.now(), zone)}.\n${aside(`id ${id.slice(0, 8)}, for cancel_job. The times are in ${zone}.`)}`;
     },
   };
   const list: Tool<Record<string, never>> = {
     name: "list_jobs", description: "The user's running and repeating jobs with their ids.", risk: "read_only", input: z.object({}).strict(),
-    async run() { return o.desk.status(o.account) ?? "No jobs are running or scheduled."; },
+    async run() { const jobs = o.desk.status(o.account, true); return jobs ? `Jobs: ${aside("the ids are for cancel_job.")}\n${jobs}` : "No jobs are running or scheduled."; },
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_job", description: "Cancel a running or repeating job by its id.", risk: "reversible", input: cancelInput,
-    async run({ id }) { const r = o.desk.cancel(o.account, id); return "why" in r ? r.why : `Cancelled: ${r.cancelled}.`; },
+    async run({ id }) { const r = o.desk.cancel(o.account, id); if ("why" in r) throw new NotAttempted(r.why); return `Cancelled: ${r.cancelled}.`; },
   };
   return { start, schedule, list, cancel };
 }

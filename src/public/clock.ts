@@ -5,6 +5,7 @@ import { localIso, localWhen, zoneOffsetMin } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { validZone, type AccountState } from "./account-state.ts";
+import { aside } from "./closing.ts";
 
 /** One line for the system prompt. */
 export function clockLine(now: number, zone: string | undefined): string {
@@ -45,7 +46,7 @@ export function timezoneTool(o: { account: string; state: AccountState; tainted:
       if (!known) throw new NotAttempted(`"${zone}" is not a time zone name. Use the IANA name, like America/New_York or Europe/London.`);
       o.state.set(o.account, "zone", known);
       o.changed?.(known);
-      return `Saved. For the user it is now ${localWhen(o.now(), known)} (${localIso(o.now(), known)}). Now do what they asked with that time.`;
+      return `Time zone saved: it is now ${localWhen(o.now(), known)} in ${known.split("/").at(-1)!.replaceAll("_", " ")}.\n${aside(`${known}, ${localIso(o.now(), known)}. Now do what they asked with that time.`)}`;
     },
   };
 }

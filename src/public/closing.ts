@@ -19,7 +19,9 @@ export interface Step { call: ToolCall; text: string; failed: boolean }
 const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file"]);
 /** Ids in these tools' results are handles for the model; the person knows a reminder by its words. */
 const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "start_job", "schedule_job", "list_jobs"]);
-const HANDLE_NOTE = /[ \t]*\(?\b(?:for|the ids are for) cancel_\w+ only[^)\n]*\)?/gi;
+/** What a tool tells the model alone: taken out again when a small model repeats the result word for word. */
+export const aside = (note: string): string => `(For you only, never for the user: ${note})`;
+const ASIDE = /[ \t]*\(For you only, never for the user: [^\n]*\)/gi;
 /** Characters of results in the closing request: what goes to Groq is fitted to 17,000 with everything else (E-1367). */
 const RESULTS = 11_000;
 
@@ -46,11 +48,11 @@ export function whatWasDone(steps: readonly Step[]): string {
   return [...new Set(steps.filter((s) => !s.failed && CHANGES.has(s.call.name)).map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
 }
 
-/** The reply without the handles the turn's tools gave the model: small models repeat a result word for word (E-1446). */
+/** The reply without what the turn's tools told the model alone: small models repeat a result word for word (E-1446, E-1448). */
 export function withoutHandles(reply: string, steps: readonly Step[]): string {
   const ids = new Set(steps.filter((s) => HANDLES.has(s.call.name)).flatMap((s) => [...s.text.matchAll(/\bid ([0-9a-f]{8})\b/gi)].map((m) => m[1]!)));
-  if (!ids.size) return reply;
-  let out = reply.replace(HANDLE_NOTE, "");
+  let out = reply.replace(ASIDE, "");
+  if (!ids.size && out === reply) return reply;
   for (const id of ids) {
     out = out.replace(new RegExp(`[ \\t]*[(\\[][^()\\[\\]\\n]{0,30}\\b${id}\\b[^()\\[\\]\\n]{0,10}[)\\]]`, "gi"), "") // "(id c8b6863d)"
       .replace(new RegExp(`(?:[,;:]?[ \\t]*(?:\\b(?:with|and|its|the|reminder|job)[ \\t]+)*[*_]*\\bid\\b[ \\t:#*_]*(?:is[ \\t]+)?|[ \\t]*)[\`*"“]*\\b${id}\\b[\`*"”]*`, "gi"), ""); // "ID: `c8b6863d`", or the bare id

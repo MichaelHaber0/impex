@@ -199,7 +199,7 @@ export class PlatformChat {
         if (web.tainted && !own) throw new Error("Not saved: after reading web pages I only save what the user said in their own words.");
         const m = t.remember({ layer: kind as Layer, text, source: own ? "user" : "assistant", ...(expires_in_days ? { expires: clock() + expires_in_days * 86_400_000 } : {}) }, clock());
         saved.push(m.id);
-        return own ? "Saved." : "Saved as a suggestion; the user confirms it in Memory before it is used.";
+        return own ? `Saved: “${text}”.` : "Saved as a suggestion; the user confirms it in Memory before it is used.";
       },
     };
     const recallTool: Tool<z.infer<typeof search>> = {

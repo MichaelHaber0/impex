@@ -221,3 +221,59 @@ test("E-1445: \"how's it going?\" is a greeting unless something is going on; \"
   await s.say(alice, "what's the capital of peru");
   for (const words of ["status", "how's it going?"]) assert.match((await s.say(alice, words))[0]!, /waiting for a free AI model/, words);
 });
+
+// ---- E-1448: what a person reads about jobs, saved things and their phone ----
+
+/** Ids, UTC, ISO times, tool names and orders to the model are IMPEX's own business. */
+const INNER = /\bid\b|UTC|\d{4}-\d\d-\d\dT|\bthe user\b|\b(?:set|cancel|list|start|schedule)_\w+|iphone_|tell them|do not/i;
+
+test("E-1448: the first line of what was done can be read by the person as it is, also when a small model repeats all of it", async (t) => {
+  let fails = true;
+  const s = await setup(t, (req, last) => {
+    const jobs = req.messages.some((m) => /Do (?:step \d|it) now/.test(m.text));
+    if (jobs) return { text: "step done" };
+    if (req.messages.at(-1)!.role === "tool" || !req.tools?.length) { if (fails) throw Object.assign(new Error("model broker: provider"), { status: 502 }); return { text: req.messages.findLast((m) => m.role === "tool")!.text }; }
+    const [name, input] = CASES.find((c) => c[0] === last)!.slice(1, 3) as [string, object];
+    return { tools: [[name, name === "cancel_job" ? { id: jobId() } : input]] };
+  }, { workEveryMs: 60_000 });
+  const a = await s.pair(alice);
+  const jobId = () => s.accounts.attach((db) => String(db.prepare("SELECT id FROM work WHERE account = ? AND kind = 'routine' AND status = 'active'").get(a)!.id)).slice(0, 8);
+  const CASES: [string, string, object, RegExp][] = [
+    ["remember my mom's birthday is March 3", "remember", { text: "My mom's birthday is March 3" }, /^Saved: “My mom's birthday is March 3”\./],
+    ["i'm in chicago", "set_timezone", { zone: "America/Chicago" }, /^Time zone saved: it is now .*[AP]M.* in Chicago\./],
+    ["write me a report on suppliers", "start_job", { goal: "A report on suppliers", steps: ["Find them", "Write it"] }, /^Started: “A report on suppliers”\. .*text/],
+    ["every weekday at 8 send me ai news", "schedule_job", { what: "Send the AI news", time: "08:00", repeat: "weekdays" }, /^Scheduled: “Send the AI news”, Monday to Friday at 8:00 AM, first .* at 8:00 AM(?: \(in \d+ minutes?\))?\./],
+    ["cancel the news job", "cancel_job", {}, /^Cancelled: Send the AI news\./],
+    ["connect my iphone", "iphone_setup", { part: "plan" }, /^The steps and the words to paste .*are in this chat\./],
+  ];
+  for (const [words, , , reads] of CASES) for (fails of words === "cancel the news job" ? [true] : [true, false]) {
+    s.platform.gate.coolDown("groq", "m", 0);
+    const got = (await s.say(alice, words)).filter((x) => !/Copy|Shortcuts/.test(x)).at(-1)!;
+    assert.match(got, reads, words);
+    assert.doesNotMatch(got, INNER, words);
+  }
+});
+
+test("E-1448: \"status\" has no ids for the person; the assistant gets them from its own tool", async (t) => {
+  const s = await setup(t, (req, last) => req.messages.at(-1)!.role === "tool" ? { text: /cannot|No running/.test(last) ? last : "ok" } : /list/.test(last) ? { tools: [["list_jobs", {}]] } : /wrong/.test(last) ? { tools: [["cancel_job", { id: "00000000" }]] } : { text: "ok" }, { workEveryMs: 60_000 });
+  const a = await s.pair(alice);
+  s.platform.state.set(a, "zone", "America/Chicago");
+  s.line.work.start(a, { goal: "A report on suppliers", said: "a report", steps: ["Find them", "Write it"] });
+  s.line.work.schedule(a, { what: "Send the AI news", said: "news", time: "08:00", repeat: "daily", say: false }, "America/Chicago");
+  const status = (await s.say(alice, "status"))[0]!;
+  assert.match(status, /^“A report on suppliers”: step 1 of 2 \(Find them\)\.\n“Send the AI news”: every day at 8:00 AM, next (?:today|tomorrow) at 8:00 AM(?: \(in \d+ minutes?\))?\.$/);
+  await s.say(alice, "list my jobs please");
+  const given = s.asked.at(-1)!.messages.at(-1)!.text;
+  assert.equal(given.match(/\bid [a-f0-9]{8}\b/g)?.length, 2, given);
+  await s.say(alice, "cancel the wrong job");
+  assert.equal(s.asked.at(-1)!.messages.at(-1)!.isError, true, "nothing was cancelled, so it is not reported as done");
+});
+
+test("E-1448: an allowance that is used up is back in some hours, not at 00:00 UTC", async (t) => {
+  const s = await setup(t, (req, last) => req.messages.at(-1)!.role === "tool" ? { text: last } : { tools: [["set_timezone", { zone: "Europe/Berlin" }]] });
+  const a = await s.pair(alice);
+  s.accounts.take([{ key: `ability:set_timezone:${a}`, max: 1e6, window: 86_400_000, units: 1e6 }], Date.now());
+  const [said] = await s.say(alice, "i live in berlin");
+  assert.match(said!, /back in \d+ (?:hours?|minutes?)/);
+  assert.doesNotMatch(said!, /UTC/);
+});
