@@ -43,6 +43,15 @@ test("a short list is sent as it is, and a mail turn is recognised from the last
   assert.ok(offerTools(Array.from({ length: 40 }, (_, i) => spec(`t${i}`)), "x").length <= MAX_OFFERED_TOOLS);
 });
 
+test("E-1629: on a line without mail, a word about mail takes no other tool away", () => {
+  // Seen live on 2026-12-23: a cover letter with "[Email]" in it, then "change it so it says 3 years": four tools were left of
+  // seventeen, and the answer was "I can't create or attach a PDF file from here".
+  const line = [...NAMES.filter((n) => !n.startsWith("email_")), "read_file", "start_job", "schedule_job", "list_jobs", "cancel_job"].map(spec);
+  const names = offerTools(line, "change it so it says 3 years", ["write a cover letter for a barista job, every line of it", "Here it is: [Phone], [Email]"]).map((s) => s.name);
+  assert.equal(names.length, MAX_OFFERED_TOOLS);
+  for (const n of ["read_file", "make_document", "web_search", "remember"]) assert.ok(names.includes(n), n);
+});
+
 test("the public assistant never sends a model more than 16 tools, even with mail on", async () => {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const requests: AdapterRequest[] = [];

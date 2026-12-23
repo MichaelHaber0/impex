@@ -23,7 +23,7 @@ import { REMINDER_KIND, reminderTools, timerFor } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
-import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
+import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -104,6 +104,8 @@ const BACKGROUND_TOOLS = new Set([...FINDING_TOOLS, "make_document", "make_sprea
 const PATIENT_MS = 110_000;
 /** So long a message every model has failed on before is asked again that way: the person's next text waits behind it (E-1624). */
 const RETRY_PATIENT_MS = 120_000;
+/** A long text at the first try: the free models that wrote one took 9 to 47 seconds, and a model that hangs may not cost much more (E-1628). */
+const LONG_MS = 60_000;
 /** A few short lines, and what a model thinks before it writes them: with 200 a free one thought and wrote nothing (E-1620). */
 const PLAN_OUT = 1_000;
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
@@ -113,7 +115,7 @@ export const ALLOWANCES = { web_search: 40, read_page: 60, get_weather: 40, rese
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, read_file: 100, forget_file: 30, forget_memory: 20 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
-const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, read_file: 9_600 };
+const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600 };
 
 const remember = z.object({
   text: z.string().trim().min(1).max(1000), kind: z.enum(["fact", "preference", "instruction", "rule", "decision", "project", "business"]).default("fact"),
@@ -365,6 +367,13 @@ export class PlatformChat {
   }
 
   /** One user message in one conversation. The account id comes from the session; nothing here takes it from input. */
+  /** A file IMPEX made stays with the chat like one the person sent: "make it shorter" needs its text (E-1629). */
+  keepMade(account: string, conversation: string, files: readonly TurnFile[]): void {
+    for (const f of files) if (f.text) {
+      try { this.store.tenant(account).keepFile(conversation, f.name, f.text, this.now()); } catch (e) { if (!(e instanceof QuotaError)) throw e; } // the file itself arrives all the same
+    }
+  }
+
   /**
    * `quoted`: IMPEX's earlier messages this one is an inline reply to (the iMessage line's context lines). The model sees
    * them before the user's words; nothing else does: they are not stored as the user's message and never count as the
@@ -547,6 +556,8 @@ export class PlatformChat {
       let written = "", goOns = 0, unfinished = false; // the parts so far of an answer longer than one call may write (E-1621)
       const wants = o.voice ? undefined : bg ? (bg.files === false ? undefined : fileWish(bg.said)) : asksForFile(text); // the file IMPEX makes itself when no tool did (E-1626)
       const madeNone = () => (files.files.length ? undefined : wants);
+      const long = !bg && !o.voice && wantsLongText(text); // it takes a free model longer than an answer does (E-1628)
+      if (long) o.onStep?.("writing");
       for (let round = 0; ; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         if (!closing && round >= ROUNDS) {
@@ -560,7 +571,7 @@ export class PlatformChat {
         const looked = lookups >= LOOKUP_ROUNDS || (lookups > 0 && !bg && this.now() - began >= (onCall ? CALL_LOOKUP_MS : LOOKUP_MS));
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
-        const offered = toolsOn && !closing ? offerTools(tools.specs().filter((x) => !off.has(x.name)), bg ? `${bg.said}\n${text}` : text, talk, undefined, zone !== undefined).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
+        const offered = toolsOn && !closing ? offerTools(tools.specs().filter((x) => !off.has(x.name) && !(web.tainted && x.name === "start_job")), bg ? `${bg.said}\n${text}` : text, talk, undefined, zone !== undefined).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
         const estTokens = Math.ceil((system.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
         const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
@@ -597,13 +608,13 @@ export class PlatformChat {
         const adapter = this.providers(choice.candidate.provider);
         if (!adapter) { choice.settle({ tokens: 0, outcome: "unsent" }); failedProviders.add(choice.candidate.provider); continue; } // not connected on this server
         const plainOnly = !closing && (lastResort || !toolsOn);
-        const patient = bg || (((o.waited?.times && !o.waited.joined) || (closing && madeNone())) && this.now() - began < RETRY_PATIENT_MS);
+        const patient = bg || ((long || (o.waited?.times && !o.waited.joined) || (closing && madeNone())) && this.now() - began < RETRY_PATIENT_MS);
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.${reopen ? NO_FILES_NOW : ""}`,
           messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly && !closing ? { tools: offered } : {}), ...(patient ? { patient: true as const } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
-          signal: AbortSignal.any([AbortSignal.timeout(lastResort || patient ? PATIENT_MS : closing ? CLOSING_MS : onCall && !failed ? CALL_FIRST_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
+          signal: AbortSignal.any([AbortSignal.timeout(lastResort || patient ? (long && !lastResort && !o.waited?.times ? LONG_MS : PATIENT_MS) : closing ? CLOSING_MS : onCall && !failed ? CALL_FIRST_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
@@ -737,6 +748,7 @@ export class PlatformChat {
       if (note && (wish.result && !/michael/i.test(reply))) reply = `${reply}\n\n${note}`;
       // History keeps a note of each file, never its bytes.
       const kept = o.voice === "line" || o.voice === "note" ? Object.values(splitCallReply(reply)).join("\n") : reply;
+      if (!bg) this.keepMade(account, conversation, files.files);
       store("assistant", forgets ? [DONE, told].filter(Boolean).join("\n") : files.files.length ? `${kept}\n[Sent ${files.files.map((f) => f.name).join(", ")}]` : kept);
       saved.unshift(...style.saved);
       return { reply, ...(model ? { model } : {}), ...(saved.length ? { memorySaved: saved } : {}), ...(files.files.length ? { files: files.files } : {}), ...(bg ? { urls: [...web.vouched].slice(-40) } : {}) };

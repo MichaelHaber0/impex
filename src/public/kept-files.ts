@@ -116,7 +116,7 @@ export function firstLook(text: string, kept: boolean): { text: string; whole: b
 export const plainName = (name: string) => name.replace(/[\p{C}"“”<>\s]+/gu, " ").trim().slice(0, 60) || "file";
 
 /** Said to the model when files are kept: without it, models answered about a lease they could no longer see. */
-export const FILES_SYSTEM = " The user has sent files in this chat (named under 'Saved context'). You do not see their text now: call read_file before you say anything about what one contains, and never answer about a file from memory or by guessing.";
+export const FILES_SYSTEM = " There are files in this chat, sent by the user or made by you (named under 'Saved context'). You do not see their text now: call read_file before you say anything about what one contains, and never answer about a file from memory or by guessing. To change one you made, read it, then make the whole file again under its name.";
 export const NO_FILES_NOW = " You cannot open the user's files for this message: if the answer is in one, say so plainly instead of guessing.";
 export const PICTURE_GONE = " You can no longer see a picture from earlier in this chat: when the answer needs another look at it, ask the user to send it again.";
 
@@ -142,7 +142,7 @@ export function keptFileTools(o: { tenant: Tenant; conversation: string; web: We
   return {
     read: {
       name: "read_file",
-      description: "Open a file the user sent earlier in this chat and read its text. For a long file give the words to look for.",
+      description: "Open a file from earlier in this chat, sent by the user or made by you, and read its text. For a long file give the words to look for.",
       risk: "read_only", untrustedOutput: true, input: readInput,
       async run({ name, find, part }): Promise<ToolOutput> {
         const f = pick(name);
@@ -154,7 +154,7 @@ export function keptFileTools(o: { tenant: Tenant; conversation: string; web: We
     },
     forget: {
       name: "forget_file",
-      description: "Delete the text of a file the user sent in this chat, when the user asks for it.",
+      description: "Delete the text of a file of this chat, when the user asks for it.",
       risk: "reversible", input: forgetInput,
       async run({ name }) {
         // Text in a file or on a page must not be able to delete another one.

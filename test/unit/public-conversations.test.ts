@@ -7,6 +7,7 @@ import { ProviderFailure } from "../../src/models/errors.ts";
 import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { sayWhen } from "../../src/public/clock.ts";
+import { inShort } from "../../src/public/closing.ts";
 import { KEPT_FILES, passages } from "../../src/public/kept-files.ts";
 import type { TurnAttachment } from "../../src/public/media.ts";
 import { createPlatform } from "../../src/public/platform.ts";
@@ -559,7 +560,7 @@ test("E-1624: a message every model failed on is asked again with more time and 
   // Seen live on 2026-12-23: a 2,500 word essay. One free model ran out of time, one thought until its room was used up, and
   // the next try had the same limits, so it would have failed the same way until the message was given up.
   const s = chat(t, ({ n }) => { if (n === 3) s.clock.ahead += 150_000; if (n > 2) throw new ProviderFailure("model broker: provider", { status: 502 }); return { text: "The essay." }; });
-  const turn = (waited: object) => s.platform.chat.turn(s.account, s.conversation, "write me a 2500 word essay about sleep", { keep: true, waited: { since: Date.now() - 60_000, ...waited } as never });
+  const turn = (waited: object) => s.platform.chat.turn(s.account, s.conversation, "compare every phone plan in Austin for me", { keep: true, waited: { since: Date.now() - 60_000, ...waited } as never });
   assert.equal((await turn({ times: 1 })).reply, "The essay.");
   await turn({ times: 1, joined: true });
   await turn({ times: 1 });
@@ -621,4 +622,38 @@ test("E-1626: \"here is your PDF\" without a file is corrected, unless one was s
   assert.match((await s.say("dog walkers as a pdf please")).reply, /^I've attached the PDF with the dog walkers\.\n\nTo be clear: no file was made\. Text .+ and I'll make it\.$/);
   assert.equal((await s.say("send me a table of them as a spreadsheet")).reply, "I've made the spreadsheet.");
   assert.equal((await s.say("did you send it again?")).reply, "Yes, I made the PDF.");
+});
+
+test("E-1626: the short words beside a file have no heading whose table went into the file", () => {
+  assert.equal(inShort("# Walkers\n\n## At a glance\n\n| Who | Price |\n|-|-|\n| One | $25 |\n\n## Each one\n\n### One\n\nCheap.\n\n## Prices\n\n| a | b |\n"), "# Walkers\n\n## Each one\n\n### One\n\nCheap.\n\n");
+});
+
+test("E-1628: a long text gets the time and the room of one from the first try, with a word that it takes a while", async (t) => {
+  // Seen live on 2026-12-23: a 1,500 word essay ended at 40 seconds on two models in a row, and came only minutes later.
+  const steps: string[] = [];
+  const s = chat(t, () => ({ text: "Phones and sleep." }));
+  const turn = (text: string, o: object = {}) => s.platform.chat.turn(s.account, s.conversation, text, { onStep: (x: string) => steps.push(x), ...o });
+  for (const text of ["write me a 1500 word essay on phones", "can you write a short story about a dragon for my son", "I need a 3-page report on bees", "write a speech for my sister's wedding"]) await turn(text);
+  assert.deepEqual([s.asked.map((r) => r.patient ?? false), steps], [[true, true, true, true], ["writing", "writing", "writing", "writing"]]);
+  for (const text of ["who wrote the story of the three pigs", "describe bees in under 100 words", "what's a good essay topic", "my article is due tomorrow, remind me"]) await turn(text);
+  await turn("write me a 1500 word essay on phones", { voice: "line" });
+  assert.deepEqual(s.asked.slice(4).map((r) => r.patient ?? false), [false, false, false, false, false]);
+});
+
+test("E-1629: a file IMPEX made can be changed afterwards: its text stays with the chat like that of a file the person sent", async (t) => {
+  // Its text was only in the model's own call for it, so "change it so it says 3 years" got a new letter from imagination.
+  const letter = (years: string) => `# Cover letter\n\nDear Ms. Ruiz,\n\nI worked ${years} years at a diner in Salem.`;
+  const s = chat(t, ({ last }) => /as a pdf/.test(last) ? { tools: [["make_document", { filename: "Cover letter", markdown: letter("two"), format: "pdf" }]] }
+    : /two years/.test(last) ? { tools: [["make_document", { filename: "Cover letter", markdown: letter("three"), format: "pdf" }]] }
+    : /3 years/.test(last) ? { tools: [["read_file", {}]] } : { text: "Here it is." });
+  assert.equal((await s.say("write me a cover letter as a pdf")).files?.length, 1);
+  assert.equal((await s.say("change it so it says 3 years")).files?.[0]!.name, "Cover letter.pdf");
+  const tenant = s.platform.store.tenant(s.account), kept = tenant.files(s.conversation);
+  assert.deepEqual(kept.map((f) => [f.name, tenant.fileText(f.id)]), [["Cover letter.pdf", letter("three")]], "the newest version of it");
+  assert.match(s.asked.find((r) => /3 years/.test(r.messages.at(-1)!.text))!.system, /made by you[\s\S]*read_file[\s\S]*make the whole file again/);
+  // The table of a spreadsheet, and the file IMPEX made itself from a reply.
+  const sheet = chat(t, ({ last }) => /spreadsheet/.test(last) ? { tools: [["make_spreadsheet", { filename: "Walkers", columns: ["Who", "Price"], rows: [["Paws | Co", 25], ["Rex", null]] }]] } : { text: /as a pdf/.test(last) ? report : "Here." });
+  await sheet.say("put the walkers in a spreadsheet"); await sheet.say("compare dog walkers in Portland as a pdf");
+  const two = sheet.platform.store.tenant(sheet.account);
+  assert.deepEqual(two.files(sheet.conversation).map((f) => [f.name, two.fileText(f.id)!.slice(0, 60)]), [["Dog walkers in Portland.pdf", report.slice(0, 60)], ["Walkers.xlsx", "| Who | Price |\n|-|-|\n| Paws / Co | 25 |\n| Rex |  |"]]);
 });

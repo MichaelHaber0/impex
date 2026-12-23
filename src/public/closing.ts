@@ -107,8 +107,19 @@ export function shortened(text: string, max: number): string {
   return `${text.slice(0, max - sources.length - 1).replace(/\s+\S{0,40}$/, "")}…${sources}`;
 }
 
-/** What the chat says of a text that is in a file as a whole: its beginning, without the tables. */
-export const inShort = (text: string) => shortened(text.replace(/^\|.*\|[ \t]*\n?/gm, "").replace(/\n{3,}/g, "\n\n"), 900);
+/** What the chat says of a text that is in a file as a whole: its beginning, without the tables and without a heading that had nothing but one. */
+export const inShort = (text: string) => shortened(text
+  .replace(/^(#{1,6}) [^\n]*\n\s*(?:\|[^\n]*(?:\n\s*|$(?![\s\S])))+(?=(#{1,6}) |(?![\s\S]))/gm, (all, own: string, next: string | undefined) => next && next.length > own.length ? all : "")
+  .replace(/^\|.*\|[ \t]*\n?/gm, "").replace(/\n{3,}/g, "\n\n"), 900);
+
+const LONG_TEXT = /\b(?:write|draft|compose|create|make|do|prepare|generate|need|want|give me)\b[^.?!\n]{0,80}?\b(?:essay|story|speech|article|blog ?post|report|paper|chapter|script|screenplay|proposal|(?:business|lesson|marketing) plan|case study|study guide|handbook|guide|manual)\b/i;
+const HOW_LONG = /\b(\d{1,3}(?:[,.]\d{3})+|\d{1,5})[ -]?(words?|pages?|paragraphs?)\b/gi, LONG_FROM: Record<string, number> = { word: 500, page: 2, paragraph: 5 };
+const ABOUT_ONE = /\b(?:remind\w*|how (?:do|does|can|could|should|to)|who|what(?:['’]s| is| are| was| makes)|which|when|where|why|did|already|under|at most|no more than|less than|max(?:imum)?)\b/i;
+/** Is a text longer than a chat answer to be written? A free model needs more than the usual time for one, also at the first try (E-1628). */
+export function wantsLongText(words: string): boolean {
+  return words.split(/(?<=[.?!])\s+|\n+/).some((part) => !ABOUT_ONE.test(part) && (LONG_TEXT.test(part)
+    || (/\b(?:write|draft|compose|give me|make|need|want)\b/i.test(part) && [...part.matchAll(HOW_LONG)].some((m) => Number(m[1]!.replace(/[,.]/g, "")) >= LONG_FROM[m[2]!.toLowerCase().replace(/s$/, "")]!))));
+}
 
 const DENIES = /(?<=^|\n|[.!?][ \t])(?:[^.!?\n]*\bI(?:['’]m| am)?\b[^.!?\n]{0,40}(?:\bcan['’]?t|\bcannot|\bunable\b|\bnot able\b|\bdon['’]?t have|\bdo not have)\b[^.!?\n]*\b(?:pdfs?|files?|documents?|docx|word|spreadsheets?|excel|attach\w*)\b[^.!?\n]*?)(?:[,;:]? but\b[^.!?\n]*)?[.!?:]+[ \t]*/gi;
 /** The same for a text whose file IMPEX makes itself: that it cannot make one is not true, and a greeting is no part of it (E-1626). */

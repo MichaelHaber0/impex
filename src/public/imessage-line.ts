@@ -74,7 +74,11 @@ export function createIMessageLine(o: IMessageLineOptions) {
   const work = o.accounts.attach((db, key) => new WorkDesk({
     db, key, jobs: platform.jobs, state: platform.state, ...clock, log,
     step: (account, s) => platform.chat.turn(account, "", s.prompt, { signal: s.signal, background: { said: s.said, earlier: s.earlier, urls: s.urls, files: s.files } }),
-    deliver: async (account, text, d) => await imessageOs?.deliver(account, text, d) ?? false,
+    deliver: async (account, text, d) => {
+      const there = await imessageOs?.deliver(account, text, d) ?? false, c = there && d.files?.length ? imessage.conversation(account) : undefined;
+      if (c) platform.chat.keepMade(account, c, d.files!);
+      return there;
+    },
     remember: (account, text) => { const c = imessage.conversation(account); if (c) platform.store.tenant(account).addMessage(c, "assistant", text); },
     // This process normally sits near the level that holds other background work back (E-1303); one step at a time is let through up to the last one.
     allowed: () => { const s = platform.control.settings(); return !s.backgroundOff && !s.maintenance && !s.inferenceOff && platform.api.level() !== "reject"; },

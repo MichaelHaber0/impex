@@ -339,13 +339,15 @@ test("E-1617: a job that was asked for a file sends one also when no model made 
   const file = (s: S, starts: string) => { const u = s.uploads.at(-1)!.bytes, at = u.indexOf(starts); return at < 0 ? Buffer.alloc(0) : u.subarray(at); };
   // The last step answers with the report in words: that is the file.
   const words = await setup(t, jobScript({ onStep: (n) => n === 3 ? { text: REPORT.replace("\n\n[1]", `\n\n${Array.from({ length: 60 }, (_, i) => `Order ${i + 1} arrived in ${i % 4 + 1} days.`).join(" ")}\n\n[1]`) } : undefined }));
-  await words.pair(alice);
+  const her = await words.pair(alice);
   await words.say(alice, "write me a report on suppliers as a pdf");
   await until(() => words.sent.some((m) => m.type === "attachment"), "the PDF");
   assert.match(file(words, "%PDF-").toString("latin1"), /one\.example\/acme/, "a PDF with the link of its source");
   const told = words.texts(alice).at(-1)!;
   assert.match(told, /^Done: A report on suppliers\n\n/);
   assert.ok(told.length < 1_300 && !/did not get|\|/.test(told), `the text is short, the rest is in the file: ${told.length}`);
+  const tenant = words.platform.store.tenant(her), made = tenant.conversations().flatMap((c) => tenant.files(c.id));
+  assert.match(tenant.fileText(made[0]!.id)!, /Order 60 arrived/, "and can be changed later (E-1629)");
 
   // It only talks about a file it never made: the step before it holds the report.
   const claims = await setup(t, jobScript({ onStep: (n) => n === 2 ? { text: REPORT } : n === 3 ? { text: "I put everything into the spreadsheet for you." } : undefined }));
@@ -369,7 +371,7 @@ test("E-1617: a step no model answered is tried again after a minute, not ten, a
   let fails = 1;
   const s = await setup(t, jobScript({ onStep: (n) => n === 1 && fails-- > 0 ? { text: "" } : undefined }));
   const a = await s.pair(alice);
-  await s.say(alice, "write me a report on suppliers as a Word file");
+  await s.say(alice, "report on suppliers as a Word file, please");
   await patiently(s, a, () => s.texts(alice).some((x) => x.startsWith("Done: ")), 90_000, 2);
   await until(() => s.texts(alice).some((x) => x.startsWith("Done: ")), "the result");
   const step = s.asked.find((r) => r.messages.some((m) => /Do step 1 now/.test(m.text)))!, chat = s.asked.find((r) => r.messages.some((m) => /report on suppliers/.test(m.text)) && !r.messages.some((m) => /Do step/.test(m.text)))!;
@@ -435,6 +437,26 @@ test("a page or file cannot start, schedule or time anything", async (t) => {
   tool = ["set_timezone", { zone: "Asia/Tokyo" }];
   assert.match((await s.say(alice, "read https://example.com/x I'm in it"))[0]!, /Not saved/);
   assert.equal(s.line.work.status(a), undefined); assert.equal(s.platform.state.zone(a), "Europe/London");
+});
+
+test("E-1626: once IMPEX has read the web itself, a background job for the same work is not offered: it would be refused", async (t) => {
+  // Seen live on 2026-12-23: the last two rounds of a finished research went into start_job, twice "Not started".
+  const s = await setup(t, (r) => r.messages.at(-1)!.role !== "tool" ? { tools: [["read_page", { url: "https://example.com/x" }]] } : { text: "Read." },
+    { web: (async () => new Response("One walker, $25.", { headers: { "content-type": "text/html" } })) as typeof fetch });
+  await s.pair(alice);
+  assert.deepEqual(await s.say(alice, "research https://example.com/x and compare the prices every week"), ["Read."]);
+  assert.deepEqual(s.asked.slice(-2).map((r) => ["start_job", "schedule_job"].filter((n) => r.tools!.some((x) => x.name === n))), [["start_job", "schedule_job"], ["schedule_job"]]);
+});
+
+test("E-1627: of a page the person linked, the model sees all that was read of it, also the part far down that they ask about", async (t) => {
+  const review = `<html><body><p>${Array.from({ length: 1_200 }, (_, i) => i === 900 ? "Our winner is the Dustfox Q5." : `Line ${i} is about other things.`).join("</p><p>")}</p></body></html>`;
+  const s = await setup(t, (r) => r.messages.at(-1)!.role !== "tool" ? { tools: [["read_page", { url: "https://example.com/review" }]] } : { text: "Read." },
+    { web: (async () => new Response(review, { headers: { "content-type": "text/html" } })) as typeof fetch });
+  await s.pair(alice);
+  await s.say(alice, "which one is the winner in https://example.com/review");
+  const shown = s.asked.at(-1)!.messages.at(-1)!.text;
+  assert.match(shown, /Line 0 [\s\S]*Our winner is the Dustfox Q5/);
+  assert.ok(shown.length > 7_000, `the turn cut it again: ${shown.length}`);
 });
 
 test("repeating jobs: at the person's own clock time, words or work, moved with the time zone, at most three", async (t) => {

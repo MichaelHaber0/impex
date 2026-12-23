@@ -64,7 +64,7 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   let list = all.filter((s) => !topical.has(s.name) || on.has(s.name));
   if (list.length <= max) return list;
   const isMail = (s: ToolSpec) => s.name.startsWith("email_");
-  const mail = aboutMail(text, recent);
+  const mail = all.some(isMail) && aboutMail(text, recent); // without mail there is nothing to make room for (E-1629)
   list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
   return list.slice(0, max);
