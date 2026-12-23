@@ -78,7 +78,48 @@ const NON_LABELED = new Set(["hidden", "submit", "button", "reset", "image"]);
 
 export interface StaticOptions { kind?: string | undefined; readFile?: (rel: string) => string | undefined }
 
-export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {}): { pages: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }>; forms: string[]; readyForms: string[] } {
+/**
+ * A flow that fills in and sends a page's form, written with the names the form really has, as JSON to copy (E-1299). What the
+ * page says after sending is not known from its markup, so that one word is left to whoever built it. A form that goes to the mail
+ * program or to another site's form service shows nothing here: its flow ends by checking that it was really sent (E-1394).
+ */
+function formFlow(doc: Doc, form: El, page: string): string | undefined {
+  const inside = doc.all.filter((e) => closest(e, "form") === form);
+  const label = (e: El) => {
+    const l = doc.all.find((x) => x.tag === "label" && e.attrs.id !== undefined && x.attrs.for === e.attrs.id) ?? closest(e, "label");
+    return ((l ? labelText(l) : "") || e.attrs["aria-label"] || e.attrs.placeholder || e.attrs.name || e.attrs.id || "").replace(/\s+/g, " ").trim().slice(0, 100);
+  };
+  const steps: object[] = [{ do: "goto", path: `/${page}` }];
+  for (const e of inside) {
+    const target = label(e);
+    if (!target) continue;
+    const type = (e.attrs.type ?? "text").toLowerCase();
+    if (e.tag === "textarea") steps.push({ do: "type", target, text: "A test message" });
+    else if (e.tag === "select") {
+      const o = doc.all.filter((x) => x.tag === "option" && closest(x, "select") === e).find((x) => x.attrs.value !== "" && x.attrs.disabled === undefined && textOf(x));
+      if (o) steps.push({ do: "select", target, option: textOf(o).slice(0, 200) });
+    } else if (e.tag === "input") {
+      if (/^(?:checkbox|radio)$/.test(type)) { if (e.attrs.required !== undefined) steps.push({ do: "check", target }); }
+      else if (Object.hasOwn(PICK, type)) { if (e.attrs.required !== undefined) steps.push({ do: "type", target, text: within(PICK[type]!, e) }); }
+      else if (/^(?:text|search|email|tel|url|number|password)$/.test(type)) steps.push({ do: "type", target, text: type === "email" || /e-?mail/i.test(target) ? "test@example.com" : type === "tel" ? "555 010 0199" : type === "url" ? "https://example.com" : type === "number" ? (e.attrs.min || "1") : "Test".padEnd(Math.min(200, Number(e.attrs.minlength) || 0), "x") });
+    }
+  }
+  const send = inside.find((e) => (e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && e.attrs.type === "submit"));
+  const name = send ? (send.attrs["aria-label"] || textOf(send) || send.attrs.value || "").trim() : "";
+  if (steps.length < 2 || !name) return undefined;
+  steps.push({ do: "click", target: name.slice(0, 200) });
+  const away = /^mailto:/i.test(form.attrs.action ?? "") || /^(?:https?:)?\/\//i.test(form.attrs.action ?? "");
+  steps.push(away ? { do: "expect", sent: true } : { do: "expect", text: AFTER_SENDING });
+  return JSON.stringify({ name: `form on ${page}`.slice(0, 60), steps });
+}
+/** What goes into a required field that has a picker, kept inside its own min and max. */
+const PICK: Record<string, string> = { date: "2030-01-15", time: "12:00", "datetime-local": "2030-01-15T12:00", month: "2030-01", week: "2030-W03" };
+const within = (v: string, e: El): string => (e.attrs.min && v < e.attrs.min ? e.attrs.min : e.attrs.max && v > e.attrs.max ? e.attrs.max : v);
+/** The words of a label without the text of a field it wraps. */
+const labelText = (l: El): string => l.children.map((c) => (typeof c === "string" ? c : /^(?:select|textarea|input|button)$/.test(c.tag) ? "" : ` ${labelText(c)} `)).join("").replace(/\s+/g, " ").trim();
+export const AFTER_SENDING = "PUT HERE the words the page shows after sending";
+
+export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {}): { pages: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }>; forms: string[]; readyForms: string[]; flowFor: Map<string, string> } {
   const read = o.readFile ?? ((rel: string) => { try { return fs.readFileSync(path.join(site.root, rel), "utf8"); } catch { return undefined; } });
   const add = (f: Finding) => out.add(f);
   const docs = new Map<string, Doc>();
@@ -87,13 +128,15 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   const info: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }> = [];
   /** Pages that hold a form a visitor fills in (a search box is not one): a flow must exercise it (E-883). */
   const formPages = new Set<string>();
+  const flowFor = new Map<string, string>(); // page -> a flow for its main form, with the form's own names (E-1299)
+  const mostFields = new Map<string, number>();
   const readyForms = new Set<string>(); // the contact section's own form: its markup is generated and its action is checked above
 
   if (site.truncated) add({ id: "too-many-files", severity: "major", category: "completeness", message: `The site folder has more than ${site.files.size} files: the check stopped there, so the rest was not checked and would not be packaged.`, fix: "Remove files the site does not use (build output, sources, archives), or check the built folder only." });
   if (site.skipped.length) add({ id: "files-left-out", severity: "info", category: "completeness", message: `Left out of the check and of the package: ${site.skipped.join(", ")}.`, fix: "Nothing to do if they are not part of the site; a folder the site needs must not be named reports or node_modules or start with a dot." });
   if (!site.pages.length) {
     add({ id: "no-pages", severity: "blocker", category: "content", message: "The folder has no HTML page.", fix: "Build the site (site_build) or write index.html here." });
-    return { pages: [], forms: [], readyForms: [] };
+    return { pages: [], forms: [], readyForms: [], flowFor: new Map() };
   }
   if (!site.files.has("index.html")) add({ id: "no-index", severity: "blocker", category: "content", message: "There is no index.html: a visitor at the site's address would see nothing.", fix: "Add index.html (the home page)." });
 
@@ -208,6 +251,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const fields = byAll(f).filter((c) => (c.tag === "input" && !/^(?:hidden|submit|button)$/i.test(c.attrs.type ?? "")) || c.tag === "textarea" || c.tag === "select");
       const isSearch = f.attrs.role === "search" || (fields.length === 1 && fields[0]!.tag === "input" && (fields[0]!.attrs.type ?? "").toLowerCase() === "search");
       if (!isSearch) (f.attrs["data-impex-form"] === "contact" ? readyForms : formPages).add(page);
+      // The page's main form is the one with the most fields, not a newsletter box above it.
+      if (!isSearch && fields.length > (mostFields.get(page) ?? 0)) { const flow = formFlow(doc, f, page); if (flow) { flowFor.set(page, flow); mostFields.set(page, fields.length); } }
       const action = f.attrs.action;
       if ((action === undefined || action === "" || action === "#") && !isApp) here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });
@@ -306,5 +351,5 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     }
     if (bad.size) add({ id: "undefined-token", severity: "major", category: "visual", where: f, message: `${f} uses ${[...bad].slice(0, 4).map(([n, fb]) => `var(${n}${fb ? `, ${fb}` : ""})`).join(", ")}, but ${bad.size === 1 ? "that name is" : "those names are"} not defined anywhere, so ${bad.size === 1 ? "its" : "their"} fixed fallback colour is used in light AND dark mode (text can vanish in dark mode).`, fix: `Use the design system's own names: --bg, --surface, --surface-2, --text, --heading, --muted, --border, --brand, --on-brand, --accent, --on-accent, --card, --primary, --on-primary (they change with the colour scheme).` });
   }
-  return { pages: info, forms: [...formPages], readyForms: [...readyForms] };
+  return { pages: info, forms: [...formPages], readyForms: [...readyForms], flowFor };
 }

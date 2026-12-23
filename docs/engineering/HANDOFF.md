@@ -17,13 +17,37 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-22: why the PC's website test still failed with PR 192 (Claude Code, branch claude/project-thread-bbk8rp, draft PR; E-1299, E-1390..E-1392)
+- Why: main 58890260 on the PC: research PASS, website FAIL (18 checks, 52 minutes, the form never tested, the reply said "verified"). Pictures and credits worked.
+- Changed: `sitebuilder/flows.ts` (a missed name lists the real ones; tag selectors), `check-static.ts` (a ready flow for an untested form), `check.ts` + `tools.ts` (page measurements kept for unchanged files, memory only, one hour, only when clean), `brain/evidence.ts` ("verified" about a site whose last check failed is taken out), `scripts/live-verify.ts` (a timeout says so).
+- Verified: `sitebuilder-form-retry.test.ts` fails on the code before and passes now (real headless Chrome); results of the full run and a live container run in the PR.
+- Not verified: the PC. The ready flow for a mailto form expects the page's heading, so it proves the form can be filled and sent without an error, not that mail arrives.
+- Open: E-1392 (a plan step marked done on a failed check), E-1298 (pictures unattended). E-1399 (alert boxes, left-out flows). This block is used up; next free: E-1400, ADR 0336.
+- Independent review of 8287425 (another Claude thread; `qa/pr198-review/REVIEW.md` in the project files): five findings, all reproduced and
+  fixed: E-1394 (dead forms passed), E-1395 (false "verified"), E-1396 (too slow to measure passed), honest sentences deleted, and the browser's
+  60 s start allowance that `Page.navigate` cut to 30 s. One probe of it edited `assets/main.js`, which a website does not load; with the file
+  that is loaded the fault is the same. The live run below was before these fixes.
+- Second review (of b10e565, `REVIEW-2.md`): matching words was the wrong base. Now the record decides: a form is sent when the browser says so
+  or when a step's words are new; the last site test leads every reply. Live run of b10e565 in the container: website **FAIL** after 1,445 s
+  (free models out of quota), after two misleading messages of IMPEX (E-1397, E-1398, both fixed since).
+- Third review (of a0c0823, `REVIEW-3.md`): the same loss by the button's click, fixed. Known limits: a script that removes the form's address first,
+  or makes an unrelated request in the same handler, can still pass; the ready flow types into hidden spam-trap fields; a form that posts by
+  `fetch` to an outside service sees its request blocked in the test.
+  On the safe side: a script that opens the mail program with `window.open`, and a form sent only after a second confirming click, are refused.
+- Live run of a0c0823 in the container: **FAIL** after 1,499 s, free models at their limit. Before that the site passed its full check on the
+  second try. 900 s went to a question to the owner that nobody could answer (`ask_michael` in an unattended run); not looked into yet.
+- Live in the container with the first version (keyless free models, `auto`, 4dfe009a): website **PASS** in 976 s, 4 site checks. One pass, not a
+  rate; the quick recheck (E-1390) did not come up in it. Not run on the PC yet.
+- E-1393: the Windows check failed once because a just-started Chrome held its first request for 20 s. The page's time now counts from the
+  request leaving the browser; `checkSite` opens `/robots.txt` once, unmeasured, first. A page that is really stuck still fails, by name.
+
 ## 2026-12-22: open P1s cleared, and what the live free-model runs broke (Claude Code, branch claude/project-thread-bbk8rp, draft PR; ADR-0335, E-1280..E-1297)
 - Why: December 24 release gate "no open P1 without a fix or a named blocker". Every open P1 row was checked on main d00a93c; about 120 rows whose fix was merged said "fixing" and now say "fixed". Left: E-10, E-335, E-341 (owner), E-320, E-420 (need the PC's free keys).
 - Changed: `src/shared/html.ts` (linear reader, main text first, links), `research/` (links, what to do next, one row per claim), `models/{limits,router}.ts` and `openai-compat.ts` (repeated "wait 1 second", refused effort, gateway stock words), `sitebuilder/` (fields shown, one workspace, extra brace), `governor.ts` + `trust.ts` (new documents on auto, marked), `agent.ts` + `verifier.ts` (one unopened address no longer costs the whole answer), `plan.ts`, `evidence.ts` (a resent plan keeps its steps; a site check is the test of a site's script).
 - Verified: `npm run check` in parts on the merged branch: tsc clean, 3,282 tests, 3,278 pass, 0 fail, 4 skipped (62 of them with real headless Chrome, the rest mocked); all seven evals pass.
 - Live (cloud container, keyless models): website PASS (1,347 s) and research PASS (349 s) after two and three failed runs; one pass each, not a rate; `docs/evals/live-verify-2026-12-22.md`.
 - PC run of 2026-12-22 on main c52ee8c, without this branch: website FAIL, research FAIL then PASS. Causes and fixes: E-1295..E-1297 (pictures, credits, spec forms); the research answer was E-1291, already fixed here.
-- Not verified: this branch on the PC, any keyed provider, the server. Not merged or deployed. Next free: E-1299, ADR 0336.
+- Not verified: this branch on the PC, any keyed provider, the server. Merged 6912762 and deployed with 58890260 the same day.
 - Live once more with every fix in (container, 2026-12-22): website PASS (1,335 s, 5 checks), without pictures because `auto` asked for them (E-1298, open).
 
 ## 2026-12-22: public iMessage line moved to main 7f00cdb2, then 42dfe751 (Claude Code, branch claude/project-thread-mxi1qx, docs PR after #195)

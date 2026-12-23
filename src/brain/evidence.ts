@@ -93,6 +93,12 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
+    // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).
+    if (s.tool === "site_check" && !s.denied && !s.unknown && siteVerdict(s)) {
+      if (later.some((x) => settlesSite(x, s)) || replacedSite(steps, i)) return;
+      out.set(`site_check ${siteKey(s)}`, { tool: s.tool, state: replanned(i) ? "replaced" : "failed", detail: reason(s) });
+      return;
+    }
     if (later.some((x) => x.ok && signature(x) === sig)) return;
     // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
     // nothing is left undone by it (E-1294).
@@ -213,6 +219,23 @@ const inputOf = (s: StepRecord): Record<string, unknown> => (s.input && typeof s
 const siteDirOf = (s: StepRecord) => norm(typeof inputOf(s).dir === "string" ? inputOf(s).dir as string : "site").replace(/\/+$/, "");
 /** A site check that passed in full in a real browser (not "PARTIAL", not on the files only). */
 const siteProved = (s: StepRecord) => s.tool === "site_check" && s.ok && /^Result: PASS \(\d+ blocker[^\n]*Tested in headless Chrome/.test(s.output);
+/** The site a step is about: its workspace (given, or named in the answer of a build that made one) and folder. */
+const siteKey = (s: StepRecord) => `${typeof inputOf(s).workspace === "string" ? inputOf(s).workspace as string : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1] ?? ""}/${siteDirOf(s)}`;
+/** The verdict of a site check that ran to its end. */
+const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
+/** How closely a site check looked: 0 only the files, 1 some pages or widths, 2 everything in a real browser. */
+const siteDepth = (s: StepRecord) => (!/^Result:[^\n]*Tested in headless Chrome/.test(s.output) ? 0 : /^Result: \w+ \(PARTIAL/.test(s.output) ? 1 : 2);
+const part = (s: StepRecord) => JSON.stringify([inputOf(s).pages, inputOf(s).viewports]);
+const settlesSite = (pass: StepRecord, fail: StepRecord): boolean =>
+  pass.ok && siteVerdict(pass) === "PASS" && siteKey(pass) === siteKey(fail) && (siteDepth(pass) === 2 || (siteDepth(pass) === siteDepth(fail) && part(pass) === part(fail)));
+const nameOfSite = (s: StepRecord): string | undefined => { const n = (inputOf(s).spec as { name?: unknown } | undefined)?.name; return typeof n === "string" ? n.trim().toLowerCase() : undefined; };
+/** The site of step i was given up: the same business's site was later built somewhere else and passed its full test there. */
+function replacedSite(steps: readonly StepRecord[], i: number): boolean {
+  const key = siteKey(steps[i]!), mine = steps.findLast((x) => x.tool === "site_build" && x.ok && siteKey(x) === key), name = mine && nameOfSite(mine);
+  return name !== undefined && steps.some((x, k) => k > i && x.tool === "site_build" && x.ok && siteKey(x) !== key && nameOfSite(x) === name && steps.slice(k + 1).some((y) => siteProved(y) && siteKey(y) === siteKey(x)))
+    && !steps.slice(i + 1).some((x) => siteKey(x) === key && (x.tool === "site_build" || x.tool === "site_package"));
+}
+
 /**
  * A script of a website that was changed and then passed a full site check: that check loads every page and runs the
  * site's own scripts and flows in Chrome, so it is the test of that change (E-1294). Only for a file inside the very
@@ -243,6 +266,8 @@ export interface Evidence {
   unverifiedCode?: string;
   /** The answer says checks or tests passed and the record says otherwise (E-123). */
   falseClaim?: string;
+  /** That claim is about a website whose last check failed (E-1391): its sentences are worded differently. */
+  siteClaim?: true;
 }
 
 // "All tests pass", "Checks passed (19)", "unit-tested (7 cases) — all pass", "verified: it works". A claim that checks
@@ -255,6 +280,67 @@ const DENIES = /\b(?:not|never|\w+n['’]t|no longer)\s+(?:\w+\s+){0,2}?(?:pass(
 /** Sentences of the answer that say checks passed (and do not deny it in the same sentence). */
 export function claimsChecksPassed(answer: string): boolean {
   return answer.split(/(?<=[.!?])\s+|\n+/).some((sentence) => CLAIMS_PASSED.test(sentence) && !DENIES.test(sentence));
+}
+
+// "Your site is fully built, tested, and verified", "ready to publish", "all flows work": what is said of a website that passed
+// (E-1391). "I tested it" alone is true of a failed check too. Read clause by clause: what follows a "but" does not take the
+// claim before it back ("tested and verified, but swap in your own photos", E-1395).
+const CLAIMS_SITE_OK = /\b(?:site|website|page|pages|form|flows?|layout|built|tested|checked|everything|fully|been|successfully)\b[^.\n!?]{0,80}\bverified\b|\bverified (?:across|on|at|in|that|with|and)\b|^[^\w\n]*(?:status\W+)?verified\b|\b(?:fully|thoroughly|properly|completely|successfully) tested\b|\b(?:publish|production|launch|live)[- ]ready\b|\bready (?:to|for) (?:publish\w*|launch|go live|production|deploy\w*|use)\b|\b(?:everything|all (?:the |of the )?(?:pages|flows|forms|features|links|buttons)|(?:the |your )?(?:site|website|form)) (?:works?|is working|are working|passe[sd]|pass)\b|\bfully (?:functional|working)\b|\b(?:tested|checked)\b[^.\n!?]{0,60}\b(?:works?|submits?|working) ?(?:perfectly|correctly|properly|fine|well|as (?:expected|intended))?|\bpass(?:e[sd])? (?:\w+ ){0,3}checks?\b|\bchecks? (?:\w+ ){0,3}(?:successful|clean|clear)\b|\bno (?:remaining |known |outstanding |blocker or major )?(?:issues|problems|errors|blockers|findings)\b/i;
+// What takes such a claim back in its own clause: a denial of the very words, an exception, a condition that names the repair.
+const SITE_DENIED = /\b(?:not(?! only\b)|never|no longer|cannot|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|\w+n['’]t)\s+(?:\w+\s+){0,4}?(?:verified|tested|checked|pass(?:ed|es|ing)?|ready|work(?:s|ing|ed)?|functional|complete)\b|\b(?:except|apart from|aside from|other than)\b|\b(?:once|after|when|until|unless|if|as soon as)\b[^.\n!?]{0,60}\b(?:fix(?:ed|es)?|resolved|repaired|corrected|solved|passes)\b|(?<!\b(?:no|never|without) )\bfail(?:ed|s|ing|ure|ures)?\b|\b(?:unverified|untested)\b/i;
+// The sentence itself says that something is left, wherever it says it.
+const SITE_OPEN = /\b(?:one|two|three|four|five|some|several|\d+)\b[^.\n!?]{0,40}\b(?:problems?|issues?|findings?|things?|errors?|blockers?|defects?)\b[^.\n!?]{0,20}\b(?:open|left|remains?|remaining|outstanding|unfixed)\b|\b(?:is|are|does|do|did) not\W*$/i;
+// "The hours were verified on Google": a fact was checked, not the site.
+const FACT = "(?:hours|address(?:es)?|prices?|phone|numbers?|e-?mails?|contact|names?|facts?|details|sources?|licen[cs]es?|credits|dates?|spelling)";
+const FACT_VERIFIED = new RegExp(`\\b${FACT}\\b[^.\\n!?]{0,60}\\bverified\\b|\\bverified\\b[^.\\n!?]{0,40}\\b${FACT}\\b`, "i");
+const CLAUSES = /\s*(?:;|,?\s+(?:but|however|though|although|yet)\b|\s[–—]\s)\s*/i;
+const siteOkClaim = (sentence: string): boolean => !SITE_OPEN.test(sentence) && sentence.split(CLAUSES).some((c) =>
+  (CLAIMS_SITE_OK.test(c) || CLAIMS_PASSED.test(c)) && !SITE_DENIED.test(c) && !DENIES.test(c) && !(FACT_VERIFIED.test(c) && !/\b(?:built|tested)\b/i.test(c)));
+
+const CHANGES_SITE = /^(?:site_build|site_image|workspace_write|workspace_edit|workspace_unzip)$/;
+/** Whether step `s` may have changed the site `key`. */
+function touchesSite(s: StepRecord, key: string): boolean {
+  if (!s.ok || !CHANGES_SITE.test(s.tool)) return false;
+  if (s.tool === "site_build") return siteKey(s) === key;
+  const i = inputOf(s), cut = key.lastIndexOf("/"), ws = key.slice(0, cut), dir = key.slice(cut + 1);
+  if (typeof i.workspace === "string" && i.workspace !== ws) return false;
+  const p = [i.path, i.dest, i.to].find((v): v is string => typeof v === "string");
+  if (p === undefined) return true;
+  const n = norm(p).replace(/^(?:\.?\/)+/, "");
+  return n === "" || n === "." || n === dir || n.startsWith(`${dir}/`);
+}
+
+/**
+ * What the record holds against "the site is tested and verified" (E-1391, E-1395), judged for each site of the task by itself:
+ * only a full check in a real browser, after the site's last change and its last failed check, proves it. A check of one
+ * page, of the files only, or of another site does not. `failed`: a test of it failed and nothing has settled that.
+ */
+function siteRecord(steps: readonly StepRecord[]): { failed: boolean; say: string } | undefined {
+  const keys = [...new Set(steps.filter((s) => (s.tool === "site_build" && s.ok) || siteVerdict(s)).map(siteKey))].filter((k) => !k.startsWith("/")); // no workspace known: nothing to judge by
+  let weaker: { failed: boolean; say: string } | undefined;
+  for (const key of keys.reverse()) {
+    const failedAt = steps.findLastIndex((s, i) => siteVerdict(s) === "FAIL" && siteKey(s) === key && !steps.slice(i + 1).some((x) => settlesSite(x, s)));
+    if (failedAt >= 0) {
+      if (replacedSite(steps, failedAt)) continue;
+      const counts = /^Result: FAIL\b[^\n]*?(\d+ blocker, \d+ major)/.exec(steps[failedAt]!.output)?.[1];
+      const again = steps.slice(failedAt + 1).some((x) => siteVerdict(x) === "PASS" && siteKey(x) === key);
+      const where = keys.length > 1 ? ` of ${key}` : "";
+      return { failed: true, say: again ? `the last full site_check${where} failed${counts ? ` (${counts})` : ""}, and only a part of it was checked again` : `the last site_check${where} failed${counts ? ` (${counts})` : ""}` };
+    }
+    const provedAt = steps.findLastIndex((s) => siteProved(s) && siteKey(s) === key), changedAt = steps.findLastIndex((s) => touchesSite(s, key));
+    if (provedAt >= 0 && provedAt > changedAt) continue;
+    const lastBuild = steps.findLastIndex((s) => s.tool === "site_build" && s.ok);
+    if (lastBuild >= 0 && siteKey(steps[lastBuild]!) !== key) continue; // an earlier try nobody was given
+    weaker ??= { failed: false, say: provedAt >= 0 ? "the site was changed after its last full site_check" : "no full site_check in a real browser passed" };
+  }
+  return weaker;
+}
+
+/** The answer calls a website verified or passed and the record of this task does not. */
+function contradictedSite(steps: readonly StepRecord[], answer: string | undefined): string | undefined {
+  if (!answer || !answer.split(/(?<=[.!?])\s+|\n+/).some(siteOkClaim)) return undefined;
+  const r = siteRecord(steps);
+  return r && `The answer says the checks passed, but ${r.say}.`;
 }
 
 const checkName = (s: StepRecord): string => {
@@ -294,10 +380,11 @@ export function taskEvidence(steps: readonly StepRecord[], answer?: string, repl
   const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
     : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
-  const falseClaim = contradictedClaim(steps, answer);
+  const site = contradictedSite(steps, answer);
+  const falseClaim = site ?? contradictedClaim(steps, answer);
   // What Michael declined is said in the note but is his decision, not work left undone.
   const open = unsettled.filter((u) => u.state !== "declined" && u.state !== "replaced");
-  return { ok: open.length === 0 && gate.ok && !falseClaim, unsettled, ...(gate.ok ? {} : { unverifiedCode: why }), ...(falseClaim ? { falseClaim } : {}) };
+  return { ok: open.length === 0 && gate.ok && !falseClaim, unsettled, ...(gate.ok ? {} : { unverifiedCode: why }), ...(falseClaim ? { falseClaim } : {}), ...(site ? { siteClaim: true as const } : {}) };
 }
 
 const line = (u: Unsettled) =>
@@ -323,11 +410,13 @@ export function evidenceNote(e: Evidence): string {
  * contradicts such a claim (E-325): a correction appended under a false "Verified: npm test passed" left the false
  * sentence first in the reply. Lines that become empty go; paragraph breaks stay single.
  */
-export function withoutPassClaims(answer: string): string {
-  const claims = (s: string) => CLAIMS_PASSED.test(s) && !DENIES.test(s);
+export function withoutPassClaims(answer: string, site = false): string {
+  const claims = site ? siteOkClaim : (s: string) => CLAIMS_PASSED.test(s) && !DENIES.test(s);
   const lines = answer.split("\n").map((line) => {
-    if (!claims(line)) return line;
-    const kept = line.split(/(?<=[.!?])\s+/).filter((s) => !claims(s)).join(" ");
+    // Sentence by sentence: a true sentence on the same line does not keep the false one (E-1395).
+    const parts = line.split(/(?<=[.!?])\s+/), left = parts.filter((s) => !claims(s));
+    if (left.length === parts.length) return line;
+    const kept = left.join(" ");
     return /^\s*(?:[-*+]|\d+[.)])\s*$/.test(kept) || !kept.trim() ? undefined : kept;
   });
   return lines.filter((l): l is string => l !== undefined).join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -365,9 +454,12 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
 export const smallModelNote = (model: string) =>
   `\n\n(Answered by a small model (${model}) because no stronger model was available for this task: check names and numbers before relying on them.)`;
 
+const RECORD_COUNTS = "Where the reply below says otherwise, this counts.";
+
 /**
  * The reply as it goes out, with IMPEX's record ahead of the model's words wherever they disagree (ADR-0285):
  * - a "checks passed" sentence the record contradicts is taken out and the record's finding leads (E-325);
+ * - a website that failed its last test, or never had a full one, is always led by that, however the reply is worded (E-1395);
  * - an answer written by a small model (`smallModel`, the id) to a task that acted leads with `recordAccount`, and the
  *   model's words follow under a label; to a task that only read, it keeps its content with one plain line (E-99).
  * `note` is the evidence note for under the reply, without the line the lead already says.
@@ -383,12 +475,15 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
     if (account.length) leads.push(`What IMPEX's record of this task shows:\n${account.join("\n")}`);
   }
   if (e.falseClaim) {
-    body = withoutPassClaims(body);
-    leads.push(`IMPEX's record of this task: ${e.falseClaim.replace(/^The answer says the checks passed, but /, "")} The sentence in the answer that said otherwise was taken out.`);
+    body = withoutPassClaims(body, e.siteClaim);
+    leads.push(`IMPEX's record of this task: ${e.falseClaim.replace(/^The answer says the checks passed, but /, "")} ${body !== answer.trim() ? "The sentence in the answer that said otherwise was taken out." : RECORD_COUNTS}`);
     // The lead says it: the note under the reply does not say it again (nor the code check's reason when the claim ends with it).
-    const { falseClaim: _said, unverifiedCode, ...rest } = e;
+    const { falseClaim: _said, siteClaim: _site, unverifiedCode, ...rest } = e;
     shown = unverifiedCode && !e.falseClaim.endsWith(`${unverifiedCode}.`) ? { ...rest, unverifiedCode } : rest;
   }
+  // The last test of a website is said by the record, whatever the reply says (E-1395), also that it was never tested in full: no list of wordings is ever complete.
+  const site = e.falseClaim ? undefined : siteRecord(steps);
+  if (site && answer.trim()) leads.push(`IMPEX's record of this task: ${site.say}. ${RECORD_COUNTS}`);
   if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel}) because no stronger model was available for this task. Where it differs from the list above, the list is right:\n\n${body}`;
   if (small === "read" && body.trim()) body += smallModelNote(smallModel!);
   const note = evidenceNote(shown) || (e.falseClaim ? "\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply)." : "");

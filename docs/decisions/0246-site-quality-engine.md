@@ -50,3 +50,27 @@ Date: 2026-12-13. Status: built (draft PR), real headless Chrome 158 on the clou
 ## Not done, on purpose
 - Flows are written by the model; the engine does not crawl every clickable thing (E-739).
 - No screen-reader run (E-739), no real devices, no visual-diff baseline.
+
+## 2026-12-22: page measurements are kept for unchanged files (E-1390)
+A check with flows reuses the page visits, accessibility tree and crawl of the last complete check when every file of the site has the
+same content (SHA-256), that part had no blocker or major finding, and it is under an hour old. File checks and flows always run. It is
+kept in memory only, never read from the workspace (a model could write there), and the report says so. A page part with a serious
+finding is always measured again.
+
+## 2026-12-22: a page's time limit starts when the browser asks for it (E-1393)
+Measured on a GitHub Windows runner: in 3 of 567 fresh Chrome starts the first request was known to the browser after 8 ms and left it
+only after 18.7 to 23 s; the server answered at once when asked. So the limit (20 s) and the reported load time count from the first
+`Fetch.requestPaused`; the browser gets 60 s more for its own start, and if it never asks, the result says the computer is the problem. The
+check opens `/robots.txt` once, unmeasured, before the first page, so the phone figure does not contain the browser's start either. A page
+that is stuck still fails at its limit, now naming what it waits for.
+
+## 2026-12-22: a form is tested when it was sent, not when the flow says so (E-1394)
+How a flow is written proves nothing: "type, click, expect the heading" passes on a dead form. The runner now hears of every submission from
+the browser (a binding taken off the window before any script of the page runs; events made by scripts do not count). A filled-in form
+counts as tested in two cases: the browser carried it away (a submission nobody cancelled, `form.submit()`, a mail address opened by a
+script), or an expect step of the flow holds now and did not hold just before sending. Which words sound like success is never judged.
+A script that cancelled the sending and showed something no step asked for is "not proven" (major, with the words quoted). A form whose
+address is a mail address or another site, stopped by a script that made no request of its own, has lost the message, also when the page
+says thank you (E-1397). Where a script answered, the report notes that delivery was not tested. `{ do: "expect", sent: true }` is how the
+ready flow ends for a mail or outside form service, where nothing appears on the page. Limits: a page with several forms needs one of
+them sent; a flow that itself expects an error text is taken at its word.
