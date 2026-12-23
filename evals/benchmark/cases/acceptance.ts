@@ -6,6 +6,8 @@
 // benchmark case ids make up each acceptance test and what is still not possible.
 import fs from "node:fs";
 import path from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -514,7 +516,10 @@ const idle: NativeCase = {
       try {
         await ask(r.app, "warm up"); // lazy initialisation happens on the first request, not while idle
         await sleep(300);
-        global.gc?.();
+        // V8 cleans up by itself 8 s after its last collection, in two bursts half a second apart (130 and 110 ms here): when they fell
+        // into these four seconds, the case failed with 6.9 % (E-1203). Collected now, they come after them.
+        v8.setFlagsFromString("--expose-gc");
+        (vm.runInNewContext("gc") as () => void)();
         const c0 = process.cpuUsage(), m0 = process.memoryUsage().rss, t0 = performance.now();
         // Kept for a failure only (E-1203): work spread over the slices is polling, one busy slice is a burst.
         const slices: number[] = [];
