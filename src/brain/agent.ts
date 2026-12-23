@@ -32,7 +32,7 @@ import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
-import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
+import { DEFAULT_RESEARCH_BUDGET, enoughRead, playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -721,6 +721,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let playbookNudged = false; // the playbook result check sent the model back (once per task)
   let researchNoted = false; // the playbook research budget was announced (E-45)
   let researchClosed = false; // past twice the budget: web reads are not run
+  let readsNoted = 0; // how many budgets of web reads a task without a playbook was told about (E-1592)
   let codeNudges = 0; // the code check (any task that changed code) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
   let draftBy: ModelResponse | undefined; // the call that wrote it (ADR-0285: who has the last word)
@@ -1664,6 +1665,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         opts.logger.info("playbook_research_budget", { taskId: record.id, playbook: research.playbook, reads: research.reads });
       }
       if (research?.closed) researchClosed = true;
+      const reads = record.steps.filter((s) => RESEARCH_TOOLS.has(s.tool)).length;
+      if (!research && reads >= DEFAULT_RESEARCH_BUDGET * (readsNoted + 1)) {
+        readsNoted = Math.floor(reads / DEFAULT_RESEARCH_BUDGET);
+        newMessages.push({ role: "user", text: enoughRead(reads), internal: true });
+        opts.logger.info("research_reads_noted", { taskId: record.id, reads });
+      }
       // Progress guard: a run of calls that changes nothing, learns little and never updates the plan is going in
       // circles. At least half the window bringing new information counts as progress (B-09).
       if (window >= CHECK_EVERY) {

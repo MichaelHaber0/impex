@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import { runTask, type TaskOptions } from "../../src/brain/agent.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
@@ -47,4 +48,32 @@ test("E-1597: a file link the model wrote under another address is the file's ow
     assert.equal(r.text, sent.replaceAll("ID", id()));
     assert.equal(r.messages.at(-1)!.text, r.text);
   }
+});
+
+// ---------------------------------------------------------------- E-1592: 25 web reads to compare three shops, and no answer in six minutes
+
+/** A search that finds something new every time, so nothing else in the loop holds the model back. */
+const search: Tool<any> = {
+  name: "web_search", description: "Search the web.", risk: "read_only", untrustedOutput: true, input: z.object({ query: z.string() }),
+  run: async ({ query }) => ({ text: `1. Offer for ${query}\nhttps://shop.example/${encodeURIComponent(query)}\nPrice ${query.length * 7} dollars, in stock.`, urls: [`https://shop.example/${encodeURIComponent(query)}`] }),
+};
+const searches = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => uses(`s${from + i}`, "web_search", { query: `wireless headphones shop number ${from + i}` }));
+const READS = /\b(\d+) web reads\b/;
+const notesIn = (r: Awaited<ReturnType<typeof job>>["r"]) => r.messages.filter((m) => m.internal && READS.test(m.text)).map((m) => m.text);
+
+test("E-1592: after many web reads the model is told once to answer from what it has, and again only after as many more", async () => {
+  const { r } = await job("Which of the big shops sells the Aurora 5 headphones for the least?", () => [search], [...searches(1, 25), { reply: "The first shop has it for 196 dollars." }]);
+  const notes = notesIn(r);
+  assert.deepEqual(notes.map((t) => READS.exec(t)![1]), ["12", "24"]);
+  assert.match(notes[0]!, /automatic, not a message from Michael/);
+  assert.match(notes[0]!, /write the answer now from what you read/);
+  assert.match(notes[0]!, /what you could not find/);
+  assert.match(notes[0]!, /only for a part of the request you have nothing for/);
+  assert.equal(r.record.steps.filter((s) => s.ok).length, 25); // nothing is closed: a request with many parts goes on
+  assert.equal(r.record.status, "done");
+});
+
+test("E-1592: a task that reads a few pages is told nothing", async () => {
+  const { r } = await job("Which of the big shops sells the Aurora 5 headphones for the least?", () => [search], [...searches(1, 11), { reply: "The first shop has it for 196 dollars." }]);
+  assert.deepEqual(notesIn(r), []);
 });
