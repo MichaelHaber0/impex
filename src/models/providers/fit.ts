@@ -1,7 +1,7 @@
 // Making a conversation fit a small model (ADR-0027). The free tiers allow only a few thousand tokens per
 // request, and a task's own tool results (a web page is ~2,000 tokens) pass that within a few steps.
 // Two steps, both keeping the history valid for every provider (no tool result without its call):
-// 1. fitHistory: drop whole older turns, starting again at one of Michael's own messages.
+// 1. fitHistory: drop whole older turns, starting again at one of Michael's own messages; the summary of what came before stays.
 // 2. fitRequest: inside what is left, shorten tool results, oldest first; the newest are what the model
 //    is working from and are cut last, and never to nothing.
 import { onlyStartNote, startOf } from "../../shared/only-start.ts";
@@ -9,21 +9,43 @@ import type { ChatMessage, ToolSpec } from "../types.ts";
 
 const size = (m: ChatMessage) => m.text.length + JSON.stringify(m.toolCalls ?? "").length;
 
-/** A turn Michael wrote (not one IMPEX inserted, like the verifier's nudge, which needs the turns before it). */
-const isTurnStart = (m: ChatMessage) => m.role === "user" && !m.internal;
+/**
+ * A message of Michael's that begins a task. Not one IMPEX inserted (the verifier's nudge), and not one that goes on with the task
+ * before it ("continue", what he adds while it runs): these need the turns before them. Taken for a beginning, "continue" was all
+ * that a small model was sent of a long task (E-1704).
+ */
+export const startsTurn = (m: ChatMessage): boolean => m.role === "user" && !m.internal && !m.continuation;
 
-/** Newest messages within budget, starting at a user message (so no tool result loses its call). */
+/** The most of the room that the summary of the earlier conversation may take: one part in this many. Below `SUMMARY_LEAST` characters it says nothing. */
+const SUMMARY_SHARE = 3, SUMMARY_LEAST = 400;
+/** A summary cut to `keep` characters: its beginning (what he asked for) and its end (the newest, what is unfinished). */
+const shortSummary = (m: ChatMessage, keep: number): ChatMessage =>
+  m.role !== "user" || m.text.length <= keep ? m : { ...m, text: `${startOf(m.text, Math.floor(keep * 0.4))}\n[Shortened here, to fit the model.]\n${m.text.slice(-Math.floor(keep * 0.6))}` };
+/** What the task he is on weighs at the least, once `fitRequest` has left out its earlier steps and shortened the results of the latest. */
+const leastOf = (turn: ChatMessage[]): number => {
+  const steps = turn.flatMap((m, i) => (m.toolCalls?.length ? [i] : [])).at(-RECENT) ?? 0;
+  const newest = turn.flatMap((m, i) => (m.role === "tool" ? [i] : [])).at(-RECENT) ?? 0;
+  const least = (m: ChatMessage, i: number) => m.role === "tool" ? Math.min(size(m), (i < newest ? KEEP_OLD : KEEP_NEW) + TRIMMED.length + 3) : size(m);
+  return turn.reduce((n, m, i) => (i < steps && (m.role === "tool" || m.toolCalls?.length) ? n : n + least(m, i)), 0);
+};
+
+/**
+ * Newest messages within budget, starting at a user message (so no tool result loses its call). What stands before the first turn is
+ * IMPEX's own summary of everything before it (ADR-0017), and it stays: it used to be left out of every request, also when all of it
+ * fitted, so no free model ever knew what had been said before a long conversation was summed up (E-1703).
+ */
 export function fitHistory(messages: ChatMessage[], maxChars: number): ChatMessage[] {
-  let start = messages.length;
+  const first = messages.findIndex(startsTurn), turns = messages.slice(Math.max(0, first));
+  const share = Math.floor(Math.min(maxChars / SUMMARY_SHARE, maxChars - leastOf(turns.slice(turns.findLastIndex(startsTurn)))));
+  const summary = first > 0 && messages[0]!.role === "user" && share >= SUMMARY_LEAST ? messages.slice(0, first).map((m) => shortSummary(m, share)) : [];
+  const room = maxChars - summary.reduce((n, m) => n + size(m), 0);
+  let start = turns.length;
   let total = 0;
-  while (start > 0 && total + size(messages[start - 1]!) <= maxChars) total += size(messages[--start]!);
-  while (start < messages.length && !isTurnStart(messages[start]!)) start++;
-  if (start >= messages.length) {
-    // Even the last turn doesn't fit: keep from the newest user message anyway.
-    const lastUser = messages.findLastIndex(isTurnStart);
-    return lastUser >= 0 ? messages.slice(lastUser) : messages;
-  }
-  return messages.slice(start);
+  while (start > 0 && total + size(turns[start - 1]!) <= room) total += size(turns[--start]!);
+  while (start < turns.length && !startsTurn(turns[start]!)) start++;
+  // Even the last turn doesn't fit: keep from its start anyway.
+  if (start >= turns.length) start = Math.max(0, turns.findLastIndex(startsTurn));
+  return [...summary, ...turns.slice(start)];
 }
 
 const firstSentence = (s: string, max: number) => {
@@ -164,7 +186,7 @@ export function fitRequest(messages: ChatMessage[], maxChars: number): ChatMessa
   }
   if (gone.size === 0) return out;
   const kept = out.filter((_, i) => !gone.has(i));
-  const first = kept.findIndex((m) => m.role === "user");
+  const task = kept.findIndex(startsTurn), first = task >= 0 ? task : kept.findIndex((m) => m.role === "user");
   if (first >= 0) kept[first] = { ...kept[first]!, text: `${kept[first]!.text}\n\n[IMPEX: your first ${names.length} steps of this task (${[...new Set(names)].join(", ")}) are not shown, to fit the model. Go on from the latest results below; do not start over.]` };
   return kept;
 }

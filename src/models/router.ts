@@ -7,7 +7,7 @@ import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
 import { createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
-import { SLIM_BELOW, slimTools, tinyTools, toolsWithin } from "./providers/fit.ts";
+import { SLIM_BELOW, slimTools, startsTurn, tinyTools, toolsWithin } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
 
@@ -363,11 +363,9 @@ export function createRouter(opts: RouterOptions): Router {
    */
   const broke = (e: CatalogEntry, req?: ModelRequest) =>
     (syncAdapter(e.provider), req?.onlyProvider === e.provider) ? undefined : isFree(e) ? ledger.held(freeHoldKey(e.provider)) : ledger.held(e.provider);
-  /** Michael's newest turn, which no fitting shortens, in characters. */
-  const newestTurn = (req: ModelRequest): number => {
-    const last = req.messages.findLast((m) => m.role === "user" && !m.internal);
-    return last ? last.text.length + JSON.stringify(last.toolCalls ?? "").length : 0;
-  };
+  /** Michael's newest request with what was said to the task since ("continue", IMPEX's own notes), in characters: no fitting shortens these. */
+  const newestTurn = (req: ModelRequest): number =>
+    req.messages.slice(Math.max(0, req.messages.findLastIndex(startsTurn))).reduce((n, m) => (m.role === "user" ? n + m.text.length + 2 : n), 0);
   /**
    * The prompt and tool list a model with `cap` characters of room is sent in a form: "tiny" is the request's small-window
    * form (ADR-0282), whose loaded tool groups are kept only as far as they fit beside the prompt and the conversation (E-1360).

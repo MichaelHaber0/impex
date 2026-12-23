@@ -845,7 +845,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (!got.length) return false;
     steered = true;
     for (const t of got) {
-      newMessages.push({ role: "user", text: STEER_PREFIX + t });
+      newMessages.push({ role: "user", text: STEER_PREFIX + t, continuation: true });
       userText += `\n${t}`;
       for (const u of urlsIn(t)) knownUrls.add(u);
     }
