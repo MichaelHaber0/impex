@@ -1,6 +1,6 @@
 # ADR-0364: A goal waits for the model that comes back, and its final check is worked for like the goal
 
-Status: accepted (2026-12-22). E-1431, E-1433, E-1439, E-1562 to E-1567. Builds on ADR-0028, ADR-0183. Live runs:
+Status: accepted (2026-12-22). E-1431, E-1433, E-1439, E-1562 to E-1567, E-1569, E-1572. Builds on ADR-0028, ADR-0183. Live runs:
 `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -23,6 +23,13 @@ none of the goal's sessions or hours. Something new from him, or a box opened me
 not name, or fewer items than the checklist has: not counted, it goes on. After five tries the goal ends and the message says that
 nobody else checked it; it ends blocked when something was refuted, or failures were counted.
 
+**A verdict counts once it is given.** The engine's checks of an answer about work do not send it back or change its words, it is read from all the
+audit answered (the newest complete one first), and one given before IMPEX was killed is taken at the next start without asking a model again.
+
+**Each further audit settles only what is open**: the ticks no audit has confirmed (new and reworded items too) and what the last one refuted, told
+what that found. Up to three. A small model that looks for faults in everything finds one somewhere, so checking all again each time
+never let a repaired goal end.
+
 **It works in a copy** of each project (`TenantWorkspaces.copyOf`), opened by its id only, shown by no list or search, deleted once no waiting audit names
 it. Items it refutes are opened again in the project itself, and the next session is told what it found, not only which box it opened.
 
@@ -30,6 +37,7 @@ it. Items it refutes are opened again in the project itself, and the next sessio
 
 ## Limits
 - A free model audits as well as it can: of seven refutations in the first live audit one said itself that the item holds, and one was wrong.
-  Refuted twice and ticked again, a goal ends "needs you", not "finished".
+  Still refuted after three, a goal ends "needs you" with its files, not "finished".
+- A repair can break an item that was confirmed before. The next audit runs the project's tests once for that; it does not look at every item again.
 - Work outside project workspaces cannot be copied; there the audit is only told not to change anything.
 - What an audit cost before a fault ended it is not counted (the same holds for a work session).

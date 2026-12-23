@@ -1,6 +1,6 @@
 # ADR-0363: A long goal keeps its own record, and its checks read that
 
-Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
+Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436, E-1568, E-1570, E-1571. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
 its record), ADR-0104 (durable goals), ADR-0182 (a day or more), ADR-0183 (acceptance). Live runs: `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -21,10 +21,14 @@ of his answer give no permission, no address and no requirement.
 instead of using up its sessions. "Resume goal" gives it every check afresh.
 
 **The gates look where goals work**: in the project workspaces its record names. A specification is a file that was there before the goal wrote
-one of that name, never the file it was asked to make or IMPEX's own README.
+one of that name, never the file it was asked to make or IMPEX's own README. In the folder every chat, task and goal shares, a checklist counts
+only when a step of the goal names it: somebody else's open box held every running goal back.
 
 **What it made goes to him** (`src/workspace/deliver.ts`): the end of a goal carries what its answer does not already hand over, up to three documents as
-they are, otherwise one zip of the folder the request names, as a link and as an attachment.
+they are, otherwise one zip of the folder the request names, as a link and as an attachment. Also when it ends unfinished (not accepted
+by its own check, out of sessions or hours, stopped by faults), as "As it is now"; not with a question of its own.
+
+**A file repeated to a model only from its start says so** (`src/shared/only-start.ts`): cut inside a line and marked "Shortened", a good file read as damaged.
 
 **A slip that leaves no doubt is no refusal**: `null` for a field that may be left out, and a project call without a workspace when the task works
 in exactly one (`src/brain/project-in-use.ts`). The record and the answer say which.
