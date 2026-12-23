@@ -33,6 +33,16 @@ test("calculate: bad input is an error, never evaluated as code", () => {
   }
 });
 
+test("E-1598: round takes the number of places, as models write it", () => {
+  // Seen live: five parallel calls like round(1250 / 3200 * 100, 1) all failed with "round() takes 1 value".
+  const cases: [string, number][] = [
+    ["round(1250 / 3200 * 100, 1)", 39.1], ["round(1234.567, 2)", 1234.57], ["round(1.005, 2)", 1.01], ["round(1.15 * 3, 1)", 3.5],
+    ["round(1234, -2)", 1200], ["round(7 / 3, 0)", 2], ["round(0.0000012345, 7)", 0.0000012], ["round(-2.5)", -2], ["round(9007199254740991, 2) - 9007199254740990", 1],
+  ];
+  for (const [src, want] of cases) assert.equal(evaluate(src), want, src);
+  for (const bad of ["round(1, 2, 3)", "round(1.5, 0.5)", "round(1.5, 400)"]) assert.throws(() => evaluate(bad), Error, bad);
+});
+
 test("get_weather: geocodes the place, then reports current conditions and the forecast from numbers only, today and tomorrow by name (E-1593)", async () => {
   const seen: string[] = [];
   const fetch = (async (u: string | URL | Request) => {
