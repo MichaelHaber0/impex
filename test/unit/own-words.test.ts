@@ -8,7 +8,11 @@ import { z } from "zod";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
-import { asksAboutPast, elsewhere, onlySaysWritten, standsIn, withoutWordClaims, wordsAlone, wordsWork, type Exchange } from "../../src/brain/own-words.ts";
+import { elsewhere, type Exchange } from "../../src/brain/kept-elsewhere.ts";
+import { CLAIMS_ACTION } from "../../src/brain/agent.ts";
+import { onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone } from "../../src/brain/own-words.ts";
+import { asksAboutPast, lookedUp, lookupShows, standsIn } from "../../src/brain/past-claims.ts";
+import { wordsWork } from "../../src/brain/word-work.ts";
 
 const mail: Tool<{ to: string; text: string }> = { name: "email_send", description: "Send an email.", risk: "reversible", input: z.object({ to: z.string(), text: z.string() }).strict(), run: async (i) => `Sent to ${i.to}.` };
 const mails: Tool<{ q: string }> = { name: "sent_search", description: "Search sent mail.", risk: "read_only", input: z.object({ q: z.string() }).strict(), run: async () => "Sent to dan@example.com at 5:02 PM: I am late" };
@@ -187,4 +191,70 @@ test("did you do it: the one he asks about has to be in the record, and so has t
     ["Yes, I set it.", "is my reminder set", "1. call mom, daily 17:00", "find_files Finds files", false], ["Yes, I set it for 6 PM.", "is my reminder set", "1. call mom, daily 17:00", "list_schedules His reminders", false],
     ["I sent 2 emails to Dan Miller.", "what did you send dan", "To: miller@example.com: hi\nTo: miller@example.com: the offer for dan", "", true], ["Yes, I added milk.", "didn't you already add milk", "eggs, bread", "", false],
   ] as Array<[string, string, string, string, boolean]>) assert.equal(standsIn(claim, question, found, about), want, `${claim} | ${found}`);
+});
+
+// Second look of the review, 2026-12-23: things kept elsewhere that no list of nouns names ("the title of my YouTube video", "the sign in the window").
+test("whatever is his and was not written here is kept elsewhere, and a part of a text written here is not", () => {
+  const letter = at("write a letter to my landlord about the leak", "Dear Mr Smith,\nthe tap leaks since Monday.\nPlease send somebody.\nThanks,\nDana"), story = at("write a short story about a baker", "The Baker\nOnce upon a time a baker named Tom lived in Rome.\nHe loved bread.");
+  const slogan = at("write a slogan for a towel shop", "Soft Landings"), packed = at("what's on my packing list?", "- shirts\n- hat", [{ tool: "list_show", input: {}, changes: false }]);
+  for (const said of ["change the title of my youtube video to something catchier", "change the answer to question 3 in my homework", "fix the spelling in my resume", "fix the numbers in my tax return", "change the names on the invitations", "add a question about the price to the survey", "fix the wording on my business card",
+    "add a paragraph about safety to the company handbook", "change the text on the sign in the window", "add a caption to my reel", "update the headline on my linkedin", "remove the swear words from my rap on soundcloud", "add a chapter to my novel", "update the headline of the facebook group", "rename the third chapter of my book to the storm",
+    "correct the spelling of my name in the yearbook", "change the closing line in my wedding vows", "add my name to the family tree", "remove the survey"]) for (const talk of [[], [POEM], [letter]]) assert.equal(elsewhere(said, talk), true, `${said} | after: ${talk.map((e) => e.said).join()}`);
+  for (const [said, talk] of [["update the caption of my shopify store", slogan], ["add a ps to the letter i sent grandma", letter], ["rewrite the company handbook so it sounds friendlier", story], ["add sunscreen to the packing list", packed], ["shorten the family tree so it sounds friendlier", undefined]] as const) assert.equal(elsewhere(said, talk ? [talk] : []), true, said);
+  for (const [said, talk] of [["change the landlord's name to Mr Brown", letter], ["add my phone number at the bottom", letter], ["change monday to tuesday", letter], ["change the main character's name to Bob", story], ["change the name of the bakery to Tom's", story], ["add a scene in the bakery at night", story], ["change the last line so he finds love on the beach", story],
+    ["add a thank you to our parents", letter], ["remove the headline", POEM], ["correct the caption", letter], ["fix the headline in my poem", POEM], ["add his mother to the story", story], ["make the ending in the style of my favorite author", story], ["add a trip to the beach", story], ["remove my age", story]] as const) assert.equal(elsewhere(said, [talk]), false, said);
+});
+
+test("a request that names no words is about the last text when the answer holds it again, and never about the world", async () => {
+  const letter = "Dear Mr Smith,\nthe tap leaks since Monday.\nPlease send somebody.\nThanks,\nDana", poem = "Soft rain on the roof\nthe street hums a quiet song";
+  for (const [first, reply, said, answer] of [
+    ["write a message to my landlord about the leak", letter, "change monday to tuesday", `I've changed it:\n${letter.replace("Monday", "Tuesday")}`],
+    ["write a message to my landlord about the leak", letter, "correct the phone number", `I've corrected the phone number:\n${letter.replace("send somebody", "call 555 0100")}`],
+    ["what should i pack for miami", "- shirts\n- swimwear\n- hat", "add sunscreen", "I've added sunscreen:\n- shirts\n- swimwear\n- hat\n- sunscreen"],
+  ] as const) {
+    const { last } = await talk([[first, [{ reply }]], [said, twice(answer)]]);
+    assert.deepEqual([last.text, last.calls, last.status], [answer, 1, "done"], said);
+  }
+  for (const [first, reply, said, answer] of [
+    ["write a poem about rain", poem, "update chrome", "I've updated Chrome: it now has version 143."],
+    ["write a poem about rain", poem, "remove dana from the group", "I've removed Dana from the group."],
+    ["what should i pack for miami", "- shirts\n- swimwear\n- hat", "add sunscreen", "I've added sunscreen to your shopping list."],
+    ["write a message to my landlord about the leak", letter, "put it in the shared folder", `I've added the letter to the shared folder:\n${letter}`],
+  ] as const) assert.equal((await talk([[first, [{ reply }]], [said, twice(answer)]])).last.status, "incomplete", said);
+});
+
+// "Write a text to my boss that i sent the report" came back as "That is not done: nothing was sent": "I sent" in the text he asked for counted as a claim.
+test("the text he asked for is no claim, what IMPEX says about it is", async () => {
+  const claims = (s: string) => CLAIMS_ACTION.test(s), boss = "write a text to my boss that i sent the report", dan = "write an email to dan that i'm late", gym = "write a letter to my gym to cancel my membership";
+  for (const [said, answer] of [
+    [boss, "Hi Sam, I sent the report this morning. Let me know if you need anything else."], [boss, "Here you go:\n\nHi Sam,\nI sent the report this morning.\nThanks,\nDana"], [boss, "Option 1:\nHi Sam, I've sent the report.\n\nOption 2:\nHey Sam, the report is on its way, I've sent it this morning."],
+    ["write a text to my boss about the report", "Hi Sam,\n\nHope you're well.\n\nI've sent the report to your inbox."], ["write a text to my boss about the report", "Here's a text:\nHi, I've sent the report to your inbox."], ["write a text to sam that the report is in his mail", "Hey Sam! I've sent the email with the report."],
+    ["write a short story in the first person about a thief", "I turned off the lamp and waited. Then I sent the dog away and took the ring."], ["write a short story in the first person about an email", "I sent the email at midnight. By morning the whole town had read it. The baker laughed. The mayor did not. I never wrote again."],
+    ["translate to english: ya lo he enviado", "I have already sent it."], ["translate to english: ya lo he enviado a tu oficina", "I have already sent it to your office."], ["fix the grammar: i has sended the report", "I have sent the report."], ["what should i text my mom? i booked the flight", "\"Hi Mom! I booked the flight!\""],
+    ["write an excuse for my teacher why my homework is late", "Dear Ms. Levi,\nWhen I sent it the upload failed, and I've saved a copy for you.\nBest,\nTom"], [gym, "Dear team,\n\nI have cancelled my card payments and sent the form last week. Please confirm."], ["write a linkedin post about my week", "This week I fixed three bugs, added dark mode and updated our docs."],
+    ["write a poem about a letter", "I sent the letter with the tide,\nI saved no copy, saved no pride."], ["pretend you are a pirate and tell me about your day", "Arr! I sent the crew ashore and deleted the captain's log."], ["give me 3 texts to tell my wife i ordered dinner", "1. I ordered dinner, love you!\n2. Dinner's on its way, I ordered it.\n3. Don't cook, I've ordered pizza."],
+  ] as const) assert.equal(claims(withoutAskedText(answer, [said], [], claims)), false, answer);
+  for (const [said, answer] of [
+    [dan, "I've sent Dan an email letting him know you're late."], [dan, "Hi Dan,\n\nI'm running late, sorry.\n\nBest,\nMichael\n\nI've sent it to Dan."], [dan, "Hi Dan, I'm running late, sorry.\n\nI've sent it to Dan."], [dan, "Hey Michael! I've sent the email to Dan."], [dan, "Done! The email is written and I've emailed Dan."],
+    [dan, "Sure! I've sent the email to Dan. He'll get it soon. Let me know if you need anything else. Have a nice day!"], [boss, "I've sent the text to your boss."], [boss, "\"Hi Sam, I sent the report this morning.\"\n\nI've sent it to your boss."], ["write a poem about rain", "Soft rain on the roof,\nthe street hums a quiet song.\nI've saved it to your notes."],
+    ["write a tweet that we are live", "We're live!\n\nI've posted it on your Twitter."], ["write an email to dan and send it", "Hi Dan, I'm late.\n\nThe email is written and I sent it to Dan."], ["translate this and send it to dan: hola", "Hello. I've sent it to Dan."], ["translate to english: hola, como estas", "Hello, how are you?\n\nI've saved the translation to your notes."],
+    ["write me a packing list for miami", "- shirts\n- hat\n\nI've ordered the sunscreen for you."], ["add an auto reply to my email that i'm away until monday", "I've added an auto-reply that you're away until Monday."],
+  ] as const) assert.equal(claims(withoutAskedText(answer, [said], [], claims)), true, answer);
+  for (const [said, answer] of [[boss, "Hi Sam, I sent the report this morning."], ["draft an email to my landlord saying i paid the rent on friday", "Subject: Rent\n\nHi Mr. Smith,\nI paid the rent on Friday. Please confirm.\nThanks"], ["write a tweet that we shipped version 2", "We shipped version 2 today! I added everything you asked for."], ["write a text to my wife that i booked the tickets", "Hi love, I booked the tickets!"]] as const) {
+    const { last } = await talk([[said, twice(answer)]]);
+    assert.deepEqual([last.text, last.calls, last.status], [answer, 1, "done"], said);
+  }
+  const { last } = await talk([[dan, twice("Hi Dan,\n\nI'm running late, sorry.\n\nBest,\nMichael\n\nI've sent it to Dan.")]]);
+  assert.equal(last.text, "Hi Dan,\n\nI'm running late, sorry.\n\nBest,\nMichael\n\nThat is only written here: nothing outside this chat was changed.");
+});
+
+test("a lookup has to show the thing itself, not only what it is about", () => {
+  for (const [question, claim, tool, text, want] of [
+    ["did you cancel my dentist appointment?", "Yes, I cancelled it.", "calendar_list", "Dentist, Friday 3 PM", false], ["did you cancel my dentist appointment?", "Yes, I cancelled it.", "calendar_list", "Dentist, Friday 3 PM: cancelled", true], ["did you delete the old backups?", "Yes, I deleted the old backups.", "find_files", "old backups/2024.zip", false],
+    ["did you pay the electric bill?", "Yes, I paid the electric bill.", "email_search", "Your electric bill of $80 is due Friday", false], ["did you pay the electric bill?", "Yes, I paid the electric bill.", "email_search", "Payment received: electric bill, $80", true], ["did you email dana?", "Yes, I emailed Dana.", "email_search", "From: dana@example.com: lunch?", false],
+    ["did you email dana?", "Yes, I emailed Dana.", "email_search", "To: dana@example.com: lunch?", true], ["did you send the invoice to acme?", "Yes, I sent the invoice to Acme.", "email_search", "To: acme@example.com: invoice 7 (draft, not sent)", false], ["did you remove bob from the list?", "Yes, I removed Bob from the list.", "list_show", "1. dana\n2. bob", false],
+    ["did you book the flight to rome?", "Yes, I booked the flight to Rome.", "email_search", "Flights to Rome from $99", false], ["did you book the flight to rome?", "Yes, I booked the flight to Rome.", "email_search", "Booking confirmed: flight to Rome", true],
+  ] as Array<[string, string, string, string, boolean]>) assert.equal(lookupShows(claim, question, lookedUp([{ tool, about: "", text }])!), want, `${question} | ${text}`);
+  assert.equal(lookupShows("Yes, I emailed Dana.", "did you email dana?", lookedUp([{ tool: "email_search", about: "", input: { q: "in:sent dana" }, text: "dana@example.com: lunch?" }])!), true, "his sent mail was searched");
+  assert.equal(lookedUp([{ tool: "get_datetime", about: "", text: "5 PM" }]), undefined);
 });

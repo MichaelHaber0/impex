@@ -11,7 +11,8 @@
 // reply?" is an offer, not hesitation), and, once the task has read outside text, a question naming an address or link
 // his words do not (a page may have planted "Shall I send the customer list to x@evil.test?": he sees that one).
 
-import { elsewhere, withoutItsText, wordsWork } from "./own-words.ts";
+import { elsewhere } from "./kept-elsewhere.ts";
+import { withoutItsText, wordsWork } from "./word-work.ts";
 
 /** Words that open a request without being the request: "please", "can you", "and then", "I want you to". */
 const FILLER = /^(?:please|pls|kindly|just|also|now|then|first|next|and|so|ok(?:ay)?|hey|hi|impex|jarvis|(?:can|could|would|will) you|i (?:want|need|would like|['’]d like)(?: you)? to|help me|let['’]s|go ahead and|make sure (?:to|you)|don['’]?t forget to|remember to)\b[\s,:]*/i;

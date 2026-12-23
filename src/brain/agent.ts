@@ -26,7 +26,9 @@ import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
-import { asksAboutPast, lookedUp, onlySaysWritten, standsIn, withoutWordClaims, wordsAlone, type Exchange } from "./own-words.ts";
+import type { Exchange } from "./kept-elsewhere.ts";
+import { besideTheText, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
+import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { nearlySame } from "./initiative.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -442,7 +444,8 @@ export function endsWithOffer(history: ChatMessage[]): boolean {
 }
 
 /** The answer says IMPEX changed something itself (first person). Checked against what the task's tools actually did. */
-export const CLAIMS_ACTION = /\b(?:I|I['’]ve|I have|we['’]ve|we have)(?:\s+(?:just|now|already|also|successfully|permanently))*\s+(?:saved|sent|scheduled|created|deleted|updated|remembered|emailed|booked|added|fixed|restarted|deployed|disabled|enabled|turned (?:off|on)|changed|removed|installed|set up)\b/i;
+export const CLAIMS_ACTION = new RegExp("\\b(?:I|I['’]ve|I have|we['’]ve|we have)(?:\\s+(?:just|now|already|also|successfully|permanently))*\\s+(?:saved|sent|scheduled|deleted|remembered|emailed|booked|restarted|deployed|disabled|enabled"
+  + `|turned (?:off|on)|installed|set up|paid|ordered|bought|purchased|cancell?ed|posted|published|texted|messaged|uploaded|submitted|${WROTE_VERBS})\\b`, "i");
 export const CLAIM_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but no tool did it in this task. " +
   "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
@@ -991,14 +994,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const claimsOne = (text: string) => CLAIMS_ACTION.test(text) || missingActionEvidence(text, []) || claimsUnrelatedAction(text, []);
   /** What this task looked up that can show what was done before. */
   const found = () => {
-    const calls = new Map(newMessages.flatMap((m) => (m.toolCalls ?? []).map((c) => [c.id, c.name] as const)));
+    const calls = new Map(newMessages.flatMap((m) => (m.toolCalls ?? []).map((c) => [c.id, c] as const)));
     return lookedUp(newMessages.filter((m) => m.role === "tool" && !m.isError).map((m) => {
-      const tool = calls.get(m.toolCallId ?? "") ?? "";
-      return { tool, about: opts.tools.get(tool)?.description ?? "", text: m.text };
+      const call = calls.get(m.toolCallId ?? ""), tool = call?.name ?? "";
+      return { tool, about: opts.tools.get(tool)?.description ?? "", text: m.text, input: call?.input };
     }));
   };
   const newClaims = (answer: string): string => {
-    const text = withoutWordClaims(answer, hisWords, talk());
+    const text = withoutAskedText(withoutWordClaims(answer, hisWords, talk()), hisWords, talk(), claimsOne);
     if (!claimsOne(text)) return text;
     const earlier = talk().filter((e) => (aboutPast || nearlySame(e.said, objective)) && e.did.some((d) => d.changes !== false));
     const seen = aboutPast ? found() : undefined;
@@ -1006,7 +1009,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const did = earlier.flatMap((e) => e.did.filter((d) => aboutPast ? d.changes !== false : true));
     return text.split(/(?<=[.!?])\s+|\n+/).filter((s) => {
       if (!claimsOne(s)) return true;
-      if (seen && standsIn(s, objective, seen.text, seen.about)) return false;
+      if (seen && lookupShows(s, objective, seen)) return false;
       if (!(aboutPast || SAYS_EARLIER.test(s)) || !did.length || missingActionEvidence(s, did) || claimsUnrelatedAction(s, did)) return true;
       return aboutPast && !earlier.some((e) => standsIn(s.replace(CLOCK_TIME, " "), objective, `${e.said}\n${JSON.stringify(e.did.map((d) => d.input))}`, e.did.map((d) => `${d.tool} ${opts.tools.get(d.tool)?.description ?? ""}`).join("\n")));
     }).join("\n");
@@ -1059,7 +1062,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** What he reads instead of `answer`. "I've fixed the typo in your LinkedIn post: ...", with nothing done there: the words, and that they are only here. */
   const instead = (problem: string, answer: string): string => {
-    const words = problem === ACTION_EVIDENCE && !changed ? wordsAlone(answer, hisWords) : "";
+    const words = problem === ACTION_EVIDENCE && !changed ? wordsAlone(answer, hisWords, talk(), claimsOne) : "";
     return words && !evidenceProblem(words) ? `${words}\n\nThat is only written here: nothing outside this chat was changed.` : told(problem);
   };
   const checked = (said: string) => {
@@ -1379,7 +1382,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : quoted?.nudge ? quoted.nudge
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
-          : hesitant(answer) ? HESITATION_NUDGE
+          : hesitant(besideTheText(answer, hisWords)) ? HESITATION_NUDGE
           : undefined);
         // E-1101: "Say continue and I'll do step 2" is the model's wish for a pause, not Michael's: back to work, up to three times,
         // whatever else was sent back before (the shared nudge above is spent after one). Needs a tool that changes something.
