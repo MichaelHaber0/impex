@@ -3,7 +3,7 @@
 // to the model next to a request; what the person says now always counts more.
 import { wordsOf, stem } from "./words.ts";
 
-export type Topic = "name" | "age" | "work" | "family" | "likes" | "food" | "body" | "travel" | "clothes" | "screen" | "reading" | "music" | "place";
+export type Topic = "name" | "age" | "work" | "family" | "likes" | "food" | "health" | "body" | "travel" | "clothes" | "screen" | "reading" | "music" | "place";
 
 interface Matter {
   /** Words of a request it matters for. */
@@ -17,7 +17,8 @@ interface Matter {
 }
 
 const PART = "(?:knee|back|shoulder|ankle|hip|wrist|elbow|foot|feet|leg|neck|heel|achilles|hamstring)s?";
-const HURT = "(?:hurts?|hurting|pain|painful|sore|ach(?:e|es|ing)|injur\\w+|surgery|sprain\\w*|torn|tore|broke|broken|twisted|pulled)";
+const HURT = "(?:hurts?|hurting|pain|painful|sore|ach(?:e|es|ing)|injur\\w+|surgery|replace\\w*|operat\\w+|arthritis|fractur\\w+|sprain\\w*|torn|tore|broke|broken|twisted|pulled)";
+const CANNOT = "\\bi\\b[^.!?]{0,12}\\b(?:can'?t|cannot|can not|shouldn'?t|not allowed to|trouble|struggle)\\b[^.!?]{0,20}\\b(?:stairs|walk(?:ing)?|climb(?:ing)?|lift(?:ing)?|bend(?:ing)?|kneel(?:ing)?|run(?:ning)?|jump(?:ing)?|stand (?:for|long|up))\\b";
 const KIN = "(?:wife|husband|partner|girlfriend|boyfriend|fianc[eé]e?|spouse|sons?|daughters?|kids?|children|baby|mom|mum|mother|dad|father|brothers?|sisters?|twins?)";
 const TRADE = "(?:nurse|student|chef|cook|pilot|coach|clerk|judge|mechanic|architect|barista|freelance\\w*|intern|ceo|cto|founder|owner|doctor|lawyer|attorney|accountant|consultant|assistant|agent|electrician|plumber|carpenter|"
   + "(?:teach|design|develop|manag|paint|build|photograph|writ|bak|farm|driv|programm|research|lectur|report|produc|direct|train|hairdress|retail|engineer|\\w{3,}(?:tic|log|eer|ap|ent|art))(?:er|or|ist|ian)?)";
@@ -34,7 +35,7 @@ const MATTERS: Record<Topic, Matter> = {
   place: { asks: "weather forecast nearby local delivery neighborhood", fact: /\b(?:i|we)(?:'?m|'?re| am| are)? (?:just |recently )?(?:live|living|moved|moving|based|staying) (?:in|to|at|near|on)\b|\b(?:my|our) (?:new |home )?address\b|\bhometown\b/i },
   work: {
     asked: /\bwhere (?:do|did) i work\b|\bwho do i work for\b|\bmy (?:job|work|profession|occupation|employer|company|career)\b|\bwhat do i do(?: for (?:a living|work)| all day)?\s*[?!.]*$/i,
-    fact: new RegExp(`\\bi(?:'ve| have)? (?:also |currently |still |now )?work(?:ed)? (?:as|at|for|in|with)\\b|\\bi(?:'?m| am) (?:currently |now )?working (?:as|at|for)\\b|\\bmy (?:job|profession|occupation|company|business|employer) (?:is|makes|sells|does)\\b|\\bi(?:'?m| am) (?:an? )?(?:[\\w-]+ ){0,2}${TRADE}\\b|\\bi (?:run|own|founded|manage|teach|study)\\b|\\bi(?:'?m| am) (?:self[- ]employed|retired|unemployed|studying)\\b`, "i"),
+    fact: new RegExp(`\\bi(?:'ve| have)? (?:also |currently |still |now )?work(?:ed)? (?:as|at|for|in|with)\\b|\\bi(?:'?m| am) (?:currently |now )?working (?:as|at|for)\\b|\\bmy (?:job|profession|occupation|company|business|employer) (?:is|makes|sells|does)\\b|\\bi(?:'?m| am) (?:an? )?(?:[\\w-]+ ){0,2}${TRADE}\\b|\\bi (?:run|own|founded|manage|teach|study)\\b|\\bi(?:'?m| am) (?:self[- ]employed|retired|unemployed|studying)\\b|\\bi(?:'ve| have)? (?:just )?(?:got|found|started|landed|took|have) (?:an?|my|the) (?:[\\w-]+ ){0,3}(?:job|gig|internship)\\b`, "i"),
   },
   family: {
     asked: /\bmy (?:family|relatives)\b/i,
@@ -45,14 +46,18 @@ const MATTERS: Record<Topic, Matter> = {
     things: "food taste flavor cheese fish seafood shrimp shellfish meat beef pork chicken lamb egg mushroom olive onion garlic tomato cilantro coriander spinach broccoli kale tofu nut peanut almond spicy vegetable fruit chocolate coffee tea wine beer pasta rice pizza sushi burger salad soup curry bread cake pineapple banana avocado coconut mayo mustard pickle bacon oyster",
     fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|diabet\w+|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|(?:don'?t|do not|doesn'?t|can'?t|cannot|never|stopped) (?:eat|eating|drink|drinking))\b/i,
   },
+  health: {
+    asks: "medicine medication pill drug dose supplement vitamin melatonin painkiller ibuprofen aspirin advil tylenol aleve naproxen acetaminophen paracetamol antibiotic prescription headache migraine fever flu cough nausea",
+    fact: /\b(?:blood (?:thinners?|pressure|sugar)|medications?|meds|prescri\w+|pacemaker|insulin|epilep\w+|seizures?|kidney|liver|thyroid|heart (?:condition|disease|attack|failure|problems?)|asthma\w*|pregnant|breastfeeding|diabet\w+|hypertension|migraines|allergic to (?:penicillin|aspirin|ibuprofen|antibiotics|latex))\b|\b(?:i|he|she)(?:'?m| am|'?s| is)? (?:take|takes|taking|on) (?:my |a |his |her )?(?:[\w-]+ )?(?:\d+ ?mg|pills?|metoprolol|warfarin|eliquis|xarelto|lisinopril|metformin|statins?|prednisone|ssris?|antidepressants?|birth control|antibiotics)\b/i,
+  },
   body: {
     asks: "workout exercise gym run running training jog yoga stretch marathon hike hiking lift fitness swim pilates",
     // His own body, not his mother's hip.
-    fact: new RegExp(`\\bmy (?:\\w+ )?${PART}\\b[^.!?]{0,30}\\b${HURT}\\b|\\bi\\b[^.!?]{0,20}\\b${HURT} (?:my |a )(?:\\w+ )?${PART}\\b|\\bi(?:'?ve got| have| got)?(?: an?)? (?:bad|sore|injured|torn|sprained|broken|weak) ${PART}\\b|\\bi(?:'?m| am|'?ve| have| was)\\b[^.!?]{0,25}\\b(?:asthma|pregnant|heart condition|training for)\\b`, "i"),
+    fact: new RegExp(`\\bmy (?:\\w+ )?${PART}\\b[^.!?]{0,30}\\b${HURT}\\b|\\bi\\b[^.!?]{0,20}\\b${HURT} (?:my |a )(?:\\w+ )?${PART}\\b|\\bi(?:'?ve got| have| got)?(?: an?)? (?:bad|sore|injured|torn|sprained|broken|weak) ${PART}\\b|\\bi(?:'?m| am|'?ve| have| was)\\b[^.!?]{0,25}\\b(?:asthma|pregnant|heart condition|training for)\\b|${CANNOT}`, "i"),
   },
   travel: {
     asks: "trip travel flight fly vacation holiday hotel airline abroad cruise itinerary getaway airbnb",
-    fact: /\b(?:passport|visa (?:expires|runs|is)|(?:afraid|scared|terrified) of (?:flying|planes|heights)|(?:hates?|can'?t stand|dislikes?) (?:flying|planes|to fly)|rather (?:take the (?:train|bus)|drive|fly)|(?:aisle|window) seat|frequent flyer|known traveler|(?:air|car|sea)sick|wheelchair)\b/i,
+    fact: /\b(?:passport|visa (?:expires|runs|is)|(?:afraid|scared|terrified) of (?:flying|planes|heights)|(?:hates?|can'?t stand|dislikes?) (?:flying|planes|to fly)|rather (?:take the (?:train|bus)|drive|fly)|(?:aisle|window) seat|frequent flyer|known traveler|(?:air|car|sea)sick|wheelchair|stairs)\b/i,
   },
   likes: {
     asked: /\bwhat (?:do|did) i (?:like|love|enjoy|hate|dislike)\b|\bwhat am i into\b|\bmy (?:hobb(?:y|ies)|interests?|likes|tastes?|passions?)\b/i,
@@ -131,7 +136,7 @@ export function namesIn(said: string): string[] {
 }
 
 /** A limit that can do harm when it is forgotten comes before a taste. */
-export const mustKnow = (said: string): boolean => MATTERS.food.fact!.test(said.replace(/[’`]/g, "'")) || MATTERS.body.fact!.test(said.replace(/[’`]/g, "'"));
+export const mustKnow = (said: string): boolean => (["health", "food", "body"] as const).some((t) => MATTERS[t].fact!.test(said.replace(/[’`]/g, "'")));
 
 /**
  * A note about the person the way they would say it: "The user's sister is Noa" is "my sister is Noa". What names nobody is

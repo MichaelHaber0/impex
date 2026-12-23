@@ -5,7 +5,7 @@
 // when an older version of IMPEX deletes it; what such a version stored without them is caught up with bit by bit.
 import { createHmac } from "node:crypto";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import type { Span } from "../shared/past-time.ts";
+import type { Span } from "../shared/days.ts";
 import { keysOf, leadOf, type Index, type Talk } from "../shared/recall.ts";
 import { ASKED } from "./forget.ts";
 import { immediate } from "./sqlite-tx.ts";

@@ -5,7 +5,7 @@
 import { needsTalk } from "./common-sense.ts";
 import { asksAboutThem, inTheirWords, lastingIn, mattersFor, mustKnow, namesIn, speaksOf, TOPICS, WHO_THEY_ARE, type Topic } from "./lasting.ts";
 import { localWhen, zoneOffsetMin } from "./local-time.ts";
-import { pastSpan, TIME_WORDS, type Span } from "./past-time.ts";
+import { CALENDAR, daysNamed, namesOf, pastSpan, sameDay, TIME_WORDS, type Days, type Span } from "./days.ts";
 import { isBanter, isSmallTalk } from "./small-talk.ts";
 import { near, slipsOf, stem, wordsOf, type Word } from "./words.ts";
 
@@ -41,21 +41,24 @@ const keyOf = (w: Pick<Word, "stem" | "weak">) => (w.weak ? `~${w.stem}` : w.ste
 /**
  * What an exchange is found by: the words that say something, wherever they stand, the lasting things he says about himself and
  * the names he gives.
- * Words that say little are kept only for a short message and for IMPEX's question: "I'll be home at 7" has no others.
+ * Words that say little are kept only for a short message and for IMPEX's question: "I'll be home at 7" has no others. The name
+ * of a day or a month always is.
  */
 export function keysOf(talk: Omit<Talk, "id" | "at">): string[] {
   const own = wordsOf(talk.said), asked = wordsOf(talk.lead?.question ?? ""), rest = wordsOf(`${talk.answer ?? ""}\n${talk.lead?.said ?? ""}`);
   const short = own.filter((w) => !w.weak).length < 3;
-  return [...new Set([...own.filter((w) => short || !w.weak), ...asked, ...rest.filter((w) => !w.weak)].map(keyOf)), ...lastingIn(talk.said).map(topicKey), ...namesIn(talk.said).map(nameKey)];
+  return [...new Set([...own.filter((w) => short || !w.weak || CALENDAR.has(w.stem)), ...asked, ...rest.filter((w) => !w.weak)].map(keyOf)), ...lastingIn(talk.said).map(topicKey), ...namesIn(talk.said).map(nameKey)];
 }
 
+/** "His name is Rufus", "she's vegan": told of what the message before was about. */
+const GOES_ON = /^\s*(?:(?:and|but|so|also|oh|btw|ok|yeah)[\s,]+)*(?:he|she|they|it|its|his|her|their|theirs)(?:'(?:s|re|ll|d|ve))?\s+(?!my\b|our\b)\p{L}/iu;
 /** What a message was said in reply to. `before`: the exchange before it in the same conversation. */
 export function leadOf(said: string, before: Pick<Talk, "said" | "answer" | "lead"> | undefined): Talk["lead"] {
   if (!before) return undefined;
   const question = before.answer?.replace(/\s+/g, " ").trim().slice(-400).match(/[^.!?]+\?(?=[^.?!]{0,60}$)/)?.[0].trim();
   const words = wordsOf(said).filter((w) => !w.weak && !w.number).length;
   // "14", "make it 9500" and "actually the 16th" are about whatever was talked about before them.
-  const leans = needsTalk(said) || !QUESTION.test(said.trim()) && words < (question ? 2 : 1);
+  const leans = needsTalk(said) || !QUESTION.test(said.trim()) && (words < (question ? 2 : 1) || GOES_ON.test(said.replace(/[’`]/g, "'").replace(NO_REFERENCE, "")));
   if (!question && !leans) return undefined;
   const about = `${before.lead?.said ? `${before.lead.said}; ` : ""}${before.said.replace(/\s+/g, " ").trim()}`.slice(0, 300);
   return { ...(question ? { question } : {}), ...(leans ? { said: about } : {}) };
@@ -83,7 +86,13 @@ export interface Ask {
   /** It asks for what IMPEX said, found or wrote. */
   yours: boolean;
   question: boolean;
+  /** "Email the caterer": something is to be done. */
+  order: boolean;
+  /** What a line that answers it holds: a day or a time for "when", a number for "how much". */
+  wants?: RegExp;
   span?: Span;
+  /** The days from now on they ask about, "what do I have on Friday", on the calendar of this zone. */
+  days?: Days & { zone: string };
   topics: Topic[];
   /** "What do you know about me": one thing of each kind. */
   all?: true;
@@ -108,6 +117,8 @@ const REFERS = new RegExp([
   "\\b(?:who|what|where|which|when|how much|how many) (?:was|were|is|are|did|does|do)\\b.*\\bagain\\b", "\\bagain\\s*[?!.]*$",
   "\\b(?:last time|like (?:before|last time)|same (?:settings|way|thing|as (?:before|last time))|as usual|the usual|where we left off|left off|what we did)\\b",
 ].join("|"), "i");
+/** Something of theirs from before, named by what they did with it: "the book I just finished", "that place we went to". */
+const THEIR_OWN = /\b(?:the|that|those) (?:[\w'-]+ ){1,3}(?:that )?(?:i|we)(?:'ve| have)? (?:just |already |recently )?(?:\w{2,}ed|bought|got|saw|read|made|ate|had|found|sent|took|went|met|wrote|chose|left|lost|heard|did|built|sold|paid|tried)\b/i;
 /** What IMPEX said, found or wrote is what is wanted. */
 const YOURS = /\b(?:did (?:you|u)|(?:you|u)(?:'ve| have| had| already| just| once)* (?:told|said|mentioned|found|gave|recommended|suggested|wrote|made|sent|showed|came up with|drafted|picked|planned|explained|promised|listed))\b/i;
 const ABOUT_ME = /\b(?:my|our|ours|mine)\b|\b(?:do|does|did|am|are|is|was|were|will|have|has|had|should|can|could|when|where|who|what|which)\b.*\b(?:i|im|me|we|us)\b/i;
@@ -139,6 +150,12 @@ const REFERENCE = /^(?:and|or|but|what about|how about)\b|\b(?:it|that|this|ther
 const pointsAt = (text: string): boolean => REFERENCE.test(text.replace(/[’`]/g, "'").replace(/\s+/g, " ").replace(NO_REFERENCE, " "));
 /** They want a name or a day, not advice: nothing has to be kept in mind for "who does our catering". */
 const LOOKS_UP = /^(?:who(?:se|m)?|when(?! (?:should|can|could|would)\b)|where (?:is|are|am|was|were|do|did|does))\b/i;
+
+/** What a day holds, not what it is like: "any plans for Saturday", "whats on tomorrow". */
+const PLANS = /\b(?:plans?|planned|schedule|calendar|agenda|happening|going on|coming up|free|busy|anything|everything|events?|appointments?|meetings?|what(?:'?s| is) on)\b/i;
+const PLAN_WORDS = new Set("plan schedule calendar agenda happen event appointment meeting free busy everything thing do weekend".split(" ").map(stem));
+const WANTS_DAY = /^when\b|\bwhat (?:day|date|time)\b/i, WANTS_NUMBER = /\bhow (?:much|many|long|far|old|big|tall|often)\b|\bwhat(?:'?s| is| was| were)? (?:the|my|our) (?:\w+ )?(?:price|cost|size|number|budget|rent|rate|total|code|score)\b/i;
+const A_DAY = /\b\d{1,2}(?::\d\d| ?[ap]\.?m\b|(?:st|nd|rd|th)\b|\/\d)|\b(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|satur|sun)(?:days?)?\b|\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\b|\b(?:tomorrow|tmrw|tonight|noon|midnight|weekend|morning|evening)\b/i, A_NUMBER = /\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|twelve|dozen|twenty|thirty|forty|fifty|hundred|thousand|once|twice)\b/i;
 
 const opened = (text: string): string => text.normalize("NFKC").replace(/[’`]/g, "'").replace(/[“”«»„]/g, "\"").trim().replace(LEAD_IN, "");
 /** The message without the text it is about ("summarize this: ...", quoted lines, a long paste). */
@@ -194,8 +211,9 @@ export function topicsOf(text: string, before: readonly string[] = []): Topic[] 
  */
 export function readAsk(text: string, o: { now: number; zone: string | undefined; before?: readonly string[]; searching?: boolean; name?: string }): Ask | undefined {
   if (!text.trim() || !o.searching && (isBanter(text) || isSmallTalk(text))) return undefined;
-  const t = request(o.searching ? inTheirWords(text, o.name) : text), past = o.searching || REFERS.test(t), question = QUESTION.test(t);
-  if (asksAboutThem(t)) return { terms: [], past: false, mine: true, yours: false, question, topics: [...TOPICS], all: true };
+  const t = request(o.searching ? inTheirWords(text, o.name) : text), question = QUESTION.test(t), order = ORDER.test(t);
+  const past = o.searching || REFERS.test(t) || (question || order || WISH.test(t)) && THEIR_OWN.test(t);
+  if (asksAboutThem(t)) return { terms: [], past: false, mine: true, yours: false, question, order, topics: [...TOPICS], all: true };
   const mine = question && ABOUT_ME.test(t) && !GENERAL.test(t);
   if (!past && !/\b(?:my|our)\b/i.test(t) && ON_THE_SPOT.test(t)) return undefined;
   let span = past || mine ? pastSpan(t, o.now, o.zone ?? "UTC", past || /\b(?:was|were|did|had)\b/i.test(t)) : undefined;
@@ -205,23 +223,32 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
     key: keyOf(w), weak: w.weak, own: own.get(w.stem) ?? (w.name && !w.weak ? 1 : 0), weight: (w.weak ? WEAK : w.name ? 1.2 : 1) * share,
     ways: new Map<string, number>([...(w.weak || w.number ? [] : [...near(w.stem)].map((n) => [n, NEAR] as const)), [keyOf(w), 1]]),
   });
-  let terms = wordsOf(span ? t.replace(TIME_WORDS, " ") : t).map((w) => term(w, 1));
+  // The verb of an order says what to do, not what it is about: "order more polish".
+  const verb = stem(ORDER.exec(t)?.[0] ?? "");
+  let terms = wordsOf(span ? t.replace(TIME_WORDS, " ") : t).map((w) => term(w.stem === verb ? { ...w, weak: true } : w, 1));
   const who = mattersFor(t).filter((x) => WHO_THEY_ARE.has(x));
+  // "What do I have on Friday": all that was said for that day, whatever it was.
+  const about = terms.filter((x) => !PLAN_WORDS.has(x.key.replace("~", "")) && !CALENDAR.has(x.key.slice(1)));
+  const ahead = about.every((x) => x.weak) && (o.searching || !span && (question || /^any/i.test(t) ? mine || PLANS.test(t) : order && PLANS.test(t))) ? daysNamed(t, o.now, o.zone ?? "UTC") : undefined;
+  const days = ahead && (ahead.spans.length || ahead.weekly.length) ? { zone: o.zone ?? "UTC", weekly: ahead.weekly, spans: o.zone ? ahead.spans : ahead.spans.map((s) => ({ from: s.from - 1, to: s.to + 1 })) } : undefined;
+  if (days && !o.searching) terms = about;
   if ((past || mine) && !span && !who.length && terms.every((x) => x.weak)) {
     // "What time did I say I'd be home": there are only such words, so the one that names something has to do.
-    const things = terms.filter((x) => !ASKING_WORDS.has(x.key.slice(1)));
+    const things = terms.filter((x) => x.own === 2 || !ASKING_WORDS.has(x.key.slice(1)));
     const enough = things.length > (past || LOOKS_UP.test(t) || things.some((x) => x.own) ? 0 : 1);
     if (enough || o.searching) terms = terms.map((x) => (!enough || things.includes(x) ? { ...x, weak: false, weight: 1 } : x));
   }
   // The message before counts for one that leans on it: "how much was that", "yes do it". For one that says itself what it is
   // after, its words only settle which of two is meant: "what did we say about the price". "What did I tell you yesterday" goes by its day.
-  const before = (o.before ?? []).filter((said) => !isBanter(said)).slice(-3), points = pointsAt(text), leans = readsOnFrom(text, before) && (!span || points);
+  const before = (o.before ?? []).filter((said) => !isBanter(said)).slice(-3), points = pointsAt(text), leans = readsOnFrom(text, before) && (!span && !days || points);
   if (leans || past) for (const [i, said] of [...before].reverse().slice(0, 2).entries())
     for (const w of wordsOf(request(said))) if (!w.weak && !terms.some((x) => x.key === w.stem)) terms.push({ ...term(w, LENT / (i + 1)), own: 0, weak: true, lent: true });
   const on = leans ? readAsk(before.at(-1)!, { now: o.now, zone: o.zone, before: before.slice(0, -1) }) : undefined;
+  if (on?.days) { const other = daysNamed(t, o.now, on.days.zone); if (other.spans.length) return { ...on, days: { ...other, zone: on.days.zone } }; } // "and on Thursday?"
   const topics = past ? who : topicsOf(text, before);
-  if (!terms.some((x) => !x.weak) && !span && !topics.length && !past && !on) return undefined;
-  return { terms, past, mine, yours: YOURS.test(t), question, topics, ...(span ? { span } : {}), ...(on ? { on, points } : {}) };
+  if (!terms.some((x) => !x.weak) && !span && !topics.length && !past && !on && !days) return undefined;
+  const wants = !question ? undefined : WANTS_DAY.test(t) ? A_DAY : WANTS_NUMBER.test(t) ? A_NUMBER : undefined;
+  return { terms, past, mine, yours: YOURS.test(t), question, order, topics, ...(wants ? { wants } : {}), ...(span ? { span } : {}), ...(days ? { days } : {}), ...(on ? { on, points } : {}) };
 }
 
 // ---- finding it --------------------------------------------------------------------------------------------------------
@@ -287,10 +314,17 @@ export function search<T extends Talk>(ask: Ask, index: Index<T>, o: Limits): Fo
   const own = byWords(ask, index, o), kept: Found<T>[] = [];
   const take = (some: readonly Found<T>[]) => { for (const f of some) if (kept.length < o.max && !kept.some((k) => k.talk.id === f.talk.id || same(k.talk) === same(f.talk))) kept.push(f); };
   take(own);
+  if (ask.days) take(onDays(ask.days, index, o));
   take(matters(ask, index, o.max));
   // What belonged to the message this one leans on belongs here too, unless it only has few words of its own and those found something.
   if (ask.on && (!own.length || ask.points)) take(search(ask.on, index, { ...o, max: own.length ? 2 : o.max }));
   return kept.sort((a, b) => a.talk.at - b.talk.at);
+}
+
+/** What was said for these days, however it was put: "tomorrow at 9", "friday", "the 25th", "every wednesday". */
+function onDays<T extends Talk>(days: Days & { zone: string }, index: Index<T>, { now, max }: Limits): Found<T>[] {
+  const pool = new Map([...index.holding(namesOf(days).map((n) => `~${n}`), 100), ...index.during({ from: now - 45 * DAY, to: now }, 300)].map((t) => [t.id, t]));
+  return [...pool.values()].filter((t) => t.said && !QUESTION.test(opened(t.said)) && sameDay(days, daysNamed(t.said, t.at, days.zone))).sort((a, b) => b.at - a.at).slice(0, max).map((talk) => ({ talk, score: 0, by: new Set<string>(), answer: false }));
 }
 
 /** The lasting things they once said that matter for it: first what does harm when it is forgotten, then the newest. */
@@ -327,7 +361,10 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   const known = (t: Term) => counts.get(t.key) || Math.min(...[...t.ways.keys()].map((k) => counts.get(k) || Infinity));
   const worth = ask.terms.map((t) => { const n = t.weak ? 20 : known(t); return t.weight * (t.own === 2 ? 1.3 : t.own ? 1.1 : 1) * rare(Number.isFinite(n) ? n : 0); });
   // A long message has many words; what counts is whether its most telling ones are met.
-  const whole = ask.terms.map((t, i) => (t.weak ? 0 : worth[i]!)).sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0);
+  const full = (of: readonly number[]) => ask.terms.map((t, i) => (t.weak ? 0 : of[i]!)).sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0);
+  const whole = full(worth);
+  // "Email the caterer about the new headcount": that nobody ever spoke of a headcount says little against what is known of the caterer.
+  const used = ask.order && strong[0] && known(strong[0]) < Infinity ? full(worth.map((n, i) => (known(ask.terms[i]!) < Infinity ? n : n / 2))) : whole;
   const light = ask.terms.reduce((a, t, i) => a + (t.weak ? worth[i]! : 0), 0);
 
   const keys = strong.flatMap((t) => [...t.ways.keys()].filter((k) => counts.get(k))).sort((a, b) => counts.get(a)! - counts.get(b)!);
@@ -353,11 +390,11 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
       if (m >= 0.8) exact = true;
       if (t.own && m >= 0.5) own = true;
     }
-    const cover = whole ? Math.min(1, got / whole) : 0;
-    const fits = wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover >= (exact ? 0.2 : 0.4) : ask.mine || own ? hits >= 1 && cover >= 0.3 : hits >= 2 && cover >= 0.45 || cover >= 0.75;
+    const cover = whole ? Math.min(1, got / whole) : 0, holds = ask.wants?.test(asked ? answer : talk.said) ?? false;
+    const fits = wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover >= (exact ? 0.2 : 0.4) : ask.mine || own || holds ? hits >= 1 && got >= used * 0.3 : hits >= 2 && cover >= 0.45 || cover >= 0.75;
     if (!fits) continue;
     const kind = asked && !ask.past ? 0.55 : 1, fresh = 1 + 0.2 * 2 ** (-(now - talk.at) / (30 * DAY));
-    const score = (cover + (light ? 0.5 * extra / light : 0)) * kind * fresh * (inSpan(talk) ? 1 : 0.4);
+    const score = (cover + (light ? 0.5 * extra / light : 0)) * kind * fresh * (inSpan(talk) ? 1 : 0.4) * (holds ? 1.3 : 1);
     if (!wide && !ask.past && !ask.mine && score < 0.3) continue;
     found.push({ talk, score, by: new Set([mine, yours, question, lead].flatMap((m) => m?.by ?? [])), answer: asked || ask.yours || fromAnswer > got / 4 });
   }
@@ -376,11 +413,11 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
     said.add(text);
     kept.push(f);
   }
-  // A change of mind goes with what it changed ("make it 9500"), and its line already says what that was.
-  for (const f of found) {
-    const parent = f.talk.lead?.said ? kept.findIndex((k) => k !== f && follows(f.talk, k.talk)) : -1;
+  // What was said on top of a line goes with it ("make it 9500", "his name is Rufus"), and already says what it was about.
+  for (const talk of [...pool.values()].sort((a, b) => a.at - b.at)) {
+    const parent = talk.lead?.said && (tells(talk.said) || found.some((f) => f.talk === talk)) ? kept.findIndex((k) => k.talk !== talk && follows(talk, k.talk)) : -1;
     if (parent < 0) continue;
-    if (!kept.includes(f)) kept.push(f);
+    if (!kept.some((k) => k.talk === talk)) kept.push(found.find((f) => f.talk === talk) ?? { talk, score: 0, by: kept[parent]!.by, answer: false });
     if (!kept[parent]!.answer) kept.splice(parent, 1);
   }
   return kept.slice(0, max);
@@ -433,7 +470,7 @@ export const without = <T extends Talk>(index: Index<T>, skip: (talk: T) => bool
 });
 
 /** How many earlier exchanges to show for a message at most. `small`: for a model with a small window. */
-export const mostOf = (ask: Ask, small = false): number => (ask.all ? 8 : ask.past ? 6 : 4) / (small ? 2 : 1);
+export const mostOf = (ask: Ask, small = false): number => (ask.all ? 8 : ask.past || ask.days ? 6 : 4) / (small ? 2 : 1);
 
 /** They ask for what was said or settled, not only "did you see the game". */
 const ASKS_BACK = /\b(?:told?|tell|sa(?:y|id)|mention(?:ed)?|talk(?:ed)?|discuss(?:ed)?|spoke|remember|recall|remind|decid(?:e|ed)|agreed?|pick(?:ed)?|chose|plan(?:ned)?|promised?|recommend(?:ed)?|suggest(?:ed)?|last time|again)\b/i;

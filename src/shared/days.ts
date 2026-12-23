@@ -1,12 +1,16 @@
-// "Yesterday", "last week", "on Friday", "in November" as a stretch of past time on the person's own clock (ADR-0387). Only for
-// a question about what was said or done: a day in a request ("remind me on Friday") lies ahead and is none of this.
+// Days as people name them, on the person's own clock (ADR-0387). `pastSpan`: "yesterday", "last week", "in November" in a
+// question about what was said or done. `daysNamed`: the days a message is about, "tomorrow at 9", "fridays", "Dec 24 to 26",
+// read from the day it was written on, so that "what do I have on Friday" finds all that was said for that day.
 import { wallToInstant, zoneOffsetMin } from "./local-time.ts";
+import { stem } from "./words.ts";
 
 export interface Span { from: number; to: number }
 
 const DAY = 86_400_000, HOUR = 3_600_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** The names of days and months, by which a message about a day is looked up. */
+export const CALENDAR: ReadonlySet<string> = new Set([...WEEKDAYS, ...MONTHS].map(stem));
 const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, couple: 2, two: 2, few: 3, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const MONTH = `(${MONTHS.map((m) => (m === "may" ? "may" : `${m.slice(0, 3)}(?:${m.slice(3)})?`)).join("|")}|sept)`;
 const monthOf = (name: string) => MONTHS.findIndex((m) => m.startsWith(name.slice(0, 3)));
@@ -63,3 +67,54 @@ export function pastSpan(text: string, now: number, zone: string, dates = true):
   const named = new RegExp(`\\b(?:in|last|back in|during) ${MONTH}\\b`).exec(t);
   return named ? inMonth(monthOf(named[1]!)) : undefined;
 }
+
+/** Days on the person's calendar, counted from 1970, both ends included; and weekdays (0 is Sunday) that come again every week. */
+export interface Days { spans: readonly { from: number; to: number }[]; weekly: readonly number[] }
+
+const LONG = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 } as const;
+const DAY_NAME = "(sun|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?)(day)?";
+/** What is told of a day that is over: "the dentist on Wednesday was awful". */
+const OVER = /\b(?:was|were|did|didn'?t|had|went|came|been|saw|last|ago|yesterday)\b/i, MOVED = /\b(?:moved|changed|rescheduled|postponed|pushed|switched)\b/i;
+
+/** The days a text is about, read on the day `at`: a bare "Friday" is the next one, "the 24th" and "Jan 5" the next there is. */
+export function daysNamed(text: string, at: number, zone: string): Days {
+  const today = Math.floor((at + zoneOffsetMin(zone, at) * 60_000) / DAY), now = new Date(today * DAY), weekday = now.getUTCDay(), year = now.getUTCFullYear(), month = now.getUTCMonth();
+  const spans: { from: number; to: number }[] = [], weekly: number[] = [];
+  const add = (from: number, to = from) => { spans.push({ from, to }); };
+  const day = (m: number, d: number, y = year) => Date.UTC(y, m, d) / DAY;
+  /** The next such date from about now on. */
+  const next = (m: number, d: number) => (day(m, d) < today - 7 ? day(m, d, year + 1) : day(m, d));
+  const sunday = today + (7 - weekday) % 7;
+  for (let t of text.toLowerCase().replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
+    const over = OVER.test(t) && !MOVED.test(t);
+    const each = (re: RegExp, what: (m: RegExpMatchArray) => void) => { t = t.replace(re, (...m) => { what(m as unknown as RegExpMatchArray); return " "; }); };
+    each(/\bday after tomorrow\b/g, () => add(today + 2));
+    each(/\b(?:tomorrow|tmrw|tmr|2morrow)\b/g, () => add(today + 1));
+    if (!over) each(/\b(?:today|tonight|this (?:morning|afternoon|evening))\b/g, () => add(today));
+    each(/\b(this|the|next|coming) weekend\b/g, (m) => { add(Math.max(today, sunday - 1), sunday); if (m[1] === "next") add(sunday + 6, sunday + 7); });
+    each(/\b(this|next) week\b/g, (m) => (m[1] === "next" ? add(sunday + 1, sunday + 7) : add(today, sunday)));
+    each(/\b(this|next) month\b/g, (m) => { const n = month + Number(m[1] === "next"); add(Math.max(today, day(n, 1)), day(n + 1, 1) - 1); });
+    each(/\b(?:(?:every|each) (sun|mon|tue|wed|thu|fri|sat)[a-z]*|(sun|mon|tues|wednes|thurs|fri|satur)days)\b/g, (m) => { weekly.push(LONG[(m[1] ?? m[2]!).slice(0, 3) as keyof typeof LONG]); });
+    if (over) continue;
+    // "Dec 24 to 26", "Jan 5", "the 3rd of March", "on 1/12", "the 24th", "in January"
+    each(new RegExp(`\\b${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?(?: ?(?:to|-|–|through|thru|until|till) ?(?:${MONTH}\\.? )?(\\d{1,2})(?:st|nd|rd|th)?\\b)?(?!\\d)`, "g"), (m) => {
+      const from = next(monthOf(m[1]!), Number(m[2])), to = m[4] ? next(m[3] ? monthOf(m[3]) : monthOf(m[1]!), Number(m[4])) : from;
+      add(from, Math.max(from, to));
+    });
+    each(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b`, "g"), (m) => add(next(monthOf(m[2]!), Number(m[1]))));
+    each(/\b(?:on|by|until|till|from|for|due|is) (1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])\b/g, (m) => add(next(Number(m[1]) - 1, Number(m[2]))));
+    each(/\bthe (\d{1,2})(?:st|nd|rd|th)(?: ?(?:to|-|–|through|until|till) ?(?:the )?(\d{1,2})(?:st|nd|rd|th)?)?\b/g, (m) => { const d = Number(m[1]), n = d < now.getUTCDate() ? month + 1 : month; add(day(n, d), day(n, Math.max(d, Number(m[2] ?? d)))); });
+    each(new RegExp(`\\b(?:(?:in|this|next|early|mid|late|by|until|during) ${MONTH}|(?!may\\b|march\\b)${MONTH})\\b`, "g"), (m) => { const n = monthOf(m[1] ?? m[2]!), y = n < month ? year + 1 : year; add(Math.max(today, day(n, 1, y)), day(n + 1, 1, y) - 1); });
+    each(new RegExp(`\\b(next )?${DAY_NAME}\\b`, "g"), (m) => {
+      if (!m[3] && /^(?:sat|sun)$/.test(m[2]!)) return; // words of their own
+      const first = today + (LONG[m[2]!.slice(0, 3) as keyof typeof LONG] - weekday + 7) % 7;
+      add(first);
+      if (m[1] || first === today) add(first + 7);
+    });
+  }
+  return { spans, weekly };
+}
+/** The names those days go by in a text, as `stem` spells them. */
+export const namesOf = (d: Days): string[] => [...new Set([...d.spans.flatMap(({ from, to }) => Array.from({ length: Math.min(7, to - from + 1) }, (_, i) => new Date((from + i) * DAY)).flatMap((x) => [WEEKDAYS[x.getUTCDay()]!, MONTHS[x.getUTCMonth()]!])), ...d.weekly.map((w) => WEEKDAYS[w]!)])].map(stem);
+/** Whether two of them have a day in common. */
+export const sameDay = (a: Days, b: Days): boolean => a.spans.some((x) => b.spans.some((y) => x.from <= y.to && y.from <= x.to) || x.to - x.from < 7 && b.weekly.some((w) => (w - (x.from + 4) % 7 + 7) % 7 <= x.to - x.from)) || a.weekly.some((w) => b.weekly.includes(w));

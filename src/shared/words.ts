@@ -5,7 +5,7 @@
 const table = (text: string) => new Map(text.split(";").flatMap((group) => { const [to, ...from] = group.trim().split(" "); return from.map((f) => [f, to!] as const); }));
 
 /** Forms no rule gets right, short forms and second spellings: the first word stands for the others. */
-const SAME = table("birthday bday b-day; favorite fav fave favourite; appointment appt appts apt; combination combo; picture pic pics; favorite favorites favourites; message msg msgs; tomorrow tmrw tmr; mother mom mum mommy mummy mama moms mums; father dad daddy papa dads; "
+const SAME = table("monday mon; tuesday tue tues; wednesday wed weds; thursday thu thur thurs; friday fri; january jan; february feb; april apr; august aug; september sep sept; october oct; november nov; december dec; birthday bday b-day; favorite fav fave favourite; appointment appt appts apt; combination combo; picture pic pics; favorite favorites favourites; message msg msgs; tomorrow tmrw tmr; mother mom mum mommy mummy mama moms mums; father dad daddy papa dads; "
   + "grandmother grandma granny nana grandmas; grandfather grandpa granddad grandad; brother bro; doctor doc dr; university uni; television tv telly; refrigerator fridge; mathematics math maths; company co; department dept; street st; avenue ave; minute min mins; hour hr hrs; apartment apartments; "
   + "color colour colours; neighbor neighbour neighbours; flavor flavour flavours; honor honour; humor humour; labor labour; rumor rumour; behavior behaviour; center centre centres; theater theatre; meter metre metres; liter litre litres; tire tyre tyres; pajamas pyjamas; gray grey; jewelry jewellery; license licence licences; practice practise practised practising; program programme programmes; check cheque cheques; mold mould; "
   + "child children kiddo; kid kiddos; person people; man men; woman women; foot feet; tooth teeth; mouse mice; goose geese; wife wives; knife knives; half halves; shelf shelves; loaf loaves; bus buses; clothes clothing clothe; "
@@ -84,7 +84,7 @@ const LIGHT = new Set(("good great nice best better bad worse new old big small 
 
 export interface Word { stem: string; /** Says little by itself. */ weak: boolean; /** Written like a name: a capital inside a sentence. */ name: boolean; /** Digits only. */ number: boolean }
 
-const TOKEN = /\d[\d,.:]*\d|[\p{L}\p{N}]+(?:['’-]\p{L}+)*/gu;
+const TOKEN = /\d+(?:st|nd|rd|th)(?![\p{L}\p{N}])|\d[\d,.:]*\d|[\p{L}\p{N}]+(?:['’-]\p{L}+)*/gu;
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 let segmenter: Intl.Segmenter | undefined;
 
