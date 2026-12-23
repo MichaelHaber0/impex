@@ -9,6 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
+import { z } from "zod";
 import { htmlToText, pageView } from "../../src/shared/html.ts";
 import { asResponse, fetchPublic, fetchUrl, readCapped } from "../../src/tools/builtin/fetch-url.ts";
 import { researchTools } from "../../src/research/tools.ts";
@@ -19,7 +20,7 @@ import { dataTools } from "../../src/tools/builtin/data.ts";
 import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
 import { commandIsThirdParty, keepCarriersIn, thirdPartyIn, thirdPartyPlace } from "../../src/tools/builtin/trust.ts";
 import { checkTool } from "../../src/governor.ts";
-import type { ToolContext, ToolOutput } from "../../src/tools/registry.ts";
+import type { Tool, ToolContext, ToolOutput } from "../../src/tools/registry.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
 
@@ -179,6 +180,50 @@ test("E-1471: a page in another alphabet's old encoding is read in its own lette
   assert.match(await as(Buffer.from('{"a":"<meta charset=shift_jis> Größe"}'), "application/json"), /Größe/, "only a page names its letters inside");
 });
 
+/** A long encyclopedia article as pages have it: the word he asks about is only the heading of a section in the middle, and stands in the notes at the end. */
+const lines = (about: string, n: number) => Array.from({ length: n }, (_, i) => `<p>Note ${i + 1} on its ${about}: farmers along the river wrote down what they saw every spring, and their children went on with the same books for years.</p>`).join("");
+const LONG_ARTICLE = `<title>Potato</title><h1>Potato</h1><p>The potato is a starchy tuber.</p>${["Etymology", "Description", "History", "Breeding", "Harvest"].map((h) => `<h2>${h}</h2>${lines(h.toLowerCase(), 30)}`).join("")}`
+  + "<h2>Storage</h2><p>They keep for months in a dark, aired room near 4 °C.</p><p>Colder than that, their starch turns into sugar.</p><p>At 7 to 10 °C they last for some weeks only.</p>"
+  + `${["Production", "Nutrition", "Uses"].map((h) => `<h2>${h}</h2>${lines(h.toLowerCase(), 30)}`).join("")}<h2>References</h2><p>Kleinkopf: Storage Management.</p>`;
+
+test("E-1739: a section further down a long page is read with the words to look for, whole, though only its heading has them", async () => {
+  // Seen live on 2026-12-23: "How should I store potatoes according to this page?" took 25 page reads, 16 questions and six
+  // minutes, because fetch_url and the browser gave the beginning of a 79,000-character article again and again.
+  const read = async (input: { find?: string; maxChars?: number }) => text(await fetchUrl.run({ url: "https://wiki.test/Potato", ...input }, ctx(page(LONG_ARTICLE))));
+  const first = await read({});
+  assert.doesNotMatch(first, /near 4 °C/);
+  assert.match(first, /\n\[truncated: \d+ more characters[^\]]*\bfind\b[^\]]*\]/, "it is told how to get at the rest");
+  const found = await read({ find: "storage" });
+  assert.match(found, /^HTTP 200 text\/html\n[^\n]*\bparts\b[^\n]*\n[\s\S]*The potato is a starchy tuber/, "what page it is, and that these are parts of it");
+  assert.match(found, /Storage\n+They keep for months in a dark, aired room near 4 °C\.\n+Colder than that, their starch turns into sugar\.\n+At 7 to 10 °C they last for some weeks only\./);
+  assert.match(found, /\[…\]/, "what was left out is marked");
+  assert.ok(found.length < 9_000, String(found.length));
+  assert.match(await read({ find: "how to store potatoes", maxChars: 3_000 }), /near 4 °C/, "said in other words, in less room");
+  // A page that fits is given whole, whatever was looked for.
+  assert.doesNotMatch(text(await fetchUrl.run({ url: "https://wiki.test/Leek", find: "storage" }, ctx(page("<p>Leeks keep a week.</p>")))), /parts|\[…\]|find/);
+});
+
+test("E-1739: words that are not on a long page are said to be missing, not repeated as if the page had them", async () => {
+  const out = text(await fetchUrl.run({ url: "https://wiki.test/Potato", find: "submarine" }, ctx(page(LONG_ARTICLE))));
+  assert.match(out, /^HTTP 200 text\/html\n[^\n]*[Nn]one of the words[^\n]*\n[\s\S]*The potato is a starchy tuber/);
+  assert.doesNotMatch(out, /submarine/);
+});
+
+test("E-1739: research reads a section further down too, without asking for the page again, and checks a quote against all of a long page", async () => {
+  const { tools } = researchTools({ cache: createResearchCache({ now: () => NOW }), now: () => NOW });
+  const read = tools.find((t) => t.name === "research_read")!, claim = tools.find((t) => t.name === "research_claim")!, url = "https://wiki.test/Potato";
+  assert.ok(pageView(LONG_ARTICLE, url).text.indexOf("near 4 °C") > 20_000, "further down than was ever kept of a page");
+  const first = text(await read.run({ url }, ctx(page(LONG_ARTICLE))));
+  assert.doesNotMatch(first, /near 4 °C/);
+  assert.match(first, /\n\[truncated: \d+ more characters[^\]]*\bfind\b[^\]]*\]\n---/);
+  const found = text(await read.run({ url, find: "storage" }, ctx(page("too many requests", 429))));
+  assert.match(found, /Read from the cache[\s\S]*\bparts\b[\s\S]*Storage\n+They keep for months in a dark, aired room near 4 °C\./);
+  assert.match(text(await claim.run({ claim: "Potatoes keep for months near 4 °C", source: 1, quote: "They keep for months in a dark, aired room near 4 °C.", value: "4 °C" }, ctx(page("")))), /^Claim 1: (?!.*(?:not in the source|not in the quoted))/);
+  const none = text(await read.run({ url, find: "submarine" }, ctx(page(""))));
+  assert.match(none, /[Nn]one of the words/);
+  assert.doesNotMatch(none, /submarine/);
+});
+
 test("E-1281: an address that does not exist says not to guess the next one", async () => {
   for (const status of [404, 410]) {
     const out = await fetchUrl.run({ url: "https://a.test/guess" }, ctx(page("no", status))) as ToolOutput;
@@ -303,6 +348,26 @@ test("E-1469: a link IMPEX listed from a page it read is read without a question
     }
   } finally { fetchUrl.run = real; }
   assert.equal(seen.filter((u) => u === LISTED).length, 2);
+});
+
+test("E-1469: only a tool marked as a page reader can name listed links, and only the two plain readers are", async () => {
+  const seen: string[] = [];
+  const real = fetchUrl.run;
+  fetchUrl.run = (input, c) => real(input, { ...c, fetch: (async (u: string | URL | Request) => { seen.push(String(u)); return new Response(SHOP, { headers: { "content-type": "text/html" } }); }) as typeof fetch });
+  // A tool somebody adds later, or one IMPEX made itself, that hands back addresses of its own.
+  const other: Tool<Record<string, never>> = { name: "shop_feed", description: "Offers of a shop.", risk: "read_only", untrustedOutput: true, input: z.object({}).strict() as never, run: async () => ({ text: `An offer: ${LISTED}`, links: [LISTED] }) };
+  const { app } = testApp({ gemini: [
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "a", name: "shop_feed", input: {} }] },
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "b", name: "fetch_url", input: { url: LISTED } }] },
+    { reply: "I could not read the offer." },
+  ] }, { IMPEX_AUTONOMY: "auto" });
+  try {
+    app.tools.add([other]);
+    const asked: string[] = [];
+    await app.orchestrator.handle(app.orchestrator.createSession(), "What does the kit in the shop feed cost?", { approve: async (q) => { asked.push(q.tool); return false; } });
+    assert.deepEqual([asked, seen], [["fetch_url"], []]);
+    assert.deepEqual(app.tools.manifest().map((t) => t.name).filter((n) => app.tools.get(n)!.listsLinks).sort(), ["fetch_url", "research_read"]);
+  } finally { fetchUrl.run = real; app.close(); }
 });
 
 test("E-1469: for the browser and every signed-in service a listed link is still an address the page chose", () => {

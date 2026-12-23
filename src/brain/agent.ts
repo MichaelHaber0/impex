@@ -20,7 +20,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, notRemembered, REMEMBER_NUDGE, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -748,9 +748,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // read does not back "Send the update"), and how many there were when each plan step first opened.
   const shown = continuedTask.flatMap((m) => (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS).flatMap((c) => {
     const answer = continuedTask.find((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError);
-    return answer ? [{ text: answer.text, changes: callChanges(opts.tools, c.name, c.input) }] : [];
+    return answer ? [{ text: answer.text, changes: callChanges(opts.tools, c.name, c.input), tool: c.name, input: c.input }] : [];
   }));
-  const planEvidence = () => ({ okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown });
+  const planEvidence = () => ({ okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown, asked: userText });
   const openedAt = new Map<string, number>();
   const changeOpenedAt = new Map<string, number>();
   const noteOpened = (p: Plan | undefined, at = shown.length, changesAt = shown.filter((s) => s.changes).length) => {
@@ -849,6 +849,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let hesitantAnswer: ChatMessage | undefined; // an answer that asked him about work he asked for, held back from him
   const succeeded = new Map<string, number>(); // "tool input" -> step number of its first success
   let sincePlan = 0; // tool steps since the last accepted plan update
+  let refusedPlan: string | undefined; // the plan update that was refused last, as it was sent
   let window = 0; // tool steps since the last progress check
   let windowChanged = false;
   // Reads in the window that brought something new: a call not made before whose answer is not one already seen.
@@ -924,10 +925,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const filesMade = () => new Map([...artifacts].map(([at, name]) => [name, at]));
   /**
    * A file of this task under the address its tool gave it (E-1597): free models wrote "https://v1.artifacts/<id>" around the
-   * right id in three of nine answers, and such a link opens nothing.
+   * right id in three of nine answers, and such a link opens nothing. Two files of one name that the answer names apart (an
+   * invoice for Alice and one for Bob) are two files, each at its own address (E-1775).
    */
   const ownLinks = (text: string) => [...artifacts].reduce((said, [made, name]) => {
-    const id = ARTIFACT_PATH.exec(made)?.[1], at = filesMade().get(name)!;
+    const apart = [...artifacts].filter(([path, same]) => same === name && text.includes(ARTIFACT_PATH.exec(path)?.[1] ?? path)).length > 1;
+    const id = ARTIFACT_PATH.exec(made)?.[1], at = apart ? made : filesMade().get(name)!;
     if (!id || !said.includes(id)) return said;
     return said.replace(new RegExp(`\\[[^\\]\\n]*${id}[^\\]\\n]*\\](?=\\()`, "g"), () => `[${name}]`)
       .replace(new RegExp(`[^\\s()[\\]<>"'\`|*]{0,200}${id}(?:[./?#][^\\s()[\\]<>"'\`|*]*[\\p{L}\\p{N}])?`, "gu"), () => at);
@@ -1073,7 +1076,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const result = await opts.tools.execute(call, toolCtx);
       const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0 };
       addStep(step);
-      if (step.ok) shown.push({ text: result.text, changes: false });
+      if (step.ok) shown.push({ text: result.text, changes: false, tool: call.name, input: call.input });
       opts.onStep?.(step);
       opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs });
       newMessages.push(
@@ -1198,6 +1201,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
+          : opts.tools.get("remember") && notRemembered(objective, record.steps) ? REMEMBER_NUDGE // E-1608
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
@@ -1350,14 +1354,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (open.length && plan && keep && !problem && evidence.ok) openNow = closeStepsFromRecord(open);
         if (openNow.length && plan) notices.push(`Plan not finished: ${describeOpen(openNow, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
-        const closedWithExceptions = givenUp(plan, objective).length > 0;
+        const dictatedDone = dictatedActionDone(objective, actionReceipts);
+        const closedWithExceptions = givenUp(plan, objective, dictatedDone).length > 0;
         const unconfirmedAction = unconfirmedActionNow();
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
         if (unconfirmedAction) notices.push("An attempted action has an unconfirmed outcome.");
         if (problem) notices.push(problem);
         // The completion controller (ADR-0125): one deterministic decision from the runtime's facts, reasons recorded.
         const completion = decideCompletion({
-          ...(plan ? { plan } : {}), objective, unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
+          ...(plan ? { plan } : {}), objective, dictatedDone, unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
           appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
           ...(deliverables.length ? { deliverableOk: askingHim || deliverables.every((d) => !d.problems.length) } : {}),
         });
@@ -1426,10 +1431,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
           const u = applyPlanUpdate(plan, call.input, planEvidence());
+          const sent = JSON.stringify(call.input), again = !u.ok && sent === refusedPlan; // E-1609: the same refused plan came three to five times in a row
+          refusedPlan = u.ok ? undefined : sent;
           if (u.ok) {
             for (const st of u.plan.steps) {
               const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;
-              if (st.status === "superseded" && was !== "superseded") replanWindows.push([openedIdx.get(st.title.toLowerCase()) ?? 0, record.steps.length]);
+              if (st.status === "superseded" && was !== "superseded" && !u.joined?.includes(st.title)) replanWindows.push([openedIdx.get(st.title.toLowerCase()) ?? 0, record.steps.length]);
             }
             noteOpenedIdx(u.plan);
             journalPlan(u.plan);
@@ -1444,7 +1451,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             checks = 0;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
-          newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
+          newMessages.push({ role: "tool", text: u.ok ? u.text : again ? `${u.error}\n[The same plan was just refused. Leave the plan as it is now and go on with the work: make the next tool call.]` : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
           continue;
         }
         if (call.name === LOAD_TOOLS && (call.input as { group?: unknown } | null)?.group === BASICS_GROUP && !opts.tools.groups().some((x) => x.name === BASICS_GROUP)) {
@@ -1604,7 +1611,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (step.ok && !priorAttempt) {
           const input = valid.ok ? valid.input : call.input;
           const changes = callChanges(opts.tools, call.name, input);
-          shown.push({ text: result.text, changes });
+          shown.push({ text: result.text, changes, tool: call.name, input });
           actionReceipts.push({ tool: call.name, input, changes });
         }
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
@@ -1656,7 +1663,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const privateResult = ran && ((result.private ?? resultIsPrivate(tool, valid.ok ? valid.input : call.input)) || taskHoldsPrivate());
         if (privateResult) holdPrivate();
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
-        if (!result.isError) for (const u of result.links ?? []) shownLinks.add(u);
+        if (tool?.listsLinks && !result.isError) for (const u of result.links ?? []) shownLinks.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
@@ -1715,7 +1722,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const deliverables = deliverablesOf();
         const asking = draft.trim().length < 600 && /\?\s*$/.test(draft.trim());
         settled = decideCompletion({
-          plan: plan!, objective, unconfirmedAction: unconfirmedActionNow(), answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: true, cutOff: false,
+          plan: plan!, objective, dictatedDone: dictatedActionDone(objective, actionReceipts), unconfirmedAction: unconfirmedActionNow(), answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: true, cutOff: false,
           appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
           ...(deliverables.length ? { deliverableOk: asking || deliverables.every((d) => !d.problems.length) } : {}),
         }).done;

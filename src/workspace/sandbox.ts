@@ -7,6 +7,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { NotAttempted } from "../tools/outcome.ts";
 import { cleanRelative, scanFiles } from "./paths.ts";
 import type { Workspace } from "./store.ts";
 
@@ -202,17 +203,17 @@ export class NodePermissionBackend implements SandboxBackend {
     const limits = clamp(req.limits);
     let entry: string | undefined, files: string[] | undefined;
     if (req.kind === "node") {
-      if (!req.entry) throw new Error("Say which file to run.");
+      if (!req.entry) throw new NotAttempted("Say which file to run.");
       entry = cleanRelative(req.entry);
-      if (!RUNNABLE.test(entry)) throw new Error("This sandbox runs JavaScript or TypeScript files (.js, .mjs, .cjs, .ts, .mts, .cts).");
-      if (!ws.exists(entry)) throw new Error(`No file ${entry} in this workspace.`);
+      if (!RUNNABLE.test(entry)) throw new NotAttempted("This sandbox runs JavaScript or TypeScript files (.js, .mjs, .cjs, .ts, .mts, .cts).");
+      if (!ws.exists(entry)) throw new NotAttempted(`No file ${entry} in this workspace.`);
     } else {
       files = (req.files?.length ? req.files.map(cleanRelative) : ws.list().map((f) => f.path).filter((f) => /\.test\.[cm]?[jt]s$/i.test(f)));
-      if (!files.length) throw new Error("No test files: name them *.test.ts or *.test.js, or list them.");
-      for (const f of files) if (!RUNNABLE.test(f) || !ws.exists(f)) throw new Error(`No runnable test file ${f}.`);
+      if (!files.length) throw new NotAttempted("No test files: name them *.test.ts or *.test.js, or list them.");
+      for (const f of files) if (!RUNNABLE.test(f) || !ws.exists(f)) throw new NotAttempted(`No runnable test file ${f}.`);
     }
     const args = (req.args ?? []).map(String);
-    if (args.length > 32 || args.some((a) => a.length > 1000 || a.includes("\0"))) throw new Error("Too many or too long arguments.");
+    if (args.length > 32 || args.some((a) => a.length > 1000 || a.includes("\0"))) throw new NotAttempted("Too many or too long arguments.");
 
     const release = await this.limiter.acquire(ws.meta.tenant, signal);
     const filesDir = fs.realpathSync(ws.filesDir);

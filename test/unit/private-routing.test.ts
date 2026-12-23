@@ -771,7 +771,8 @@ test("E-1477: a held read names the part of the request that still runs, so the 
 
 test("E-1477: somebody new he tells it about is saved, and a name nobody has is looked up, where no model keeps business data private; a contact that is there is not shown", async () => {
   const gemini = new FakeProvider("gemini", [
-    toolCall("a", "contact_save", { name: "Dana Fox", phones: ["555-0142"], role: "accountant" }), { reply: "Saved." },
+    // "Remember that ..." is a fact for the memory as well (E-1608), and his own words are nobody's private file.
+    toolCall("a", "contact_save", { name: "Dana Fox", phones: ["555-0142"], role: "accountant" }), toolCall("a2", "remember", { text: "Michael's accountant is Dana Fox, 555-0142." }), { reply: "Saved." },
     toolCall("b", "contact_find", { query: "Bob Stone" }), { reply: "I have nobody by that name." },
     toolCall("c", "contact_save", { name: "Dana Fox", role: "lawyer" }), { reply: "I could not change it." },
     toolCall("d", "contact_find", { query: "Dana" }), { reply: "I could not look." },
@@ -779,16 +780,19 @@ test("E-1477: somebody new he tells it about is saved, and a name nobody has is 
   const { app } = testApp({}, { IMPEX_AUTONOMY: "auto" }, { adapters: [gemini] });
   try {
     const answers: Array<{ text: string; privateData?: boolean }> = [];
+    const kept: string[] = [];
     for (const words of ["Remember that my accountant is Dana Fox and her phone number is 555-0142.", "What is Bob Stone's number?", "Dana Fox is my lawyer now.", "What is Dana's number?"]) {
       const session = app.orchestrator.createSession();
       await app.orchestrator.handle(session, words);
       answers.push(session.messages.find((m) => m.role === "tool")!);
+      kept.push(...session.messages.filter((m) => m.role === "tool" && m.toolCallId === "a2").map((m) => m.text));
     }
     assert.match(answers[0]!.text, /^Added:\n\[c_\w+\] Dana Fox \(person, accountant\)/);
+    assert.deepEqual([kept.length, /^Not run/.test(kept[0]!)], [1, false], kept[0]);
     assert.match(answers[1]!.text, /^No contact matches "Bob Stone"/);
     for (const held of answers.slice(2)) assert.match(held.text, /^Not run: No model that keeps your business data private/);
     assert.deepEqual(answers.map((a) => a.privateData === true), [false, false, false, false]);
-    assert.equal(gemini.calls.length, 8, "nothing private was shown, so the same model goes on");
+    assert.equal(gemini.calls.length, 9, "nothing private was shown, so the same model goes on");
   } finally {
     app.close();
   }

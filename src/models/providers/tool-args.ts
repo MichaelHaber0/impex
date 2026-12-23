@@ -41,6 +41,14 @@ function tryParse(s: string): { ok: true; value: unknown } | { ok: false } {
 }
 
 /**
+ * The name of the tool a model called. gpt-oss puts its own control words behind it now and then
+ * ("list_skills<|channel|>commentary"): refused as an unknown tool, and sent back with the conversation ever after (E-1734).
+ */
+export function toolCallName(raw: string): string {
+  return raw.replace(/<\|[\s\S]*$/, "").trim() || raw;
+}
+
+/**
  * The arguments a model sent, parsed. Lenient JSON is repaired first; what still cannot be read comes back as
  * the raw string, which the tool layer rejects and explains to the model.
  */

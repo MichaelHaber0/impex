@@ -14,10 +14,13 @@ function round(x: number, places = 0): number {
   return shift(Math.round(shift(Number(x.toPrecision(15)), places)), -places);
 }
 
+/** The remainder as people mean it, never below zero for a positive b: 3 o'clock less 14 hours is 13, not -11 (E-1736). */
+const mod = (a: number, b: number) => ((a % b) + b) % b;
+
 const FUNCTIONS: Record<string, (...a: number[]) => number> = {
   sqrt: Math.sqrt, abs: Math.abs, round, floor: Math.floor, ceil: Math.ceil,
   ln: Math.log, log: Math.log10, exp: Math.exp, sin: Math.sin, cos: Math.cos, tan: Math.tan,
-  min: Math.min, max: Math.max, mod: (a, b) => a % b, pow: Math.pow,
+  min: Math.min, max: Math.max, mod, pow: Math.pow,
 };
 const ARITY: Record<string, number> = { mod: 2, pow: 2 }; // min/max take any number, round one or two; the rest take one
 const CONSTANTS: Record<string, number> = { pi: Math.PI, e: Math.E };
@@ -63,6 +66,10 @@ export function evaluate(src: string): number {
     for (;;) {
       if (take("*")) x *= unary();
       else if (take("/")) x /= unary();
+      else if (tokens[i]?.v === "mod") { // "a mod b", as models write it (E-1736)
+        i++;
+        x = mod(x, unary());
+      }
       else return x;
     }
   }
