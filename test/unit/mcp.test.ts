@@ -92,6 +92,23 @@ test("connectMcp registers tools from configured servers and reports failures", 
   assert.ok(app.tools.specs().some((s) => s.name === "fake__echo"));
 });
 
+test("E-1557: a tool server that has not answered yet is closed with IMPEX, and what comes later is closed at once", async () => {
+  const { connectMcp } = await import("../../src/app.ts");
+  const { testApp } = await import("./helpers.ts");
+  const { app } = testApp({});
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-mcplate-")), "impex.mcp.json");
+  fs.writeFileSync(file, JSON.stringify({ servers: { slow: { command: process.execPath, args: [SERVER], env: { FAKE_MCP_MODE: "silent" } } } }));
+  const began = Date.now();
+  const work = connectMcp(app, file, { timeoutMs: 20_000 });
+  app.close(); // the start failed elsewhere, or IMPEX was asked to stop
+  const status = await work;
+  assert.ok(Date.now() - began < 15_000, `it was waited for ${Date.now() - began} ms`);
+  assert.match(status.failed[0]?.error ?? "", /slow/);
+  let closed = 0;
+  app.onClose(() => void (closed += 1));
+  assert.equal(closed, 1);
+});
+
 test("MCP servers do not inherit IMPEX secrets from the environment", async (t) => {
   process.env.ANTHROPIC_API_KEY = "sk-ant-should-not-leak";
   process.env.IMPEX_API_TOKEN = "token-should-not-leak-0123456789";

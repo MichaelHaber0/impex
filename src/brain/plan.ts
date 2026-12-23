@@ -12,6 +12,7 @@
 //   must still be open when it takes over, so it earns its own evidence, and it inherits the requirement.
 // - Every accepted update that changes the plan's shape (new steps, a supersede) gets a new version and a log line.
 import { z } from "zod";
+import { parseLooseJson } from "../models/providers/tool-args.ts";
 import type { ToolSpec } from "../models/types.ts";
 import { extractRequirements, type Requirement } from "./requirements.ts";
 
@@ -78,6 +79,99 @@ const PlanInput = z.object({
     }
   });
 });
+
+const STATUS_WORDS: ReadonlyArray<[RegExp, PlanStepStatus]> = [
+  [/^(?:completed?|finished)$/i, "done"],
+  [/^(?:in[ -]progress|active|started|ongoing)$/i, "in_progress"],
+  [/^(?:to[ _-]?do|not[ _-]started|open|planned)$/i, "pending"],
+];
+/** The note of a done step sent without one: `unbackedDone` has checked the claim against the task's own record. */
+const RECORD_NOTE = "no note given; IMPEX's record shows a tool step that succeeded for it";
+const PLAN_EXAMPLE = 'A plan looks like this: {"steps":[{"title":"Find the file","status":"done","note":"products.csv, 8 rows"},{"title":"Clean it","status":"in_progress"}]}';
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const cut = (v: unknown, max: number): unknown => (typeof v === "string" && v.trim().length > max ? `${v.trim().slice(0, max - 1)}…` : v);
+/** A step's title, under whichever name; one that is too long is cut the same way each time, so it stays the same step. */
+const titleOf = (s: Record<string, unknown>): unknown => cut(s.title ?? s.content ?? s.step ?? s.task, 200);
+const statusOf = (v: unknown): unknown => (typeof v === "string" ? STATUS_WORDS.find(([re]) => re.test(v.trim()))?.[1] ?? v.trim() : v);
+/** Small letters and figures, one space between: "dedupe: 5 → 4 rows" reads like "dedupe: 5 -> 4 rows". */
+const plain = (t: string) => t.toLowerCase().replaceAll("×", "x").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Words that carry no work of their own: a model drops or adds them when it sends the plan again. */
+const SMALL_WORDS = new Set(["a", "an", "the", "any", "and", "or", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those"]);
+/** A title for comparing: its number, its marks, its small words and a plural's s left out. */
+const titleWords = (t: string) => plain(t.replace(/^\W*(?:step\s+)?\d+\s*[.):]\s*/i, "")).split(" ")
+  .filter((w) => !SMALL_WORDS.has(w)).map((w) => (w.length > 3 ? w.replace(/(?<!s)s$/, "") : w));
+
+/** Whether a sent title says all that a step's title says: the same words, more detail behind them, or one more among them after the same verb. */
+function saysAll(sent: string, title: string): boolean {
+  const [long, own] = [titleWords(sent), titleWords(title)];
+  const more = long.length - own.length;
+  if (more < 0) return false;
+  if (own.every((w, i) => w === long[i])) return more === 0 || plain(title).length >= 12;
+  let at = 0;
+  for (const w of long) if (w === own[at]) at++;
+  return at === own.length && long[0] === own[0] && own.length >= 3 && more <= Math.max(1, Math.floor(own.length / 4));
+}
+
+/**
+ * Titles of the plan that a sent title means without repeating it to the letter (E-1462, E-1591: one title without its "any" was
+ * refused five times in a row). Only when nothing else sent could mean the same step, and a finished step only when it is sent
+ * as finished; a title with less in it may leave part of the work out and is not guessed.
+ */
+function meantTitles(sent: ReadonlyArray<{ title: string; status: unknown }>, previous: Plan | undefined): Map<string, string> {
+  const exact = new Set(sent.map((s) => s.title.trim().toLowerCase()));
+  const left = (previous?.steps ?? []).filter((s) => !exact.has(s.title.toLowerCase()));
+  const pairs = sent.flatMap(({ title, status }) => {
+    const fits = left.filter((s) => (OPEN_STATUSES.has(s.status) || status === undefined || statusOf(status) === s.status) && saysAll(title, s.title));
+    return fits.length === 1 ? [[title, fits[0]!.title] as const] : [];
+  });
+  return new Map(pairs.filter(([, own]) => pairs.filter(([, other]) => other === own).length === 1));
+}
+
+/**
+ * A plan in the forms small models send it, read as the plan it is (E-1462: 4 of 13 plan calls of one live run were refused
+ * for their form, 3 of them in a row just before the document was to be written): the list under another name or as JSON
+ * text, a step as a bare title or with smaller steps inside it, "completed" for done, a note left out on a step that is
+ * already finished or that the record will judge. What a step claims is held to the same rules as before.
+ */
+function planForm(sent: unknown, previous: Plan | undefined, judged: boolean): unknown {
+  const readText = (v: unknown): unknown => {
+    const read = typeof v === "string" ? parseLooseJson(v, { close: true }) : undefined;
+    return read?.ok ? read.value : v;
+  };
+  const input = readText(sent);
+  if (!isRecord(input)) return sent;
+  const { steps, plan, todos, ...rest } = input;
+  let list = readText(steps ?? plan ?? todos);
+  if (Array.isArray(list) && list.length === 1 && isRecord(list[0]) && Array.isArray(list[0].steps) && titleOf(list[0]) === undefined) list = list[0]; // the plan itself, in a list
+  let head = rest;
+  if (isRecord(list) && Array.isArray(list.steps)) {
+    head = { ...rest, ...(rest.goal === undefined && list.goal !== undefined ? { goal: list.goal } : {}), ...(rest.approach === undefined && list.approach !== undefined ? { approach: list.approach } : {}) };
+    list = list.steps;
+  }
+  if (!Array.isArray(list)) return input;
+  const inside = (s: unknown) => (isRecord(s) && Array.isArray(s.steps) ? s.steps as unknown[] : []);
+  const flat = list.flatMap((s) => [s, ...inside(s)]);
+  const meant = meantTitles(flat.flatMap((s) => { const title = isRecord(s) ? titleOf(s) : s; return typeof title === "string" ? [{ title, status: isRecord(s) ? s.status : undefined }] : []; }), previous);
+  const own = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s]));
+  const out = flat.flatMap((raw): unknown[] => {
+    const s = typeof raw === "string" ? { title: raw } : raw;
+    if (!isRecord(s)) return [s];
+    const sent = titleOf(s);
+    const title = typeof sent === "string" ? meant.get(sent) ?? sent : sent;
+    const old = typeof title === "string" ? own.get(title.trim().toLowerCase()) : undefined;
+    if (s.status === undefined && !old && inside(s).length) return []; // a heading over the smaller steps, not a step
+    const status = statusOf(s.status ?? old?.status ?? "pending");
+    const given = typeof s.note === "string" ? s.note.trim() : s.note;
+    const note = given || (old && old.status === status ? old.note : undefined)
+      || (judged && status === "done" && typeof title === "string" && !ANSWER_STEP.test(title) ? RECORD_NOTE : undefined);
+    return [{
+      ...(title === undefined ? {} : { title }), status,
+      ...(s.check === undefined ? {} : { check: cut(s.check, 200) }), ...(note === undefined ? {} : { note: cut(note, 300) }),
+      ...(s.after === undefined ? {} : { after: s.after }), ...(s.replacedBy === undefined ? {} : { replacedBy: s.replacedBy }),
+    }];
+  });
+  return { ...head, ...(head.goal === undefined ? {} : { goal: cut(head.goal, 300) }), ...(head.approach === undefined ? {} : { approach: cut(head.approach, 300) }), steps: out };
+}
 
 function jsonSchema(): Record<string, unknown> {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(PlanInput) as Record<string, unknown>;
@@ -197,6 +291,8 @@ export interface PlanEvidence {
    */
   okChanges?: number;
   changeOpenedAt?: ReadonlyMap<string, number>;
+  /** What each successful tool step answered, in order, and whether it changed something: a done step's note can point at it (E-1474). */
+  shown?: ReadonlyArray<{ text: string; changes: boolean }>;
 }
 
 /** A step whose result is the answer itself ("Summarize", "Report back"): the reply is its evidence, not a tool. */
@@ -209,11 +305,50 @@ const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|expla
  */
 const CHANGING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:send|post|publish|book|pay|buy|purchase|submit|forward|deploy|delete|invite|notify|cancel|refund|transfer|charge|upload)\s+(?:the|a|an|my|our|his|her|their|this|that|these|those|it|them|all|each|every|your|me|us|out)\b/i;
 
+/** A step that looks something up or works it out: whatever a result showed can be its finding. */
+const LOOKING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:find|locate|look|search|read|open|load|get|fetch|collect|gather|identify|list|compare|research|profile|analy[sz]e|calculate|compute|determine|decide|choose|pick|count|extract|examine|explore|understand)\b/i;
+/** A step whose product is the model's own words: they are in what the task then made of them. */
+const WORDS_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:translate|draft|compose|outline|rewrite|rephrase|reword|brainstorm)\b/i;
+/** A step that checks earlier work, or reaches somebody else: the result of another step never shows that it happened. */
+const OWN_RESULT = /\b(?:verify|check|confirm|test|validate|review|proofread|inspect|ensure|make sure|send|e-?mail|mail|post|text|message|msg|dm|share|upload|publish|book|pay|order|buy|purchase|submit|forward|schedule|deploy|invite|tell|notify|call|ping|contact|reply|respond|cancel|charge|refund|transfer|whatsapp|slack|telegram)\b/i;
+const FILE_NAME = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}]{1,5})+/gu;
+
+/** Whether a note repeats what a result says: four words in a row with a figure among them, or six without. */
+function repeats(note: string, result: string): boolean {
+  const words = plain(note).split(" ");
+  const said = (from: number, n: number) => from + n <= words.length && result.includes(` ${words.slice(from, from + n).join(" ")} `);
+  return words.some((_, i) => said(i, 6) || (words.slice(i, i + 4).some((w) => /\d/.test(w)) && said(i, 4)));
+}
+
+/** Whether a result is about a step: it names every file the title names; for a title without one, a word of the title is in the result or the note. */
+function isAbout(title: string, result: string, note: string): boolean {
+  const files = title.match(FILE_NAME);
+  if (files) return files.every((f) => result.includes(` ${plain(f)} `));
+  const said = result + plain(note);
+  return plain(title).split(" ").some((w) => w.length >= 4 && said.includes(` ${w.replace(/s$/, "").slice(0, 4)}`));
+}
+
+/**
+ * The successful tool step a done step's note points at, by its place in `shown` (E-1474). One call can do several steps: a table
+ * cleaned, deduplicated and saved by one data_table call was refused as "done" four times, with the right file made at the first
+ * try. A step that makes something needs a result that changed something since the step opened, and that is about it.
+ */
+function pointedAt(step: PlanStep, opened: number, shown: NonNullable<PlanEvidence["shown"]>): number | undefined {
+  if (!step.note || OWN_RESULT.test(step.title)) return undefined;
+  const looking = LOOKING_STEP.test(step.title);
+  const at = shown.findLastIndex((r, i) => {
+    if (!looking && !(r.changes && i >= opened)) return false;
+    const result = ` ${plain(r.text)} `;
+    return repeats(step.note!, result) && (looking || isAbout(step.title, result, step.note!));
+  });
+  return at < 0 ? undefined : at;
+}
+
 /**
  * Which steps newly marked done have no tool result of their own behind them (1-based numbers).
  * A step needs a successful tool step since it opened, and one success backs one step: marking two steps done after a
- * single success leaves one of them without evidence (audit E-28). The steps opened latest have the fewest successes
- * to choose from, so they are matched first.
+ * single success leaves one of them without evidence (audit E-28), unless its note repeats what that result shows for it
+ * (E-1474). The steps opened latest have the fewest successes to choose from, so they are matched first.
  */
 export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefined, evidence: PlanEvidence): number[] {
   const before = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s.status]));
@@ -224,7 +359,16 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
     return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
   });
   claims.sort((a, b) => b.opened - a.opened || a.number - b.number);
-  const unbacked = new Set(claims.filter((c, rank) => evidence.okSteps - c.opened < rank + 1).map((c) => c.number));
+  const short = (those: typeof claims, spent: readonly number[] = []) =>
+    those.filter((c, rank) => evidence.okSteps - c.opened - spent.filter((at) => at >= c.opened).length < rank + 1).map((c) => c.number);
+  let missing = short(claims);
+  if (missing.length && evidence.shown) {
+    const { shown } = evidence;
+    const made = (c: (typeof claims)[number], { title } = steps[c.number - 1]!) => WORDS_STEP.test(title) && !OWN_RESULT.test(title) && shown.some((r, i) => r.changes && i >= c.opened);
+    const rest = claims.filter((c) => !made(c)).map((c) => ({ ...c, at: pointedAt(steps[c.number - 1]!, c.opened, shown) }));
+    missing = short(rest.filter((c) => c.at === undefined), [...new Set(rest.flatMap((c) => c.at ?? []))]);
+  }
+  const unbacked = new Set(missing);
   // E-194: a step that sends or changes something also needs a successful tool step that changes something since it opened;
   // one such result backs one step.
   if (evidence.okChanges !== undefined) {
@@ -286,11 +430,13 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   return closed.length ? { plan: { ...plan, steps }, closed: closed.sort((a, b) => a - b) } : { plan, closed: [] };
 }
 
-export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evidence?: PlanEvidence): PlanUpdate {
-  const parsed = PlanInput.safeParse(input);
+/** `record`: what the task has done, for judging the update; "accepted" for a call that was judged when it was made (a restart). */
+export function applyPlanUpdate(previous: Plan | undefined, input: unknown, record?: PlanEvidence | "accepted"): PlanUpdate {
+  const evidence = record === "accepted" ? undefined : record;
+  const parsed = PlanInput.safeParse(planForm(input, previous, record !== undefined));
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ");
-    return { ok: false, error: `Invalid input for update_plan: ${issues}` };
+    return { ok: false, error: `Invalid input for update_plan: ${issues}. ${PLAN_EXAMPLE}` };
   }
   const goal = parsed.data.goal ?? previous?.goal;
   const approach = parsed.data.approach ?? previous?.approach;
@@ -380,7 +526,8 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
       return {
         ok: false,
         error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result of its own since ${unbacked.length === 1 ? "it" : "they"} started shows it happened (one tool result backs one step; a step that sends, posts or changes something needs a tool that does that, a read does not count). ` +
-          "Do it with a tool first and mark it done with what the result showed, or mark it skipped or failed with the reason. The plan was not changed.",
+          "Do it with a tool first and mark it done with what the result showed, or mark it skipped or failed with the reason. " +
+          "If one call did several steps, say in the note of each what its result shows for that step, in the result's own words. The plan was not changed.",
       };
     }
   }

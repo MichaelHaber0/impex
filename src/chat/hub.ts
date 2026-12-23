@@ -100,7 +100,7 @@ const HELP = [
   "/help  this list",
 ].join("\n");
 
-import { atCopyBlocks, DOWNLOAD_LINK, filesIn, withoutDownloadLinks } from "../shared/reply-files.ts";
+import { atCopyBlocks, filesIn, withoutDownloadLinks } from "../shared/reply-files.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
 export { filesIn };
 
@@ -541,12 +541,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           try { await opts.sendFile(chat, f); }
           catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
         }
-        // A file made again under the same name is the corrected one: only that goes out (ADR-0384).
-        const newest = new Map([...sources.matchAll(DOWNLOAD_LINK)].map((m) => [m[1]!, m[3]!]));
-        const replaced = new Set([...sources.matchAll(DOWNLOAD_LINK)].filter((m) => newest.get(m[1]!) !== m[3]).map((m) => m[3]!));
-        const ids = new Set([...sources.matchAll(/\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map((match) => match[1]!));
+        // By file name: a file made again under its name is sent once, as the last one (E-1602).
+        const made = new Map([...sources.matchAll(/(?:\[([^\]\n]+)\]\()?\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map(([, name, id]) => [name ?? id!, id!]));
         const sendArtifact = opts.sendArtifact ?? ((to: K, id: string) => sendStored(to, id));
-        for (const id of [...ids].filter((x) => !replaced.has(x)).slice(0, 5)) {
+        for (const id of [...new Set(made.values())].slice(0, 5)) {
           try { await sendArtifact(chat, id); }
           catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
         }

@@ -33,15 +33,29 @@ export interface OutboxRow {
   state: DeliveryState;
   attempts: number;
   providerId?: string;
+  /** A short code, never text: why it failed, or why Photon cannot say whether it arrived (E-1305). */
   failure?: string;
   createdAt: number;
   updatedAt: number;
   content?: OutboundContent;
 }
 
-/** What one Photon send attempt returned, reduced to what the ledger needs. */
-export type SubmitResult = { status: string; id?: string; failureCode?: string };
+/** What Photon says about one message, reduced to what the ledger needs. */
+export type SubmitResult = { status: string; id?: string; failureCode?: string; acceptanceCode?: string };
 export type Submit = (content: OutboundContent, idempotencyKey: string) => Promise<SubmitResult>;
+/** Seals a note for the row `key`; `open` gives nothing for one it cannot open. */
+export interface NoteSeal { seal(note: string, key: string): string; open(sealed: string, key: string): string | undefined }
+
+/**
+ * Photon's answer to a send or a look-up as a `SubmitResult`. Codes in lower case: the API writes failures in capitals and
+ * acceptance reasons in small letters. The SDK's types (0.10.0) do not know `acceptance` yet.
+ */
+export function photonResult(message: unknown): SubmitResult {
+  const m = (message ?? {}) as { status?: unknown; id?: unknown; failure?: { code?: unknown } | null; acceptance?: { code?: unknown } | null };
+  const code = (value: unknown) => typeof value === "string" && /^\w{1,80}$/.test(value) ? value.toLowerCase() : undefined;
+  const failureCode = code(m.failure?.code), acceptanceCode = code(m.acceptance?.code);
+  return { status: String(m.status ?? "unknown"), ...(typeof m.id === "string" ? { id: m.id } : {}), ...(failureCode ? { failureCode } : {}), ...(acceptanceCode ? { acceptanceCode } : {}) };
+}
 
 const SETTLED = new Set<DeliveryState>(["dispatched", "accepted", "delivered", "read", "failed", "cancelled"]);
 const RANK: Record<DeliveryState, number> = { queued: 0, submitted: 1, unknown: 1, dispatched: 2, accepted: 3, delivered: 4, read: 5, failed: 4, cancelled: 4 };
@@ -49,6 +63,9 @@ const RANK: Record<DeliveryState, number> = { queued: 0, submitted: 1, unknown: 
 export const REPLAY_WINDOW_MS = 12 * 60 * 60_000;
 export const MAX_ATTEMPTS = 5;
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
+/** Taken by Photon, not known to have arrived, and Photon may still say more: it does not when it cannot confirm this one at all. */
+const OPEN = `provider_id IS NOT NULL AND (state = 'dispatched'
+  OR (state = 'accepted' AND COALESCE(failure, '') NOT IN ('delivery_confirmation_unavailable', 'delivery_confirmation_not_applicable')))`;
 const PRUNE_EVERY_MS = 10 * 60_000;
 
 /**
@@ -72,7 +89,8 @@ export function classifySendError(error: unknown): "failed" | "unknown" {
   return definitelyRejected(status) ? "failed" : "unknown"; // 408, 409 in progress, 429, 5xx: same key later
 }
 
-function stateFor(result: SubmitResult): DeliveryState {
+/** The ledger's state for what Photon says; "unknown" also when Photon itself does not know whether it was sent. */
+export function stateFor(result: SubmitResult): DeliveryState {
   if (result.failureCode === "message_submission_unknown") return "unknown";
   if (result.status === "dispatched" || result.status === "accepted" || result.status === "delivered" || result.status === "failed") return result.status;
   return "unknown";
@@ -81,10 +99,13 @@ function stateFor(result: SubmitResult): DeliveryState {
 /**
  * `source` is the ledger's file, opened for each call (the owner's line: other processes read it too), or a connection the
  * caller keeps open and closes itself (the public line, where opening the file for each step cost more than the work:
- * E-1169). `maxAttempts`: how often one part may be handed to Photon before it is left as unknown.
+ * E-1169). `maxAttempts`: how often one part may be handed to Photon before it is left as unknown. `notes`: seals the notes of
+ * what was sent, which stay for a month; without it they are plain (the owner's own machine).
  */
-export function createPhotonOutbox(source: string | DatabaseSync, now: () => number = Date.now, limits: { maxAttempts?: number } = {}) {
-  const maxAttempts = limits.maxAttempts ?? MAX_ATTEMPTS;
+export function createPhotonOutbox(source: string | DatabaseSync, now: () => number = Date.now, options: { maxAttempts?: number; notes?: NoteSeal } = {}) {
+  const maxAttempts = options.maxAttempts ?? MAX_ATTEMPTS, { notes } = options;
+  // A version from before `note` reads `preview` only: it finds no note there, not a sealed one.
+  const NOTE = notes ? "note" : "preview";
   let pruned = -Infinity;
   function prepare(db: DatabaseSync) {
     db.exec(`
@@ -101,10 +122,21 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
     // Older files have no preview column (it keeps a short note of what was sent, so a reply to it can be understood).
     const columns = db.prepare("PRAGMA table_info(photon_outbox)").all() as { name: string }[];
     if (!columns.some((c) => c.name === "preview")) db.exec("ALTER TABLE photon_outbox ADD COLUMN preview TEXT");
-    // E-356: 1 once the owner was told that Photon took this part but never delivered it (told once, never again).
+    // E-356: when the owner was told that this part may not have arrived (told once, never again); 0 = not told, 1 = told by an
+    // older version that kept no time.
     if (!columns.some((c) => c.name === "told")) db.exec("ALTER TABLE photon_outbox ADD COLUMN told INTEGER NOT NULL DEFAULT 0");
+    if (notes) {
+      if (!columns.some((c) => c.name === "note")) db.exec("ALTER TABLE photon_outbox ADD COLUMN note TEXT");
+      const plain = db.prepare("SELECT key, preview FROM photon_outbox WHERE preview IS NOT NULL").all() as { key: string; preview: string }[]; // an older version's
+      if (plain.length) {
+        const s = db.prepare("UPDATE photon_outbox SET note = ?, preview = NULL WHERE key = ?");
+        db.exec("BEGIN IMMEDIATE");
+        try { for (const r of plain) s.run(notes.seal(r.preview, r.key), r.key); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
+      }
+    }
     return db;
   }
+  const noteOf = (r: Record<string, unknown>): string => (r[NOTE] ? (notes ? notes.open(String(r[NOTE]), String(r.key)) ?? "" : String(r[NOTE])) : "");
   const kept = typeof source === "string" ? undefined : prepare(source);
   function use<T>(fn: (db: DatabaseSync) => T): T {
     if (kept) return fn(kept);
@@ -134,9 +166,10 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
         const forward = RANK[state] > RANK[row.state] || (RANK[state] === RANK[row.state] && !SETTLED.has(row.state));
         const next = forward ? state : row.state;
         const keepContent = !SETTLED.has(next);
+        const failure = extra.failure ?? (forward ? undefined : row.failure); // a reason belongs to the state it came with
         db.prepare(`UPDATE photon_outbox SET state = ?, attempts = attempts + ?, provider_id = COALESCE(?, provider_id),
-          failure = COALESCE(?, failure), updated_at = ?, content = CASE WHEN ? THEN content ELSE NULL END WHERE key = ?`)
-          .run(next, extra.attempt ? 1 : 0, extra.providerId ?? null, extra.failure ?? null, now(), keepContent ? 1 : 0, key);
+          failure = ?, updated_at = ?, content = CASE WHEN ? THEN content ELSE NULL END WHERE key = ?`)
+          .run(next, extra.attempt ? 1 : 0, extra.providerId ?? null, failure ?? null, now(), keepContent ? 1 : 0, key);
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
       return toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown> | undefined);
@@ -155,17 +188,21 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
       try { const out = fn(); kept.exec("COMMIT"); return out; } catch (e) { kept.exec("ROLLBACK"); throw e; }
     },
 
-    /** Writes one reply part before any send. The same origin, part and content always give the same row. */
-    enqueue(chat: string, origin: string, part: number, content: OutboundContent, label?: string): OutboxRow {
+    /** Writes one reply part before any send. The same origin, part and content always give the same row. `label` false: no note of what it says is kept. */
+    enqueue(chat: string, origin: string, part: number, content: OutboundContent, label?: string | false): OutboxRow {
       const key = outboxKey(origin, part, content);
-      const preview = content.type === "text" ? content.text.replace(/\s+/g, " ").trim().slice(0, 300)
+      const note = label === false ? "" : content.type === "text" ? content.text.replace(/\s+/g, " ").trim().slice(0, 300)
         : `[${content.type === "voice" ? "a voice note" : label ? `the file ${label.slice(0, 80)}` : "a file"} IMPEX sent]`;
       return use((db) => {
         const at = now();
         // Old rows go now and then, not on every message: this reads the whole ledger (E-1169).
-        if (at - pruned > PRUNE_EVERY_MS || at < pruned) { pruned = at; db.prepare("DELETE FROM photon_outbox WHERE updated_at < ?").run(at - RETENTION_MS); }
-        db.prepare(`INSERT OR IGNORE INTO photon_outbox (key, chat, origin, part, content, state, created_at, updated_at, preview)
-          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`).run(key, chat, origin, part, JSON.stringify(content), at, at, preview);
+        if (at - pruned > PRUNE_EVERY_MS || at < pruned) {
+          pruned = at;
+          db.prepare("DELETE FROM photon_outbox WHERE updated_at < ?").run(at - RETENTION_MS);
+          db.prepare("UPDATE photon_outbox SET content = NULL WHERE content IS NOT NULL AND created_at < ?").run(at - REPLAY_WINDOW_MS); // never sent again
+        }
+        db.prepare(`INSERT OR IGNORE INTO photon_outbox (key, chat, origin, part, content, state, created_at, updated_at, ${NOTE})
+          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`).run(key, chat, origin, part, JSON.stringify(content), at, at, note && notes ? notes.seal(note, key) : note || null);
         return toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown>)!;
       });
     },
@@ -191,11 +228,8 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
         const status = (error as { status?: unknown } | null)?.status;
         return mark(key, state, { failure: typeof status === "number" ? "http_" + status : "no_answer" })!.state;
       }
-      const state = stateFor(result);
-      return mark(key, state, {
-        ...(result.id ? { providerId: result.id } : {}),
-        ...(result.failureCode ? { failure: result.failureCode } : {}),
-      })!.state;
+      const failure = result.failureCode ?? result.acceptanceCode;
+      return mark(key, stateFor(result), { ...(result.id ? { providerId: result.id } : {}), ...(failure ? { failure } : {}) })!.state;
     },
 
     /** Rows to retry after a restart or an unknown answer: never settled, still inside the replay window, untouched for `minAgeMs` (not mid-send). */
@@ -212,25 +246,36 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
         .all(chat, maxAttempts, now() - REPLAY_WINDOW_MS) as Record<string, unknown>[]).map((r) => toRow(r)!));
     },
 
-    /** Rows Photon accepted but has not confirmed, recent enough to look up once more (`limit`: only the newest ones). */
-    unconfirmed(maxAgeMs = 10 * 60_000, limit?: number): OutboxRow[] {
-      return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE state IN ('dispatched', 'accepted')
-          AND provider_id IS NOT NULL AND created_at >= ? ORDER BY created_at ${limit === undefined ? "" : "DESC"} LIMIT ?`)
-        .all(now() - maxAgeMs, limit ?? -1) as Record<string, unknown>[]).map((r) => toRow(r)!));
+    /** Parts Photon took and may still have news about, newest first. However old: the phone may have been off for days (E-1305). */
+    unconfirmed(): OutboxRow[] {
+      return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE ${OPEN} ORDER BY created_at DESC, part DESC LIMIT 1000`)
+        .all() as Record<string, unknown>[]).map((r) => toRow(r)!));
     },
 
     /**
-     * E-356: parts Photon took (it gave an id) that never reached the phone and the owner has not been told about: still
-     * "dispatched"/"accepted" after `afterMs` (the confirm window), or reported "failed" later. Photon's 202 is not delivery.
+     * Parts that may not have reached the phone and the owner was not told about, oldest first. Failed: after Photon took it, or
+     * refused on a later try (a refusal at once is thrown to the sender). Not confirmed: `afterMs` after Photon's last word, or
+     * after the last try of a part that is no longer sent again.
      */
-    undelivered(afterMs = 10 * 60_000, maxAgeMs = 24 * 60 * 60_000): (OutboxRow & { preview: string })[] {
-      return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE told = 0 AND provider_id IS NOT NULL AND created_at >= ?
-          AND ((state IN ('dispatched', 'accepted') AND updated_at <= ?) OR state = 'failed') ORDER BY created_at`)
-        .all(now() - maxAgeMs, now() - afterMs) as Record<string, unknown>[]).map((r) => ({ ...toRow(r)!, preview: String(r.preview ?? "") })));
+    undelivered(afterMs: number, maxAgeMs: number): (OutboxRow & { preview: string })[] {
+      const at = now();
+      return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE told = 0 AND created_at >= ? AND (
+          (state = 'failed' AND (provider_id IS NOT NULL OR attempts > 1)) OR (updated_at <= ? AND ((${OPEN})
+            OR (state IN ('queued', 'submitted', 'unknown') AND (attempts >= ? OR created_at < ?))))
+        ) ORDER BY created_at, part`)
+        .all(at - maxAgeMs, at - afterMs, maxAttempts, at - REPLAY_WINDOW_MS) as Record<string, unknown>[]).map((r) => ({ ...toRow(r)!, preview: noteOf(r) })));
     },
 
     /** The owner was told about this part; it is never listed by `undelivered` again. */
-    markTold(key: string): void { use((db) => { db.prepare("UPDATE photon_outbox SET told = 1 WHERE key = ?").run(key); }); },
+    markTold(key: string): void { use((db) => { db.prepare("UPDATE photon_outbox SET told = ? WHERE key = ?").run(now(), key); }); },
+
+    /** When the owner was last told about an undelivered part, and when the newest part known to have arrived was written (never: -Infinity). */
+    marks(): { told: number; arrived: number } {
+      return use((db) => {
+        const r = db.prepare("SELECT MAX(told) AS told, MAX(CASE WHEN state IN ('delivered', 'read') THEN created_at END) AS arrived FROM photon_outbox").get() as { told: number | null; arrived: number | null };
+        return { told: r.told || -Infinity, arrived: r.arrived ?? -Infinity };
+      });
+    },
 
     /** /stop: parts not yet handed to Photon are cancelled. Anything already submitted cannot be called back. */
     cancelQueued(chat: string): number {
@@ -247,8 +292,17 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
 
     /** What IMPEX sent as message `providerId` (a short note, kept after the send settles), for a person's reply to it. */
     previewOf(chat: string, providerId: string): string | undefined {
-      const row = use((db) => db.prepare("SELECT preview FROM photon_outbox WHERE chat = ? AND provider_id = ?").get(chat, providerId) as { preview?: string | null } | undefined);
-      return row?.preview || undefined;
+      const row = use((db) => db.prepare(`SELECT key, ${NOTE} FROM photon_outbox WHERE chat = ? AND provider_id = ?`).get(chat, providerId));
+      return (row && noteOf(row)) || undefined;
+    },
+
+    /** The person had something deleted: the notes that say it go too (E-1784). */
+    forget(chat: string, says: (note: string) => boolean): void {
+      use((db) => {
+        for (const r of db.prepare(`SELECT key, ${NOTE} FROM photon_outbox WHERE chat = ? AND ${NOTE} IS NOT NULL`).all(chat)) {
+          if (says(noteOf(r))) db.prepare(`UPDATE photon_outbox SET ${NOTE} = NULL WHERE key = ?`).run(String(r.key));
+        }
+      });
     },
 
     /** The newest outbound part's state and time, or undefined when nothing was ever sent (E-357). */
@@ -263,6 +317,12 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
     counts(): Record<string, number> {
       return use((db) => Object.fromEntries((db.prepare("SELECT state, COUNT(*) AS n FROM photon_outbox GROUP BY state").all() as { state: string; n: number }[])
         .map((r) => [r.state, Number(r.n)])));
+    },
+
+    /** The codes of the parts that did not end as delivered, with how many have each, the most frequent first (no content). */
+    reasons(): { code: string; n: number }[] {
+      return use((db) => (db.prepare(`SELECT failure AS code, COUNT(*) AS n FROM photon_outbox WHERE failure IS NOT NULL AND state NOT IN ('delivered', 'read')
+          GROUP BY failure ORDER BY n DESC, code`).all() as { code: string; n: number }[]).map((r) => ({ code: String(r.code), n: Number(r.n) })));
     },
   };
 }

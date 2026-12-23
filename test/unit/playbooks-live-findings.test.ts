@@ -138,6 +138,19 @@ test("E-46: while a playbook runs, saving over the file it read is held unless h
   assert.equal(overwriteHold(over, said("what's the weather")), undefined, "no playbook in force");
 });
 
+test("E-1475: a file this task made itself is not his own file: saving it again after reading it back is not held", async () => {
+  const { overwriteHold } = await import("../../src/playbooks/gate.ts");
+  const said = { said: ["Clean up products.csv: remove the empty rows and the duplicate SKUs, and save the result as products-clean.xlsx."] } as never;
+  const step = (input: Record<string, unknown>, ok = true) => ({ tool: "data_table", ok, input });
+  const made = step({ file: "products.csv", save_as: "products-clean.xlsx" }), readBack = step({ file: "products-clean.xlsx" });
+  const again = (earlier: unknown[], save_as = "products-clean.xlsx") => overwriteHold({ tool: "data_table", risk: "reversible", input: { file: "products.csv", save_as, overwrite: true }, earlier } as never, said);
+  assert.equal(again([made, readBack]), undefined);
+  assert.equal(again([made, readBack], "/workspace/products-clean.xlsx"), undefined, "the same file under another spelling");
+  assert.ok(again([readBack, made]), "it was there before this task wrote it");
+  assert.ok(again([step({ file: "products.csv", save_as: "products-clean.xlsx" }, false), readBack]), "the save failed, so what was read is his");
+  assert.ok(again([made, readBack], "products.csv"), "the file he sent stays his");
+});
+
 test("E-47: '/workspace/...' in a data or document tool means IMPEX's workspace, not the machine's root", async () => {
   const { inWorkspace } = await import("../../src/tools/builtin/data.ts");
   const ws = path.resolve(os.tmpdir(), "impex-ws-test");

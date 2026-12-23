@@ -14,16 +14,23 @@ export const getDatetime: Tool<z.infer<typeof input>> = {
   async run({ timezone }, ctx) {
     const now = new Date(ctx.now());
     const zone = timezone ?? localZone(); // Michael's zone, also on the UTC server
+    const date = { weekday: "long", year: "numeric", month: "long", day: "numeric" } as const;
     let local: string;
     try {
-      local = new Intl.DateTimeFormat("en-GB", {
-        timeZone: zone, weekday: "long", year: "numeric", month: "long", day: "numeric",
-        hour: "2-digit", minute: "2-digit", hour12: false,
-      }).format(now);
+      local = new Intl.DateTimeFormat("en-GB", { ...date, timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
     } catch {
       throw new Error(`Unknown time zone: ${zone}`);
     }
-    return `UTC: ${now.toISOString()}\nLocal (${zone}): ${local}\nLocal ISO: ${localIso(now.getTime(), zone)}`;
+    // His own date comes first and tomorrow is said: every evening in New York it is already the next day in UTC (E-1478).
+    const iso = localIso(now.getTime(), zone);
+    const next = new Date(Date.parse(`${iso.slice(0, 10)}T00:00:00.000Z`) + 86_400_000);
+    const utc = now.toISOString();
+    return [
+      `Local (${zone}): ${local}`,
+      `Local ISO: ${iso}`,
+      `Tomorrow there: ${new Intl.DateTimeFormat("en-GB", { ...date, timeZone: "UTC" }).format(next)} (${next.toISOString().slice(0, 10)})`,
+      `UTC: ${utc}${utc.slice(0, 10) === iso.slice(0, 10) ? "" : " (another date there: \"today\" and \"tomorrow\" go by the local date)"}`,
+    ].join("\n");
   },
 };
 

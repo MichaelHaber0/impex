@@ -1,10 +1,11 @@
-// Small settings of one public account (ADR-0345): its time zone, whether it wants voice notes, its iPhone shortcuts. One
+// Small settings of one public account (ADR-0345): its time zone, whether it wants voice notes, its iPhone shortcuts, and
+// the memories it was asked about in the last reply ("ask", only their ids). One
 // sealed row per name in the accounts database, so another account's row does not open and a deleted account's rows go
 // with it. Never for anything a model may write freely: each reader checks the shape it expects.
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
 
-export type StateName = "zone" | "voice" | "iphone";
+export type StateName = "zone" | "voice" | "iphone" | "ask";
 
 export class AccountState {
   private readonly db: DatabaseSync;

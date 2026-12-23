@@ -20,6 +20,8 @@ export interface Chore {
   detail: string;
   /** What the button says. Absent when only a person can decide (for example which of two different values to keep). */
   action?: string;
+  /** Somebody chose it this way on this computer: done only when asked for by name, not by `doctor --fix` for everything. */
+  chosen?: boolean;
 }
 
 export interface ChoreContext extends Where {
@@ -30,8 +32,9 @@ export interface ChoreContext extends Where {
   fromRealEnv?: boolean;
   /** The last credential scan, when one ran. */
   credentials?: ScrubReport;
-  /** For tests: whether a file exists (the Startup folder check). */
+  /** For tests: whether a file exists (the Startup folder check), and whether Task Manager has a shortcut switched off. */
   exists?: (p: string) => boolean;
+  switchedOff?: (lnk: string) => boolean;
 }
 
 /** IMPEX_DATA_DIR is set outside .env (a shell, a service file), where .env cannot change it. */
@@ -103,24 +106,28 @@ function credentialChores(r: ScrubReport | undefined): Chore[] {
   }];
 }
 
+const autostartWhere = (c: ChoreContext): AutostartWhere => ({ ...(c.platform ? { platform: c.platform } : {}), ...(c.env ? { env: c.env } : {}), ...(c.exists ? { exists: c.exists } : {}), ...(c.switchedOff ? { switchedOff: c.switchedOff } : {}) });
+
 /** E-362: IMPEX and Ollama come back by themselves after a reboot (Windows only; both are a shortcut in the Startup folder). */
 function autostartChores(c: ChoreContext): Chore[] {
-  const w: AutostartWhere = { ...(c.platform ? { platform: c.platform } : {}), ...(c.env ? { env: c.env } : {}), ...(c.exists ? { exists: c.exists } : {}) };
+  const w = autostartWhere(c);
   const a = autostartState(w);
   if (!a) return [];
   const out: Chore[] = [];
   if (!a.impex) {
     out.push({
       id: "autostart", level: "info", title: "IMPEX does not start when Windows starts",
-      detail: "After a restart or a power cut IMPEX stays off until someone opens it, so reminders, goals and messages to it wait. This puts IMPEX in your Startup folder (a shortcut, nothing else); delete that shortcut, or run npm run setup:desktop -- --no-autostart, to undo it.",
+      detail: `After a restart or a power cut IMPEX stays off until someone opens it, so reminders, goals and messages to it wait. ${a.impexOff ? "It is in your Startup folder, but switched off in Task Manager (Startup apps). This switches it on again; the same page switches it off." : "This puts IMPEX in your Startup folder (a shortcut, nothing else); delete that shortcut, or run npm run setup:desktop -- --no-autostart, to undo it."}`,
       action: "Start IMPEX with Windows",
+      ...(a.impexOff ? { chosen: true } : {}),
     });
   }
   if (a.ollamaInstalled && !a.ollama) {
     out.push({
       id: "ollama-autostart", level: "info", title: "Ollama (IMPEX's local model) does not start when Windows starts",
-      detail: "Private mail and other work kept on this computer uses the local model. Without Ollama running after a restart those tasks wait or fail. This puts Ollama's own app in your Startup folder, minimised.",
+      detail: `Private mail and other work kept on this computer uses the local model. Without Ollama running after a restart those tasks wait or fail. ${a.ollamaOff ? "It is in your Startup folder, but switched off in Task Manager (Startup apps). This switches it on again; the same page switches it off." : "This puts Ollama's own app in your Startup folder, minimised."}`,
       action: "Start Ollama with Windows",
+      ...(a.ollamaOff ? { chosen: true } : {}),
     });
   }
   return out;
@@ -199,19 +206,19 @@ async function fixCredentials(c: FixContext): Promise<FixResult> {
 }
 
 async function fixAutostart(id: "autostart" | "ollama-autostart", c: FixContext): Promise<FixResult> {
-  const w: AutostartWhere = { ...(c.platform ? { platform: c.platform } : {}), ...(c.env ? { env: c.env } : {}), ...(c.exists ? { exists: c.exists } : {}) };
+  const w = autostartWhere(c);
   const a = autostartState(w);
   if (!a) return { ok: false, changed: false, message: "Starting with Windows only applies on a Windows computer." };
   const run = c.shell ?? runShell;
   if (id === "autostart") {
     if (a.impex) return { ok: true, changed: false, message: "IMPEX already starts with Windows." };
-    if (!c.apply) return { ok: true, changed: false, message: "Would add an IMPEX shortcut to your Startup folder." };
+    if (!c.apply) return { ok: true, changed: false, message: a.impexOff ? "Would switch IMPEX on again in Task Manager's Startup apps." : "Would add an IMPEX shortcut to your Startup folder." };
     const lnk = await enableImpexAutostart(run);
     return { ok: true, changed: true, message: `IMPEX now starts when you sign in to Windows (${lnk}). Delete that shortcut to undo it.` };
   }
   if (!a.ollamaInstalled) return { ok: false, changed: false, message: "Ollama's app was not found on this computer. Install it from ollama.com, then this works." };
   if (a.ollama) return { ok: true, changed: false, message: "Ollama already starts with Windows." };
-  if (!c.apply) return { ok: true, changed: false, message: "Would add Ollama's app to your Startup folder, minimised." };
+  if (!c.apply) return { ok: true, changed: false, message: a.ollamaOff ? "Would switch Ollama on again in Task Manager's Startup apps." : "Would add Ollama's app to your Startup folder, minimised." };
   const lnk = await enableOllamaAutostart(w, run);
   return { ok: true, changed: true, message: `Ollama now starts when you sign in to Windows (${lnk}). Delete that shortcut to undo it.` };
 }

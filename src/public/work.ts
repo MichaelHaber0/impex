@@ -7,11 +7,13 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { localWhen, wallToInstant, zoneOffsetMin } from "../shared/local-time.ts";
+import { wallToInstant, zoneOffsetMin } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { AccountState } from "./account-state.ts";
-import type { TurnFile } from "./files.ts";
+import { sayWhen } from "./clock.ts";
+import { aside, inShort, shortened } from "./closing.ts";
+import { fileFrom, fileWish, type TurnFile } from "./files.ts";
 import type { Job, JobQueue } from "./jobs.ts";
 import { seal, subkey, unseal } from "./seal.ts";
 import { immediate } from "./sqlite-tx.ts";
@@ -31,8 +33,8 @@ type Status = "active" | "done" | "failed" | "cancelled";
 interface Row<B> { id: string; account: string; kind: "job" | "routine"; status: Status; job: string; created: number; body: B }
 
 /** One step as the model gets it (PlatformChat.turn with `background`). */
-export interface StepInput { said: string; prompt: string; earlier: string; urls: string[]; signal: AbortSignal }
-export interface StepResult { reply: string; limited?: string; files?: TurnFile[]; urls?: string[] }
+export interface StepInput { said: string; prompt: string; earlier: string; urls: string[]; files: boolean; signal: AbortSignal }
+export interface StepResult { reply: string; limited?: string; retryAt?: number; files?: TurnFile[]; urls?: string[] }
 
 export interface WorkOptions {
   db: DatabaseSync;
@@ -50,8 +52,32 @@ export interface WorkOptions {
   log?: (event: string) => void;
 }
 
-const brief = (s: string, n = 80) => { const one = s.replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1).trimEnd()}…` : one; };
-const WANTS_FILE = /\b(?:word (?:doc\w*|file)|docx|spreadsheet|excel|xlsx|pdf|as a (?:file|document))\b/i;
+const brief = (s: string, n = 80) => { const one = s.replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1).replace(/[\s,;:(]+[^\s,;:(]{0,25}$/, "")}…` : one; };
+const stop = (s: string) => /[….!?]$/.test(s) ? s : `${s}.`;
+
+/** Minutes until a step that no model answered is tried again: soon, because the one that hung is asked last by then (E-1617). */
+const RETRY_MIN = [1, 3, 10, 20, 30];
+const MAKES_FILE = /\b(?:pdf|word|docx|excel|xlsx|spreadsheet|sheet|document|file)s?\b/i;
+
+/**
+ * The file a job was asked for, when no model made one (E-1617): from its result, or from the step before when the result only
+ * talks about a file. Free models often write the report as their answer, or have no time left for it.
+ */
+function madeHere(b: JobBody): TurnFile | undefined {
+  const kind = b.files ? undefined : fileWish(`${b.said} ${b.goal}`), last = b.done.at(-1) ?? "", before = b.done.at(-2) ?? "";
+  if (!kind) return undefined;
+  for (const text of last.length >= Math.min(700, before.length) ? [last, before] : [before, last]) { const f = text && fileFrom(text, kind, b.goal); if (f) return f; }
+  return undefined;
+}
+
+/** What two jobs are about, without the words every job has. */
+const topic = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !/^(?:the|and|for|with|from|them|their|this|that|user|research\w*|find|search|compar\w*|best|top|good|make|create|produce|write|send|give|get|list|plan|report|summar\w*|pdf|word|docx|excel|xlsx|spreadsheet|file|document|key|main|specs?|prices?|options?|details?)$/.test(w)));
+/** The same job in other words (E-1618): mostly the same subject, and nothing the person said that the running one leaves out. */
+function sameJob(b: JobBody, j: { goal: string; said: string }): boolean {
+  const mine = topic(b.goal), theirs = topic(j.goal), said = topic(j.said), covered = topic(`${b.goal} ${b.steps.join(" ")}`);
+  const shared = [...theirs].filter((w) => mine.has(w)).length;
+  return b.goal === j.goal || (shared > 0 && shared >= Math.min(mine.size, theirs.size) / 2 && ![...theirs].some((w) => said.has(w) && !covered.has(w)));
+}
 
 /** The next moment a routine is due after `after`, by the clock in `zone`. */
 export function nextRun(r: Pick<RoutineBody, "time" | "repeat" | "weekday">, zone: string, after: number): number {
@@ -71,7 +97,7 @@ export class WorkDesk {
   private readonly o: WorkOptions;
   private readonly db: DatabaseSync;
   private readonly key: Buffer;
-  private readonly now: () => number;
+  readonly now: () => number;
   private readonly timer: ReturnType<typeof setInterval>;
   private running: { job: Job; abort: AbortController; id: string } | undefined;
   private swept = 0;
@@ -115,7 +141,8 @@ export class WorkDesk {
 
   start(account: string, j: { goal: string; said: string; steps: string[]; routine?: string }): string {
     return immediate(this.db, () => {
-      const mine = this.active<JobBody>(account, "job");
+      const mine = this.active<JobBody>(account, "job"), same = j.routine ? undefined : mine.find((r) => !r.body.routine && sameJob(r.body, j));
+      if (same) throw new NotAttempted(`Not started again: “${brief(same.body.goal)}” is already running (step ${Math.min(same.body.done.length + 1, same.body.steps.length)} of ${same.body.steps.length}). Its result comes as a text.`);
       if (j.routine ? mine.some((r) => r.body.routine === j.routine) : mine.filter((r) => !r.body.routine).length >= WORK_LIMITS.active) {
         throw new NotAttempted(`Not started: ${WORK_LIMITS.active} longer jobs are already running, the most at once. The user can wait for one or cancel one.`);
       }
@@ -150,12 +177,12 @@ export class WorkDesk {
     });
   }
 
-  /** In plain words, for the chat; undefined when there is nothing. */
-  status(account: string): string | undefined {
-    const zone = this.o.state.zone(account) ?? "UTC";
+  /** In plain words, for the chat; undefined when there is nothing. `ids`: with the handles for cancel_job, for the model's tool only. */
+  status(account: string, ids = false): string | undefined {
+    const zone = this.o.state.zone(account), handle = (id: string) => ids ? ` (id ${id.slice(0, 8)})` : "";
     const lines = [
-      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits ? ", waiting for a free model" : ""}`}. Id ${id.slice(0, 8)}.`),
-      ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}, next ${localWhen(b.next, zone)}. Id ${id.slice(0, 8)}.`),
+      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits && this.running?.id !== id ? ", waiting for a free model" : ""}`}${handle(id)}.`),
+      ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}, next ${sayWhen(b.next, this.now(), zone)}${handle(id)}.`),
     ];
     return lines.length ? lines.join("\n") : undefined;
   }
@@ -168,6 +195,9 @@ export class WorkDesk {
     const b = all[0]!.body;
     return { cancelled: brief("goal" in b ? b.goal : b.what) };
   }
+
+  /** A longer job of this account is running. */
+  working(account: string): boolean { return this.active<JobBody>(account, "job").length > 0; }
 
   /** "Stop" with nothing else going on: every running job ends. Repeating ones stay. */
   stopJobs(account: string): number {
@@ -213,18 +243,20 @@ export class WorkDesk {
     if (n >= total) return this.report(job, row);
 
     const r = await this.o.step(account, {
-      said: b.said, urls: b.urls, signal: AbortSignal.any([signal, AbortSignal.timeout(WORK_LIMITS.stepMs)]),
+      said: b.said, urls: b.urls, files: n + 1 === total || MAKES_FILE.test(b.steps[n]!), signal: AbortSignal.any([signal, AbortSignal.timeout(WORK_LIMITS.stepMs)]),
       prompt: stepPrompt(b, n),
       earlier: b.done.map((d, i) => `Step ${i + 1} (${b.steps[i]}):\n${d}`).join("\n\n"),
     });
     if (signal.aborted || this.closed) return; // cancelled, or the lease was lost
     if (r.limited) {
       const midnight = (Math.floor(this.now() / DAY) + 1) * DAY + 5 * 60_000;
-      const wait = r.limited === "user-limit" ? midnight - this.now() : r.limited === "busy" ? 60_000 : 10 * 60_000;
+      const tomorrow = r.limited === "user-limit" || r.limited === "pool-limit"; // both start again at 00:00 UTC
+      const again = Math.max(RETRY_MIN[Math.min(job.attempts, RETRY_MIN.length) - 1]! * 60_000, (r.retryAt ?? 0) - this.now());
+      const wait = tomorrow ? midnight - this.now() : r.limited === "busy" ? 60_000 : again;
       this.o.jobs.fail(job, r.limited, wait);
       if (!b.waits) {
         this.save({ ...row, body: { ...b, waits: true } });
-        if (r.limited === "user-limit" && !b.quiet) await this.tell(row, `Today's free allowance is used up, so I go on with “${brief(b.goal)}” after midnight UTC. ${b.done.length} of ${total} steps are done.`, "allowance");
+        if (tomorrow && !b.quiet) await this.tell(row, `Today's free allowance is used up, so I go on with “${brief(b.goal)}” ${sayWhen(midnight, this.now(), this.o.state.zone(account))}. ${b.done.length} of ${total} steps are done.`, "allowance");
       }
       await this.sweep();
       return;
@@ -235,7 +267,7 @@ export class WorkDesk {
       if (await this.o.deliver(account, "", { origin: `work:${row.id}:files:${n}`, files: r.files })) files = r.files.length;
       else r.reply += "\n(The file could not be sent.)";
     }
-    const done = [...b.done, r.reply.slice(0, WORK_LIMITS.resultChars)];
+    const done = [...b.done, n + 1 < total ? shortened(r.reply, WORK_LIMITS.resultChars) : r.reply]; // the last one is the person's answer: whole
     const talk = !b.quiet && n + 1 < total && this.now() - (b.told ?? row.created) >= PROGRESS_GAP_MS;
     const { waits: _waits, ...rest } = b;
     const next: Row<JobBody> = { ...row, body: { ...rest, done, files: b.files + files, urls: [...new Set([...b.urls, ...(r.urls ?? [])])].slice(-40), ...(talk ? { told: this.now() } : {}) } };
@@ -245,14 +277,14 @@ export class WorkDesk {
       this.save(next);
       return true;
     });
-    if (ok && talk) await this.tell(next, `${n + 1} of ${total} done: ${brief(b.steps[n]!, 90)}. Next: ${brief(b.steps[n + 1]!, 90)}.`, `progress:${n}`);
+    if (ok && talk) await this.tell(next, `${n + 1} of ${total} done: ${stop(brief(b.steps[n]!, 90))} Next: ${stop(brief(b.steps[n + 1]!, 90))}`, `progress:${n}`);
   }
 
   private async report(job: Job, row: Row<JobBody>): Promise<void> {
-    const b = row.body;
-    const nofile = !b.files && WANTS_FILE.test(`${b.said} ${b.goal}`) ? "\n\n(I did not get a file made for this. Ask me to make one from this text.)" : "";
-    const text = `${b.quiet ? "" : `Done: ${brief(b.goal)}\n\n`}${b.done.at(-1)}${nofile}`;
-    if (!await this.o.deliver(row.account, text, { origin: `work:${row.id}:report` })) throw new Error("NoChat");
+    const b = row.body, last = b.done.at(-1)!, made = madeHere(b), wish = b.files || made ? undefined : fileWish(`${b.said} ${b.goal}`);
+    const nofile = wish ? `\n\n(I did not get a ${wish === "xlsx" ? "spreadsheet" : "file"} made for this. Ask me to make one from this text.)` : "";
+    const text = `${b.quiet ? "" : `Done: ${brief(b.goal)}\n\n`}${made ? inShort(last) : last}${nofile}`;
+    if (!await this.o.deliver(row.account, text, { origin: `work:${row.id}:report`, ...(made ? { files: [made] } : {}) })) throw new Error("NoChat");
     immediate(this.db, () => { this.o.jobs.complete(job); this.save({ ...row, status: "done", body: { ...b, done: [], urls: [] } }); });
     this.keep(row.account, text);
   }
@@ -284,13 +316,14 @@ export class WorkDesk {
       }
       const r = row as Row<JobBody>, b = r.body;
       this.save({ ...r, status: "failed" });
-      const last = b.done.at(-1);
-      await this.tell(r, `I couldn't finish “${brief(b.goal)}”: ${b.done.length} of ${b.steps.length} steps are done, and the free models kept failing on the next one.${last ? ` Here is what I have:\n\n${last}` : ""}\n\nAsk me again and I'll start over.`, "failed").catch(() => {});
+      const last = b.done.at(-1), made = madeHere(b), kind = made && (/\.pdf$/.test(made.name) ? "PDF" : /\.xlsx$/.test(made.name) ? "spreadsheet" : "Word file");
+      const have = last ? made ? ` What I have is in the ${kind}:\n\n${inShort(last)}` : ` Here is what I have:\n\n${last}` : "";
+      await this.tell(r, `I couldn't finish “${brief(b.goal)}”: ${b.done.length} of ${b.steps.length} steps are done, and the free models kept failing on the next one.${have}\n\nAsk me again and I'll start over.`, "failed", made).catch(() => {});
     }
   }
 
-  private async tell(row: Row<JobBody>, text: string, what: string): Promise<void> {
-    if (await this.o.deliver(row.account, text, { origin: `work:${row.id}:${what}` })) this.keep(row.account, text);
+  private async tell(row: Row<JobBody>, text: string, what: string, file?: TurnFile): Promise<void> {
+    if (await this.o.deliver(row.account, text, { origin: `work:${row.id}:${what}`, ...(file ? { files: [file] } : {}) })) this.keep(row.account, text);
   }
   private keep(account: string, text: string): void { try { this.o.remember(account, text); } catch { /* storage full: the text itself went out */ } }
 
@@ -343,7 +376,7 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
     async run({ goal, steps }) {
       own();
       const id = o.desk.start(o.account, { goal, said: o.userText, steps });
-      return `Started (id ${id.slice(0, 8)}, ${steps.length} steps). Tell the user it is running, that you will text progress and the result, and that "status" shows how far it is and "stop" ends it. Do not do the work now.`;
+      return `Started: “${brief(goal)}”. Progress and the result will come as texts in this chat; "status" shows how far it is and "stop" ends it.\n${aside(`id ${id.slice(0, 8)}, ${steps.length} steps. Say that it is running and do not do the work now.`)}`;
     },
   };
   const schedule: Tool<z.infer<typeof scheduleInput>> = {
@@ -357,16 +390,16 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
       if (repeat === "weekly" && !weekday) throw new NotAttempted("Not scheduled: say which weekday.");
       const r = { what, said: o.userText, time, repeat, ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), say: say === true };
       const { id, next } = o.desk.schedule(o.account, r, zone);
-      return `Scheduled ${repeatWords(r)} (${zone}), first ${localWhen(next, zone)} (id ${id.slice(0, 8)}).`;
+      return `Scheduled: “${brief(what)}”, ${repeatWords(r)}, first ${sayWhen(next, o.desk.now(), zone)}.\n${aside(`id ${id.slice(0, 8)}, for cancel_job. The times are in ${zone}.`)}`;
     },
   };
   const list: Tool<Record<string, never>> = {
     name: "list_jobs", description: "The user's running and repeating jobs with their ids.", risk: "read_only", input: z.object({}).strict(),
-    async run() { return o.desk.status(o.account) ?? "No jobs are running or scheduled."; },
+    async run() { const jobs = o.desk.status(o.account, true); return jobs ? `Jobs: ${aside("the ids are for cancel_job.")}\n${jobs}` : "No jobs are running or scheduled."; },
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_job", description: "Cancel a running or repeating job by its id.", risk: "reversible", input: cancelInput,
-    async run({ id }) { const r = o.desk.cancel(o.account, id); return "why" in r ? r.why : `Cancelled: ${r.cancelled}.`; },
+    async run({ id }) { const r = o.desk.cancel(o.account, id); if ("why" in r) throw new NotAttempted(r.why); return `Cancelled: ${r.cancelled}.`; },
   };
   return { start, schedule, list, cancel };
 }

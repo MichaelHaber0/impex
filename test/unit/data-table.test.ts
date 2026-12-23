@@ -81,6 +81,58 @@ test("data_table: profile, clean, dedupe, filter, group, sort, join, and save as
   assert.equal(tool!.riskFor!({ file: "leads.csv", save_as: "x.csv" }), "reversible");
 });
 
+test("E-1476: empty rows left out while a file is read are said, so the answer cannot claim there were none", async () => {
+  const dir = ws();
+  const [tool] = dataTools({ workspace: dir });
+  const load = async (name: string, text: string, steps: unknown[] = []) => {
+    fs.writeFileSync(path.join(dir, name), text);
+    return String(await tool!.run({ file: name, steps } as never, ctx)).split("\n");
+  };
+  const lines = await load("products.csv", "SKU,Product,Price\nA-100,Towel,12\n,,\nA-101,Robe,30\n\nA-100,Towel,12\n", [{ op: "clean" }]);
+  assert.match(lines[0]!, /^Loaded 3 rows × 3 columns from .*products\.csv\. 2 empty rows were left out\.$/);
+  assert.equal(lines[1], "clean: 3 → 3 rows");
+  assert.match((await load("one.csv", "a,b\n1,2\n,\n3,4"))[0]!, / 1 empty row was left out\.$/);
+  assert.match((await load("tail.csv", "a,b\n1,2\n,\n,\n"))[0]!, / 2 empty rows were left out\.$/, "Excel's trailing rows of separators are empty rows");
+  for (const text of ["a,b\n1,2\n", "a,b\n1,2", "a,b\r\n1,2\r\n\r\n"]) assert.match((await load("full.csv", text))[0]!, /columns from .*full\.csv\.$/, "the end of a file is not an empty row");
+  const typed = String(await tool!.run({ csv: "a,b\n1,2\n,\n3,4" } as never, ctx));
+  assert.match(typed, /^Loaded 2 rows × 2 columns from the csv text\. 1 empty row was left out\.\n/);
+});
+
+test("E-1599: a table given as JSON rows is that table, not one line of text", async () => {
+  // Seen live: the budget as [["Category","Amount"],["Income","3200"],...] became "0 rows x 16 columns", and that was saved.
+  const [tool] = dataTools({ workspace: ws() });
+  for (const csv of [
+    '[["Category","Amount"],["Income","3200"],["Rent",1500]]', '[{"Category":"Income","Amount":3200},{"Category":"Rent","Amount":"1500"}]',
+    ' {"rows": [["Category","Amount"],["Income","3200"],["Rent",1500]]}',
+  ]) {
+    const out = String(await tool!.run({ csv } as never, ctx));
+    assert.match(out, /^Loaded 2 rows × 2 columns/, csv);
+    assert.match(out, /- Amount: number; min 1500, avg 2350, max 3200, total 4700/, csv);
+  }
+  // Text that only begins like JSON is still a table with that text in it.
+  assert.match(String(await tool!.run({ csv: "[ref],n\n[1],2" } as never, ctx)), /^Loaded 1 rows × 2 columns/);
+});
+
+test("E-1600: a row with more cells than the header is refused, never cut into other numbers", async () => {
+  // Seen live: "Beach towel,$1,200.00,3" was read as price 1 and stock 200, and the 3 was gone without a word.
+  const [tool] = dataTools({ workspace: ws() });
+  const towels = (price: string) => `SKU,Product,Price,Stock\nA-100,Bath towel,12.5,40\nA-102,Beach towel,${price},3`;
+  await assert.rejects(async () => tool!.run({ csv: towels("$1,200.00") } as never, ctx), /row 3 has 5 cells for 4 columns: A-102, Beach towel, 1, 200, 3.*quotes/i);
+  assert.match(String(await tool!.run({ csv: towels('"$1,200.00"') } as never, ctx)), /A-102 \| Beach towel \| \$1,200\.00 \| 3 \|/);
+  assert.match(String(await tool!.run({ csv: "a,b\n1,2,,\n3,4" } as never, ctx)), /^Loaded 2 rows × 2 columns/, "empty cells at the end say nothing");
+});
+
+test("E-1601: a ZIP code, a phone number and a long id come out of a table as they went in", async () => {
+  // Found while reading the code: "02139" was read as the number 2139, a phone number lost its first 0, and a 20-digit id was rounded.
+  const dir = ws();
+  fs.writeFileSync(path.join(dir, "customers.csv"), "name,zip,phone,order,owed\nAnn,02139,0041791234567,12345678901234567890,0\nAnn,02139,0041791234567,12345678901234567890,0\nBo,10001,2125550100,42,-0.50\n");
+  const [tool] = dataTools({ workspace: dir });
+  await tool!.run({ file: "customers.csv", steps: [{ op: "clean" }, { op: "dedupe" }], save_as: "customers-clean.xlsx" } as never, ctx);
+  assert.deepEqual(loadTable(path.join(dir, "customers-clean.xlsx")).table.rows, [
+    ["Ann", "02139", "0041791234567", "12345678901234567890", 0], ["Bo", 10001, 2125550100, 42, -0.5],
+  ]);
+});
+
 test("Michael's words about spreadsheets load the data tool", () => {
   assert.ok(hintedGroups("dedupe this spreadsheet of leads and total the revenue by city").includes("data"));
   assert.ok(hintedGroups("clean up the list in customers.csv").includes("data"));

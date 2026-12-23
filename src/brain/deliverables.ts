@@ -104,6 +104,34 @@ export function requestedDeliverables(objective: string): Deliverable[] {
   return out;
 }
 
+/** The tools that make each kind, the best one first; `with`: tools the best one is no use without. */
+const MAKERS: Record<DeliverableKind, { tools: readonly string[]; with?: readonly string[] }> = {
+  document: { tools: ["write_document", "workspace_make"] },
+  spreadsheet: { tools: ["data_table", "workspace_make"] },
+  presentation: { tools: ["workspace_make"] },
+  website: { tools: ["site_build", "workspace_write"], with: ["workspace_write", "web_go"] },
+  app: { tools: ["workspace_write", "write_code"] },
+  shortcut: { tools: ["make_shortcut"] },
+};
+
+/**
+ * The tool groups to load for a file he asks for when none of the `loaded` ones can make it (E-1466). The word lists of
+ * the groups (intent.ts) want "make a presentation": "make a 5-slide presentation" loaded nothing, and the models said
+ * truthfully that they had no tool for it. What recognises the request here also names what makes it.
+ */
+export function makerGroups(objective: string, loaded: readonly string[], groups: ReadonlyArray<{ name: string; tools: readonly string[] }>): string[] {
+  const out: string[] = [];
+  const groupOf = (tool: string) => groups.find((g) => g.tools.includes(tool))?.name;
+  for (const d of requestedDeliverables(objective).filter((x) => x.requiresFile)) {
+    const maker = MAKERS[d.kind];
+    const can = maker.tools.map(groupOf).filter((g) => g !== undefined);
+    if (!can.length || can.some((g) => loaded.includes(g) || out.includes(g))) continue;
+    const best = [can[0]!, ...(groupOf(maker.tools[0]!) === can[0] ? (maker.with ?? []).map(groupOf) : [])];
+    for (const g of best) if (g !== undefined && !loaded.includes(g) && !out.includes(g)) out.push(g);
+  }
+  return out;
+}
+
 /** One line for the model when a request is for a finished artifact (a simple request gets nothing). */
 export function acceptanceNote(objective: string): string | undefined {
   const wanted = requestedDeliverables(objective).filter((d) => d.requiresFile);

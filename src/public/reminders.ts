@@ -3,10 +3,12 @@
 // sends only to that account's own chat; no tool here takes a recipient. After web text was read, a reminder must be in
 // the user's own words, so a page cannot schedule messages.
 import { z } from "zod";
-import { localWhen } from "../shared/local-time.ts";
+import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
-import { inUsersWords } from "./conversation.ts";
+import { sayWhen } from "./clock.ts";
+import { aside } from "./closing.ts";
 import type { JobQueue } from "./jobs.ts";
+import { inUsersWords } from "./own-words.ts";
 
 export const REMINDER_KIND = "reminder";
 export interface ReminderPayload { text: string }
@@ -19,8 +21,41 @@ const setInput = z.object({
 }).strict();
 const cancelInput = z.object({ id: z.string().min(4).max(40) }).strict();
 
-export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
-  const say = (at: number) => { const z = o.zone?.(); return `${new Date(at).toISOString()}${z ? ` (${localWhen(at, z)} for the user)` : ""}`; };
+// Is a reminder with the words of a waiting one that reminder? (E-1447)
+const CORRECTS = /\b(?:actually|instead|rather|i meant|make (?:it|that)|(?:change|move|push|reschedule) (?:it|that|the (?:time|reminder)))\b|^\s*(?:no|wait|sorry|oops)\b/i;
+const ONE_MORE = /\b(?:remind me|also|another|too|as well|both|again)\b/i;
+const NAMES_TIME = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|half|quarter|noon|midnight|hours?|minutes?|mins?|later|earlier|sooner|today|tonight|tomorrow|morning|afternoon|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+const NEAR = 2 * 3_600_000;
+
+// "Set a timer for 5 min" as a rule (E-1616): two of four free models asked for a city first, and at a model limit there was none.
+const ONES = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, ninety: 90 };
+const NUMBER = `\\d{1,3}(?:[.,]\\d)?|(?:${Object.keys(TENS).join("|")})(?:[ -](?:${ONES.slice(0, 9).join("|")}))?|${ONES.join("|")}|an?`;
+const MINUTES = "(?:minutes?|mins?|m)";
+const SPAN = `(?:half an? hour|(?:${NUMBER})(?: and a half)?[ -]?(?:hours?|hrs?|h|${MINUTES})(?: and a half)?(?:,? (?:and )?(?:${NUMBER})[ -]?${MINUTES})?)`;
+const TIMER = new RegExp(`^(?:(?:hey|hi|ok|okay|yo|please|pls|plz|impex|(?:can|could|will|would) (?:you|u))[,!]? )*(?:(?:set|start|make|give|do)(?: me| up)? )?(?:an? |the |another )?(?:(?<before>${SPAN})[ -]timer|timer (?:for |of )?(?<after>${SPAN}))(?: for (?<what>(?:the |my |our )?[\\p{L}'-]+(?: [\\p{L}'-]+)??))??(?: (?:please|pls|plz|thanks|thank you|thx|ty))*[.!]*$`, "iu");
+const PARTS = new RegExp(`(${NUMBER})( and a half)?[ -]?(h|${MINUTES})[a-z]*( and a half)?`, "gi");
+const TIME_WORD = /\b(?:now|later|today|tonight|tomorrow|every|each|daily|morning|noon|evening|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+const amount = (w: string): number => {
+  const [a = "", b] = w.toLowerCase().split(/[ -]/);
+  return /^\d/.test(a) ? Number(a.replace(",", ".")) : /^an?$/.test(a) ? 1 : (TENS[a] ?? ONES.indexOf(a) + 1) + (b ? ONES.indexOf(b) + 1 : 0);
+};
+/** A message that asks for a timer and nothing else: how long, and what for. */
+export function timerFor(text: string): { minutes: number; what?: string } | undefined {
+  const m = text.length > 200 ? null : TIMER.exec(text.replace(/^\[Voice note\] /, "").trim().replace(/\s+/g, " "));
+  if (!m) return undefined;
+  const span = (m.groups!.before ?? m.groups!.after)!, what = m.groups!.what;
+  const minutes = /^half/i.test(span) ? 30 : [...span.matchAll(PARTS)].reduce((sum, p) => sum + (amount(p[1]!) + (p[2] || p[4] ? 0.5 : 0)) * (/^h/i.test(p[3]!) ? 60 : 1), 0);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1_440 || (what && TIME_WORD.test(what))) return undefined;
+  return { minutes, ...(what ? { what } : {}) };
+}
+
+/** `sentAt`: the message waited for a free model since then, so "in 20 minutes" counts from there (E-1443). */
+export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
+  // The first line of each result can be read by the person as it is (closing.ts); the id is for the model alone.
+  const say = (at: number) => sayWhen(at, o.now(), o.zone?.());
+  const idNote = (id: string) => aside(`id ${id.slice(0, 8)}, for cancel_reminder.`);
+  const mine = new Set<string>(); // set in this very turn: two at once were both asked for
   const set: Tool<z.infer<typeof setInput>> = {
     name: "set_reminder",
     description: "Remind the user at a time: the reminder is sent to them in this chat. Use the current time in the system prompt to work out `at`.",
@@ -28,24 +63,31 @@ export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueu
     async run({ text, at, in_minutes }) {
       if (o.tainted() && !inUsersWords(text, o.userText)) throw new Error("Not set: after reading web pages or a picture, I only set reminders in the user's own words.");
       const now = o.now();
-      const when = at ? Date.parse(at) : in_minutes ? now + in_minutes * 60_000 : NaN;
+      const when = at ? Date.parse(at) : in_minutes ? (o.sentAt ?? now) + in_minutes * 60_000 : NaN;
       if (!Number.isFinite(when)) throw new Error("Give a time: `at` (ISO with offset) or `in_minutes`.");
       if (when <= now + 30_000) throw new Error("That time has already passed; pick a later time.");
       if (when > now + YEAR) throw new Error("Reminders can be at most a year ahead.");
-      // A model re-reading an earlier "remind me ..." in the history sets the same reminder again (seen live on the
-      // pilot, 2026-12-09): the same words within two hours of an existing one are that reminder, not a new one.
-      const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-      const same = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).find((x) => norm(x.payload.text) === norm(text) && Math.abs(x.runAt - when) <= 2 * 3_600_000);
-      if (same) return `That reminder is already set for ${say(same.runAt)} (id ${same.id.slice(0, 8)}); nothing new was added.`;
+      if (at && o.zone && !o.zone()) throw new NotAttempted("Not set: the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone, or use in_minutes for a time from now.");
+      // A corrected time ("actually 30 min") moves the waiting reminder. A model that re-reads an earlier "remind me ..." in
+      // the history (seen live on the pilot, 2026-12-09) changes nothing: the message it answers names no time. Asked for one
+      // more, or for two in one message, there are two.
+      const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\b(?:my|your|the|a|an)\b/g, " ").replace(/\s+/g, " ").trim();
+      const apart = (x: { runAt: number }) => Math.abs(x.runAt - when);
+      const same = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).filter((x) => norm(x.payload.text) === norm(text)).sort((x, y) => apart(x) - apart(y))[0];
+      const corrects = CORRECTS.test(o.userText);
+      const reread = same && apart(same) <= NEAR && !mine.has(same.id) && !corrects && !NAMES_TIME.test(o.userText);
+      if (same && (reread || apart(same) <= 60_000)) return `That reminder is already set: “${same.payload.text}”, ${say(same.runAt)}.\nNothing new was added. ${idNote(same.id)}`;
+      const moves = same && !mine.has(same.id) && (corrects || (apart(same) <= NEAR && !ONE_MORE.test(o.userText))) && o.jobs.cancel(o.account, same.id);
       const id = o.jobs.enqueue(o.account, REMINDER_KIND, { text } satisfies ReminderPayload, { runAt: when, maxAttempts: 3 });
-      return `Reminder set for ${say(when)} (id ${id.slice(0, 8)}).`;
+      mine.add(id);
+      return `Reminder ${moves ? "moved" : "set"}: “${text}”, ${say(when)}${moves ? ` (before: ${say(same.runAt)})` : ""}.\n${idNote(id)}`;
     },
   };
   const list: Tool<Record<string, never>> = {
     name: "list_reminders", description: "List the user's upcoming reminders.", risk: "read_only", input: z.object({}).strict(),
     async run() {
       const r = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 20);
-      return r.map((x) => `- ${say(x.runAt)}: ${x.payload.text} (id ${x.id.slice(0, 8)})`).join("\n") || "No upcoming reminders.";
+      return r.length ? `Upcoming reminders: ${aside("the ids are for cancel_reminder.")}\n${r.map((x) => `- “${x.payload.text}”, ${say(x.runAt)} (id ${x.id.slice(0, 8)})`).join("\n")}` : "No upcoming reminders.";
     },
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
@@ -53,8 +95,10 @@ export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueu
     async run({ id }) {
       // The short id the user sees: matched among this account's own reminders only.
       const match = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).filter((x) => x.id.startsWith(id.toLowerCase()));
-      if (match.length !== 1) return match.length ? "That id matches several reminders; give more of it." : "No upcoming reminder has that id.";
-      return o.jobs.cancel(o.account, match[0]!.id) ? "Cancelled." : "It already went off or was cancelled.";
+      if (match.length !== 1) throw new NotAttempted(match.length ? "That id matches several reminders; give more of it." : "No upcoming reminder has that id.");
+      const { id: found, runAt, payload } = match[0]!;
+      if (!o.jobs.cancel(o.account, found)) throw new NotAttempted("It already went off or was cancelled.");
+      return `Cancelled the reminder “${payload.text}” (${say(runAt)}).`;
     },
   };
   return { set, list, cancel };

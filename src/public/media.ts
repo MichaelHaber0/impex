@@ -23,7 +23,7 @@ export interface Speech {
   synthesize?(text: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<{ audio: Buffer; mime: string }>;
 }
 
-export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 20_000, convertMs: 30_000, maxPixels: 25_000_000, convertBytes: 400 * 1024 * 1024 };
+export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 100_000, convertMs: 30_000, maxPixels: 25_000_000, convertBytes: 400 * 1024 * 1024 };
 const prlimit = existsSync("/usr/bin/prlimit");
 
 /** Audio formats the speech engines read as they are; anything else (iPhone's .caf voice notes) is converted first. */
@@ -111,8 +111,11 @@ export function textFile(a: TurnAttachment): string | undefined {
   if (!/^text\/(plain|csv|markdown|tab-separated-values)|^application\/(json|csv)/.test(mime) && !/\.(txt|csv|md|json|tsv)$/i.test(a.name ?? "")) return undefined;
   const text = a.bytes.subarray(0, MEDIA_LIMITS.textFileChars * 4).toString("utf8");
   if (text.includes("\u0000")) return undefined;
-  return text.slice(0, MEDIA_LIMITS.textFileChars);
+  return cutFile(text);
 }
+
+const GOES_ON = "\n[The file goes on; only its beginning was read.]";
+const cutFile = (text: string) => (text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars - GOES_ON.length)}${GOES_ON}` : text);
 
 const PDF_PAGES = 40, OFFICE_BYTES = 6 * 1024 * 1024;
 /**
@@ -132,7 +135,7 @@ export async function documentText(a: TurnAttachment, run: typeof spawn = spawn)
   text = text.replace(/[ \t]{3,}/g, "  ").replace(/\n{3,}/g, "\n\n").trim();
   // Only sheet or slide headings, or nothing: a scan has no text layer.
   if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.` };
-  return { text: text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars)}\n[The file goes on; only its beginning was read.]` : text };
+  return { text: cutFile(text) };
 }
 
 /**

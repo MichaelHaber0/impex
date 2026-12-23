@@ -18,6 +18,10 @@ const DAY = 86_400_000;
 /** Kept below the provider account's own allowance, like the gate's pool. */
 export const BROKER_SAFETY = 0.9;
 export const MAX_OUTPUT = 2048;
+/** Room for the answer when nobody waits: most free models think first, and what they think comes out of the same room (E-1620). */
+const PATIENT_OUTPUT = 8_000;
+/** The most a provider lets a model write in one request. Groq counts the room itself against its 8,000 tokens a minute, so there it stays as asked. */
+const longest = (provider: string): number => (provider === "groq" ? 0 : BROKER_PROVIDERS.find((p) => p.id === provider)?.maxOutputTokens ?? 0);
 export const MAX_BODY = 256 * 1024;
 /** A completion with pictures (2 of at most 4 MB, base64) need a larger body (ADR-0170). */
 export const MAX_MODEL_BODY = 12 * 1024 * 1024;
@@ -41,6 +45,8 @@ export const completionRequest = z.object({
   maxTokens: z.number().int().min(1).max(MAX_OUTPUT),
   // The public chat with every ability on (mail, feedback) sends about two dozen tools; free providers take 128.
   tools: z.array(z.object({ name: text(100), description: text(2000), inputSchema: z.record(z.string(), z.unknown()) }).strict()).max(48).optional(),
+  /** Nobody is waiting (a step of a background job): the model may take longer and write more than `maxTokens` (E-1617, E-1620). */
+  patient: z.literal(true).optional(),
 }).strict();
 export type CompletionRequest = z.infer<typeof completionRequest>;
 
@@ -341,7 +347,9 @@ export function modelBroker(o: ModelBrokerOptions) {
     const transport = o.transports.get(req.provider);
     if (!transport) return { status: 503, body: { error: "not-connected" } };
     const chars = req.system.length + req.messages.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0) + (req.tools ? JSON.stringify(req.tools).length : 0);
-    const reserved = Math.ceil(chars / 3.5) + req.maxTokens + images * IMAGE_TOKENS;
+    const sent = Math.ceil(chars / 3.5) + images * IMAGE_TOKENS;
+    const room = req.patient ? Math.max(req.maxTokens, Math.min(PATIENT_OUTPUT, longest(req.provider), candidate.context - sent)) : req.maxTokens;
+    const reserved = sent + room;
     if (reserved > candidate.context) return { status: 400, body: { error: "invalid", reason: "too large for this model" } };
     if ((inFlight.get(req.provider) ?? 0) >= maxInFlight) return { status: 429, body: { error: "busy", retryAfterMs: 2000 } };
     const t = now();
@@ -356,11 +364,11 @@ export function modelBroker(o: ModelBrokerOptions) {
     inFlight.set(req.provider, (inFlight.get(req.provider) ?? 0) + 1);
     try {
       const adapterReq: AdapterRequest = {
-        model: { provider: req.provider as ProviderId, id: req.model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "broker" },
-        system: req.system, messages: req.messages as ChatMessage[], maxTokens: req.maxTokens,
+        model: { provider: req.provider as ProviderId, id: req.model, maxOutputTokens: room, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "broker" },
+        system: req.system, messages: req.messages as ChatMessage[], maxTokens: room,
         ...(req.tools?.length ? { tools: req.tools } : {}),
-        // Open endpoints (last resort) take 40 to 110 seconds a call (ADR-0175); the others keep the short limit.
-        signal: AbortSignal.timeout(policy.lastResort ? Math.max(o.timeoutMs ?? 25_000, 110_000) : o.timeoutMs ?? 25_000),
+        // Open endpoints (last resort) take 40 to 110 seconds a call (ADR-0175), and nobody waits for a job's step; the others keep the short limit.
+        signal: AbortSignal.timeout(policy.lastResort || req.patient ? Math.max(o.timeoutMs ?? 25_000, 110_000) : o.timeoutMs ?? 25_000),
       };
       const res = await transport.complete(adapterReq);
       const used = res.tokens.input + res.tokens.output + res.tokens.cacheRead;

@@ -8,6 +8,18 @@ import { photonReceipts } from "../../src/photon/receipts.ts";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 
+/** Photon's answer about one message in the full shape of its 2026-07-01 API, with the state a test gives it. */
+export function photonMessage(id: string, state: Record<string, unknown>) {
+  const at = new Date().toISOString();
+  const common = { platform: "imessage", projectId: "pho_prj_local", metadata: {} };
+  return {
+    ...common, id, createdAt: at, updatedAt: at, deletedAt: null, content: { type: "text", format: "plain", text: "x" },
+    sentBy: { ...common, id: "pho_usr_line", kind: "agent", handle: "+12025550124", details: { type: "shared" } },
+    space: { ...common, id: "pho_spc_owner", kind: "direct", details: {}, participantIds: ["pho_usr_owner", "pho_usr_line"] },
+    timestamps: { dispatchedAt: at }, status: "dispatched", ...state,
+  };
+}
+
 export function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[], pcFetch: typeof fetch, files: Record<string, { name: string; type: string; bytes: Buffer }> = {}, env: Record<string, string> = {}, options: PhotonChannelOptions = {}, onSent: (text: string) => void = () => {}) {
   process.env.IMPEX_PC_TOKEN = "pc-test-token";
   t.after(() => { delete process.env.IMPEX_PC_TOKEN; });
@@ -26,6 +38,9 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
   const paths: string[] = [];
   const typingBodies: { content: { type: string; active?: boolean } }[] = [];
   const uploads: { name: string; bytes: Buffer }[] = [];
+  // What Photon knows of the messages IMPEX sent ("pho_msg_out1" is the first one); a test sets it. Unset: "dispatched".
+  const states: Record<string, Record<string, unknown>> = {};
+  const byKey = new Map<string, string>(); // like Photon: a repeated Idempotency-Key gives the first message back, nothing is sent again
   let n = 0;
   const fetchStub = async (resource: Request | string | URL) => {
     const request = new Request(resource);
@@ -48,10 +63,17 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     if (url.pathname.endsWith("/messages")) {
       const body = await request.json() as { content: { type: string; text?: string; active?: boolean } };
       if (body.content.type === "typing") { typingBodies.push(body); return new Response(null, { status: 204 }); }
-      sent.push(body);
-      if (body.content.text) onSent(body.content.text);
-      return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
+      const key = request.headers.get("idempotency-key") ?? "";
+      let id = byKey.get(key);
+      if (!id) {
+        sent.push(body);
+        byKey.set(key, id = "pho_msg_out" + sent.length);
+        if (body.content.text) onSent(body.content.text);
+      }
+      return Response.json(photonMessage(id, states[id] ?? {}), { status: 202 });
     }
+    const asked = request.method === "GET" ? /\/messages\/([\w-]+)$/.exec(url.pathname)?.[1] : undefined;
+    if (asked) return Response.json(photonMessage(asked, states[asked] ?? {}));
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };
   const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]), ...options });
@@ -72,5 +94,5 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
   };
   ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, uploads };
+  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, uploads, states };
 }

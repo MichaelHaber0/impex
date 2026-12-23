@@ -108,6 +108,11 @@ test("Test D: Excel, Word, PowerPoint and PDF files are made and open as their a
   for (const [name, b] of [["a.xlsx", makeXlsx({ columns: ["a"], rows: [[1]] })], ["a.pptx", makePptx([{ title: "t" }])], ["a.pdf", makePdf("# t")]] as const) assert.equal(validateFile(name, b).ok, true, name);
 });
 
+test("E-1614: a PDF with letters it cannot show is refused with a way out, not filled with question marks", () => {
+  assert.throws(() => makePdf("# Список\n\nПаспорт"), /\.docx/);
+  assert.match(makePdf("# Menu\n\nCrème brûlée € 7").toString("latin1"), /Cr\xe8me/);
+});
+
 test("archives that try to escape, link, or explode are refused", async () => {
   const evil = zip([["../outside.txt", Buffer.from("x")]]);
   assert.throws(() => readZip(evil), /up with '\.\.'/);

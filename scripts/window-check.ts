@@ -1,0 +1,274 @@
+// The real desktop window (Electron) with a real IMPEX behind it, step by step (ADR-0381): its old process number given to
+// another program, killed, a wrong setting, its port taken, another port and sign-in code, hanging, and what the tray does: restart,
+// open, quit. The unit tests cover the parts; only this sees them together, and in .github/workflows/windows.yml on Windows, the
+// system the owner uses.
+//
+//   npm run check:window [-- --electron=<the Electron program> --only="<words of one step>"]        on Linux: xvfb-run -a npm run check:window
+//
+// It works on a copy of this checkout in a temporary folder with its own port, token, data and window profile, and asks no
+// model. On Windows it runs on a throwaway machine only (CI): it starts and kills programs and shows notifications.
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const WINDOWS = process.platform === "win32";
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const argument = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+
+if (WINDOWS && !process.env.CI) {
+  console.error("This starts and kills copies of IMPEX and shows notifications: on Windows it runs in CI only.");
+  process.exit(2);
+}
+
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-window-check-"));
+const copy = path.join(folder, "app");
+const profile = path.join(folder, "profile");
+const data = path.join(copy, "data");
+const output = path.join(profile, "impex-output.log");
+const newCode = () => crypto.randomBytes(24).toString("hex");
+let token = newCode(); // the owner changes it on the way, and the port
+
+/** This checkout as it is on disk (new files too), without what git ignores. */
+function copyCheckout(): void {
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
+  for (const f of files) {
+    if (!fs.existsSync(path.join(ROOT, f))) continue;
+    fs.mkdirSync(path.dirname(path.join(copy, f)), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, f), path.join(copy, f));
+  }
+  fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(copy, "node_modules"), "junction");
+  fs.writeFileSync(path.join(copy, "impex.mcp.json"), '{"servers":{}}\n'); // the browser helper is fetched from npm at the first start: not what is looked at here
+}
+
+const freePort = () => new Promise<number>((resolve, reject) => {
+  const s = net.createServer().once("error", reject);
+  s.listen(0, "127.0.0.1", () => { const { port } = s.address() as net.AddressInfo; s.close(() => resolve(port)); });
+});
+
+let port = await freePort();
+const inspect = await freePort();
+const base = () => `http://127.0.0.1:${port}`;
+const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_DISCOVER=off\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}`);
+const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
+
+let theWindow: ChildProcess | undefined;
+const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers its menus, for `tray`
+function openWindow(first: boolean): ChildProcess {
+  const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
+  if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
+  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), `--user-data-dir=${profile}`, ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
+  return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env, stdio: "ignore" });
+}
+
+/** The window's own program, asked over its debugging port. `code` sees `electron`. */
+async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
+  let url = "";
+  for (let i = 0; i < 120 && !url; i++) {
+    try { url = ((await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>)[0]?.webSocketDebuggerUrl ?? ""; } catch { await sleep(500); }
+  }
+  if (!url) throw new Error("the window did not start");
+  const ws = new WebSocket(url);
+  await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no connection to the window's program")); });
+  const waiting = new Map<number, (m: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
+  ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
+  let id = 0;
+  letGo = () => { ws.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
+  return (code) => new Promise((resolve, reject) => {
+    waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
+    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
+  });
+}
+
+let ask: (code: string) => Promise<unknown> = async () => undefined;
+let letGo = () => {};
+const healthy = async () => { try { return (await fetch(`${base()}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } };
+/** Clicks an entry of the tray's menu. */
+const tray = (label: string) => ask(`const item = menus.flatMap((m) => m.items).find((i) => i.label.startsWith(${JSON.stringify(label)})); if (!item) throw new Error("no such entry in the tray"); item.click();`);
+/** What is on the screen: "app", or the words of the waiting page. */
+async function screen(): Promise<string> {
+  const url = String(await ask('return electron.BrowserWindow.getAllWindows()[0]?.webContents.getURL() ?? "";'));
+  if (url.startsWith(base())) return "app";
+  return decodeURIComponent(url.slice(url.indexOf(",") + 1)).replace(/<style>.*?<\/style>/s, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+/** The page can ask IMPEX with the sign-in code it has, and shows no form that asks for one. */
+const signedIn = async () => (await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('fetch("/v1/state", { headers: { authorization: "Bearer " + localStorage.getItem("impex.token") } }).then((r) => r.status + (document.querySelector(".login") ? " and a sign-in form" : ""), (e) => e.message)');`).catch(() => "")) === "200";
+/** IMPEX's process number, from its lock. */
+function impex(): number | undefined {
+  try { return (JSON.parse(fs.readFileSync(path.join(data, "impex.lock"), "utf8")) as { pid: number }).pid; } catch { return undefined; }
+}
+const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** As Task Manager or `taskkill /F` ends a program: no chance to clean up. */
+function kill(): number {
+  const pid = impex();
+  if (!pid) throw new Error("no IMPEX to kill");
+  if (WINDOWS) execFileSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore" }); else process.kill(pid, "SIGKILL");
+  return pid;
+}
+const events = () => { try { return fs.readFileSync(path.join(data, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { event: string; detail?: string; error?: string }); } catch { return []; } };
+const count = (event: string) => events().filter((e) => e.event === event).length;
+const startedByWindow = () => { try { return fs.readFileSync(output, "utf8").split("--- IMPEX started from the window ").length - 1; } catch { return 0; } };
+
+async function until(what: string, seconds: number, ok: () => Promise<boolean> | boolean): Promise<number> {
+  const began = Date.now();
+  while (!(await ok())) {
+    if (Date.now() - began > seconds * 1000) throw new Error(`not within ${seconds} s: ${what}. On the screen: "${await screen().catch(() => "no window")}". IMPEX answers: ${await healthy()}`);
+    await sleep(250);
+  }
+  return Math.round((Date.now() - began) / 1000);
+}
+/** The app is on the screen again, with another IMPEX behind it. */
+const back = (seconds: number, not?: number) => until("IMPEX is back", seconds, async () => (await healthy()) && impex() !== not && (await screen()) === "app");
+function expect(ok: boolean, what: string): void { if (!ok) throw new Error(what); }
+
+const steps: Array<[string, () => Promise<string>]> = [
+  ["its old process number belongs to another program now", async () => {
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    fs.mkdirSync(data, { recursive: true });
+    fs.writeFileSync(path.join(data, "impex.lock"), JSON.stringify({ pid: other.pid, startedAt: new Date(Date.now() - 30_000).toISOString() }));
+    theWindow = openWindow(true);
+    ask = await mainProcess();
+    await ask(`globalThis.told = []; const show = electron.Notification.prototype.show;
+      electron.Notification.prototype.show = function () { const n = { body: this.body, then: "nothing" }; told.push(n); this.on("show", () => { n.then = "shown"; }); this.on("failed", (_e, why) => { n.then = "failed: " + why; }); return show.call(this); };`);
+    const s = await back(90);
+    expect(running(other.pid!), "the other program was ended");
+    other.kill();
+    expect(count("start_refused") === 0, "the start was refused");
+    return `up after ${s} s, the other program was left alone`;
+  }],
+  ["killed", async () => `back after ${await back(60, kill())} s`],
+  ["a link in the app that only begins like IMPEX's address", async () => {
+    const elsewhere = http.createServer((_q, r) => r.end("not IMPEX"));
+    await new Promise<void>((r) => elsewhere.listen(0, "127.0.0.1", () => r()));
+    const link = `${base()}@127.0.0.1:${(elsewhere.address() as net.AddressInfo).port}/`;
+    try {
+      await ask("globalThis.browser = []; electron.shell.openExternal = async (url) => { browser.push(url); };");
+      await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(${JSON.stringify(`window.open(${JSON.stringify(link)}); location.href = ${JSON.stringify(link)}; 0`)}, true);`);
+      await until("the link went to the browser, twice", 10, async () => ((await ask("return browser;")) as string[]).filter((u) => u === link).length === 2);
+      expect((await ask("return electron.BrowserWindow.getAllWindows().length;")) === 1 && (await screen()) === "app", "a page from elsewhere is open in IMPEX's window");
+      return "opened in the browser, not in IMPEX's window";
+    } finally { elsewhere.close(); }
+  }],
+  ["a wrong setting", async () => {
+    settings("IMPEX_AUTONOMY=sometimes\n");
+    kill();
+    await until("two failed starts", 60, () => count("start_failed") >= 2);
+    openWindow(false); // the icon is clicked
+    const s = await until("the reason is on the screen", 45, async () => /IMPEX_AUTONOMY/.test(await screen()));
+    await until("three failed starts in a row", 60, () => count("start_failed") >= 3);
+    await sleep(3000);
+    const [supported, told] = [await ask("return electron.Notification.isSupported();"), (await ask("return told;")) as Array<{ body: string; then: string }>];
+    expect(!supported || told.length === 1, `${told.length} notifications instead of one`);
+    const page = await screen();
+    settings();
+    return `the reason on the screen ${s} s after a click on the icon ("${page.slice(0, 160)}"); notification: ${supported ? `one, ${told[0]!.then}, "${told[0]!.body.slice(0, 120)}"` : "not possible on this machine"}; put right, back after ${await back(100)} s`;
+  }],
+  ["its port taken by another program right after an update", async () => {
+    await until("this code is known as good", 100, () => fs.existsSync(path.join(data, "self-heal", "last-good.stamp")));
+    const failures = count("start_failed");
+    kill();
+    const callers = new Set<net.Socket>();
+    const holder = net.createServer((c) => { callers.add(c.on("error", () => {})); }); // takes every call and answers none
+    while (!(await new Promise<boolean>((r) => { holder.once("error", () => r(false)).listen(port, "127.0.0.1", () => r(true)); }))) await sleep(100);
+    const updated = path.join(copy, "src", "cli", "app.ts");
+    fs.appendFileSync(updated, "// an update\n");
+    await until("two failed starts", 150, () => count("start_failed") >= failures + 2); // two in ten minutes is what self-heal acts on
+    expect(fs.readFileSync(updated, "utf8").endsWith("// an update\n"), "the update was undone: self-heal took a taken port for broken code");
+    for (const c of callers) c.destroy();
+    await new Promise((r) => holder.close(r));
+    return `the update stayed, up ${await back(100)} s after the port was free`;
+  }],
+  ["\"Restart IMPEX\" in the tray", async () => {
+    const [old, starts, refused] = [impex(), startedByWindow(), count("start_refused")];
+    await tray("Restart IMPEX");
+    const s = await back(100, old);
+    await until("the restart helper is done", 60, () => /restart over: up/.test(fs.readFileSync(path.join(data, "relaunch-last.log"), "utf8")));
+    expect(startedByWindow() === starts && count("start_refused") === refused, "the window started a second one beside the restart");
+    return `back after ${s} s, one helper, no second copy`;
+  }],
+  ["killed right after that, with the window closed to the tray", async () => {
+    await ask("electron.BrowserWindow.getAllWindows()[0].close();");
+    const visible = () => ask("return electron.BrowserWindow.getAllWindows()[0]?.isVisible() ?? false;");
+    expect(!(await visible()), "the window did not close");
+    const s = await back(130, kill());
+    expect(!(await visible()), "the window came up by itself");
+    await tray("Open IMPEX");
+    await until("the window is open again", 10, async () => Boolean(await visible()));
+    return `back after ${s} s, the window stayed closed until "Open IMPEX"`;
+  }],
+  ["another port and another sign-in code in .env, then \"Restart IMPEX\"", async () => {
+    const [old, page] = [impex(), `${await screen()}, ${await signedIn()}`];
+    expect(page === "app, true", `before that: ${page}`);
+    [port, token] = [await freePort(), newCode()];
+    settings();
+    await tray("Restart IMPEX");
+    const s = await back(100, old);
+    await until("the page is signed in", 20, signedIn);
+    await until("the restart helper is done", 60, () => /restart over: up/.test(fs.readFileSync(path.join(data, "relaunch-last.log"), "utf8")));
+    return `the app is at the new address after ${s} s, signed in`;
+  }],
+  ["its sign-in code deleted from .env, and killed", async () => {
+    token = "";
+    settings();
+    const s = await back(130, kill()); // the restart helper started this one: the window gives it a minute
+    return `back after ${s} s with a code of its own making, signed in ${await until("the page is signed in", 30, signedIn)} s later`;
+  }],
+  ...(WINDOWS ? [] : [["it hangs, then \"Restart IMPEX\"", async () => { // a program cannot be stopped in its tracks like this on Windows
+    const old = impex()!;
+    process.kill(old, "SIGSTOP");
+    await tray("Restart IMPEX");
+    return `back after ${await back(60, old)} s`;
+  }] as [string, () => Promise<string>]]),
+  ...(WINDOWS ? [["\"Start with Windows\" in the tray", async () => {
+    const on = () => ask("return electron.app.getLoginItemSettings().launchItems.some((i) => i.enabled);");
+    expect(!(await on()), "it is on already");
+    await tray("Start with Windows");
+    expect(Boolean(await on()), "a click did not switch it on");
+    await tray("Start with Windows");
+    expect(!(await on()), "a second click did not switch it off");
+    return "on with a click, off with another";
+  }] as [string, () => Promise<string>]] : []),
+  ["\"Quit the app\" in the tray", async () => {
+    await ask(`setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);`);
+    letGo();
+    await until("the window's program is over", 30, () => theWindow!.exitCode !== null);
+    await sleep(5000);
+    expect(await healthy(), "IMPEX ended with its window");
+    const pid = kill();
+    await sleep(75_000);
+    expect(!(await healthy()) && !running(pid), "IMPEX was started again without a window");
+    return "IMPEX ran on without it; killed then, it stayed stopped";
+  }],
+];
+
+const only = argument("only"); // the first step opens the window, so it always runs
+let failed = false;
+try {
+  copyCheckout();
+  settings();
+  for (const [name, run] of steps.filter(([n], i) => i === 0 || !only || n.includes(only))) {
+    const at = Date.now();
+    try {
+      console.log(`PASS  ${name}: ${await run()} (${Math.round((Date.now() - at) / 1000)} s)`);
+    } catch (e) {
+      failed = true;
+      console.log(`FAIL  ${name}: ${e instanceof Error ? e.message : String(e)}`);
+      console.log(`\nWhat IMPEX logged:\n${events().map((x) => `  ${x.event} ${x.error ?? ""} ${(x.detail ?? "").slice(0, 200)}`).slice(-40).join("\n")}`);
+      try { console.log(`\nWhat IMPEX printed:\n${fs.readFileSync(output, "utf8").slice(-4000)}`); } catch { console.log("\nIMPEX printed nothing."); }
+      break; // each step starts from where the one before ended
+    }
+  }
+} finally {
+  await ask("setTimeout(() => electron.app.exit(0), 500);").catch(() => {});
+  letGo();
+  const pid = impex();
+  if (pid && running(pid)) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  await sleep(1000);
+  if (!WINDOWS) fs.rmSync(folder, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

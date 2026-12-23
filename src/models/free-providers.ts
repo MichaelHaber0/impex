@@ -37,6 +37,8 @@ export interface FreeProvider {
   maxOutputTokens: number;
   /** How long one call may take. The open endpoints sometimes hang; a short limit moves on to the next model. */
   timeoutMs?: number;
+  /** Its answers are asked for in pieces (ADR-0370). Only where that was tried live with IMPEX's own requests, tool calls too. */
+  stream?: boolean;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
   /** Requests a day for all of its free models together, where the provider counts them so. */
@@ -289,6 +291,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"))
       && typeof m.id === "string" && eligibleModel("kilo", m.id) && !saysTrialOnly(m),
     count: 8, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    stream: true, // tried 2026-12-22 on five of its models: first words after 1 to 5 s, long answers after 23 to 39 s
     limits: { rpm: 3 },
   },
   // Added 2026-12-09 (ADR-0160). Cloudflare's own data-usage page says it does not train on what Workers AI is sent
