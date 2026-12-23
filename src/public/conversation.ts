@@ -24,7 +24,7 @@ import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
 import { CALL_FIRST_MS, CALL_LOOKUP_MS, CLOSING_MS, CLOSING_TRIES, closingRequest, goesInCircles, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, NO_MORE_LOOKUPS, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
 import { clockLine, span, timezoneTool } from "./clock.ts";
-import { phoneLine, phoneTools, type Phones } from "./iphone.ts";
+import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
 import { splitCallReply } from "../call/words.ts";
 import { publicFetch, webTools, WebTurn } from "./web.ts";
@@ -514,6 +514,7 @@ export class PlatformChat {
       const began = this.now();
       const talk = history.slice(history[0]?.text === START_WORDS ? 2 : 0).map((m) => m.text); // the welcome names what IMPEX can do, which is no topic yet
       const onCall = Boolean(o.voice) && o.voice !== "note";
+      const off = this.phones ? notConnected(this.phones.of(account)) : new Set<string>();
       let lookups = 0;
       let closing = false; // the rounds are used up: words only, from what the tools gave (E-1440)
       for (let round = 0; ; round++) {
@@ -529,7 +530,7 @@ export class PlatformChat {
         const looked = lookups >= LOOKUP_ROUNDS || (lookups > 0 && !bg && this.now() - began >= (onCall ? CALL_LOOKUP_MS : LOOKUP_MS));
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
-        const offered = toolsOn && !closing ? offerTools(tools.specs(), bg ? `${bg.said}\n${text}` : text, talk, undefined, zone !== undefined).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
+        const offered = toolsOn && !closing ? offerTools(tools.specs().filter((x) => !off.has(x.name)), bg ? `${bg.said}\n${text}` : text, talk, undefined, zone !== undefined).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
         const estTokens = Math.ceil((system.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
         const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });

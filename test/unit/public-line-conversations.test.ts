@@ -27,7 +27,7 @@ test("E-1442: the model knows whether this person's iPhone is connected, so it d
   const a = await s.pair(alice);
   await s.say(alice, "set an alarm for 7");
   assert.match(s.asked.at(-1)!.system, /iPhone is not connected/);
-  assert.match(s.asked.at(-1)!.system, /offer a reminder in this chat/);
+  assert.match(s.asked.at(-1)!.system, /comes as a text in this chat/);
   await s.say(alice, "connect my iphone");
   assert.match(s.asked.at(-1)!.system, /iPhone is not connected/, "the steps were texted, the phone has not answered yet");
   const at = new Date().toISOString(), before = s.platform.state.get(a, "iphone") as object;

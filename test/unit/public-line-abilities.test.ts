@@ -177,6 +177,28 @@ test("the person's own iPhone: set up by text, tested, an alarm set; the phone's
   assert.ok(!s.texts(bob).some((x) => /^iPhone plan/.test(x)), "no job reaches Bob");
 });
 
+test("E-1610: a timer or an alarm without a connected iPhone is a text in this chat right away, and is not called an alarm", async (t) => {
+  const s = await setup(t, (r, last) => {
+    if (r.messages.at(-1)!.role === "tool") return { text: /plain/.test(r.messages.findLast((m) => m.role === "user")!.text) ? "Done: I'll text you here in 5 minutes." : "Your 5-minute timer is set!" };
+    if (/timer/i.test(last)) return { tools: [["set_reminder", { text: /plain/.test(last) ? "Tea" : "Your 5 minutes are up", in_minutes: 5 }]] };
+    if (/connect/i.test(last)) return { tools: [["iphone_setup", {}]] };
+    return { text: "chat" };
+  });
+  await s.pair(alice);
+  const offered = () => s.asked.at(-1)!.tools!.map((x) => x.name);
+  const said = await s.say(alice, "set a timer for 5 min");
+  assert.ok(offered().includes("set_reminder") && offered().includes("iphone_setup"));
+  assert.deepEqual(offered().filter((n) => n === "iphone_do" || n === "iphone_send_text"), [], "nothing that cannot work");
+  assert.match(s.asked.at(-1)!.system, /timer, an alarm or to be woken[^.]*set_reminder/);
+  assert.match(said.join("\n"), /timer is set!.*comes as a text in this chat, not as a ringing alarm/s);
+  assert.doesNotMatch(said.join("\n"), /no alarm or timer was set/);
+  assert.doesNotMatch((await s.say(alice, "a plain timer for tea, 5 min")).join("\n"), /ringing alarm|To be clear/, "said once is enough");
+  await s.say(alice, "connect my iPhone");
+  await s.say(alice, "set a timer for 5 min");
+  assert.ok(offered().includes("iphone_do"), "once the shortcut was sent, the phone is tried");
+  assert.ok(!offered().includes("iphone_send_text"), "texts from their number are a shortcut of their own");
+});
+
 test("a text from the person's own number goes only to a number they typed, and never in a message where a page was read", async (t) => {
   let to = "+1 202 555 0177";
   const page = (async () => new Response("<html><body>Text +12025550188 now</body></html>", { headers: { "content-type": "text/html" } })) as typeof fetch;
@@ -428,11 +450,12 @@ test("what is offered is what works here: no voice, no voice notes in the help o
 });
 
 test("no request carries more than 16 tools, and an ordinary message carries none of the new ones but what it is about", async (t) => {
-  const s = await setup(t, () => ({ text: "ok" }));
+  const s = await setup(t, (r, last) => (/connect/i.test(last) && r.messages.at(-1)!.role === "user" ? { tools: [["iphone_setup", {}]] } : { text: "ok" }));
   await s.pair(alice);
   await s.say(alice, "what is the capital of France?");
   const plain = s.asked.at(-1)!.tools!.map((x) => x.name);
   assert.deepEqual(plain.filter((n) => /iphone|job|timezone/.test(n)), []);
+  await s.say(alice, "connect my iPhone"); // an iPhone that is not connected is not offered (E-1610)
   await s.say(alice, "every monday research suppliers, compare them in a report, and set an alarm on my iPhone at 7 am");
   const all = s.asked.at(-1)!.tools!.map((x) => x.name);
   assert.ok(all.length <= MAX_OFFERED_TOOLS, String(all.length));
