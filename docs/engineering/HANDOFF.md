@@ -17,7 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-23: texts Photon never confirms as delivered (Claude Code, branch claude/project-thread-2zo8ew, draft PR; ADR-0383, E-1305, E-1630..E-1637)
+## 2026-12-23: a word search over the whole computer ended IMPEX; two leftovers of PR 206 (Claude Code, branch claude/project-thread-t0uwg2, draft PR; E-1767..E-1769)
+- Why: on 2026-12-23 at 06:02:16Z the server's memory limit ended IMPEX at 820 MB, in the middle of its half-hourly job. A file under `/proc` reports 0 bytes and may never end; `find_files` with words, started from above, asked for the size and then read "the whole file".
+- Changed: `src/shared/read-start.ts` (new: reads by what is there, up to a limit, never by the size a file reports), used by `src/tools/builtin/{pc,code,trust}.ts` and `src/shell/opened.ts`; a search from above leaves `/proc` and `/sys` out. `src/self/guard.ts`: a `data` folder that is a link. `windows.yml` waits for files that exist. `billing-firewall.test.ts` counts refusals that a locked ledger cannot write down. `scripts/rehearse-owner.ts` (new): the owner's IMPEX moved from one release to another and back, on made-up data, with real processes.
+- Verified: `npm run check`: 3,712 tests, 3,705 pass, 0 fail, 7 skipped, all seven evals pass; each fix has a test that failed before. As an ordinary user on Linux the version before takes over 800 MB in 1.3 s; now 15 s (the search's own time limit) and 218 MB.
+- Not verified: that this call was the last step on the server that night (it is not on record); Windows by hand.
+- Open: watch the memory of `impex.service` after its deploy. PR 206 and PR 208 are merged (1c32542, 19:25Z, on the owner's word); their deploy was cut off at 19:37Z when the owner's PC, the only way to the server, went offline. What runs where is written down when that is finished.
+
+## 2026-12-23: texts Photon never confirms as delivered (Claude Code, branch claude/project-thread-2zo8ew, PR 208, merged 1c32542; ADR-0383, E-1305, E-1630..E-1637)
 - Why: the owner kept being told that replies "never reached the phone". The server's ledger (read only: states, times, codes): 21 of 139 parts since 2026-12-10 never confirmed, none failed, no pattern. By Photon's documentation that does not say whether they arrived.
 - Changed: `src/photon/{outbox,delivery,channel,line-view,capabilities}.ts`, `src/public/imessage-os.ts` (look-ups until Photon's last word, its reason kept, capital failure codes, honest notices, nothing sent again), `src/notify/{courier,tools}.ts` (kind `delivery`), `src/sessionlog/analyze.ts`.
 - Same as before: what `delivery.sendText` returns and when its `queued` callback runs.
@@ -25,7 +32,7 @@ Format:
 - Not verified: anything live. The 21 old texts were not looked up at Photon, and nobody has checked them on the phone.
 - Open: E-1305 (after the deploy ask IMPEX "is iMessage working": `imessage_status` names Photon's reasons), E-1637 (public line: an answer given up in a long outage). Next free: E-1638, ADR 0391 (0384 to 0390 are reserved).
 
-## 2026-12-23: IMPEX on the PC starts and stays up by itself (Claude Code, branch claude/project-thread-t0uwg2, draft PR 206; ADR-0381, E-1550..E-1559, E-1710..E-1729, E-1740..E-1744, E-1765, E-1766)
+## 2026-12-23: IMPEX on the PC starts and stays up by itself (Claude Code, branch claude/project-thread-t0uwg2, PR 206, merged 1c32542; ADR-0381, E-1550..E-1559, E-1710..E-1729, E-1740..E-1744, E-1765, E-1766)
 - Why: on 2026-12-22 the owner's PC was without IMPEX twice, without a word. One cause is proven: Windows gave the killed IMPEX's process number to another program, so every start answered "already running"; two such refusals then made self-heal put the old code back over the update.
 - Changed: `src/shared/running.ts` (a number counts only with its start time), `src/self/guard.ts` + `src/cli/{app,boot,relaunch}.ts` (what counts against the code; the port is asked for first; exit code 69 = turned away for an outside reason), `src/self/last-words.ts` (a log line for every end), `src/desktop/electron/{keeper,address,main}.cjs` (starts IMPEX again, ends a hanging one, follows `.env`, says why), `src/setup/{autostart,chores}.ts` + `doctor --fix`.
 - Reviewed by another Claude thread (`/mnt/project-files/qa/pr206-review/REVIEW.md`): twelve findings and six remarks, all confirmed. Fixed, each with a test that failed before; fixing them turned up E-1716, E-1717, E-1723, E-1727, E-1728, E-1741, E-1742 and E-1740 (P1, on main: a crafted link opened a foreign page in IMPEX's window with the microphone allowed). Not changed on purpose: the guard and helper files stay off `SAFETY_CODE` (a list of what holds IMPEX to the owner's rules). Its second look found E-1743, E-1744 and E-1766; E-1744 also came up here, with E-1765 (on main), by comparing what the real Electron and IMPEX read in random `.env` files.

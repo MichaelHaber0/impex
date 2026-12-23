@@ -7,6 +7,7 @@
 // is created or truncated before the check. With no check set (not on a fenced server) these are plain file calls.
 import fs from "node:fs";
 import path from "node:path";
+import { readStart } from "../shared/read-start.ts";
 
 /** Whether this real path is off limits (true) for reading or writing. Set by the app when a fence is on. */
 export type OpenCheck = (realPath: string, write: boolean) => boolean;
@@ -56,15 +57,18 @@ export function openForRead(file: string): number {
   return fd;
 }
 
-/** Reads a whole file, checking the file that was opened. */
+/** A file that is being written grows a little while it is read; one that the system makes up may never end (E-1767). */
+const MAY_GROW = 8 * 1024 * 1024;
+
+/** Reads a whole file, checking the file that was opened. The caller has looked at its size. */
 export function readChecked(file: string): Buffer;
 export function readChecked(file: string, encoding: BufferEncoding): string;
 export function readChecked(file: string, encoding?: BufferEncoding): Buffer | string {
-  if (!active()) return encoding ? fs.readFileSync(file, encoding) : fs.readFileSync(file);
   const fd = openForRead(file);
   try {
-    const buf = fs.readFileSync(fd);
-    return encoding ? buf.toString(encoding) : buf;
+    const { data, more } = readStart(fd, fs.fstatSync(fd).size + MAY_GROW);
+    if (more) throw new Error(`${file} holds far more than it says it does: it is not a file that can be read whole.`);
+    return encoding ? data.toString(encoding) : data;
   } finally {
     fs.closeSync(fd);
   }

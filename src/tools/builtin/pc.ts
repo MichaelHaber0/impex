@@ -5,6 +5,7 @@
 import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { readStart } from "../../shared/read-start.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -566,6 +567,8 @@ const LINUX_SYSTEM_INFO = [
 ].join("\n");
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "$recycle.bin", "system volume information", "appdata", "windows", "programdata"]);
+/** What Linux only pretends to have as files: its processes and its devices. A search from above leaves them out (E-1767); one that starts inside does not. */
+export const PRETEND_FILES: ReadonlySet<string> = new Set(["/proc", "/sys"]);
 
 /** A file-name pattern with * as a wildcard; plain text means "contains". */
 function nameMatcher(pattern: string): (name: string) => boolean {
@@ -602,7 +605,7 @@ export async function findFilesIn(
       if (stopped) break;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (depth < 8 && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith(".")) queue.push({ dir: full, depth: depth + 1 });
+        if (depth < 8 && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith(".") && !PRETEND_FILES.has(full)) queue.push({ dir: full, depth: depth + 1 });
         continue;
       }
       if (!e.isFile() || !matches(e.name)) continue;
@@ -619,9 +622,9 @@ export async function findFilesIn(
       }
       if (st.size > 2_000_000 || isSensitivePath(full)) continue; // big or secret files are not opened
       try {
-        const buf = fs.readFileSync(full);
-        if (buf.includes(0)) continue; // binary
-        const text = buf.toString("utf8");
+        const { data, more } = readStart(full, 2_000_000);
+        if (more || data.includes(0)) continue; // it holds more than it says, or it is binary
+        const text = data.toString("utf8");
         const at = text.toLowerCase().indexOf(needle);
         if (at < 0) continue;
         const line = text.slice(Math.max(0, text.lastIndexOf("\n", at) + 1), at + 160).split("\n")[0]!.trim().slice(0, 160);

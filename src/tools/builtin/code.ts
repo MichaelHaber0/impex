@@ -15,8 +15,9 @@ import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { readStart } from "../../shared/read-start.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
-import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
+import { childEnv, hostExec, hostShell, isInside, isSensitivePath, PRETEND_FILES, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
 export const CODE_DESCRIPTION = "software engineering in any language: search and read code, edit files exactly, run tests, commands and git";
@@ -137,7 +138,7 @@ export function walk(root: string, opts: { glob?: string; selfRoot?: string } = 
     for (const e of entries) {
       const abs = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== ".github")) continue;
+        if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== ".github") || PRETEND_FILES.has(abs)) continue;
         if (opts.selfRoot && path.resolve(opts.selfRoot) === dir && (e.name === "data" || e.name === "workspace")) continue;
         stack.push(abs);
       } else if (e.isFile()) {
@@ -161,8 +162,8 @@ function readText(file: string): string | undefined {
     const fd = openForRead(file); // the file that was opened is checked, not only its path (E-11)
     try {
       if (fs.fstatSync(fd).size > MAX_FILE) return undefined;
-      const buf = fs.readFileSync(fd);
-      return buf.includes(0) ? undefined : buf.toString("utf8");
+      const { data, more } = readStart(fd, MAX_FILE); // it may hold more than it says (E-1767)
+      return more || data.includes(0) ? undefined : data.toString("utf8");
     } finally {
       fs.closeSync(fd);
     }
