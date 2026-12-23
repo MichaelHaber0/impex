@@ -86,11 +86,9 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
     threads.write(m);
   }
 
+  const named = (meta: ThreadMeta | undefined): Partial<SessionSummary> => ({ ...(meta?.title ? { title: meta.title } : {}), ...(meta?.archived ? { archived: true } : {}), ...(meta?.parent ? { parent: meta.parent } : {}) });
   function summary(s: StoredSession & { title: string; updatedAt: string }, meta: ThreadMeta | undefined): SessionSummary {
-    return {
-      id: s.id, title: meta?.title || s.title, updatedAt: s.updatedAt, messages: s.messages.length,
-      ...(meta?.archived ? { archived: true } : {}), ...(meta?.parent ? { parent: meta.parent } : {}),
-    };
+    return { id: s.id, title: s.title, updatedAt: s.updatedAt, messages: s.messages.length, ...named(meta) };
   }
 
   function each(): Array<StoredSession & { title: string; updatedAt: string }> {
@@ -104,9 +102,20 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 
+  // One row per conversation, kept while its file is unchanged (E-1676): a list is asked for on every message, and reading
+  // every conversation ever held for it took longer with each one. A file that could not be read is tried again next time.
+  const rows = new Map<string, { file: string; row: SessionSummary }>();
   function all(): SessionSummary[] {
-    const meta = readMeta();
-    return each().map((s) => summary(s, meta[s.id]));
+    const meta = readMeta(), names = new Set(fs.readdirSync(dir).filter((n) => n.endsWith(".json") && n !== META));
+    for (const n of rows.keys()) if (!names.has(n)) rows.delete(n);
+    for (const n of names) {
+      const st = fs.statSync(path.join(dir, n), { throwIfNoEntry: false });
+      const state = st && `${st.mtimeMs}:${st.size}:${st.ino}`;
+      if (state && rows.get(n)?.file === state) continue;
+      const s = state ? read(path.join(dir, n)) : undefined;
+      if (s) rows.set(n, { file: state!, row: summary(s, undefined) }); else rows.delete(n);
+    }
+    return [...rows.values()].map(({ row }) => ({ ...row, ...named(meta[row.id]) })).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 
   const exists = (id: string) => safeId(id) && fs.existsSync(file(id));

@@ -17,18 +17,20 @@ export interface Talk {
   answer?: string;
   /** What it was said in reply to: the question IMPEX had just asked ("How many are coming?" before "12"), and, when the message says little by itself, their own message before it. */
   lead?: { question?: string; said?: string };
+  /** Its own time was not kept: it was said by then. */
+  latest?: true;
 }
 
 /** Where earlier talk is looked up, by the keys `keysOf` makes of a text. */
-export interface Index {
+export interface Index<T extends Talk = Talk> {
   /** How many exchanges there are. */
   total: number;
   /** How many exchanges hold each key; one that none holds may be left out. */
   count(keys: readonly string[]): ReadonlyMap<string, number>;
   /** Exchanges that hold any of these keys, the likeliest first. */
-  holding(keys: readonly string[], most: number): Talk[];
+  holding(keys: readonly string[], most: number): T[];
   /** Exchanges of a stretch of time, the newest first. */
-  during(span: Span, most: number): Talk[];
+  during(span: Span, most: number): T[];
 }
 
 const topicKey = (t: Topic) => `#${t}`;
@@ -128,10 +130,13 @@ function ownWords(text: string): Map<string, 1 | 2> {
 
 const WEAK = 0.25, NEAR = 0.7, SLIP = 0.6, BORROWED = 0.5;
 
-/** What a message asks for, or undefined when nothing earlier can belong to it. `before`: what they wrote just before, oldest first. */
-export function readAsk(text: string, o: { now: number; zone: string; before?: readonly string[] }): Ask | undefined {
-  if (!text.trim() || isBanter(text) || isSmallTalk(text)) return undefined;
-  const t = request(text), past = REFERS.test(t), question = QUESTION.test(t);
+/**
+ * What a message asks for, or undefined when nothing earlier can belong to it. `before`: what they wrote just before, oldest
+ * first. `searching`: these are words somebody looks earlier talk up with, not a message.
+ */
+export function readAsk(text: string, o: { now: number; zone: string; before?: readonly string[]; searching?: boolean }): Ask | undefined {
+  if (!text.trim() || !o.searching && (isBanter(text) || isSmallTalk(text))) return undefined;
+  const t = request(text), past = o.searching || REFERS.test(t), question = QUESTION.test(t);
   const mine = question && ABOUT_ME.test(t) && !GENERAL.test(t);
   if (!past && !/\b(?:my|our)\b/i.test(t) && ON_THE_SPOT.test(t)) return undefined;
   const span = past || mine ? pastSpan(t, o.now, o.zone) : undefined;
@@ -158,8 +163,8 @@ export function readAsk(text: string, o: { now: number; zone: string; before?: r
 
 // ---- finding it --------------------------------------------------------------------------------------------------------
 
-export interface Found {
-  talk: Talk;
+export interface Found<T extends Talk = Talk> {
+  talk: T;
   score: number;
   /** The words it was found by, as they stand in the exchange. */
   by: ReadonlySet<string>;
@@ -224,14 +229,15 @@ function match(text: string, terms: readonly Term[], worth: readonly number[]): 
 }
 
 const DAY = 86_400_000;
-const follows = (later: Talk, first: Talk) => later.at >= first.at && later.at - first.at < DAY && later.lead!.said!.includes(first.said.replace(/\s+/g, " ").trim().slice(0, 200));
+/** The later one was said on top of the first: "the budget is 8000", then "make it 9500". A word like "yes" has to stand near it. */
+const follows = (later: Talk, first: Talk) => later.at >= first.at && later.at - first.at < (first.said.length > 15 ? 60 : 1) * DAY && later.lead!.said!.includes(first.said.replace(/\s+/g, " ").trim().slice(0, 200));
 const same = (t: Talk) => t.said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 300);
 
 /**
  * The earlier exchanges that belong to a message, oldest first, at most `max`. `wide`: somebody is searching and wants what is
  * there, also what fits less well. The limits were measured on made-up chats and the LoCoMo benchmark (ADR-0387).
  */
-export function search(ask: Ask, index: Index, { now, max, wide = false }: { now: number; max: number; wide?: boolean }): Found[] {
+export function search<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = false }: { now: number; max: number; wide?: boolean }): Found<T>[] {
   const strong = ask.terms.filter((t) => !t.weak);
   const counts = new Map(index.count([...new Set(strong.flatMap((t) => [...t.ways.keys()]))]));
   for (const t of strong) {
@@ -249,11 +255,11 @@ export function search(ask: Ask, index: Index, { now, max, wide = false }: { now
   const light = ask.terms.reduce((a, t, i) => a + (t.weak ? worth[i]! : 0), 0);
 
   const keys = strong.flatMap((t) => [...t.ways.keys()].filter((k) => counts.get(k))).sort((a, b) => counts.get(a)! - counts.get(b)!);
-  const pool = new Map<string, Talk>();
+  const pool = new Map<string, T>();
   if (keys.length) for (const t of index.holding(keys, 150)) pool.set(t.id, t);
   if (ask.span) for (const t of index.during(ask.span, 60)) pool.set(t.id, t);
 
-  const found: Found[] = [];
+  const found: Found<T>[] = [];
   const inSpan = (t: Talk) => !ask.span || t.at >= ask.span.from && t.at < ask.span.to;
   if (strong.length) for (const talk of pool.values()) {
     const asked = !tells(talk.said), answer = talk.answer ?? "";
@@ -284,7 +290,7 @@ export function search(ask: Ask, index: Index, { now, max, wide = false }: { now
   }
 
   found.sort((a, b) => b.score - a.score || b.talk.at - a.talk.at);
-  const best = found[0]?.score ?? 0, kept: Found[] = [], said = new Set<string>();
+  const best = found[0]?.score ?? 0, kept: Found<T>[] = [], said = new Set<string>();
   for (const f of found) {
     if (kept.length >= max || strong.length && f.score < best * (wide ? 0.2 : ask.past || ask.mine ? 0.4 : 0.6)) break;
     const text = same(f.talk);
@@ -307,24 +313,58 @@ export function search(ask: Ask, index: Index, { now, max, wide = false }: { now
   return kept.sort((a, b) => a.talk.at - b.talk.at);
 }
 
-/** An index over exchanges held in memory. */
-export function indexOf(talks: readonly Talk[]): Index {
-  const at = new Map<string, number[]>();
-  for (const [i, t] of talks.entries()) for (const k of new Set(keysOf(t))) (at.get(k) ?? at.set(k, []).get(k)!).push(i);
+/** An index held in memory, that takes exchanges in and lets them go. */
+export interface Shelf<T extends Talk = Talk> extends Index<T> {
+  put(talk: T): void;
+  drop(id: string): void;
+  get(id: string): T | undefined;
+}
+
+export function shelf<T extends Talk>(): Shelf<T> {
+  const rows: (T | undefined)[] = [], free: number[] = [], slot = new Map<string, number>(), at = new Map<string, number[]>();
+  const got = (id: string) => { const i = slot.get(id); return i === undefined ? undefined : rows[i]; };
   return {
-    total: talks.length,
+    get total() { return slot.size; },
+    get: got,
+    put(talk) {
+      if (slot.has(talk.id)) return;
+      const i = free.pop() ?? rows.length;
+      rows[i] = talk;
+      slot.set(talk.id, i);
+      for (const k of new Set(keysOf(talk))) { const list = at.get(k); if (list) list.push(i); else at.set(k, [i]); }
+    },
+    drop(id) {
+      const i = slot.get(id), talk = got(id);
+      if (i === undefined || !talk) return;
+      for (const k of new Set(keysOf(talk))) { const left = at.get(k)?.filter((x) => x !== i); if (left?.length) at.set(k, left); else at.delete(k); }
+      rows[i] = undefined;
+      slot.delete(id);
+      free.push(i);
+    },
     count: (keys) => new Map(keys.flatMap((k) => { const n = at.get(k)?.length; return n ? [[k, n] as const] : []; })),
     holding(keys, most) {
-      const got = new Map<number, number>();
-      for (const k of keys) { const rows = at.get(k) ?? []; for (const i of rows) got.set(i, (got.get(i) ?? 0) + 1 / Math.sqrt(rows.length)); }
-      return [...got].sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, most).map(([i]) => talks[i]!);
+      const sum = new Map<number, number>();
+      for (const k of keys) { const list = at.get(k) ?? []; for (const i of list) sum.set(i, (sum.get(i) ?? 0) + 1 / Math.sqrt(list.length)); }
+      return [...sum].sort((a, b) => b[1] - a[1] || rows[b[0]]!.at - rows[a[0]]!.at).slice(0, most).map(([i]) => rows[i]!);
     },
-    during: (span, most) => talks.filter((t) => t.at >= span.from && t.at < span.to).sort((a, b) => b.at - a.at).slice(0, most),
+    during: (span, most) => rows.filter((t): t is T => t !== undefined && t.at >= span.from && t.at < span.to).sort((a, b) => b.at - a.at).slice(0, most),
   };
 }
 
+/** The same index without the exchanges that have no place here: what is in view already, what was asked to be forgotten. */
+export const without = <T extends Talk>(index: Index<T>, skip: (talk: T) => boolean): Index<T> => ({
+  total: index.total,
+  count: (keys) => index.count(keys),
+  holding: (keys, most) => index.holding(keys, most + 50).filter((t) => !skip(t)).slice(0, most),
+  during: (span, most) => index.during(span, most + 50).filter((t) => !skip(t)).slice(0, most),
+});
+
 /** The earlier exchanges that belong to a message, out of a list. */
-export const rank = (ask: Ask, talks: readonly Talk[], o: { now: number; max: number; wide?: boolean }): Found[] => search(ask, indexOf(talks), o);
+export function rank<T extends Talk>(ask: Ask, talks: readonly T[], o: { now: number; max: number; wide?: boolean }): Found<T>[] {
+  const all = shelf<T>();
+  for (const t of talks) all.put(t);
+  return search(ask, all, o);
+}
 
 // ---- showing it --------------------------------------------------------------------------------------------------------
 
@@ -364,5 +404,5 @@ export function talkLine(f: Found, o: { now: number; zone: string; said: number;
   const has = lead ? wordsOf(said).filter((w) => !w.weak && !w.number).map(keyOf) : [];
   const needs = (text: string | undefined) => text && (has.length < 2 || wordsOf(text).some((w) => f.by.has(keyOf(w)) && !has.includes(keyOf(w))));
   const first = needs(lead?.question) ? `You asked: "${part(lead!.question!, f.by, o.answer)}" ${o.who}: ` : needs(lead?.said) ? `${o.who}: "${part(lead!.said!, f.by, o.said)}", then ` : `${o.who}: `;
-  return `(${whenSaid(f.talk.at, o.now, o.zone)}) ${first}"${part(said, f.by, o.said)}"${f.answer && answer ? ` You: "${part(answer, f.by, o.answer)}"` : ""}`;
+  return `(${f.talk.latest ? "by " : ""}${whenSaid(f.talk.at, o.now, o.zone)}) ${first}"${part(said, f.by, o.said)}"${f.answer && answer ? ` You: "${part(answer, f.by, o.answer)}"` : ""}`;
 }

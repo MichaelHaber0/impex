@@ -633,7 +633,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(taskHoldsPrivate() ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();

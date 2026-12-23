@@ -50,6 +50,28 @@ test("search ranks by shared words", () => {
   assert.equal(hits.length, 1);
 });
 
+test("search finds a note whatever form of the word he uses, and by a word that means nearly the same (ADR-0387)", () => {
+  const s = createMemoryStore(file());
+  s.add("Michael wants an aisle seat on every flight", "preference");
+  s.add("Michael invoices his clients on the first of each month", "fact");
+  s.add("The plumber is Gary, number 14 on the list", "fact");
+  s.add("Michael's favourite airline is Delta", "fact");
+  const found = (q: string) => s.search(q, 5).map((m) => m.text);
+  assert.deepEqual(found("flights"), ["Michael wants an aisle seat on every flight", "Michael's favourite airline is Delta"], "the word itself first, then the near one");
+  assert.deepEqual(found("invoicing customers"), ["Michael invoices his clients on the first of each month"]);
+  assert.deepEqual(found("the plumber's number"), ["The plumber is Gary, number 14 on the list"]);
+  assert.deepEqual(found("lawnmower"), []);
+});
+
+test("a word that says little never crowds out the note he means, and still finds one when it is all he gives (ADR-0387)", () => {
+  const s = createMemoryStore(file());
+  s.add("Michael works from the garage on Mondays", "fact");
+  s.add("The new work laptop is a gift from Dana", "fact");
+  s.add("Michael's locker code is on the blue card", "fact");
+  assert.deepEqual(s.search("what's the code for work", 5).map((m) => m.text), ["Michael's locker code is on the blue card"]);
+  assert.equal(s.search("work", 5).length, 2);
+});
+
 test("promptBlock lists memories with ids, newest first, capped", () => {
   const s = createMemoryStore(file());
   assert.equal(s.promptBlock(10), "");

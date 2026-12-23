@@ -65,7 +65,7 @@ const REMINDER_RETRY_MS = 2 * 60_000;
 const MAX_REMINDER_TRIES = 3;
 
 /** The message that carries a retried one-off on; the conversation above it holds what the first try already did. */
-const CARRY_ON =
+export const CARRY_ON =
   "[IMPEX note, not a message from Michael] This scheduled task was cut off by a temporary model failure and is being carried on. Everything above already happened; nothing was undone and none of it is to be repeated. " +
   "An action marked \"Outcome unknown\" may or may not have happened: check the real state with a tool that only reads before doing it again. Finish the task now; your reply is delivered to Michael as the message, as before.";
 

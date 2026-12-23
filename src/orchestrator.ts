@@ -227,13 +227,16 @@ export interface OrchestratorOptions {
   /** Lessons from past tasks rendered for the prompt, given the request at hand; empty string when there are none. */
   lessonsBlock?: (objective: string) => string;
   onTaskRecord?: (record: TaskRecord) => void;
-  /** Long-term memory rendered for the prompt; empty string when there is none. */
-  memoryBlock?: (objective: string, sessionId?: string) => string;
+  /**
+   * Long-term memory rendered for the prompt; empty string when there is none. `said`: what Michael himself asked for in this
+   * task, which earlier talk is looked up by (ADR-0387); absent for work that runs without him.
+   */
+  memoryBlock?: (objective: string, sessionId?: string, said?: string) => string;
   /**
    * The same in the small-window form (ADR-0282): the clock, fewer notes and the standing rules, never fewer rules. Unset:
    * the small-window prompt carries `memoryBlock` as it is.
    */
-  compactMemoryBlock?: (objective: string, sessionId?: string) => string;
+  compactMemoryBlock?: (objective: string, sessionId?: string, said?: string) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
   skillsBlock?: (objective: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
@@ -403,9 +406,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       }
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
       const skillsText = opts.skillsBlock?.(query) ?? "";
-      const memory = [opts.memoryBlock?.(query, session.id) ?? "", skillsText, opts.lessonsBlock?.(query) ?? ""].filter(Boolean).join("\n\n");
+      const asked = h.unattended ? undefined : withoutSteer(objective);
+      const memory = [opts.memoryBlock?.(query, session.id, asked) ?? "", skillsText, opts.lessonsBlock?.(query) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
-      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id), skillsText].filter(Boolean).join("\n\n") : memory;
+      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id, asked), skillsText].filter(Boolean).join("\n\n") : memory;
       // A long conversation: replace its older part with a summary before going on. Failing to
       // summarize never blocks the task; the full history is simply used once more.
       let compacted = false;
