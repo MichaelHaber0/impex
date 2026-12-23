@@ -54,6 +54,8 @@ export interface Tool<I = unknown> {
   input: z.ZodType<I>;
   /** JSON Schema to show the model instead of one derived from `input` (e.g. an MCP server's own schema). */
   jsonSchema?: Record<string, unknown>;
+  /** What a model with a small window is told instead of the first sentence, when that is not enough to use the tool (ADR-0384). */
+  brief?: { description: string; jsonSchema: Record<string, unknown> };
   /** Raise the risk for particular inputs (e.g. a memory write that is a standing instruction). */
   riskFor?(input: I): Risk;
   /**
@@ -442,7 +444,10 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     rebuild();
   }
   function rebuild(): void {
-    specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
+    specs = [...map.values()].map((t) => {
+      const short: ToolSpec | undefined = t.brief && { name: t.name, description: t.brief.description, inputSchema: t.brief.jsonSchema, brief: () => short! };
+      return { name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input), ...(short ? { brief: () => short } : {}) };
+    });
   }
   add(tools);
 

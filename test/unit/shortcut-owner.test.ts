@@ -8,10 +8,15 @@ import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
 import { shortcutIn } from "../../src/shortcuts/file.ts";
 import { readPlist, writePlist } from "../../src/shortcuts/plist.ts";
+import { fitToBudget } from "../../src/models/providers/fit.ts";
+import type { ToolSpec } from "../../src/models/types.ts";
 import { container, pretendSigner } from "../fixtures/shortcut-container.ts";
 import { testConfig } from "./helpers.ts";
 import { setup } from "./photon-kit.ts";
 import { aboutShortcuts, asksForShortcut } from "../../src/shortcuts/asked.ts";
+import { readPlan, type Draft } from "../../src/shortcuts/plan.ts";
+import { KINDS } from "../../src/shortcuts/steps.ts";
+import { ask, rig, say } from "../../evals/benchmark/kit.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { deliverableNote, deliverableNudge, deliverableStatus, requestedDeliverables } from "../../src/brain/deliverables.ts";
 import { askedActionUndone, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence } from "../../src/brain/verifier.ts";
@@ -158,6 +163,30 @@ test("a shortcut somebody sent him is explained from the file, whatever the file
   assert.equal(answer.isError, undefined, answer.text);
   assert.match(answer.text, /I'm home/);
   assert.equal(sent.at(-1)!.content.text, "It texts \"I'm home\" to whoever you pick.");
+});
+
+test("a model with a small window gets every step in a short form that fits, and both forms show a plan that works", async () => {
+  const GMAIL = { GMAIL_CLIENT_ID: "id", GMAIL_CLIENT_SECRET: "secret", GMAIL_REFRESH_TOKEN: "token" };
+  const offered = async (room: number | undefined, env: Record<string, string> = {}) => {
+    const r = rig(() => say("ok"), { env });
+    if (room) (r.model as { maxRequestChars?: number }).maxRequestChars = room;
+    try { await ask(r.app, "Make me a shortcut that splits the bill."); return r.model.lastRequest!; } finally { r.close(); }
+  };
+  const specOf = (req: { tools?: ToolSpec[] | undefined }) => req.tools!.find((t) => t.name === "make_shortcut")!;
+  // 15,000 characters: Groq's free 8,000 tokens a minute (ADR-0282). 28,000 and 60,000: the next larger free ones.
+  const sizes = [[15_000, {}], [15_000, GMAIL], [28_000, GMAIL], [60_000, GMAIL], [undefined, GMAIL]] as const;
+  for (const [room, env] of sizes) {
+    const req = await offered(room, env);
+    // What the adapter of such a model sends (the scripted model shows the request before that).
+    const sent = fitToBudget(req.system, req.messages, req.tools, room ?? Infinity);
+    const { description } = specOf(sent);
+    for (const step of Object.keys(KINDS)) assert.match(description, new RegExp(`(?:^|[ :])${step}(?:[(→ ,.\n]|$)`, "m"), `${step} at ${room}`);
+    if (room) assert.ok(sent.chars <= room - 1_200, `${sent.chars} characters for a model that takes ${room}`); // room left for its next steps
+    const example = JSON.parse(/^Example: (.+)$/m.exec(description)![1]!) as Draft;
+    const plan = readPlan(example);
+    assert.deepEqual([plan.changes, plan.limits], [[], []], "the example needs nothing put right");
+  }
+  assert.ok(specOf(await offered(15_000)).description.length <= 2_850);
 });
 
 test("the signing service is a setting: any https address or off, nothing else", () => {

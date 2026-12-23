@@ -180,7 +180,7 @@ import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
-import { tinyTools, toolsWithin } from "../../src/models/providers/fit.ts";
+import { slimTools, tinyTools, toolsWithin } from "../../src/models/providers/fit.ts";
 import type { ToolSpec } from "../../src/models/types.ts";
 import { rig, ask, say, call } from "../../evals/benchmark/kit.ts";
 
@@ -223,6 +223,19 @@ test("ADR-0282: a model with a small window is sent the small-window form, with 
   await large.router.complete(req(true));
   assert.ok(large.fake.calls[0]!.system.startsWith(big.system));
   assert.equal(large.fake.calls[0]!.tools!.length, 30);
+});
+
+test("ADR-0384: a tool may bring its own short form; it goes out whole, also when shortened twice, and the full form does not count it", () => {
+  const brief = () => ({ name: "big", description: "Makes a thing. Its parts: a, b, c.", inputSchema: { type: "object", properties: { part: { type: "string", description: "One of the parts." } } }, brief });
+  const big = { name: "big", description: `Makes a thing. ${"All about it. ".repeat(400)}`, inputSchema: { type: "object", properties: {} }, brief };
+  const plain = spec("tool_0");
+  for (const shorten of [slimTools, tinyTools]) {
+    const once = shorten([big, plain]);
+    assert.equal(once[0]!.description, "Makes a thing. Its parts: a, b, c.");
+    assert.equal(JSON.stringify(slimTools(once)), JSON.stringify(once), "the adapter shortens what the router already shortened");
+    assert.match(JSON.stringify(once[0]), /One of the parts/);
+  }
+  assert.doesNotMatch(JSON.stringify([big]), /Its parts/);
 });
 
 test("ADR-0282: tinyTools keeps names, types, enums and limits, and drops only notes", () => {

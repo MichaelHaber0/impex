@@ -603,6 +603,13 @@ export function howWritten(name: string): string {
   const fields = [...(k.needs ?? []).map((f) => field(f, false)), ...(k.may ?? []).map((f) => field(f, true))].join(", ");
   return `${name}${fields ? `(${fields})` : ""}${k.gives ? "→" : ""}`;
 }
+/** All of them in the fewest words, for a model with a small window. */
+export function shortCatalogue(): string {
+  return Object.entries(KINDS).map(([name, k]) => {
+    const fields = [...(k.needs ?? []), ...(k.may ?? []).map((f) => `${f}?`)];
+    return fields.length ? `${name}(${fields.join(",")})` : name;
+  }).join(" ");
+}
 /** All of them, one line per group. */
 export function catalogue(): string {
   const groups = new Map<string, string[]>();

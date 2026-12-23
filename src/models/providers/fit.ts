@@ -42,10 +42,10 @@ function slimSchema(node: unknown): unknown {
  * The tool list for a model with a small allowance: each description cut to its first sentence, parameter
  * notes kept short. Tool definitions are the heaviest fixed part of a request (the free Groq models count
  * about one token per 2.6 characters of them). `keep`: tools whose full description is needed (load_tools
- * carries the list of groups).
+ * carries the list of groups). A tool that cannot be used from its first sentence brings its own short form (`brief`).
  */
 export function slimTools(tools: ToolSpec[], keep: ReadonlySet<string> = new Set(["load_tools"])): ToolSpec[] {
-  return tools.map((t) => (keep.has(t.name) ? t : { name: t.name, description: firstSentence(t.description, 160), inputSchema: slimSchema(t.inputSchema) as Record<string, unknown> }));
+  return tools.map((t) => t.brief?.() ?? (keep.has(t.name) ? t : { name: t.name, description: firstSentence(t.description, 160), inputSchema: slimSchema(t.inputSchema) as Record<string, unknown> }));
 }
 
 function bareSchema(node: unknown): unknown {
@@ -69,11 +69,14 @@ function bareSchema(node: unknown): unknown {
  * sent as they are (the caller already made load_tools' group listing short).
  */
 export function tinyTools(tools: ToolSpec[], keep: ReadonlySet<string> = new Set(["load_tools"])): ToolSpec[] {
-  return tools.map((t) => (keep.has(t.name) ? t : { name: t.name, description: firstSentence(t.description, 100), inputSchema: bareSchema(t.inputSchema) as Record<string, unknown> }));
+  return tools.map((t) => t.brief?.() ?? (keep.has(t.name) ? t : { name: t.name, description: firstSentence(t.description, 100), inputSchema: bareSchema(t.inputSchema) as Record<string, unknown> }));
 }
 
 /** A tool by its name and its line only: what is left of one whose parameters do not fit. The registry answers a wrong call with what is missing. */
-const nameOnly = (t: ToolSpec): ToolSpec => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: {} } });
+const nameOnly = (t: ToolSpec): ToolSpec => {
+  const left: ToolSpec = { name: t.name, description: t.description, inputSchema: { type: "object", properties: {} } };
+  return t.brief ? { ...left, brief: () => left } : left; // its own short words are not cut again
+};
 
 /**
  * The small-window tool list cut to `room` characters (E-1360). A conversation that loaded five connector groups carried

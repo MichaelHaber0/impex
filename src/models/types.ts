@@ -24,6 +24,8 @@ export interface ToolSpec {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** The tool's own form for a small window (ADR-0384); a function, so what counts a request's characters passes it by. */
+  brief?: () => ToolSpec;
 }
 
 export interface ToolCall {
