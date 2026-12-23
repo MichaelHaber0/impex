@@ -23,3 +23,5 @@ const BY_NAME = new Map(Object.entries(APPS).flatMap(([id, names]) => names.spli
 export const appId = (name: string | undefined): { id: string; name: string } | undefined => BY_NAME.get(plain(name ?? ""));
 /** Whether a shortcut's name would open an app instead of running it: "Hey Siri, Notes". */
 export const isAppName = (name: string): boolean => BY_NAME.has(plain(name));
+/** The name of an app by its identifier: "com.spotify.client" is Spotify. */
+export const appName = (id: string): string | undefined => (Object.hasOwn(APPS, id) ? APPS[id]!.split("|")[0] : undefined);

@@ -59,17 +59,18 @@ export async function signed(sent: Keyed, name: string, o: SignOptions): Promise
     await res.body?.cancel().catch(() => {});
     throw new Error(res.status === 429 ? "The signing service has had enough requests for now (429)." : `The signing service answered with an error (${res.status}).`);
   }
-  const file = await capped(res, MAX_FILE);
+  const file = await capped(res, MAX_FILE, "The signing service sent back far more than a shortcut.");
   const problem = changedBy(sent, readPlist(shortcutIn(file)));
   if (problem) throw new Error(`The signed file for "${name}" is not the shortcut that was sent: ${problem}. It was thrown away.`);
   return file;
 }
-async function capped(res: Response, max: number): Promise<Buffer> {
+/** The bytes of an answer, or an error once there are more than `max`. */
+export async function capped(res: Response, max: number, tooMuch: string): Promise<Buffer> {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of res.body ?? []) {
     size += (part as Uint8Array).length;
-    if (size > max) throw new Error("The signing service sent back far more than a shortcut.");
+    if (size > max) throw new Error(tooMuch);
     parts.push(Buffer.from(part as Uint8Array));
   }
   return Buffer.concat(parts);
