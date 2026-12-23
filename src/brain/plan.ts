@@ -92,23 +92,37 @@ const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 const cut = (v: unknown, max: number): unknown => (typeof v === "string" && v.trim().length > max ? `${v.trim().slice(0, max - 1)}…` : v);
 /** A step's title, under whichever name; one that is too long is cut the same way each time, so it stays the same step. */
 const titleOf = (s: Record<string, unknown>): unknown => cut(s.title ?? s.content ?? s.step ?? s.task, 200);
-/** A title for comparing: small letters, its number left out. */
-const bareTitle = (t: string) => t.toLowerCase().replace(/^\W*(?:step\s+)?\d+\s*[.):]\s*/, "").replace(/\s+/g, " ").trim();
+const statusOf = (v: unknown): unknown => (typeof v === "string" ? STATUS_WORDS.find(([re]) => re.test(v.trim()))?.[1] ?? v.trim() : v);
+/** Small letters and figures, one space between: "dedupe: 5 → 4 rows" reads like "dedupe: 5 -> 4 rows". */
+const plain = (t: string) => t.toLowerCase().replaceAll("×", "x").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Words that carry no work of their own: a model drops or adds them when it sends the plan again. */
+const SMALL_WORDS = new Set(["a", "an", "the", "any", "and", "or", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those"]);
+/** A title for comparing: its number, its marks, its small words and a plural's s left out. */
+const titleWords = (t: string) => plain(t.replace(/^\W*(?:step\s+)?\d+\s*[.):]\s*/i, "")).split(" ")
+  .filter((w) => !SMALL_WORDS.has(w)).map((w) => (w.length > 3 ? w.replace(/(?<!s)s$/, "") : w));
+
+/** Whether a sent title says all that a step's title says: the same words, more detail behind them, or one more among them after the same verb. */
+function saysAll(sent: string, title: string): boolean {
+  const [long, own] = [titleWords(sent), titleWords(title)];
+  const more = long.length - own.length;
+  if (more < 0) return false;
+  if (own.every((w, i) => w === long[i])) return more === 0 || plain(title).length >= 12;
+  let at = 0;
+  for (const w of long) if (w === own[at]) at++;
+  return at === own.length && long[0] === own[0] && own.length >= 3 && more <= Math.max(1, Math.floor(own.length / 4));
+}
 
 /**
- * Titles of the plan that a sent title means without repeating it: its number left out, or more detail behind it. Only an
- * open step, and only when nothing else sent could mean the same one; a shorter title may leave part of the work out.
+ * Titles of the plan that a sent title means without repeating it to the letter (E-1462, E-1591: one title without its "any" was
+ * refused five times in a row). Only when nothing else sent could mean the same step, and a finished step only when it is sent
+ * as finished; a title with less in it may leave part of the work out and is not guessed.
  */
-function meantTitles(sent: readonly string[], previous: Plan | undefined): Map<string, string> {
-  const exact = new Set(sent.map((t) => t.trim().toLowerCase()));
-  const open = (previous?.steps ?? []).filter((s) => OPEN_STATUSES.has(s.status) && !exact.has(s.title.toLowerCase()));
-  const pairs = sent.flatMap((t) => {
-    const long = bareTitle(t);
-    const fits = open.filter(({ title }) => {
-      const own = bareTitle(title);
-      return long === own || (own.length >= 12 && long.startsWith(own) && /^[^\p{L}\p{N}]/u.test(long.slice(own.length)));
-    });
-    return fits.length === 1 ? [[t, fits[0]!.title] as const] : [];
+function meantTitles(sent: ReadonlyArray<{ title: string; status: unknown }>, previous: Plan | undefined): Map<string, string> {
+  const exact = new Set(sent.map((s) => s.title.trim().toLowerCase()));
+  const left = (previous?.steps ?? []).filter((s) => !exact.has(s.title.toLowerCase()));
+  const pairs = sent.flatMap(({ title, status }) => {
+    const fits = left.filter((s) => (OPEN_STATUSES.has(s.status) || status === undefined || statusOf(status) === s.status) && saysAll(title, s.title));
+    return fits.length === 1 ? [[title, fits[0]!.title] as const] : [];
   });
   return new Map(pairs.filter(([, own]) => pairs.filter(([, other]) => other === own).length === 1));
 }
@@ -137,7 +151,7 @@ function planForm(sent: unknown, previous: Plan | undefined, judged: boolean): u
   if (!Array.isArray(list)) return input;
   const inside = (s: unknown) => (isRecord(s) && Array.isArray(s.steps) ? s.steps as unknown[] : []);
   const flat = list.flatMap((s) => [s, ...inside(s)]);
-  const meant = meantTitles(flat.flatMap((s) => { const t = isRecord(s) ? titleOf(s) : s; return typeof t === "string" ? [t] : []; }), previous);
+  const meant = meantTitles(flat.flatMap((s) => { const title = isRecord(s) ? titleOf(s) : s; return typeof title === "string" ? [{ title, status: isRecord(s) ? s.status : undefined }] : []; }), previous);
   const own = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s]));
   const out = flat.flatMap((raw): unknown[] => {
     const s = typeof raw === "string" ? { title: raw } : raw;
@@ -146,8 +160,7 @@ function planForm(sent: unknown, previous: Plan | undefined, judged: boolean): u
     const title = typeof sent === "string" ? meant.get(sent) ?? sent : sent;
     const old = typeof title === "string" ? own.get(title.trim().toLowerCase()) : undefined;
     if (s.status === undefined && !old && inside(s).length) return []; // a heading over the smaller steps, not a step
-    const word = typeof s.status === "string" ? s.status.trim() : s.status ?? old?.status ?? "pending";
-    const status = typeof word === "string" ? STATUS_WORDS.find(([re]) => re.test(word))?.[1] ?? word : word;
+    const status = statusOf(s.status ?? old?.status ?? "pending");
     const given = typeof s.note === "string" ? s.note.trim() : s.note;
     const note = given || (old && old.status === status ? old.note : undefined)
       || (judged && status === "done" && typeof title === "string" && !ANSWER_STEP.test(title) ? RECORD_NOTE : undefined);
@@ -297,12 +310,10 @@ const LOOKING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?
 /** A step that checks earlier work, or reaches somebody else: the result of another step never shows that it happened. */
 const OWN_RESULT = /\b(?:verify|check|confirm|test|validate|review|proofread|inspect|ensure|make sure|send|e-?mail|mail|post|text|message|msg|dm|share|upload|publish|book|pay|order|buy|purchase|submit|forward|schedule|deploy|invite|tell|notify|call|ping|contact|reply|respond|cancel|charge|refund|transfer|whatsapp|slack|telegram)\b/i;
 const FILE_NAME = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}]{1,5})+/gu;
-/** Small letters and figures, one space between: "dedupe: 5 → 4 rows" reads like "dedupe: 5 -> 4 rows". */
-const plain = (t: string) => ` ${t.toLowerCase().replaceAll("×", "x").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 
 /** Whether a note repeats what a result says: four words in a row with a figure among them, or six without. */
 function repeats(note: string, result: string): boolean {
-  const words = plain(note).trim().split(" ");
+  const words = plain(note).split(" ");
   const said = (from: number, n: number) => from + n <= words.length && result.includes(` ${words.slice(from, from + n).join(" ")} `);
   return words.some((_, i) => said(i, 6) || (words.slice(i, i + 4).some((w) => /\d/.test(w)) && said(i, 4)));
 }
@@ -310,7 +321,7 @@ function repeats(note: string, result: string): boolean {
 /** Whether a result is about a step: it names every file the title names; for a title without one, a word of the title is in the result or the note. */
 function isAbout(title: string, result: string, note: string): boolean {
   const files = title.match(FILE_NAME);
-  if (files) return files.every((f) => result.includes(plain(f)));
+  if (files) return files.every((f) => result.includes(` ${plain(f)} `));
   const said = result + plain(note);
   return plain(title).split(" ").some((w) => w.length >= 4 && said.includes(` ${w.replace(/s$/, "").slice(0, 4)}`));
 }
@@ -325,7 +336,7 @@ function pointedAt(step: PlanStep, opened: number, shown: NonNullable<PlanEviden
   const looking = LOOKING_STEP.test(step.title);
   const at = shown.findLastIndex((r, i) => {
     if (!looking && !(r.changes && i >= opened)) return false;
-    const result = plain(r.text);
+    const result = ` ${plain(r.text)} `;
     return repeats(step.note!, result) && (looking || isAbout(step.title, result, step.note!));
   });
   return at < 0 ? undefined : at;

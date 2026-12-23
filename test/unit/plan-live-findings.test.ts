@@ -105,3 +105,49 @@ test("E-1474: a table cleaned and saved by one call is a finished plan at the fi
   assert.equal(r.record.status, "done");
   assert.deepEqual(r.record.plan?.steps.map((s) => s.status), ["done", "done", "done"]);
 });
+
+// ---------------------------------------------------------------- E-1591: a title sent back with a small word or a mark changed
+
+const planOf = (...titles: string[]) => {
+  const r = applyPlanUpdate(undefined, { steps: titles.map((t) => step(t, "pending")) });
+  assert.ok(r.ok);
+  return r.plan;
+};
+const titlesAfter = (previous: ReturnType<typeof planOf>, ...steps: ReturnType<typeof step>[]) => {
+  const r = applyPlanUpdate(previous, { steps });
+  return r.ok ? r.plan.steps.map((s) => `${s.title}: ${s.status}`) : r.error;
+};
+
+test("E-1591: a title with a small word, a mark or a plural changed is the step it was", () => {
+  // Sent five times in a row with "any" left out, and refused five times: 25 web calls were done by then and no answer came.
+  const kiwi = "Collect prices from Kiwi Electronics and any other major shops";
+  const plan = planOf("Collect the official price", kiwi, "Compare all prices");
+  assert.deepEqual(titlesAfter(plan, step("Collect the official price", "done", "$175"), step("Collect prices from Kiwi Electronics and other major shops", "in_progress"), step("Compare all prices", "pending")),
+    ["Collect the official price: done", `${kiwi}: in_progress`, "Compare all prices: pending"]);
+  for (const [was, sent] of [
+    ["Test the empty/damaged file case", "Test the empty, damaged file case"],
+    ["Save as products-clean.xlsx", "Save the result as products-clean.xlsx"],
+    ["Collect the prices of three shops", "Collect price of three shops"],
+    ["Read the note & list what it asks", "Read the note and list what it asks"],
+  ] as const) assert.deepEqual(titlesAfter(planOf(was, "Tell him"), step(sent, "in_progress"), step("Tell him", "pending")), [`${was}: in_progress`, "Tell him: pending"], sent);
+});
+
+test("E-1591: a finished step keeps its place when its title comes back a little changed, and is not opened again by it", () => {
+  const first = applyPlanUpdate(undefined, { steps: [step("Read the price list", "done", "8 rows"), step("Write the offer", "pending")] });
+  assert.ok(first.ok);
+  assert.deepEqual(titlesAfter(first.plan, step("Read price list", "done", "8 rows"), step("Write the offer", "in_progress")), ["Read the price list: done", "Write the offer: in_progress"]);
+  assert.match(String(titlesAfter(first.plan, step("Read price list", "in_progress"), step("Write the offer", "pending"))), /^Keep every existing plan step/);
+});
+
+test("E-1591: other work under a similar title is not taken for the step", () => {
+  for (const [was, sent] of [
+    ["Write section 1 of the guide", "Write section 2 of the guide"],
+    ["Email the landlord about the rent", "Call the landlord about the rent"],
+    ["Check all links on the page", "Check some links on the page"],
+    ["Send the report to Dana today", "Do not send the report to Dana today"],
+    ["Write and send the offer to Dana", "Write the offer to Dana"],
+    ["Save as prices.xlsx", "Save the chart of every shop as prices.xlsx"],
+  ] as const) assert.match(String(titlesAfter(planOf(was, "Tell him"), step(sent, "done", "done"), step("Tell him", "pending"))), /^Keep every existing plan step\. Missing: 1\./, sent);
+  // Two open steps that could be meant: neither is guessed.
+  assert.match(String(titlesAfter(planOf("Read the notes of Dana", "Read any notes of Dana", "Tell him"), step("Read notes of Dana", "in_progress"), step("Tell him", "pending"))), /^Keep every existing plan step/);
+});
