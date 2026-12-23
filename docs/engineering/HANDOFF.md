@@ -17,15 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-23: the rest of the open issue list (Claude Code, branch claude/project-thread-wplegv, draft PR #207; ADR-0372..0374, E-1480..E-1493)
+## 2026-12-23: the rest of the open issue list (Claude Code, branch claude/project-thread-wplegv, draft PR #207; ADR-0372..0374, E-1480..E-1494)
 - Why: the owner wanted everything done. Each open row nobody held was reproduced on main 58890260 or later before it was touched; 36 rows are closed with their evidence, 31 of them fixed long ago or a decision already made.
-- Changed, by row: quoted words (E-930, E-1480), private data on other ways out and in voices (E-93, E-1481, E-1482, E-1222), vault (E-444), owner's name (E-301), web search from a server (E-95, E-1483, E-1484), recipients and pasted pictures (E-907, E-1487, E-1488), learned style (E-211), scheduler lanes (E-1489, E-412), model record (E-775, E-1486), files by mail (E-307), restart at once (E-1492), "Done." (E-1493), and the small rows of `ISSUES.md` marked "fixed on the branch".
+- Changed, by row: quoted words (E-930, E-1480), private data on other ways out and in voices (E-93, E-1481, E-1482, E-1222), vault (E-444), owner's name (E-301), web search from a server (E-95, E-1483, E-1484), recipients and pasted pictures (E-907, E-1487, E-1488), learned style (E-211), scheduler lanes (E-1489, E-412), model record (E-775, E-1486), files by mail (E-307), restart at once (E-1492), "Done." (E-1493), requests for a file in other words and a formula taken for one (E-492, E-1494), and the small rows of `ISSUES.md` marked "fixed on the branch".
 - The unknown ffmpeg on the server (2026-12-16 entry below): most likely IMPEX's own nightly test run at 03:30, whose picture test needed 1.9 GB (E-1491). The run is gone and the test needs 149 MB. Not proven: the server's log was not read, and the freeze was noticed at 20:30 local, so `self_check` may have started the same tests.
 - Old PRs 9, 29, 32, 40, 42, 83, 135 compared with main: none is needed any more, what was missing from 83 and 135 is here (E-16).
 - Verified: every fixed defect has a test that failed before; mocked, except `docs/evals/web-search-2026-12-22.md` (live from a container), headless Chrome for E-125 and E-872, and `live-verify.ps1` on GitHub's Windows runner. The full run is in the PR.
 - Not verified: PC, server, phone, any keyed provider.
 - For the deploy: a vault opened with its passphrase on this version cannot be opened by an older one, so keep a copy of the file and update PC and server together. A Business OS that is switched on now really searches the web and opens shops' sites (E-1483); in dry run it still sends nothing.
-- Open for the owner or the PC: the rows whose status says so. Next free in this block: E-1494; ADR 0372..0374 are used.
+- Open for the owner or the PC: the rows whose status says so. Next free in this block: E-1495; ADR 0372..0374 are used.
 
 ## 2026-12-22: why the PC's website test still failed with PR 192 (Claude Code, branch claude/project-thread-bbk8rp, draft PR; E-1299, E-1390..E-1392)
 - Why: main 58890260 on the PC: research PASS, website FAIL (18 checks, 52 minutes, the form never tested, the reply said "verified"). Pictures and credits worked.

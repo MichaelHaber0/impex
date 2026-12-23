@@ -30,6 +30,12 @@ a page that does not fit a phone, ended `done`.
 A short answer that asks Michael a question is not nudged and does not end the task incomplete. Independent review (fresh Claude
 subagent, 2026-12-13) found 2 ways the closure rule could close an unfinished send and 15 false-positive phrasings; all fixed with tests.
 
+## Amendment 2026-12-23 (E-492, E-1494)
+The words are read more widely, still without a model call: the program a thing opens in ("something I can open in Excel"), what it is printed
+for, a message without a verb ("slides for Monday"), "turn these into a spreadsheet". What only describes the thing ("an Excel formula", "a job
+application", "a game plan") or is done in another app is no request for a file; before, the right answer to it was sent back twice and called
+unfinished. A wrong reading costs more than a missed one, so the test allows 1 % wrong and 20 % missed on `evals/requests-heldout.txt`.
+
 ## Not done, on purpose
 - No tool opens a generated page in a real browser (the workspace browser reaches https addresses only; `localPorts` in the egress
   policy has no caller). The note says so (E-490). Adding a preview tool is the tools thread's registry, not this change.
