@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyPlanUpdate } from "../../src/brain/plan.ts";
+import { testApp } from "./helpers.ts";
 
 // E-194: one successful tool step of any kind backed one plan step, so a READ backed "Send the update" and the plan said
 // done. A step that names an outward action needs a successful tool step that changes something (not read-only).
@@ -42,11 +43,11 @@ test("E-194: without change counts (a saved plan replayed, older callers) nothin
 });
 
 /** The step was open and is now marked done; the task had this many successful tool steps, of which this many changed something. */
-const accepted = (title: string, okSteps: number, okChanges: number): boolean => {
+const accepted = (title: string, okSteps: number, okChanges: number, sendsHeld = false): boolean => {
   const at = new Map([[title.toLowerCase(), 0]]);
   const open = applyPlanUpdate(undefined, { steps: [step(title, "in_progress")] });
   assert.ok(open.ok, title);
-  return applyPlanUpdate(open.plan, { steps: [step(title, "done", "done")] }, { okSteps, okChanges, openedAt: at, changeOpenedAt: at }).ok;
+  return applyPlanUpdate(open.plan, { steps: [step(title, "done", "done")] }, { okSteps, okChanges, openedAt: at, changeOpenedAt: at, sendsHeld }).ok;
 };
 
 test("E-983: a step that goes to somebody else needs a tool that changes something, whatever word it starts with", () => {
@@ -69,4 +70,21 @@ test("E-983: a step whose result is the answer, or that only sounds like a messa
     "Email validation regex", "Email settings page", "Text analysis of the reviews", "Message format for the API", "Contact Form Handler", "Call Notion to list pages", "Draft an email to Dana", "Check the email from Dana",
     "Find Dana's email", "Read the message from Bob", "Text file with the results", "Ask Michael which file he means", "Send requests to the API",
   ]) assert.equal(accepted(title, 1, 0), true, `${title}: one successful step backs it`);
+});
+
+test("E-983 (review of PR 207): writing a text for somebody is not sending it, and what he wants kept back is not held to a send", async () => {
+  for (const title of [
+    "Write the reply to the landlord", "Write a thank-you note to grandma", "Write an answer to Dana's questions", "Write a short message to the team", "Respond to the customer's complaint in a draft", "Reply to Dana (draft only)",
+  ]) assert.equal(accepted(title, 1, 0), true, title);
+  for (const title of ["Write to Dana", "Write back to Dana", "Reply to the landlord", "Email Bob the report"]) {
+    assert.equal(accepted(title, 3, 0), false, title);
+    assert.equal(accepted(title, 1, 0, true), true, `${title}: he said not to send it`);
+  }
+  assert.equal(accepted("Delete the old files", 3, 0, true), false, "other changes are still held to their own tool");
+  // End to end: "don't send it" was answered with a push to send, and the task ended "incomplete".
+  const plan = (id: string, a: string, b: string) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name: "update_plan", input: { steps: [step("Read the landlord's mail", a, a === "done" ? "read" : undefined), step("Reply to the landlord", b, b === "done" ? "the reply is written" : undefined)] } }] });
+  const script = [plan("a", "in_progress", "pending"), { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "b", name: "get_datetime", input: {} }] }, plan("c", "done", "in_progress"), plan("d", "done", "done"), { reply: "Here is the reply:\n\nHello,\nFriday at 10 suits me." }];
+  const { app } = testApp({ gemini: script, groq: [] });
+  const r = await app.orchestrator.handle(app.orchestrator.createSession(), "Read my landlord's last mail and write me a reply to it. Don't send it.");
+  assert.equal(r.status, "done");
 });

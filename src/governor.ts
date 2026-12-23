@@ -17,7 +17,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized" | "keepsText">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized" | "keepsText" | "marksGuesses">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:

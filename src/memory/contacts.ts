@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
-import { addressSpelledIn } from "../shared/address.ts";
+import { addressSpelledIn, mailboxAddress } from "../shared/address.ts";
 import { sameNumber, writtenNumber } from "../shared/phone-number.ts";
 
 export interface Contact {
@@ -27,7 +27,9 @@ export interface Contact {
    * Bob") never binds to one of these; one stays here until a task of his that read nothing from outside saves it again.
    */
   outsideEmails?: string[];
-  /** The same for phone numbers (E-1205): a text to one of these asks him first and shows the number. */
+  /** Addresses nobody confirmed (E-1487): read off a picture, or out of words that only sound like one. He is asked before one is used. */
+  unsureEmails?: string[];
+  /** Phone numbers from outside text (E-1205): a text to one of these asks him first and shows the number. */
   outsidePhones?: string[];
   links: Array<{ id: string; relation: string }>;
   lastContact?: { at: string; how: string; about: string };
@@ -48,6 +50,8 @@ export interface ContactInput {
   outside?: boolean;
   /** Addresses and phone numbers his own words give in this task: only these lose an outside mark when saved again. Unset: all given. */
   confirmed?: string[];
+  /** Those of `emails` nobody confirmed; the others lose that mark when saved again. */
+  unsure?: string[];
 }
 
 export interface ContactStore {
@@ -60,6 +64,8 @@ export interface ContactStore {
   link(a: string, b: string, relation: string): void;
   /** He said yes to this number: it loses its outside mark. */
   confirmPhone(id: string, number: string): void;
+  /** He said yes to these addresses: whoever has them, they are no longer in question. */
+  confirmEmails(addresses: readonly string[]): void;
   remove(id: string): boolean;
 }
 
@@ -123,6 +129,8 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       const mine = i.confirmed ? given.filter((e) => i.confirmed!.some((x) => low(x) === low(e))) : given;
       const marked = i.outside ? uniq([...(c.outsideEmails ?? []), ...fresh]) : (c.outsideEmails ?? []).filter((x) => !mine.some((e) => low(e) === low(x)));
       if (marked.length) c.outsideEmails = marked; else delete c.outsideEmails;
+      const unsure = [...(c.unsureEmails ?? []).filter((x) => !given.some((e) => low(e) === low(x))), ...given.filter((e) => i.unsure?.some((x) => low(x) === low(e)))];
+      if (unsure.length) c.unsureEmails = unsure; else delete c.unsureEmails;
       c.emails = uniq([...c.emails, ...given]);
       // Phone numbers likewise, except that one his own words give is his in a task that has read outside text too.
       const numbers = uniq(i.phones ?? []).filter((n, at, all) => !holds(all.slice(0, at), n));
@@ -172,6 +180,16 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       touch(c);
       save();
     },
+    confirmEmails(addresses) {
+      const yes = new Set(addresses.map(low));
+      const theirs = contacts.filter((c) => c.unsureEmails?.some((e) => yes.has(low(mailboxAddress(e)))));
+      for (const c of theirs) {
+        const left = c.unsureEmails!.filter((e) => !yes.has(low(mailboxAddress(e))));
+        if (left.length) c.unsureEmails = left; else delete c.unsureEmails;
+        touch(c);
+      }
+      if (theirs.length) save();
+    },
     remove(id) {
       const before = contacts.length;
       contacts = contacts.filter((c) => c.id !== id);
@@ -187,10 +205,11 @@ export function createContactStore(file: string, now: () => number = Date.now, w
 /** One contact, for the model: who, how to reach, links by name, the last contact and the latest notes. */
 export function describeContact(c: Contact, all: Contact[]): string {
   const name = (id: string) => all.find((x) => x.id === id)?.name ?? id;
-  const mark = (value: string, outside: boolean) => (outside ? `${value} (from outside text, not confirmed by Michael)` : value);
+  const mark = (value: string, outside: boolean, unsure = false) => (outside ? `${value} (from outside text, not confirmed by Michael)` : unsure ? `${value} (may be read wrong, not confirmed by Michael)` : value);
+  const among = (list: readonly string[] | undefined, e: string) => (list ?? []).some((x) => low(x) === low(e));
   return [
     `[${c.id}] ${c.name} (${c.kind}${c.role ? `, ${c.role}` : ""}${c.company && c.kind === "person" ? ` at ${c.company}` : ""})`,
-    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => mark(e, (c.outsideEmails ?? []).some((x) => low(x) === low(e)))), ...c.phones.map((n) => mark(n, holds(c.outsidePhones, n)))].join(", ")}` : "",
+    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => mark(e, among(c.outsideEmails, e), among(c.unsureEmails, e))), ...c.phones.map((n) => mark(n, holds(c.outsidePhones, n)))].join(", ")}` : "",
     c.tags.length ? `  tags: ${c.tags.join(", ")}` : "",
     c.links.length ? `  links: ${c.links.map((l) => `${l.relation} ${name(l.id)}`).join("; ")}` : "",
     c.lastContact ? `  last contact: ${c.lastContact.at.slice(0, 10)} by ${c.lastContact.how}: ${c.lastContact.about}` : "",
@@ -221,6 +240,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     group: CONTACTS_GROUP,
     privateOutput: true,
     keepsText: true,
+    marksGuesses: true,
     input: saveInput,
     async run(i, ctx) {
       // A mark from outside text goes only when his own words in this task give the address or number (review 2026-12-16).
@@ -229,7 +249,8 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
         ...(i.emails ?? []).filter((e) => origin.said.some((t) => addressSpelledIn(t, e.trim()))),
         ...(i.phones ?? []).filter((n) => writtenNumber(n, origin.said)),
       ] : undefined;
-      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}) });
+      const unsure = (i.emails ?? []).filter((e) => ctx.isGuess?.(e));
+      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}), ...(unsure.length ? { unsure } : {}) });
       return `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`;
     },
   };
