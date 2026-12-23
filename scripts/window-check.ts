@@ -1,6 +1,7 @@
 // The real desktop window (Electron) with a real IMPEX behind it, step by step (ADR-0381): its old process number given to
-// another program, killed, a wrong setting, its port taken, and what the tray does: restart, open, quit. The unit tests cover the parts;
-// only this sees them together, and in .github/workflows/windows.yml on Windows, the system the owner uses.
+// another program, killed, a wrong setting, its port taken, another port and sign-in code, hanging, and what the tray does: restart,
+// open, quit. The unit tests cover the parts; only this sees them together, and in .github/workflows/windows.yml on Windows, the
+// system the owner uses.
 //
 //   npm run check:window [-- --electron=<the Electron program> --only="<words of one step>"]        on Linux: xvfb-run -a npm run check:window
 //
@@ -9,6 +10,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -29,7 +31,8 @@ const copy = path.join(folder, "app");
 const profile = path.join(folder, "profile");
 const data = path.join(copy, "data");
 const output = path.join(profile, "impex-output.log");
-const token = crypto.randomBytes(24).toString("hex");
+const newCode = () => crypto.randomBytes(24).toString("hex");
+let token = newCode(); // the owner changes it on the way, and the port
 
 /** This checkout as it is on disk (new files too), without what git ignores. */
 function copyCheckout(): void {
@@ -48,9 +51,10 @@ const freePort = () => new Promise<number>((resolve, reject) => {
   s.listen(0, "127.0.0.1", () => { const { port } = s.address() as net.AddressInfo; s.close(() => resolve(port)); });
 });
 
-const [port, inspect] = [await freePort(), await freePort()];
-const base = `http://127.0.0.1:${port}`;
-const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `IMPEX_API_TOKEN=${token}\nIMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_DISCOVER=off\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}`);
+let port = await freePort();
+const inspect = await freePort();
+const base = () => `http://127.0.0.1:${port}`;
+const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_DISCOVER=off\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}`);
 const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 
 let theWindow: ChildProcess | undefined;
@@ -83,15 +87,17 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
 
 let ask: (code: string) => Promise<unknown> = async () => undefined;
 let letGo = () => {};
-const healthy = async () => { try { return (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } };
+const healthy = async () => { try { return (await fetch(`${base()}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } };
 /** Clicks an entry of the tray's menu. */
 const tray = (label: string) => ask(`const item = menus.flatMap((m) => m.items).find((i) => i.label.startsWith(${JSON.stringify(label)})); if (!item) throw new Error("no such entry in the tray"); item.click();`);
 /** What is on the screen: "app", or the words of the waiting page. */
 async function screen(): Promise<string> {
   const url = String(await ask('return electron.BrowserWindow.getAllWindows()[0]?.webContents.getURL() ?? "";'));
-  if (url.startsWith(base)) return "app";
+  if (url.startsWith(base())) return "app";
   return decodeURIComponent(url.slice(url.indexOf(",") + 1)).replace(/<style>.*?<\/style>/s, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
+/** The page can ask IMPEX with the sign-in code it has, and shows no form that asks for one. */
+const signedIn = async () => (await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('fetch("/v1/state", { headers: { authorization: "Bearer " + localStorage.getItem("impex.token") } }).then((r) => r.status + (document.querySelector(".login") ? " and a sign-in form" : ""), (e) => e.message)');`).catch(() => "")) === "200";
 /** IMPEX's process number, from its lock. */
 function impex(): number | undefined {
   try { return (JSON.parse(fs.readFileSync(path.join(data, "impex.lock"), "utf8")) as { pid: number }).pid; } catch { return undefined; }
@@ -136,6 +142,18 @@ const steps: Array<[string, () => Promise<string>]> = [
     return `up after ${s} s, the other program was left alone`;
   }],
   ["killed", async () => `back after ${await back(60, kill())} s`],
+  ["a link in the app that only begins like IMPEX's address", async () => {
+    const elsewhere = http.createServer((_q, r) => r.end("not IMPEX"));
+    await new Promise<void>((r) => elsewhere.listen(0, "127.0.0.1", () => r()));
+    const link = `${base()}@127.0.0.1:${(elsewhere.address() as net.AddressInfo).port}/`;
+    try {
+      await ask("globalThis.browser = []; electron.shell.openExternal = async (url) => { browser.push(url); };");
+      await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(${JSON.stringify(`window.open(${JSON.stringify(link)}); location.href = ${JSON.stringify(link)}; 0`)}, true);`);
+      await until("the link went to the browser, twice", 10, async () => ((await ask("return browser;")) as string[]).filter((u) => u === link).length === 2);
+      expect((await ask("return electron.BrowserWindow.getAllWindows().length;")) === 1 && (await screen()) === "app", "a page from elsewhere is open in IMPEX's window");
+      return "opened in the browser, not in IMPEX's window";
+    } finally { elsewhere.close(); }
+  }],
   ["a wrong setting", async () => {
     settings("IMPEX_AUTONOMY=sometimes\n");
     kill();
@@ -154,12 +172,14 @@ const steps: Array<[string, () => Promise<string>]> = [
     await until("this code is known as good", 100, () => fs.existsSync(path.join(data, "self-heal", "last-good.stamp")));
     const failures = count("start_failed");
     kill();
-    const holder = net.createServer((c) => c.destroy());
+    const callers = new Set<net.Socket>();
+    const holder = net.createServer((c) => { callers.add(c.on("error", () => {})); }); // takes every call and answers none
     while (!(await new Promise<boolean>((r) => { holder.once("error", () => r(false)).listen(port, "127.0.0.1", () => r(true)); }))) await sleep(100);
     const updated = path.join(copy, "src", "cli", "app.ts");
     fs.appendFileSync(updated, "// an update\n");
     await until("two failed starts", 150, () => count("start_failed") >= failures + 2); // two in ten minutes is what self-heal acts on
     expect(fs.readFileSync(updated, "utf8").endsWith("// an update\n"), "the update was undone: self-heal took a taken port for broken code");
+    for (const c of callers) c.destroy();
     await new Promise((r) => holder.close(r));
     return `the update stayed, up ${await back(100)} s after the port was free`;
   }],
@@ -181,6 +201,29 @@ const steps: Array<[string, () => Promise<string>]> = [
     await until("the window is open again", 10, async () => Boolean(await visible()));
     return `back after ${s} s, the window stayed closed until "Open IMPEX"`;
   }],
+  ["another port and another sign-in code in .env, then \"Restart IMPEX\"", async () => {
+    const [old, page] = [impex(), `${await screen()}, ${await signedIn()}`];
+    expect(page === "app, true", `before that: ${page}`);
+    [port, token] = [await freePort(), newCode()];
+    settings();
+    await tray("Restart IMPEX");
+    const s = await back(100, old);
+    await until("the page is signed in", 20, signedIn);
+    await until("the restart helper is done", 60, () => /restart over: up/.test(fs.readFileSync(path.join(data, "relaunch-last.log"), "utf8")));
+    return `the app is at the new address after ${s} s, signed in`;
+  }],
+  ["its sign-in code deleted from .env, and killed", async () => {
+    token = "";
+    settings();
+    const s = await back(130, kill()); // the restart helper started this one: the window gives it a minute
+    return `back after ${s} s with a code of its own making, signed in ${await until("the page is signed in", 30, signedIn)} s later`;
+  }],
+  ...(WINDOWS ? [] : [["it hangs, then \"Restart IMPEX\"", async () => { // a program cannot be stopped in its tracks like this on Windows
+    const old = impex()!;
+    process.kill(old, "SIGSTOP");
+    await tray("Restart IMPEX");
+    return `back after ${await back(60, old)} s`;
+  }] as [string, () => Promise<string>]]),
   ...(WINDOWS ? [["\"Start with Windows\" in the tray", async () => {
     const on = () => ask("return electron.app.getLoginItemSettings().launchItems.some((i) => i.enabled);");
     expect(!(await on()), "it is on already");

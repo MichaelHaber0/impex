@@ -11,30 +11,41 @@ import path from "node:path";
 import { relaunch, type RelaunchDeps } from "../../src/cli/relaunch.ts";
 
 interface Shown { state: string; why?: string }
-interface Keeper { now(): Promise<unknown>; stop(): void }
+interface Keeper { now(): Promise<unknown>; again(): Promise<boolean>; stop(): void }
 interface KeeperModule {
   createKeeper(o: {
-    healthy: () => Promise<boolean>; start: () => EventEmitter; restarting?: () => boolean; why?: () => string;
-    show?: (s: Shown) => void; tell?: (why: string) => void; wait: (fn: () => void, ms: number) => unknown; cancel: (t: unknown) => void;
+    healthy: () => Promise<boolean>; start: () => EventEmitter; restarting?: () => boolean; why?: () => string; runs?: () => boolean;
+    show?: (s: Shown) => void; tell?: (why: string) => void; wait: (fn: () => void, ms: number) => unknown; cancel: (t: unknown) => void; clock?: () => number;
   }): Keeper;
-  createOutput(file: string): { open(now?: Date): number | "ignore"; lastWords(): string };
+  createOutput(file: string): { open(now?: Date): number | "ignore"; lastWords(): string; runs(): boolean };
   helperAtWork(file: string, now?: number): boolean;
+  nodeProgram(named: string | undefined, there?: (file: string) => boolean): string;
   RETRY_MS: readonly number[];
 }
-const { createKeeper, createOutput, helperAtWork, RETRY_MS } = createRequire(import.meta.url)("../../src/desktop/electron/keeper.cjs") as KeeperModule;
+const { createKeeper, createOutput, helperAtWork, nodeProgram, RETRY_MS } = createRequire(import.meta.url)("../../src/desktop/electron/keeper.cjs") as KeeperModule;
 
-/** A pretend PC: a clock that moves when told, one IMPEX that answers when `answers` says so, and the starts that were made. */
-function pc(o: { restarting?: () => boolean } = {}) {
+/**
+ * A pretend PC: a clock that moves when told, one IMPEX that answers when `answers` says so, and the starts that were made.
+ * `asking`: how long the window waits for an answer before it takes that for a no.
+ */
+function pc(o: { restarting?: () => boolean; asking?: number } = {}) {
   let t = 0;
   const timers: Array<{ at: number; fn: () => void }> = [];
-  const starts: Array<{ at: number; child: EventEmitter }> = [];
+  const starts: Array<{ at: number; child: EventEmitter & { kill(signal: string): boolean }; killed?: string }> = [];
   const shown: Array<Shown & { at: number }> = [];
   const told: string[] = [];
-  const world = { answers: false, why: "" };
+  const world = { answers: false, why: "", runs: false };
   const keeper = createKeeper({
-    healthy: async () => world.answers,
-    start: () => { const child = new EventEmitter(); starts.push({ at: t, child }); return child; },
+    healthy: () => (o.asking && !world.answers ? new Promise((done) => void timers.push({ at: t + o.asking!, fn: () => done(false) })) : Promise.resolve(world.answers)),
+    start: () => {
+      const child = Object.assign(new EventEmitter(), { kill: (signal: string) => { mine.killed = signal; queueMicrotask(() => child.emit("exit", null, signal)); return true; } });
+      const mine: (typeof starts)[number] = { at: t, child };
+      starts.push(mine);
+      return child;
+    },
     why: () => world.why,
+    runs: () => world.runs,
+    clock: () => t,
     show: (s) => void shown.push({ ...s, at: t }),
     tell: (why) => void told.push(why),
     ...(o.restarting ? { restarting: o.restarting } : {}),
@@ -43,7 +54,7 @@ function pc(o: { restarting?: () => boolean } = {}) {
   });
   const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
   return {
-    world, starts, shown, told, keeper, settle,
+    world, starts, shown, told, keeper, settle, now: () => t,
     /** Let `ms` pass, timer by timer. */
     async pass(ms: number) {
       const end = t + ms;
@@ -59,6 +70,8 @@ function pc(o: { restarting?: () => boolean } = {}) {
       }
       t = end;
     },
+    /** The PC sleeps: the clock goes on, nothing else does. */
+    sleeps(ms: number) { t += ms; for (const timer of timers) timer.at += ms; },
     /** The newest start ends. */
     async ends(code: number | null) { starts.at(-1)!.child.emit("exit", code); await settle(); },
     last: () => shown.at(-1),
@@ -234,6 +247,130 @@ test("the helper is at work from its first line to its last, as the real helper 
   assert.equal(helperAtWork(file, Date.now() + 121_000), false);
 });
 
+test("E-1710: a start that ends while the window is still asking is followed by the whole wait, not by the next start at once", async () => {
+  const p = pc({ asking: 1_500 }); // the port takes the question and says nothing: what an IMPEX that hangs does
+  void p.keeper.now();
+  await p.pass(1_600);
+  for (const ms of [...RETRY_MS, RETRY_MS.at(-1)!]) {
+    const n = p.starts.length;
+    await p.pass(1_000); // the window asks from half a second after the start on
+    await p.ends(1);
+    await p.pass(ms - 100);
+    assert.equal(p.starts.length, n, `not before ${ms} ms`);
+    await p.pass(1_800);
+    assert.equal(p.starts.length, n + 1, `again after ${ms} ms and one more question`);
+  }
+  await p.pass(1_000);
+  await p.ends(1);
+  const n = p.starts.length;
+  void p.keeper.now(); // the owner clicks the icon while that question is still open
+  await p.pass(2_500);
+  assert.equal(p.starts.length, n + 1, "a click does not wait a minute");
+  await p.pass(1_000);
+  void p.keeper.now();
+  await p.pass(30_000);
+  assert.equal(p.starts.length, n + 1, "and never makes two of them");
+});
+
+test("E-1719: a start that never answers is ended after five minutes and tried again, each time with more patience; the owner hears of it", async () => {
+  for (const asking of [undefined, 1_500]) { // nothing at the port at all, or something that takes the question and never answers it
+    const p = pc(asking ? { asking } : {});
+    void p.keeper.now();
+    await p.pass(1_600);
+    for (const minutes of [5, 10, 15]) {
+      const n = p.starts.length;
+      await p.pass(p.starts.at(-1)!.at + minutes * 60_000 - 3_000 - p.now());
+      assert.deepEqual([p.starts.length, p.starts.at(-1)!.killed], [n, undefined], `not before ${minutes} minutes`);
+      await p.pass(6_000);
+      assert.equal(p.starts[n - 1]!.killed, "SIGKILL");
+      assert.match(p.shown.findLast((s) => s.state === "failed")?.why ?? "", new RegExp(`did not answer for ${minutes} minutes`));
+      await p.pass(20_000);
+      assert.equal(p.starts.length, n + 1, "and started again");
+    }
+    assert.equal(p.told.length, 1);
+    assert.match(p.told[0]!, /did not answer for 15 minutes/);
+    p.world.answers = true;
+    await p.pass(2_000);
+    assert.equal(p.last()?.state, "up");
+  }
+});
+
+test("E-1719: an IMPEX that says itself that it runs is not ended because this window cannot reach it", async () => {
+  const p = pc();
+  p.world.runs = true;
+  await p.keeper.now();
+  await p.pass(3 * 3_600_000);
+  assert.deepEqual([p.starts.length, p.starts[0]!.killed], [1, undefined], "it may be working for the phone");
+  assert.equal(p.last()?.state, "slow");
+  assert.match(p.last()?.why ?? "", /runs/);
+});
+
+test("E-1719: an IMPEX that has stopped answering for a quarter of an hour is ended and started again; a PC that slept is no silence", async () => {
+  const p = pc();
+  await p.keeper.now();
+  p.world.answers = true;
+  await p.pass(60_000);
+  p.world.answers = false;
+  await p.pass(14 * 60_000);
+  assert.equal(p.starts[0]!.killed, undefined, "it may be busy with one long piece of work");
+  p.world.answers = true;
+  await p.pass(20_000);
+  p.world.answers = false;
+  await p.pass(60_000);
+  p.sleeps(8 * 3_600_000);
+  await p.pass(5 * 60_000);
+  assert.equal(p.starts[0]!.killed, undefined, "one answer in between, and a night asleep");
+  await p.pass(10 * 60_000);
+  assert.equal(p.starts[0]!.killed, "SIGKILL");
+  assert.match(p.shown.findLast((s) => s.state === "down")?.why ?? "", /did not answer for 15 minutes/);
+  await p.pass(5_000);
+  assert.equal(p.starts.length, 2);
+});
+
+test("E-1725: a restart that IMPEX itself does not take: the window ends the one it started, and never one it did not start", async () => {
+  const p = pc();
+  await p.keeper.now();
+  p.world.answers = true;
+  await p.pass(60_000);
+  p.world.answers = false; // it hangs
+  assert.equal(await p.keeper.again(), true);
+  await p.pass(3_000);
+  assert.deepEqual([p.starts[0]!.killed, p.starts.length], ["SIGKILL", 2]);
+
+  const gone = pc();
+  gone.world.answers = true;
+  await gone.keeper.now();
+  gone.world.answers = false; // another program had started it, and it is gone
+  assert.equal(await gone.keeper.again(), true);
+  assert.equal(gone.starts.length, 1, "started at once");
+
+  const other = pc();
+  other.world.answers = true;
+  await other.keeper.now();
+  assert.equal(await other.keeper.again(), false, "it answers, and is not this window's to end");
+  assert.equal(other.starts.length, 0);
+});
+
+test("E-1724: the owner is told when IMPEX breaks again and again with minutes of running in between, at most every six hours", async () => {
+  const p = pc();
+  await p.keeper.now();
+  const breaksAfter = async (ms: number) => { p.world.answers = true; await p.pass(ms); p.world.answers = false; await p.ends(1); await p.pass(5_000); };
+  p.world.why = "TypeError: x is not a function";
+  await breaksAfter(6 * 60_000);
+  await breaksAfter(6 * 60_000);
+  assert.deepEqual(p.told, [], "twice");
+  await breaksAfter(6 * 60_000);
+  assert.deepEqual(p.told, ["TypeError: x is not a function"], "three times within the hour");
+  for (let i = 0; i < 50; i++) await breaksAfter(6 * 60_000);
+  assert.equal(p.told.length, 1, "five hours later");
+  for (let i = 0; i < 50; i++) await breaksAfter(6 * 60_000);
+  assert.equal(p.told.length, 2);
+  const rarely = pc();
+  await rarely.keeper.now();
+  for (let i = 0; i < 10; i++) { rarely.world.answers = true; await rarely.pass(40 * 60_000); rarely.world.answers = false; await rarely.ends(1); await rarely.pass(5_000); }
+  assert.deepEqual(rarely.told, [], "it comes back by itself each time");
+});
+
 test("a click on the icon tries at once instead of waiting out the pause", async () => {
   const p = pc();
   await p.keeper.now();
@@ -253,14 +390,51 @@ test("after Quit nothing is started any more", async () => {
   assert.equal(p.starts.length, 1);
 });
 
-test("a start that cannot even be made (no such program) counts as one that failed", async () => {
+test("a start that cannot even be made (no such program) counts as one that failed, and the window says so (E-1714)", async () => {
   const p = pc();
   await p.keeper.now();
-  p.starts[0]!.child.emit("error", new Error("spawn node ENOENT"));
+  p.starts[0]!.child.emit("error", new Error("spawn C:\\gone\\node.exe ENOENT"));
   await p.settle();
   assert.equal(p.last()?.state, "failed");
+  assert.match(p.last()?.why ?? "", /C:\\gone\\node\.exe/, "nothing was printed: the reason is the error itself");
   await p.pass(RETRY_MS[0]! + 100);
   assert.equal(p.starts.length, 2);
+  p.world.why = "The disk is full.";
+  await p.ends(1);
+  assert.equal(p.last()?.why, "The disk is full.", "what IMPEX says itself counts more, and the old reason is gone");
+  const shown: Shown[] = [];
+  const thrown = createKeeper({ healthy: async () => false, start: () => { throw new Error("spawn EPERM"); }, show: (s) => void shown.push(s), wait: () => 0, cancel: () => {} });
+  await thrown.now();
+  assert.match(shown.at(-1)?.why ?? "", /spawn EPERM/);
+});
+
+test("E-1717: whatever goes wrong while the window shows or tells something, IMPEX is still started", async () => {
+  const timers: Array<() => void> = [];
+  const children: EventEmitter[] = [];
+  const keeper = createKeeper({
+    healthy: async () => false, start: () => { const c = new EventEmitter(); children.push(c); return c; },
+    show: () => { throw new Error("Object has been destroyed"); }, tell: () => { throw new Error("no notifications here"); },
+    wait: (fn) => timers.push(fn), cancel: () => {},
+  });
+  await keeper.now();
+  for (let i = 1; i <= 5; i++) {
+    assert.equal(children.length, i);
+    children.at(-1)!.emit("exit", 1);
+    timers.at(-1)!();
+    await new Promise((r) => setImmediate(r));
+  }
+});
+
+test("E-1714: IMPEX is started with the Node program the shortcut names while it is there, else with the installed one", () => {
+  const gone = () => false;
+  const there = () => true;
+  const file = path.resolve("node-24.12.0", "node.exe");
+  assert.equal(nodeProgram(file, there), file);
+  assert.equal(nodeProgram(file, gone), "node", "an update of Node removed it");
+  assert.equal(nodeProgram("node", gone), "node");
+  assert.equal(nodeProgram("node24", gone), "node24", "a name is looked up by the system");
+  assert.equal(nodeProgram(undefined, there), "node");
+  assert.equal(nodeProgram(process.execPath), process.execPath);
 });
 
 test("what IMPEX prints is kept, run after run, in a file that stays small; its last words are the newest run's", () => {
@@ -306,6 +480,18 @@ test("the last words say what went wrong, not the lines around it", () => {
     "file:///C:/impex-core/src/cli/app.ts:5", 'import { guarded } from "../self/guard.ts";', "         ^^^^^^^",
     "SyntaxError: The requested module '../self/guard.ts' does not provide an export named 'guarded'", "    at ModuleJob._instantiate (node:internal/modules/esm/module_job:180:21)", "", "Node.js v24.24.0", "",
   ].join("\n")), "SyntaxError: The requested module '../self/guard.ts' does not provide an export named 'guarded'");
+});
+
+test("E-1726: after a kill the window gives no line of an IMPEX that ran well as the reason", () => {
+  const out = createOutput(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-window-")), "impex-output.log"));
+  const says = (text: string) => { const fd = out.open() as number; fs.writeSync(fd, text); fs.closeSync(fd); return [out.lastWords(), out.runs()]; };
+  const up = "MCP: browser (32 tools)\nIMPEX is running: HTTP API on http://127.0.0.1:7791; background goals. Ctrl+C to stop.\nHTTP API: the chat website is at http://127.0.0.1:7791/.\n";
+  assert.deepEqual(says("! No free model key yet: IMPEX runs on open endpoints.\nMCP: browser (32 tools)\n"), ["", false], "ended while it started: a remark is no reason");
+  assert.deepEqual(says(up), ["", true], "ended from outside");
+  assert.deepEqual(says(`${up}\n! No free model key yet: IMPEX runs on open endpoints.\n`), ["", true]);
+  assert.deepEqual(says(`${up}TypeError: x is not a function\n    at a (file:///C:/impex-core/src/app.ts:2:9)\nIMPEX stopped: an error nobody caught (unhandledRejection).\n`), ["TypeError: x is not a function", true]);
+  assert.deepEqual(says(`${up}TypeError: long ago\n${"! something happened\n".repeat(1_000)}`), ["", true], "an error it lived with");
+  assert.deepEqual(says(`${up}${"x".repeat(300_000)}\n`), ["", true], "a long run whose beginning is out of sight");
 });
 
 test("a file that cannot be written never stops the start, and says so instead of quoting an older run", { skip: process.platform === "win32" && "no /dev/full" }, () => {
