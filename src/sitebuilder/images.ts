@@ -11,7 +11,7 @@ import type { Tool, ToolContext } from "../tools/registry.ts";
 import type { Workspace } from "../workspace/store.ts";
 import { cleanRelative } from "../workspace/paths.ts";
 import { MAX_WORDS, phraseProblem } from "./picture-words.ts";
-import { placeholderIn } from "./spec.ts";
+import { placeholderIn } from "./unfinished.ts";
 
 export const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
 /**

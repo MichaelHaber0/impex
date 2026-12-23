@@ -4,7 +4,8 @@
 // text come back as plain errors the model fixes, so they never reach a page.
 import { z } from "zod";
 import { attributesIn, formTargets } from "./markup.ts";
-import { ownersWords, type OwnersWords } from "./owner-words.ts";
+import { ownersWords } from "./owner-words.ts";
+import { unfinished } from "./unfinished.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const slugRe = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -155,17 +156,6 @@ export type Spec = SiteSpec | AppSpec;
 
 // ------------------------------------------------------------------ checks that need the whole spec
 
-/** Text that is not finished, and (marked `fact`) a made-up fact, which may stand in a section that is shown as sample content.
- * A `reserved` one can be nobody's. */
-const PLACEHOLDERS: Array<[RegExp, string, ("fact" | "reserved")?]> = [
-  [/\blorem ipsum\b|\bdolor sit amet\b/i, "Lorem ipsum"],
-  [/\[(?:insert|your|company|client|name|address|phone|email|business)[^\]\n]{0,40}\]/i, "a bracketed field such as [Your name]"],
-  [/\b(?:your|company|business) (?:name|text|tagline|logo|address) here\b|\binsert (?:text|content|image|logo|copy) here\b|\bplaceholder\b/i, "placeholder wording"],
-  [/\b(?:123 main st|1234 main street|555-?(?:01\d\d|1234|0100))\b/i, "an invented address or phone number", "fact"],
-  [/\b(?:john|jane) (?:doe|smith)\b/i, "an invented person (John Doe)", "fact"],
-  [/\bexample\.(?:com|org|net)\b/i, "an example.com address", "reserved"],
-  [/\b(?:xxx[- ]xxx|000[- ]0000|\(?555\)? ?555)/i, "an invented phone number", "fact"],
-];
 /** A number that is an example, not a line: the reserved fictional 555-01xx range, a 555 exchange, a counted run of digits. */
 export const inventedPhone = (phone: string): boolean => {
   const d = phone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
@@ -179,22 +169,6 @@ export const exampleDomain = (email: string): boolean => /@/.test(email) && exam
 /** An address nobody can own, given as a real one. Not `.test`: that is a staging address, and what the tests use for a real one. */
 const nobodysHost = (host: string): boolean => exampleHost(host) && !/\.test$/i.test(host.trim());
 export const nobodysEmail = (email: string): boolean => /@/.test(email) && nobodysHost(email.slice(email.lastIndexOf("@") + 1));
-/** What markup shows or reads out: its text and the words of its alt, title, label and hint attributes. The names of attributes and classes are not on the page (E-1416). */
-const shown = (s: string): string => s.replace(/<!--[^]*?-->/g, " ").replace(/<[a-z/](?:"[^"]*"|'[^']*'|[^'"<>])*>/gi, (tag) => ` ${[...tag.matchAll(/\s(?:alt|title|aria-label|placeholder|value)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => m[1] ?? m[2]).join(" ")} `);
-/** Everything unfinished or made up in a text. A made-up fact counts in an address of the markup too (mailto:hello@example.com), but not
- * in the hint of a field. What the owner said is no invention: a Jane Smith at 123 Main St exists (E-1414). */
-const unfinished = (s: string, owner?: OwnersWords): Array<{ what: string; fact: boolean; words: string }> => {
-  const text = shown(s), facts = s.replace(/\splaceholder\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ");
-  return PLACEHOLDERS.flatMap(([re, what, fact]) => {
-    const from = fact ? facts : text;
-    const m = [...from.matchAll(new RegExp(re, "gi"))].find(([words]) => fact !== "fact" || !(owner?.has(words) || owner?.phone(words)));
-    return m ? [{ what, fact: fact !== undefined, words: from.slice(Math.max(0, m.index - 20), m.index + m[0].length + 30).replace(/\s+/g, " ").trim() }] : [];
-  });
-};
-export const placeholderIn = (s: string): string | undefined => unfinished(s)[0]?.what;
-/** The made-up fact a text holds, when nothing else in it is unfinished. */
-export const inventedFact = (s: string, owner?: OwnersWords): string | undefined => { const hits = unfinished(s, owner); return hits.length && hits.every((h) => h.fact) ? hits[0]!.what : undefined; };
-
 /** Every string the spec shows a visitor, with where it is. */
 function* strings(v: unknown, at: string): Generator<[string, string]> {
   if (typeof v === "string") yield [at, v];
@@ -339,12 +313,11 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
     else if (o.fileExists && !o.fileExists(img.src)) add(at, `Picture ${img.src} does not exist in the site folder. Save it there first (workspace_write or an image tool) or leave the picture out.`);
     if (!img.alt.trim() && !/(?:^|\.)(?:decor\w*|bg|background)\b/i.test(at)) add(at, `Picture ${img.src} has no alt text. Say what it shows (empty alt only for pure decoration).`);
   }
-  // Placeholder text, outside sections marked as sample.
+  // Unfinished text, outside sections marked as sample. What a form asks and hints is a question to the visitor.
   for (const [at, s] of strings(spec, "")) {
-    const inSample = [...sampleAt].some((p) => at.startsWith(p));
-    if (inSample) continue;
-    const found = unfinished(s, owner).find((x) => !x.fact || !at.endsWith(".hint"));
-    if (found) add(at, `${found.what} ("${found.words}"). Use the owner's real facts, or mark the section sample: true.`);
+    if (at.includes(".fields[") || [...sampleAt].some((p) => at.startsWith(p))) continue;
+    const found = unfinished(s, owner)[0];
+    if (found) add(at, `${found.what} ("${found.words}"). ${!at.includes(".sections[") ? "Write what belongs there." : found.kind ? "Use the owner's real facts, or mark the section sample: true." : "Write the real text; where only the owner knows it, mark the section sample: true."}`);
   }
   return out;
 }

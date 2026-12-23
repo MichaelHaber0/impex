@@ -5,7 +5,8 @@
 // model has to settle: unfinished text, unsafe markup, a link to nowhere, a fact with no source on a real address.
 import { fold, ownersWords, type OwnersWords } from "./owner-words.ts";
 import { tidyMarkup } from "./markup.ts";
-import { exampleEndpoint, exampleHost, inventedFact, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
+import { inventedFact, unfinished } from "./unfinished.ts";
+import { exampleEndpoint, exampleHost, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
@@ -837,6 +838,15 @@ function honest(spec: Spec, said: string): string[] {
       else { out.push(`contact: ${fake.map((f) => `"${k[f]}"`).join(" and ") || `"${k.email}"`} looks made up, so all contact details are shown as sample content. Give the real ones with source "owner" or "research".`); k.source = "sample"; delete k.sourceUrl; }
     } else if (!vouched && !real) { out.push(`contact.source ${k.source ? `"${k.source}" has no sourceUrl` : "is missing"}, so the contact details are shown as sample content. If the owner gave them, correct contact.source to "owner".`); k.source = "sample"; }
   }
+  // A line the site can do without does not stop the build when it is unfinished.
+  const line = (o: Record<string, unknown> | undefined, k: string, at: string) => {
+    const hit = o && typeof o[k] === "string" ? unfinished(o[k], owner)[0] : undefined;
+    if (hit) { out.push(`${at}: ${hit.what} ("${short(hit.words, 50)}") was left out. Send the real words, if there are any.`); delete o![k]; }
+  };
+  line(spec, "tagline", "tagline");
+  line(spec, "description", "description");
+  line(spec.footer, "text", "footer.text");
+  if (spec.kind === "site") spec.pages.forEach((p, pi) => line(p, "description", `pages.${pi}.description`));
   if (spec.kind === "site") spec.pages.forEach((p, pi) => p.sections.forEach((s, si) => {
     if (s.sample) return;
     if (unconnected(spec, s)) { s.sample = true; return; } // the answer names every such form by itself
@@ -850,7 +860,7 @@ function honest(spec: Spec, said: string): string[] {
 function factIn(v: unknown, owner?: OwnersWords): { what: string; text: string } | undefined {
   if (typeof v === "string") { const what = inventedFact(v, owner); return what ? { what, text: v } : undefined; }
   if (!v || typeof v !== "object") return undefined;
-  for (const [k, x] of Object.entries(v)) { if (/^(?:type|href|src|id|layout|style|hint)$/.test(k)) continue; const hit = factIn(x, owner); if (hit) return hit; }
+  for (const [k, x] of Object.entries(v)) { if (/^(?:type|href|src|id|layout|style|fields)$/.test(k)) continue; const hit = factIn(x, owner); if (hit) return hit; }
   return undefined;
 }
 

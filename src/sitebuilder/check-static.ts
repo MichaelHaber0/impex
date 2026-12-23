@@ -3,11 +3,12 @@
 // (layout at a width, rendered contrast, console errors, a clicked flow) is in check-browser.ts and flows.ts.
 import fs from "node:fs";
 import path from "node:path";
-import { byTag, closest, describe, parseHtml, textOf, type Doc, type El } from "./html.ts";
+import { byTag, closest, describe, linesOf, parseHtml, textOf, type Doc, type El } from "./html.ts";
 import { Findings, type Finding } from "./findings.ts";
 import { KIND_BY_ID } from "./kinds.ts";
 import { CREDITS_FILE, parseCredits } from "./images.ts";
-import { exampleEndpoint, nobodysEmail, placeholderIn, scriptUrl } from "./spec.ts";
+import { exampleEndpoint, nobodysEmail, scriptUrl } from "./spec.ts";
+import { unfinished } from "./unfinished.ts";
 
 export interface SiteFiles {
   root: string;
@@ -185,9 +186,9 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     for (const h of heads) { const n = Number(HEADING.exec(h.tag)![1]); if (prev && n > prev + 1) here({ id: "heading-skip", severity: "minor", category: "a11y", message: `Heading level jumps from h${prev} to h${n}.`, where: describe(h), fix: "Do not skip levels; restyle with CSS instead." }); prev = n; if (!textOf(h)) here({ id: "heading-empty", severity: "minor", category: "a11y", message: "An empty heading.", where: describe(h), fix: "Remove it or give it text." }); }
     if (visible.length < 120 && !noindex && !isApp) here({ id: "page-thin", severity: "major", category: "content", message: `The page holds only ${visible.length} characters of text.`, fix: "Add the real content: a page nobody can read is not a page." });
     // Contact details the spec declared sample are marked by the builder; the page already says "Sample content" (E-899).
-    const ph = placeholderIn(body ? textOf(body, undefined, true) : visible);
-    if (ph) here({ id: "placeholder-text", severity: "major", category: "content", message: `The page shows ${ph}.`, fix: "Replace it with the real text, or remove the section." });
-    if (/\bcoming soon\b|\bunder construction\b|\bTODO\b|\bTBD\b|\bfoo bar\b/i.test(visible)) here({ id: "unfinished-text", severity: "minor", category: "content", message: "The page says it is unfinished (coming soon, under construction, TODO).", fix: "Finish it or remove the part." });
+    const words = unfinished(body ? linesOf(body) : visible), ph = words.find((w) => w.kind !== "open"), open = words.find((w) => w.kind === "open");
+    if (ph) here({ id: "placeholder-text", severity: "major", category: "content", message: `The page shows ${ph.what} ("${ph.words.slice(0, 80)}").`, fix: "Replace it with the real text, or remove the section." });
+    if (open) here({ id: "unfinished-text", severity: "minor", category: "content", message: `The page shows ${open.what} ("${open.words.slice(0, 80)}").`, fix: "Finish it or remove the part." });
 
     // --- images
     for (const im of byTag(doc, "img")) {

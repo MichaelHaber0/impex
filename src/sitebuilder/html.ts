@@ -77,6 +77,17 @@ export function textOf(el: El, skip = new Set(["script", "style", "noscript", "t
   return out.replace(/\s+/g, " ").trim();
 }
 
+const INLINE = new Set("a abbr b bdi bdo cite code data dfn em font i kbd mark q s samp small span strong sub sup time u var wbr".split(" "));
+/** The visible text with a line for each block: a sentence stays whole, whatever is bold in it. Parts shown as samples are left out. */
+export function linesOf(el: El): string {
+  let out = "";
+  for (const c of el.children) {
+    if (typeof c === "string") out += c.replace(/\s+/g, " ");
+    else if (!/^(?:script|style|noscript|template|title|head)$/.test(c.tag) && c.attrs.hidden === undefined && c.attrs["aria-hidden"] !== "true" && c.attrs["data-impex-sample"] === undefined) out += INLINE.has(c.tag) ? linesOf(c) : `\n${linesOf(c)}\n`;
+  }
+  return out;
+}
+
 export function closest(el: El, tag: string): El | null {
   for (let p: El | null = el.parent; p; p = p.parent) if (p.tag === tag) return p;
   return null;
