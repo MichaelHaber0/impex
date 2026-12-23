@@ -21,7 +21,7 @@ test("a plain question's tool specs carry no long regex patterns and stay inside
   for (const t of req.tools ?? []) walk(t, t.name);
   assert.deepEqual(long, [], "a date-time regex is validated by the server; the model needs only its format");
   const chars = JSON.stringify(req.tools ?? []).length;
-  assert.ok(chars <= 14_400, `the tool specs are ${chars} characters (budget 14,400, up 100 for the two groups of ADR-0270 and ADR-0273; was 18,070)`);
+  assert.ok(chars <= 14_450, `the tool specs are ${chars} characters (budget 14,450: up 100 for the two groups of ADR-0270 and ADR-0273, 50 for the one of ADR-0384; was 18,070)`);
   assert.ok(req.system.length <= 4_800, `the system prompt is ${req.system.length} characters`);
 });
 

@@ -10,7 +10,7 @@ const MAX_ZIP_RATIO = 100;
 
 export type AttachmentKind =
   | "pdf" | "png" | "jpeg" | "gif" | "webp" | "heic" | "mp4" | "mov" | "m4a" | "mp3" | "wav" | "caf"
-  | "docx" | "xlsx" | "pptx" | "zip" | "text" | "unknown";
+  | "docx" | "xlsx" | "pptx" | "zip" | "shortcut" | "text" | "unknown";
 
 export interface InspectedAttachment {
   ok: boolean;
@@ -33,7 +33,7 @@ const MEDIA: Record<AttachmentKind, [string, string]> = {
   docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
   xlsx: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"],
   pptx: ["application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"],
-  zip: ["application/zip", ".zip"], text: ["text/plain", ".txt"], unknown: ["application/octet-stream", ".bin"],
+  zip: ["application/zip", ".zip"], shortcut: ["application/octet-stream", ".shortcut"], text: ["text/plain", ".txt"], unknown: ["application/octet-stream", ".bin"],
 };
 const TEXT_EXT = /\.(?:txt|md|csv|tsv|json|jsonl|xml|ya?ml|toml|ini|log|html?|css|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|ps1|sql|r|lua|ics|vcf)$/i;
 
@@ -107,6 +107,8 @@ function sniff(b: Buffer, declaredName: string): AttachmentKind {
     }
     return "zip";
   }
+  // An iPhone shortcut (ADR-0384): signed (an Apple archive that is signed, not encrypted), or the plain property list inside one.
+  if (starts(b, [0x41, 0x45, 0x41, 0x31, 0, 0, 0, 0]) || (ascii(b, 0, "bplist00") && b.includes("WFWorkflowActions"))) return "shortcut";
   if (isText(b) && (TEXT_EXT.test(declaredName) || b.length > 0)) return "text";
   return "unknown";
 }

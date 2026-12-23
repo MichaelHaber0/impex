@@ -54,6 +54,8 @@ export interface Tool<I = unknown> {
   input: z.ZodType<I>;
   /** JSON Schema to show the model instead of one derived from `input` (e.g. an MCP server's own schema). */
   jsonSchema?: Record<string, unknown>;
+  /** What a model with a small window is told instead of the first sentence, when that is not enough to use the tool (ADR-0384). */
+  brief?: { description: string; jsonSchema: Record<string, unknown> };
   /** Raise the risk for particular inputs (e.g. a memory write that is a standing instruction). */
   riskFor?(input: I): Risk;
   /**
@@ -97,6 +99,8 @@ export interface Tool<I = unknown> {
    * task's model requests go only to providers whose terms rule out training and human review (S-02).
    */
   privateOutput?: boolean;
+  /** Narrows `privateOutput` by input: false when the result of this call shows nothing the call did not say itself (E-1463). */
+  privateFor?(input: I): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
@@ -104,8 +108,9 @@ export interface Tool<I = unknown> {
   /** A worked example of the input (JSON text), shown only after a call with invalid input, never in the always-sent spec (E-1031). */
   inputExample?: string;
   /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out).
-   *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed. */
-  askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string> }): boolean;
+   *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed.
+   *  `shownLinks`: links of pages read in this task, as listed; for readers without cookies or sign-in only (E-1469). */
+  askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string>; shownLinks?: ReadonlySet<string> }): boolean;
   /**
    * The tool operates the controls of a UI (browser clicks, key presses). Once the task has read untrusted text, a call is
    * still the user's own request when it carries nothing but what he said and names no sending or destroying control he did
@@ -134,19 +139,35 @@ export interface Tool<I = unknown> {
   settle?(input: I, ctx: ToolContext): Promise<Settled>;
 }
 
+/** Whether what this call returns is private business data (S-02): the tool's mark, narrowed by the input; in doubt it is. */
+export function resultIsPrivate(tool: Tool | undefined, input: unknown): boolean {
+  if (tool?.privateOutput !== true) return false;
+  try {
+    return tool.privateFor?.(input) !== false;
+  } catch {
+    return true;
+  }
+}
+
 export type Settled = "done" | "not_done" | { unknown: true; retryInMs?: number };
 
 /** Structured tool output. `urls`: links the tool vouches for (search-engine result URLs), never scraped from text. */
 export interface ToolOutput {
   text: string;
   urls?: string[];
+  /** Links of the page this result shows, as they are listed in it. The page chose them, so they are never `urls` (E-1469). */
+  links?: string[];
   source?: { url: string; retrievedAt: string; publishedAt?: string; lastModified?: string; ageSeconds?: number };
   artifact?: { name: string; path: string };
+  /** The tool's own words for the person (how to add the file, what to paste), put under the answer as they stand unless it has them; a later card of the same name replaces it (ADR-0384). */
+  card?: { name: string; text: string };
   /** Pictures for the model to look at (a screenshot). Dropped, with a note, for models that cannot see. */
   images?: ImagePart[];
   /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
    *  stopped early). The text still goes to the model; the step is recorded as failed, not as a success (audit P1). */
   failed?: boolean;
+  /** Whether this very result shows private data, for a tool marked `privateOutput` that knows (E-1477). Left out: `resultIsPrivate`. */
+  private?: boolean;
 }
 
 export interface ToolResult {
@@ -159,9 +180,12 @@ export interface ToolResult {
   /** The call was refused for its input before it acted: its schema failed, or the tool threw `NotAttempted` (E-96). */
   rejected?: boolean;
   urls?: string[];
+  links?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
+  card?: ToolOutput["card"];
   images?: ImagePart[];
+  private?: boolean;
 }
 
 export interface ToolGroup {
@@ -439,7 +463,10 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     rebuild();
   }
   function rebuild(): void {
-    specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
+    specs = [...map.values()].map((t) => {
+      const short: ToolSpec | undefined = t.brief && { name: t.name, description: t.brief.description, inputSchema: t.brief.jsonSchema, brief: () => short! };
+      return { name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input), ...(short ? { brief: () => short } : {}) };
+    });
   }
   add(tools);
 
@@ -582,7 +609,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.card ? { card: out.card } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

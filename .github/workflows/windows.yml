@@ -22,6 +22,15 @@ on:
       - "src/shell/**"
       - "src/cli/relaunch.ts"
       - "src/setup/**"
+      # How IMPEX starts, ends and comes back, and its window (ADR-0381): seen on Windows before the owner's PC sees it.
+      - "src/desktop/**"
+      - "src/self/**"
+      - "src/shared/running.ts"
+      - "src/cli/app.ts"
+      - "src/cli/boot.ts"
+      - "src/cli/last-words.ts"
+      - "scripts/window-check.ts"
+      - "test/unit/start-and-end.test.ts"
       - "src/config/env-file.ts"
       - "src/shared/json-store.ts"
       - "test/unit/json-store.test.ts"
@@ -65,3 +74,22 @@ jobs:
       - run: npm ci --no-audit --no-fund
       # The test summary (counts, skips, failures) is the Windows baseline E-06 asks for.
       - run: npm run check
+
+  # The real window with a real IMPEX behind it (ADR-0381): an old process number in use again, killed, a wrong setting, its
+  # port taken after an update, its own restart, the window quit. Electron's program is downloaded here, and the clock is not
+  # on UTC, so a start time read in local time cannot pass by luck.
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - run: tzutil /s "Eastern Standard Time"
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node --import ./test/temp-sandbox.ts --test test/unit/start-and-end.test.ts
+      - run: npm run check:window
+        if: ${{ !cancelled() }}

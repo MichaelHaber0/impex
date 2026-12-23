@@ -2,27 +2,47 @@
 // connection the conversation layer keeps open, with one difference: a message stays in the inbox until its answer is
 // written to the outbound ledger, and is marked started only when a turn really begins. So a run that was killed is
 // exact about what it leaves behind: messages it had not started are answered by the next run, and only the ones a turn
-// had begun with are reported to the person, never run twice (E-1164).
+// had begun with are reported to the person, never run twice (E-1164). A message no free model could answer goes back in,
+// held until a time (E-1443). What the person wrote is sealed from the moment it is recorded (E-1783).
 import type { DatabaseSync } from "node:sqlite";
 import { RECEIPT_TABLES, RETENTION_MS, receiptDigest, type PhotonWork } from "../photon/receipts.ts";
+import type { Waited } from "./limits.ts";
+import { seal, unseal } from "./seal.ts";
 
-export interface InboxRow { id: number; work: PhotonWork }
+/** `waited`: it was held before. */
+export interface InboxRow { id: number; work: PhotonWork; waited?: Waited }
+/** A message that stays in the inbox after its turn: held `until` then, or (absent) as it was. `failed`: every model failed on it. `vision`: only a model that sees pictures can answer it. */
+export interface Kept { until?: number; failed?: boolean; vision?: boolean }
 
 const PRUNE_EVERY_MS = 10 * 60_000;
+/** What stands in the row beside the sealed message, in the person's place: for a version that cannot open it (one from before, after a move back). */
+const UNREADABLE = "(My last message was lost in an update of IMPEX. Ask me to send it again.)";
 
-export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now) {
+export function createPublicInbox(db: DatabaseSync, key: Buffer, now: () => number = Date.now) {
   db.exec(RECEIPT_TABLES);
   const columns = (db.prepare("PRAGMA table_info(photon_inbox)").all() as { name: string }[]).map((c) => c.name);
   if (!columns.includes("claimed_at")) db.exec("ALTER TABLE photon_inbox ADD COLUMN claimed_at INTEGER");
   // How often a run began to fetch this message's file: a file that keeps killing the process is given up (E-1163).
   if (!columns.includes("tries")) db.exec("ALTER TABLE photon_inbox ADD COLUMN tries INTEGER NOT NULL DEFAULT 0");
+  // Held until then (0: it was, and may be answered now), and how often every model failed on it.
+  if (!columns.includes("held_until")) db.exec("ALTER TABLE photon_inbox ADD COLUMN held_until INTEGER; ALTER TABLE photon_inbox ADD COLUMN fails INTEGER NOT NULL DEFAULT 0");
+  if (!columns.includes("vision")) db.exec("ALTER TABLE photon_inbox ADD COLUMN vision INTEGER NOT NULL DEFAULT 0");
+  const OPEN = "claimed_at IS NULL AND COALESCE(held_until, 0) = 0", HELD = "claimed_at IS NULL AND held_until > 0";
   let pruned = -Infinity;
 
   function together<T>(fn: () => T): T {
     db.exec("BEGIN IMMEDIATE");
     try { const out = fn(); db.exec("COMMIT"); return out; } catch (e) { db.exec("ROLLBACK"); throw e; }
   }
-  const parse = (r: Record<string, unknown>): InboxRow => ({ id: Number(r.id), work: JSON.parse(String(r.payload)) as PhotonWork });
+  const place = (work: { chat: string; messageId: string }) => `inbox:${work.chat}:${work.messageId}`;
+  const close = (work: PhotonWork) => JSON.stringify({ chat: work.chat, messageId: work.messageId, content: { type: "text", text: UNREADABLE }, sealed: seal(key, work, place(work)) });
+  const open = (payload: string): PhotonWork => {
+    const { sealed, ...work } = JSON.parse(payload) as PhotonWork & { sealed?: string };
+    if (sealed === undefined) return work; // written by an older version
+    try { return unseal<PhotonWork>(key, sealed, place(work)); } catch { return work; } // the person is asked for it: a row nobody can read would hold up the chat
+  };
+  const parse = (r: Record<string, unknown>): InboxRow => ({ id: Number(r.id), work: open(String(r.payload)),
+    ...(r.held_until === null ? {} : { waited: { since: Number(r.received_at), times: Number(r.fails) } }) });
   const each = (sql: string, ids: readonly number[], chat: string) => { const s = db.prepare(sql); for (const id of ids) s.run(id, chat); };
 
   return {
@@ -42,17 +62,17 @@ export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now
         also();
         const fresh = db.prepare("INSERT OR IGNORE INTO photon_receipts VALUES (?, ?, ?)")
           .run(receiptDigest([scope, eventId]), receiptDigest([scope, messageId]), at).changes === 1;
-        if (fresh) db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, JSON.stringify(work), at);
+        if (fresh) db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, close(work), at);
         return fresh;
       });
     },
     /** Chats with messages nobody has started, the longest waiting first. */
     chats(): string[] {
-      return (db.prepare("SELECT chat FROM photon_inbox WHERE claimed_at IS NULL GROUP BY chat ORDER BY MIN(id)").all() as { chat: string }[]).map((r) => r.chat);
+      return (db.prepare(`SELECT chat FROM photon_inbox WHERE ${OPEN} GROUP BY chat ORDER BY MIN(id)`).all() as { chat: string }[]).map((r) => r.chat);
     },
     /** A chat's messages that no turn has started, oldest first. */
     waiting(chat: string): InboxRow[] {
-      return (db.prepare("SELECT id, payload FROM photon_inbox WHERE chat = ? AND claimed_at IS NULL ORDER BY id").all(chat) as Record<string, unknown>[]).map(parse);
+      return (db.prepare(`SELECT id, payload, received_at, held_until, fails FROM photon_inbox WHERE chat = ? AND ${OPEN} ORDER BY id`).all(chat) as Record<string, unknown>[]).map(parse);
     },
     /** A turn begins with these messages: from here on a killed run does not run them again. */
     start(chat: string, ids: readonly number[]): void {
@@ -61,6 +81,23 @@ export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now
     },
     /** These messages are settled (answered, refused or dropped). Call it inside the transaction that writes the answer, where there is one. */
     done(chat: string, ids: readonly number[]): void { each("DELETE FROM photon_inbox WHERE id = ? AND chat = ?", ids, chat); },
+    /** These messages stay: nobody could answer them, or they are to be read together with the ones held before them. Their files were read and the process lives, so that is no try against them (E-1781). */
+    keep(chat: string, ids: readonly number[], k: Kept): void {
+      const s = db.prepare("UPDATE photon_inbox SET claimed_at = NULL, tries = 0, held_until = COALESCE(?, held_until), fails = fails + ?, vision = MAX(vision, ?) WHERE id = ? AND chat = ?");
+      for (const id of ids) s.run(k.until === undefined ? null : Math.ceil(k.until), k.failed ? 1 : 0, k.vision ? 1 : 0, id, chat);
+    },
+    /** How many messages are held, of one chat or in all. */
+    held(chat?: string): number { return Number(db.prepare(`SELECT COUNT(*) n FROM photon_inbox WHERE ${HELD} AND chat = COALESCE(?, chat)`).get(chat ?? null)!.n); },
+    /** Whether one of a chat's held messages waits for a model that sees pictures. */
+    needsVision(chat: string): boolean { return db.prepare(`SELECT 1 FROM photon_inbox WHERE ${HELD} AND chat = ? AND vision = 1`).get(chat) !== undefined; },
+    /** Chats whose held messages are to be looked at now, the longest waiting first, with the time of their oldest one. */
+    due(limit: number): { chat: string; since: number }[] {
+      return db.prepare(`SELECT chat, MIN(received_at) since FROM photon_inbox WHERE ${HELD} GROUP BY chat HAVING MIN(held_until) <= ? ORDER BY since LIMIT ?`).all(now(), limit)
+        .map((r) => ({ chat: String(r.chat), since: Number(r.since) }));
+    },
+    /** A chat's held messages are to be answered now (no time given), or looked at again then. */
+    wake(chat: string, again = 0): void { db.prepare(`UPDATE photon_inbox SET held_until = ? WHERE chat = ? AND ${HELD}`).run(Math.ceil(again), chat); },
+    dropHeld(chat: string): number { return Number(db.prepare(`DELETE FROM photon_inbox WHERE chat = ? AND ${HELD}`).run(chat).changes); },
     /** Counts one more try at fetching this message's file, and returns how many there were before. */
     tried(chat: string, id: number): number {
       const row = db.prepare("UPDATE photon_inbox SET tries = tries + 1 WHERE id = ? AND chat = ? RETURNING tries").get(id, chat) as { tries: number } | undefined;

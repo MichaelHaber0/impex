@@ -116,6 +116,8 @@ export interface Config {
   pcControl: boolean;
   /** `recall` also shows notes about other parts of the owner's work that share a name with what it found (ADR-0259). Off by default. */
   crossProjectLinks: boolean;
+  /** Where the iPhone shortcuts IMPEX makes are signed, or "off" (ADR-0384). */
+  shortcutSigner: string;
   /** Reflection after tasks, the improve-yourself skill and self-written tools (ADR-0019): IMPEX_SELF_IMPROVE=on. */
   selfImprove: boolean;
   logLevel: LogLevel;
@@ -182,6 +184,7 @@ const FIELDS = {
   IMPEX_STT_MODEL: z.string().min(1).max(100),
   IMPEX_TTS_MODEL: z.string().min(1).max(100),
   IMPEX_CALENDAR_ICS: z.string().regex(/^https:\/\/\S+$/),
+  IMPEX_SHORTCUT_SIGNER: z.string().regex(/^(?:https:\/\/\S+|off)$/),
   IMPEX_NTFY_TOPIC: z.string().regex(/^[\w-]{12,64}$/),
   IMPEX_QUIET_HOURS: z.string().regex(/^\d{1,2}(?::\d{2})?\s*-\s*\d{1,2}(?::\d{2})?$/),
   IMPEX_KEYLESS: onOff,
@@ -343,6 +346,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const autonomy = read("IMPEX_AUTONOMY");
   const pcControl = read("IMPEX_PC_CONTROL") === "on";
   const crossProjectLinks = read("IMPEX_CROSS_PROJECT_LINKS") === "on";
+  const shortcutSigner = read("IMPEX_SHORTCUT_SIGNER");
   const selfImprove = read("IMPEX_SELF_IMPROVE") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS");
   const autoContinueMax = read("IMPEX_AUTO_CONTINUE"); // in practice: keep going until done (no "Continue")
@@ -497,6 +501,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     compactChars,
     pcControl,
     crossProjectLinks,
+    shortcutSigner,
     selfImprove,
     logLevel,
     warnings: Object.freeze(warnings) as string[],

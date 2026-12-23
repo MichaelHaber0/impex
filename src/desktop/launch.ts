@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { electronExecutable } from "../pet/launcher.ts";
+import { cleanEnv } from "../self/restart.ts";
 
 export const DESKTOP_APP_DIR = path.resolve(import.meta.dirname, "electron");
 
@@ -29,14 +30,18 @@ export function appBrowser(env: NodeJS.ProcessEnv = process.env, exists: (p: str
   return undefined;
 }
 
+/** The environment the desktop app gets: not what IMPEX read from .env, or the app would start IMPEX with those values whatever .env says later (E-1728). */
+export function windowEnv(): NodeJS.ProcessEnv {
+  const { ELECTRON_RUN_AS_NODE: _node, ...env } = cleanEnv(); // Electron must start as an app, not as node
+  return env;
+}
+
 /** Shows IMPEX: the desktop app, or a browser window on `port` with `token` after "#" (never sent anywhere). */
 export function openImpexWindow(port: number, token: string, o: { wake?: boolean } = {}): void {
   const desktop = process.env.IMPEX_DESKTOP_APP === "off" ? undefined : desktopCommand({ wake: o.wake === true });
   let child;
   if (desktop) {
-    const env = { ...process.env };
-    delete env.ELECTRON_RUN_AS_NODE; // Electron must start as an app, not as node
-    child = spawn(desktop.file, desktop.args, { detached: true, stdio: "ignore", windowsHide: false, env });
+    child = spawn(desktop.file, desktop.args, { detached: true, stdio: "ignore", windowsHide: false, env: windowEnv() });
   } else {
     const url = `http://127.0.0.1:${port}/#token=${token}${o.wake ? "&wake=1" : ""}`;
     const browser = appBrowser();

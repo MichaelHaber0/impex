@@ -3,6 +3,7 @@ import { renameRetry } from "../../shared/fs-retry.ts";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { readCsvRecords } from "../../business-os/csv.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Tool } from "../registry.ts";
 
@@ -15,13 +16,15 @@ const mime = {
   csv: "text/csv; charset=utf-8",
 };
 const fileName = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
+/** The name of a file IMPEX made, as people write it: letters of any language, spaces and apostrophes (a shortcut is called what its file is, ADR-0384), nothing that means something in a path, a link or a header. */
+const storedName = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} '._-]{0,79}$/u;
 export const ARTIFACT_PATH = /^\/v1\/artifacts\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
 const stored = z.object({ name: z.string().regex(fileName), content: z.string() }).strict();
 const input = z.object({
   name: z.string().regex(fileName).describe("Download filename, including its extension."),
   format,
-  content: z.string().max(MAX_BYTES).optional().describe("File content for txt, md or json."),
-  rows: z.array(z.array(z.string().max(8192)).min(1).max(100)).min(1).max(1000).optional().describe("Rows, including the header, for csv."),
+  content: z.string().max(MAX_BYTES).optional().describe("The file's text (also CSV text)."),
+  rows: z.array(z.array(z.string().max(8192)).min(1).max(100)).min(1).max(1000).optional().describe("For csv, instead of content: rows, header first."),
 }).strict();
 
 function directory(dataDir: string) {
@@ -29,7 +32,7 @@ function directory(dataDir: string) {
 }
 
 const binMeta = z.object({
-  name: z.string().regex(fileName),
+  name: z.string().regex(storedName),
   contentType: z.string().max(200),
   bytes: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -43,7 +46,7 @@ export const MAX_BINARY_ARTIFACT = 20 * 1024 * 1024;
 
 /** Store any file (binary too) with its owner tenant and a receipt (ADR-0093). Read back and compared before it is reported. */
 export function storeArtifact(dataDir: string, a: { name: string; bytes: Buffer; contentType: string; tenant: string; workspace?: string; validation?: string; now?: number }): { id: string; path: string; meta: StoredArtifact } {
-  if (!fileName.test(a.name)) throw new Error("Artifact names use letters, digits, dot, dash and underscore (max 80).");
+  if (!storedName.test(a.name)) throw new Error("The name of a file uses letters, digits, spaces, apostrophes, dots, dashes and underscores (max 80).");
   if (a.bytes.length > MAX_BINARY_ARTIFACT) throw new Error("The file is larger than the 20 MB artifact limit.");
   const dir = directory(dataDir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -87,6 +90,13 @@ export function readArtifact(dataDir: string, id: string, tenant = "owner") {
   };
 }
 
+/** The header a file downloads under: a name outside plain ASCII also goes as RFC 6266 wants it, since a header takes nothing else. */
+export function downloadHeader(name: string): string {
+  const plain = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  const full = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${plain}"${plain === name ? "" : `; filename*=UTF-8''${full}`}`;
+}
+
 function csvCell(value: string) {
   const safe = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(value) ? "'" + value : value;
   return '"' + safe.replaceAll('"', '""') + '"';
@@ -104,9 +114,11 @@ export function createArtifactTool(dataDir: string): Tool<z.infer<typeof input>>
       if (!args.name.toLowerCase().endsWith("." + args.format)) throw new NotAttempted("The filename extension must match the format.");
       let content: string;
       if (args.format === "csv") {
-        const rows = args.rows;
-        if (args.content !== undefined || !rows || rows.some((row) => row.length !== rows[0]!.length)) {
-          throw new NotAttempted("CSV needs rows with a consistent column count and no separate content.");
+        if (args.content !== undefined && args.rows) throw new NotAttempted("Give the table once: as rows or as CSV text in content, not both.");
+        let rows = args.rows;
+        if (args.content !== undefined) try { rows = readCsvRecords(args.content).map((r) => r.cells); } catch (e) { throw new NotAttempted(`The content is not valid CSV: ${e instanceof Error ? e.message : String(e)}`); }
+        if (!rows?.length || rows.some((row) => row.length !== rows[0]!.length)) {
+          throw new NotAttempted('CSV needs rows (or CSV text) with a consistent column count. In CSV text a cell with a comma in it needs quotes: "1,200.00".');
         }
         content = rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
       } else {

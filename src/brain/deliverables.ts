@@ -7,8 +7,9 @@
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
 import { codeGate } from "./evidence.ts";
+import { asksForShortcut } from "../shortcuts/asked.ts";
 
-export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app";
+export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app" | "shortcut";
 
 export interface Deliverable {
   kind: DeliverableKind;
@@ -73,9 +74,14 @@ const FORMAT_EXTS: Array<[RegExp, string[]]> = [
   [/\b(?:powerpoint|pptx)\b/i, ["pptx"]],
 ];
 
+/** An iPhone shortcut (ADR-0384). It comes before the kinds above: "a tip calculator shortcut" is no app, "a PDF shortcut" no document. */
+const SHORTCUT: Deliverable = { kind: "shortcut", label: "an iPhone shortcut", exts: ["shortcut"], requiresFile: true,
+  finished: "make_shortcut made it (group shortcuts), it does the whole job, and it asks only for what changes each time" };
+
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {
   const text = objective.slice(0, 4000);
+  if (asksForShortcut(text)) return [SHORTCUT];
   if (QUESTION_LEAD.test(text) && !/\b(?:please|can you|could you)\b/i.test(text.slice(0, 40))) return [];
   const out: Deliverable[] = [];
   for (const k of KINDS) {
@@ -95,6 +101,34 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     out.push({ kind: "app", label: k.label, exts: k.exts, requiresFile: true, finished: k.finished });
   }
   // "a pdf of the spreadsheet": the file kind that is named last is the thing made; keep it simple: both kinds stay requested.
+  return out;
+}
+
+/** The tools that make each kind, the best one first; `with`: tools the best one is no use without. */
+const MAKERS: Record<DeliverableKind, { tools: readonly string[]; with?: readonly string[] }> = {
+  document: { tools: ["write_document", "workspace_make"] },
+  spreadsheet: { tools: ["data_table", "workspace_make"] },
+  presentation: { tools: ["workspace_make"] },
+  website: { tools: ["site_build", "workspace_write"], with: ["workspace_write", "web_go"] },
+  app: { tools: ["workspace_write", "write_code"] },
+  shortcut: { tools: ["make_shortcut"] },
+};
+
+/**
+ * The tool groups to load for a file he asks for when none of the `loaded` ones can make it (E-1466). The word lists of
+ * the groups (intent.ts) want "make a presentation": "make a 5-slide presentation" loaded nothing, and the models said
+ * truthfully that they had no tool for it. What recognises the request here also names what makes it.
+ */
+export function makerGroups(objective: string, loaded: readonly string[], groups: ReadonlyArray<{ name: string; tools: readonly string[] }>): string[] {
+  const out: string[] = [];
+  const groupOf = (tool: string) => groups.find((g) => g.tools.includes(tool))?.name;
+  for (const d of requestedDeliverables(objective).filter((x) => x.requiresFile)) {
+    const maker = MAKERS[d.kind];
+    const can = maker.tools.map(groupOf).filter((g) => g !== undefined);
+    if (!can.length || can.some((g) => loaded.includes(g) || out.includes(g))) continue;
+    const best = [can[0]!, ...(groupOf(maker.tools[0]!) === can[0] ? (maker.with ?? []).map(groupOf) : [])];
+    for (const g of best) if (g !== undefined && !loaded.includes(g) && !out.includes(g)) out.push(g);
+  }
   return out;
 }
 
@@ -284,6 +318,12 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
 /** What the task's record shows about each requested deliverable. `canMake`: whether this setup has a tool that makes files. */
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).map((d): DeliverableStatus => {
+    if (d.kind === "shortcut") {
+      const made = steps.some((s) => s.ok && s.tool === "make_shortcut"); // the tool opened the signed file again and compared it
+      return { deliverable: d, made, checked: made ? ["the finished file was opened again and holds the checked plan"] : [], fixes: [],
+        problems: made || !canMake ? [] : ["make_shortcut made no iPhone shortcut (steps to build by hand are not one)"],
+        unchecked: made || canMake ? [] : ["it was not made: this setup has no tool that makes shortcuts"] };
+    }
     // An "app" that is a script, bot or command-line tool is not a site: the builder's record applies only to a web app.
     const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app") || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
     const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
@@ -346,6 +386,10 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
 export function deliverableNudge(statuses: readonly DeliverableStatus[]): string | undefined {
   const problems = statuses.flatMap((s) => [...s.problems, ...s.fixes.map((f) => `found in what was made: ${f}`)]);
   if (!problems.length) return undefined;
+  if (statuses.every((s) => s.deliverable.kind === "shortcut")) {
+    return `[IMPEX verifier - automatic check, not a message from Michael] The request is for an iPhone shortcut, and the record of this task shows: ${problems.join("; ")}. ` +
+      "Call make_shortcut now with the whole plan (load_tools group shortcuts if you do not see it), decide the details yourself, put right what it reports, then give the answer again. If it cannot be made, say plainly why.";
+  }
   return "[IMPEX verifier - automatic check, not a message from Michael] The request is for a finished file or program, and the record of this task shows: " +
     problems.join("; ") + ". Make or fix it now with the file tools (a workspace_make for a Word, PDF, Excel or PowerPoint file; workspace_write for a page or code), then give the answer again with the real file name. " +
     "If it cannot be made (no tool, no data), say plainly what is missing instead.";

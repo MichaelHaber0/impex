@@ -7,7 +7,8 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
 import { webTools, type WebTurn } from "./web.ts";
 
-export const RESEARCH_LIMITS = { queries: 4, pages: 6, perQuery: 2, pageChars: 2200, deadlineMs: 120_000 };
+/** Five pages of this size fit what a turn keeps of a result (16,000 characters): six with their links did not (E-1627). */
+export const RESEARCH_LIMITS = { queries: 4, pages: 5, perQuery: 3, pageChars: 2_900, deadlineMs: 120_000 };
 
 /** The planner's answer, made safe: one query per line, numbering stripped, deduplicated, capped. */
 export function parsePlan(text: string, question: string): string[] {
@@ -44,19 +45,20 @@ export function researchTool(turn: WebTurn, plan: (question: string, signal: Abo
       const sources: { url: string; text: string }[] = [];
       const seen = new Set<string>();
       const notes: string[] = [];
-      for (const q of queries) {
+      for (const [i, q] of queries.entries()) {
         if (signal.aborted || sources.length >= RESEARCH_LIMITS.pages) break;
+        const share = Math.min(RESEARCH_LIMITS.perQuery, Math.ceil((RESEARCH_LIMITS.pages - sources.length) / (queries.length - i))); // the last search gets a page too
         let urls: string[] = [];
-        try { const r = await web.search.run({ query: q }, c); urls = typeof r === "string" ? [] : r.urls ?? []; } catch (e) { notes.push(`Search "${q}" failed: ${(e as Error).message.slice(0, 160)}`); continue; }
+        try { urls = (await web.find({ query: q }, c)).urls; } catch (e) { notes.push(`Search "${q}" failed: ${(e as Error).message.slice(0, 160)}`); continue; }
         let taken = 0;
         for (const u of urls) {
-          if (taken >= RESEARCH_LIMITS.perQuery || sources.length >= RESEARCH_LIMITS.pages || signal.aborted) break;
+          if (taken >= share || signal.aborted) break;
           let host: string;
           try { host = new URL(u).host; } catch { continue; }
           if (seen.has(host)) continue; // distinct sites give a fairer picture than three pages of one
           seen.add(host);
           try {
-            const page = await web.pageText(u, c, RESEARCH_LIMITS.pageChars);
+            const page = await web.pageText(u, c, { chars: RESEARCH_LIMITS.pageChars, find: `${q} ${question}` });
             if (page.failed) continue;
             sources.push({ url: page.href, text: page.text });
             taken++;
@@ -67,7 +69,7 @@ export function researchTool(turn: WebTurn, plan: (question: string, signal: Abo
       if (!sources.length) {
         return { text: `Research found no readable pages (${queries.length} searches). ${notes.join(" ")} Tell the user plainly and answer from what you know, saying it is not checked against the web.`, failed: true };
       }
-      const pack = turn.wrap("research", sources.map((s, i) => `[${i + 1}] ${s.url}\n${s.text}`).join("\n\n"));
+      const pack = turn.wrap("research", sources.map((s) => `[${turn.number(s.url)}] ${s.url}\n${s.text}`).join("\n\n"));
       return {
         text: `Searched: ${queries.map((q) => `"${q}"`).join(", ")}. Read ${sources.length} pages.${notes.length ? ` ${notes.join(" ")}` : ""}\nCite sources as [n] with their URL. Say what you could not verify.\n\n${pack}`,
         urls: sources.map((s) => s.url),

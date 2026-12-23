@@ -5,6 +5,7 @@
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { asksForShortcut } from "../shortcuts/asked.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -53,17 +54,34 @@ const did = (step: { tool: string; input: unknown }): string => {
 const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
 const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
-export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
+// A shortcut he asked for was made (ADR-0384): it may be called "Log Payment" or "Morning Alarm" and will text or remind him when he
+// runs it. Its name is no claim; that what it does has already happened is one.
+const MAKES_SHORTCUT = "make_shortcut";
+const ITS_WORDS = /\b(?:short ?cuts?|automations?)\b/i;
+const HANDED_OVER = /^sent\s+(?:you\s+)?(?:the|an?|your|it|this|that|both)\b(?=.*\b(?:short ?cuts?|automations?|files?)\b)(?!.*\bto\s+(?:him|her|them|my|the|your|everyone|[A-Z]))/;
+function withoutItsName(answer: string, steps: readonly { tool: string; input: unknown }[]): string {
+  let text = answer;
+  for (const s of steps) {
+    const name = s.tool === MAKES_SHORTCUT ? (s.input as { name?: unknown } | undefined)?.name : undefined;
+    if (typeof name === "string" && name.trim().length > 1) text = text.replace(new RegExp(name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "the shortcut");
+  }
+  return text;
+}
+
+export function missingActionEvidence(said: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
+  const answer = withoutItsName(said, successfulSteps);
+  const shortcutMade = successfulSteps.some((s) => s.tool === MAKES_SHORTCUT);
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
   const has = (tool: RegExp) => successfulSteps.some((step) => tool.test(did(step)));
   for (const match of answer.matchAll(firstPerson)) {
     // Only classify affirmative action clauses. General prose is not an execution receipt.
     if (!/^(?:sent|emailed|scheduled|set|remembered|saved|booked|reserved|deployed)\b/i.test(match[1]!)) continue;
+    if (shortcutMade && HANDED_OVER.test(match[1]!)) continue;
     for (const { claim, tool } of actionPatterns) {
       if (claim.test(match[1]!) && !has(tool)) return true;
     }
   }
-  if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK)) return true;
+  if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK) && !(shortcutMade && ITS_WORDS.test(answer))) return true;
   if (/\bemail (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
   if (/\bmessage (?:was |has been )?sent\b/i.test(answer) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
@@ -105,6 +123,8 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
 
 /** The request names an action (email, message, reminder, booking, deploy) that no successful tool did in this task. */
 export function askedActionUndone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  // "A shortcut that texts Mom" asks for no text now: held against the task, a weak model would send one (ADR-0384).
+  if (asksForShortcut(objective) || successfulSteps.some((s) => s.tool === MAKES_SHORTCUT)) return false;
   return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
@@ -174,8 +194,9 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
 }
 
 export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
-  for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
+  for (const sentence of withoutItsName(answer, successfulSteps).split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
+    if (ITS_WORDS.test(sentence) && successfulSteps.some((s) => s.tool === MAKES_SHORTCUT)) continue;
     for (const kind of claimedKinds(sentence)) {
       if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(did(s)) || FILE_WORK.test(s.tool)))) return true;
     }
@@ -194,6 +215,52 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
   const expected = receipts[0]!.output.trim().split(" = ").at(-1)!;
   if (!scalarNumber.test(expected)) return false;
   return Number(actual.replaceAll(",", "")) !== Number(expected.replaceAll(",", ""));
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** Full names in either case, short ones only with a capital ("the sun may" is no date). The first three letters name the entry. */
+const DAY_NAME = "((?:[Ss]un|[Mm]on|[Tt]ues|[Ww]ednes|[Tt]hurs|[Ff]ri|[Ss]atur)day\\b|(?:Sun|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat)\\b\\.?)";
+const MONTH_NAME = `((?:${MONTHS.map((m) => `[${m[0]}${m[0]!.toLowerCase()}]${m.slice(1)}`).join("|")})\\b|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?)`;
+const TO = "[ \\t]{0,3}(?:[\u2013\u2014/&,-]|to\\b|and\\b|or\\b|through\\b|until\\b)[ \\t]{0,3}"; // between the ends of a range, or two of a list
+const DAY_NUMBER = `(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?(?!${TO.replace(",", "")}\\d{1,2}(?!\\d))`;
+const YEAR = "(?:,?[ \\t]{1,3}(\\d{4})(?!\\d))?";
+const MONTH_FIRST = new RegExp(`${MONTH_NAME}[ \\t]{1,3}${DAY_NUMBER}${YEAR}`, "g");
+const DAY_FIRST = new RegExp(`(?<!\\d)${DAY_NUMBER}(?:[ \\t]{1,3}of)?[ \\t]{1,3}${MONTH_NAME}${YEAR}`, "g");
+const ISO_DATE = /(?<![\w-])(\d{4})-(\d\d)-(\d\d)(?![\w-])/g;
+const BESIDE = "[ \\t,(|:*_\u2013\u2014-]{1,8}"; // "Friday, ", "**Friday** (", "| Friday | "
+const DATED = "\u27e6(\\d*)-(\\d+)-(\\d+)\u27e7"; // a date found, in one form for all of them
+const DAY_THEN_DATE = new RegExp(`(?<!${DAY_NAME}${TO})${DAY_NAME}${BESIDE}(?:the )?${DATED}`, "g");
+const DATE_THEN_DAY = new RegExp(`${DATED}(?:${BESIDE}|[ \\t]{1,3}(?:is|was|falls on|fell on|will be)[ \\t]{1,3}(?:on[ \\t]{1,3})?(?:an?[ \\t]{1,3})?)${DAY_NAME}(?!${TO}${DAY_NAME})(?!${BESIDE}(?:the )?${DATED})`, "g");
+
+/**
+ * The first weekday in an answer that is not its date's own ("Friday, December 23, 2026" is a Wednesday, E-1603). Only a
+ * weekday written right beside its date counts, never one end of a range. A date without a year may be of any year the
+ * answer names, else it is the one nearest to today. The words returned are the calendar's, none of the model's.
+ */
+export function wrongWeekday(answer: string, now: number): { date: string; is: string; not: string; yearNamed: boolean } | undefined {
+  const at = (names: readonly string[], word: string) => names.findIndex((n) => n.slice(0, 3).toLowerCase() === word.slice(0, 3).toLowerCase());
+  const mark = (year: string | undefined, month: number, day: string) => `\u27e6${year ?? ""}-${month}-${day}\u27e7`;
+  const text = answer
+    .replace(ISO_DATE, (_, y: string, m: string, d: string) => mark(y, Number(m), d))
+    .replace(MONTH_FIRST, (_, m: string, d: string, y?: string) => mark(y, at(MONTHS, m) + 1, d))
+    .replace(DAY_FIRST, (_, d: string, m: string, y?: string) => mark(y, at(MONTHS, m) + 1, d));
+  const named = [...answer.matchAll(/(?<!\d)(?:1[5-9]|2[01])\d\d(?!\d)/g)].map((m) => Number(m[0]));
+  const pairs = [
+    ...[...text.matchAll(DAY_THEN_DATE)].map((m) => ({ at: m.index, day: m[2]!, year: m[3]!, month: Number(m[4]), date: Number(m[5]) })),
+    ...[...text.matchAll(DATE_THEN_DAY)].map((m) => ({ at: m.index, day: m[4]!, year: m[1]!, month: Number(m[2]), date: Number(m[3]) })),
+  ].sort((a, b) => a.at - b.at);
+  for (const p of pairs) {
+    const timeIn = (year: number) => Date.UTC(year, p.month - 1, p.date);
+    const thisYear = new Date(now).getUTCFullYear();
+    const nearest = [thisYear - 1, thisYear, thisYear + 1].sort((a, b) => Math.abs(timeIn(a) - now) - Math.abs(timeIn(b) - now))[0]!;
+    const years = (p.year ? [Number(p.year)] : [...named, nearest]).filter((y) => new Date(timeIn(y)).getUTCDate() === p.date && p.month >= 1 && p.month <= 12);
+    const said = at(WEEKDAYS, p.day);
+    const dayIn = (year: number) => new Date(timeIn(year)).getUTCDay();
+    if (!years.length || years.some((y) => dayIn(y) === said)) continue;
+    return { date: `${MONTHS[p.month - 1]} ${p.date}, ${years[0]}`, is: WEEKDAYS[dayIn(years[0]!)]!, not: WEEKDAYS[said]!, yearNamed: p.year !== "" };
+  }
+  return undefined;
 }
 
 /**

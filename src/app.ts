@@ -32,6 +32,7 @@ import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARN
 import { recentTasks } from "./memory/tasks.ts";
 import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
 import { groupsFor } from "./brain/intent.ts";
+import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
 import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
@@ -60,7 +61,7 @@ import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
-import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
+import { createToolRegistry, resultIsPrivate, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
@@ -69,7 +70,7 @@ import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
-import { webSearch } from "./tools/builtin/web-search.ts";
+import { createWebSearch, webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
@@ -80,7 +81,7 @@ import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
-import { withPlaybookHolds } from "./playbooks/gate.ts";
+import { withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
 import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from "./models/private-routes.ts";
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
@@ -147,6 +148,8 @@ import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
 import { localZone } from "./scheduler/time.ts";
+import { ownerShortcutTools } from "./shortcuts/owner.ts";
+import { SHORTCUTS_DESCRIPTION, SHORTCUTS_GROUP } from "./shortcuts/tools.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
@@ -423,7 +426,7 @@ export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: s
   // The local Ollama through its own API, the only one that takes a context size per request (E-129, ADR-0111).
   if (p.id === "ollama") return new OllamaProvider({ baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: ollamaContext, ...(fetchFn ? { fetch: fetchFn } : {}) });
   const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
-  return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
+  return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(fp!.stream ? { stream: true } : {}), ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
 }
 
 const FREE_PRICE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -1001,7 +1004,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
     [
-      "create_artifact", "workspace_deliver",
+      "create_artifact", "workspace_deliver", "make_shortcut",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
@@ -1071,7 +1074,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // them private can answer: it used to read them, hold them, and only then find no model to think with (E-610).
   const gate = withPrivateRouteHold(
     withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads),
-    { isPrivateTool: (name) => tools.get(name)?.privateOutput === true, report: () => privateReport() },
+    {
+      isPrivateTool: (name, input) => resultIsPrivate(tools.get(name), input), report: () => privateReport(),
+      // A mail he dictates is not private (E-1463): only when his own words give an address, and only with a mailbox.
+      stillRuns: () => {
+        const origin = currentTaskOrigin();
+        return origin && tools.get("email_send") && /[^\s@<>"]@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/i.test(wordsOf(origin))
+          ? "A new mail to the address he wrote, with what he said, needs none of it: email_send sends it (email_draft for a draft)." : undefined;
+      },
+    },
   );
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
@@ -1144,9 +1155,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...ownerShortcutTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), signer: config.shortcutSigner, zone: localZone, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -1197,6 +1209,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
+  tools.describeGroup(SHORTCUTS_GROUP, SHORTCUTS_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
@@ -1519,7 +1532,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     grants, // IMPEX may edit its own memory without asking
     autonomy,
-    preload: (objective) => groupsFor(objective, tools.groups()),
+    preload: (objective) => {
+      const wanted = groupsFor(objective, tools.groups());
+      return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
+    },
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
@@ -1577,6 +1593,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
   const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
+  let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1807,8 +1824,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
     ...(sessionLog ? { sessionLog } : {}),
-    onClose: (fn) => void closers.push(fn),
-    close: () => closers.splice(0).forEach((c) => c()),
+    onClose: (fn) => { if (closed) fn(); else closers.push(fn); }, // what starts after the end is closed at once (E-1557)
+    close: () => { closed = true; closers.splice(0).forEach((c) => c()); },
   };
   // What IMPEX can do and what it needs from Michael, from its real setup (ADR-0074).
   tools.add([capabilitiesTool(() => ({
@@ -1871,8 +1888,8 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         if (inner !== local) {
           try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }
-        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });
-        app.onClose(() => client.close());
+        // Closed with IMPEX from the moment it runs: one that had not answered yet kept a start that had failed alive (E-1557).
+        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000), started: (c) => app.onClose(() => c.close()) });
         const listed = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
         // A local server is a program on this machine: "where work runs" governs its tools (ADR-0097).
         const tools = "command" in cfg ? listed.map((t) => ({ ...t, runsOnHost: true })) : listed;

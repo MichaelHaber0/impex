@@ -33,7 +33,7 @@ export const EventSchema = z.object({
     "task", // a request was handled (reply made)
     "reply_empty", // nothing was said back
     "send_failed", // a reply could not be sent
-    "undelivered", // the line accepted a reply and never delivered it
+    "undelivered", // a reply the line took: `outcome` "failed" (known not to have arrived) or "unconfirmed" (nobody knows, E-1305)
     "timeout", "stopped", "error", // a request ended without a reply
     "approval", // IMPEX asked and was answered or not
     "restart_cut", // IMPEX restarted while requests were open

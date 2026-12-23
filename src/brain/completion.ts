@@ -2,7 +2,7 @@
 // Deterministic, outside the model: it reads the runtime's facts (the plan, the step records' evidence, the gates)
 // and never the model's account of itself. Every reason it gives is recorded on the task, so a task that did not end
 // "done" says why, and a test can hold each rule on its own.
-import { OPEN_STATUSES, satisfied, uncoveredRequirements, type Plan } from "./plan.ts";
+import { OPEN_STATUSES, satisfied, uncoveredRequirements, type Plan, type PlanStep } from "./plan.ts";
 
 export type IncompleteReason =
   | "open_steps" // a plan step is pending or in progress
@@ -20,6 +20,8 @@ export type IncompleteReason =
 
 export interface CompletionFacts {
   plan?: Plan;
+  /** The request in its own words, to tell a step it names from one the model added. */
+  objective?: string;
   /** An action with noReplay ran and did not confirm its outcome. */
   unconfirmedAction: boolean;
   /** The deterministic answer check (sources, claims) found a problem. */
@@ -36,6 +38,22 @@ export interface CompletionFacts {
   deliverableOk?: boolean;
 }
 
+/** Planned for a case that may not come up: "Fix the remaining errors, if any", "Update the README (optional)". */
+const ONLY_IF = /\b(?:if|where|when) (?:needed|necessary|required|any|applicable)\b|\bas (?:needed|necessary)\b|\(optional\)|^\W*(?:\d+[.)]\s*)?optional(?:ly)?\b|\boptional(?:ly)?\W*$/i;
+/** Keeping the work in version control, which coding models plan by habit. */
+const KEEPS_IN_GIT = /^\W*(?:\d+[.)]\s*)?(?:git \w+|commit(?: (?:and|&) push)?(?: (?:the|all|my|these))?(?: (?:changes?|code|work|fix(?:es)?|files?|edits?))?\W*$|push (?:to |the )?(?:git\w*|origin|remote|branch|commits?|code|changes?)\b|(?:open|create|make|raise) (?:a |the )?(?:draft )?(?:pull request|pr|(?:new |feature )?branch)\b)/i;
+const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|merge\w*|repo(?:s|sitory|sitories)?|version control|release\w*)\b/i;
+
+/**
+ * The plan steps given up with work left undone. Not among them (E-1590): a step the model skipped because the case it was
+ * planned for did not come up, and a commit or push in a request that names no version control. A requirement of the request
+ * and a step that was tried and failed always count.
+ */
+export function givenUp(plan: Plan | undefined, objective: string | undefined): PlanStep[] {
+  const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || (KEEPS_IN_GIT.test(s.title) && objective !== undefined && !NAMES_GIT.test(objective)));
+  return (plan?.steps ?? []).filter((s) => s.status === "failed" || (s.status === "skipped" && !nothingLost(s)));
+}
+
 export interface Completion {
   done: boolean;
   reasons: IncompleteReason[];
@@ -45,7 +63,7 @@ export function decideCompletion(f: CompletionFacts): Completion {
   const reasons: IncompleteReason[] = [];
   const steps = f.plan?.steps ?? [];
   if (steps.some((s) => OPEN_STATUSES.has(s.status))) reasons.push("open_steps");
-  if (steps.some((s) => s.status === "failed" || s.status === "skipped")) reasons.push("steps_failed_or_skipped");
+  if (givenUp(f.plan, f.objective).length) reasons.push("steps_failed_or_skipped");
   if (f.plan && steps.some((s) => s.status === "superseded" && !satisfied(f.plan!, s.title))) reasons.push("replacement_unfinished");
   if (uncoveredRequirements(f.plan).length) reasons.push("requirement_uncovered");
   if (f.unconfirmedAction) reasons.push("action_unconfirmed");

@@ -2,13 +2,15 @@
 // tables and HTML would arrive as clutter. This turns a reply into readable plain text with the same meaning, and a
 // reply too long for a few messages into a short message plus the full text as a file (ADR-0145).
 
-/** Markdown and simple HTML to plain iMessage text. Code keeps its content; links keep their address. */
+import { atCopyBlocks, withoutDownloadLinks } from "../shared/reply-files.ts";
+
+/** Markdown and simple HTML to plain iMessage text. Code keeps its content; links keep their address, except a download: the file itself follows. */
 export function toPlainText(input: string): string {
   // Code, URLs and addresses are set aside first so no rule below can change them (a URL's "__x__" stays as it is).
   const kept: string[] = [];
   const keep = (value: string) => { kept.push(value); return `\u0000${kept.length - 1}\u0000`; };
   const TAGS = "a|b|i|u|s|em|strong|p|div|span|li|ul|ol|h[1-6]|code|pre|small|sup|sub|table|thead|tbody|tr|td|th|blockquote|br|hr|img|font|center|mark|del|ins";
-  let text = input.replace(/\r\n?/g, "\n")
+  let text = withoutDownloadLinks(input.replace(/\r\n?/g, "\n"))
     .replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, code: string) => keep(code.replace(/\n$/, "")))
     .replace(/`([^`\n]+)`/g, (_m, code: string) => keep(code))
     .replace(/<(https?:\/\/[^\s<>]+)>/gi, (_m, url: string) => keep(url))
@@ -76,10 +78,11 @@ export function splitPlain(text: string, limit: number): string[] {
 export function renderReply(reply: string, opts: { limit?: number; maxMessages?: number; fileName?: string } = {}): RenderedReply {
   const limit = opts.limit ?? 3000;
   const maxMessages = opts.maxMessages ?? 3;
+  const pieces = atCopyBlocks(reply.replace(/\r\n?/g, "\n"));
+  const copies = pieces.filter((p) => p.copy).length;
+  const parts = pieces.flatMap((p) => splitPlain(p.copy ? p.text : toPlainText(p.text), limit));
+  if (parts.length <= maxMessages + 2 * copies) return { messages: parts };
   const plain = toPlainText(reply);
-  if (!plain) return { messages: [] };
-  const parts = splitPlain(plain, limit);
-  if (parts.length <= maxMessages) return { messages: parts };
   const opening = splitPlain(plain, Math.min(limit, 700))[0]!;
   return {
     messages: [`${opening}\n\nThe full reply is in the attached file.`],

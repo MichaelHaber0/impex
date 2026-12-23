@@ -361,12 +361,15 @@ test("update_plan is handled by the loop: not a tool step, fires onPlan, result 
 test("an invalid plan update is an error result and leaves the plan unchanged", async () => {
   const plans: unknown[] = [];
   const { opts, anthropic } = setup({
-    anthropic: [planTurn("p1", [planStep("A", "done")]), { reply: "answer" }],
+    anthropic: [planTurn("p1", [planStep("A", "failed")]), planTurn("p2", [planStep("A", "done")]), { reply: "answer" }],
   }, { onPlan: (p) => plans.push(p) });
   const r = await runTask(opts, history, "x");
-  const toolMsg = anthropic.calls[1]?.messages.at(-1);
-  assert.equal(toolMsg?.isError, true);
-  assert.match(toolMsg?.text ?? "", /needs a note/);
+  // A step that failed says why. One marked done without a note is judged by the task's record (E-1462), which has nothing here.
+  for (const [call, why] of [[1, /needs a note/], [2, /Step 1 cannot be marked done: no successful tool result/]] as const) {
+    const toolMsg = anthropic.calls[call]?.messages.at(-1);
+    assert.equal(toolMsg?.isError, true);
+    assert.match(toolMsg?.text ?? "", why);
+  }
   assert.equal(plans.length, 0);
   assert.equal(r.record.plan, undefined);
 });

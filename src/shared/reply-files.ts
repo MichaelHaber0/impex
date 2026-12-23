@@ -2,6 +2,23 @@
 import fs from "node:fs";
 import path from "node:path";
 
+/** A link to something IMPEX made, as it stands in a reply: `[name](/v1/artifacts/<id>)`. */
+export const DOWNLOAD_LINK = /\[([^\]\n]+)\]\((\/v1\/artifacts\/([a-f0-9-]{36}))\)/g;
+
+/** For a chat that gets the file itself: a download link alone on its line goes, one inside a sentence leaves the file's name. */
+export const withoutDownloadLinks = (reply: string): string => reply
+  .replace(new RegExp(`^[ \\t]*${DOWNLOAD_LINK.source}[ \\t]*(?:\\n|$)`, "gm"), "")
+  .replace(DOWNLOAD_LINK, "$1").replace(/\n{3,}/g, "\n\n").trim();
+
+/**
+ * A reply cut at its "```copy" blocks (ADR-0384). What stands in one is to be pasted elsewhere, so it goes out as a message of
+ * its own: a long press on a phone copies a whole message, and this one holds nothing else.
+ */
+export function atCopyBlocks(reply: string): { text: string; copy: boolean }[] {
+  return reply.split(/^[ \t]*```copy[^\n]*\n([\s\S]*?)\n?^[ \t]*```[ \t]*$/m)
+    .map((text, i) => ({ text: i % 2 ? text : text.trim(), copy: i % 2 === 1 })).filter((p) => p.text.trim());
+}
+
 const SENDABLE = /\.(png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|m4a|wav|ogg|mp4|html?|json|ics)$/i;
 /** Files a reply points at that exist on this computer: sent along so Michael gets them, not just their path. */
 export function filesIn(text: string, exists: (p: string) => boolean = fs.existsSync): string[] {

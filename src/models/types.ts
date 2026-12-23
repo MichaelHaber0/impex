@@ -24,6 +24,8 @@ export interface ToolSpec {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** The tool's own form for a small window (ADR-0384); a function, so what counts a request's characters passes it by. */
+  brief?: () => ToolSpec;
 }
 
 export interface ToolCall {
@@ -157,6 +159,10 @@ export interface AdapterRequest {
   effort?: Effort;
   /** The most this request should weigh for this model, from what the ledger learned about its allowance (ADR-0028). */
   budgetChars?: number;
+  /** Nobody is waiting for this answer (a step of a background job): the model broker lets the model take longer (E-1617). */
+  patient?: true;
+  /** To be called for every piece of the answer as the model writes it (ADR-0370), so that one at work is not taken for hung. */
+  alive?: () => void;
 }
 
 export interface AdapterResult {
@@ -177,6 +183,8 @@ export interface ProviderAdapter {
   readonly id: ProviderId;
   /** The most one request to this provider is made to weigh when nothing better is known. */
   readonly maxRequestChars?: number;
+  /** Its answers come in pieces, each told to `alive`: a silence is the model's own, not the wait for a whole answer. */
+  readonly streams?: boolean;
   complete(req: AdapterRequest): Promise<AdapterResult>;
 }
 
