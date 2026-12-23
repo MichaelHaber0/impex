@@ -207,6 +207,8 @@ export interface App {
   goals: GoalStore;
   /** The owner's project workspaces: a goal looks up what its sessions made there (ADR-0363). */
   workspaces: TenantWorkspaces;
+  /** Where files handed to him are also copied, so a chat channel can attach them (ADR-0093). */
+  workspaceOutputs: string;
   /** Michael's emergency stop (ADR-0200): while on, nothing that changes anything runs. */
   halt: Halt;
   /** Daily prompted workflows (data/workflows.json). */
@@ -1080,11 +1082,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
   // tools), runs in the Node permission sandbox, delivered files also copied to workspace/outputs for the chat channels.
   const workspaceStore = new WorkspaceStore({ root: path.join(config.dataDir, "workspaces"), now });
+  const workspaceOutputs = overrides.workspaceOutputs ?? path.resolve("workspace", "outputs");
   try { workspaceStore.expireAll(); } catch (e) { stderr?.write(`workspace expiry failed: ${(e as Error).message}\n`); }
   const workspaceCapabilities = new CapabilityRegistry();
   const workspace = workspaceTools({
     store: workspaceStore, tenant: "owner", dataDir: config.dataDir, registry: workspaceCapabilities,
-    backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
+    backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: workspaceOutputs,
   });
   // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when
   // set, else to the egress proxy this process itself must use, as on the server).
@@ -1099,13 +1102,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
-  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"), now: () => new Date(now()) });
+  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: workspaceOutputs, now: () => new Date(now()) });
   // Business analyses that only read files in a workspace and write a report (ADR-0270): nothing is sent, paid or changed outside.
   const bizops = bizopsTools({ store: workspaceStore, tenant: "owner", now: () => new Date(now()) });
   // Watched products (ADR-0273): a health cycle, a repair goal under his standing permission, his own re-check, one message.
   const maintenance = createMaintenance({
     dataDir: config.dataDir, tenant: "owner",
-    roots: [path.join(config.dataDir, "workspaces", "owner"), overrides.workspaceOutputs ?? path.resolve("workspace", "outputs")],
+    roots: [path.join(config.dataDir, "workspaces", "owner"), workspaceOutputs],
     workspaceRoot: path.join(config.dataDir, "workspaces", "owner"),
     goals: {
       create: (g) => goals.add({ title: g.title, objective: g.objective, ...(g.ask ? { ask: g.ask } : {}), maxRounds: g.maxRounds }),
@@ -1695,7 +1698,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
 
   const app: App = {
-    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), halt, workflows, vault, tools, modelPlan, grants,
+    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, contactNamed: (name) => contacts.resolve(name),
     ...(pcControl ? { pcControl } : {}),

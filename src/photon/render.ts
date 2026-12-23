@@ -18,6 +18,8 @@ export function toPlainText(input: string): string {
     .replace(/<a\s[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gi, (_m, href: string, label: string) => label && label !== href ? `${label}: ${keep(href)}` : keep(href))
     .replace(new RegExp(`</?(?:${TAGS})(?:\\s[^<>]*)?/?>`, "gi"), "")
     .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_m, alt: string, url: string) => alt ? `${alt}: ${keep(url)}` : keep(url))
+    // A download of IMPEX's own window: no address a phone can open, and the file goes along as an attachment (E-1424).
+    .replace(/\[([^\]]+)\]\(\/v1\/artifacts\/[a-f0-9-]{36}\)/g, "$1")
     .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_m, label: string, url: string) => label === url ? keep(url) : `${label}: ${keep(url)}`)
     .replace(/\bhttps?:\/\/[^\s<>\u0000]+[^\s<>\u0000.,;:!?)]/gi, (url) => keep(url))
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'")

@@ -23,6 +23,8 @@ import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts
 import type { Category, Priority } from "../notify/courier.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
+import { handOver } from "../workspace/deliver.ts";
+import type { Workspace } from "../workspace/store.ts";
 import { pause } from "../shared/sleep.ts";
 import { nextPhase, type Phase } from "../missions/state.ts";
 import { classifyFailure } from "../recovery/classify.ts";
@@ -254,7 +256,7 @@ function recordOf(app: App, goal: Goal, messages: readonly ChatMessage[]): Requi
 }
 
 /** Where this goal's files are: IMPEX's own folder and workspace folder, and every project workspace it worked in (E-1436). */
-function placesOf(app: App, did: readonly Deed[]): ReturnType<typeof diskReaders> & { workspaces: GateWorkspace[]; folders: string[]; given: (p: string) => boolean } {
+function placesOf(app: App, did: readonly Deed[]): ReturnType<typeof diskReaders> & { workspaces: Workspace[]; folders: string[]; given: (p: string) => boolean } {
   const workspaces = workspacesOf(did).flatMap((id) => { try { const ws = app.workspaces.get(id); return ws ? [ws] : []; } catch { return []; } });
   const folders = [path.join(process.cwd(), "workspace"), ...workspaces.map((w) => w.filesDir)];
   const readers = diskReaders([process.cwd(), ...folders]);
@@ -513,9 +515,18 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES),
   };
   if (out.state === "done") {
+    // "The course is in the folder coffee-course" is nothing he can open: what the goal made goes with the message (E-1424).
+    let handed = { note: "", files: [] as string[] };
+    try {
+      handed = handOver({ dataDir: app.config.dataDir, outputsDir: app.workspaceOutputs, tenant: "owner" }, places.workspaces, { title: goal.title, objective: goal.objective, since: Date.parse(goal.startedAt ?? goal.createdAt) }, out.report ?? "");
+    } catch (e) {
+      app.logger.warn("goal_handover_failed", { goal: goal.id, detail: app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 200) });
+      handed.note = `I could not attach the files. They are in the project ${places.workspaces.map((w) => `"${w.meta.title}"`).join(", ")}; ask me for them.`;
+    }
+    const report = [out.report || "Done.", handed.note].filter(Boolean).join("\n\n");
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
-    const told = tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id, filesIn(out.report ?? ""), { category: "mission", priority: "normal" });
-    app.goals.update(goal.id, { ...base, did: undefined, read: undefined, plan: undefined, status: "done" }); // finished: its record is the conversation
+    const told = tell(`Goal finished: ${goal.title}`, report, session.id, [...new Set([...filesIn(out.report ?? ""), ...handed.files])], { category: "mission", priority: "normal" });
+    app.goals.update(goal.id, { ...base, notes: clipEnd(report, MAX_NOTES), did: undefined, read: undefined, plan: undefined, status: "done" }); // finished: its record is the conversation
     app.goals.note(goal.id, "completed");
     await told;
   } else if (out.state === "blocked") {

@@ -2,14 +2,13 @@
 // and a workspace id of another tenant is simply not found. Writes and sandboxed runs are `contained` (nothing outside
 // the workspace changes), so they never ask; delivering a file to the chat is reversible too. "verified" progress is
 // recorded only by the tools themselves, from evidence (a passing sandboxed run, a validated file).
-import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
-import { storeArtifact } from "../tools/builtin/artifacts.ts";
-import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, MIME, readZip, validateFile } from "./artifacts.ts";
+import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, readZip, validateFile } from "./artifacts.ts";
 import { CapabilityRegistry, explainNoChoice } from "./capabilities.ts";
+import { deliverFile } from "./deliver.ts";
 import { cleanRelative, namesFolder } from "./paths.ts";
 import type { RunResult, SandboxBackend } from "./sandbox.ts";
 import { PROGRESS_STATES, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "./store.ts";
@@ -47,7 +46,6 @@ function testVerdict(stdout: string, folder: string): { evidence: string; line: 
   const failed = fail && names.length ? `: ${names.slice(0, 8).join("; ")}${names.length > 8 ? `; and ${names.length - 8} more` : ""}` : "";
   return { evidence, line: ` ${pass} of ${all} tests pass, ${fail} fail${rest}${failed}.` };
 }
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "workspace";
 
 function summary(ws: Workspace): string {
   const m = ws.meta;
@@ -331,20 +329,10 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         ws.record("failed", `deliver ${clean}`, { evidence: v.detail });
         return { text: `Not delivered: ${clean} failed its check (${v.detail}). Fix it first.`, failed: true };
       }
-      const name = path.basename(clean).replace(/[^a-z0-9._-]/gi, "-").replace(/^[^a-z0-9]+/i, "").slice(0, 80) || "file";
-      const ext = extOf(name);
-      const stored = storeArtifact(o.dataDir, { name, bytes, contentType: MIME[ext] ?? "application/octet-stream", tenant: mine.tenant, workspace: ws.id, validation: v.detail });
-      let local = "";
-      if (o.outputsDir) {
-        const dir = path.join(o.outputsDir, `${slug(ws.meta.title)}-${ws.id.slice(2, 8)}`);
-        fs.mkdirSync(dir, { recursive: true });
-        local = path.join(dir, name);
-        fs.writeFileSync(local, bytes);
-      }
-      ws.record("verified", `Delivered ${clean}`, { evidence: `${v.detail}; sha256 ${stored.meta.sha256.slice(0, 12)}; ${bytes.length} bytes` });
+      const h = deliverFile({ dataDir: o.dataDir, outputsDir: o.outputsDir, tenant: mine.tenant }, ws, clean, bytes, v.detail);
       return {
-        text: `[${name}](${stored.path}) — ${v.detail}, ${bytes.length} bytes.${local ? `\nAlso saved at ${local}` : ""}`,
-        artifact: { name, path: stored.path },
+        text: `[${h.name}](${h.link}) — ${v.detail}, ${bytes.length} bytes.${h.saved ? `\nAlso saved at ${h.saved}` : ""}`,
+        artifact: { name: h.name, path: h.link },
       };
     },
   };
