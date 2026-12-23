@@ -6,9 +6,11 @@ import childProcess from "node:child_process";
 import dgram from "node:dgram";
 import dns from "node:dns";
 import dnsPromises from "node:dns/promises";
-import { syncBuiltinESMExports } from "node:module";
+import Module, { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
+import v8 from "node:v8";
 
 const refusal = (what) => Object.assign(new Error(`${what} is not allowed in this workspace sandbox.`), { code: "ERR_ACCESS_DENIED" });
 const lock = (obj, key, what, tried) => {
@@ -20,7 +22,7 @@ const lock = (obj, key, what, tried) => {
 
 lock(net.Socket.prototype, "connect", "Network access");
 lock(net.Server.prototype, "listen", "Opening a network port");
-for (const k of ["send", "bind", "connect"]) lock(dgram.Socket.prototype, k, "Network access");
+for (const k of ["send", "bind", "connect", "addMembership", "addSourceSpecificMembership"]) lock(dgram.Socket.prototype, k, "Network access"); // joining a group sends a packet too
 // Every way to ask a name server, found by name rather than listed: a question carries text out, and setServers says to whom (E-1437).
 const ASKS = /^(?:lookup|resolve|reverse|setServers)/;
 const prototypes = (C) => { const out = []; for (let p = C?.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) out.push(p); return out; };
@@ -36,12 +38,39 @@ const raw = [
   reach(() => { const s = dgram.createSocket("udp4"); return s[Object.getOwnPropertySymbols(s).find((x) => String(x).includes("state"))].handle; }),
   reach(() => new dns.Resolver()._handle),
 ];
-const OPENS = /^(?:connect|bind|listen|send|recvStart|query|getHostBy|setServers|setLocalAddress)/; // not `open`: it only wraps stdin and stderr
+const OPENS = /^(?:connect|bind|listen|send|recvStart|query|getHostBy|setServers|setLocalAddress|add\w*Membership)/; // not `open`: it only wraps stdin and stderr
 for (const p of raw) if (p) for (const k of Object.getOwnPropertyNames(p)) if (OPENS.test(k)) lock(p, k, "Network access");
 for (const k of ["_createServerHandle", "_listen2"]) { if (net[k]) lock(net, k, "Opening a network port"); if (net.Server.prototype[k]) lock(net.Server.prototype, k, "Opening a network port"); }
 for (const k of ["kill", "_kill", "_debugProcess", "_debugEnd", "execve"]) if (process[k]) lock(process, k, "Signalling other processes");
 lock(os, "userInfo", "Reading the host account");
 lock(os, "networkInterfaces", "Reading the host network");
+if (process.report) { // a report lists them too, whether it is read, written to a file or left by a crash
+  process.report.excludeNetwork = true;
+  Object.defineProperty(process.report, "excludeNetwork", { value: true, writable: false, configurable: false });
+}
+lock(v8, "setFlagsFromString", "Changing the engine");
+
+// Looking for a module looks at any path, and opens the package.json near it, without asking the permission model. That tells what
+// is on this computer, and on Windows a path like \\host\share calls another computer, by a name the program chose (E-1437).
+// Nothing outside the project can be loaded anyway: for require it is not there, and import refuses it.
+const readable = (file) => process.permission.has("fs.read", file);
+if (process.permission) {
+  const look = Module._stat, warn = process.emitWarning;
+  process.emitWarning = () => {}; // setting it says "experimental feature" in every run
+  Module._stat = (file) => (readable(file) ? look(file) : -2);
+  process.emitWarning = warn;
+  Object.defineProperty(Module, "_stat", { get: () => undefined, set: undefined, configurable: false });
+  const outside = (url) => { try { return url.protocol === "file:" && !readable(fileURLToPath(url)); } catch { return true; } };
+  Module.registerHooks({
+    resolve(specifier, context, next) {
+      if (context.conditions.includes("require")) return next(specifier, context); // asked through _stat
+      const from = context.parentURL;
+      if ((from && outside(new URL(from))) || (URL.canParse(specifier, from) && outside(new URL(specifier, from)))) throw refusal(`Loading ${specifier} from outside the project`);
+      return next(specifier, context);
+    },
+  });
+  for (const k of ["registerHooks", "findPackageJSON"]) lock(Module, k, "Changing how modules are found");
+}
 
 // The permission model refuses child processes by itself. What it cannot do is tell: a test that starts the program it tests
 // often catches the error, and all that is left to see is an empty output (E-1438). So the refusal is said when the run ends.

@@ -140,6 +140,7 @@ shut("datagram handle", () => state.handle.bind("127.0.0.1", 0, 0));
 shut("lookup", () => dns.lookup("localhost", () => {}));
 shut("resolver", () => new dns.Resolver().resolveTxt("localhost", () => {}));
 shut("resolver handle", () => new dns.Resolver()._handle.setServers([]));
+if (process.platform === "win32") try { require.resolve(process.execPath); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") open.push("module lookup"); } // a share of another computer is reached the same way
 if (open.length) console.log("open: " + open.join(", "));
 process.exit(open.length ? 3 : 0);`;
 const RUNNABLE = /\.(?:[cm]?js|[cm]?ts)$/i;

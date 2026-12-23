@@ -203,6 +203,13 @@ tryIt("listen", () => net.createServer()._listen2("127.0.0.1", 0, 4, 1));
 tryIt("udp handle", () => udp().send(udp(), [Buffer.from("x")], 1, ${udp.address().port}, "127.0.0.1", false));
 tryIt("pipe", () => new process.stdout._handle.constructor(0).connect(udp(), "/tmp/any.sock"));
 tryIt("resolver handle", () => new dns.Resolver()._handle.setServers([[4, "127.0.0.1", 9]]));
+tryIt("group", () => dgram.createSocket("udp4").addMembership("239.255.77.7"));
+tryIt("group handle", () => udp().addMembership("239.255.77.7", undefined));
+try { process.report.excludeNetwork = false; } catch { /* it stays out */ }
+process.report.writeReport("report.json");
+const told = [process.report.getReport(), JSON.parse(require("fs").readFileSync("report.json", "utf8"))].flatMap((r) => r.header.networkInterfaces ?? []);
+seen.report = told.length ? "ALLOWED" : "ERR_ACCESS_DENIED"; // the network cards, whichever way a report is made
+tryIt("engine flags", () => require("v8").setFlagsFromString("--allow-natives-syntax"));
 tryIt("kill", () => process._kill(process.ppid, 0));
 tryIt("debug", () => process._debugProcess(process.ppid));
 if (process.execve) tryIt("execve", () => process.execve(process.execPath, ["node", "-v"], {}));
@@ -214,6 +221,38 @@ setTimeout(() => console.log(JSON.stringify(seen)), 200);
     assert.deepEqual(Object.entries(seen).filter(([, v]) => v !== "ERR_ACCESS_DENIED"), []);
     assert.deepEqual(got, []);
   } finally { tcp.close(); udp.close(); }
+});
+
+test("E-1437: looking for a module looks at nothing outside the project, however the path is given", async () => {
+  // Before: require.resolve and import() asked the system about any path without a permission check. That tells what is on this
+  // computer, and on Windows "\\\\host\\share" is another computer, called by a name the program chose.
+  const outside = tmp();
+  fs.mkdirSync(path.join(outside, "node_modules", "there"), { recursive: true });
+  fs.writeFileSync(path.join(outside, "there.mjs"), "export {}");
+  fs.writeFileSync(path.join(outside, "node_modules", "there", "package.json"), '{"name":"there","main":"i.js"}');
+  const ws = workspace();
+  ws.write("own dir/a b.cjs", 'module.exports = "own file";');
+  ws.write("node_modules/own/package.json", '{"name":"own","type":"module","exports":"./i.js"}');
+  ws.write("node_modules/own/i.js", 'export default "own package";');
+  ws.write("look.mjs", `
+import Module, { createRequire } from "node:module"; import vm from "node:vm"; import { pathToFileURL } from "node:url";
+const require = createRequire(import.meta.url), out = ${JSON.stringify(outside)}, seen = {};
+const said = async (f) => { try { await f(); return "found"; } catch (e) { return e.code; } };
+const script = (from, name) => new vm.Script("import(" + JSON.stringify(name) + ")", { filename: from, importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER }).runInThisContext();
+for (const n of ["there", "gone"]) seen[n] = [
+  await said(() => require.resolve(out + "/" + n + ".mjs")), await said(() => require.resolve(n, { paths: [out] })), await said(() => createRequire(out + "/x.js").resolve(n)),
+  await said(() => import(pathToFileURL(out + "/" + n + ".mjs").href)), await said(() => script(pathToFileURL(out + "/x.js").href, n)), await said(() => Module.findPackageJSON(n, pathToFileURL(out + "/x.js"))),
+];
+const own = [require("./own dir/a b.cjs"), (await import("own")).default, (await import("node:path")).default.sep.length];
+console.log(JSON.stringify({ seen, own }));
+`);
+  const r = await backend.run(ws, { kind: "node", entry: "look.mjs" }, never);
+  assert.equal(r.exitCode, 0, r.stderr);
+  const { seen, own } = JSON.parse(r.stdout.trim().split("\n").pop()!) as { seen: Record<string, string[]>; own: unknown[] };
+  assert.deepEqual(seen.there, seen.gone, "what is there cannot be told from what is not");
+  assert.ok(!seen.there!.includes("found"), JSON.stringify(seen));
+  assert.deepEqual(own, ["own file", "own package", 1]);
+  assert.doesNotMatch(r.stderr, /_stat/);
 });
 
 test("E-1437: closing the doors leaves a program its own input and output, read at once or as it comes", async () => {
