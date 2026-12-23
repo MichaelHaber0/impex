@@ -100,6 +100,7 @@ if (mail) {
 }
 if (backupDir) setInterval(() => {
   platform.jobs.prune();
+  platform.store.pruneFiles();
   accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
 }, 86_400_000).unref();
 // The public iMessage line (ADR-0112 pilot, in git since ADR-0283): off unless the operator names a mode and a separate

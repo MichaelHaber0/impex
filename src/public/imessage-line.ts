@@ -65,6 +65,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   const { platform } = o;
   // Declared before the pilot: its hooks call into the layer, which is made right after.
   let imessageOs: ReturnType<typeof createPublicIMessage> | undefined;
+  const contactCard = o.layer?.contactCard ?? defaultContactCard({ url: o.cardUrl });
   const clock = o.now ? { now: o.now } : {};
   const phones = createPhones({
     state: platform.state, ...clock, ...(o.layer?.phoneWaitMs ? { waitMs: o.layer.phoneWaitMs } : {}),
@@ -87,12 +88,13 @@ export function createIMessageLine(o: IMessageLineOptions) {
   platform.chat.phones = phones;
   platform.chat.work = work;
   platform.chat.calls = Boolean(calls);
+  platform.chat.site = o.cardUrl;
   const forget = (account: string) => { calls?.forget(account); work.forget(account); phones.forget(account); imessageOs?.forget(account); };
   const imessage = createIMessagePilot({
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
     ...(o.request ? { request: o.request } : {}), ...(o.now ? { now: o.now } : {}), log: (event) => log(event),
-    onForget: forget,
+    onForget: forget, ...(contactCard.welcome ? { greeting: [contactCard.welcome, "[IMPEX's picture and contact card]", contactCard.howTo].filter(Boolean).join("\n\n") } : {}),
     help: () => lineHelp({ calls: Boolean(calls), voice: platform.chat.lineVoice.speechEngine() !== undefined }),
     onPaired: (sender, account) => {
       void imessageOs?.introduce(sender, account).catch((e: unknown) => log("public_imessage_card_failed", { status: String((e as { status?: unknown })?.status ?? "no_answer") }));
@@ -100,7 +102,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   });
   imessageOs = createPublicIMessage({
     projectId: o.projectId, apiKey: o.apiKey, webhookSecrets: [o.webhookSecret], dbFile: o.dbFile,
-    contactCard: o.layer?.contactCard ?? defaultContactCard({ url: o.cardUrl }),
+    contactCard,
     accountFor: (s) => imessage.accountFor(s),
     // Photos, files and voice notes are byte-checked by the layer and handed to the turn (ADR-0170); files it returns are sent.
     acceptsAttachments: true,
@@ -108,9 +110,17 @@ export function createIMessageLine(o: IMessageLineOptions) {
       const conversation = imessage.conversation(account);
       if (!conversation) throw new Error("This line has no active conversation.");
       // E-450: an inline reply's quoted message goes as `quoted`, never inside the person's own words.
-      return abilities.answer(account, text, signal, input, (voice) => platform.chat.turn(account, conversation, text, { signal, ...(voice ? { voice } : {}), ...(input?.onStep ? { onStep: input.onStep } : {}), ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}) }));
+      return abilities.answer(account, text, signal, input, (voice) => platform.chat.turn(account, conversation, text, { signal, ...(voice ? { voice } : {}), ...(input?.onStep ? { onStep: input.onStep } : {}), ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}),
+        // A text nobody can answer now is kept and asked again (E-1443); on a call the person hears it at once instead.
+        ...(input?.spoken ? {} : { keep: true }), ...(input?.waited ? { waited: input.waited } : {}) }));
     },
-    intercept: (account, text, _signal, on) => abilities.intercept(account, text, on),
+    ready: (account, since) => platform.chat.notBefore(account, since),
+    intercept: async (account, text, _signal, on) => {
+      const x = await abilities.intercept(account, text, on), conversation = x.reply && imessage.conversation(account);
+      if (conversation) platform.store.tenant(account).addExchange(conversation, text, x.reply!.replace(/https:\/\/\S+\/call#\S+/g, "[a link that opens the call]"), o.now?.());
+      return x;
+    },
+    working: (account) => work.working(account),
     take: (account, text) => phones.take(account, text),
     ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
     request: loggingPhotonFetch((line) => log(line), o.request), ...(o.now ? { now: o.now } : {}), log,

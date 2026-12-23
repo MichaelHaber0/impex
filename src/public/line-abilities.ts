@@ -10,11 +10,16 @@ import { spoken } from "./call.ts";
 import type { PublicCalls } from "./calls.ts";
 import type { PlatformChat, TurnResult } from "./conversation.ts";
 import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
+import { namesHelpLine } from "./help-line.ts";
 import { toVoiceNote } from "./media.ts";
 import type { WorkDesk } from "./work.ts";
 
 const STATUS = /^(?:\/status|\/jobs|status(?: update)?|progress|(?:my|list(?: my)?) jobs|what'?s running|what are you (?:doing|working on)(?: now| right now)?|how(?:'s| is) (?:it|the job|my job) (?:going|coming(?: along)?))\s*[?!.]*$/i;
-const HELP = /^(?:\/help|\/commands|(?:so )?what can you do(?: for me)?)\s*[?!.]*$/i;
+/** These are a greeting when nothing is going on (E-1445). */
+const SMALL_TALK = /^(?:what are you|how(?:'s| is) it)\b/i;
+const WAITS = "Your last message is waiting for a free AI model. I'll answer it as soon as one is free.";
+/** Asked for the list in the ways people ask (E-1458): a model's own list took 18 seconds and left half of it out. */
+const HELP = /^(?:\/help|\/commands|(?:(?:hey|hi|ok(?:ay)?|so|and|cool|wait)[, ]+)*(?:what (?:all |else )?(?:can|do) (?:you|u|ya) do(?: for me)?|what can i (?:do (?:with (?:this|it|you|u)|here)|ask(?: (?:you|u))?)|how can (?:you|u) help(?: me)?|what are (?:you|u) (?:capable of|good (?:at|for))))\s*[?!.]*$/i;
 /** Voice notes are short: what does not fit is read, not heard. */
 const NOTE_CHARS = 1_200;
 const NO_VOICE = "(I can't make voice notes right now, so here it is in writing.)";
@@ -25,7 +30,7 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• Research with sources, comparisons, plans, letters. Ask for a Word or Excel file and I'll send one.",
   "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time.",
   "• \"Every weekday at 8, send me the news about…\"",
-  "• Reminders, and things to remember for you.",
+  "• Reminders, the weather, and things to remember for you. \"Forget that\" deletes them.",
   "• Send me photos, voice notes, PDFs, Word and Excel files.",
   ...(can.calls ? ["• \"Call me\" to talk live."] : []),
   ...(can.voice ? ["• \"Answer with a voice note\" to hear me."] : []),
@@ -58,7 +63,7 @@ export function lineAbilities(o: {
   }
 
   return {
-    async intercept(account: string, raw: string, on: { busy: boolean }): Promise<{ handled: boolean; reply?: string }> {
+    async intercept(account: string, raw: string, on: { busy: boolean; kept?: number }): Promise<{ handled: boolean; reply?: string }> {
       const text = raw.trim(), done = (reply: string) => ({ handled: true, reply });
       if (text === "stop") { // the line's own word for any plain stop
         const n = on.busy ? 0 : o.work.stopJobs(account);
@@ -67,7 +72,10 @@ export function lineAbilities(o: {
       if (asksForCall(text)) return done(o.calls ? o.calls.invite(account) : "Calls are switched off right now. Send me a voice note instead.");
       const background = parseBackgroundCommand(text);
       if (background) return done(background === "help" ? BACKGROUND_HELP : await o.background(account, background) ? "Done. It can take a moment to show." : "Apple's side refused the background change. Try again later.");
-      if (STATUS.test(text)) return done(o.work.status(account) ?? "Nothing is running in the background.");
+      if (STATUS.test(text)) {
+        const going = [on.kept ? WAITS : "", o.work.status(account) ?? ""].filter(Boolean).join("\n");
+        if (going || !SMALL_TALK.test(text)) return done(going || "Nothing is running in the background.");
+      }
       if (HELP.test(text)) return done(lineHelp({ calls: Boolean(o.calls), voice: o.chat.callAbilities(account).speak }));
       const wish = voiceWish(text);
       if (wish === "always" || wish === "never") {
@@ -90,8 +98,8 @@ export function lineAbilities(o: {
       const words = spoken(parts.say, NOTE_CHARS);
       const note = able && words ? await voiceNote(account, words, signal).catch(() => undefined) : undefined;
       if (!note) return { ...r, reply: wish ? `${whole}\n\n${NO_VOICE}` : whole };
-      // What a voice cannot say (a link) or what was cut for length is texted in full.
-      const lossy = /https?:\/\/|```/.test(parts.say) || spoken(parts.say, 1e6).length > words.length;
+      // What a voice cannot say (a link), a help line's number and what was cut for length is texted in full.
+      const lossy = /https?:\/\/|```/.test(parts.say) || namesHelpLine(parts.say) || spoken(parts.say, 1e6).length > words.length;
       return { ...r, reply: lossy ? whole : parts.text ?? "", voice: { note, words: lossy ? "" : parts.say } };
     },
   };

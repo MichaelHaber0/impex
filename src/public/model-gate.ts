@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CATALOG, isFree } from "../models/catalog.ts";
 import type { Accounts } from "./accounts.ts";
 import { DAY } from "./accounts.ts";
+import { limitText } from "./limits.ts";
 
 export interface ProviderPolicy {
   provider: string;
@@ -112,6 +113,8 @@ export class ModelGate {
   private readonly now: () => number;
   private readonly breaker = new Map<string, { fails: number; openUntil: number }>();
   private readonly cool = new Map<string, number>();
+  /** Models that hung or failed, how often in a row, and until when the others go first (E-1451). */
+  private readonly ill = new Map<string, { fails: number; until: number }>();
   /** Requests handed to each model today (this process), the tie-break that makes equal models take turns. */
   private readonly served = new Map<string, { day: number; count: number }>();
 
@@ -156,7 +159,7 @@ export class ModelGate {
    */
   choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean }): Choice {
     const s = this.settings();
-    if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
+    if (s.inferenceOff) return { ok: false, reason: "off", message: limitText("off", { now: this.now() }) };
     const now = this.now();
     const want = complexity(req.text);
     const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
@@ -166,7 +169,7 @@ export class ModelGate {
       // Only resting (a rate limit, a full provider, an open breaker)? Then say when the first one is back, for a caller that can wait.
       const back = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2)
         .map((c) => Math.max(this.breaker.get(c.provider)?.openUntil ?? 0, this.cool.get(`${c.provider}/${c.model}`) ?? 0)).filter((t) => t > now);
-      return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later.", ...(back.length ? { retryAt: Math.min(...back) } : {}) };
+      return { ok: false, reason: "no-free-model", message: limitText("no-free-model", { now }), ...(back.length ? { retryAt: Math.min(...back) } : {}) };
     }
     const preferred = want === "complex" ? "strong" : "efficient";
     // Same tier: the candidate with the most of its own allowance left goes first (the model's pool when it has one, else the provider's).
@@ -175,7 +178,9 @@ export class ModelGate {
     // Equal load (nothing has a pool of its own yet): the one asked least today goes first, so the models take turns.
     // A last-resort provider comes after every other one, whatever its tier or load.
     const last = (c: Candidate) => Number(this.lastResort(c.provider));
-    usable.sort((a, b) => last(a) - last(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
+    // A model that hung a moment ago is asked when the others have no answer: each try is most of a minute for whoever is waiting.
+    const ill = (c: Candidate) => Number((this.ill.get(`${c.provider}/${c.model}`)?.until ?? 0) > now);
+    usable.sort((a, b) => last(a) - last(b) || ill(a) - ill(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
     const tokens = Math.max(1, Math.ceil(req.estTokens));
     // The user's allowance counts messages, not model calls: a turn's tool rounds, retries and planning call pass
     // countsRequest: false, so one message with two tool steps costs one request, not three. Tokens always count.
@@ -185,7 +190,7 @@ export class ModelGate {
     const userLimits = unlimited ? [] : [...(req.countsRequest === false ? [] : [requestKey]), tokenKey];
     const tomorrow = (Math.floor(now / DAY) + 1) * DAY;
     if (!unlimited && ((req.countsRequest !== false && this.accounts.used(requestKey.key, DAY, now) >= this.user.requestsPerDay) || this.accounts.used(tokenKey.key, DAY, now) + tokens > this.user.tokensPerDay)) {
-      return { ok: false, reason: "user-limit", message: "You have used today's free AI allowance. It resets at 00:00 UTC.", retryAt: tomorrow };
+      return { ok: false, reason: "user-limit", message: limitText("user-limit", { now, retryAt: tomorrow }), retryAt: tomorrow };
     }
     for (const c of usable) {
       const p = this.policies.get(c.provider)!;
@@ -208,7 +213,11 @@ export class ModelGate {
         settle: ({ tokens: used, outcome }) => {
           if (settled) return;
           settled = true;
-          if (outcome === "ok" || outcome === "provider") this.record(c.provider, outcome === "ok");
+          if (outcome === "ok" || outcome === "provider") {
+            this.record(c.provider, outcome === "ok");
+            const id = `${c.provider}/${c.model}`, fails = (this.ill.get(id)?.fails ?? 0) + 1;
+            if (outcome === "ok") this.ill.delete(id); else this.ill.set(id, { fails, until: this.now() + Math.min(60, 10 * fails) * 60_000 });
+          }
           // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
           // three failed turns); the provider pool stays charged, because the call may still have used it.
           const giveBack = () => this.accounts.refund(userLimits.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);
@@ -232,7 +241,7 @@ export class ModelGate {
         },
       };
     }
-    return { ok: false, reason: "pool-limit", message: "IMPEX's free AI capacity for today is used up. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
+    return { ok: false, reason: "pool-limit", message: limitText("pool-limit", { now, retryAt: tomorrow }), retryAt: tomorrow };
   }
 
   /** The fraction of its allowance a candidate has used today (0 to 1; no known allowance counts as untouched, so unknowns are tried too). */
