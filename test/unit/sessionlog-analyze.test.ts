@@ -91,6 +91,14 @@ test("timeouts, errors, empty replies, send failures and undelivered replies eac
   assert.match(r.findings.find((f) => f.rule === "task_error")!.detail, /2 times/);
 });
 
+test("E-1305: a text that was only never confirmed is a small finding of its own, not a lost reply", () => {
+  const r = analyzeConversation(conv([ask("a"), { t: "undelivered", count: 2, outcome: "unconfirmed" }, { t: "undelivered", count: 1, outcome: "failed" }]));
+  const of = (fingerprint: string) => r.findings.find((f) => f.fingerprint === fingerprint);
+  assert.equal(of("undelivered:unconfirmed")?.severity, "P3");
+  assert.match(of("undelivered:unconfirmed")!.title, /never confirmed/);
+  assert.equal(of("undelivered:reply")?.severity, "P1");
+});
+
 test("slow replies: three minutes is P3, ten is P2; an approval nobody answered is P2", () => {
   assert.equal(analyzeConversation(conv([ask("x"), done({ ms: 200_000 })])).findings[0]!.severity, "P3");
   assert.equal(analyzeConversation(conv([ask("x"), done({ ms: 700_000 })])).findings[0]!.severity, "P2");
