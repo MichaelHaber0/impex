@@ -71,6 +71,8 @@ interface Term {
   own: 0 | 1 | 2;
   /** The words that count as this one, and how much: itself, near words, the word it was a slip of. */
   ways: Map<string, number>;
+  /** It stood in what they wrote just before, not in this message. */
+  lent?: true;
 }
 export interface Ask {
   terms: Term[];
@@ -109,8 +111,27 @@ const GENERAL = /\bhow (?:do|can|could|should|would|to|does|long|many|much|often
 const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
 const GIVEN_TEXT = /^(?:summari[sz]e|translate|rewrite|rephrase|paraphrase|proofread|correct|shorten|improve|edit|fix|check|explain|read|what does|make this|turn this)\b/i;
 const DETERMINER = /^(?:my|our|the|that|this|those|these|his|her|their)$/i;
-/** Whole in itself, so it goes on with nothing: a sum, the time somewhere, who IMPEX is and what it can do. */
-const STANDS_ALONE = /\d\s*(?:%|percent\b|[-+*x×÷/]|plus\b|minus\b|times\b|divided by\b)\s*(?:of\s+)?\d|\btime is it in\b|\bmeaning of life\b|^(?:who|what) (?:are|can|do) (?:you|u)\b(?: (?:up to|do|doing|called|for))?\W*$/i;
+/** Whole in itself, so it goes on with nothing: a sum, the time or the date, who IMPEX is, what it can do or knows about them. */
+const STANDS_ALONE = new RegExp([
+  "\\d\\s*(?:%|percent\\b|[-+*x×÷/]|plus\\b|minus\\b|times\\b|divided by\\b)\\s*(?:of\\s+)?\\d", "\\btime is it(?: in\\b|\\W*$)", "^what(?:'s| is|s) (?:the|today's) (?:time|date|day)\\W*$",
+  "^what (?:day|date|month|year) is (?:it )?(?:today|now)\\b|^what (?:month|year) is (?:it|this)\\b", "\\bmeaning of life\\b", "^(?:who|what) (?:are|can|do) (?:you|u)\\b(?: (?:up to|do|doing|called|for))?\\W*$",
+  "\\b(?:know|tell me|remember|learned|saved) about (?:me|myself|you|yourself)\\b",
+].join("|"), "i");
+
+/** "It", "that", "there" and "this" where they stand for nothing: "a film that is short", "are there any", "is it safe to", "this week". */
+const NO_REFERENCE = new RegExp([
+  "(?<=\\S )(?<!\\b(?:if|and|but|so|or|because|since|when|though|unless|until|think|guess|hope|sure|know|mean|say|says|said|is|was|do|does|did|will|would|can|could|should|might|may|doesn't|didn't|won't|wouldn't|can't|couldn't) )that(?='s | (?:is|are|was|were|has|have|had|can|could|will|would|does|doesn't|i|you|we|they|he|she|it|fits?|goes|works?|makes?)\\b)",
+  "\\b(?:is|are|was|were|isn't|aren't) there(?= \\w)", "\\bthere(?='s |'re | (?:is|are|was|were|will be)\\b)",
+  "\\bit(?= (?:be )?(?:safe|ok|okay|possible|legal|illegal|normal|bad|good|better|best|worth|true|healthy|unhealthy|rude|fine|hard|easy|difficult|necessary|allowed|cheaper|faster|important|smart|weird|dangerous|common|time) (?:to|that|if|for \\w+ to)\\b)",
+  "\\bit(?= (?:going to |gonna )?(?:be )?(?:rain|snow|storm|sunny|windy|cloudy|humid|freezing|(?:cold|hot|warm|dark)(?: out| outside)?(?: today| tonight| tomorrow| this))\\b)",
+  "\\bit(?='s | is | will | was )(?=(?:'s|(?: \\w+)) (?:rain|snow|storm|sunny|windy|cloudy|humid|freezing))",
+  "\\bthis (?:coming |past )?(?:week|weekend|month|year|morning|afternoon|evening|summer|winter|spring|fall|autumn|season|christmas|time|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b",
+].join("|"), "gi");
+const REFERENCE = /^(?:and|or|but|what about|how about)\b|\b(?:it|that|this|there|them|he|him|she|they)\b|\b(?:the|another|a) (?:[\p{L}-]+ )?ones?\b/iu;
+/** It says "it", "that one" or "and ...": something from just before is meant. */
+const points = (text: string): boolean => REFERENCE.test(text.replace(/[’`]/g, "'").replace(/\s+/g, " ").replace(NO_REFERENCE, " "));
+/** They want a name or a day, not advice: nothing has to be kept in mind for "who does our catering". */
+const LOOKS_UP = /^(?:who|whose|when(?! (?:should|can|could|would)\b))\b/i;
 
 const opened = (text: string): string => text.normalize("NFKC").replace(/[’`]/g, "'").replace(/[“”«»„]/g, "\"").trim().replace(LEAD_IN, "");
 /** The message without the text it is about ("summarize this: ...", quoted lines, a long paste). */
@@ -142,12 +163,14 @@ export function readsOnFrom(text: string, before: readonly string[]): boolean {
   const whole = opened(text), t = request(text);
   if (STANDS_ALONE.test(whole) || GIVEN_TEXT.test(whole) && t.trim().length + 20 < whole.length) return false; // the text it is about is right there
   const strong = wordsOf(t).filter((w) => !w.weak).length;
-  return !strong || needsTalk(t) || strong < 2 && /^(?:and|or|but|what about|how about)\b|\b(?:it|that|this|there|them|he|him|she|they)\b/i.test(text);
+  return !strong || needsTalk(t) || strong < 2 && points(text);
 }
 
 /** The lasting things that matter for what they ask now: food for "plan a dinner", and for "swap the chicken" right after it. */
 export function topicsOf(text: string, before: readonly string[] = []): Topic[] {
-  const t = request(text), own = QUESTION.test(t) || ORDER.test(t) || WISH.test(t) ? mattersFor(t) : [];
+  const t = request(text);
+  if (LOOKS_UP.test(t)) return [];
+  const own = QUESTION.test(t) || ORDER.test(t) || WISH.test(t) ? mattersFor(t) : [];
   const last = before.slice(-2).flatMap((said) => topicsOf(said)), on = last.length > 0 && readsOnFrom(text, before);
   return [...new Set([...own, ...last.filter((topic) => on || speaksOf(t, topic))])];
 }
@@ -169,11 +192,12 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
     ways: new Map<string, number>([...(w.weak || w.number ? [] : [...near(w.stem)].map((n) => [n, NEAR] as const)), [keyOf(w), 1]]),
   });
   let terms = wordsOf(span ? t.replace(TIME_WORDS, " ") : t).map((w) => term(w, 1));
-  if (o.before && readsOnFrom(text, o.before)) {
+  // "What did I tell you yesterday" goes by its day, "what did we say about it yesterday" by both.
+  if (o.before && readsOnFrom(text, o.before) && (!span || points(text))) {
     for (const [i, said] of [...o.before].reverse().slice(0, 2).entries()) {
       if (isBanter(said)) continue;
       const theirs = request(said), had = ownWords(theirs);
-      for (const w of wordsOf(theirs)) if (!w.weak && !terms.some((x) => x.key === w.stem)) terms.push({ ...term(w, BORROWED / (i + 1)), own: had.get(w.stem) ?? 0 });
+      for (const w of wordsOf(theirs)) if (!w.weak && !terms.some((x) => x.key === w.stem)) terms.push({ ...term(w, BORROWED / (i + 1)), own: had.get(w.stem) ?? 0, lent: true });
     }
   }
   // "What time did I say I'd be home": there are only such words, so they have to do.
@@ -290,7 +314,8 @@ export function search<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wi
     const score = (cover + (light ? 0.5 * extra / light : 0)) * kind * fresh * (inSpan(talk) ? 1 : 0.4);
     if (!wide && !ask.past && !ask.mine && score < 0.3) continue;
     found.push({ talk, score, by: new Set([mine, yours, question, lead].flatMap((m) => m?.by ?? [])), answer: asked || ask.yours || fromAnswer > got / 4 });
-  } else if (ask.span) {
+  }
+  if (!found.length && ask.span && strong.every((t) => t.lent)) {
     // "What did we talk about yesterday": what was said then, without the greetings.
     for (const talk of pool.values()) if (!isBanter(talk.said) && !(needsTalk(talk.said) && talk.said.length < 40)) found.push({ talk, score: Math.min(8, wordsOf(talk.said).filter((w) => !w.weak).length) + (tells(talk.said) ? 4 : 0), by: new Set(), answer: !tells(talk.said) });
   }

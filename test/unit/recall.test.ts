@@ -127,6 +127,32 @@ test("a message that stands on its own does not go on with what was said just be
   for (const ask of ["ok", "yes do it", "and which month was it?", "what about hotels there", "how far is that from the airport", "what day is it"]) assert.equal(up(ask), 1, ask);
 });
 
+test("a day they name is looked up, whatever they wrote about just before", () => {
+  const list = talks([[1, "The inspector failed us on the fire extinguisher", "Then a new one has to be up."], [1.1, "the fence needs a second coat of paint", "Okay."], [30, "how do I boil an egg", "Six minutes."]]);
+  const before = ["what can I cook tonight", "What is the boiling point of ethanol?"];
+  assert.deepEqual(recall(list, "What did I tell you yesterday", { before }), [list[1]!.said, list[0]!.said]);
+  assert.deepEqual(recall(list, "what did we say about it yesterday", { before: ["I have to paint the fence"] }), [list[1]!.said]);
+  assert.deepEqual(recall(list, "what did we say about it yesterday", { before: ["the zebra is ill"] }).length, 2, "nothing about it, so what was said that day");
+});
+
+test("a word like that, there or it is a reference only when it stands for something", () => {
+  const list = talks([[66, "my sister Noa is getting married in June, the wedding is in Lisbon", "How lovely!"]]);
+  const up = (ask: string) => recall(list, ask, { before: ["lets plan the trip to my sisters wedding"] }).length;
+  for (const ask of ["what can I cook tonight that's good for me", "are there any good films on", "is it going to rain this weekend", "what should I read this week", "is it safe to eat raw eggs", "what do you know about me", "tell me something that will make me laugh",
+    "is it ok for me to eat raw eggs", "will it be cold tomorrow", "what time is it", "what day is it today", "what's today's date", "what year is it"]) assert.equal(up(ask), 0, ask);
+  for (const ask of ["is that open on sunday", "how far is that", "how do i get there", "is it expensive", "is this any good", "are they open", "what if that is closed", "book that",
+    "does that work with my phone", "will that fit", "is it good for kids", "the cheaper one", "what time is it open", "will it rain there"]) assert.equal(up(ask), 1, ask);
+});
+
+test("who and when ask for a name or a day, not for what to keep in mind", () => {
+  const list = talks([[90, "my son Theo is lactose intolerant so no dairy in the lunch ideas", "Noted, dairy-free."], [42, "Going with Harvest Table for the catering now, their contact is Ines", "Good choice."], [20, "I'm on a low sodium diet", "Okay."]]);
+  const plan = "Pack a lunch plan for Theo for next week";
+  assert.deepEqual(recall(list, "Who does our catering at the moment"), [list[1]!.said]);
+  assert.deepEqual(recall(list, "Who does our catering at the moment", { before: [plan] }), [list[1]!.said], "also right after a message about food");
+  assert.deepEqual(recall(list, "when is the lunch", { before: [plan] }).filter((said) => /sodium/.test(said)), []);
+  assert.ok(recall(list, "when should I eat before a long run").some((said) => /sodium/.test(said)), "this asks for advice");
+});
+
 test("both the older and the newer statement are shown, the newer one last", () => {
   const list = talks([[50, "my flight to Denver is on the 14th at 7:40", "Have a good trip!"], [48, "the denver flight got moved, now its the 15th at 9:10", "Okay."]]);
   assert.deepEqual(recall(list, "when do i fly to denver"), [list[0]!.said, list[1]!.said]);
