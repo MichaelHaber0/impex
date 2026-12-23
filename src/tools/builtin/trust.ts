@@ -15,7 +15,7 @@ import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
 import { readStart } from "../../shared/read-start.ts";
 
-const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
+const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|\.playwright-mcp|attachments?|screenshots)(?:\/|$)/i;
 const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
 // The system's temporary folders, where browsers, mail and installers put what they fetch (E-326). A folder that is
 // merely named tmp or temp inside a project is the project's own.
