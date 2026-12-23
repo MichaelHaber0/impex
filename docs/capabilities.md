@@ -403,7 +403,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   bytes. Sending goes through the broker with hard caps and reports `sent` only on a provider id. Photon Beta transport (ADR-0178,
   `src/public/mail/photon.ts`, `src/billing/photon-*.ts`): signed webhook with dedupe, threaded replies, forwarding, delivery results and
   `email_status`, a broker credit hard stop (in and out at $0.001, budget default 0). Inbound junk is billed by Photon and cannot be
-  refused (docs/native-email.md). Off by default; mocked tests only, not live-verified. Not built: PDF/Office extraction.
+  refused (docs/native-email.md). PDF, Word, Excel and PowerPoint attachments are read like files sent in a message (E-307).
+  Off by default; mocked tests only, not live-verified.
 - Public assistant abilities (ADR-0170, `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`): declared $0 tools
   with permissions and daily allowances per account; web search and page reading (only URLs the user typed or a search
   returned, wrapped as untrusted, no saved-memory words in searches after web text), planned multi-step research, Word and
