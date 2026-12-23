@@ -43,6 +43,14 @@ for (const [line, run] of LINES) {
     }, web(musicServices({ songs: hidden })));
   });
 
+  test(`${line}: a line the music search cannot read is found by the right spelling a model gives, and checked against what was typed`, async () => {
+    const typed = "biy me sone peamuts and crakcer jakc";
+    await run([{ calls: [{ name: "find_song", input: { words: typed, spelled: "Buy me some peanuts and Cracker Jack" } }] }], async (ask, calls) => {
+      assert.match(await ask(`finish the lyrics ${typed}`), /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “I don't care if I never get back”/);
+      assert.equal(calls.length, 1, "one model call, for the spelling only");
+    }, web(musicServices({ songs: SONGS, only: /peanuts/ })));
+  });
+
   test(`${line}: other messages still go to a model with its usual tools`, async () => {
     await run(says("The report is finished.", "Sure."), async (ask, calls) => {
       assert.equal(await ask("finish the report about ball games"), "The report is finished.");

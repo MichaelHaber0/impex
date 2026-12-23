@@ -1,8 +1,8 @@
 // Reading a message about a song (ADR-0378) and a mistyped word (ADR-0379). Every song here is in the public domain.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aboutSong, fits, hear, letters, songAsk, songFollowUp, songLines } from "../../src/shared/song-words.ts";
-import { meant, slips } from "../../src/shared/typos.ts";
+import { aboutSong, fits, hear, letters, songAsk, songFollowUp, songLines, surely } from "../../src/shared/song-words.ts";
+import { meant, mended, slips } from "../../src/shared/typos.ts";
 
 test("slips counts a missing, added or wrong letter and a swap of neighbours as one each", () => {
   assert.equal(slips("lyrics", "lyrics"), 0);
@@ -22,6 +22,11 @@ test("meant finds the word a mistyped one was meant to be, and leaves every othe
 });
 
 const BALL = "take me out to the ball game";
+test("a common word with two letters swapped or one doubled is put right for a search, any other word is left", () => {
+  for (const [typed, right] of [["teh", "the"], ["oout", "out"], ["gmae", "game"], ["jsut", "just"], ["waht", "what"], ["liek", "like"], ["becuase", "because"], ["thinkk", "think"], ["Teh", "the"]] as const) assert.equal(mended(typed), right);
+  for (const w of ["the", "form", "from", "trail", "bleed", "chalala", "Dacre", "on", "to", "soon", "good", "too", "off", "tow"]) assert.equal(mended(w), w);
+});
+
 test("a message about a song: what it asks for, and the line in the person's own spelling", () => {
   const asks: [string, string[], string, string][] = [
     // The owner's own case (2026-12-22): the line first, then the request, both mistyped.
@@ -41,6 +46,12 @@ test("a message about a song: what it asks for, and the line in the person's own
     ["lyrics to let me call you sweetheart", [], "lyrics", "let me call you sweetheart"],
     ["let me call you sweetheart lyrics", [], "lyrics", "let me call you sweetheart"],
     ["finish the song", ["oh say can you see by the dawn's early light"], "next", "oh say can you see by the dawn's early light"],
+    [`can you finish this song for me: ${BALL}`, [], "next", BALL],
+    // Asked at both ends: what stands between is the line.
+    [`what comes after ${BALL} in that song`, [], "next", BALL],
+    [`the song goes ${BALL} what comes next`, [], "next", BALL],
+    [`who sings ${BALL} and whats the next line`, [], "next", BALL],
+    [`the next part of the song ${BALL}`, [], "next", BALL],
   ];
   for (const [text, earlier, want, words] of asks) assert.deepEqual(songAsk(text, earlier), { want, words }, text);
 });
@@ -52,14 +63,15 @@ test("nothing is looked up for another kind of request, for work of their own, o
     ["play the song take me out to the ball game"], ["write the next verse of my song: i walk alone"], ["finish my song: i walk alone at night"],
     ["write lyrics about the summer"], ["what does the song mean"], ["what song should i play at my wedding"], ["make a song list for the party"], ["songs like daisy bell"],
     ["what song won the grammy in 2024"], ["what song did queen sing at live aid"], ["what song is number one right now"], ["who sang the national anthem at the super bowl"], ["who sings daisy bell"],
-    ["finish the lyrics and tell me who wrote it"], ["remind me to finish the song tomorrow"], ["finish the song", ["remind me at 5"]], ["finish the lyrics"], ["sing me a song"], ["lyrics"],
+    ["finish the lyrics and tell me who wrote it"], [`finish the lyrics ${BALL} and whats on tv tonight`], ["remind me to finish the song tomorrow"], ["finish the song", ["remind me at 5"]], ["finish the lyrics"], ["sing me a song"], ["lyrics"],
   ] as [string, string[]?][]) assert.equal(songAsk(text, earlier), undefined, text);
 });
 
 test("when the song tool is at hand: a message about a song, or a bare line that could be out of one", () => {
   for (const t of ["who sings take me out to the ball game", "whats the next line", "lyrcs of amazing grace", "what's that song about a lonely boat", "take me out to the ball game, take me out with the crowd",
-    "ive been workin on the railroad all the live long day", "Swing low, sweet chariot,\ncoming for to carry me home"]) assert.equal(aboutSong(t), true, t);
-  for (const t of ["play the song on spotify", "write a song for my mom", "remind me to call dan about the car", "what is the capital of peru", "thanks", "email dan@example.com that the meeting moved to friday",
+    "ive been workin on the railroad all the live long day", "Swing low, sweet chariot,\ncoming for to carry me home",
+    "what are the words to daisy bell", "give me 3 lines from daisy bell", "write a birthday card for my mom with a line from daisy bell", "rap the next verse of daisy bell"]) assert.equal(aboutSong(t), true, t);
+  for (const t of ["play the song on spotify", "write a song for my mom", "write the lyrics to a song about my dog", "write me a verse for my rap", "tell me the words to say to my boss", "play the chorus of daisy bell on spotify", "remind me to call dan about the car", "what is the capital of peru", "thanks", "email dan@example.com that the meeting moved to friday",
     "my flight lands at 17:40 on friday", "good morning impex", "how do i get to the ball game"]) assert.equal(aboutSong(t), false, t);
 });
 
@@ -105,6 +117,10 @@ test("other words do not pass for this song, and a few letters have to match alm
     const h = hear(words, SONG)!;
     assert.equal(fits(words, h.score), false, `${words}: ${h.score.toFixed(2)}`);
   }
+  // A line with a phrase of this song in it can still fit: then it is only a guess. Typos do not make it one, a few words alone do.
+  const sure = (words: string) => surely(words, SONG, hear(words, SONG)!.line);
+  for (const t of ["take me out to the ball game", "tkae me oout to teh bal gmae", "biy me sone peamuts and crakcer jakc", "if they dont win its a shame"]) assert.equal(sure(t), true, t);
+  for (const t of ["take me out to the old town", "take me out tonight with you", "take me out", "the ball game"]) assert.equal(sure(t), false, t);
   assert.equal(letters("Every day, you’re cuz"), letters("everyday your because"));
   assert.equal(hear("", SONG), undefined);
   assert.equal(hear("take me out", []), undefined);

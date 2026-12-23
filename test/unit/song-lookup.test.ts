@@ -15,6 +15,8 @@ test("a mistyped line is matched to its own song and the line that follows is re
   const r = await run(tool, services, { words: "take me oout to teh ball gmae", want: "next" });
   assert.match(r.answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “Take me out with the crowd”\nAll the words: https:\/\/genius\.com\/search\?q=/);
   assert.match(r.text, /Take me out with the crowd/);
+  // A music search does not see through typos: it is asked with the common ones put right (live, 2026-12-23: with "oout" and "gmae" none found it).
+  assert.equal(new URL(services.asked[0]!).searchParams.get("term"), "take me out to the ball game");
   // Which song it is: named, with the line it was found by.
   assert.match((await run(tool, services, { words: "buy me some penuts and craker jack", want: "which" })).answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. The line is “Buy me some peanuts and Cracker Jack”\.$/);
   // Only the words went out, to the three services, over https.
@@ -125,6 +127,39 @@ test("a song somebody thinks it is counts only when its text has the words", asy
   assert.equal((await run(tool, services, { words: "take me out with the crowd" })).failed, true);
   assert.equal((await run(tool, services, { words: "take me out with the crowd", guess: "Harry Dacre Band - Daisy Bell" })).failed, true, "a wrong guess is not believed");
   assert.match((await run(tool, services, { words: "take me out with the crowd", guess: "The Bleachers - Take Me Out to the Ball Game" })).answer!, /It goes on: “Buy me some peanuts and Cracker Jack”/);
+});
+
+test("a song that shares only a phrase with the line is said to be a guess, and \"no\" stays one", async () => {
+  const s = musicServices({ songs: [{ title: "Down in the Valley", artist: "The Hills", year: 1980, words: VALLEY, texts: 4 }, { title: "Tall Trees", artist: "The Woods", year: 1990, words: "Hear the wind blow, dear, under the sky\nWatch the leaves fall down", texts: 4 }] });
+  const tool = songTool(new SongDesk()), words = "hear the wind blow dear in the tall trees";
+  assert.match((await run(tool, s, { words, want: "next" })).answer!, /^I think that's “/);
+  assert.match((await run(tool, s, { then: "other_song" })).answer!, /^Then I think it's “/);
+  // Typos alone do not make it a guess.
+  assert.match((await run(songTool(new SongDesk()), s, { words: "donw in teh vallye teh valley so olw", want: "next" })).answer!, /^That's “Down in the Valley”/);
+});
+
+test("a search that answers only the letters as they were typed still gets them, after the corrected ones", async () => {
+  const s = musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }], only: /^tkae me oout to teh ball gmae$/ });
+  const found = await run(songTool(new SongDesk()), s, { words: "tkae me oout to teh ball gmae, take me out wiht the crowd", want: "which" });
+  assert.match(found.answer!, /“Take Me Out to the Ball Game” by The Bleachers/);
+  const apple = s.asked.filter((u) => u.includes("itunes")).map((u) => new URL(u).searchParams.get("term"));
+  assert.match(apple[0]!, /^take me out to the ball game take me out with the crowd$/);
+});
+
+test("a line with too many typos for the search is found by its right spelling, and still has to fit what was typed", async () => {
+  const services = () => musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }, { title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 6 }], only: /peanuts|answer do/ });
+  const words = "biy me sone peamuts and crakcer jakc", desk = new SongDesk();
+  const none = await run(songTool(desk), services(), { words, want: "next" });
+  assert.equal(none.failed, true);
+  assert.match(none.text, /find_song again with `spelled`, the same line with its typos put right/);
+  const found = await run(songTool(desk), services(), { words, spelled: "Buy me some peanuts and Cracker Jack", want: "next" });
+  assert.match(found.answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “I don't care if I never get back”/);
+  // The spelling is only for the search: a song without the words that were typed is not the answer, and the note does not ask for a spelling twice.
+  const daisy = musicServices({ songs: [{ title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 6 }] });
+  const other = await run(songTool(new SongDesk()), daisy, { words, spelled: "Daisy, Daisy, give me your answer do", want: "next" });
+  assert.equal(other.answer, undefined);
+  assert.equal(other.failed, true);
+  assert.doesNotMatch(other.text, /`spelled`/);
 });
 
 test("a title with its singer, and a title with a slip in it", async () => {

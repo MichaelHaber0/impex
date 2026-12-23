@@ -2,7 +2,7 @@
 // half-remembered words fit a lyrics text, and which line comes next in it. The lookups are in tools/builtin/song.ts.
 // Nothing here makes up a word of a song: every line that is quoted comes out of a lyrics text that was looked up.
 import { isBanter } from "./small-talk.ts";
-import { meant, says } from "./typos.ts";
+import { meant, says, slips } from "./typos.ts";
 
 // ------------------------------------------------------------------ what the message asks
 
@@ -19,30 +19,34 @@ const NEXT = new Set(["finish", "complete", "continue", "next", "rest", "remaini
 /** Words of a request about a song that are not part of the song. Taking one too many off a line does no harm: it is matched loosely. */
 const ASKING = new Set([...SIGNAL, ...NEXT, ...("a actual all am any are at by can carry come comes could did do does exact find for from full get give go goes going google "
   + "guess has have hey help hi how identify impex in is it its just know like line lines look me name named now of ok okay on or please pls plz recognize recognise remember s say says search send show some "
-  + "tell that thats the these this those to track try u up was wat what whats which who whole whos will with word words you your called").split(" ")]);
+  + "tell that thats the these this those to track try u up was wat what whats which who whole whos will with word words you your called and part bit").split(" ")]);
 /** The words a mistyped one is held against: "fiunish teh lyrcs". */
 const COMMAND = ["lyrics", "lyric", "finish", "continue", "complete", "verse", "chorus", "song", "songs", "next", "line", "lines", "the", "what", "which", "sings", "rest"];
 
 // Words of their own to write, a player, the meaning, or a question of fact ("what song won the Grammy in 2024"): work for a
 // model or another tool, never a lookup of words. Leaving one out too many costs a model call, not a wrong answer.
-const NOT_A_LOOKUP = /\b(?:write|wrote|written|compose[sd]?|make\s+up|rap|rhym\w+|rewrite|translat\w+|parody|original|(?:my|our)\s+(?:own\s+)?(?:\w+\s+)?(?:songs?|lyrics|verse|chorus|poem|track|album)|new\s+(?:verse|song|lyrics|chorus)|for\s+my|play(?:s|ed|ing|lists?)?|download\w*|mp3|spotify|volume|queue|record\w*|upload\w*|poem|essay|homework|meaning|means?|about\s+the\s+(?:song|lyrics)|remind|songs?\s+(?:list|should|for|about|like|similar)|grammys?|billboard|charts?|number\s+one|most\s+(?:popular|famous|streamed)|movie|film|episode|season\s+\d+|album|released?|came\s+out|commercial|trending|recommend\w*|suggest\w*|(?:19|20)\d\d)\b/i;
+const NOT_A_LOOKUP = /\b(?:write|wrote|written|compose[sd]?|make\s+up|rap|rhym\w+|rewrite|translat\w+|parody|original|(?:my|our)\s+(?:own\s+)?(?:\w+\s+)?(?:songs?|lyrics|verse|chorus|poem|track|album)|new\s+(?:verse|song|lyrics|chorus)|for\s+my|play(?:s|ed|ing|lists?)?|download\w*|mp3|spotify|volume|queue|record\w*|upload\w*|poem|essay|homework|meaning|means?|about\s+the\s+(?:song|lyrics)|remind|songs?\s+(?:list|should|for(?!\s+me\b)|about|like|similar)|grammys?|billboard|charts?|number\s+one|most\s+(?:popular|famous|streamed)|movie|film|episode|season\s+\d+|album|released?|came\s+out|commercial|trending|recommend\w*|suggest\w*|(?:19|20)\d\d)\b/i;
 /** "What song is THIS", "the song that GOES": the words that follow are words of the song, not a fact about it. */
 const POINTS_AT_WORDS = ["this", "that", "it", "goes", "go", "going", "says", "say", "line", "lines", "word", "words", "lyrics", "lyric", "verse", "chorus", "these", "those"];
 /** A second request behind the line needs a model as well. */
-const AND_MORE = /\s(?:and|then|also)\s+(?:then\s+|also\s+)?(?:tell|send|text|e-?mail|explain|translate|give|show|write|who|what|when|why|how|save|add|make)\b/i;
+const AND_MORE = /\s(?:and|then|also)\s+(?:then\s+|also\s+)?(?:tell|send|text|e-?mail|explain|translate|give|show|write|(?:who|what|when|why|how)(?:['’]?s)?|save|add|make)\b/i;
 /** An earlier message that asked for something is not a line of a song. */
 const A_REQUEST = /^\s*(?:(?:please|pls|can|could|would|will|hey|impex|you|u)[\s,]+)*(?:remind|send|e-?mail|text|call|set|add|delete|remove|open|check|cancel|schedule|book|buy|order|make|create|write|draft|search|look|find|show|tell|give|list|what|who|whom|when|where|why|how|which|is|are|do|does|did|can|could|should|will|would|yes|no|ok|okay|thanks|thank|hi|hello|hey|stop|continue)\b/i;
 
 const SONG = /\b(?:lyrics?|songs?|verses?|chorus|sings?|sang|sung|singer|tune|hook|(?:next|last|first|second) (?:line|verse|part)|(?:it|that|which|one|something) goes(?: like)?|shazam)\b/i;
+/** Words of a song there is, also for a card or a speech: "the words to daisy bell", "a line from", "the next verse of". */
+const OUT_OF_ONE = /\b(?:the|a|an|one|two|three|\d+|few|some|first|last|next|opening|exact|real) (?:words|lines?|verses?|chorus|hook|lyrics) (?:from|of|to) (?!(?:say|use|tell|describe|express|write|read|put|my|your|his|her|our|their|this|that|it|an?(?: new)? (?:song|poem|rap|tune|jingle))\b)/i;
 /** A song to hear or to write, not one to find. */
-const TO_PLAY_OR_WRITE = /\b(?:play(?:s|ed|ing|lists?)?|spotify|volume|queue|pause|skip|download\w*|mp3|record\w*|upload\w*|writ(?:e|ing)|compose|make\s+up|rap|rhym\w+|rewrite|parody)\b/i;
+const TO_PLAY = /\b(?:play(?:s|ed|ing|lists?)?|spotify|volume|queue|pause|skip|download\w*|mp3|record\w*|upload\w*)\b/i;
+const TO_WRITE = /\b(?:writ(?:e|ing)|compose|make\s+up|rap|rhym\w+|rewrite|parody)\b/i;
 
 /**
  * Whether the song tool should be at hand for a message: it is about a song, or it is a bare line that asks nothing and could be
  * out of one. Nothing is looked up because of this: what people write about their day looks like that too, and stays here.
  */
 export function aboutSong(text: string): boolean {
-  if (says(text, SONG)) return !TO_PLAY_OR_WRITE.test(text);
+  if (OUT_OF_ONE.test(text)) return !TO_PLAY.test(text);
+  if (says(text, SONG)) return !TO_PLAY.test(text) && !TO_WRITE.test(text);
   const t = text.trim(), words = t.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)?.length ?? 0;
   return words >= 5 && words <= 60 && t.length <= 400 && !/[?@\d#]|https?:|www\./i.test(t) && !A_REQUEST.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
 }
@@ -99,16 +103,19 @@ function read(text: string): SongAsk | undefined {
   }
   const front = list.slice(0, head).map((x) => x.word);
   const back = list.slice(tail).map((x) => x.word);
-  const inFront = front.some((w) => SIGNAL.has(w));
-  const behind = back.some((w) => SIGNAL.has(w));
-  if (!inFront && !behind) return undefined;
+  // "What comes after ... in that song", "who sings ... and whats the next line": the other end asks as well.
+  const goesOn = (l: string[]) => l.some((w) => NEXT.has(w)) && l.some((w) => ["what", "whats", "wat", "line", "part", "bit", "comes"].includes(w));
+  const said = front.some((w) => SIGNAL.has(w)), after = back.some((w) => SIGNAL.has(w));
+  if (!said && !after) return undefined;
+  const inFront = said || goesOn(front);
+  const behind = after || goesOn(back);
   // Only the side that holds the request is taken off: "daisy daisy give me your answer do" keeps its first and last words.
   const words = trim(t.slice(inFront ? list[head]?.from ?? t.length : 0, behind && !(inFront && cut) ? list[tail - 1]?.to ?? 0 : t.length));
   const asked = [...(inFront ? front : []), ...(behind ? back : [])];
   const has = (...w: string[]) => w.some((x) => asked.includes(x));
   const want = asked.some((w) => NEXT.has(w)) ? "next" : has("song", "songs", "tune", "sings", "sang") && has("what", "whats", "wat", "which", "who", "whos", "name", "named", "guess", "identify", "find", "know", "recognize", "recognise") ? "which" : "lyrics";
   // "Who sings bohemian rhapsody" is a question of fact about a title; a whole line is not a title.
-  if (has("sings", "sang") && !has("song", "lyrics") && (words.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 8) return undefined;
+  if (want === "which" && has("sings", "sang") && !has("song", "lyrics") && (words.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 8) return undefined;
   // "What song did queen sing at live aid" has words behind it that are not words of a song.
   if (want === "which" && !cut && !behind && words && !has("sings", "sang", ...POINTS_AT_WORDS)) return undefined;
   return { want, words };
@@ -211,11 +218,23 @@ export function hear(words: string, lines: readonly string[]): Heard | undefined
 }
 
 /**
- * How well words have to fit before a song is named. Measured on 16 songs with half the words misspelled and one left out
- * (docs/evals/song-lookup-2026-12-22.md): the right song scored 0.64 to 0.91, the closest wrong one 0.53 from 26 letters up,
- * 0.58 from 16 and 0.75 from 10, so a short line has to fit almost exactly.
+ * How well words have to fit before a song is named at all. Measured on parts of lines of 16 songs, half their words misspelled,
+ * against every other song the searches gave for these lines (docs/evals/song-lookup-2026-12-22.md). From 45 letters up the closest
+ * wrong song came to 0.58. Below that songs share whole phrases, so a wrong one can fit when the right one was not found: `surely`.
  */
 export function fits(words: string, score: number): boolean {
   const n = letters(words).length;
   return score >= (n < 10 ? 1 : n < 16 ? 0.88 : n < 26 ? 0.72 : 0.62);
+}
+
+/**
+ * Sure enough for "that's it" instead of "I think that's it": a long line, or five words and more of which all but one in eight
+ * stand at that place, give or take a slip. Typos pass that way and another song with a phrase in common does not.
+ */
+export function surely(words: string, lines: readonly string[], line: number): boolean {
+  const typed = wordsOf(words).map(bare);
+  if (typed.join("").length >= 45) return true;
+  const there = wordsOf(lines.slice(Math.max(0, line - Math.ceil(typed.length / 4)), line + 1).join(" ")).map(bare);
+  const stands = (w: string) => there.some((t) => slips(w, t, 2) <= (Math.min(w.length, t.length) < 3 ? 0 : Math.max(w.length, t.length) < 7 ? 1 : 2));
+  return typed.length >= 5 && typed.filter((w) => !stands(w)).length <= Math.floor(typed.length / 8);
 }

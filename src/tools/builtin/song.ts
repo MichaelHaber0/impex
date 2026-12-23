@@ -6,8 +6,8 @@
 // QUOTED lines of the song it is about.
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
-import { enough, fits, hear, letters, songAsk, songFollowUp, songLines, type Heard, type SongAsk } from "../../shared/song-words.ts";
-import { slips } from "../../shared/typos.ts";
+import { enough, fits, hear, letters, songAsk, songFollowUp, songLines, surely, type Heard, type SongAsk } from "../../shared/song-words.ts";
+import { mended, slips } from "../../shared/typos.ts";
 import { readCapped } from "./fetch-url.ts";
 
 export const SONG_GROUP = "songs";
@@ -94,14 +94,19 @@ function sameText(a: readonly string[], b: readonly string[]): boolean {
   return own.length > 0 && own.filter((l) => all.includes(l)).length >= own.length * 0.6;
 }
 
-/** The line as a music search understands it: whole words instead of texted ones, the first dozen or so. */
+/**
+ * The line as a music search understands it: whole words instead of texted ones, common typos put right, the first dozen or so,
+ * then its end and its start. The searches do not rank a line by its words alone, and now and then only the typed letters find
+ * the song: with typos the same parts are asked for as they were typed too.
+ */
 function phrasings(words: string): string[] {
   const plain = words.toLowerCase().replace(/['’`´]/g, "").replace(/\bevery ?day\b/g, "every day").replace(/\bu\b/g, "you").replace(/\bur\b/g, "your").replace(/\br\b/g, "are")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ");
   const solid = plain.filter((w, i) => !(i < 2 && /^(?:cuz|cause|coz|cos|because|and|oh|ooh|yeah|so|but|like|well|hey)$/.test(w)));
   const typed = words.replace(/\s+/g, " ").trim().slice(0, 120);
-  const out = [solid.slice(0, 14).join(" "), typed, ...(solid.length > 8 ? [solid.slice(-8).join(" "), solid.slice(0, 7).join(" ")] : solid.includes("by") ? [solid.filter((w) => w !== "by").join(" ")] : [])];
-  return [...new Set(out.map((s) => s.trim()).filter(enough))];
+  const parts = (l: readonly string[]) => [l.slice(0, 14).join(" "), ...(l.length > 8 ? [l.slice(-8).join(" "), l.slice(0, 7).join(" ")] : l.includes("by") ? [l.filter((w) => w !== "by").join(" ")] : [])];
+  const [whole, ...ends] = parts(solid.map(mended));
+  return [...new Set([whole!, typed, ...ends, ...parts(solid).slice(1)].map((s) => s.trim()).filter(enough))];
 }
 
 /** What the two music searches suggest for a phrase, best first. Throws only when neither answered; `half`: one did not. */
@@ -242,7 +247,7 @@ export interface Found { matches: Match[]; /** The search named a song whose tex
 const rejected = (c: Song & { lines?: string[] }, not: readonly Rejected[]) => not.some((n) => sameTitle(n.title, c.title) || letters(n.title).includes(letters(c.title)) && letters(c.title).length >= 6 || c.lines !== undefined && sameText(n.lines, c.lines));
 
 /** Looks for the song with these words. `guess`: a song somebody thinks it is; checked like every other candidate. */
-export async function findSong(words: string, ctx: ToolContext, o: { guess?: string; not?: readonly Rejected[] } = {}): Promise<Found> {
+export async function findSong(words: string, ctx: ToolContext, o: { guess?: string; spelled?: string; not?: readonly Rejected[] } = {}): Promise<Found> {
   const not = o.not ?? [];
   const matches: Match[] = [];
   let titled: Match | undefined;
@@ -264,7 +269,7 @@ export async function findSong(words: string, ctx: ToolContext, o: { guess?: str
     if (m && !rejected(m, not)) matches.push(m);
     else if (!m && !titled && of.length && isTitle(words, c)) titled = { ...c, lines: of[0]!.lines, score: 1, line: -1, rest: "" };
   };
-  const ways = phrasings(words);
+  const typed = phrasings(words), ways = o.spelled && enough(o.spelled) ? [...new Set([...phrasings(o.spelled), ...typed.slice(0, 1)])] : typed;
   if (o.guess?.trim()) {
     const [artist, title] = splitGuess(o.guess);
     await check({ title: plainTitle(title), artist, released: Infinity });
@@ -329,7 +334,7 @@ const enoughQuoted = (p: SongPlace) => `That's as much of ${named(p)} as I can q
 function told(p: SongPlace, m: Match, want: SongAsk["want"]): string {
   const said = m.lines[m.line];
   const follow = m.lines[p.next];
-  const start = `That's ${named(p)}.`;
+  const start = `${m.line < 0 || surely(p.words, m.lines, m.line) ? "That's" : "I think that's"} ${named(p)}.`;
   if (want !== "which" && p.quoted >= QUOTED) return `${start} I can't quote more of it here.${LINK}${page(p)}`;
   if (m.line < 0) {
     if (want === "which") return start;
@@ -360,6 +365,7 @@ function further(p: SongPlace): string {
 const input = z.object({
   words: z.string().trim().max(500).optional().describe("The line, or the title, exactly as the person typed it, mistakes included. Never your own version of it."),
   want: z.enum(["next", "which", "lyrics"]).optional().describe("next: what comes after the line; which: what song it is; lyrics: a song named by its title."),
+  spelled: z.string().trim().max(300).optional().describe("The same line with its typos put right, for the search only."),
   guess: z.string().trim().max(150).optional().describe("The song you or they think it is, as \"Artist - Title\", or only the singer; it is checked against the words."),
   then: z.enum(["next_line", "other_song"]).optional().describe("About the song found just before: its next line, or the person says it is another song."),
 }).strict();
@@ -384,7 +390,8 @@ export function songCall(desk: SongDesk, conversation: string, m: { text: string
 }
 
 /** What a model is told when the words were not found: what it may still do, and what it may not. */
-const NOTHING = "No song with those words was found. If you recognise it, call find_song again with `guess`: it is checked against the words. Otherwise say plainly that you could not find it and ask who sings it or for another line. Never write a line of a song yourself.";
+const nothing = (spelled: boolean) => `No song with those words was found. ${spelled ? "If you recognise it, call find_song again with `guess`" : "Call find_song again with `spelled`, the same line with its typos put right, and with `guess` if you recognise the song"}: it is checked against the words. `
+  + "Otherwise say plainly that you could not find it and ask who sings it or for another line. Never write a line of a song yourself.";
 
 /**
  * `conversation`: which conversation a call belongs to; the owner's line has the task's own, the public line one per account and
@@ -396,7 +403,7 @@ export function songTool(desk: SongDesk, o: { conversation?: (ctx: ToolContext) 
     name: "find_song",
     description: "Find the real song from words in it (misspelled or half remembered is fine) or from its title, and the line that comes next. Use it for anything about lyrics; never write lyrics from memory.",
     group: SONG_GROUP, risk: "read_only", untrustedOutput: true, vouchesForUrls: true, input,
-    async run({ words, want = "next", guess, then }, ctx): Promise<ToolOutput> {
+    async run({ words, want = "next", spelled, guess, then }, ctx): Promise<ToolOutput> {
       const key = conversation(ctx), now = ctx.now(), last = desk.get(key, now);
       const reply = (answer: string, s: Song): ToolOutput => ({ text: `${outside(answer)}\nThis was checked against the song's text. Give this answer in your own voice, with these exact lines, and quote no other line of the song.`, answer, urls: [page(s)] });
       if (then === "next_line" && last) {
@@ -408,11 +415,11 @@ export function songTool(desk: SongDesk, o: { conversation?: (ctx: ToolContext) 
       if (!asked) throw new Error("Give `words`: the line or title as the person typed it.");
       const not = then === "other_song" && last ? [...last.not, { title: last.title, lines: last.lines }] : last && same(last.words, asked) ? last.not : [];
       const known = then === "other_song" && last ? last.others.filter((m) => !rejected(m, not)) : [];
-      const found: Found = known.length && !guess ? { matches: await songs(known, asked, ctx) } : await findSong(asked, ctx, { ...(guess ? { guess } : {}), not });
+      const found: Found = known.length && !guess ? { matches: await songs(known, asked, ctx) } : await findSong(asked, ctx, { ...(guess ? { guess } : {}), ...(spelled ? { spelled } : {}), not });
       const m = want === "lyrics" && found.titled ? found.titled : found.matches[0] ?? found.titled;
       if (m) {
         const p = place(m, asked, found.matches.filter((x) => x !== m), not, now, last);
-        const answer = then === "other_song" ? told(p, m, want).replace(/^That's/, "Then it's") : told(p, m, want);
+        const answer = then === "other_song" ? told(p, m, want).replace(/^(I think )?that's/i, (_, think?: string) => (think ? "Then I think it's" : "Then it's")) : told(p, m, want);
         desk.put(key, { ...p, answer });
         return reply(answer, p);
       }
@@ -422,7 +429,7 @@ export function songTool(desk: SongDesk, o: { conversation?: (ctx: ToolContext) 
         return reply(answer, last);
       }
       if (found.unchecked) return { text: `${outside(`The music search suggests ${named(found.unchecked)}.`)}\nIts words could not be read just now, so this is not checked. Say that it is only likely, and quote no line.`, answer: `It might be ${named(found.unchecked)}, but I couldn't read its words just now to check.${LINK}${page(found.unchecked)}`, urls: [page(found.unchecked)] };
-      return { text: NOTHING, failed: true };
+      return { text: nothing(spelled !== undefined), failed: true };
     },
   };
 }

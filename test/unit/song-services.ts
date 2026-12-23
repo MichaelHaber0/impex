@@ -32,14 +32,14 @@ export interface Services { fetch: typeof fetch; asked: string[]; songs: FakeSon
 
 const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 /** Like the real searches: any words, in any order, are answered with something. */
-export function musicServices(o: { songs: FakeSong[]; down?: string[] }): Services {
+export function musicServices(o: { songs: FakeSong[]; down?: string[]; /** The searches answer only words like these, as they do when a line has too many typos. */ only?: RegExp }): Services {
   const asked: string[] = [];
   const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
   const fetchStub = (async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     asked.push(url.href);
     if (o.down?.includes(url.hostname)) return json({ error: "refused" }, 403);
-    const found = o.songs.filter((s) => s.searchable !== false);
+    const found = o.only && !o.only.test(url.searchParams.get("term") ?? url.searchParams.get("q") ?? "") ? [] : o.songs.filter((s) => s.searchable !== false);
     if (url.hostname === "itunes.apple.com") return json({ results: found.map((s) => ({ trackName: s.title, artistName: s.artist, releaseDate: `${s.year}-01-01T00:00:00Z` })) });
     if (url.hostname === "api.deezer.com") return json({ data: found.map((s) => ({ title: s.title, artist: { name: s.artist }, rank: s.plays ?? 0 })) });
     if (url.hostname === "lrclib.net") {

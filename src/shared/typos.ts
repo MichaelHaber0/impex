@@ -57,6 +57,24 @@ export function meant(word: string, known: readonly string[]): string | undefine
   return tie ? undefined : best;
 }
 
+// The most frequent words of English and of songs, and the real words a slip away from them ("form", "tow", "loose").
+const COMMON = ("the and you that was for are with his they this have from one had but what all were when your can said there use each which she how their will other about out many then them these some her would make like him into time has look two "
+  + "more see way could people than first been call who its now find long down day did get come made may over take only little know place year live back give most very after thing things our just name good think say great where help through much before "
+  + "right too old any same tell girl boy came want show also around three small set put end does another well big even such because turn here why ask went men need home try kind hand again off play away animal house point mother answer found should "
+  + "never world last night light heart love baby feel eyes gonna wanna tonight forever always dance song dream dreams believe remember friend friends alone together without ball game gone going goes something nothing everything everybody somebody "
+  + "every between really still must keep leave stay wait young while word words better best lost hold close open break wrong hard high life left head face hands arms door road rain sun moon star stars sky blue black white red gold fire water summer "
+  + "winter money morning woman man said told knew thought heard sweet kiss tears fall falling fly walk run running sing singing sound music crazy happy lonely sorry stop start until maybe someone somewhere whatever "
+  + "form tow trail angle act cat cats sue era tide tired tried fried sign dose nay lots bets juts pats arts rats own won lead soon son god bee wee inn loose lose latter later butt add odd ass quiet quite united untied noon non root boot been well "
+  + "feel feeling see seen sea bed bad need seed week weak keep fell feet meet meat school food foot wood room").split(" ");
+const COMMON_WORDS = new Set(COMMON);
+/** A common word with two neighbours swapped or a letter doubled ("teh", "jsut", "oout") put right, any other word as it is: for a search that does not see through typos. */
+export function mended(word: string): string {
+  const w = word.toLowerCase();
+  if (w.length < 3 || w.length > 16 || COMMON_WORDS.has(w)) return word;
+  const single = [...w].flatMap((c, i) => (c === w[i + 1] ? [w.slice(0, i) + w.slice(i + 1)] : [])).find((s) => COMMON_WORDS.has(s));
+  return single ?? COMMON.find((c) => swapped(w, c)) ?? word;
+}
+
 // The words that say which tools a message needs (reminders, lists, mail, the phone, a lookup), on both lines.
 const TOPIC_WORDS = ("remind reminder reminders schedule scheduled calendar appointment appointments meeting meetings tomorrow tonight weekly monthly alarm alarms timer timers grocery groceries shopping checklist list morning evening "
   + "monday tuesday wednesday thursday friday saturday sunday contact contacts customer customers client clients supplier suppliers email emails mail inbox message messages text forward attachment weather forecast news directions distance address translate translation definition synonym holiday stocks bitcoin wikipedia headlines currency exchange "
