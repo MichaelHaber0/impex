@@ -152,6 +152,7 @@ export interface Reply {
   model: string;
   stopReason: StopReason | "limit";
   status: TaskStatus;
+  /** Added up over every model call of the task (a question that needs one tool is two calls). One call's size: `sent` in data/usage.jsonl. */
   tokens: TokenCounts;
   costUsd: number;
   latencyMs: number;

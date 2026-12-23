@@ -64,8 +64,8 @@ the request's fixed part.
 ## Limits
 - Mocked only. No Groq key in the cloud container. The live check is on the owner's PC (see the PR): strict private
   routing, Groq key only, the mail question, then read `data/usage.jsonl` for `sent.form: "tiny"` and the tokens.
-- E-419's 12,027 tokens on the booted server (OVH, plain question) are still not reproduced: in-process the same request is
-  19,203 characters, so the server counted about 1.6 characters a token. The likeliest cause is the model's chat template
-  rendering tool schemas verbosely; the new `sent` field in `usage.jsonl` settles it from the server's own log.
+- E-419's 12,027 tokens were not one call (settled 2026-12-23): `reply.tokens` adds up the whole task, and that question is two calls
+  (the question, then the answer from the calculator's result), about 6,000 each. A booted `serve.ts` against a stub model sends 18,089
+  characters first: prompt 3,683, tools 14,374 (`load_tools` 2,937, `update_plan` 1,870, `remember` 1,387), question 32.
 - Groq's free plan also allows only 100 requests a day per model; a long day of mail jobs runs out of requests before
   tokens. The ledger learns that limit from the headers; nothing here changes it.
