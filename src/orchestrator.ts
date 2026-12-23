@@ -1,6 +1,6 @@
 import { runWithOrigin, saidIn } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, effortFor, urlsIn, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
@@ -184,10 +184,16 @@ export interface HandleOptions {
    * give IMPEX new reminders, tasks or goals of its own (ADR-0086).
    */
   unattended?: string;
-  /** The request was written by a model whose task had read outside text (a job from the other machine, E-1691): it sets no rule, none of it counts as Michael's words, and the task starts marked. */
+  /**
+   * The text was written by a model whose task had read outside text, or quotes what a watch saw (ADR-0377): a job from the
+   * other machine (E-1691), a scheduled job or goal set up after reading a page (E-1696), a trigger that fired (E-1698). It
+   * sets no rule, the task starts marked, and only `request` counts as Michael's words.
+   */
   outside?: boolean;
-  /** For an unattended run: the request it carries out, as written when Michael asked (a scheduled task's or goal's objective), without the run's own instructions. */
+  /** For an unattended run: the request it carries out, as written when Michael asked (a scheduled task's or goal's objective), without the run's own instructions. With `outside`: what he wrote himself. */
   request?: string;
+  /** With `outside`: the part of the text whose addresses it may open without a question, his or checked when it was handed over. A model's own notes and reports are never part of it: an address in them can carry data out. */
+  opens?: string;
   /** The mission (goal id) or scheduled task (job id) an unattended run works for (ADR-0244). */
   mission?: string;
   job?: string;
@@ -368,6 +374,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const continuing = taskStart >= 0 && (h.resume === true || isContinuation(text, previous));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
+      const quoted = continuing && session.messages[taskStart]!.untrusted ? "the job above" : objective; // the instructions quote only what he wrote (ADR-0377)
       const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
       const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : text;
       const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), objective) : undefined;
@@ -389,7 +396,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       let ruleNote: string | undefined;
       if (!h.unattended && !h.carriedOn && !h.outside) {
         try {
-          ruleNote = opts.directives?.onOwnerMessage?.(text, session.id);
+          ruleNote = opts.directives?.onOwnerMessage?.(withoutSteer(text), session.id);
         } catch (e) {
           opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
         }
@@ -447,9 +454,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       });
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
-      const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
+      const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text));
       const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
-      if (h.outside) origin.said.length = 0;
+      if (h.outside && !h.unattended) origin.said = h.request ? [h.request] : [];
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -460,8 +467,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
-          system: [system, memory, continuing ? continuingNote(objective, carried, h.resume === true) : ""].filter(Boolean).join("\n\n"),
-          ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, continuing ? continuingNote(objective, carried, h.resume === true) : ""].filter(Boolean).join("\n\n") } : {}),
+          system: [system, memory, continuing ? continuingNote(quoted, carried, h.resume === true) : ""].filter(Boolean).join("\n\n"),
+          ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, continuing ? continuingNote(quoted, carried, h.resume === true) : ""].filter(Boolean).join("\n\n") } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,
           maxTokens: opts.maxTokens, sessionId: session.id, limits: deep ? deepLimits(opts.limits) : opts.limits, tasksFile: opts.tasksFile,
@@ -486,8 +493,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.people ? { people: opts.people } : {}),
           // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
           traceFrom: session.messages,
-          ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
-          ...(h.outside ? { outside: true } : {}),
+          ...(h.unattended || h.outside ? { traceWords: h.request ?? "" } : {}),
+          ...(h.outside ? { outside: true, knownUrls: urlsIn(h.opens ?? "") } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;

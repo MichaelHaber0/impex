@@ -71,9 +71,10 @@ export function whoseIdea(kind: InitiativeKind): { by: "michael" } | { by: "impe
 }
 
 /** What to put in a task's origin: Michael's message, the one IMPEX's follow-up question answered, and IMPEX's last offer when he just said yes. */
-export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean }>): string[] {
-  const said = [text];
-  const earlier = history.filter((m) => !m.internal && m.text.trim());
+export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean; untrusted?: boolean }>): string[] {
+  const his = withoutSteer(text);
+  const said = [his];
+  const earlier = history.filter((m) => !m.internal && !(m.role === "user" && m.untrusted) && m.text.trim()); // a handed-over job is not his message (ADR-0377)
   const offer = [...earlier].reverse().find((m) => m.role === "assistant");
   // An answer to IMPEX's follow-up question ("Remind you of what?", "At what time?") continues the request before it,
   // so that one message counts too. Older ones do not: a reminder asked for three messages ago licensed a different
@@ -83,7 +84,7 @@ export function saidIn(text: string, history: ReadonlyArray<{ role: string; text
     if (before) said.push(withoutSteer(before.text));
   }
   // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.
-  if (offer && YES.test(text)) said.push(offer.text.slice(-600));
+  if (offer && YES.test(his)) said.push(offer.text.slice(-600));
   return said;
 }
 

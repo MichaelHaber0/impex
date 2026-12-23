@@ -6,7 +6,7 @@ import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal } from "../goals/store.ts";
 import { describeGoal, type CloudGoals } from "../goals/tools.ts";
-import { handedOver } from "./handover.ts";
+import { handedOver, marksFrom } from "./handover.ts";
 import { describeMachine, parseMachine, type Machine, type Place } from "./machine.ts";
 import { allowedPlaces, measured, recommendation, route, WORK_KIND_HELP, WORK_KINDS, type ExecutionMode, type Seen } from "./placement.ts";
 
@@ -89,7 +89,8 @@ export function cloudGoals(run: CloudRunner, mode: () => ExecutionMode): CloudGo
   };
   return {
     mode,
-    add: async (g) => String((await ask({ op: "add", ...g })).text ?? "Started."),
+    // The server's script passes a goal's text on, not a mark beside it (ADR-0377); the newest of his words, to stay within the route's 10,000 characters.
+    add: async ({ outside, said, ...g }) => String((await ask({ op: "add", ...g, ...(outside ? { objective: handedOver(g.objective, { outside, said: said?.slice(-3_500) }) } : {}) })).text ?? "Started."),
     list: async () => {
       const goals = (await ask({ op: "list" })).goals ?? [];
       return goals.length ? goals.map((g) => describeGoal(g)).join("\n") : "No goals.";
@@ -182,7 +183,7 @@ export function executionTools(o: {
         if (!allowed()) throw new Error("Michael chose computer use only, so nothing is sent to the cloud server.");
         let out: string;
         try {
-          out = await run("task", JSON.stringify({ task: handedOver(i.task, { private: taskHoldsPrivate(), outside: ctx.tainted }) }), { signal: ctx.signal, timeoutMs: 21 * 60_000 });
+          out = await run("task", JSON.stringify({ task: handedOver(i.task, { private: taskHoldsPrivate(), ...marksFrom(ctx) }) }), { signal: ctx.signal, timeoutMs: 21 * 60_000 });
         } catch (e) {
           if (ctx.signal.aborted) throw new Error("Stopped while waiting for the cloud server. The outcome is UNKNOWN: the server may still be doing it. Check before doing anything again.");
           if (e instanceof Error && e.name === "TimeoutError") throw new Error("The cloud server took longer than 21 minutes. The outcome is UNKNOWN: it may have done some or all of it. Check before doing anything again.");

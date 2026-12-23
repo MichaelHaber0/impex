@@ -168,6 +168,9 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
     }
     // A trigger (ADR-0066): plain code checks it; the model runs only when it fires.
     let prompt = jobPrompt(job);
+    // Outside text in the prompt itself: anyone who can change a watched page or write that email wrote it (E-1698).
+    const quotes = job.trigger ? job.trigger.kind !== "uptime" : job.quiet === true && job.lastOutside === true;
+    let opens = job.objective;
     if (job.trigger) {
       let fired;
       try {
@@ -193,12 +196,15 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
         continue;
       }
       prompt = triggerPrompt(job, fired.what ?? "");
+      // The addresses a feed lists stood there before any model read them, like a search result's.
+      opens += `\n${"url" in job.trigger ? job.trigger.url : ""}\n${job.trigger.kind === "feed" ? fired.what ?? "" : ""}`;
     }
     try {
       const reply = await withLogContext({ job: job.id }, () => app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
         signal: opts.signal,
         unattended: "a scheduled task",
-        request: job.objective,
+        request: job.outside ? job.said ?? "" : job.objective,
+        ...(job.outside || quotes ? { outside: true, opens } : {}),
         job: job.id,
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
@@ -210,7 +216,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       }
       // A regular task that still answered "nothing new" sends a plain sentence, never the code word.
       if (!job.quiet && NO_UPDATE.test(reply.text)) reply.text = "Nothing new to report this time.";
-      schedule.setResult(job.id, reply.text);
+      schedule.setResult(job.id, reply.text, session.messages.some((m) => m.untrusted === true));
       // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
       const mended = app.recovery?.ok(`job:${job.id}`);
       if (mended?.recovered) { await send(`Back to normal: ${short(job.objective)} ran fine again after ${mended.failures} failed ${mended.failures === 1 ? "try" : "tries"}.`, undefined, undefined, undefined, "resolved"); app.recovery.clear(`job:${job.id}`); }

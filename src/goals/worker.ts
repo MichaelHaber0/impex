@@ -165,7 +165,7 @@ async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSign
   timer.unref?.();
   try {
     const session = app.orchestrator.createSession();
-    const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"` });
+    const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: goal.outside ? goal.ask ?? "" : `Audit the acceptance checklists of "${goal.title}"`, ...(goal.outside ? { outside: true } : {}) });
     const looked = (r.steps ?? []).filter((x) => x.ok && !x.denied).length;
     if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return undefined; }
     return parseAudit(r.text);
@@ -234,6 +234,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       signal,
       unattended: GOAL_RUN,
       request: goal.ask ?? goal.objective,
+      ...(goal.outside ? { outside: true, opens: goal.objective } : {}),
       mission: goal.id,
       onStep: (step) => {
         const next = nextPhase(phase, step, failedCheck);

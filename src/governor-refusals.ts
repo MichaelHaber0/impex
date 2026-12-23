@@ -54,6 +54,8 @@ function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array
 
 /** Tools that hand a whole job to Michael's other machine, where its text stands for his own message. */
 const HANDS_OVER: ReadonlySet<string> = new Set(["pc_do", "cloud_do"]);
+/** Tools that write work for a later run of IMPEX, which may open the addresses in it (E-1696). */
+const RUNS_LATER: ReadonlySet<string> = new Set(["schedule_task", "start_goal"]);
 const LINK = /https?:\/\/[^\s"'<>)\]]*[^\s"'<>)\].,;:!?]/gi;
 /** "have my pc email Bob", "tell the server to delete it", "from my computer send it": the machine is not whom he asks about. */
 const THE_MACHINE = /\b(?:(?:have|make|let|get|tell|ask|use|on|from|with|using|via|through)\s+)?(?:my|the|your)\s+(?:pc|computer|laptop|desktop|cloud server|cloud|server)\b(?:\s+to\b)?/gi;
@@ -78,8 +80,11 @@ function jobBeyondHisWords(job: string, userText: string, knownUrls: ReadonlySet
   if (askedFor(job, DELETE_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, DELETE_VERBS, ACTION_NOUN_NEXT)) return "it would delete or cancel something";
   if (askedFor(job, SPEND_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, SPEND_VERBS, ACTION_NOUN_NEXT)) return "it would spend money";
   if (/\b(upload|attach)\b/i.test(job) && !/\b(upload|attach|send|submit)\b/.test(words)) return "it would upload a file";
-  return (job.match(LINK) ?? []).some((url) => !words.includes(url.toLowerCase()) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined;
+  return linkBeyondHisWords(job, words, knownUrls);
 }
+
+const linkBeyondHisWords = (text: string, words: string, knownUrls: ReadonlySet<string>): string | undefined =>
+  ((text.match(LINK) ?? []).some((url) => !words.includes(url.toLowerCase()) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined);
 
 /** Why this call is refused at full access after outside text, or undefined: it runs. */
 export function refusalAfterOutsideText(
@@ -109,6 +114,10 @@ export function refusalAfterOutsideText(
     }
     if (DESCRIBED.has(key) && HANDS_OVER.has(tool.name) && !words.includes(text.toLowerCase())) {
       const why = jobBeyondHisWords(text, userText, knownUrls, people);
+      if (why) return why;
+    }
+    if (RUNS_LATER.has(tool.name)) {
+      const why = linkBeyondHisWords(text, words, knownUrls);
       if (why) return why;
     }
     // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed.

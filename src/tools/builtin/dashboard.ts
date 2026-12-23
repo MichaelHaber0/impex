@@ -118,7 +118,8 @@ export function dashboardTools(app: App): Tool<any>[] {
     name: "workflow_manage",
     description: "The window's Workflows page: list, add, change or remove a workflow (a prompt IMPEX runs on a cron schedule).",
     risk: "reversible", group: DASHBOARD_GROUP, input: wfInput,
-    riskFor: (i) => (i.action === "remove" ? "consequential" : "reversible"),
+    riskFor: (i) => (i.action === "remove" ? "consequential" : i.action === "list" ? "read_only" : "reversible"),
+    askWhenTainted: (i) => i.action !== "list", // its prompt later runs as his own words (E-1696)
     async run(i) {
       if (i.action === "list") return JSON.stringify(app.workflows.list());
       const { action, ...rest } = i;

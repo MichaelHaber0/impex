@@ -15,6 +15,10 @@ export interface ToolContext {
   sessionId?: string;
   /** The task has read outside text before this call (E-131: what a contact gets then is marked as from outside). */
   tainted?: boolean;
+  /** What Michael himself wrote in this task. Work that a tool hands on after outside text (a later run, a helper, the other machine) is held to these words, never to its own text (ADR-0377). */
+  said?: string;
+  /** Addresses this task may open without a question; a helper it starts gets the same ones. */
+  knownUrls?: ReadonlySet<string>;
 }
 
 export interface Tool<I = unknown> {

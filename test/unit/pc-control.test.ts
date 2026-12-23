@@ -257,15 +257,15 @@ test("a PC that has not been updated gets the plain request it always did", asyn
 
 test("E-1690, E-1691: background work and text written after outside text say so on the PC; a PC that cannot be told gets nothing", async () => {
   const control = createPcControl({ dataDir: tmp() });
-  const marks = (b: unknown) => { const m = b as { unattended?: boolean; outside?: boolean }; return [m.unattended, m.outside]; };
+  const marks = (b: unknown) => { const m = b as { unattended?: boolean; outside?: boolean; said?: string }; return [m.unattended, m.outside, m.said]; };
   let attended = true;
   const pc = fakePc({});
   const tool = pcBridgeTool({ token: "t", fetch: pc.fetch, control, attended: () => attended });
   await tool.run({ task: "open notepad" }, ctx());
-  await tool.run({ task: "open notepad" }, after(true));
+  await tool.run({ task: "open notepad" }, { ...(after(true) as object), said: "read that page, then open notepad on my pc" } as never);
   attended = false;
   await tool.run({ task: "open notepad" }, ctx());
-  assert.deepEqual(pc.bodies["POST /v1/messages"]!.map(marks), [[undefined, undefined], [undefined, true], [true, undefined]]);
+  assert.deepEqual(pc.bodies["POST /v1/messages"]!.map(marks), [[undefined, undefined, undefined], [undefined, true, "read that page, then open notepad on my pc"], [true, undefined, undefined]]);
   // An older PC would take the plain request for his own message, so it is not sent one.
   for (const [own, tainted] of [[false, false], [true, true]] as const) {
     attended = own;

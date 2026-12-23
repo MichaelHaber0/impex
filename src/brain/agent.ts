@@ -160,10 +160,12 @@ export interface TaskOptions {
   people?: PeopleBook;
   /** The whole conversation before this task, results not shortened: where the task's known addresses are read (E-256). */
   traceFrom?: ChatMessage[];
-  /** An unattended run: the request it carries, whose addresses count as his words (its objective is IMPEX's own text). */
+  /** What counts as Michael's words when this task's text is not his message: the request an unattended run carries, or with `outside` what he wrote himself. */
   traceWords?: string;
-  /** The request was written after outside text was read, by the task that handed it over (E-1691): this task starts marked. */
+  /** This task's text was written after outside text was read, or quotes it (ADR-0377): the task starts marked, and only `traceWords` are his. */
   outside?: boolean;
+  /** Addresses it may open without a question from the start: those of a handed-over text were checked when it was handed over. */
+  knownUrls?: Iterable<string>;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -254,7 +256,7 @@ const CODE_GATE_NUDGE = (why: string) =>
   "Changing code does not prove it works. Run the project's tests or typecheck now (run_checks, or the test command), read the result, " +
   "fix any failure and run them again. Report the change as working only if the last run passed; otherwise say plainly what fails.";
 
-function urlsIn(text: string): string[] {
+export function urlsIn(text: string): string[] {
   return (text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
 }
 
@@ -591,8 +593,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const started = now();
   const signal = opts.signal ?? NEVER;
   let taintedNow = (): boolean => false;
-  // `tainted` is read when a tool runs (E-131: a contact saved after outside text is marked so); it is set further down.
-  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, get tainted() { return taintedNow(); } };
+  let saidNow = (): string => "";
+  let urlsNow = (): ReadonlySet<string> | undefined => undefined;
+  // `tainted`, `said` and `knownUrls` are read when a tool runs (E-131: a contact saved after outside text is marked so); they are set further down.
+  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, get tainted() { return taintedNow(); }, get said() { return saidNow(); }, get knownUrls() { return urlsNow(); } };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
@@ -635,7 +639,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.outside ? { untrusted: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
@@ -787,7 +791,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
-  let tainted = opts.outside === true || continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
+  let tainted = opts.outside === true || continuedTask.some((m) => m.role !== "assistant" && m.untrusted === true)
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   taintedNow = () => tainted;
@@ -799,11 +803,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const fromWorld = (name: string | undefined) => { const t = name ? opts.tools.get(name) : undefined; return Boolean(t && !t.modelWrittenOutput); };
   const traceBase = traceAddresses(opts.traceFrom ?? history, fromWorld);
   traceBase.addResult(opts.system);
-  traceBase.add(opts.unattended ? opts.traceWords ?? "" : objective);
+  // A handed-over text names addresses too; whether one of them may be written to is decided by his own words.
+  const words = opts.unattended || opts.outside ? opts.traceWords ?? "" : objective;
+  traceBase.add(opts.outside ? `${words}\n${objective}` : words);
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
-  const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
+  const knownUrls = new Set([...urlsIn(opts.outside ? words : objective), ...(opts.knownUrls ?? [])]); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
-  let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
+  let userText = opts.outside ? words : [...continuedTask.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => m.text), objective].map(withoutSteer).join("\n");
+  saidNow = () => userText;
+  urlsNow = () => knownUrls;
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
   let steered = false; // a steered message makes even small talk a real request (it may need tools)
   const takeSteer = (): boolean => {

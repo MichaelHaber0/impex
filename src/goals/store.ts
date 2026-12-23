@@ -15,6 +15,8 @@ export interface Goal {
   objective: string;
   /** The part of the objective that is IMPEX's own instruction: what a run counts as the request when the rest quotes untrusted evidence (E-891). */
   ask?: string;
+  /** It was started after outside text was read: every session starts marked, and `ask` is what Michael wrote himself (E-1696, ADR-0377). */
+  outside?: boolean;
   status: GoalStatus;
   createdAt: string;
   updatedAt: string;
@@ -82,7 +84,7 @@ export const MAX_INTERRUPTED = 3;
 export const interruptedWait = (n: number): number => (n <= 1 ? 0 : Math.min(60, 5 * 2 ** (n - 2)) * 60_000);
 
 export interface GoalStore {
-  add(g: { title: string; objective: string; ask?: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): Goal;
+  add(g: { title: string; objective: string; ask?: string; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): Goal;
   list(): Goal[];
   get(id: string): Goal | undefined;
   /** Active goals whose next session is due, oldest first. */
@@ -153,9 +155,9 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     renameRetry(tmp, file);
   };
   return {
-    add({ title, objective, ask, maxRounds, maxHours, parentSession, dueAt }) {
+    add({ title, objective, ask, outside, maxRounds, maxHours, parentSession, dueAt }) {
       const goal: Goal = {
-        id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), ...(ask?.trim() ? { ask: ask.trim() } : {}), status: "active",
+        id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), ...(ask?.trim() || outside ? { ask: ask?.trim() ?? "" } : {}), ...(outside ? { outside } : {}), status: "active",
         createdAt: stamp(), updatedAt: stamp(), rounds: 0, maxRounds, costUsd: 0, notes: "", nextRunAt: stamp(), errors: 0,
         startedAt: stamp(), ...(maxHours ? { maxHours } : {}), ...(dueAt ? { dueAt } : {}),
         history: [{ at: stamp(), event: "queued" }],

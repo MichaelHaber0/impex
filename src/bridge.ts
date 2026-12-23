@@ -8,6 +8,7 @@ import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
 import { taskHoldsPrivate } from "./models/private-data.ts";
+import { marksFrom } from "./execution/handover.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
@@ -140,7 +141,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         try {
           // The model wrote this text. It stands for Michael's own message only in a task he started himself that has read no
           // outside text; otherwise the PC is told, and takes no rule, go-ahead or consent of his from it (E-1690, E-1691).
-          const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...(ctx.tainted ? { outside: true } : {}) };
+          const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...marksFrom(ctx) };
           res = await send({ text, stream: true, interactive: true, via: "phone", ...notHis, ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) });
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
           // unless Michael limited what a job may touch, or the PC would take it for his own message: that is never dropped.

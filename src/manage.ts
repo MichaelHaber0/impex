@@ -5,6 +5,7 @@ import type { App } from "./app.ts";
 import { CATALOG } from "./connections/catalog.ts";
 import { nextCron } from "./scheduler/cron.ts";
 import { addGoal } from "./goals/tools.ts";
+import { marksOf } from "./execution/handover.ts";
 
 export const manage = z
   .object({
@@ -55,11 +56,11 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
     if (m.kind === "goal" && m.action === "add") {
       // A goal handed over from the PC's start_goal (ADR-0100): the PC already checked that Michael asked for it.
       const title = need(m.title, "title").trim();
-      const objective = need(m.prompt, "prompt").trim();
+      const { task: objective, outside, said } = marksOf(need(m.prompt, "prompt").trim());
       if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
       const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
       const maxHours = m.hours ? Math.min(m.hours, 720) : undefined;
-      return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds, ...(maxHours ? { maxHours } : {}) }) } };
+      return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds, ...(maxHours ? { maxHours } : {}), ...(outside ? { outside, ask: said ?? "" } : {}) }) } };
     }
     if (m.kind === "goal") {
       const id = need(m.id, "id");
