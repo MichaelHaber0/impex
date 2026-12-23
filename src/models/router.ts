@@ -867,10 +867,10 @@ export function createRouter(opts: RouterOptions): Router {
       if (CODING_FALLBACKS.test(c.id)) return deep ? 2 : 1;
       return deep ? 3 : 2;
     };
-    // Hard work (high effort, code) goes to the stronger free models first (bug B-17): a small model gives way even to a
+    // Hard work (high effort, code, or a caller that says so) goes to the stronger free models first (bug B-17): a small model gives way even to a
     // stronger one that is being saved, whose allowance is best spent exactly here. Small models keep easy requests
     // and remain the fallback. Never for a spoken or chit-chat answer (req.fast), where speed is the point.
-    const hard = !req.fast && (coding || req.effort === "high");
+    const hard = !req.fast && (coding || req.effort === "high" || req.strongFirst === true);
     const weak = (c: CatalogEntry) => (hard && isFree(c) && isWeakModel(c.id) ? 1 : 0);
     const anyWeak = hard && candidates.some((c) => weak(c)) && candidates.some((c) => isFree(c) && !weak(c));
     // What past tasks of this kind showed (ADR-0252): a small nudge among the free models, never over the rules above.

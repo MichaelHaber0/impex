@@ -954,8 +954,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const complete = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
     ...(opts.fast ? { fast: true } : {}),
     // ADR-0285 (E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
-    // models first; a small model stays the fallback. "high" is the flag the router already reads for that (router.ts `hard`).
-    effort: opts.deep || (!opts.fast && record.steps.length > 0) ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
+    // models first; a small model stays the fallback. That says who answers, not how long it thinks: effort "high" was the
+    // flag for it until E-950, and made gpt-oss reason at full effort after every tool step, out of Groq's 8,000 tokens a minute.
+    ...(!opts.fast && record.steps.length > 0 ? { strongFirst: true } : {}),
+    effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
     messages: newestPictures(messages).map(named),
     maxTokens: opts.maxTokens,

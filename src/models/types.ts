@@ -90,6 +90,8 @@ export interface ModelRequest {
   effort?: import("../config/index.ts").Effort;
   /** Michael is waiting on a spoken answer: the fastest free models first (2026-11-19). */
   fast?: boolean;
+  /** The small free models last, as for hard work, without asking for more reasoning (E-950): who answers, not how long it thinks. */
+  strongFirst?: boolean;
   system: string;
   messages: ChatMessage[];
   maxTokens: number;
