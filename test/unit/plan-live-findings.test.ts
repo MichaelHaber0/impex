@@ -151,3 +151,24 @@ test("E-1591: other work under a similar title is not taken for the step", () =>
   // Two open steps that could be meant: neither is guessed.
   assert.match(String(titlesAfter(planOf("Read the notes of Dana", "Read any notes of Dana", "Tell him"), step("Read notes of Dana", "in_progress"), step("Tell him", "pending"))), /^Keep every existing plan step/);
 });
+
+// ---------------------------------------------------------------- E-1474, the model's own words: a translation is in the document it wrote
+
+test("E-1474: a step whose product is the model's own words is backed by what was made with them, and leaves that result to the step that made it", () => {
+  const wrote = { text: "Wrote /home/m/workspace/note-es.docx (2 KB: 3 paras).", changes: true };
+  const looked = { text: "Skill business-document (When Michael asks to write a quote)", changes: false };
+  // The live translate-doc plan: refused for step 2, then the file was made again in another place, 157 seconds in all.
+  const steps = [
+    step("Translate the note into Spanish", "done", "Translated manually; the translation service was busy (429)."),
+    step("Write note-es.docx in the workspace", "done", "Wrote note-es.docx (2 KB, 3 paras) via write_document."),
+    step("Verify the file is a valid Word document", "in_progress"),
+  ];
+  const done = claim(steps, [looked, wrote]);
+  assert.ok(done.ok, done.ok ? "" : done.error);
+  // The words went nowhere: only a read since the step opened, or a file made before it.
+  assert.equal(claim(steps.slice(0, 2), [looked, { ...wrote, changes: false }]).ok, false);
+  assert.equal(claim([steps[0]!], [looked, wrote], 2).ok, false);
+  // A translation that is also sent needs the sending.
+  const sent = claim([step("Translate the note and email it to Dana", "done", "translated and sent"), steps[1]!], [looked, wrote]);
+  assert.match(sent.ok ? "" : sent.error, /^Step 1 cannot be marked done/);
+});

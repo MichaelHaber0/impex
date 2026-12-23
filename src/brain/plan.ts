@@ -307,6 +307,8 @@ const CHANGING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(
 
 /** A step that looks something up or works it out: whatever a result showed can be its finding. */
 const LOOKING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:find|locate|look|search|read|open|load|get|fetch|collect|gather|identify|list|compare|research|profile|analy[sz]e|calculate|compute|determine|decide|choose|pick|count|extract|examine|explore|understand)\b/i;
+/** A step whose product is the model's own words: they are in what the task then made of them. */
+const WORDS_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:translate|draft|compose|outline|rewrite|rephrase|reword|brainstorm)\b/i;
 /** A step that checks earlier work, or reaches somebody else: the result of another step never shows that it happened. */
 const OWN_RESULT = /\b(?:verify|check|confirm|test|validate|review|proofread|inspect|ensure|make sure|send|e-?mail|mail|post|text|message|msg|dm|share|upload|publish|book|pay|order|buy|purchase|submit|forward|schedule|deploy|invite|tell|notify|call|ping|contact|reply|respond|cancel|charge|refund|transfer|whatsapp|slack|telegram)\b/i;
 const FILE_NAME = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}]{1,5})+/gu;
@@ -361,8 +363,10 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
     those.filter((c, rank) => evidence.okSteps - c.opened - spent.filter((at) => at >= c.opened).length < rank + 1).map((c) => c.number);
   let missing = short(claims);
   if (missing.length && evidence.shown) {
-    const at = new Map(claims.map((c) => [c.number, pointedAt(steps[c.number - 1]!, c.opened, evidence.shown!)]));
-    missing = short(claims.filter((c) => at.get(c.number) === undefined), [...new Set(at.values())].filter((i) => i !== undefined));
+    const { shown } = evidence;
+    const made = (c: (typeof claims)[number], { title } = steps[c.number - 1]!) => WORDS_STEP.test(title) && !OWN_RESULT.test(title) && shown.some((r, i) => r.changes && i >= c.opened);
+    const rest = claims.filter((c) => !made(c)).map((c) => ({ ...c, at: pointedAt(steps[c.number - 1]!, c.opened, shown) }));
+    missing = short(rest.filter((c) => c.at === undefined), [...new Set(rest.flatMap((c) => c.at ?? []))]);
   }
   const unbacked = new Set(missing);
   // E-194: a step that sends or changes something also needs a successful tool step that changes something since it opened;
