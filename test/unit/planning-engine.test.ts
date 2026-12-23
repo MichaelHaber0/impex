@@ -185,6 +185,19 @@ test("the completion controller matches the old rule term by term and names each
   for (const [more, reason] of cases) assert.deepEqual(decideCompletion({ ...facts, ...more }), { done: false, reasons: [reason] }, reason);
 });
 
+test("E-1590: a skipped step that nothing called for is not work left undone", () => {
+  const skipping = (title: string, more: object = {}, objective = "Fix the total in invoice.py and run its tests.") =>
+    decideCompletion({ ...facts, objective, plan: { steps: [{ title: "Fix the total", status: "done", note: "3 tests pass" }, { title, status: "skipped", note: "nothing to do", ...more }] } }).reasons;
+  // A step the model planned for a case that did not come up, or to keep the work in a version control nobody named.
+  for (const title of ["Install missing packages if needed", "3. Fix the remaining errors, if any", "Update the README (optional)", "Handle time zones where necessary", "Commit the changes", "Commit and push", "Push the branch and open a pull request"]) assert.deepEqual(skipping(title), [], title);
+  // Work is work, whatever the word it begins with.
+  for (const title of ["Run the tests", "Write the summary", "Send the report to Dana", "Commit to a date with the landlord", "Push the deadline back a week", "Check if the total is right"]) assert.deepEqual(skipping(title), ["steps_failed_or_skipped"], title);
+  // Asked for, a requirement of the request, or tried and failed: still left undone.
+  assert.deepEqual(skipping("Commit the changes", {}, "Fix the total in invoice.py and commit it."), ["steps_failed_or_skipped"]);
+  assert.deepEqual(skipping("Install missing packages if needed", { req: ["R2"] }), ["steps_failed_or_skipped"]);
+  assert.deepEqual(skipping("Fix the remaining errors, if any", { status: "failed" }), ["steps_failed_or_skipped"]);
+});
+
 test("a plan with every step done but a requirement step missing is not done", () => {
   // A plan restored without its requirement steps (or edited by a future bug) still cannot pass.
   const p: Plan = { steps: [{ title: "Other", status: "done", note: "r" }], requirements: [{ id: "R1", text: "Invoice" }] };
