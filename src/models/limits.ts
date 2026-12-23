@@ -540,12 +540,13 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       s.refusals += 1;
       const apart = t - (s.barren?.last ?? 0) >= MINUTE_BACKOFF_MS / 2;
       s.barren = { n: (s.barren?.n ?? 0) + 1, since: s.barren?.since ?? t, spells: (s.barren?.spells ?? 0) + (apart ? 1 : 0), last: apart ? t : s.barren?.last ?? t };
-      // Not one answer since IMPEX knows it: each refusal makes the next try rarer, and nobody asks it early (E-1545).
+      // Not one answer since IMPEX knows it: each refusal makes the next try rarer (E-1545). That wait is IMPEX's own guess, so
+      // the router may still ask it early when nothing else can answer: a model that was only busy is not lost for an hour.
       const own = MINUTE_BACKOFF_MS * STRANGER_GROWTH ** Math.min(8, s.barren.spells! - 1);
       const stranger = s.calls === 0 && s.barren.spells! > 1 && !COUNTED.test(r.message ?? "") && Math.min(DAY_PROBE_MS, own) > ms;
       if (stranger) {
         ms = Math.min(DAY_PROBE_MS, own);
-        hard = true;
+        hard = false;
       }
       let dead = false;
       if (s.barren.n >= BARREN_AFTER && t - s.barren.since >= BARREN_SPAN_MS && t - (s.lastOkAt ?? 0) >= DAY_MS) {
@@ -555,7 +556,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       // A wait IMPEX chose itself is the router's to keep (it may try again early); the provider's word is kept here.
       if (hard) {
         s.restUntil = t + ms;
-        s.why = dead ? `refused ${s.barren.n} times in a row` : stranger ? `refused ${s.barren.n} times and never answered` : window === "day" ? "daily allowance used up" : "minute allowance used up";
+        s.why = dead ? `refused ${s.barren.n} times in a row` : window === "day" ? "daily allowance used up" : "minute allowance used up";
       }
       save();
       return { ms, hard, window };

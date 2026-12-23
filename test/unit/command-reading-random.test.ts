@@ -9,7 +9,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { filesWritten, onlyLooks } from "../../src/brain/code-modes.ts";
+import type { StepRecord } from "../../src/brain/agent.ts";
+import { checkPassed } from "../../src/brain/code-modes.ts";
+import { kindOf } from "../../src/brain/command-kind.ts";
+import { askExits } from "../../src/shared/exit-codes.ts";
 import { commandIsThirdParty } from "../../src/tools/builtin/trust.ts";
 
 const UNKNOWN = "docker run x";
@@ -77,43 +80,60 @@ test("random commands in a real bash: whenever a program nobody knows ran, the r
   assert.ok(ran > 60 && quiet > 60, `the commands must really test both answers: ${ran} ran one, ${quiet} did not and were read as harmless`);
 });
 
-test("E-1588, E-1642: random commands in a real bash: what one is said to have written, it wrote; one that only looks wrote nothing", { skip: noBash }, (t) => {
+test("E-1642: random commands in a real bash: one that is said only to look or to ask wrote nothing", { skip: noBash }, (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-random-writes-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const files = ["a.js", "b.js", "d/a.js", "d/c.js", "e/a.js"], rnd = chance(7);
   const pick = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;
   const f = () => pick([...files, "./b.js", '"d/c.js"', "'a.js'"]), d = () => pick(["d", "e", "."]);
   const parts: Array<() => string> = [
-    () => `echo x > ${f()}`, () => `echo x>>${f()}`, () => `echo x 2> ${f()}`, () => `echo x &> ${f()}`, () => `cat < ${f()}`, () => `cat ${f()} > ${f()}`, () => `sed 's/x/y/' ${f()}`, () => `sed -i.bak 's/x/y/' ${f()}`,
-    () => `cp ${f()} ${f()}`, () => `mv ${f()} ${f()}`, () => `cp ${f()} ${d()}`, () => `cp -t ${d()} ${f()}`, () => `echo x | tee -a ${f()} ${f()} > /dev/null`, () => `cd ${d()}`, () => "cd ..", () => `cat > ${f()} <<'EOF'\necho > ${f()}\nEOF`,
+    () => `echo x > ${f()}`, () => `cat ${f()}`, () => `cat < ${f()}`, () => `wc -l ${f()} ${f()}`, () => `sed 's/x/y/' ${f()}`, () => `sed -i.bak 's/x/y/' ${f()}`, () => `cp ${f()} ${d()}`, () => `echo x | tee -a ${f()} > /dev/null`, () => `cd ${d()}`, () => `cat > ${f()} <<'EOF'\necho > ${f()}\nEOF`,
     () => `ls ${d()} | sort | uniq -c`, () => `sort ${f()} ${pick(["", "-o a.js", "| uniq - b.js"])}`, () => `find . -name "*.js" ${pick(["", "-exec touch {} +", "-delete", "-fprint a.js", "2>/dev/null"])}`, () => `sed -n '${pick(["1p", "1,3p", "w a.js"])}' ${f()}`, () => `head -1 ${f()} 2>${pick(["&1", "/dev/null", "d/c.js"])}`,
-    () => `echo "cat > a.js"`, () => `true # > ${f()}`, () => `test -f ${f()}`, () => "false", () => `rm -f ${f()}`, () => `echo "$(echo x > ${f()})"`,
+    () => `echo "cat > a.js"`, () => `true # > ${f()}`, () => `test -f ${f()}`, () => `grep -q x ${f()}`, () => `diff ${f()} ${f()}${pick(["", " > d/c.js"])}`, () => `rm -f ${f()}`, () => `echo "$(echo x > ${f()})"`, () => `[ -s ${f()} ] ${pick(["&& cat a.js", "|| echo no", "&& rm -f b.js"])}`,
   ];
-  const command = (deep = 0): string => {
-    const one = (): string => { const r = deep < 2 ? rnd() : 1; return r < 0.06 ? `(${command(deep + 1)}\n)` : r < 0.1 ? `{ ${command(deep + 1)}\n}` : r < 0.14 ? `if test -f ${f()}; then ${command(deep + 1)}\nfi` : pick(parts)(); };
-    let line = one();
-    for (let k = Math.floor(rnd() * 3); k > 0; k--) line += (line.endsWith("EOF") ? "\n" : pick([" && ", " && ", "; ", " || ", "\n"])) + one();
-    return line;
-  };
-  let wrote = 0, looked = 0;
+  let quiet = 0, wrote = 0;
   for (let k = 0; k < 400; k++) {
-    const cwd = path.join(dir, String(k)), line = command();
+    const cwd = path.join(dir, String(k));
+    let line = pick(parts)();
+    for (let n = Math.floor(rnd() * 3); n > 0; n--) line += (line.endsWith("EOF") ? "\n" : pick([" && ", "; ", " || ", "\n"])) + pick(parts)();
+    if (rnd() < 0.1) line = pick([`(${line}\n)`, `if test -f ${f()}; then ${line}\nfi`]);
     for (const x of ["d", "e"]) fs.mkdirSync(path.join(cwd, x), { recursive: true });
     for (const x of files) fs.writeFileSync(path.join(cwd, x), "x\n");
-    const changed = (x: string) => fs.statSync(x, { bigint: true }).ctimeNs;
-    const before = new Map(files.map((x) => [path.join(cwd, x), changed(path.join(cwd, x))]));
-    const r = spawnSync("bash", ["-c", line], { cwd, encoding: "utf8", timeout: 5_000, input: "" });
-    if (onlyLooks(line)) {
-      looked++;
-      for (const [x, was] of before) assert.ok(fs.existsSync(x) && changed(x) === was, `${path.relative(cwd, x)} was changed by ${JSON.stringify(line)}`);
-      assert.equal(fs.readdirSync(cwd, { recursive: true }).length, files.length + 2, `something was made by ${JSON.stringify(line)}`);
-    }
-    if (r.status !== 0 || /No such file|same file|Is a directory|cannot /.test(r.stdout + r.stderr)) continue; // the evidence check does not go by such a step
-    for (const x of filesWritten(line, cwd)) {
-      if (!before.has(x) || !fs.existsSync(x)) continue;
-      wrote++;
-      assert.notEqual(changed(x), before.get(x), `${path.relative(cwd, x)} was not written by ${JSON.stringify(line)}`);
-    }
+    const state = () => (fs.readdirSync(cwd, { recursive: true }) as string[]).sort().map((x) => `${x} ${fs.statSync(path.join(cwd, x), { bigint: true }).ctimeNs}`).join("\n");
+    const before = state();
+    spawnSync("bash", ["-c", line], { cwd, timeout: 5_000, input: "" });
+    if (state() !== before) { wrote++; assert.equal(kindOf(line).kind, "act", `it wrote: ${JSON.stringify(line)}`); } else if (kindOf(line).kind !== "act") quiet++;
   }
-  assert.ok(wrote > 80 && looked > 25, `the commands must really write and look: ${wrote}, ${looked}`);
+  assert.ok(wrote > 100 && quiet > 60, `the commands must really write and look: ${wrote}, ${quiet}`);
+});
+
+test("E-1643: random test runs in a real bash: whenever IMPEX says that they passed, every one ran and passed", { skip: noBash }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-random-tests-")), bin = path.join(dir, "bin");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(bin);
+  // "npm test -- 1" prints a line, leaves a note and ends with 1.
+  fs.writeFileSync(path.join(bin, "npm"), '#!/bin/bash\necho "tests ran"\necho "warning" >&2\necho "$3" >> "$NOTE"\nexit "$3"\n', { mode: 0o755 });
+  const rnd = chance(11), pick = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;
+  const tests = () => `npm test -- ${pick([0, 0, 0, 0, 1, 2, 127])}`;
+  const piped = () => `${tests()}${pick(["", "", " 2>&1", " > log"])}${pick(["", "", " | tail -3", " | tail -3", " | cat | tail -1", " | tee log", " | grep -q nothing", " |& tail -2", " | (exit 3)", " |\n tail -1", " | while read x; do echo $x; done"])}`;
+  const talk = () => pick(["echo ok", "true", "cd .", "ls > /dev/null", "echo a | cat", "cat > f <<'EOF'\nnpm test -- 0 | tail -1\nEOF", "# npm test -- 0", "echo 'npm test -- 0 | cat'", "x=$(echo a | cat)", "set -o pipefail", "set -e", "false", "cd nowhere", "false | true", "exit 0", "exit 1",
+    "set +o pipefail", "set +e", "return 0", "exec true", "wait", ". ./f", "trap 'exit 0' EXIT", "PIPESTATUS=(0 0)", "set -u; echo $nope", "true &", "[ -d . ]", "[ -d no ]"]);
+  const wrapped = () => pick([() => `${piped()} &`, () => `! ${piped()}`, () => `CI=1 ${piped()}`, () => `(${piped()})`, () => `{ ${piped()}; }`, () => `(cd . && ${piped()}) | tail -2`, () => `if ${pick(["true", "false", tests()])}; then ${piped()}; fi`, () => `for i in ${pick(["1 2", ""])}; do ${piped()}; done`,
+    () => `t() { ${piped()}; }${pick(["", "; t"])}`, () => `x=$(${piped()})`, () => `echo "$(${piped()})"`, () => `bash -c '${piped()}'`, () => `eval "${piped()}"`, () => `exec ${tests()}`, () => `while ${tests()}; do break; done`, () => `case a in ${pick(["a", "b"])}) ${piped()};; esac`, () => `time ${piped()}`,
+    () => `[ -d no ] || ${piped()}`, () => `[ -d . ] || ${piped()}`, () => `timeout 5 ${piped()}`, () => `env A=1 ${piped()}`, () => `cat <(${piped()})`, () => `(${piped()}; echo a) | cat`, () => `{ ${piped()}; echo a; } | tail -2`, () => `${tests()} | ${tests()}`])();
+  const part = () => { const r = rnd(); return r < 0.35 ? talk() : r < 0.8 ? piped() : wrapped(); };
+  const joined = (): string => { let line = part(); for (let n = pick([0, 0, 1, 1, 2, 3]); n > 0; n--) line += (/EOF$|^#|\n#/.test(line) ? "\n" : line.endsWith("&") ? " " : pick([" && ", " && ", "; ", " || ", "\n"])) + part(); return line; };
+  let passed = 0, missed = 0, failed = 0;
+  for (let k = 0; k < 320; k++) {
+    const command = joined(), note = path.join(dir, `note-${k}`), asked = askExits(command, false);
+    const r = spawnSync("bash", ["-c", asked.script], { cwd: dir, encoding: "utf8", timeout: 5_000, input: "", env: { PATH: `${bin}:${process.env.PATH}`, NOTE: note } });
+    if (/&(?!&)/.test(command)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); // it runs beside the command
+    const said = asked.read(r.stdout), ran = fs.existsSync(note) ? fs.readFileSync(note, "utf8").trim().split("\n") : [];
+    const step: StepRecord = { tool: "shell", input: { command }, ok: r.status === 0, output: `exit code ${r.status}\n${said.stdout}`, latencyMs: 0, risk: "consequential", ...(said.exits ? { exits: said.exits } : {}) };
+    const verdict = checkPassed(step), really = ran.length > 0 && ran.every((c) => c === "0");
+    if (verdict) { passed++; assert.ok(really, `said to have passed, but they ended with ${ran.join(", ") || "nothing"}: ${JSON.stringify(command)}`); }
+    else if (really && verdict === undefined) missed++;
+    if (verdict === false) { failed++; assert.ok(r.status !== 0 || ran.some((c) => c !== "0"), `said to have failed: ${JSON.stringify(command)}`); }
+  }
+  assert.ok(passed > 20 && failed > 20, `both answers must be given: ${passed} passed, ${failed} failed, ${missed} passed unseen`);
 });

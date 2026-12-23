@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { askExits, exitsNote } from "../../shared/exit-codes.ts";
 import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolOutput } from "../registry.ts";
@@ -232,11 +233,13 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     async run({ command, cwd, timeout_s }, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
       return runGuarded(command, cwd, guarded, () => keepingScratch(command, cwd, ctx, async () => {
-        const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
-        const parts = [`exit code ${r.code}`];
-        if (r.stdout.trim()) parts.push(r.stdout.trim());
+        const asked = askExits(command, desktop);
+        const r = await exec(asked.script, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
+        const { stdout, exits } = asked.read(r.stdout);
+        const parts = [`exit code ${r.code}${exitsNote(r.code, exits)}`];
+        if (stdout.trim()) parts.push(stdout.trim());
         if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
-        return { text: parts.join("\n"), failed: r.code !== 0 };
+        return { text: parts.join("\n"), failed: r.code !== 0, ...(exits ? { exits } : {}) };
       }, { platform }));
     },
   };

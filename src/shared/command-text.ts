@@ -46,6 +46,13 @@ export const filledIn = (words: readonly string[]): number[] => words.flatMap((w
 /** Such a word as it was written. */
 export const unfilled = (word: string, runs: readonly string[]): string => word.replace(FILLED, (_, n: string) => `$(${unfilled(runs[Number(n)] ?? "", runs)})`);
 
+// PowerShell takes typographic quotes for plain ones: `“a”` is `"a"`, and `'a’` ends at the `’` (E-1643).
+const plainQuotes = (text: string): string => text.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201e]/g, '"');
+/** Words of PowerShell after which a new command or value starts. */
+const PS_KEYWORD = /^(?:if|elseif|else|while|until|do|for|foreach|switch|return|throw|exit|try|catch|finally|trap|begin|process|end|function|filter|param)(?![\w.:\\/#-])/i;
+/** `$x.y`, `$x[0]`, or `.y` right after a value: PowerShell ends the word there, so a `#` behind it opens a comment. */
+const PS_MEMBER = /^(?:\$(?:[\w:?]+|\{[^{}]*\}))?(?:(?:\.|::)\w+|\[[^\]\n]*\])+$/;
+
 /** The numbers of the texts marked in these words. */
 export const carriedIn = (words: readonly string[]): number[] => words.flatMap((w) => [...w.matchAll(MARKED)].map((m) => Number(m[1])));
 
@@ -58,7 +65,8 @@ export const commandsOnly = (text: string, powershell = false): string => letter
  * becomes a letter (`handedOn` gives it back) and a continued line one line: the checks behind this one know only plain quotes and whole lines.
  */
 export function splitCommand(given: string, powershell = false): SplitCommand {
-  const text = given.replaceAll(MARK, "").replaceAll(FILL, "").replace(LETTERS, "");
+  const raw = given.replaceAll(MARK, "").replaceAll(FILL, "").replace(LETTERS, "");
+  const text = powershell ? plainQuotes(raw) : raw;
   const texts: CarriedText[] = [];
   const quoted: string[] = [];
   const escape = powershell ? "`" : "\\";

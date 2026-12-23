@@ -1,115 +1,146 @@
 // E-1549: in the live coding run of 2026-12-22 a job that passed all of its 14 tests ended "incomplete". IMPEX's record did
-// not count its last test run (`node --test 2>&1 | tail -10`: such a line exits 0 whatever the tests did), and an empty
-// `shell` call that was refused stayed "not done" although every later command, made with `run_command`, worked.
+// not count its last test run (`node --test 2>&1 | tail -10`: such a line exits 0 whatever the tests did). E-1643: the first
+// repair believed the summary the tests print, and an independent review showed three ways in which that called failed
+// checks passed. Now the shell itself says what each program of the line ended with.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { StepRecord } from "../../src/brain/agent.ts";
-import { deepCodeGate, exercisesProgram, testCountsOf } from "../../src/brain/code-modes.ts";
+import { deepCodeGate, exercisesProgram } from "../../src/brain/code-modes.ts";
 import { taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
-import { testCounts } from "../../src/brain/test-output.ts";
+import { askExits, exitsNote, type Exits } from "../../src/shared/exit-codes.ts";
+import { codeTools } from "../../src/tools/builtin/code.ts";
+import { hostExec, pcTools } from "../../src/tools/builtin/pc.ts";
+import { createToolRegistry } from "../../src/tools/registry.ts";
 
+const windows = process.platform === "win32";
 const step = (tool: string, output: string, input: unknown = {}, more: Partial<StepRecord> = {}): StepRecord => ({ tool, input, ok: true, output, latencyMs: 1, risk: "consequential", ...more });
 const edited = step("edit_code", "Edited src/a.js", { path: "src/a.js" });
-const run = (command: string, output: string, more: Partial<StepRecord> = {}) => step("run_command", output, { command }, more);
+/** A command line as the tools record it: with `pipe`, the codes of its last pipeline as bash told them. */
+const run = (command: string, code: number, pipe?: number[], more: Partial<StepRecord> = {}) =>
+  step("run_command", `exit code ${code}`, { command }, { ok: code === 0, ...(pipe ? { exits: { pipe } } : {}), ...more });
+const passes = (...steps: StepRecord[]) => deepCodeGate([edited, ...steps]).ok;
 
-// What the runners print at the end (Node 24, jest 30, vitest 4, pytest, unittest, cargo), copied from real runs.
-const node = (pass: number, fail: number, cancelled = 0, mark = "#") =>
-  `${mark} tests ${pass + fail + cancelled}\n${mark} suites 0\n${mark} pass ${pass}\n${mark} fail ${fail}\n${mark} cancelled ${cancelled}\n${mark} skipped 0\n${mark} todo 0\n${mark} duration_ms 120.389108`;
-const jest = (suites: string, tests: string) => `Test Suites: ${suites} total\nTests:       ${tests} total\nSnapshots:   0 total\nTime:        0.198 s, estimated 1 s\nRan all test suites.`;
-const vitest = (files: string, tests: string, errors = "") => ` Test Files  ${files}\n      Tests  ${tests}\n${errors}   Start at  03:57:09\n   Duration  150ms (transform 16ms, setup 0ms)`;
-
-test("E-1549: a runner's own closing lines are read as it prints them", () => {
-  const one = (text: string) => { const c = testCounts(text); return c.length === 1 ? `${c[0]!.passed}/${c[0]!.failed}` : `${c.length} summaries`; };
-  assert.equal(one(node(13, 0)), "13/0");
-  assert.equal(one(node(5, 2, 0, "ℹ")), "5/2");
-  assert.equal(one(node(5, 0, 1, "â„¹")), "5/1", "a test that never ended is not a pass; Windows may show the mark as three letters");
-  assert.equal(one(node(3, 0).replace(/\n/g, "\r\n")), "3/0");
-  assert.equal(one(`\u001b[34mℹ tests 2\u001b[39m\n\u001b[34mℹ suites 0\u001b[39m\n\u001b[34mℹ pass 2\u001b[39m\n\u001b[34mℹ fail 0\u001b[39m\n\u001b[34mℹ cancelled 0\u001b[39m`), "2/0", "in colour");
-  assert.equal(one("# tests 13\n# pass 13\n# fail 0"), "13/0", "through grep: the counts add up");
-  assert.equal(one(jest("1 passed, 1", "5 passed, 5")), "5/0");
-  assert.equal(one(jest("2 failed, 1 passed, 3", "1 failed, 3 passed, 4")), "3/3", "a file that could not be loaded has no failed test");
-  assert.equal(one(vitest("1 passed (1)", "2 passed (2)")), "2/0");
-  assert.equal(one(vitest("1 failed | 2 passed (3)", "1 failed | 3 passed (4)")), "3/2");
-  assert.equal(one(vitest("1 passed (1)", "2 passed (2)", "     Errors  1 error\n")), "2/1", "an error outside a test makes the run fail");
-  assert.equal(one("============================== 2 passed in 0.02s ==============================="), "2/0");
-  assert.equal(one("1 failed, 3 passed, 1 warning in 0.02s"), "3/1");
-  assert.equal(one("======================== 4 deselected, 1 error in 0.05s ========================"), "0/1");
-  assert.equal(one("Ran 2 tests in 0.000s\n\nOK (skipped=1)"), "1/0");
-  assert.equal(one("Ran 2 tests in 0.001s\n\nFAILED (failures=1, errors=1)"), "0/2");
-  assert.equal(one("test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"), "1/1");
-  // Cut off, or not a summary: it says nothing.
-  for (const text of ["# pass 13\n# fail 0", "# fail 0\n# cancelled 0\n# skipped 0", "# tests 13\n# pass 12\n# fail 0", "Tests:       5 passed, 5 total", "      Tests  2 passed (2)", "Ran 0 tests in 0.000s\n\nNO TESTS RAN",
-    "added 346 packages in 12s", "ok 13 - all pass 13", "5 passing (20ms)", "no tests ran in 0.01s", ""]) {
-    assert.deepEqual(testCounts(text), [], text);
+test("E-1643: the shell says how a piped test run ended, and nothing else of the command changes", { skip: windows && "bash" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e1643-"));
+  // A stand-in for the test runner: "node --test N" prints two lines and ends with N.
+  const node = 'node() { printf "one\\ntwo $2\\n"; return "${2:-0}"; }; ';
+  const go = (command: string) => hostExec()(command, { signal: new AbortController().signal, timeoutMs: 20_000, cwd: dir });
+  for (const [command, pipe] of [
+    ["node --test 1 | tail -1", [1, 0]], ["node --test 0 2>&1 | tail -1", [0, 0]], ["node --test 3 | cat | tail -1; ", [3, 0, 0]], ["node --test 1 | tail -1 # tail", [1, 0]],
+    ["cd . && node --test 1 | tail -1\n", [1, 0]], ["cat > t.txt <<'EOF'\na | b\nEOF\nnode --test 1 | tail -1", [1, 0]], ["(cd . && node --test 1) | tail -1", [1, 0]],
+    ["node --test 1 | tail -1; echo done", [0]], ["node --test 1 | grep nothing", [1, 1]], ["set -e; node --test 1 | tail -1; false; echo no", [1]], ["node --test 1 | tail -1; exit 4", [1, 0]],
+    ["node --test 1 | tail -1; printf end", [0]], ["set -o pipefail; node --test 5 | tail -1", [5, 0]], ["exec 1>/dev/null; node --test 1 | tail -1", undefined], ["trap 'echo mine' EXIT; node --test 1 | tail -1", undefined],
+    ["node --test 1 | tail -1 | (exit 9", undefined], ["IFS=,; node --test 1 | tail -1", [1, 0]], ["node --test 1 | tail -1 \\", [1, 1]],
+  ] as Array<[string, number[] | undefined]>) {
+    const asked = askExits(node + command, false), plain = await go(node + command), said = await go(asked.script), read = asked.read(said.stdout);
+    assert.notEqual(asked.script, node + command, command);
+    assert.deepEqual([said.code, read.stdout], [plain.code, plain.stdout], command);
+    assert.equal(said.stderr.replace(/line \d+/g, ""), plain.stderr.replace(/line \d+/g, ""), command);
+    assert.deepEqual(read.exits, pipe && { pipe }, command);
   }
-  const t0 = performance.now();
-  for (const text of ["# pass 1\n".repeat(20_000), "1 passed, ".repeat(20_000), "Test Files  ".repeat(20_000), "Tests: ".repeat(20_000) + "\n".repeat(20_000)]) testCounts(text);
-  assert.ok(performance.now() - t0 < 1_000, `took ${Math.round(performance.now() - t0)} ms`);
+  // Every other command runs as it was written.
+  for (const command of ["npm test", "npm test && echo ok", "cat a | tail -1", "ls"]) assert.equal(askExits(command, false).script, command);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("E-1549: a test run whose exit code is hidden is judged by what the runner counted", () => {
-  // Step 35 of the live run, word for word but for the folder.
-  const live = run("cd /w/invoice && node --test 2>&1 | tail -10", "exit code 0\n...\n1..13\n" + node(13, 0));
-  assert.deepEqual(deepCodeGate([edited, live]), { ok: true });
-  assert.equal(taskEvidence([edited, live], "Done: all 13 tests pass.").ok, true);
-  for (const command of ["npm test 2>&1 | tail -20", "npm test; echo done", "npm test || true", "npm test > out.txt 2>&1; tail -9 out.txt", "cd web && npx jest 2>&1 | tail -n 30 && echo ok"]) {
-    assert.deepEqual(deepCodeGate([edited, run(command, "exit code 0\n" + (command.includes("jest") ? jest("1 passed, 1", "5 passed, 5") : node(4, 0)))]), { ok: true }, command);
-    const failed = [edited, run(command, "exit code 0\n" + (command.includes("jest") ? jest("1 failed, 1", "1 failed, 4 passed, 5") : node(4, 1)))];
-    assert.match(deepCodeGate(failed).why ?? "", /the last tests or typecheck after your last change failed/, command);
-    assert.match(taskEvidence(failed, "All tests pass.").falseClaim ?? "", /failed/, command);
+test("E-1643: real test runs through the real tools, in the shell of this computer", async (t) => {
+  // Without it `node --test` inside a test runs nothing.
+  const context = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  t.after(() => { if (context !== undefined) process.env.NODE_TEST_CONTEXT = context; });
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "e1643-ws-"));
+  const file = (name: string, text: string) => fs.writeFileSync(path.join(ws, name), text);
+  file("good.test.js", 'require("node:test")("good", () => {});\n');
+  file("warns.test.js", 'console.error("a warning"); require("node:test")("good", () => {});\n');
+  file("bad.test.js", 'require("node:test")("bad", () => { throw new Error("no"); });\n');
+  const tools = [...codeTools({ workspace: ws }), ...pcTools({ workspace: ws, shotsDir: ws })].filter((t) => t.name === "shell" || t.name === "run_command");
+  const registry = createToolRegistry(tools), last = windows ? "Select-Object -Last 3" : "tail -3";
+  const go = async (tool: string, command: string): Promise<StepRecord> => {
+    const r = await registry.execute({ id: "1", name: tool, input: { command, cwd: ws } }, { signal: new AbortController().signal, now: Date.now, fetch });
+    return step(tool, r.text.slice(0, 500), { command, cwd: ws }, { ok: !r.isError, ...(r.exits ? { exits: r.exits } : {}) });
+  };
+  const all = await Promise.all((["shell", "run_command"] as const).flatMap((tool) => [
+    go(tool, `node --test good.test.js 2>&1 | ${last}`), go(tool, `node --test bad.test.js 2>&1 | ${last}`), go(tool, "node --test bad.test.js; echo done"), go(tool, "node --test good.test.js"),
+    go(tool, `node warns.test.js 2>&1 | ${last}; node --test warns.test.js 2>&1 | ${last}`), go(tool, `node --test warns.test.js 2>&1 | ${last}`),
+  ]));
+  for (const six of [all.slice(0, 6), all.slice(6)]) {
+    const [good, bad, talk, plain, two, warns] = six as [StepRecord, StepRecord, StepRecord, StepRecord, StepRecord, StepRecord];
+    assert.equal(passes(good), true, JSON.stringify(good));
+    // Windows PowerShell may call this line failed for its warning; the tests passed, and nothing is left undone.
+    assert.equal(passes(warns), true, JSON.stringify(warns));
+    assert.deepEqual(unsettledActions([warns]), [], JSON.stringify(warns));
+    assert.equal(passes(two), !windows, JSON.stringify(two));
+    assert.equal(passes(bad), false, JSON.stringify(bad));
+    assert.match(deepCodeGate([edited, bad]).why!, /last tests or typecheck after your last change failed: `node --test bad.test.js`/, JSON.stringify(bad));
+    assert.equal(passes(talk), false, JSON.stringify(talk)); // PowerShell tells its code, bash only that of the echo
+    assert.equal(passes(plain), true);
+    assert.doesNotMatch(good.output + bad.output, /\d{12}:/, "the question is not shown");
+    if (bad.ok) assert.match(bad.output, /^exit code 0 \((?:the programs of the pipe ended with 1, 0|its last program ended with 1)\)/, "the model is told");
   }
-  // Still no proof: nothing was counted, 0 tests, a part of the counts, one of several projects, a typecheck, two runs and one summary.
-  for (const [command, output] of [
-    ["npm test 2>&1 | tail -20", ""], ["npm test 2>&1 | tail -20", node(0, 0)], ["npm test 2>&1 | tail -6", "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1"],
-    ["npm test --workspaces 2>&1 | tail -9", node(4, 0)], ["npx tsc --noEmit 2>&1 | tail -9", ""], ["npx tsc --noEmit | head; npm test | tail -9", node(4, 0)],
-    ["npm test | tail -3; cd b && npm test | tail -9", node(4, 0)], ["echo '# npm test'", node(4, 0)],
-  ] as const) assert.equal(deepCodeGate([edited, run(command, `exit code 0\n${output}`)]).ok, false, command);
-  // The summary of a run inside the tests is not the run's own: the last one decides, and two that disagree say nothing.
-  assert.equal(deepCodeGate([edited, run("npm test | tail -40", `exit code 0\n${node(0, 1)}\nok 1 - reports a failure\n${node(4, 0)}`)]).ok, false);
-  // An exit code that shows still decides: tests that passed do not hide a typecheck that failed after them.
-  assert.equal(deepCodeGate([edited, run("npm test | tail -9; npx tsc --noEmit", `exit code 2\n${node(4, 0)}\nsrc/a.ts(1,1): error TS2322: no`, { ok: false })]).ok, false);
-  assert.deepEqual(deepCodeGate([edited, run("npm test | tail -9; npx tsc --noEmit", `exit code 0\n${node(4, 0)}`)]), { ok: true });
-  assert.equal(deepCodeGate([edited, run("npm test", `exit code 1\n${node(4, 1)}`, { ok: false })]).ok, false);
+  fs.rmSync(ws, { recursive: true, force: true });
 });
 
-test("E-1549: the counts are taken from the whole output, not from the 500 characters that are kept", () => {
-  const long = `exit code 0\n${"ok 1 - something that takes a line\n".repeat(60)}${node(60, 0)}`;
-  assert.deepEqual(testCountsOf("shell", { command: "npm test 2>&1 | tail -80" }, long), [{ passed: 60, failed: 0 }]);
-  assert.equal(testCountsOf("shell", { command: "cat log.txt" }, long), undefined, "only for a test run");
-  assert.equal(testCountsOf("read_file", { path: "log.txt" }, long), undefined);
-  const kept = run("npm test 2>&1 | tail -80", long.slice(0, 500));
-  assert.equal(deepCodeGate([edited, kept]).ok, false);
-  assert.deepEqual(deepCodeGate([edited, { ...kept, tests: [{ passed: 60, failed: 0 }] }]), { ok: true });
+test("E-1643: a test run behind a pipe counts by its own exit code", () => {
+  for (const [command, pipe, want] of [
+    ["npm test 2>&1 | tail -20", [0, 0], true], ["npm test 2>&1 | tail -20", [1, 0], false], ["npm test 2>&1 | tee log.txt | tail -5;", [0, 0, 0], true],
+    ["cd /w/invoice && node --test 2>&1 | tail -10", [0, 0], true], ["(cd web && npx jest) | tail -9", [0, 0], true], ["cat in.txt | npm test | tail", [0, 1, 0], false],
+    ["cd /w || exit 1; npm test | tail -3", [0, 0], true], ["npx tsc --noEmit | head -20", [2, 0], false], ["npm test && echo ok", undefined, true],
+    // Nothing shows it: the shell was not asked, another program ran last, the reader failed, the pipe broke, it may never have run.
+    ["npm test | tail -20", undefined, false], ["npm test | tail -20; echo done", [0], false], ["npm test | tail -20 && echo done", [0], false], ["npm test || true", [0], false], ["npm test | tial -20", [0, 127], false],
+    ["ls | wc -l && exit 0; npm test | tail -3", [0, 0], false], ["ls | wc -l || npm test | tail -3", [0, 0], false], [". ./env.sh; npm test | tail -3", [0, 0], false], ["npm test | tail -3 &", [0, 0], false],
+    ["if ls; then\nnpm test | tail -3\nfi", [0, 0], false], ["npm test | tail -9; cd b && npm test | tail -9", [0, 0], false], ["ls | wc -l; t() {\nnpm test | tail -3\n}", [0, 0], false],
+  ] as Array<[string, number[] | undefined, boolean]>) assert.equal(passes(run(command, 0, pipe)), want, `${command} ${pipe}`);
+  // A broken pipe is no failed test: nothing shows it. A typecheck behind it still decides for itself.
+  for (const code of [141, 7, 120]) assert.match(deepCodeGate([edited, run("npm test | head -5", 0, [code, 0])]).why!, /which hides whether it passed/);
+  assert.equal(passes(run("npm test | tail -9; npx tsc --noEmit", 2, [2])), false);
+  assert.equal(passes(run("npm test", 1)), false);
 });
 
-test("E-1549: a check run again in another way of writing replaces the one that failed", () => {
-  const fail = (command: string, input = {}) => step("shell", `exit code 1\n${node(3, 1)}`, { command, ...input }, { ok: false });
-  const pass = (command: string, input = {}) => step("run_command", `exit code 0\n${node(4, 0)}`, { command, ...input });
+test("E-1643: PowerShell tells the code of its last program, which is the tests' only when no other program is in the line", () => {
+  const ps = (command: string, program: number) => passes(run(command, 0, undefined, { exits: { program } as Exits }));
+  for (const command of ["npm test 2>&1 | Select-Object -Last 20", "npm test; echo done", "Set-Location web; npm test 2>&1 | Out-String", "$env:CI = '1'; npm test | select -Last 5", "npm test 2>&1 | Tee-Object log.txt | Select-String fail"]) {
+    assert.equal(ps(command, 0), true, command);
+    assert.equal(ps(command, 1), false, command);
+  }
+  for (const command of ["node build.js; npm test | select -Last 5", "npm test; git status", "npm test | ForEach-Object { node x.js }", "npm test | Out-File (git rev-parse HEAD)", "npm test; pytest"]) assert.equal(ps(command, 0), false, command);
+});
+
+test("E-1643: what never ran any test is no check, and no failed one either", () => {
+  const ok = run("npm test", 0);
+  for (const never of [
+    run("npx vitest | tail -3", 0, [127, 0]), run("npm test", 127), run("node --test --test-dir=test 2>&1 | tail -6", 0, [9, 0]), run("pytest", 5), run("python3 -m pytest -q", 4),
+    step("shell", "exit code 1\nstderr:\n/usr/bin/python3: No module named pytest", { command: "python3 -m pytest" }, { ok: false }),
+  ]) {
+    assert.equal(passes(never), false);
+    assert.match(deepCodeGate([edited, never]).why!, /^nothing has run the tests or typecheck since your last change to the code$/);
+    assert.equal(passes(never, ok), true, JSON.stringify(never.input));
+  }
+  for (const failed of [run("python3 -m unittest", 1), run("npm test", 9), run("pytest", 1), run("npx vitest | tail -3", 0, [1, 0])]) assert.equal(passes(failed, run("npm run test:unit", 0)), false, JSON.stringify(failed.input));
+});
+
+test("E-1643: only the same check makes a failed one good", () => {
+  const fail = (command: string, input = {}) => run(command, 1, undefined, { tool: "shell", input: { command, ...input } });
+  const pass = (command: string, input = {}) => run(command, 0, /\|/.test(command) ? [0, 0] : undefined, { input: { command, ...input } });
   // The fix was made with a command (sed), which is no code tool: only the newest run of the same check counts.
   const fix = step("shell", "exit code 0", { command: "sed -i s/a/b/ src/a.js" });
   for (const [first, then] of [
-    [fail("npm test"), pass("npm test 2>&1 | tail -9")], [fail("npm test 2>&1 | tail -30"), pass("npm test 2>&1 | tail -9")],
-    [fail("cd /w/a && npm test"), pass("npm test", { cwd: "/w/a" })], [fail("cd /w && cd a && node --test 2>&1"), pass("cd '/w/a' && CI=1 node --test | tail -9; echo ok")],
-    [fail("cd /w/a && npm test 2>&1 | tail"), step("run_checks", "PASSED: npm test --silent", { path: "/w/a", kind: "test" })],
-  ] as const) assert.deepEqual(deepCodeGate([edited, first, fix, then]), { ok: true }, JSON.stringify([first.input, then.input]));
-  // All tests passing in that folder also settles a run of some of them, and one by another name.
+    [fail("npm test"), pass("npm test 2>&1 | tail -9")], [run("npm test 2>&1 | tail -30", 0, [1, 0]), pass("npm test 2>&1 | tail -9")], [fail("npm test --silent"), pass("npm test")],
+    [fail("cd /w/a && npm test"), pass("npm test", { cwd: "/w/a" })], [fail("cd /w && cd a && node --test 2>&1"), pass("cd '/w/a' && node --test --test-reporter=spec | tail -9")],
+  ] as const) assert.equal(passes(first, fix, then), true, JSON.stringify([first.input, then.input]));
   for (const [first, then] of [
-    [fail("cd /w/a && node --test test/a.test.js"), pass("cd /w/a && npm test 2>&1 | tail -9")], [fail("npm test 2>&1 | tail -30"), pass("node --test")],
-    [step("run_checks", "FAILED (exit code 1): npm test --silent", { path: "/w/a", kind: "test" }, { ok: false }), pass("cd /w/a; npm test --silent 2>&1 | tail -9")],
-  ] as const) assert.deepEqual(deepCodeGate([edited, first, fix, then]), { ok: true }, JSON.stringify([first.input, then.input]));
-  for (const [first, then] of [
-    [fail("npm test"), pass("node --test test/a.test.js")], [fail("npm test"), pass("npm test -- --onlyFailures")], [fail("npm test"), pass("pytest --lf")],
-    [step("self_check", "FAILED at the tests (40 tests)", {}, { ok: false }), pass("npm test")], [fail("npm test && npx tsc --noEmit"), pass("npm test")],
-  ] as const) assert.equal(deepCodeGate([edited, first, fix, then]).ok, false, JSON.stringify([first.input, then.input]));
-  // Another folder, other arguments (also when only the words in quotes differ) or another check: not the same one.
-  for (const [first, then] of [
-    [fail("cd /w/a && npm test"), pass("cd /w/b && npm test")], [fail("npm test"), pass("npm test -- --grep 'router'")],
-    [fail("npm test -- --grep 'a b'"), pass("npm test -- --grep 'c d'")], [fail("npx tsc --noEmit"), pass("npm test")],
-  ] as const) assert.equal(deepCodeGate([edited, first, fix, then]).ok, false, JSON.stringify([first.input, then.input]));
+    // Another file, another suite, another folder, other settings, another check: `npm test` may run none of what failed.
+    [fail("node --test e2e/all.test.js"), pass("npm test")], [fail("python3 -m unittest"), pass("npm test")], [fail("npm run test:e2e"), pass("npm test")], [fail("npm run test:e2e"), step("run_checks", "PASSED: npm test --silent", { kind: "test" })],
+    [fail("npm test"), pass("node --test test/a.test.js")], [fail("npm test"), pass("npm test -- --onlyFailures")], [fail("npm test"), pass("QUICK=1 npm test")], [fail("cd /w/a && npm test"), pass("cd /w/b && npm test")],
+    [fail("npm test -- --grep 'a b'"), pass("npm test -- --grep 'c d'")], [fail("npx tsc --noEmit"), pass("npm test")], [fail("npm test && npx tsc --noEmit"), pass("npm test")],
+    [fail("npm test"), pass("(cd /w/a && ls); npm test")], [fail("npm test"), pass("pushd /w/a; popd; npm test")], [step("self_check", "FAILED at the tests (40 tests)", {}, { ok: false }), pass("npm test")],
+  ] as const) assert.equal(passes(first, fix, then), false, JSON.stringify([first.input, then.input]));
 });
 
 test("E-1549: a hidden result is said as what it is, to the model and in the answer", () => {
-  const steps = [edited, run("npx tsc --noEmit 2>&1 | head -20", "exit code 0")];
+  const steps = [edited, run("npx tsc --noEmit 2>&1 | head -20", 0)];
   const why = deepCodeGate(steps).why!;
   assert.match(why, /nothing has run the tests or typecheck/);
   assert.match(why, /`npx tsc --noEmit`/);
@@ -118,24 +149,20 @@ test("E-1549: a hidden result is said as what it is, to the model and in the ans
   assert.match(taskEvidence(steps, "Everything passes: the tests pass.").falseClaim ?? "", /nothing shows whether the last one passed/);
   assert.match(taskEvidence([edited]).unverifiedCode!, /no test or typecheck ran/);
   // A label with "failed" in it is no failure.
-  assert.doesNotMatch(taskEvidence([edited, run("npm test || echo failed", "exit code 0")]).unverifiedCode!, /run after the last code change failed/);
+  assert.doesNotMatch(taskEvidence([edited, run("npm test || echo failed", 0)]).unverifiedCode!, /run after the last code change failed/);
+  const failed = [edited, run("npm test 2>&1 | tail -20", 0, [1, 0])];
+  assert.match(taskEvidence(failed, "All tests pass.").falseClaim ?? "", /failed/);
+  assert.equal(exitsNote(0, { pipe: [1, 0] }), " (the programs of the pipe ended with 1, 0)");
+  assert.deepEqual([exitsNote(1, { pipe: [1, 1] }), exitsNote(0, { pipe: [0, 0] }), exitsNote(0, { program: 0 }), exitsNote(0, undefined)], ["", "", "", ""]);
+  assert.equal(exitsNote(1, { program: 0 }), " (its last program ended with 0)");
 });
 
-test("E-1549: tests that failed behind a pipe do not prove that a program works", () => {
-  const goal = (command: string, output: string) => exercisesProgram(run(command, `exit code 0\n${output}`));
-  assert.equal(goal("node --test 2>&1 | tail -10", node(13, 0)), true);
-  assert.equal(goal("node --test test/a.test.js 2>&1 | tail -10", node(12, 1)), false);
-  assert.equal(goal("node --test test/a.test.js 2>&1 | head -3", "TAP version 13\n# Subtest: a"), false);
-  assert.equal(goal("npm test 2>&1 | tail -4; node src/cli.js sample.log", "# todo 0\n{\"total\":6}"), true, "the program itself ran");
-  assert.equal(goal("npm test", node(4, 0)), true);
-});
-
-test("E-1549: `shell` and `run_command` do the same thing, so one settles what the other left", () => {
-  // Step 33 of the live run: called with no command, refused, nothing happened.
-  const empty = step("shell", "Invalid input for shell: command: expected string, received undefined", {}, { ok: false, errorClass: "invalid", rejected: true });
-  assert.deepEqual(unsettledActions([empty, step("run_command", "exit code 0", { command: "node --test" })]), []);
-  assert.equal(unsettledActions([empty]).length, 1);
-  assert.equal(unsettledActions([empty, step("write_file", "Wrote README.md", { path: "README.md" })]).length, 1, "another kind of action settles nothing");
-  assert.equal(unsettledActions([{ ...empty, rejected: false, unknown: true }, step("run_command", "exit code 0", { command: "ls" })]).length, 1, "one that may have happened stays");
-  assert.equal(unsettledActions([{ ...empty, input: { command: "git push" }, rejected: false, denied: true }, step("run_command", "exit code 0", { command: "git log" })])[0]?.state, "refused", "a command that was not allowed is said");
+test("E-1549: tests that failed behind a pipe do not prove that a program works, and are not done", () => {
+  assert.equal(exercisesProgram(run("node --test 2>&1 | tail -10", 0, [0, 0])), true);
+  assert.equal(exercisesProgram(run("node --test test/a.test.js 2>&1 | tail -10", 0, [1, 0])), false);
+  assert.equal(exercisesProgram(run("node --test test/a.test.js 2>&1 | head -3", 0)), false);
+  assert.equal(exercisesProgram({ ...run("npm test 2>&1 | tail -4; node src/cli.js sample.log", 0, [0]), output: "exit code 0\n{\"total\":6}" }), true, "the program itself ran");
+  // Without a change of the code nothing else would say it: the line ended well, its tests did not.
+  assert.equal(unsettledActions([run("npm test 2>&1 | tail -20", 0, [1, 0])]).length, 1);
+  assert.deepEqual(unsettledActions([run("npm test 2>&1 | tail -20", 0, [1, 0]), run("npm test 2>&1 | tail -20", 0, [0, 0])]), []);
 });

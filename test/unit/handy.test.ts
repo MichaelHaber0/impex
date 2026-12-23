@@ -46,6 +46,9 @@ test("E-1582: calculate takes sums the way models write them: with their result,
   // A name can be used in the lines after it.
   assert.equal(await out("net = 20 * 12.5 + 10 * 6\ntax = net * 8%\ntotal = net + tax"), "net = 20 * 12.5 + 10 * 6 = 310\ntax = net * 8% = 24.8\ntotal = net + tax = 334.8");
   assert.equal(await out("Sales tax = 310 * 0.08"), "Sales tax = 310 * 0.08 = 24.8");
+  // A comma between two sums, also before a bracket; one inside a function's brackets or a number is none.
+  assert.equal(await out("(3 + 4) = 7, (1+1) = 2, max(2, 3) = 3"), "(3 + 4) = 7\n(1+1) = 2\nmax(2, 3) = 3");
+  assert.equal(await out("a = 5, b = a * 2, round(b / 3) = 3"), "a = 5\nb = a * 2 = 10\nround(b / 3) = 3");
   // What cannot be worked out is still an error, and says where.
   for (const [bad, why] of [["250 + 60; 5 * apples", /In "5 \* apples": Unknown name "apples"/], ["2 * x = 10", /Unknown name "x"/], ["total = ", /Expression ended early/], ["=", /Expression ended early/], [";", /Expression ended early/], ["net = 5; net() = 4", /Unexpected/]] as const) {
     await assert.rejects(async () => out(bad), why, bad);

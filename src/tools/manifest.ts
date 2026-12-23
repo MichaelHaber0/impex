@@ -5,6 +5,7 @@
 // the guard and the registry do that, and this file only reports what they will do.
 import { z } from "zod";
 import type { PaidService } from "../config/paid.ts";
+import type { Exits } from "../shared/exit-codes.ts";
 import type { Risk, Tool } from "./registry.ts";
 
 /** What a tool may hand back: text, plus the structured parts the runtime uses (links, a source, a file, pictures). */
@@ -18,6 +19,7 @@ const output = z.object({
   artifact: z.object({ name: z.string(), path: z.string() }).optional().describe("A file the tool made."),
   images: z.array(z.object({ mediaType: z.string().regex(/^image\//), data: z.string() })).optional().describe("Pictures for the model to look at."),
   failed: z.boolean().optional().describe("The tool ran but what it was asked to do did not happen."),
+  exits: z.object({ pipe: z.array(z.number()).optional(), program: z.number().optional() }).optional().describe("How the programs of a command line ended, where its own exit code hides it."),
 });
 
 /** The JSON Schema of a tool's structured output (a plain string is the same as `{ text }`). */
@@ -38,7 +40,7 @@ export const NO_OUTPUT = "(the tool returned no output)";
  * empty (a blank reads as a result to a model, and some providers refuse an empty tool message). Anything else throws
  * `MalformedOutput`, naming the tool and the first thing that is wrong.
  */
-export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean } {
+export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean; exits?: Exits } {
   if (typeof value === "string") return { text: value === "" ? NO_OUTPUT : value };
   const parsed = output.safeParse(value);
   if (!parsed.success) {

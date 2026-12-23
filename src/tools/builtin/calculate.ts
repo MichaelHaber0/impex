@@ -116,13 +116,33 @@ function agrees(claim: string, value: number, names: ReadonlyMap<string, number>
   return Math.abs(claimed - value) <= rounding + 1e-9 * Math.max(1, Math.abs(value));
 }
 
+/** The sums of one call: apart at ";", at a new line, and at a comma outside brackets when the part behind it has an "=". */
+function sumsIn(text: string): string[] {
+  return text.split(/[;\n]/).flatMap((line) => {
+    const out: string[] = [];
+    let depth = 0, from = 0;
+    const take = (to: number) => {
+      const part = line.slice(from, to);
+      if (out.length && !/[^=\s].*=/.test(part)) out.push(`${out.pop()},${part}`); else out.push(part);
+      from = to + 1;
+    };
+    for (let k = 0; k < line.length; k++) {
+      if (line[k] === "(") depth++;
+      else if (line[k] === ")") depth--;
+      else if (line[k] === "," && depth === 0 && /\s/.test(line[k + 1] ?? "")) take(k);
+    }
+    take(line.length);
+    return out;
+  }).map((l) => l.trim()).filter(Boolean);
+}
+
 /**
  * Sums as models write them (E-1582): with their result ("250 + 60 = 310"), with a name ("tax = 310 * 8%") that later
  * lines may use, and several in one call, separated by ";", a new line or a comma before the next "=". A result that is
  * wrong is said.
  */
 export function workOut(text: string): string {
-  const lines = text.split(/[;\n]|,\s+(?=[^;\n,()]*[^;\n,()=]=)/).map((l) => l.trim()).filter(Boolean);
+  const lines = sumsIn(text);
   if (!lines.length) throw new Error("Expression ended early");
   const names = new Map<string, number>();
   return lines.map((line) => {

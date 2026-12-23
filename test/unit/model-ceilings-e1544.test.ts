@@ -200,6 +200,17 @@ test("E-1545: a model that has never answered is asked less and less often; one 
   assert.ok(tries(true) >= 8, `${tries(true)} tries of a model that answers now and then`);
 });
 
+test("E-1545: a new model that was busy for ten minutes is asked again when nobody else can answer, not an hour later", async () => {
+  for (const word of [undefined, 20_000]) {
+    const clock = { t: Date.parse("2026-12-22T23:00:00Z") }, back = clock.t + 10 * MINUTE;
+    const s = scripted(() => { if (clock.t < back) throw new ProviderFailure(UPSTREAM, { status: 429, ...(word ? { retryAfterMs: word } : {}) }); return "ok"; }, "kilo");
+    const { router } = rig([free("kilo", "only")], s.adapters, { clock });
+    for (let i = 0; i < 5; i++) { await assert.rejects(router.complete(request())); clock.t = Math.max(clock.t, back - (4 - i) * 2 * MINUTE); }
+    assert.ok(s.of("kilo/only") >= 5, `${s.of("kilo/only")} tries`);
+    assert.equal((await router.complete(request())).model, "only", word ? "it says 20 seconds each time" : "no word when");
+  }
+});
+
 test("E-1545: a wait the provider worked out is believed, also from a model that never answered", () => {
   const clock = { t: Date.parse("2026-12-22T23:00:00Z") };
   const ledger = createLedger({ now: () => clock.t });

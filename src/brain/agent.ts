@@ -22,8 +22,8 @@ import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
-import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, testCountsOf, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
-import type { TestCount } from "./test-output.ts";
+import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
+import { createFailedChanges } from "./made-good.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
@@ -78,8 +78,10 @@ export interface StepRecord {
   rejected?: boolean;
   /** The tool's output is third-party text: the evidence note describes its error instead of quoting it. */
   untrusted?: boolean;
-  /** What the test runner of a command counted, when the exit code does not show it (E-1549): read from the whole output. */
-  tests?: TestCount[];
+  /** How the programs of a command line with a test run in it ended, asked of the shell (E-1643). */
+  exits?: ToolResult["exits"];
+  /** A failed change of a file that the file holds by now, whatever tool or command put it there (E-1588). */
+  madeGood?: boolean;
 }
 
 /** `interrupted`: IMPEX stopped while the task ran (written at the next start from the open-task journal, B-10). */
@@ -641,6 +643,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
+  const failedChanges = createFailedChanges(); // changes of files that failed, looked at again before anything is called done (E-1588)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -929,13 +932,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
   // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
   const uiTail = () => (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
-  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + uiTail();
+  const evidenceOf = (said?: string) => { failedChanges.settle(); return taskEvidence(record.steps, said, replanned); };
+  const ownNote = () => evidenceNote(evidenceOf()) + uiTail();
   // ADR-0285 on the other ways out (a limit, a failed verification call): an answer that passes the claim checks still goes
   // out with the record ahead of a contradicted "checks passed" and of a small model's words. Undefined when the answer
   // failed those checks (`checked` then replaces it whole).
   const smallOf = (x: ModelResponse | undefined) => (x && x.costUsd === 0 && isWeakModel(x.model) ? x.model : undefined);
   const ledBy = (said: string, by: ModelResponse | undefined, text = unopenedOut(said)) =>
-    evidenceProblem(text) ? undefined : recordFirst(text, taskEvidence(record.steps, text, replanned), record.steps, smallOf(by));
+    evidenceProblem(text) ? undefined : recordFirst(text, evidenceOf(text), record.steps, smallOf(by));
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
   const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
@@ -1305,7 +1309,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (proposed !== written) notices.push("An address the answer named was never opened in this task, so it was left out.");
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
         // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
-        const evidence = taskEvidence(record.steps, proposed, replanned);
+        const evidence = evidenceOf(proposed);
         // ADR-0285: where the record and the answer disagree, the record leads (E-325), and a small model's answer to a task
         // that used tools never stands alone (E-99). The model that wrote the words is the one whose answer is proposed.
         const writer = written === answer ? r : (draftBy ?? r);
@@ -1585,9 +1589,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ...(result.isError && result.errorClass ? { errorClass: result.errorClass } : {}),
           ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
+          ...(ran && !priorAttempt && result.exits ? { exits: result.exits } : {}),
         };
-        const tests = ran ? testCountsOf(call.name, call.input, result.text) : undefined;
-        if (tests) step.tests = tests;
+        if (!step.ok) failedChanges.add(step);
         if (ran && call.name === "web_search") ranSearch = true;
         if (ran && (call.name === "web_search" || call.name === "fetch_url" || call.name === "research_read")) researched = true;
         if (step.source) {
@@ -1698,7 +1702,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       let settled = false;
       if (checking === "my plan" && plan && left.length) {
         const problem = evidenceProblem(draft);
-        const evidence = taskEvidence(record.steps, draft, replanned);
+        const evidence = evidenceOf(draft);
         if (!problem && evidence.ok) left = closeStepsFromRecord(left);
         const deliverables = deliverablesOf();
         const asking = draft.trim().length < 600 && /\?\s*$/.test(draft.trim());

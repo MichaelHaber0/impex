@@ -1,11 +1,14 @@
 // The rerun of the coding tasks on 2026-12-23 (docs/evals/coding-live-2026-12-22.md): the program was right in all 12 hidden
-// checks and its tests passed, yet the task was called incomplete because of three calls that had changed nothing.
+// checks and its tests passed, yet the task was called incomplete because of three calls that had changed nothing. E-1643:
+// the first repair went by the words of later commands, and an independent review found failed work called done with it (a
+// second file for a first that was never written, `ls` for a `tar` that failed). What a file holds and what a command did decide.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runTask, type StepRecord, type TaskOptions } from "../../src/brain/agent.ts";
+import { doings, kindOf } from "../../src/brain/command-kind.ts";
 import { taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
@@ -21,12 +24,13 @@ const failed = (tool: string, input: unknown, output: string, s: Partial<StepRec
 const sh = (command: string, s: Partial<StepRecord> = {}) => step("shell", { command }, { risk: "consequential", ...s });
 
 /** Runs a task whose model answers with these calls, one by one, on the real code tools in a fresh folder. */
-async function run(calls: (dir: string) => Array<[string, unknown]>): Promise<{ steps: StepRecord[]; status: string; text: string }> {
+async function run(calls: (dir: string) => Array<[string, unknown]>, files: Record<string, string> = {}): Promise<{ steps: StepRecord[]; status: string; text: string }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e1587-"));
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
   const ws = path.join(dir, "workspace");
   fs.mkdirSync(ws);
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(ws, name), text);
   const script: FakeStep[] = [...calls(ws).map(([name, input], i): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `t${i}`, name, input }] })), { reply: "Wrote the notes." }];
   const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([new FakeProvider("groq", script)]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5 });
   const opts: TaskOptions = {
@@ -74,85 +78,129 @@ test("E-1587: a refused call that nothing put right is still said", async () => 
   assert.match(r.text, /write_code failed/);
 });
 
-/** `<<` starts a text in bash, `@'` one in PowerShell; the other shell cannot run such a line at all. */
-const runsHere = (command: string): boolean => !(process.platform === "win32" ? /<<|\(false\)/ : /@['"]\n/).test(command);
-
-test("E-1588: a file that a file tool could not write, and a command then wrote, is written", () => {
-  const file = "/home/u/workspace/logstat/test/cli.test.js";
-  const exists = failed("write_code", { path: file, content: "new" }, `Tool write_code failed: ${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
-  const wrote = [
-    `cat > ${file} << 'TEST'\nconst test = require('node:test');\nTEST`,
-    "cd /home/u/workspace/logstat && cat > test/cli.test.js <<'EOF'\nx\nEOF\nnode --test 2>&1 | tail -5",
-    `echo "x" >> "${file}"`,
-    "cd /home/u/workspace/logstat; echo x > test/cli.test.js",
-    `printf 'x' | tee ${file}`,
-    `sed -i 's/a/b/' ${file}`,
-    "cp /home/u/workspace/draft.js /home/u/workspace/logstat/test/cli.test.js",
-    "mv draft.js logstat/test/cli.test.js",
-    `Set-Content -Path ${file} -Value $text`,
-    `$text | Out-File ${file} -Encoding utf8`,
-    `echo x>${file}`,
-    `mkdir -p /home/u/workspace/logstat/test && cat > ${file} <<'EOF'\nx\nEOF\nnode --test ${file} 2>&1 | tail -5 || true`,
-    `cp -t /home/u/workspace/logstat/test drafts/cli.test.js`,
-    `perl -pi -e 's/a/b/' ${file}`,
-    `@'\nit's x\n'@ | Set-Content ${file}`,
-    `Set-Content ${file} @"\nx > y.js\n"@; node --test ${file}`,
-  ];
-  for (const command of wrote.filter(runsHere)) assert.deepEqual(unsettledActions([exists, sh(command)]), [], command);
-  assert.deepEqual(unsettledActions([exists, step("run_command", { command: wrote[2] }, { risk: "consequential" })]), [], "run_command too");
-  // An edit whose text was not found, and a write outside the code tools, are the same kind of failure.
-  assert.deepEqual(unsettledActions([failed("edit_code", { path: file, old_text: "a", new_text: "b" }, "Tool edit_code failed: old_text was not found"), sh(wrote[4]!)]), []);
-  assert.deepEqual(unsettledActions([failed("write_file", { path: file, content: "a" }, "Tool write_file failed: EBUSY"), sh(wrote[2]!)]), []);
+test("E-1643: a second file does not stand for the first that was never written", async () => {
+  const start: [string, unknown] = ["update_plan", { steps: [{ title: "Write the notes", status: "in_progress" }] }], end: [string, unknown] = ["update_plan", { steps: [{ title: "Write the notes", status: "done", note: "wrote them" }] }];
+  // Refused before the plan was there, then only the other file was written.
+  const lost = await run((ws) => [["write_code", { path: path.join(ws, "first.md"), content: "# First\nabout apples" }], start, ["write_code", { path: path.join(ws, "second.md"), content: "# Second\nabout pears" }], end]);
+  assert.equal(lost.status, "incomplete", lost.text);
+  // The same text under another name, or the same file with another text: that is the first one.
+  for (const then of [["other.md", "# First\nabout apples"], ["first.txt", "about plums"]] as const) {
+    const made = await run((ws) => [["write_code", { path: path.join(ws, "first.md"), content: "# First\nabout apples" }], start, ["write_code", { path: path.join(ws, then[0]), content: then[1] }], end]);
+    assert.equal(made.status, "done", made.text);
+  }
+  const refused = failed("create_artifact", { title: "Offer for Rosa", content: "line one\nline two" }, "Invalid input for create_artifact", { rejected: true });
+  assert.equal(unsettledActions([refused, step("create_artifact", { file: "agenda.md", title: "Agenda", content: "nine\nten" })]).length, 1);
+  assert.deepEqual(unsettledActions([refused, step("workspace_write", { path: "offer.md", content: "line one\nline two\nline three" })]), []);
+  assert.equal(unsettledActions([failed("email_draft", { to: "a@x.test", body: "Hi" }, "Invalid input", { rejected: true }), step("email_draft", { to: "b@x.test", subject: "S", body: "Hi" })]).length, 1);
 });
 
-test("E-1588: a command that did not write that very file settles nothing", () => {
-  const file = "/home/u/workspace/logstat/test/cli.test.js";
-  const exists = failed("write_code", { path: file, content: "new" }, `Tool write_code failed: ${file} already exists.`);
-  const others = [
-    `cat ${file}`, `cat ${file} > /home/u/copy.js`, `node --test ${file} 2>&1 | tail -5`, `node ${file} 2>/dev/null`,
-    "cat > /home/u/workspace/logstat/cli.js <<'EOF'\nx\nEOF", `cp ${file} /home/u/backup.js`, `mv ${file} /home/u/old.js`, `rm ${file}`, `sed -n '1,20p' ${file}`,
-    `cat > /home/u/notes.md <<'EOF'\nthen run: cat > ${file}\nEOF`, `echo "cat > ${file}"`, `# cat > ${file}`,
-    `(cd /home/u/workspace/logstat/test && ls); cat > cli.test.js <<'EOF'\nx\nEOF`, `cd "$SOMEWHERE" && cat > cli.test.js <<'EOF'\nx\nEOF`, `test -d /home/u/x && cd /home/u/workspace/logstat/test; cat > cli.test.js <<'EOF'\nx\nEOF`,
-    `test -f ${file} || echo x > ${file}`, `test -f /home/u/x && echo x > ${file}; echo done`, `if [ -d x ]; then echo x > ${file}; fi`, `(false) && { echo x > ${file}; }; true`,
-    `@'\nthen run: Set-Content ${file}\n'@ | Set-Content /home/u/notes.md`, `perl -MList::Util=sum -ne 'print' ${file}`, `cat < ${file} > /dev/null`, `node ${file} 2>>${file}.log`,
-  ];
-  for (const command of others.filter(runsHere)) assert.equal(unsettledActions([exists, sh(command)]).length, 1, command);
-  const write = `echo x > ${file}`;
-  assert.deepEqual(unsettledActions([exists, sh(write, { ok: false, output: "exit code 1" })]).map((u) => u.tool), ["write_code", "shell"], "a command that failed");
-  assert.equal(unsettledActions([exists, sh("cd /home/u/workspace/logstat/test && echo x > cli.test.js; ls", { output: "exit code 0\nsh: 1: cd: can't cd to /home/u/workspace/logstat/test: No such file or directory" })]).length, 1, "it says that it failed");
-  assert.equal(unsettledActions([sh(write), exists]).length, 1, "a command before it");
-  assert.equal(unsettledActions([{ ...exists, denied: true }, sh(write)])[0]?.state, "refused", "a change that was not allowed stays refused");
-  assert.equal(unsettledActions([{ ...exists, unknown: true }, sh(write)])[0]?.state, "unknown", "one that may have happened stays");
-  assert.equal(unsettledActions([failed("email_draft", { to: "a@x.test", path: file }, "Tool email_draft failed: no"), sh(write)]).length, 1, "only for a change of a file");
+/** One line of the shell of this computer that puts a text into a file. */
+const put = (text: string, file: string) => (process.platform === "win32" ? `Set-Content -Path '${file}' -Value '${text}'` : `printf '%s\\n' '${text}' > '${file}'`);
+
+test("E-1588, E-1643: a file that a file tool could not write is written once it holds the text, whoever wrote it", async () => {
+  const words = "apples pears plums quinces cherries", start: [string, unknown] = ["update_plan", { steps: [{ title: "Write the notes", status: "in_progress" }] }], end: [string, unknown] = ["update_plan", { steps: [{ title: "Write the notes", status: "done", note: "wrote notes.md" }] }];
+  const old = { "notes.md": "old text\n", "old.md": "old text\n" };
+  const go = async (then: (ws: string) => Array<[string, unknown]>, first: (ws: string) => [string, unknown] = (ws) => ["write_code", { path: path.join(ws, "notes.md"), content: `${words}\n` }]) => {
+    const r = await run((ws) => [start, first(ws), ...then(ws), end], old);
+    assert.equal(r.steps.find((s) => /^(?:write|edit)_code$/.test(s.tool))!.ok, false);
+    return r;
+  };
+  const edit = (from: string) => (ws: string): [string, unknown] => ["edit_code", { path: path.join(ws, "notes.md"), old_text: from, new_text: words }];
+  const same = await go((ws) => [["shell", { command: put(words, path.join(ws, "notes.md")) }]]);
+  assert.match(same.steps.find((s) => s.tool === "write_code")!.output, /already exists/);
+  assert.equal(same.status, "done", same.text);
+  assert.equal((await go((ws) => [["shell", { command: put(`${words} figs`, path.join(ws, "notes.md")) }]])).status, "done", "its text, a little changed");
+  assert.equal((await go((ws) => [["shell", { command: put(words, path.join(ws, "notes.md")) }]], edit("text that is not there"))).status, "done", "an edit whose old text was not found");
+  // A command that says it writes that file, and a file that still lacks the text.
+  const copy = (ws: string, from: string, to: string) => `cp '${path.join(ws, from)}' '${path.join(ws, to)}'`; // PowerShell has cp too
+  for (const [then, first] of [
+    [(ws: string) => copy(ws, "notes.md", "backup.md")], [(ws: string) => copy(ws, "old.md", "notes.md")], [(ws: string) => put("something else", path.join(ws, "notes.md"))], [(ws: string) => put(words, path.join(ws, "other.md"))],
+    [(ws: string) => copy(ws, "old.md", "notes.md"), edit("text that is not there")],
+    ...(process.platform === "win32" ? [] : [[(ws: string) => `sed -i 's/nothing like it/${words}/' '${path.join(ws, "notes.md")}'`], [(ws: string) => `echo "cat > '${path.join(ws, "notes.md")}' ${words}"`]] as const),
+  ] as Array<[(ws: string) => string, ((ws: string) => [string, unknown])?]>) {
+    const r = await go((ws) => [["shell", { command: then(ws) }]], first);
+    assert.equal(r.steps.find((s) => s.tool === "shell")!.ok, true, r.steps.map((s) => s.output).join("\n"));
+    assert.equal(r.status, "incomplete", JSON.stringify(r.steps.find((s) => s.tool === "shell")!.input));
+    assert.match(r.text, /(?:write|edit)_code failed/);
+  }
+  // Written and then lost again: the last state counts.
+  assert.equal((await go((ws) => [["shell", { command: put(words, path.join(ws, "notes.md")) }], ["shell", { command: copy(ws, "old.md", "notes.md") }]])).status, "incomplete");
 });
 
-test("E-1588: an edit that asks for no change leaves nothing undone", () => {
+test("E-1588: an edit that asks for no change leaves nothing undone, when the file was changed otherwise", () => {
   const same = failed("edit_code", { path: "a.js", old_text: "return 1;", new_text: "return 1;" }, "Tool edit_code failed: old_text and new_text are the same: nothing to change.");
-  assert.deepEqual(unsettledActions([same]), []);
-  assert.equal(taskEvidence([step("edit_code", { path: "README.md", old_text: "a", new_text: "b" }), same]).ok, true);
+  const other = step("edit_code", { path: "/w/a.js", old_text: "a", new_text: "b" });
+  assert.deepEqual(unsettledActions([other, same]), []);
+  assert.equal(taskEvidence([step("edit_code", { path: "README.md", old_text: "a", new_text: "b" }), { ...same, input: { ...same.input as object, path: "README.md" } }]).ok, true);
+  assert.equal(unsettledActions([same]).length, 1, "it wanted a change, and none was ever made");
   assert.equal(unsettledActions([failed("edit_code", { path: "a.js", old_text: "return 1;", new_text: "return 2;" }, "Tool edit_code failed: old_text was not found in a.js.")]).length, 1);
 });
 
-test("E-1642: a command that only looks at something leaves nothing undone when it fails", () => {
+const no = { ok: false, output: "exit code 1" };
+const seen = [step("edit_code", { path: "README.md", old_text: "a", new_text: "b" }), sh("node report.js"), sh("ls"), step("read_code", { path: "/home/u/workspace/orders.csv" }, { risk: "read_only", output: "id,name" })];
+
+test("E-1642: a command that only looks leaves nothing undone when it fails and something else then worked", () => {
   const file = "/home/u/workspace/orders.csv";
   const looks = [
-    "ls -la; echo '---'; cat orders.csv 2>/dev/null || find . -name 'orders.csv'", `cat ${file}`, `cd /home/u/workspace && grep -rn "TODO" . | head -20`, `sed -n '1,40p' ${file}`, `head -c 200 ${file} > /dev/null 2>&1`,
-    `Get-ChildItem -Path C:\\ws -Recurse | Select-Object -First 5`, `Get-Content ${file} -TotalCount 20 2>$null`, `test -f ${file} && wc -l ${file}`, "find / -name orders.csv",
+    "ls -la; echo '---'; cat orders.csv 2>/dev/null || find . -name 'orders.csv'", `cat ${file}`, `sed -n '1,40p' ${file}`, `head -c 200 ${file} > /dev/null 2>&1`, "git log --oneline -5", "node --version",
+    `Get-ChildItem -Path C:\\ws -Recurse | Select-Object -First 5; cat ${file}`, `Get-Content ${file} -TotalCount 20 2>$null`, `cd /home/u/workspace && cat orders.csv | cut -d, -f1 | sort -u`,
   ];
   for (const command of looks) {
-    assert.deepEqual(unsettledActions([sh(command, { ok: false, output: "exit code 1" })]), [], command);
-    assert.deepEqual(unsettledActions([step("run_command", { command }, { ok: false, risk: "consequential", unknown: true, output: "timed out after 60s" })]), [], `${command} (timed out)`);
+    assert.equal(kindOf(command).kind, "look", command);
+    for (const input of [no, { ok: false, unknown: true, output: "timed out after 60s" }]) {
+      for (const then of seen.slice(0, 3)) assert.deepEqual(unsettledActions([sh(command, input), then]), [], `${command}, then ${then.tool}`);
+      // It was the last word: what was to be found out is not known.
+      for (const after of [[], [sh("cd /home/u"), sh("echo done")], [step("read_code", { path: "/home/u/workspace/other.md" }, { risk: "read_only" })]]) assert.equal(unsettledActions([sh(command, input), ...after]).length, 1, command);
+    }
   }
-  assert.deepEqual(unsettledActions([step("workspace_run", { workspace: "default", entry: "find", args: [".", "-name", "orders.csv"] }, { ok: false, rejected: true, risk: "reversible", output: "Invalid input for workspace_run: workspace" })]), []);
+  assert.deepEqual(unsettledActions([sh(`cat ${file}`, no), seen[3]!]), [], "read with a reading tool");
+  assert.equal(unsettledActions([sh("cat other.csv", no), seen[3]!]).length, 1, "another file");
+  // A search that found nothing has its answer.
+  for (const command of [`cd /home/u/workspace && grep -rn "TODO" . | head -20`, 'grep -rn "TODO" src', "rg -n TODO", "ls src | grep TODO"]) {
+    const over = unsettledActions([sh(command, no)]).length === 0;
+    assert.equal(over, !/head/.test(command), command); // behind `head` the code is head's: something failed
+    assert.equal(unsettledActions([sh(command, { ok: false, output: "exit code 1\nstderr:\ngrep: src: No such file or directory" })]).length, 1, command);
+    assert.equal(unsettledActions([sh(command, { ok: false, output: "exit code 2" })]).length, 1, command);
+  }
+  assert.deepEqual(unsettledActions([step("workspace_run", { workspace: "default", entry: "find", args: [".", "-name", "orders.csv"] }, { ok: false, rejected: true, risk: "reversible", output: "Invalid input for workspace_run: workspace" }), sh("ls")]), []);
+  assert.equal(unsettledActions([sh("cat .env", { ok: false, denied: true, output: "Denied: secrets" }), sh("ls -la")])[0]?.state, "refused");
+  assert.equal(unsettledActions([sh("cat .env", { ok: false, approved: false, denied: true, output: "Denied" }), sh("ls -la")])[0]?.state, "declined");
 });
 
-test("E-1642: a failed command that would have changed or started something is still said, and so is a refused look", () => {
+test("E-1643: only a command that did something makes one that failed good", () => {
   const does = [
     "rm -rf build", "node report.js", "npm install", "cat a.csv > b.csv", "cat a.csv | tee b.csv", "find . -name '*.tmp' -delete", "find . -name '*.js' -exec rm {} +", "sort -o a.txt a.txt", "sed -i 's/a/b/' a.txt", "sed -n 'w out.txt' a.txt", "echo $(rm a.txt)", "cat `rm a.txt`",
-    "ls && node send.js", "if [ -f a ]; then rm a; fi", "cd /tmp", "echo done", "Get-Content a.txt | Set-Content b.txt", "Get-ChildItem | ForEach-Object { Remove-Item $_ }", "Get-ChildItem | Remove-Item", "awk '{print > \"b\"}' a", "tree -o out.txt", "cat a | sh", "X=1 ls | xargs rm",
+    "ls && node send.js", "if [ -f a ]; then rm a; fi", "Get-Content a.txt | Set-Content b.txt", "Get-ChildItem | ForEach-Object { Remove-Item $_ }", "Get-ChildItem | Remove-Item", "awk '{print > \"b\"}' a", "tree -o out.txt", "cat a | sh", "X=1 ls | xargs rm", "tar czf out.tgz dist", "git push", "",
   ];
-  for (const command of does) assert.equal(unsettledActions([sh(command, { ok: false, output: "exit code 1" })]).length, 1, command);
-  assert.equal(unsettledActions([sh("cat .env", { ok: false, denied: true, output: "Denied: secrets" })])[0]?.state, "refused");
-  assert.equal(unsettledActions([sh("cat .env", { ok: false, approved: false, denied: true, output: "Denied" })])[0]?.state, "declined");
-  assert.equal(unsettledActions([step("workspace_run", { workspace: "w-1", entry: "report.js" }, { ok: false, rejected: true, risk: "reversible", output: "Invalid input for workspace_run" })]).length, 1);
+  for (const command of does) {
+    if (command) assert.equal(kindOf(command).kind, "act", command);
+    assert.equal(unsettledActions([sh(command, no)]).length, 1, command);
+    // A look, an answer and mere talk do not make the archive that `tar` could not.
+    assert.equal(unsettledActions([sh(command, no), sh("ls -la"), sh("test -f out.tgz"), sh("cd /tmp"), sh("echo done"), sh("cat package.json | head -3")]).length, 1, command);
+    assert.deepEqual(unsettledActions([sh(command, no), sh("node build.js")]), [], command); // another way to the same end, as before
+    assert.equal(unsettledActions([sh(command, no), sh("node build.js", no), sh("npm test 2>&1 | tail -3", { exits: { pipe: [1, 0] } })]).length, 3, command);
+  }
+  // An answer about the work: `test -f report.csv` failed, so the report is not there. Only the same question answered otherwise, or work, settles it.
+  for (const command of ["test -f report.csv", "[ -s out.tgz ] && echo ok", "diff a.txt b.txt", "cmp a b", "grep -q total out.txt", "jq -e .ok r.json", "git diff --exit-code"]) {
+    assert.equal(kindOf(command).kind, "check", command);
+    assert.equal(unsettledActions([sh(command, no), sh("ls -la"), sh("cat report.csv")]).length, 1, command);
+    assert.deepEqual(unsettledActions([sh(command, no), sh(command)]), [], command);
+    assert.deepEqual(unsettledActions([sh(command, no), sh("node report.js")]), [], command);
+  }
+  for (const command of ["cd /tmp", "echo done", "cd web && echo in"]) assert.equal(kindOf(command).kind, "talk", command);
+  // Passing tests show that a try of the tested code is over, not that something was built, packed or sent.
+  const tests = [sh("npm test"), sh("node --test 2>&1 | tail -5", { exits: { pipe: [0, 0] } })];
+  for (const t of tests) {
+    for (const command of ["node src/cli.js sample.log", "npm install", "mkdir -p src", "sed -i 's/a/b/' src/a.js"]) assert.deepEqual(unsettledActions([sh(command, no), t]), [], command);
+    for (const command of ["git push", "tar czf out.tgz dist", "npm run build", "npm publish", "node src/cli.js && git push", "curl -d @a.json https://x.test"]) assert.equal(unsettledActions([sh(command, no), t]).length, 1, command);
+  }
+  // The other command tool: only when it did all of the same.
+  const pc = (command: string) => step("run_command", { command }, { risk: "consequential" });
+  assert.deepEqual(unsettledActions([sh("cd /w && tar czf out.tgz dist && ls -la out.tgz", no), pc("tar czf /w/out.tgz -C /w dist")]), []);
+  assert.equal(unsettledActions([sh("tar czf out.tgz dist", no), pc("node build.js")]).length, 1);
+  assert.equal(unsettledActions([sh("npm run build && tar czf out.tgz dist", no), pc("tar czf out.tgz dist")]).length, 1);
+  assert.equal(unsettledActions([sh("git push", { ok: false, denied: true, output: "Denied" }), pc("git push")])[0]?.state, "refused", "what was not allowed is not done with another tool");
+  assert.deepEqual(unsettledActions([step("shell", {}, { ok: false, rejected: true, risk: "consequential", output: "Invalid input for shell: command" }), pc("node build.js")]), [], "a call without a command");
+  assert.deepEqual(doings("cd /w && CI=1 npm test && git push origin main | tee log.txt; ls"), ["npm test", "git push", "tee log.txt"]);
+  assert.equal(unsettledActions([step("workspace_run", { workspace: "w-1", entry: "report.js" }, { ok: false, rejected: true, risk: "reversible", output: "Invalid input for workspace_run" }), sh("ls")]).length, 1);
 });
