@@ -90,7 +90,7 @@ export function daysNamed(text: string, at: number, zone: string): Days {
   /** The next such date from about now on. */
   const next = (m: number, d: number) => (day(m, d) < today - 7 ? day(m, d, year + 1) : day(m, d));
   const sunday = today + (7 - weekday) % 7;
-  for (let t of text.toLowerCase().replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
+  for (let t of text.slice(0, 1_500).toLowerCase().replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
     const over = OVER.test(t) && !MOVED.test(t), every = weekly.length;
     const each = (re: RegExp, what: (m: RegExpMatchArray) => void) => { t = t.replace(re, (...m) => { what(m as unknown as RegExpMatchArray); return " "; }); };
     if (!over) each(HOLIDAYS, (m) => { const [mm, d] = Object.entries(FEASTS).find(([how]) => new RegExp(`^(?:${how})$`, "i").test(m[0]))![1]; add(next(mm, d)); });

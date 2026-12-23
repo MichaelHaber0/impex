@@ -3,7 +3,7 @@
 // to the model next to a request; what the person says now always counts more.
 import { wordsOf, stem } from "./words.ts";
 
-export type Topic = "name" | "age" | "work" | "family" | "likes" | "food" | "health" | "body" | "travel" | "clothes" | "screen" | "reading" | "music" | "place";
+export type Topic = "name" | "age" | "work" | "family" | "likes" | "food" | "health" | "body" | "travel" | "clothes" | "screen" | "reading" | "music" | "place" | "rhythm" | "hours" | "prices";
 
 interface Matter {
   /** Words of a request it matters for. */
@@ -55,7 +55,7 @@ const MATTERS: Record<Topic, Matter> = {
     asks: "workout exercise gym run jog yoga stretch marathon hike lift fitness swim pilates",
     asked: /\btraining\b|\btrain for\b/i,
     // His own body, not his mother's hip.
-    fact: new RegExp(`(?<!\\b(?:he|she|his|her|their|${KIN})\\b[^.!?]*)\\b${PART} (?:pain|aches?|trouble|issues?|problems?|injury)\\b(?=[^.!?]*\\b(?:me|my|i)\\b)|\\bmy (?:\\w+ )?${PART}\\b[^.!?]{0,30}\\b${HURT}\\b|\\bi\\b[^.!?]{0,20}\\b${HURT} (?:my |a )(?:\\w+ )?${PART}\\b|\\bi(?:'?ve got| have| got)?(?: an?)? (?:bad|sore|injured|torn|sprained|broken|weak) ${PART}\\b|\\bi(?:'?m| am|'?ve| have| was)\\b[^.!?]{0,25}\\b(?:asthma|pregnant|heart condition|training for)\\b|${CANNOT}`, "i"),
+    fact: new RegExp(`(?<!\\b(?:he|she|his|her|their|${KIN})\\b[^.!?]{0,40})\\b${PART} (?:pain|aches?|trouble|issues?|problems?|injury)\\b(?=[^.!?]{0,60}\\b(?:me|my|i)\\b)|\\bmy (?:\\w+ )?${PART}\\b[^.!?]{0,30}\\b${HURT}\\b|\\bi\\b[^.!?]{0,20}\\b${HURT} (?:my |a )(?:\\w+ )?${PART}\\b|\\bi(?:'?ve got| have| got)?(?: an?)? (?:bad|sore|injured|torn|sprained|broken|weak) ${PART}\\b|\\bi(?:'?m| am|'?ve| have| was)\\b[^.!?]{0,25}\\b(?:asthma|pregnant|heart condition|training for)\\b|${CANNOT}`, "i"),
   },
   travel: {
     asks: "trip travel flight fly vacation holiday hotel airline abroad cruise itinerary getaway airbnb",
@@ -72,6 +72,22 @@ const MATTERS: Record<Topic, Matter> = {
   screen: { asks: "movie film show series watch netflix documentary cinema", things: "horror comedy thriller romance anime scary action western actor" },
   reading: { asks: "book novel read audiobook", things: "author fiction biography poetry" },
   music: { asks: "song music playlist band album concert", things: "jazz rock pop rap country classical techno singer" },
+  // How their days go, for "plan my day" and "what time should I".
+  rhythm: {
+    asked: /\bplan (?:out )?(?:my|our|a|the) (?:day|week|weekend|morning|evening|afternoon)\b|\bmy (?:routine|schedule)\b|\bw(?:hat time|hen) should (?:i|we)\b|\b(?:daily|morning|evening|weekly|study|workout|sleep) (?:routine|schedule|plan)\b/i,
+    fact: /\b(?:night owl|early bird|a morning person|night ?shifts?)\b|\bi(?:'?m| am| usually| always| never)? (?:work|sleep|wake up|get up|go to bed|study|train|start work|finish work|exercise)\b[^.!?]{0,20}\b(?:best (?:at|in|before|after)|(?:at|around|by|before|after|until|till) (?:\d|night|noon|midnight|dawn)|in the (?:morning|evening|afternoon)s?|mornings|nights)\b/i,
+  },
+  // When their shop is open.
+  hours: {
+    asked: /\b(?:our|my) (?:[\w-]+ ){0,2}hours\b|\b(?:opening|business|store|shop|office|holiday) (?:hours|times?)\b|\b(?:when|what time|how late|what days) (?:do|are) we (?:open|closed?)\b|\b(?:are we|if we(?:'re| are)) (?:open|closed)\b/i,
+    fact: /\b(?:we|i)(?:'?re|'?ll be| are| will be| only| always| usually)* (?:open|closed?)\b(?! (?:the|an?|it|up|to|with|your|my|our|this|that)\b)|\b(?:my|our|the) (?:(?:opening|business|store|shop|office|working) )?hours are\b/i,
+  },
+  // What they take for their work, for a quote or an invoice.
+  prices: {
+    asks: "quote invoice estimate proposal",
+    asked: /\b(?:do|should|would|can|could) (?:i|we) charge\b|\b(?:my|our) (?:rates?|prices?|fees?)\b/i,
+    fact: /\b(?:my|our) (?:[\w-]+ ){0,2}(?:rates?|fees?|prices?) (?:is|are|for|went)\b|\b(?:i|we) charge\b/i,
+  },
 };
 export const TOPICS = Object.keys(MATTERS) as Topic[];
 /** They ask for all of it: "what do you know about me", "who am I", "write a bio for me". */
@@ -101,22 +117,23 @@ const LEFT_OUT: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${BEFORE_IT}(?=(?:(?:proud|single|busy|working|new) )?(?:mom|mum|mother|dad|father|parent) (?:of|to)\\b)`, "i"), "$1i'm a "],
   [new RegExp(`${BEFORE_IT}(?=(?:have|had|got|gotta|adopted|moved|started|quit|stopped|gave up|cut|love|hate|prefer|enjoy|can'?t|cannot|don'?t|never|hurt|broke|sprained|tore|twisted|pulled|turned|wear|need|want|been)\\b)`, "i"), "$1i "],
 ];
-const sentencesOf = (said: string): string[] => said.replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim());
+/** The sentences of a text; one of more than 400 characters is no remark about oneself but something pasted. */
+const sentencesOf = (said: string): string[] => said.slice(0, 4_000).replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => s.length <= 400);
 const withWho = (sentence: string): string => { const by = LEFT_OUT.find(([left]) => left.test(sentence)); return by ? sentence.replace(...by) : sentence; };
 
 /** The lasting things somebody says about themselves or their people here, by what they matter for. Questions say none. */
 export function lastingIn(said: string): Topic[] {
   const found = new Set<Topic>();
   for (const sentence of sentencesOf(said).map(withWho)) {
-    if (sentence.length > 400 || /\?\s*$/.test(sentence) || ASKING.test(sentence) || !OWN.test(sentence)) continue;
+    if (/\?\s*$/.test(sentence) || ASKING.test(sentence) || !OWN.test(sentence)) continue;
     const words = TASTE.test(sentence) ? wordsOf(sentence) : [];
     for (const t of TOPICS) if (MATTERS[t].fact?.test(sentence) || words.some((w) => THINGS.get(t)!.has(w.stem))) found.add(t);
   }
   return [...found];
 }
 
-/** "Running late" is no sport. */
-const NOT_MEANT = /\b(?:run|runs|running|ran) (?:late|low|out|into|over|through|errands|behind|away|the|my|our|this|that|it|an?(?! (?:\d|mile|marathon|half|race|lap)))\b|\b(?:in the long|on the) run\b/gi;
+/** "Running late" is no sport, and a quote from Lincoln no offer. */
+const NOT_MEANT = /\b(?:run|runs|running|ran) (?:late|low|out|into|over|through|errands|behind|away|the|my|our|this|that|it|an?(?! (?:\d|mile|marathon|half|race|lap)))\b|\b(?:in the long|on the) run\b|\bquotes? (?:from|by|about|of)\b|\b(?:famous|inspir\w+|motivat\w+|funny|movie|love|life) quotes?\b/gi;
 /** The kinds of lasting things that matter for a request. */
 export function mattersFor(request: string): Topic[] {
   request = request.replace(/[’`]/g, "'").replace(NOT_MEANT, " ");

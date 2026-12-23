@@ -103,6 +103,8 @@ export interface Ask {
   order: boolean;
   /** What a line that answers it holds: a day or a time for "when", a number for "how much". */
   wants?: RegExp;
+  /** "How long should I bake it": what IMPEX advised before is an answer too. */
+  advice?: true;
   span?: Span;
   /** The days from now on they ask about, "what do I have on Friday", on the calendar of this zone. */
   days?: Days & { zone: string };
@@ -120,7 +122,7 @@ export interface Ask {
 }
 
 const LEAD_IN = /^(?:(?:hey|hi|hello|ok(?:ay)?|so|and|also|but|oh|btw|by the way|impex|please|pls|plz|quick (?:one|question)|well|now|just|actually|sorry|wait)\b[\s,!.:-]*|(?:can|could|would|will) (?:you|u) (?:please |pls |plz |just |quickly )*)+/i;
-const QUESTION = /^(?:who|whom|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|am|has|have|had|should|would|could|can|will)(?:'?s|'?re|'?d|n'?t)?\b|^(?:remind|tell) me (?:what|who|when|where|which|why|how|if|about)\b|\?\s*$/i;
+const QUESTION = /^(?:who|whom|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|am|has|have|had|should|would|could|can|will)(?:'?s|'?re|'?d|n'?t)?\b|^(?:remind|tell) me (?:what|who|when|where|which|why|how|if|about)\b|\?\s*$|[,;.!]\s+(?:so |and |but )?(?:(?:should|can|could|would|do|does|did|am|is|are|will) (?:i|we|you|u|it|that|he|she|they)|(?:what|how|why)(?:'?s)? (?:should|can|could|would|do|does|did|is|are|am|about|much|many|long))\b[^.!]*$/i;
 const ORDER = /^(?:find|write|draft|translate|convert|tell|give|show|make|recommend|suggest|explain|define|summari[sz]e|search|look|calculate|set|play|turn|remind|book|order|send|open|create|generate|list|help|check|add|delete|cancel|call|text|email|plan|prep(?:are)?|pack|get|buy|name|spell|proofread|rewrite|fix|describe|compare|read|save|remember|start|stop|run|pick|choose|count|say|sing|teach|test|update|change|move|schedule|post|reply|answer|let'?s)\b/i;
 const WISH = /\b(?:any (?:good|ideas?|tips|recommendations?|suggestions?)|ideas? for|looking for|i(?:'d| would)? (?:want|need|like) (?:to|a|an|some)|(?:want|need|going) to (?:buy|book|find|get|plan|make|cook|go))\b/i;
 
@@ -210,6 +212,9 @@ const ASKING_WORDS = new Set(("say tell talk speak ask help show find look see k
   + "write send draft reply answer much many more most less few enough good great nice best better bad big small large little long short high low right full whole real different other another first second third last next new old time day date week month year hour minute second moment today tomorrow yesterday tonight morning afternoon evening night "
   + "thing stuff way lot bit kind type sort sure maybe probably actually currently exactly later soon early late ago once twice sometimes often usually able possible easy hard happy sorry fine cool okay free recent quick fast slow simple ready back away around near far together instead").split(" ").map(stem));
 
+/** "My day", "my way": theirs, and still about nothing. */
+const VAGUE = new Set("time day week weekend month year way life thing idea part side point turn name".split(" ").map((w) => `~${stem(w)}`));
+
 /** It has no subject of its own and goes on with what they wrote before: "and for six people?", "how much did we say". */
 export function readsOnFrom(text: string, before: readonly string[]): boolean {
   if (!before.length) return false;
@@ -284,7 +289,7 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   const topics = past ? who : topicsOf(text, before);
   if (!terms.some((x) => !x.weak) && !span && !topics.length && !past && !on && !days && !busy) return undefined;
   const wants = !question ? undefined : WANTS_DAY.test(t) ? A_DAY : WANTS_NUMBER.test(t) ? A_NUMBER : undefined;
-  return { terms, past, mine, yours: YOURS.test(t), question, order, minds: isAbout(t) && !past && !LOOKS_UP.test(t), topics, ...(wants ? { wants } : {}), ...(span ? { span } : {}), ...(days ? { days } : {}), ...(busy ? { busy } : {}), ...(on ? { on, points } : {}) };
+  return { terms, past, mine, yours: YOURS.test(t), question, order, minds: isAbout(t) && !past && !LOOKS_UP.test(t), topics, ...(wants ? { wants } : {}), ...(wants && /\bshould (?:i|we)\b/i.test(t) ? { advice: true as const } : {}), ...(span ? { span } : {}), ...(days ? { days } : {}), ...(busy ? { busy } : {}), ...(on ? { on, points } : {}) };
 }
 
 // ---- finding it --------------------------------------------------------------------------------------------------------
@@ -394,14 +399,17 @@ function matters<T extends Talk>(ask: Ask, index: Index<T>, most: number): Found
 
 /** The exchanges that share its words or its day, the best first. */
 function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = false }: Limits): Found<T>[] {
-  const strong = ask.terms.filter((t) => !t.weak);
-  const counts = new Map(index.count([...new Set(strong.flatMap((t) => [...t.ways.keys()]))]));
+  let strong = ask.terms.filter((t) => !t.weak);
+  const counts = new Map(index.count([...new Set(ask.terms.flatMap((t) => [...t.ways.keys()]))]));
   for (const t of strong) {
     if ([...t.ways.keys()].some((k) => counts.get(k))) continue;
     // A word nobody ever used here may be a slip of the finger for one they did.
     const [fixed, ...more] = [...index.count(slipsOf(t.key))].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
     if (fixed && more.length < 2) { t.ways.set(fixed[0], SLIP); counts.set(...fixed); }
   }
+  // "A post about our holiday hours": they never spoke of a holiday, but of their hours.
+  if (strong.length && !strong.some((t) => [...t.ways.keys()].some((k) => counts.get(k)))) for (const t of ask.terms) if (t.weak && t.own === 2 && !VAGUE.has(t.key)) { t.weak = false; t.weight = 1; }
+  strong = ask.terms.filter((t) => !t.weak);
   // The report of "the annual report" is theirs only when they ever spoke of an annual one.
   for (const t of strong) if (t.own === 1 && t.beside?.some((k) => !strong.some((x) => x.key === k && [...x.ways.keys()].some((w) => counts.get(w))))) t.own = 0;
   // "Rex" is no word like others once they have said who that is.
@@ -446,12 +454,12 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
       if (t.own && m >= 0.5) own = true;
     }
     const cover = whole ? Math.min(1, got / used) : 0, holds = ask.wants?.test(asked ? answer : talk.said) ?? false;
-    const fits = wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover >= (exact ? 0.2 : 0.4) : ask.mine || own || holds ? hits >= 1 && got >= used * 0.3 : hits >= 2 && got >= whole * 0.45 || got >= whole * 0.75;
+    const fits = wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover >= (exact ? 0.2 : 0.4) : ask.mine || own || holds ? hits >= 1 && got >= used * 0.3 : hits >= 2 && got >= whole * 0.55 || got >= whole * 0.75;
     if (!fits) continue;
     const kind = asked && !ask.past ? 0.55 : 1, fresh = 1 + 0.2 * 2 ** (-(now - talk.at) / (30 * DAY));
     const score = (cover + (light ? 0.5 * extra / light : 0)) * kind * fresh * (inSpan(talk) ? 1 : 0.4) * (holds ? 1.3 : 1);
     if (!wide && !ask.past && !ask.mine && score < 0.3) continue;
-    found.push({ talk, score, by: new Set([mine, yours, question, lead].flatMap((m) => m?.by ?? [])), answer: asked || ask.yours || fromAnswer > got / 4 });
+    found.push({ talk, score, by: new Set([mine, yours, question, lead].flatMap((m) => m?.by ?? [])), answer: asked || ask.yours || fromAnswer > got / 4 || ask.advice === true && ask.wants!.test(answer) });
   }
   else if (ask.span) {
     // "What did we talk about yesterday": what was said then, without the greetings. "And about it": what was said about that, if anything was.

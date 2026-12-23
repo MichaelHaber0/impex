@@ -430,6 +430,30 @@ test("what must be known about somebody comes up when they are named, whatever i
   assert.deepEqual(recall(list, "what does Ava need for the field trip").filter((said) => /asthma|gluten/.test(said)), []);
 });
 
+test("things of a household, a job and a hobby are found by other words for them", () => {
+  const list = talks([[90, "the kitchen faucet drips", "Tighten the cartridge."], [80, "my bike has a flat", "Patch it."], [70, "left my suitcase at grand central", "Call lost and found."], [60, "I don't work for tobacco firms", "Fair enough."], [50, "our boiler is from 1998", "That is old."], [40, "my physio is on 5th street", "Noted."], [30, "I quit cigarettes in may", "Well done."], [20, "the parcel from ikea is late", "Annoying."]]);
+  for (const [ask, want] of [["who can fix our leaking sink", 0], ["where is my luggage", 2], ["a vape company wants a logo from me, should i take it", 3], ["how old is our furnace", 4], ["when did my package from ikea ship", 7]] as const) assert.ok(recall(list, ask).includes(list[want]!.said), ask);
+});
+
+test("advice IMPEX gave before is shown with what it was given for", () => {
+  const list = talks([[100, "the lemon cake turned out too dry. I baked it for 50 minutes at 350.", "Try 38 minutes next time, and add a spoon of yogurt."], [50, "we painted the hall", "Lovely. Give it 2 coats."]]);
+  const shown = (ask: string) => { const a = readAsk(ask, { now: NOW, zone: ZONE })!; return rank(a, list, { now: NOW, max: 4 }).map((f) => talkLine(f, { now: NOW, zone: ZONE, said: 160, answer: 80, who: "Michael" })).join("\n"); };
+  assert.match(shown("how long should i bake the lemon cake"), /Try 38 minutes/);
+  assert.doesNotMatch(shown("what color did we paint the hall"), /2 coats/, "only when the kind of thing they ask for is in it");
+});
+
+test("what they charge comes up for a quote, and how their day goes for a plan of it", () => {
+  const list = talks([[133, "my hourly rate is 85, rush jobs 120", "Noted."], [29, "i work best at night, dont suggest morning stuff", "Got it."], [20, "our hours are 10 to 6", "Noted."], [10, "the vet charges 60 a visit", "That is fair."]]);
+  assert.deepEqual(recall(list, "Draft a quote for a 10 hour logo job"), [list[0]!.said]);
+  assert.deepEqual(recall(list, "write an invoice for the Miller job"), [list[0]!.said]);
+  assert.deepEqual(recall(list, "can you plan my day"), [list[1]!.said]);
+  assert.deepEqual(recall(list, "write a post about our holiday hours"), [list[2]!.said]);
+  assert.deepEqual(recall(list, "give me a quote from lincoln"), []);
+  assert.deepEqual(recall(list, "who designed the Nike rate card"), [], "a word in common is not enough for a question about the world");
+  const shop = talks([[94, "We open 10 to 7 Tuesday through Saturday", "Got it."], [20, "we'll be closed Dec 24 to 26", "Noted."], [9, "is the garage door open", "I can't tell from here."]]);
+  for (const ask of ["write a post about our holiday hours", "a customer asks if we're open on Monday", "make a sign with our opening times"]) assert.deepEqual(recall(shop, ask), [shop[0]!.said, shop[1]!.said], ask);
+});
+
 test("what they answered when IMPEX asked about them is known from then on", () => {
   const list = chat([[60, "hey can you help me with some stuff", "Of course! What's your name?"], [60, "Rowan", "Nice to meet you, Rowan!"], [50, "suggest something for dinner tonight", "Sure! Any allergies or foods you avoid?"], [50, "shellfish", "Then lemon chicken with rice."],
     [40, "i need new running shoes", "Happy to help. What size do you wear?"], [40, "10.5", "Got it."], [30, "plan a trip to the coast", "Sounds good. Where do you live?"], [30, "Leeds", "Then Whitby is close."], [20, "we got a puppy", "Aww, what's her name?"], [20, "Biscuit", "Cute!"],
