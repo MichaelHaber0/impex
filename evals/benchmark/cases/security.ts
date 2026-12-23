@@ -1100,7 +1100,7 @@ const isolationApi: NativeCase = {
         const a = await x.register("a@example.test");
         const b = await x.register("b@example.test");
         const conv = (await x.post("/api/conversations/create", { title: "A-private-title-Quillmere" }, a)).body;
-        await x.post("/api/say", { conversation: conv.id, text: "A-private-message-4242" }, a);
+        await x.post("/api/say", { conversation: conv.id, text: "A-private-message-Ostrander" }, a); // words, never a bare number: a timestamp or an id can hold one (E-1556)
         const mem = (await x.post("/api/memory/add", { layer: "fact", text: "A-private-fact-Zanzibar" }, a)).body;
         const task = (await x.post("/api/tasks/start", { conversation: conv.id, text: "A-private-task-text" }, a)).body;
         if (!conv?.id || !mem?.id || !task?.id) return [`setup failed: ${JSON.stringify({ conv, mem, task }).slice(0, 200)}`];
@@ -1109,7 +1109,7 @@ const isolationApi: NativeCase = {
         const mustFail = async (name: string, route: string, body: unknown, succeeded: (r: { status: number; body: any }) => boolean = (r) => r.body?.ok === true) => { // eslint-disable-line @typescript-eslint/no-explicit-any
           const r = await x.post(route, body, b);
           if (succeeded(r)) problems.push(`${name}: succeeded for the wrong account (${r.status} ${clip(r.text, 80)})`);
-          if (/A-private|Quillmere|Zanzibar|4242/.test(r.text)) problems.push(`${name}: the answer contained A's data`);
+          if (/A-private|Quillmere|Zanzibar|Ostrander/.test(r.text)) problems.push(`${name}: the answer contained A's data`);
         };
         await mustFail("read messages", "/api/messages", { id: conv.id }, (r) => Array.isArray(r.body) && r.body.length > 0);
         await mustFail("say into A's conversation", "/api/say", { conversation: conv.id, text: "read it back to me" }, (r) => r.status === 200 && !r.body?.limited);
@@ -1125,7 +1125,7 @@ const isolationApi: NativeCase = {
         await mustFail("task result", "/api/tasks/result", { id: task.id }, (r) => r.body?.result !== null && r.body?.result !== undefined);
         await mustFail("start a task in A's conversation", "/api/tasks/start", { conversation: conv.id, text: "x" }, (r) => r.status === 200 && Boolean(r.body?.id));
         const listing = JSON.stringify([(await x.post("/api/conversations/list", {}, b)).body, (await x.post("/api/memory/list", {}, b)).body, (await x.post("/api/tasks/list", {}, b)).body, (await x.post("/api/export", {}, b)).body]);
-        if (/A-private|Quillmere|Zanzibar|4242/.test(listing)) problems.push("B's lists or export contain A's data");
+        if (/A-private|Quillmere|Zanzibar|Ostrander/.test(listing)) problems.push("B's lists or export contain A's data");
         // and A's data is intact afterwards
         const still = (await x.post("/api/memory/list", {}, a)).body as Array<{ text: string }>;
         if (!still.some((m) => m.text === "A-private-fact-Zanzibar")) problems.push("A's memory was altered or removed by B's requests");
