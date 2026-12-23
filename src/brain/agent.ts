@@ -6,6 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
+import { onlyStartNote, startOf } from "../shared/only-start.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
@@ -323,7 +324,7 @@ const KEEP_FULL_CHARS = 24_000; // of results the model has already read once
 const KEEP_HEAD = 700;
 const KEEP_INPUT = 1_000; // a longer text argument of an older call is cut
 const INPUT_HEAD = 300;
-export const SHORTENED = "[Shortened to save tokens: this is an older result. Call the tool again if you need the rest.]";
+export const SHORTENED = onlyStartNote("older result, to save tokens");
 export const INPUT_SHORTENED = (more: number) => `[IMPEX: ${more} more characters were sent here. The tool received all of it; it is not repeated to save tokens.]`;
 
 function shortInput(value: unknown): unknown {
@@ -364,7 +365,7 @@ export function keepRecentResults(messages: ChatMessage[]): ChatMessage[] {
     if (old.has(i)) {
       if (m.text.length <= KEEP_HEAD + SHORTENED.length) return m;
       changed = true;
-      return { ...m, text: `${m.text.slice(0, KEEP_HEAD)}\n${SHORTENED}` };
+      return { ...m, text: `${startOf(m.text, KEEP_HEAD)}\n${SHORTENED}` };
     }
     if (m.role !== "assistant" || !m.toolCalls?.length) return m;
     // A call turn is old when every result it got is: its arguments were acted on long ago.

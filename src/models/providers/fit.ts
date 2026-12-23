@@ -4,6 +4,7 @@
 // 1. fitHistory: drop whole older turns, starting again at one of Michael's own messages.
 // 2. fitRequest: inside what is left, shorten tool results, oldest first; the newest are what the model
 //    is working from and are cut last, and never to nothing.
+import { onlyStartNote, startOf } from "../../shared/only-start.ts";
 import type { ChatMessage, ToolSpec } from "../types.ts";
 
 const size = (m: ChatMessage) => m.text.length + JSON.stringify(m.toolCalls ?? "").length;
@@ -110,12 +111,12 @@ export function toolsWithin(tools: ToolSpec[], groups: readonly (readonly string
   return tools.flatMap((t) => chosen.get(t.name) ?? []);
 }
 
-export const TRIMMED ="[The rest of this earlier result was dropped to fit the model. Call the tool again if you need it.]";
+export const TRIMMED = onlyStartNote("earlier result, to fit the model");
 const KEEP_OLD = 300; // what stays of an older result: enough to remember what it was
 const KEEP_NEW = 1500; // the least a recent result is cut to
 const RECENT = 2; // results the model is still working from
 
-const clip = (m: ChatMessage, keep: number): ChatMessage => (m.text.length <= keep + TRIMMED.length ? m : { ...m, text: `${m.text.slice(0, keep)}\n${TRIMMED}` });
+const clip = (m: ChatMessage, keep: number): ChatMessage => (m.text.length <= keep + TRIMMED.length ? m : { ...m, text: `${startOf(m.text, keep)}\n${TRIMMED}` });
 
 /** Shorten tool results until the messages fit `maxChars`. Returns the same array when nothing had to change. */
 export function fitRequest(messages: ChatMessage[], maxChars: number): ChatMessage[] {
