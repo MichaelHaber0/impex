@@ -113,6 +113,8 @@ export class ModelGate {
   private readonly now: () => number;
   private readonly breaker = new Map<string, { fails: number; openUntil: number }>();
   private readonly cool = new Map<string, number>();
+  /** Models that hung or failed, how often in a row, and until when the others go first (E-1451). */
+  private readonly ill = new Map<string, { fails: number; until: number }>();
   /** Requests handed to each model today (this process), the tie-break that makes equal models take turns. */
   private readonly served = new Map<string, { day: number; count: number }>();
 
@@ -176,7 +178,9 @@ export class ModelGate {
     // Equal load (nothing has a pool of its own yet): the one asked least today goes first, so the models take turns.
     // A last-resort provider comes after every other one, whatever its tier or load.
     const last = (c: Candidate) => Number(this.lastResort(c.provider));
-    usable.sort((a, b) => last(a) - last(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
+    // A model that hung a moment ago is asked when the others have no answer: each try is most of a minute for whoever is waiting.
+    const ill = (c: Candidate) => Number((this.ill.get(`${c.provider}/${c.model}`)?.until ?? 0) > now);
+    usable.sort((a, b) => last(a) - last(b) || ill(a) - ill(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
     const tokens = Math.max(1, Math.ceil(req.estTokens));
     // The user's allowance counts messages, not model calls: a turn's tool rounds, retries and planning call pass
     // countsRequest: false, so one message with two tool steps costs one request, not three. Tokens always count.
@@ -209,7 +213,11 @@ export class ModelGate {
         settle: ({ tokens: used, outcome }) => {
           if (settled) return;
           settled = true;
-          if (outcome === "ok" || outcome === "provider") this.record(c.provider, outcome === "ok");
+          if (outcome === "ok" || outcome === "provider") {
+            this.record(c.provider, outcome === "ok");
+            const id = `${c.provider}/${c.model}`, fails = (this.ill.get(id)?.fails ?? 0) + 1;
+            if (outcome === "ok") this.ill.delete(id); else this.ill.set(id, { fails, until: this.now() + Math.min(60, 10 * fails) * 60_000 });
+          }
           // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
           // three failed turns); the provider pool stays charged, because the call may still have used it.
           const giveBack = () => this.accounts.refund(userLimits.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);

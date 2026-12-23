@@ -179,7 +179,7 @@ test("when the broker's own file has not reviewed the provider, nothing reaches 
   const { turn, seen } = await platformThroughBroker(t, { gate: [allowed("p1")], broker: [] });
   const r = await turn("hello");
   assert.equal(seen.length, 0);
-  assert.match(r.reply, /no verified free AI model is available/i); // it said "couldn't produce an answer" after six useless rounds (E-1366)
+  assert.match(r.reply, /^My free AI models didn't answer just now\./); // it said "couldn't produce an answer" after six useless rounds (E-1366)
 });
 
 test("the owner's emergency stop holds past midnight UTC and covers providers keyed later", async () => {

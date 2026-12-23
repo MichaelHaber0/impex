@@ -426,3 +426,25 @@ test("E-1449: next to a file only this message's own words are kept, and nothing
   assert.match((await s.say("what does it say", [file])).reply, /Not saved: after reading/);
   assert.deepEqual(s.platform.store.tenant(s.account).memories().map((m) => m.text), ["btw my locker combo is 214"]);
 });
+
+// ---- E-1451: a model that hangs ----
+
+test("E-1451: a model that hangs or fails is asked last for a while, not first again by the next message", async (t) => {
+  let broken = true;
+  const s = chat(t, ({ req }) => { if (req.model.id === "a" && broken) throw new ProviderFailure("model broker: provider", { status: 502 }); return { text: `from ${req.model.id}` }; }, ["a", "b"]);
+  const asked = () => s.asked.map((q) => q.model.id).join("");
+  for (const text of ["hi", "and now", "one more", "last one"]) assert.equal((await s.say(text)).reply, "from b");
+  assert.equal(asked(), "abbbb", "the wait for it is paid once");
+  s.clock.ahead += 11 * 60_000;
+  await s.say("later");
+  assert.equal(asked(), "abbbbab", "tried again after ten minutes");
+  s.clock.ahead += 11 * 60_000;
+  await s.say("later still");
+  assert.equal(asked(), "abbbbabb", "failed twice in a row: twice as long");
+  broken = false;
+  s.platform.gate.coolDown("groq", "b", Date.now() + s.clock.ahead + 60_000);
+  assert.equal((await s.say("b rests now")).reply, "from a", "still asked when nothing else is free");
+  s.clock.ahead += 2 * 60_000;
+  await s.say("both work"); await s.say("and again");
+  assert.match(asked(), /a[ab]*a[ab]*a/, "a good answer puts it back in its place");
+});
