@@ -1529,7 +1529,11 @@
     "E-1729",
     "E-1740",
     "E-1741",
-    "E-1742"
+    "E-1742",
+    "E-1743",
+    "E-1744",
+    "E-1765",
+    "E-1766"
    ],
    "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
   }

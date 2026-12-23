@@ -36,6 +36,14 @@ test("missing file returns false and changes nothing", () => {
   assert.deepEqual(env, {});
 });
 
+test("E-1765: a name with nothing but a blank after it is empty, and the next setting is still read", () => {
+  const env: Record<string, string | undefined> = {};
+  const text = "IMPEX_SALES= \nIMPEX_AUTONOMY=ask\r\n\texport GROQ_API_KEY = \t \r\nIMPEX_API_PORT=7711 # mine\n\nNOTE=\"two\nlines= \"\nIMPEX_TIMEZONE= ";
+  loadEnvFile(file(Buffer.from(text)), env);
+  assert.deepEqual(env, { IMPEX_SALES: "", IMPEX_AUTONOMY: "ask", GROQ_API_KEY: "", IMPEX_API_PORT: "7711", NOTE: "two\nlines= ", IMPEX_TIMEZONE: "" });
+  assert.match(withSetting(text, "IMPEX_SALES", "off"), /^IMPEX_SALES=off\nIMPEX_AUTONOMY=ask\r?\n/, "and a rewrite, which is checked against what was read, still works");
+});
+
 // S-06: rewriting .env. What the loader reads must not change unless the change means it to.
 
 test("a setting written twice is found with its line numbers; comments and the inside of a quoted value are not settings", () => {

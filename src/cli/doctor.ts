@@ -7,8 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseEnv } from "node:util";
-import { loadEnvFile, readEnvText } from "../config/env-file.ts";
+import { loadEnvFile, parseSettings, readEnvText } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
@@ -39,7 +38,7 @@ const SWITCHES = /^(GROQ_API_KEY|TELEGRAM_BOT_TOKEN|IMPEX_TELEGRAM_CHAT_IDS|GMAI
 
 /** Names of settings that have a real value in .env but sit on a commented-out line (and are not set elsewhere). */
 export function commentedOut(envText: string): string[] {
-  const live = parseEnv(envText.replace(/^﻿/, ""));
+  const live = parseSettings(envText.replace(/^﻿/, ""));
   const found: string[] = [];
   for (const line of envText.split(/\r?\n/)) {
     const m = /^\s*#\s*([A-Z][A-Z0-9_]*)\s*=\s*(\S+)/.exec(line);
