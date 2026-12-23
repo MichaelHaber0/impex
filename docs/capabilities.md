@@ -386,6 +386,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - The public iMessage line under load (ADR-0305, simulated only): `scripts/load-imessage.ts` (`npm run load:imessage`) counts loss, duplicates,
   order, mix-ups, waiting time and memory for up to 100 simulated people, with floods, faults, slow and large files and kills;
   `src/public/imessage-inbox.ts` keeps a message until its answer is written; sending in order in `src/photon/delivery.ts` (`ordered`).
+  One text is read up to 40,000 characters, and no strange text or answer may hold up the others (E-1748, E-1749, `strange-texts.test.ts`).
 - Native email (ADR-0171, `src/public/mail/`, `docs/native-email.md`): every public account gets a permanent private address on our
   domain, a mailbox (inbox, sent, drafts, trash, spam, archive, threads, blinded search, sealed bodies, per-account quota) and
   mail tools (read, search, summarize, organize, draft, send after the user's plain approval, follow-up reminders written by code).

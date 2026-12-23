@@ -693,3 +693,24 @@ test("E-1511: a phone number in a file's name is not a number the person typed",
   await s.settle();
   assert.match((await s.say(alice, "text him hi"))[0]!, /not a number the user typed/);
 });
+
+test("E-1748: a text far longer than anybody types is read from both its ends, and the person is told", async (t) => {
+  const s = await setup(t, () => ({ text: "ok" }));
+  await s.pair(alice);
+  const [reply] = await s.say(alice, `Tell me in one line what this says: ${"lorem ipsum ".repeat(18_000)} And who is Rex?`);
+  const read = s.asked[0]!.messages.at(-1)!.text;
+  assert.ok(read.length < 41_000, `${read.length} characters went to the model`);
+  assert.match(read, /^Tell me in one line/);
+  assert.match(read, /And who is Rex\?$/);
+  assert.match(reply!, /too long/);
+  assert.doesNotMatch((await s.say(alice, "lorem ipsum ".repeat(3_000)))[0]!, /too long/, "a long one that fits is read whole");
+});
+
+test("E-1748: what one person wrote earlier does not hold up everybody's next message", async (t) => {
+  const s = await setup(t, () => ({ text: "ok" }));
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a);
+  tenant.addMessage(tenant.conversations()[0]!.id, "user", "[file ".repeat(40_000));
+  const from = performance.now();
+  await s.say(alice, "hi");
+  assert.ok(performance.now() - from < 1_500, `took ${Math.round(performance.now() - from)} ms`);
+});

@@ -69,7 +69,7 @@ interface Run { text: string; bold?: boolean; italic?: boolean; code?: boolean; 
 /** **bold**, *italic*, `code` and [text](url) inside a line. */
 export function runs(text: string): Run[] {
   const out: Run[] = [];
-  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^[\]]+)\]\((https?:\/\/[^)\s]{1,2000})\)/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
     if (m.index! > last) out.push({ text: text.slice(last, m.index) });

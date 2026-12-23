@@ -88,6 +88,8 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30 } as const;
 const SUSPENDED = "This account is suspended. Contact support.";
+/** So much of one message is read. iMessage lets a person send 250,000 characters, and while one is read nobody else's is (E-1748). */
+const TYPED_CHARS = 40_000;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000 };
@@ -358,6 +360,10 @@ export class PlatformChat {
       const privateRequest = Boolean(o.private) || t.isPrivate();
       // Attachments (ADR-0170): a voice note's words are the user's own; pictures and text files are untrusted input.
       const notes: string[] = [];
+      if (!bg && text.length > TYPED_CHARS) {
+        text = `${text.slice(0, TYPED_CHARS * 0.75)}\n[…]\n${text.slice(-TYPED_CHARS / 4)}`.toWellFormed(); // the question stands at one of the ends
+        notes.push("That was too long to read at once, so I read its beginning and its end. Send it as a file, or in parts, if I should read all of it.");
+      }
       const images: ImagePart[] = [];
       const fileTexts: { name: string; text: string }[] = [];
       const uploads: { name: string; type: string; bytes: Buffer }[] = [];
@@ -431,7 +437,7 @@ export class PlatformChat {
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit") wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [text, ...history.filter((m) => m.role === "user").map((m) => m.text.replace(/\[file [^\]]*\]/g, ""))], Boolean(bg)); // a file's name is not what the person typed (E-1511)
+        [text, ...history.filter((m) => m.role === "user").map((m) => m.text.replace(/\[file [^[\]]*\]/g, ""))], Boolean(bg)); // a file's name is not what the person typed (E-1511)
       const thanks = () => {
         const r = wish.result;
         if (!r) return "";
