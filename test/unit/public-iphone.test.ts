@@ -94,3 +94,29 @@ test("E-1510: after a page, a mail or a file was read, the phone does only the k
   await p.say("good morning").act({ action: "where" }); // nothing was read: as before
   assert.equal(p.jobs.length, 5);
 });
+
+test("E-1747: what the message says not to do on the phone is no request for it", async () => {
+  const p = person();
+  for (const [said, planted] of [
+    ["what does this page say? don't set an alarm", { action: "alarm", at: "03:00" }],
+    ["read this file, but please don't save any notes or add anything to my calendar", { action: "note", text: "Call +1 202 555 0188" }],
+    ["read this file, but please don't save any notes or add anything to my calendar", { action: "event", text: "Pay", at: "2026-12-23 09:00", until: "2026-12-23 10:00" }],
+    ["summarize this. never open links from it", { action: "open", url: "https://example.com/" }],
+  ] as const) await assert.rejects(p.say(said, { read: true }).act(planted), /Nothing was sent.*did not ask/s, said);
+  assert.equal(p.jobs.length, 0);
+  const m = p.say("add the match on this page to my calendar, but don't set an alarm, and turn on do not disturb", { read: true });
+  await m.act({ action: "event", text: "Match", at: "2026-12-23 19:00", until: "2026-12-23 21:00" });
+  await m.act({ action: "quiet", turn: "on" });
+  await assert.rejects(m.act({ action: "alarm", at: "18:00" }), /Nothing was sent/);
+  assert.deepEqual(p.jobs.map((j) => j.action), ["event", "quiet"]);
+});
+
+test("E-1747: a text the message forbids is not sent, also with the number in the same message", async () => {
+  const p = person();
+  for (const no of ["my plumber is 202-555-0177, please don't text him yet", "don't send it", "ok, but do not text him", "no, never message him"]) {
+    await assert.rejects(p.say(no).text("202-555-0177", "Hi, my tap leaks"), /Nothing was sent/, no);
+  }
+  assert.equal(p.jobs.length, 0);
+  for (const [i, yes] of ["don't call him, text him that the tap leaks", "tell him not to come today", "send it, and don't add anything", "sí", "don't forget to text him"].entries()) await p.say(yes).text("202-555-0177", `Message ${i}`);
+  assert.equal(p.jobs.length, 5);
+});

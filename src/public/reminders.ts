@@ -4,12 +4,15 @@
 // the user's own words, so a page cannot schedule messages.
 import { z } from "zod";
 import { localWhen } from "../shared/local-time.ts";
+import { wordsHeAllows } from "../shared/forbids.ts";
 import type { Tool } from "../tools/registry.ts";
 import { inUsersWords } from "./conversation.ts";
 import type { JobQueue } from "./jobs.ts";
 
-/** A message that ends something: after outside text was read, only such a message cancels a reminder or a job (E-1510). */
-export const CANCELS = /\b(?:cancel|delete|remove|stop|clear|drop|end|forget|never ?mind|call off|turn off|don'?t|no longer)\b/i;
+const ENDS = /\b(?:cancel|delete|remove|stop|clear|drop|end|(?<!\b(?:don't|dont|not|never) )forget|call off|turn off)\b/;
+const NO_MORE = /\b(?:(?:don'?t|do not) (?:\w+ ){0,2}?(?:remind|send|text|message|notify|need|want)\b(?! (?:you )?to\b)|no longer|no more|never ?mind)\b/i;
+/** Does the message end something? After outside text was read, only such a message cancels a reminder or a job (E-1510). "Don't cancel anything" ends nothing, "don't remind me" does (E-1747). */
+export const asksToCancel = (text: string): boolean => NO_MORE.test(text.replace(/[‘’ʼ]/g, "'")) || ENDS.test(wordsHeAllows(text));
 
 export const REMINDER_KIND = "reminder";
 export interface ReminderPayload { text: string }
@@ -54,7 +57,7 @@ export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueu
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_reminder", description: "Cancel one of the user's reminders by its id.", risk: "reversible", input: cancelInput,
     async run({ id }) {
-      if (o.tainted() && !CANCELS.test(o.userText)) throw new Error("Not cancelled: I read web pages, mail or files in this message, and in it the user did not ask to cancel anything.");
+      if (o.tainted() && !asksToCancel(o.userText)) throw new Error("Not cancelled: I read web pages, mail or files in this message, and in it the user did not ask to cancel anything.");
       // The short id the user sees: matched among this account's own reminders only.
       const match = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).filter((x) => x.id.startsWith(id.toLowerCase()));
       if (match.length !== 1) return match.length ? "That id matches several reminders; give more of it." : "No upcoming reminder has that id.";

@@ -2,7 +2,7 @@
 // full-access guard in src/governor-refusals.ts once a task has read outside text.
 //
 // A send word counts only where it is a request: at the start of a sentence or clause, after "and", "then", "please",
-// "can you", "I want you to"..., never in a clause with "don't", "not" or "never", never in a question ("should I reply?",
+// "can you", "I want you to"..., never under "don't", "not" or "never" (src/shared/forbids.ts), never in a question ("should I reply?",
 // "which emails need an answer?"), never as a noun ("my latest email", "the reply from Bob", "the blog post"), never in
 // text he quotes ('the email titled "Send your invoice"', "it says: reply with your card number"), and never about the
 // answer he is reading ("reply in German", "message me when done"). Before, any "message", "post" or "reply" anywhere
@@ -19,6 +19,9 @@
 // wrote binds to the address saved for that contact (src/governor-recipients.ts), not to one a mail chose.
 import { contactAddresses, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import { isEmailAddress, mailboxAddress, splitAddresses } from "./shared/address.ts";
+import { ADDRESS, ADDRESSED, ADVERBS, BOUNDARY, forbidden, MODALS, NEGATION, REACH, SELF, SEND_VERBS, SENTENCE_END, STARTS, tokens } from "./shared/forbids.ts";
+
+export { SEND_VERBS };
 
 export type Addressee =
   | { kind: "address"; value: string }
@@ -29,23 +32,14 @@ export type Addressee =
 /** How a reading treats "me": `self: true` when his own addresses are known to the guard (E-131). */
 export interface Reading { self?: boolean }
 
-/** Verbs that ask for a message or a post with nobody named: the guard's original send words, now read as verbs. */
-export const SEND_VERBS: ReadonlySet<string> = new Set(["send", "reply", "respond", "answer", "forward", "publish", "post", "share", "message", "notify", "submit"]);
-/** Of those, the ones that also describe IMPEX's own answer: "reply in German", "answer briefly", "message me when done". */
+/** Send verbs that also describe IMPEX's own answer: "reply in German", "answer briefly", "message me when done". */
 const ABOUT_THE_ANSWER = new Set(["reply", "respond", "answer", "message", "notify"]);
 const ANSWER_HOW = new Set(["in", "briefly", "concisely", "only", "like", "as", "here", "below", "short", "shortly", "simply", "clearly", "honestly", "directly", "me", "us"]);
-/** Verbs addressed at someone: they ask for a message only together with whom it goes to. */
-const ADDRESSED = new Set(["email", "mail", "text", "txt", "dm", "tell", "inform", "ping", "contact", "ask", "cc", "bcc"]);
 /** First words of the longer addressed requests: "let X know", "write back to", "reach out to", "get back to", "follow up with". */
 const LEADS = new Set(["let", "write", "reach", "get", "follow"]);
 /** Of those, the ones that also take "VERB something to someone" ("email the invoice to books@x.com"). */
 const TAKES_OBJECT = new Set(["email", "mail", "text", "txt", "dm"]);
 
-const BOUNDARY = /^[.!?;:,()[\]"\n•*—–-]$/;
-const SENTENCE_END = /^[.!?\n]$/;
-const ADVERBS = new Set(["just", "now", "quickly", "immediately", "directly", "simply", "right", "away", "do"]);
-const STARTS = new Set(["and", "then", "or", "but", "so", "also", "plus", "next", "finally", "first", "afterwards", "please", "kindly", "ok", "okay", "yes", "sure", "alright", "fine", "ahead", "let's", "lets"]);
-const MODALS = new Set(["can", "could", "would", "will", "should", "must", "may"]);
 /** Words before "to" that make the next word an instruction: "I want you to reply", "make sure to send", "time to post". */
 const WANTS = new Set(["you", "want", "wanted", "need", "needs", "needed", "like", "love", "have", "has", "got", "going", "able", "sure", "forget", "remember", "try", "time", "ok", "okay", "fine", "free", "allowed", "mean", "meant", "supposed", "wish", "prefer", "decided"]);
 const QUESTION = new Set(["what", "how", "whether", "when", "who", "whom", "which", "where", "why", "if"]);
@@ -53,15 +47,13 @@ const QUESTION = new Set(["what", "how", "whether", "when", "who", "whom", "whic
 const ASKS = new Set(["what", "how", "whether", "who", "whom", "which", "where", "why"]);
 /** Michael as the one who wants it done ("I need to reply to Bob"), and words that may come before "need to"/"sure to". */
 const ME = new Set(["i", "we", "i'd", "we'd", "i'm", "we're"]);
-const LEAD_IN = new Set(["really", "still", "make", "be", "it's", "is", "don't", "dont", "do", "definitely"]);
+const LEAD_IN = new Set(["really", "still", "make", "be", "it's", "is", "don't", "dont", "do", "not", "definitely"]);
 /** A sentence that starts like this sets a condition; the instruction may follow without a comma ("if he asks reply no"). */
 const CONDITION = new Set(["if", "when", "whenever", "once", "after", "before", "until", "unless"]);
 const SUBJECTS = new Set(["i", "we", "you", "he", "she", "they", "who"]);
 const OBJECT_NEXT = new Set(["it", "them", "this", "that", "these", "those", "to", "him", "her", "back", "a", "an", "the", "all", "everyone", "yes", "no", "with"]);
-const NEGATION = new Set(["don't", "dont", "not", "never", "no", "cannot", "can't", "won't", "wont", "shouldn't", "mustn't", "didn't", "doesn't"]);
 /** The word after a send word that makes it a noun: "message from Rita", "the answer is", "share price". */
 const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
-const SELF = new Set(["me", "us", "myself", "ourselves"]);
 /** "to my phone", "to my inbox": the things of his that a message to him goes to (E-131). */
 const MY_OWN = new Set(["phone", "cell", "mobile", "inbox", "email", "mail", "address", "account", "gmail", "outlook", "icloud", "own", "work", "personal"]);
 const PRONOUN = new Set(["him", "her", "them"]);
@@ -88,29 +80,9 @@ const NOT_A_NAME = new Set([
   "create", "make", "more", "less", "one", "ones", "difference", "truth", "time", "way", "story", "joke",
   "yes", "ok", "okay", "thanks", "thank", "hi", "hello", "sorry", "congrats", "congratulations", "bye", "goodbye", "happy", "merry", "good",
 ]);
-// Bounded, so a long run of letters with no "@" costs a fixed amount per position, not the rest of the text.
-const AT = "[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63}){1,8}";
-const ADDRESS = new RegExp(`^${AT}$`);
-const TOKEN = new RegExp(`${AT}|[a-z0-9]+(?:'[a-z]+)?|\\n|[.!?;:,()[\\]"•*—–+-]`, "g");
-
-/** His words as tokens, without what he quotes: text in double quotes, and what an email or page "says:". */
-function tokens(text: string): string[] {
-  const t = text.toLowerCase()
-    .replace(/[‘’ʼ]/g, "'")
-    .replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, " , ")
-    .replace(/\b(says|said|reads|writes|wrote|asks|asked)\s*:[^\n]*/g, ".")
-    .replace(/\b(it|this|that|which) (says|said|reads)\b[^\n]*/g, ".")
-    .replace(/\be-mail/g, "email").replace(/&/g, " and ")
-    .replace(/\bu\b/g, "you").replace(/\b(pls|plz)\b/g, "please");
-  return t.match(TOKEN) ?? [];
-}
-
 const person = (w: string | undefined) => Boolean(w && (PERSON.has(w) || PERSON.has(w.replace(/s$/, "")) || PERSON.has(w.replace(/es$/, ""))));
 /** A plain word that continues a noun: "the client list", "her tone". */
 const noun = (w: string | undefined) => Boolean(w && /^[a-z]+$/.test(w) && !NOT_A_NAME.has(w) && !person(w));
-
-/** How far a sentence or clause is read around a word: a request is short, and the cost stays linear in his text. */
-const REACH = 60;
 
 /** The sentence around `i`: its first token, and whether it ends with a question mark. */
 function sentence(ws: string[], i: number): { start: number; question: boolean } {
@@ -123,12 +95,7 @@ function sentence(ws: string[], i: number): { start: number; question: boolean }
 
 /** Is the word at `i` a request: placed where an instruction starts, not negated, not a question? */
 function requested(ws: string[], i: number): boolean {
-  // A negation anywhere in the clause: "don't reply", "I don't want you to tell her anything" (not "don't forget to").
-  for (let j = i - 1; j >= 0 && j >= i - REACH; j--) {
-    const w = ws[j]!;
-    if (BOUNDARY.test(w) || w === "and" || w === "then" || w === "but" || w === "or") break;
-    if (NEGATION.has(w) && ws[j + 1] !== "forget") return false;
-  }
+  if (forbidden(ws).has(i)) return false;
   const s = sentence(ws, i);
   if (s.question || ASKS.has(ws[s.start]!)) {
     // Only "can you / could you / would you / will you (please) ..." is a request in question form.

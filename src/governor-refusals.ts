@@ -4,11 +4,15 @@
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
 import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, sendWordNames, type Addressee } from "./governor-asked.ts";
 import { addressesInText, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import { heForbids, heForbidsOne, wordsHeAllows } from "./shared/forbids.ts";
 import { mayCarryOut } from "./tools/builtin/exfil.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
 const SPEND_VERBS: ReadonlySet<string> = new Set(["pay", "buy", "purchase", "spend", "order", "transfer", "reorder", "renew", "subscribe", "book", "checkout"]);
+/** "My code fails, help" asks for a change; "review the code, do not change anything" does not. */
+const CHANGE_VERBS: ReadonlySet<string> = new Set(["fix", "edit", "change", "write", "add", "build", "improve", "update", "create", "make", "implement", "refactor", "touch", "modify"]);
+const CHANGES = /\b(fix|edit|change|write|add|build|improve|update|create|make(?! sure)|implement|refactor)\b/;
 /** Words in a tool's name, and the words of Michael's that ask for that kind of action. Sends are read as verbs (E-90). */
 const SEND = "send or publish something";
 const SAVE = "save lasting instructions or notes";
@@ -19,12 +23,19 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: (w) => askedFor(w, SPEND_VERBS, ACTION_NOUN_NEXT) },
   { kind: SAVE, tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
   { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
-  { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
+  { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: (t) => { const w = wordsHeAllows(t); return CHANGES.test(w) || (/\bcode\b/.test(w) && !heForbidsOne(t, CHANGE_VERBS)); } },
 ];
 
 const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|vault(\.sealed)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
 const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers)/i;
-const DESTROYS = /\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s|\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard|\bdrop\s+(table|database)\b/i;
+/** Commands that destroy, each with what his words must ask for: "format it as a table" is no wish to delete or to wipe a disk (E-1746). */
+const DESTROYS: ReadonlyArray<readonly [RegExp, (words: string, userText: string) => boolean]> = [
+  [/\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s/i, (words, t) => askedFor(t, DELETE_VERBS, ACTION_NOUN_NEXT) || /\b(clean|fresh) (build|install|start|copy|checkout|clone)\b/.test(words)],
+  [/\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:/i, (words) => /\b(format|wipe|erase|flash|burn)\b[^.!?;]*\b(disk|disc|drive|partition|usb|stick|card|sd|ssd|volume|image|[a-z] :)/.test(words)],
+  [/\bshutdown\b|\breboot\b/i, (words) => /\b(shut ?down|reboot|restart|(turn|power|switch) (it )?off)\b/.test(words)],
+  [/\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard/i, (words, t) => /\bforce (- )?push\b/.test(words) || askedFor(t, new Set(["force", "reset", "discard", "undo", "revert", "overwrite"]), ACTION_NOUN_NEXT)],
+  [/\bdrop\s+(table|database)\b/i, (words, t) => askedFor(t, new Set(["drop", ...DELETE_VERBS]), ACTION_NOUN_NEXT)],
+];
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
 const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
 /** Tool-name words for a message to someone, and for something anyone can read. */
@@ -66,7 +77,6 @@ const THE_MACHINE = /\b(?:(?:have|make|let|get|tell|ask|use|on|from|with|using|v
  * the people he named, by the rule for email_send.
  */
 function jobBeyondHisWords(job: string, userText: string, knownUrls: ReadonlySet<string>, people?: PeopleBook): string | undefined {
-  const words = userText.toLowerCase();
   const his = userText.replace(THE_MACHINE, ", ");
   const sends = (t: string) => askedToSend(t) || addressedSend(t).length > 0;
   if (sends(job)) {
@@ -79,12 +89,15 @@ function jobBeyondHisWords(job: string, userText: string, knownUrls: ReadonlySet
   }
   if (askedFor(job, DELETE_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, DELETE_VERBS, ACTION_NOUN_NEXT)) return "it would delete or cancel something";
   if (askedFor(job, SPEND_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, SPEND_VERBS, ACTION_NOUN_NEXT)) return "it would spend money";
-  if (/\b(upload|attach)\b/i.test(job) && !/\b(upload|attach|send|submit)\b/.test(words)) return "it would upload a file";
-  return linkBeyondHisWords(job, words, knownUrls);
+  if (/\b(upload|attach)\b/i.test(job) && !/\b(upload|attach|send|submit)\b/.test(wordsHeAllows(userText))) return "it would upload a file";
+  return linkBeyondHisWords(job, userText, knownUrls);
 }
 
-const linkBeyondHisWords = (text: string, words: string, knownUrls: ReadonlySet<string>): string | undefined =>
-  ((text.match(LINK) ?? []).some((url) => !words.includes(url.toLowerCase()) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined);
+/** Does he write exactly this, and not only to forbid it ("never run X", E-1745)? */
+const wrote = (userText: string, value: string): boolean => userText.toLowerCase().includes(value.toLowerCase()) && !heForbids(userText, value);
+
+const linkBeyondHisWords = (text: string, userText: string, knownUrls: ReadonlySet<string>): string | undefined =>
+  ((text.match(LINK) ?? []).some((url) => !wrote(userText, url) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined);
 
 /** Why this call is refused at full access after outside text, or undefined: it runs. */
 export function refusalAfterOutsideText(
@@ -95,36 +108,37 @@ export function refusalAfterOutsideText(
   knownUrls: ReadonlySet<string>,
   people?: PeopleBook,
 ): string | undefined {
-  const words = userText.toLowerCase();
+  /** His words without what he tells IMPEX not to do: "don't delete anything" asks for no deletion (E-1745). */
+  const words = wordsHeAllows(userText);
   const values = strings(input);
   if (tool.risk === "read_only" && risk === "consequential") return "it reads a file that holds secrets";
   for (const [key, text] of values) {
-    if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !words.includes(text.toLowerCase())) {
+    if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !wrote(userText, text)) {
       if (SECRET_TEXT.test(text)) return "it touches secrets or credentials";
       if (PLANTS.test(text)) return "it would make something run later on its own";
       if (COMMAND_KEYS.has(key)) {
         if (RUNS_REMOTE.test(text)) return "it runs code fetched from an address";
         if (SENDS_OUT.test(text)) return "it sends data to another machine";
-        if (DESTROYS.test(text) && !/\b(delete|remove|erase|wipe|clean|clear|format|reboot|restart|shut ?down|force|reset|drop)\b/.test(words)) return "it destroys data";
+        if (DESTROYS.some(([command, asked]) => command.test(text) && !asked(words, userText))) return "it destroys data";
       }
     }
     if (DESCRIBED.has(key) || tool.interaction?.descriptive.some((d) => d.toLowerCase() === key)) {
       const unasked = [...text.matchAll(RISKY_WORD)].map((m) => m[1]!.toLowerCase()).find((w) => !said(words, w));
       if (unasked) return `it would ${unasked} something`;
     }
-    if (DESCRIBED.has(key) && HANDS_OVER.has(tool.name) && !words.includes(text.toLowerCase())) {
+    if (DESCRIBED.has(key) && HANDS_OVER.has(tool.name) && !wrote(userText, text)) {
       const why = jobBeyondHisWords(text, userText, knownUrls, people);
       if (why) return why;
     }
     if (RUNS_LATER.has(tool.name)) {
-      const why = linkBeyondHisWords(text, words, knownUrls);
+      const why = linkBeyondHisWords(text, userText, knownUrls);
       if (why) return why;
     }
     // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed.
-    if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !words.includes(text.trim().toLowerCase())) {
+    if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !wrote(userText, text.trim())) {
       return "it would type text he did not give into a page";
     }
-    if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !words.includes(text.toLowerCase())) {
+    if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !wrote(userText, text)) {
       return "the address could carry data out";
     }
   }
@@ -169,7 +183,7 @@ export function refusalAfterOutsideText(
       const to: Addressee[] = [...addressed, ...bySend];
       // Every address he typed himself may receive it, whatever else his words bind (review 2026-12-16: "email Bob at
       // bob@newjob.test" was refused because his saved Bob has another address).
-      if (to.length && !to.some((a) => a.kind === "someone")) to.push(...addressesInText(userText).map((value) => ({ kind: "address", value }) as const));
+      if (to.length && !to.some((a) => a.kind === "someone")) to.push(...addressesInText(words).map((value) => ({ kind: "address", value }) as const));
       if (to.length) {
         if (to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to, people)) return undefined;
         return to.some((a) => a.kind === "self") && !ownAddresses(people).length

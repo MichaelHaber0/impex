@@ -11,6 +11,7 @@
 // - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
 import { refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
 import { inventedRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import { heForbids, wordsHeAllows } from "./shared/forbids.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason: string };
@@ -57,6 +58,7 @@ function addressIsUsers(raw: string, words: string, trusted: readonly string[]):
 /** True when this call is the user's own request even though the task has read untrusted text. */
 export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unknown, userText: string): boolean {
   const words = squash(userText);
+  const asks = wordsHeAllows(userText); // "don't delete anything" asks for no deletion (E-1745)
   const ui = tool.interaction;
   // Review 2026-12-02: a call proves nothing about Michael's words by carrying no text. Outside UI tools, numbers, refs,
   // control words and empty inputs are not his request (mouse x/y, keyboard {ENTER}, a no-argument upload were
@@ -70,7 +72,7 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
     for (let at = i; at >= 0; at = words.indexOf(t, at + 1)) {
       const before = at === 0 ? "" : words[at - 1]!;
       const after = words[at + t.length] ?? "";
-      if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+      if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return !heForbids(userText, s);
     }
     return false;
   };
@@ -87,7 +89,7 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
     if (ui?.descriptive.some((d) => d.toLowerCase() === k)) {
       const risky = [...text.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase().replace(/\s+/g, " "));
       carried = true;
-      return risky.every((w) => new RegExp(`\\b${w}\\b`).test(words));
+      return risky.every((w) => new RegExp(`\\b${w}\\b`).test(asks));
     }
     if (/^https?:\/\//i.test(text)) { carried = true; return addressIsUsers(text, words, ui?.trustedHosts ?? []); }
     carried = true;
@@ -96,7 +98,7 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
   // A UI control is judged by the name the page gives it too: a bare ref, or "account" that resolves to "Delete account".
   let labels: readonly string[] = [];
   try { labels = ui?.labelsOf && input && typeof input === "object" ? ui.labelsOf(input as never) : []; } catch { labels = []; }
-  const labelsOk = labels.every((label) => [...label.matchAll(RISKY_CONTROL)].every((m) => new RegExp(`\\b${m[1]!.toLowerCase().replace(/\s+/g, " ")}\\b`).test(words)));
+  const labelsOk = labels.every((label) => [...label.matchAll(RISKY_CONTROL)].every((m) => new RegExp(`\\b${m[1]!.toLowerCase().replace(/\s+/g, " ")}\\b`).test(asks)));
   return walk(input, "") && labelsOk && (Boolean(ui) || carried);
 }
 

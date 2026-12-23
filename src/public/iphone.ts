@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createPhoneLink, jobFor, PART_ABOUT, PARTS, phoneInput, writtenNumber, type Job, type Part, type PhoneDo, type PhoneLink } from "../iphone/jobs.ts";
+import { ADDRESSED, heForbidsOne, SEND_VERBS, wordsHeAllows } from "../shared/forbids.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { AccountState } from "./account-state.ts";
@@ -57,8 +58,11 @@ const sentSchema = z.array(z.object({ key: z.string(), at: z.number() })).catch(
 const ONCE = new Set(["text", "alarm", "reminder", "event", "note"]);
 const SAME_MS = 2 * 3_600_000;
 const AGAIN = /\b(?:again|resend|re-send|once more|one more time|another)\b/i;
-/** A request for a text, or a yes to one IMPEX has shown. */
-const ASKS = /\b(?:texts?|txt|messages?|msg|sms|send|tell|let|ask|reply|answer|write|say|invite|remind|warn|again|please|yes|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it|si|ja|oui)\b|\bsí(?!\p{L})|👍|✅/iu;
+const ASKS = /\b(?:texts?|txt|messages?|msg|sms|send|tell|let|ask|reply|answer|write|say|invite|remind|warn|again)\b/i;
+const YES = /\b(?:please|yes|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it|si|ja|oui)\b|\bsí(?!\p{L})|👍|✅/iu;
+const TEXTS: ReadonlySet<string> = new Set([...SEND_VERBS, ...ADDRESSED, "write", "do"]);
+/** A request for a text, a number just typed, or a yes to a text IMPEX has shown; "please don't text him yet" is none of them (E-1747). */
+const wantsText = (message: string, typed: boolean): boolean => ASKS.test(wordsHeAllows(message)) || (!heForbidsOne(message, TEXTS) && (typed || YES.test(message)));
 /** The words that ask for each kind of thing. Text from outside starts nothing on the phone that the message itself does not ask for. */
 const KIND: Record<PhoneDo["action"], RegExp> = {
   alarm: /\b(?:alarm|wake)/i, timer: /\b(?:timer|count ?down)/i, reminder: /\bremind/i, event: /\b(?:calendar|events?|appointments?|meetings?|schedule)\b/i, note: /\bnotes?\b/i,
@@ -71,6 +75,7 @@ const jobKey = (j: Job) => createHash("sha256").update([j.action, j.action === "
 /** `said`: the user's own typed words, this message first and then the recent ones. */
 export function phoneTools(o: { link: PhoneLink; web: WebTurn; said: readonly string[]; zone: () => string | undefined; now: () => number; sent: SentStore }) {
   const message = o.said[0] ?? "";
+  const asked = wordsHeAllows(message.replace(/\bdo[ -]not[ -]disturb\b/gi, "dnd")); // without what the message says not to do (E-1747)
   /** One job to the phone and its answer. A job that adds something is written down before it goes, so no second try sends it again. */
   async function send(job: Job, what: string, signal: AbortSignal): Promise<ToolOutput> {
     const recent = () => sentSchema.parse(o.sent.read()).filter((x) => x.at > o.now() - SAME_MS).slice(-30);
@@ -111,7 +116,7 @@ export function phoneTools(o: { link: PhoneLink; web: WebTurn; said: readonly st
     description: "Do one thing on the user's own iPhone through their shortcut. It cannot see the screen or tap inside apps. Say it is done only when the phone answered.",
     risk: "reversible", noReplay: true, input: phoneInput,
     async run(i, ctx) {
-      if (o.web.tainted && !KIND[i.action].test(message)) throw new NotAttempted("Nothing was sent to the iPhone: I read web pages, mail or files in this message, and in it the user did not ask for this. Ask them first.");
+      if (o.web.tainted && !KIND[i.action].test(asked)) throw new NotAttempted("Nothing was sent to the iPhone: I read web pages, mail or files in this message, and in it the user did not ask for this. Ask them first.");
       const zone = o.zone();
       if (!zone && (i.action === "reminder" || i.action === "event")) throw new NotAttempted("The user's time zone is not known, so nothing was sent. Ask which city they are in and call set_timezone first.");
       if (i.action === "open") {
@@ -133,7 +138,7 @@ export function phoneTools(o: { link: PhoneLink; web: WebTurn; said: readonly st
       if (o.web.tainted) throw new NotAttempted("Nothing was sent: in a message where I read web pages, mail or files I don't text anyone. Show the user the text and ask them to say \"send it\".");
       const number = writtenNumber(to, o.said);
       if (!number) throw new NotAttempted("Nothing was sent: that is not a number the user typed. Ask for the phone number.");
-      if (!writtenNumber(to, [message]) && !ASKS.test(message)) throw new NotAttempted("Nothing was sent: this message does not ask for a text. If one is wanted, show the user the words and ask them to say \"send it\".");
+      if (!wantsText(message, Boolean(writtenNumber(to, [message])))) throw new NotAttempted("Nothing was sent: this message does not ask for a text. If one is wanted, show the user the words and ask them to say \"send it\".");
       ready("reach");
       return send({ part: "reach", action: "text", a: number, b: words }, `a text to ${number}`, ctx.signal);
     },
