@@ -161,6 +161,7 @@ export class WorkspaceBrowsers {
     const page = await this.firstPage(port);
     const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), lastUsed: Date.now(), downloads, boxes: [] };
     this.listenDownloads(live);
+    await this.watchBoxes(live);
     await this.prepare(live);
     this.live.set(ws.dir, live);
     this.timer ??= setInterval(() => void this.closeIdle(), 30_000);
@@ -175,16 +176,30 @@ export class WorkspaceBrowsers {
     return { id: p.id, cdp: await Cdp.open(p.webSocketDebuggerUrl!) };
   }
 
-  private async prepare(l: Live): Promise<void> {
-    // A box a page opens stops it, and every command with it, until somebody answers (E-1411). An alert has only its OK button,
-    // and leaving a page is what the model just asked for. A question gets No: a Yes could delete or buy something.
-    const page = l.page;
-    page.on((method, p) => {
-      if (method !== "Page.javascriptDialogOpening") return;
-      const asks = p.type === "confirm" || p.type === "prompt";
-      if (l.boxes.length < 10) l.boxes.push(`${String(p.type)} ${JSON.stringify(String(p.message ?? "").slice(0, 300))}${asks ? " (answered No)" : ""}`);
-      void page.send("Page.handleJavaScriptDialog", { accept: !asks }).catch(() => { /* it closed by itself */ });
+  /**
+   * A box a page opens stops it, and every command with it, until somebody answers (E-1411), and one that is open before
+   * anybody looks at its tab cannot be answered any more: every tab is watched before its first line runs, also one that a page
+   * opens itself. An alert has only its OK button, and leaving a page is what the model just asked for. A question gets No: a
+   * Yes could delete or buy something.
+   */
+  private async watchBoxes(l: Live): Promise<void> {
+    const tabs = new Map<string, string>(), quietly = (method: string, params: Record<string, unknown>, session: string) => void l.browser.send(method, params, 15_000, session).catch(() => { /* the tab or its box is gone */ });
+    l.browser.on((method, p, session) => {
+      if (method === "Target.attachedToTarget") {
+        tabs.set(String(p.sessionId), String(p.targetInfo?.targetId));
+        quietly("Page.enable", {}, String(p.sessionId));
+        quietly("Runtime.runIfWaitingForDebugger", {}, String(p.sessionId));
+      }
+      if (method === "Target.detachedFromTarget") tabs.delete(String(p.sessionId));
+      if (method !== "Page.javascriptDialogOpening" || !session) return;
+      const asks = p.type === "confirm" || p.type === "prompt", tab = tabs.get(session) ?? "";
+      if (l.boxes.length < 10) l.boxes.push(`${String(p.type)} ${JSON.stringify(String(p.message ?? "").slice(0, 300))}${asks ? " (answered No)" : ""}${tab === l.pageId ? "" : ` in tab ${tab.slice(0, 8)}`}`);
+      quietly("Page.handleJavaScriptDialog", { accept: !asks }, session);
     });
+    await l.browser.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }, { exclude: true }] });
+  }
+
+  private async prepare(l: Live): Promise<void> {
     await l.page.send("Page.enable");
     await l.page.send("Network.enable");
     await l.page.send("Network.setBypassServiceWorker", { bypass: true });
