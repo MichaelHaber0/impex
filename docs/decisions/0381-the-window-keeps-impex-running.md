@@ -64,18 +64,18 @@ the first line, in the owner's words: the window says "IMPEX hasn't connected ye
 |-|-|-|-|
 | Its lock holds a number that another program has now | up, that program left alone | 2 s | 3 s |
 | Killed (`taskkill /F`) | back | 4 s | 3 s |
-| A link in the app that only begins like IMPEX's address (`http://127.0.0.1:7700@elsewhere/`) | opened in the browser, not in IMPEX's window | yes | in PR 206 |
+| A link in the app that only begins like IMPEX's address (`http://127.0.0.1:7700@elsewhere/`) | opened in the browser, not in IMPEX's window | yes | yes |
 | A wrong setting in `.env` | the reason on the page after a click on the icon, one notification at the third failure | 1 s, none possible there | 2 s, shown |
 | Its port taken, right after an update, by a program that takes calls and never answers; two failed starts | the update stays, up after the port is free | 62 s | 61 s |
 | "Restart IMPEX" in the tray | one helper, no second copy | 3 s | 11 s |
 | Killed right after that, the window closed to the tray | back, the window stays closed until "Open IMPEX" | 70 s | 70 s |
-| Another port and another sign-in code in `.env`, then "Restart IMPEX" | the page at the new address, signed in | 12 s | in PR 206 |
-| The sign-in code deleted from `.env`, then killed | IMPEX makes a new one, the page is signed in with it | 71 s | in PR 206 |
+| Another port and another sign-in code in `.env`, then "Restart IMPEX" | the page at the new address, signed in | 12 s | 12 s |
+| The sign-in code deleted from `.env`, then killed | IMPEX makes a new one, the page is signed in with it | 71 s | 72 s |
 | Stopped in its tracks (`SIGSTOP`), then "Restart IMPEX" | back | 14 s | cannot be done there |
 | "Start with Windows" in the tray | on with a click, off with another | not there | yes |
 | "Quit the app" in the tray, then killed | runs on without the window; after the kill it stays stopped | yes | yes |
 
-"In PR 206": these steps came with the review; the job `window` of that pull request has their numbers. The rows about the link, the new port, the sign-in code and `SIGSTOP` fail with the window as it was before the review.
+The rows about the link, the new port, the sign-in code and `SIGSTOP` fail with the window as it was before the review.
 
 ## Limits
 - Not run on the owner's PC before the merge.

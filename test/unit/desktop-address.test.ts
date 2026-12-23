@@ -124,7 +124,7 @@ test("E-1728: the window that IMPEX opens does not get the settings IMPEX read f
     assert.equal(windowEnv().ELECTRON_RUN_AS_NODE, undefined, "it starts as an app, not as node");
     LOADED_FROM_FILES.add("IMPEX_API_PORT");
     assert.equal(windowEnv().IMPEX_API_PORT, undefined);
-    assert.equal(windowEnv().PATH, process.env.PATH);
+    assert.equal(Object.entries(windowEnv()).find(([name]) => name.toUpperCase() === "PATH")?.[1], process.env.PATH); // Windows writes it "Path"
   } finally {
     LOADED_FROM_FILES.delete("IMPEX_API_PORT");
     if (had === undefined) delete process.env.IMPEX_API_PORT; else process.env.IMPEX_API_PORT = had;
