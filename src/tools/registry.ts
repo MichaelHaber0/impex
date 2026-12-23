@@ -95,6 +95,11 @@ export interface Tool<I = unknown> {
    * nothing is run and nothing leaves the computer, so on the auto level it is not a question after outside text was read.
    */
   newOwnDocument?(input: I): boolean;
+  /**
+   * The text of this call comes back in a later conversation or run as something IMPEX knows (a note, a list, a reminder, a
+   * goal). An email address in it must be traceable now (E-907, ADR-0280): later nobody can tell that a model made it up.
+   */
+  keepsText?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**

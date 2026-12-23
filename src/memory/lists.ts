@@ -81,7 +81,7 @@ export function listTools(store: ListStore): Tool<any>[] {
   const showIn = z.object({ list: z.string().max(40).optional().describe("Leave out to show every list.") }).strict();
   const clearIn = z.object({ list: z.string().max(40), everything: z.boolean().optional().describe("true deletes the whole list; default removes only ticked-off items.") }).strict();
   return [
-    { name: "list_add", description: "Add items to one of Michael's lists (to-do, groceries, or any name). Shared across all his channels.", risk: "reversible", input: addIn,
+    { name: "list_add", description: "Add items to one of Michael's lists (to-do, groceries, or any name). Shared across all his channels.", risk: "reversible", keepsText: true, input: addIn,
       run: async (i: z.infer<typeof addIn>) => { const r = store.add(i.list, i.items, i.due); return r.added.length ? `Added to ${r.list}: ${r.added.join(", ")}.` : `Already on ${r.list}.`; } },
     { name: "list_done", description: "Tick off (or delete) an item on one of Michael's lists. Use it when he says he got or did something (\"got the milk\").", risk: "reversible", input: doneIn,
       run: async (i: z.infer<typeof doneIn>) => { const t = store.done(i.list, i.item, i.remove); return t ? `${i.remove ? "Removed" : "Done"}: ${t}.` : `No "${i.item}" on that list.\n${store.show(i.list)}`; } },

@@ -8,11 +8,16 @@
 //    the landlord's reply to mark@flats.test, an address that appeared nowhere (E-256); now that call is refused with the
 //    address named and the addresses the task does know, so the model can pick the right one or say what is missing.
 //    The model's own text (its answers, its tool inputs, a sub-agent's or another model's report) never makes an
-//    address known: that is where an invented one comes from.
+//    address known: that is where an invented one comes from. It may not be kept for later either (a note, a list, a
+//    reminder, a goal): there nobody could tell any more who wrote it (E-907). How he gives an address does not matter:
+//    said aloud, confirmed with "yes"; what the model reads off his picture is asked about once before a send (E-1487).
 // 2. Who "me" and a name are (E-131), for the full-access guard in src/governor-refusals.ts: "send me", "cc me", "forward
 //    it to my phone" bind to his own addresses, and "email Bob" binds to the address saved for his contact Bob, not to
 //    one a mail supplied. Addresses that reached a contact while a task had read outside text do not count for that.
-import { isEmailAddress, mailboxAddress, splitAddresses } from "./shared/address.ts";
+import { addressSpelledIn, asTyped, isEmailAddress, mailboxAddress } from "./shared/address.ts";
+import { confirms } from "./shared/approval.ts";
+import { IMAGE_GONE } from "./shared/pictures.ts";
+import type { ImagePart } from "./models/types.ts";
 import type { Risk } from "./tools/registry.ts";
 
 /** What IMPEX knows about people, for the guards: his own addresses and his saved contacts (src/app.ts builds it). */
@@ -41,8 +46,23 @@ const RECIPIENT_KEYS = new Set([
 const keyOf = (k: string) => k.toLowerCase().replace(/[^a-z]/g, "");
 /** One full, plain ASCII address: what the check can compare exactly. */
 const STRICT = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}$/;
-/** A run of text around an "@": everything up to a space, a bracket, a quote or a list separator. */
-const AROUND_AT = /[^\s<>,;"'()[\]{}]*@[^\s<>,;"'()[\]{}]*/gu;
+/** What ends the run of text around an "@": a space, a bracket, a quote or a list separator. */
+const ENDS_RUN = /[\s<>,;"'()[\]{}]/;
+/**
+ * Every run of text that holds an "@". Found at the "@" and read outwards: one pattern for the whole run tried again at
+ * every letter, so a picture pasted as text (60,000 letters) held the whole process up for 3 seconds (E-1488).
+ */
+function runsAroundAt(text: string): string[] {
+  const runs: string[] = [];
+  for (let at = text.indexOf("@"), end = 0; at >= 0; at = text.indexOf("@", end)) {
+    let start = at;
+    while (start > end && !ENDS_RUN.test(text[start - 1]!)) start -= 1;
+    end = at + 1;
+    while (end < text.length && !ENDS_RUN.test(text[end]!)) end += 1;
+    runs.push(text.slice(start, end));
+  }
+  return runs;
+}
 
 /** The token as an address: lower case, no "mailto:", no query, no closing punctuation. */
 const normal = (token: string) => token.toLowerCase().replace(/^mailto:/, "").replace(/[?#].*$/, "").replace(/[.!:]+$/, "");
@@ -53,7 +73,7 @@ const normal = (token: string) => token.toLowerCase().replace(/^mailto:/, "").re
  * "mark@bücher.test" altogether; a token is now taken whole, so a look-alike is never matched to a known address.
  */
 function atTokens(text: string): Array<{ value: string; exact: boolean }> {
-  return [...text.matchAll(AROUND_AT)].map((m) => normal(m[0])).filter((t) => t.includes("@")).map((t) => ({ value: t, exact: STRICT.test(t) }));
+  return runsAroundAt(text).map(normal).filter((t) => t.includes("@")).map((t) => ({ value: t, exact: STRICT.test(t) }));
 }
 
 /** Every exact email address in a text, lower case ("write to bob@x.com." gives bob@x.com). Encoded "@" is read too. */
@@ -81,9 +101,18 @@ export function outgoingAddresses(input: unknown): string[] {
   return [...new Set(out)];
 }
 
+/** Every string in a call's input, one per line: read as JSON, "\\n" would stick to the address after it. */
+function textOf(input: unknown, depth = 0): string {
+  if (typeof input === "string") return input;
+  if (!input || typeof input !== "object" || depth > 8) return "";
+  return Object.values(input).map((v) => textOf(v, depth + 1)).join("\n");
+}
+
 /** The addresses a task knows, collected as it runs: his words and what tools that ran gave back. */
 export interface KnownAddresses {
+  /** His own words. */
   add(text: string): void;
+  /** Traced as written, or spelled out in his own words ("jane at acme dot example", E-907). */
   has(address: string): boolean;
   /** The newest known addresses first, at most `max`. */
   newest(max: number): string[];
@@ -91,16 +120,29 @@ export interface KnownAddresses {
   wroteFirst(text: string): void;
   /** Like add, but leaves out what the model wrote first (a result that echoes the call, a plan, a note it saved). */
   addResult(text: string): void;
+  /** A picture was shown (his photo of a card, a screenshot): the model may read an address off it, which no code can check (E-1487). */
+  picture(): void;
+  /** Such a picture is among his last messages. */
+  readonly pictured: boolean;
   list(): string[];
   /** A copy that grows on its own. */
   fork(): KnownAddresses;
 }
 
 const KNOWN_MAX = 5000;
+/** How many of his messages a picture he sent stays in question ("mail her", "and add her number"). */
+const PICTURE_TURNS = 10;
+/** A text kept for looking a spelled-out address up in it; read as typed only when one is looked up. */
+interface Heard { raw: string; typed?: string }
+const spelledIn = (texts: readonly Heard[], address: string) => texts.some((t) => addressSpelledIn(t.typed ??= asTyped(t.raw), address, true));
 
-export function knownAddresses(from?: { seen: ReadonlyMap<string, number>; byModel: ReadonlySet<string> }): KnownAddresses {
+interface Known { seen: ReadonlyMap<string, number>; byModel: ReadonlySet<string>; said: readonly Heard[]; read: readonly Heard[]; sincePicture: number }
+
+export function knownAddresses(from?: Known): KnownAddresses {
   const seen = new Map<string, number>(from?.seen ?? []);
   const byModel = new Set<string>(from?.byModel ?? []);
+  const said = [...(from?.said ?? [])], read = [...(from?.read ?? [])];
+  let sincePicture = from?.sincePicture ?? Infinity;
   let n = seen.size ? Math.max(...seen.values()) + 1 : 0;
   const put = (a: string) => {
     seen.delete(a);
@@ -108,13 +150,23 @@ export function knownAddresses(from?: { seen: ReadonlyMap<string, number>; byMod
     if (seen.size > KNOWN_MAX) seen.delete(seen.keys().next().value!);
   };
   return {
-    add(text) { for (const a of addressesInText(text)) put(a); },
-    addResult(text) { for (const a of addressesInText(text)) if (!byModel.has(a)) put(a); },
-    wroteFirst(text) { for (const a of addressesInText(text)) if (!seen.has(a)) byModel.add(a); },
-    has: (a) => seen.has(a.toLowerCase()),
+    add(text) {
+      for (const a of addressesInText(text)) put(a);
+      said.push({ raw: text });
+      sincePicture += 1;
+    },
+    addResult(text) {
+      for (const a of addressesInText(text)) if (!byModel.has(a)) put(a);
+      read.push({ raw: text });
+    },
+    // An address nothing gave as written may still be spelled out in what he said or in what was read before it ("jane [at] acme.example").
+    wroteFirst(text) { for (const a of addressesInText(text)) if (!seen.has(a)) { if (spelledIn(said, a) || spelledIn(read, a)) put(a); else byModel.add(a); } },
+    picture() { sincePicture = 0; },
+    get pictured() { return sincePicture <= PICTURE_TURNS; },
+    has: (a) => seen.has(a.toLowerCase()) || spelledIn(said, a),
     newest: (max) => [...seen.keys()].reverse().slice(0, max),
     list: () => [...seen.keys()],
-    fork: () => knownAddresses({ seen, byModel }),
+    fork: () => knownAddresses({ seen, byModel, said, read, sincePicture }),
   };
 }
 
@@ -122,34 +174,52 @@ export function knownAddresses(from?: { seen: ReadonlyMap<string, number>; byMod
 export type ResultSource = (toolName: string | undefined) => boolean;
 
 /**
- * The addresses a conversation can trace, read in order (E-256): his own messages add theirs; an assistant message or
- * call marks what it wrote first as the model's; a successful result of a tool that reads the world (`fromWorld`) adds
- * what the model did not write first; IMPEX's own notes add only the addresses a compaction summary carries forward.
- * Failed calls, refusals, plan echoes and sub-agent reports add nothing.
+ * What IMPEX asked him to confirm: the question that ends its message, with the sentence before it when the question only
+ * asks whether that is right. "I could not trace x@y.z. Shall I look it up?" asks nothing about the address.
  */
-export function traceAddresses(messages: ReadonlyArray<{ role: string; text: string; internal?: boolean; isError?: boolean; toolCallId?: string; toolCalls?: ReadonlyArray<{ id: string; name: string; input: unknown }>; addresses?: readonly string[] }>, fromWorld: ResultSource, into: KnownAddresses = knownAddresses()): KnownAddresses {
+function askedAbout(text: string): string {
+  const parts = text.trim().slice(-600).split(/(?<=[.!?])\s+|\n+/), question = parts.at(-1) ?? "";
+  if (!/\?["'”’)]*$/.test(question)) return "";
+  return !question.includes("@") && /\b(?:right|correct|confirm)\b/i.test(question) ? parts.at(-2) ?? "" : question;
+}
+
+/**
+ * The addresses a conversation can trace, read in order (E-256): his own messages add theirs, and his yes to a question
+ * the address stands in; an assistant message or call marks what it wrote first as the model's; a successful result of a
+ * tool that reads the world (`fromWorld`) adds what the model did not write first; IMPEX's own notes add only the
+ * addresses a compaction summary carries forward. Failed calls, refusals, plan echoes and sub-agent reports add nothing.
+ */
+export function traceAddresses(messages: ReadonlyArray<{ role: string; text: string; internal?: boolean; isError?: boolean; toolCallId?: string; toolCalls?: ReadonlyArray<{ id: string; name: string; input: unknown }>; addresses?: readonly string[]; images?: readonly ImagePart[] }>, fromWorld: ResultSource, into: KnownAddresses = knownAddresses()): KnownAddresses {
   const calledAs = new Map<string, string>();
+  let asked = "";
   for (const m of messages) {
     if (m.role === "assistant") {
       into.wroteFirst(m.text);
+      if (m.text.trim()) asked = askedAbout(m.text);
       for (const c of m.toolCalls ?? []) {
         calledAs.set(c.id, c.name);
-        into.wroteFirst(JSON.stringify(c.input ?? ""));
+        into.wroteFirst(textOf(c.input));
       }
     } else if (m.role === "user") {
-      if (!m.internal) into.add(m.text);
-      else for (const a of m.addresses ?? []) into.add(a);
+      if (m.internal) for (const a of m.addresses ?? []) into.add(a);
+      else {
+        into.add(m.text);
+        if (asked && confirms(m.text)) into.add(asked);
+        if (m.text.includes(IMAGE_GONE)) into.picture();
+        asked = "";
+      }
     } else if (m.role === "tool" && !m.isError && fromWorld(calledAs.get(m.toolCallId ?? ""))) into.addResult(m.text);
+    if (m.images?.length) into.picture();
   }
   return into;
 }
 
-/** Why this call is refused because a recipient appears nowhere the task can trace, or undefined: it may run. */
-export function inventedRecipient(tool: { name: string; contained?: boolean }, input: unknown, risk: Risk, known: KnownAddresses, people?: PeopleBook): string | undefined {
+/** Why this call is refused, or asked about, because a recipient appears nowhere the task can trace; undefined: it may run. */
+export function inventedRecipient(tool: { name: string; contained?: boolean; keepsText?: boolean }, input: unknown, risk: Risk, known: KnownAddresses, people?: PeopleBook): { decision: "ask" | "deny"; reason: string } | undefined {
   // Read-only, or a change that stays inside a sandboxed workspace (a site's sample contact address, ADR-0093): nothing
   // reaches anyone.
   if (risk === "read_only" || (tool.contained && risk === "reversible")) return undefined;
-  const to = outgoingAddresses(input);
+  const to = [...new Set([...outgoingAddresses(input), ...(tool.keepsText ? addressesInText(textOf(input)) : [])])];
   if (!to.length) return undefined;
   let own: readonly string[] = [];
   let saved: readonly string[] = [];
@@ -157,8 +227,14 @@ export function inventedRecipient(tool: { name: string; contained?: boolean }, i
   const traced = (a: string) => known.has(a) || own.includes(a) || saved.includes(a);
   const missing = to.filter((a) => !traced(a));
   if (!missing.length) return undefined;
+  // He photographed a business card or a flyer and the model read the address off it (E-1487). Keeping it is what he asked
+  // for and reaches nobody; before anything goes there he looks at it once.
+  if (known.pictured) {
+    return risk === "reversible" ? undefined
+      : { decision: "ask", reason: `${missing.join(", ")} ${missing.length === 1 ? "was" : "were"} read from a picture, so check that it is right before anything goes there.` };
+  }
   const candidates = [...new Set([...known.newest(8), ...own])].filter((a) => !missing.includes(a)).slice(0, 10);
-  return `Refused: ${tool.name} was not run because ${missing.join(", ")} appears nowhere in Michael's words, in what this task read, in his contacts or among his own addresses, so it may be invented (E-256). Never guess an email address. ${candidates.length ? `Addresses this task does know: ${candidates.join(", ")}. Use one of them if it belongs to the person you mean; otherwise` : "Look the person up (contact_find, email_search) or"} say plainly whose address is missing. Nothing was drafted or sent.`;
+  return { decision: "deny", reason: `Refused: ${tool.name} was not run because ${missing.join(", ")} appears nowhere in Michael's words, in what this task read, in his contacts or among his own addresses, so it may be invented (E-256). Never guess an email address. ${candidates.length ? `Addresses this task does know: ${candidates.join(", ")}. Use one of them if it belongs to the person you mean; otherwise` : "Look the person up (contact_find, email_search) or"} say plainly whose address is missing. Nothing was saved, drafted or sent.` };
 }
 
 /** The addresses his saved contact for this name holds, outside-text ones left out; empty: the name is not a known contact. */

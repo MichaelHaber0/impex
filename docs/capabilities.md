@@ -184,6 +184,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   invitation goes only to addresses the task can trace (his words, results of tools that ran, his contacts, his own
   addresses; never the model's own text); "send me"/"cc me" bind to `IMPEX_OWNER_EMAILS` and the Gmail accounts, a name to
   his saved contact, and contact data written after outside text is marked as such. Mocked only (E-907 lists the limits).
+  An address he says aloud, writes with spaces or confirms with "yes" counts; one read off his photo of a card may be saved
+  and is asked about once before a mail goes there; notes, lists, reminders and goals keep no address nobody gave (E-907, E-1487).
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up

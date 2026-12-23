@@ -39,6 +39,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       "Schedule a task for IMPEX to run on its own later (once or repeating); the result is sent to Michael in the IMPEX window and via phone notifications. " +
       "Use it for reminders and recurring reports. A reminder ALWAYS uses message (the words to send) and, for \"in N minutes\", in_seconds. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
     risk: "reversible", // not granted: creating future autonomous work always asks
+    keepsText: true,
     input,
     async run({ objective: given, message, in_seconds, at, repeat = "none", every_minutes, quiet, cron, trigger }, ctx) {
       if (!given && !message) throw new Error("Give message (the words of a reminder) or objective (what to do).");

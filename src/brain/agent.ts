@@ -9,7 +9,7 @@ import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
+import { outgoingAddresses, traceAddresses, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, saysPrivate, taskHoldsPrivate } from "../models/private-data.ts";
@@ -33,6 +33,7 @@ import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
 import { quotedNote, repliedTo, type Quoted } from "../shared/quoted.ts";
+import { IMAGE_GONE } from "../shared/pictures.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
 import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
 
@@ -272,7 +273,6 @@ function pairUp(messages: ChatMessage[]): ChatMessage[] {
   return out;
 }
 
-export const IMAGE_GONE = "[A picture was attached here at the time; it is no longer available.]";
 const MAX_LIVE_IMAGES = 2; // pictures are expensive: only the newest stay in front of the model
 
 const dropImage = (m: ChatMessage): ChatMessage => {
@@ -803,9 +803,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // sub-agent's report never make an address known. An unattended run's objective is IMPEX's own text (a goal's notes,
   // a reminder): only the request it carries counts as his words.
   const fromWorld = (name: string | undefined) => { const t = name ? opts.tools.get(name) : undefined; return Boolean(t && !t.modelWrittenOutput); };
-  const traceBase = traceAddresses(opts.traceFrom ?? history, fromWorld);
+  // Last his message with its pictures, after the question he answers when he replied to one inline.
+  const his = [...repliedTo(opts.quoted).slice(-1).map((text) => ({ role: "assistant", text })), { role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const traceBase = traceAddresses([...(opts.traceFrom ?? history), ...(opts.unattended ? [] : his)], fromWorld);
   traceBase.addResult(opts.system);
-  traceBase.add(opts.unattended ? opts.traceWords ?? "" : objective);
+  if (opts.unattended) traceBase.add(opts.traceWords ?? "");
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
@@ -1539,6 +1541,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
+              // He saw whom it goes to and said yes: he is not asked about the same address again in this task (E-1487).
+              if (valid.ok) traceBase.add(outgoingAddresses(valid.input).join("\n"));
               if (risk !== "read_only") checkpoint(call);
               ran = true;
               result = await opts.tools.execute(call, toolCtx);

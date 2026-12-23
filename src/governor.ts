@@ -17,7 +17,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized" | "keepsText">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -118,10 +118,10 @@ export function checkTool(
     risk = "consequential";
   }
   // E-256 (ADR-0280): an address nobody gave is not a question for Michael and no grant, consent or autonomy level covers
-  // it: the call is refused and the model is told which addresses the task does know.
+  // it: the call is refused and the model is told which addresses the task does know. One read off his picture is one (E-1487).
   if (ctx.knownAddresses && ctx.input !== undefined) {
     const invented = inventedRecipient(tool, ctx.input, risk, ctx.knownAddresses, ctx.people);
-    if (invented) return { decision: "deny", reason: invented };
+    if (invented) return invented;
   }
   const full = ctx.autonomy === "full";
   if (!full && ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {

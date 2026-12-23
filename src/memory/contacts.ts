@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { addressSpelledIn } from "../shared/address.ts";
 import { sameNumber, writtenNumber } from "../shared/phone-number.ts";
 
 export interface Contact {
@@ -219,12 +220,13 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     risk: "reversible",
     group: CONTACTS_GROUP,
     privateOutput: true,
+    keepsText: true,
     input: saveInput,
     async run(i, ctx) {
       // A mark from outside text goes only when his own words in this task give the address or number (review 2026-12-16).
       const origin = currentTaskOrigin();
       const confirmed = origin ? [
-        ...(i.emails ?? []).filter((e) => origin.said.some((t) => t.toLowerCase().includes(e.trim().toLowerCase()))),
+        ...(i.emails ?? []).filter((e) => origin.said.some((t) => addressSpelledIn(t, e.trim()))),
         ...(i.phones ?? []).filter((n) => writtenNumber(n, origin.said)),
       ] : undefined;
       const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}) });
@@ -258,6 +260,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     risk: "reversible",
     group: CONTACTS_GROUP,
     privateOutput: true,
+    keepsText: true,
     input: noteInput,
     async run({ who: w, note: text, contacted_by }, ctx) {
       const c = store.note(must(w).id, text, contacted_by ? { how: contacted_by, about: text.slice(0, 200) } : undefined, ctx.tainted === true);
