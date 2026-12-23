@@ -7,6 +7,7 @@ import { fitting, fold, wordsIn } from "../shared/passages.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import type { KeptFile, Tenant } from "./tenant-store.ts";
+import { ASKS_TO_DELETE, deletions } from "./told.ts";
 import type { WebTurn } from "./web.ts";
 
 /** The newest files of a conversation, the most text kept of each, and for how long. */
@@ -63,17 +64,12 @@ const readInput = z.object({
   part: z.number().int().min(1).max(50).optional().describe("For a long file read from start to end: 2 is the next part."),
 }).strict();
 const forgetInput = z.object({ name: z.string().trim().min(1).max(120) }).strict();
-/** The user's own words ask to have something deleted. */
-export const ASKS_TO_DELETE = /\b(?:delete|forget|remove|erase|clear|trash|get rid|borra\w*|elimina\w*|olvida\w*|supprime\w*|oublie\w*|l[öo]sch\w*|vergiss)\b/i;
 
-/** The file itself is to go, not something in it: "delete that file", but not "remove the second paragraph of my essay" (E-1782). */
+/** The file itself is to go, not something in it: "delete that file", but not "remove the second paragraph of my essay" (E-1782); and IMPEX is to do it, not "ask hr to delete my cv" (E-1880). */
 const TEXT_OF = /\b(?:copy|text|scan|version|files?|pdf|document|contents?)\s+of\b/gi, FROM_HERE = /\b(?:from|in|on)\s+(?:here|there|earlier|before|today|yesterday|last\s+\w+|(?:your|this|the|our)\s+(?:chat|memory|notes|side|system|servers?|storage|morning))\b/gi;
 const IN_IT = /\b(?:of|from|in|inside|within|on|out|off|del?|du|des|vo[nm]|aus|im|dans|en)\b|\b(?:paragraph|section|sentence|line|page|part|word|title|heading|clause|row|column|table|chapter|bullet|point|name|date|number|intro\w*|conclusion|ending|beginning|typo|mistake)s?\b/i;
 export function asksToDeleteFile(words: string): boolean {
-  return words.split(/[.!?;\n]+|,\s+|\b(?:and|then|but|y|et|und)\b/i).some((part) => {
-    const verb = ASKS_TO_DELETE.exec(part);
-    return Boolean(verb) && !IN_IT.test(part.slice(verb!.index + verb![0].length).replace(/^\s*of\b/i, "").replace(TEXT_OF, "").replace(FROM_HERE, ""));
-  });
+  return deletions(words).some((d) => d.who !== "others" && !IN_IT.test(d.what.replace(/^(?:get rid of|\S+)/i, "").replace(TEXT_OF, "").replace(FROM_HERE, "")));
 }
 const ANY_FILE = /^(?:(?:the|that|this|my|your|a|only|last)\s+)*(?:files?|documents?|docs?|pdfs?|spreadsheets?|sheets?|attachments?|text|it|that|this)$/i;
 
@@ -108,7 +104,7 @@ export function keptFileTools(o: { tenant: Tenant; conversation: string; web: We
       async run({ name }) {
         // Text in a file or on a page must not be able to delete another one.
         if (!ASKS_TO_DELETE.test(o.userText)) throw new NotAttempted("Not deleted: only the user can ask for that.");
-        if (!asksToDeleteFile(o.userText)) throw new NotAttempted("Not deleted: they ask for something in a file to go, not for the file. Read it with read_file, then make the changed file under its name. If they do mean the file itself, ask.");
+        if (!asksToDeleteFile(o.userText)) throw new NotAttempted("Not deleted: they ask for something in a file to go, or for somebody else to delete it, not for the file here. To change it, read it with read_file, then make the changed file under its name. If they do mean the file itself, ask.");
         const f = pick(name, true);
         o.tenant.forgetFile(f.id);
         return `Deleted “${plainName(f.name)}”. I can't open it any more.`;

@@ -7,9 +7,9 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { aside } from "./closing.ts";
-import { ASKS_TO_DELETE } from "./kept-files.ts";
 import { like, SHORT } from "./own-words.ts";
 import type { Tenant } from "./tenant-store.ts";
+import { ASKS_TO_DELETE, deletions, type Deletion } from "./told.ts";
 
 /** How the request and the answer are kept in the chat: what was deleted must not come back through them. */
 export const ASKED = "(The user asked IMPEX to forget something it knew.)", DONE = "I deleted what you asked me to forget.";
@@ -22,6 +22,8 @@ const EMPTY = new Set(("a an and all also am any anything are as at be been but 
   + "really remember remembered remove rid said saved say she so some something stored stuff tell that thats the their them then there these they thing things this those thx thanks to told trash u up ur us user users was we were "
   + "what whatever when where which who wipe with would you your yours").split(" "));
 const named = (t: string): string[] => [...new Set((t.normalize("NFKC").toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => SHORT[w] ?? w))].filter((w) => !EMPTY.has(w) && (w.length > 1 || /\d/.test(w)));
+/** The same with "name" in it, for "all but my name". */
+const content = (t: string): string[] => [...named(t), ...(/\bname\b/i.test(t) ? ["name"] : [])];
 /** How much of `a` is said in `b`, from 0 to 1. */
 const within = (a: readonly string[], b: readonly string[]): number => (a.length ? a.filter((w) => b.some((x) => like(x, w))).length / a.length : 0);
 const ENOUGH = 0.6;
@@ -61,23 +63,59 @@ const NEVER_MIND = /\bforget\s+(?:it\b|about\s+(?!me\b|my\b|myself\b)\p{L})/iu;
 /** "Don't forget ...", and a question about deleting. */
 const KEEP = /\b(?:do not|don'?t|never|didn'?t|did you|won'?t)\s+(?:you\s+)?(?:ever\s+)?(?:forget|delete|erase|remove)\b/i;
 const ASKS_ABOUT_IT = /^\W*(?:how|is it|is there|are|do you|does|will|when|where|why|can i|could i|should i|what (?:if|happens))\b/i;
-/** How much the person's own words ask to have deleted. `before`: their message before this one and IMPEX's answer to it. */
-export function scopeOf(text: string, before: readonly (string | undefined)[] = []): "everything" | "unclear" | "chats" | "chat" | "never mind" | "part" {
-  if (!PART_OF_IT.test(text)) {
-    const rest = text.replace(ALL, "");
-    if (WHOLE.test(rest)) return "everything";
-    if (rest !== text) return ABOUT_THEM.test(before[0] ?? "") || NAMED_IT.test(before[1] ?? "") ? "everything" : "unclear";
-    if (CHATS.test(text)) return "chats";
-    if (CHAT.test(text)) return "chat";
-  }
-  return NEVER_MIND.test(text) ? "never mind" : "part";
+/** "Forget everything" with nothing more said. */
+const BARE = /^(?:forget|vergiss|olvida\p{L}*|oublie\p{L}*)\s+(?:everything|alles|todo|tout)$/iu;
+/** Much, and not said of what, or not all of it: "forget everything we talked about", "forget all I told you", "delete my notes", "clear memory", and "delete it" after a word about their data. */
+const MUCH = /^(?:get rid of|\p{L}+)\s+(?:everything\b|all\s+(?:(?:the|of the|those)\s+(?:things?|stuff)\s+)?(?:that\s+)?(?:i|we)\b|(?:(?:all|of|my|the|these|those|saved|any)\s+)*(?:notes|memory|memories)(?:\s+(?:you|u)\b|$))/iu, IT = /^(?:get rid of|\p{L}+)\s+(?:it|this|that|them|those|these)$/iu;
+/** "Clear chat"; and "delete your data on me", or "delete my data" in three more languages. */
+const THIS_CHAT = /^(?:clear|delete|erase|wipe)\s+(?:chat|conversation|messages|(?:chat )?history)$/i;
+const MY_DATA = /^(?:get rid of|\p{L}+)\s+(?:(?:all|any|of)\s+)*your\s+(?:data|info(?:rmation)?|records?|files?)\s+(?:on|about|of|for)\s+(?:me|us)$|^(?:borra|elimina)\p{L}*\s+(?:todos\s+)?mis\s+datos(?:\s+personales)?$|^(?:efface|supprime)\p{L}*\s+(?:toutes\s+)?mes\s+donn[ée]es(?:\s+personnelles)?$|^l[öo]sch\p{L}*\s+(?:alle\s+)?meine\s+(?:pers[öo]nlichen\s+)?daten$/iu;
+/** "Your memory of my sister". */
+const OF_WHAT = /\b(?:memory|memories|notes?|data|info(?:rmation)?|messages|records?)\s+of\s+(?!me\b|us\b|mine\b)\p{L}/iu;
+/** Some of it is to stay: "everything else", "but not my name". What stays stands after it. */
+const STAYS = /\b(?:except|besides|apart from|other than|aside from|unless|(?<!\bor )else|the rest|leave(?! (?:me|us)\b)|not my)\b|(?<!\b(?:you|u|ya) )\bkeep\b/iu, BUT = /\b(?:but|only|just)\b/i;
+const SPARED = new RegExp(`${STAYS.source}|${BUT.source}`, "iu");
+/** Not now: "at midnight", "when I say goodbye", but "tell me when it's done" is nothing to wait for. */
+const LATER = /\s+(?:tomorrow|tonight|later|at (?:\d|noon\b|midnight\b)|in (?:an?|\d+|a few) (?:min|hour|day|week|month|year)|next (?:week|month|year)).*$/iu;
+const ON_CONDITION = /\b(?:if|once|whenever|unless|when(?! (?:(?:it|that|you|u|everything|all)(?:'?s|'?re| is| are| have| has)? )?(?:been )?(?:done|finished|completed?|gone|deleted|ready)\b))\b/i;
+/** Their IMPEX account goes with STOP, and a word of it is in many a note: "my account number at the gym". */
+const ACCOUNT = /\b(?:my|this|the|our)\s+(?:(?:whole|entire|impex)\s+)*account\b(?!\s+(?:number|no|name|password|pin|balance|details|manager|id)\b)/i;
+const TAKEN_BACK = /\b(?:wait|nvm|never ?mind|jk|kidding|joking)\b/i, ANEW = /\b(?:nvm|never ?mind|from scratch|let'?s|(?:start(?:ing)?|begin) (?:over|again|fresh|anew|new))\b/i;
+/** A text for somebody else, or one to be translated, may be what the order stands in; and who asks to see it first has not seen it yet. */
+const IN_A_TEXT = new RegExp(["\\b(?:translat\\w+|proofread|re(?:write|phrase|word)|paraphrase|summari[sz]e|grammar|lyrics?|poem|story|song|write|writing|draft|compose|(?:reply|respond|e-?mail|message|letter|text) (?:to|my|the|him|her|them)|say(?:s|ing)?|answer)\\b",
+  "\\b(?:tell|ask|asking|telling) (?!me\\b|you\\b|u\\b)\\p{L}+"].join("|"), "iu");
+const FIRST = /\b(?:tell|show|give|send|list|read|export|download)\b[^.!?\n]{0,40}\b(?:(?:everything|all|what)(?: of it| that)? (?:you|u|ya)\b|(?:all )?my (?:data|info\w*|notes)\b)/i;
+
+type Scope = "everything" | "unclear" | "chats" | "chat" | "some" | "never mind" | "part" | "untold";
+/** How much one part of the message asks to have deleted; "unclear" and "some" where the rest of it leaves that open. */
+function extent({ what: words, goesOn, asks, prior, next }: Deletion, before: readonly (string | undefined)[]): Scope {
+  const what = words.replace(LATER, ""), rest = what.replace(ALL, ""), all = rest !== what, bare = BARE.test(what), whole = WHOLE.test(rest) || MY_DATA.test(what), chat = CHAT.test(what) || THIS_CHAT.test(what), chats = CHATS.test(what);
+  const some = STAYS.test(what) || (PART_OF_IT.test(what) && BUT.test(what)), much = all || whole || chat || chats || MUCH.test(what) || (IT.test(what) && ABOUT_THEM.test(prior));
+  if (!some && (!much || PART_OF_IT.test(what) || OF_WHAT.test(what))) return NEVER_MIND.test(what) ? "never mind" : "part";
+  if (some || STAYS.test(prior) || STAYS.test(next) || BUT.test(next.slice(0, 80))) return TAKEN_BACK.test(next) ? "unclear" : "some";
+  if (asks || what !== words || TAKEN_BACK.test(next) || ON_CONDITION.test(`${what} ${next.slice(0, 80)}`) || IN_A_TEXT.test(prior) || IN_A_TEXT.test(next) || FIRST.test(prior)) return "unclear";
+  if (bare || all) return goesOn || ANEW.test(prior) || !(bare || ABOUT_THEM.test(before[0] ?? "") || NAMED_IT.test(before[1] ?? "")) ? "unclear" : "everything";
+  return whole ? "everything" : chats ? "chats" : chat ? "chat" : "unclear";
+}
+/**
+ * How much the person's own words tell IMPEX to delete. `before`: their message before this one and IMPEX's answer to it.
+ * More than one thing goes only by a part of the message that says so to IMPEX (told.ts, E-1880). `one`: the model names one
+ * thing, so of "clear this chat and forget my birthday" the birthday is meant.
+ */
+export function scopeOf(text: string, before: readonly (string | undefined)[] = [], one = false): Scope {
+  const all = deletions(text), told = all.filter((d) => d.who === "impex"), parts = told.length ? told : all.filter((d) => d.who === "open");
+  if (!parts.length) return "untold";
+  const scopes = parts.map((d) => extent(d, before)), most = (["everything", "unclear", "some", "chats", "chat"] as const).find((s) => scopes.includes(s));
+  if (!most) return scopes.includes("part") ? "part" : "never mind";
+  if (one && most !== "everything" && parts.some((d, i) => scopes[i] === "part" && named(d.what).length)) return "part";
+  return told.length ? most : "unclear";
 }
 const POINTS = /\b(?:that|this|those|these|them|it|all|what i|the (?:info|data|notes?|details|stuff)|last|eso|esto|[cç]a|cela|das|dies)\b/iu;
 /** Nothing else in the message: the answer needs no model. */
 export const onlyForgets = (text: string): boolean => text.length <= 160 && !/[?\n]|\b(?:and|then|also|but|y|et|und)\b|[,;.!]\s+\S/iu.test(text.replace("[Voice note]", "").trim());
 
 const input = z.object({ about: z.string().trim().min(2).max(500).optional().describe("What to forget, in the user's words (\"my birthday\"). Leave it out for everything.") }).strict();
-const quote = (all: readonly string[]) => `${all.slice(0, 5).map((x) => `“${x.length > 140 ? `${x.slice(0, 139).trimEnd()}…` : x}”`).join(", ")}${all.length > 5 ? ` and ${all.length - 5} more` : ""}`;
+const quote = (all: readonly string[], most = 5) => `${all.slice(0, most).map((x) => `“${x.length > 140 ? `${x.slice(0, 139).trimEnd()}…` : x}”`).join(", ")}${all.length > most ? ` and ${all.length - most} more` : ""}`;
 /** A text without spaces, signs and Markdown: a bubble is a piece of the message as it is stored. */
 const letters = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -109,24 +147,33 @@ export function forgetTool(o: {
   };
   return {
     name: "forget_memory",
-    description: "Delete what you know about the user, from your notes and from the stored chat, when they ask you to forget or delete it. Not for reminders, jobs or files.",
+    description: "Delete what you know about the user, from your notes and from the stored chat, when they tell you to forget or delete it. Not for reminders, jobs or files, and not for what someone else is to delete.",
     risk: "consequential", input,
     async run({ about }) {
-      if (!ASKS_TO_DELETE.test(userText) || KEEP.test(userText)) throw no("the user did not ask for that.");
-      if (ASKS_ABOUT_IT.test(userText)) throw no("they ask about it. Tell them that they can say “forget everything”, or “forget” and what.");
+      const all = deletions(userText), told = all.filter((d) => d.who === "impex"), asked = named(about ?? "");
+      if (!ASKS_TO_DELETE.test(userText) || (KEEP.test(userText) && !told.length)) throw no("the user did not ask for that.");
+      if (KEEP.test(userText)) throw no("they also say what you must not forget or delete. Ask them to write what goes in a message of its own.");
+      if (ASKS_ABOUT_IT.test(userText) && !told.length) throw no("they ask about it. Tell them that they can say “forget everything”, or “forget” and what.");
       if (o.tainted()) throw no("in a message where I read web pages or files I delete nothing. Ask the user to say it again on its own.");
-      const notes = tenant.allMemories(), scope = scopeOf(userText, o.before);
-      if (scope === "unclear") throw no("it is not clear what “all” is: what you two just talked about (reminders, jobs and files have tools of their own: cancel_reminder, cancel_job, forget_file), or everything you know about them. If the chat does not make it plain, ask them in one sentence, and say that “forget everything” deletes all your notes, our messages and their files.");
-      if (scope === "part" && REMINDER_ITSELF.test(userText)) throw no("reminders have a tool of their own: find it with list_reminders, then cancel_reminder.");
+      const notes = tenant.allMemories(), scope = scopeOf(userText, o.before, asked.length > 0);
+      if (scope === "untold") throw no("their words do not tell you to delete anything you know about them: someone else is to do that, or they say what happens. Do what they do ask for. Only if they may mean you, tell them that “forget everything” deletes all your notes, our messages and their files, and “forget” with a word of what deletes one thing.");
+      if (scope === "unclear") throw no("it is not clear that they want all you know about them gone. If it is about what you two just talked about (reminders, jobs and files have tools of their own: cancel_reminder, cancel_job, forget_file) or about a text they want written, do that. If they want to see it first, tell them what you know. Else ask them in one sentence, and say that “forget everything” deletes all your notes, our messages and their files.");
+      const orders = (told.length ? told : all.filter((d) => d.who === "open")).map((d) => d.what), ours = orders.filter((x) => !REMINDER_ITSELF.test(x));
+      if (scope === "part" && !ours.length) throw no("reminders have a tool of their own: find it with list_reminders, then cancel_reminder.");
+      if (scope === "part" && ours.every((x) => ACCOUNT.test(x))) throw no("an account is not a note. If they mean the one with you: they text STOP in capitals, which disconnects them and deletes all their data here. Tell them that in one sentence.");
+      if (scope === "some") {
+        const kept = content(userText.slice(userText.search(SPARED))), spared = content(about ?? "").some((w) => kept.some((x) => like(x, w)));
+        if (!asked.length || spared || SPARED.test(about!)) throw no(`they want some of it to stay.${notes.length ? ` My notes: ${quote(notes.map((m) => m.text), 20)}. Call once for each one that goes, with \`about\` set to its exact words, or ask them.` : " I have no notes about them."}`);
+      }
       if (scope === "everything" || scope === "chat" || scope === "chats") {
-        const all = scope === "everything", others = scope === "chat" && tenant.conversations().length > 1, zone = all && o.zone(), { files } = tenant.eraseAll(all, others ? forgot.conversation : undefined);
-        const kept = [...(all || !notes.length ? [] : [`my ${count(notes.length, "note")} about you (say “forget everything” for that too)`]), ...(others ? ["your other chats"] : []), ...o.stays()];
-        const gone = [...(all && notes.length ? [`my ${count(notes.length, "note")} about you`] : []), `my copy of our messages${others ? " in this chat" : ""}`, ...(files ? [`the text of ${count(files, "file")}`] : []), ...(zone ? ["your time zone"] : [])];
+        const every = scope === "everything", others = scope === "chat" && tenant.conversations().length > 1, zone = every && o.zone(), { files } = tenant.eraseAll(every, others ? forgot.conversation : undefined);
+        const kept = [...(every || !notes.length ? [] : [`my ${count(notes.length, "note")} about you (say “forget everything” for that too)`]), ...(others ? ["your other chats"] : []), ...o.stays()];
+        const gone = [...(every && notes.length ? [`my ${count(notes.length, "note")} about you`] : []), `my copy of our messages${others ? " in this chat" : ""}`, ...(files ? [`the text of ${count(files, "file")}`] : []), ...(zone ? ["your time zone"] : [])];
         return done(`Deleted: ${list(gone)}.${kept.length ? ` Still here: ${list(kept)}.` : ""}`, () => true);
       }
       if (scope === "never mind") throw no("they most likely mean “never mind”. If they want something deleted from your notes, ask what.");
       const messages = tenant.allMessages().filter((m) => m.id !== forgot.mine), theirs = messages.filter((m) => m.role === "user");
-      const asked = named(about ?? ""), words = asked.length ? asked : named(userText);
+      const own = named(ours.join(" ")), words = asked.length ? asked : own.length ? own : named(userText);
       let hit = notes, facts: string[][] = [], gone = new Set<number>();
       if (words.length) {
         const exact = notes.filter((m) => about?.toLowerCase().includes(m.text.toLowerCase()));
