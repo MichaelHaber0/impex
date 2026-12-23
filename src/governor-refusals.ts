@@ -4,6 +4,7 @@
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
 import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, sendWordNames, type Addressee } from "./governor-asked.ts";
 import { addressesInText, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import { mayCarryOut } from "./tools/builtin/exfil.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
@@ -51,6 +52,35 @@ function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array
   return out;
 }
 
+/** Tools that hand a whole job to Michael's other machine, where its text stands for his own message. */
+const HANDS_OVER: ReadonlySet<string> = new Set(["pc_do", "cloud_do"]);
+const LINK = /https?:\/\/[^\s"'<>)\]]*[^\s"'<>)\].,;:!?]/gi;
+/** "have my pc email Bob", "tell the server to delete it", "from my computer send it": the machine is not whom he asks about. */
+const THE_MACHINE = /\b(?:(?:have|make|let|get|tell|ask|use|on|from|with|using|via|through)\s+)?(?:my|the|your)\s+(?:pc|computer|laptop|desktop|cloud server|cloud|server)\b(?:\s+to\b)?/gi;
+
+/**
+ * Nothing on the other machine compares a job with what he really wrote (E-1691), so after outside text it may ask for a
+ * send, a deletion, a purchase, an upload or a link that carries data only as far as his own words do. A send is held to
+ * the people he named, by the rule for email_send.
+ */
+function jobBeyondHisWords(job: string, userText: string, knownUrls: ReadonlySet<string>, people?: PeopleBook): string | undefined {
+  const words = userText.toLowerCase();
+  const his = userText.replace(THE_MACHINE, ", ");
+  const sends = (t: string) => askedToSend(t) || addressedSend(t).length > 0;
+  if (sends(job)) {
+    if (!sends(his)) return `it would ${SEND}`;
+    const digits = userText.replace(/\D+/g, "");
+    if (addressedSend(job).some((a) => a.kind === "phone" && !digits.includes(a.value))) return "it would send to someone his words do not name";
+    const to = addressesInText(job);
+    const why = to.length ? refusalAfterOutsideText({ name: "email_send", risk: "consequential" }, { to }, "consequential", his, knownUrls, people) : undefined;
+    if (why) return why;
+  }
+  if (askedFor(job, DELETE_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, DELETE_VERBS, ACTION_NOUN_NEXT)) return "it would delete or cancel something";
+  if (askedFor(job, SPEND_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, SPEND_VERBS, ACTION_NOUN_NEXT)) return "it would spend money";
+  if (/\b(upload|attach)\b/i.test(job) && !/\b(upload|attach|send|submit)\b/.test(words)) return "it would upload a file";
+  return (job.match(LINK) ?? []).some((url) => !words.includes(url.toLowerCase()) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined;
+}
+
 /** Why this call is refused at full access after outside text, or undefined: it runs. */
 export function refusalAfterOutsideText(
   tool: Pick<Tool<any>, "name" | "risk" | "interaction">,
@@ -76,6 +106,10 @@ export function refusalAfterOutsideText(
     if (DESCRIBED.has(key) || tool.interaction?.descriptive.some((d) => d.toLowerCase() === key)) {
       const unasked = [...text.matchAll(RISKY_WORD)].map((m) => m[1]!.toLowerCase()).find((w) => !said(words, w));
       if (unasked) return `it would ${unasked} something`;
+    }
+    if (DESCRIBED.has(key) && HANDS_OVER.has(tool.name) && !words.includes(text.toLowerCase())) {
+      const why = jobBeyondHisWords(text, userText, knownUrls, people);
+      if (why) return why;
     }
     // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed.
     if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !words.includes(text.trim().toLowerCase())) {

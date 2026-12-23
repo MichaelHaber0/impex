@@ -162,6 +162,8 @@ export interface TaskOptions {
   traceFrom?: ChatMessage[];
   /** An unattended run: the request it carries, whose addresses count as his words (its objective is IMPEX's own text). */
   traceWords?: string;
+  /** The request was written after outside text was read, by the task that handed it over (E-1691): this task starts marked. */
+  outside?: boolean;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -785,7 +787,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
-  let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
+  let tainted = opts.outside === true || continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   taintedNow = () => tainted;

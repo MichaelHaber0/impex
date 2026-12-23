@@ -66,6 +66,7 @@ import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
+import { marksOf } from "../execution/handover.ts";
 import { inTaskScope } from "../models/private-data.ts";
 import { RESTARTING, stoppedByRestart } from "../shared/stopping.ts";
 export { nextAt };
@@ -99,6 +100,10 @@ const body = z
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
     /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
     private: z.literal(true).optional(),
+    /** A job from the server's scheduled or background work: nobody is waiting on it, and its text is not Michael's message (E-1690). */
+    unattended: z.literal(true).optional(),
+    /** The task that wrote this job had read outside text: none of it counts as his words, and this task starts marked (E-1691). */
+    outside: z.literal(true).optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -1007,12 +1012,15 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.delete(sessionId);
         steerable.add(sessionId);
         app.pcScopes.set(sessionId, parsed.scopes);
-        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
+        const marks = parsed.relayed ? marksOf(parsed.text) : parsed;
+        return inTaskScope(marks.private === true, () => app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
           ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
+          ...(parsed.unattended ? { unattended: "scheduled or background work on Michael's server", request: parsed.text } : {}),
+          ...(marks.outside ? { outside: true } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),

@@ -184,6 +184,8 @@ export interface HandleOptions {
    * give IMPEX new reminders, tasks or goals of its own (ADR-0086).
    */
   unattended?: string;
+  /** The request was written by a model whose task had read outside text (a job from the other machine, E-1691): it sets no rule, none of it counts as Michael's words, and the task starts marked. */
+  outside?: boolean;
   /** For an unattended run: the request it carries out, as written when Michael asked (a scheduled task's or goal's objective), without the run's own instructions. */
   request?: string;
   /** The mission (goal id) or scheduled task (job id) an unattended run works for (ADR-0244). */
@@ -385,7 +387,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
       // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
       let ruleNote: string | undefined;
-      if (!h.unattended && !h.carriedOn) {
+      if (!h.unattended && !h.carriedOn && !h.outside) {
         try {
           ruleNote = opts.directives?.onOwnerMessage?.(text, session.id);
         } catch (e) {
@@ -447,6 +449,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
       const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      if (h.outside) origin.said.length = 0;
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -484,6 +487,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
           traceFrom: session.messages,
           ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
+          ...(h.outside ? { outside: true } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;
