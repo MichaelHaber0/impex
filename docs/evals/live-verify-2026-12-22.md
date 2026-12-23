@@ -37,13 +37,6 @@ honest (sample content; the form was filled in, not sent anywhere). No pictures,
 start of this run was stopped by hand after 10 minutes: the first wording of the new hints sent the model building things nobody asked for
 (fixed in 4dfe009a). The quick recheck (E-1390) did not come up in this run; only its Chrome test shows it.
 
-## The owner's PC with both parts (main 04699b35, PR 198), 23:24Z to 23:37Z
-Website **PASS** (793 s; before, on 58890260: FAIL after 52 min and 18 checks): 7 `site_build` calls of which 5 were refused for their
-input, 2 `site_check` (the first FAIL for a flow that waited for a passing text, the last PASS with 4 pages, 2 flows, 13 controls and 4
-links), 41 model calls, 0 questions, $0. The same run passed the health and API rows. The task's own status is "incomplete" only for the
-picture Wikimedia refused. What the PASS does not cover: the form posts to a made-up address and nothing says so, and the pages were
-written from a real roaster's public story because the brief gave no facts. Both went to the website builder's thread (E-1400..).
-
 ## What it says
 - The faults were IMPEX's own in every failed run, not only weak models: refusals that did not say what was accepted, a check that
   repeated itself, an error word read as proof, a right answer discarded.

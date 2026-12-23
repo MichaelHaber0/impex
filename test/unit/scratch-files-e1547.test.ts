@@ -138,7 +138,11 @@ test("E-1547: a leftover that was changed but not surely emptied before it was r
 
 test("E-1547: what appears while the command waits may be somebody else's", bash, async (t) => {
   const { run, T } = setting(t);
-  const theirs = (n: string) => setTimeout(() => fs.appendFileSync(path.join(T, n), "their text\n"), 250);
+  // Not before the command has emptied the file: on a slow computer the shell itself starts late.
+  const theirs = (n: string) => {
+    const file = path.join(T, n), old = (): boolean => fs.existsSync(file) && fs.statSync(file).size > 0;
+    const look = setInterval(() => { if (old()) return; clearInterval(look); fs.appendFileSync(file, "their text\n"); }, 100);
+  };
   fs.writeFileSync(path.join(T, "b"), "old text\n");
   for (const [n, command] of [["a", "sleep 0.8; cat @"], ["b", ": > @; sleep 0.8; cat @"], ["c", "until [ -s @ ]; do sleep 0.1; done; cat @"], ["d", "[ -f @ ] || sleep 0.8; cat @"], ["e", `node -e "setTimeout(() => console.log(require('fs').readFileSync('@', 'utf8')), 800)"`]] as const) {
     theirs(n);

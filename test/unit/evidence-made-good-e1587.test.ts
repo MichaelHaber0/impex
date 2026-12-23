@@ -74,6 +74,9 @@ test("E-1587: a refused call that nothing put right is still said", async () => 
   assert.match(r.text, /write_code failed/);
 });
 
+/** `<<` starts a text in bash, `@'` one in PowerShell; the other shell cannot run such a line at all. */
+const runsHere = (command: string): boolean => !(process.platform === "win32" ? /<<|\(false\)/ : /@['"]\n/).test(command);
+
 test("E-1588: a file that a file tool could not write, and a command then wrote, is written", () => {
   const file = "/home/u/workspace/logstat/test/cli.test.js";
   const exists = failed("write_code", { path: file, content: "new" }, `Tool write_code failed: ${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
@@ -81,6 +84,7 @@ test("E-1588: a file that a file tool could not write, and a command then wrote,
     `cat > ${file} << 'TEST'\nconst test = require('node:test');\nTEST`,
     "cd /home/u/workspace/logstat && cat > test/cli.test.js <<'EOF'\nx\nEOF\nnode --test 2>&1 | tail -5",
     `echo "x" >> "${file}"`,
+    "cd /home/u/workspace/logstat; echo x > test/cli.test.js",
     `printf 'x' | tee ${file}`,
     `sed -i 's/a/b/' ${file}`,
     "cp /home/u/workspace/draft.js /home/u/workspace/logstat/test/cli.test.js",
@@ -91,12 +95,14 @@ test("E-1588: a file that a file tool could not write, and a command then wrote,
     `mkdir -p /home/u/workspace/logstat/test && cat > ${file} <<'EOF'\nx\nEOF\nnode --test ${file} 2>&1 | tail -5 || true`,
     `cp -t /home/u/workspace/logstat/test drafts/cli.test.js`,
     `perl -pi -e 's/a/b/' ${file}`,
+    `@'\nit's x\n'@ | Set-Content ${file}`,
+    `Set-Content ${file} @"\nx > y.js\n"@; node --test ${file}`,
   ];
-  for (const command of wrote) assert.deepEqual(unsettledActions([exists, sh(command)]), [], command);
-  assert.deepEqual(unsettledActions([exists, step("run_command", { command: wrote[0] }, { risk: "consequential" })]), [], "run_command too");
+  for (const command of wrote.filter(runsHere)) assert.deepEqual(unsettledActions([exists, sh(command)]), [], command);
+  assert.deepEqual(unsettledActions([exists, step("run_command", { command: wrote[2] }, { risk: "consequential" })]), [], "run_command too");
   // An edit whose text was not found, and a write outside the code tools, are the same kind of failure.
   assert.deepEqual(unsettledActions([failed("edit_code", { path: file, old_text: "a", new_text: "b" }, "Tool edit_code failed: old_text was not found"), sh(wrote[4]!)]), []);
-  assert.deepEqual(unsettledActions([failed("write_file", { path: file, content: "a" }, "Tool write_file failed: EBUSY"), sh(wrote[0]!)]), []);
+  assert.deepEqual(unsettledActions([failed("write_file", { path: file, content: "a" }, "Tool write_file failed: EBUSY"), sh(wrote[2]!)]), []);
 });
 
 test("E-1588: a command that did not write that very file settles nothing", () => {
@@ -108,12 +114,12 @@ test("E-1588: a command that did not write that very file settles nothing", () =
     `cat > /home/u/notes.md <<'EOF'\nthen run: cat > ${file}\nEOF`, `echo "cat > ${file}"`, `# cat > ${file}`,
     `(cd /home/u/workspace/logstat/test && ls); cat > cli.test.js <<'EOF'\nx\nEOF`, `cd "$SOMEWHERE" && cat > cli.test.js <<'EOF'\nx\nEOF`, `test -d /home/u/x && cd /home/u/workspace/logstat/test; cat > cli.test.js <<'EOF'\nx\nEOF`,
     `test -f ${file} || echo x > ${file}`, `test -f /home/u/x && echo x > ${file}; echo done`, `if [ -d x ]; then echo x > ${file}; fi`, `(false) && { echo x > ${file}; }; true`,
-    `perl -MList::Util=sum -ne 'print' ${file}`, `cat < ${file} > /dev/null`, `node ${file} 2>>${file}.log`,
+    `@'\nthen run: Set-Content ${file}\n'@ | Set-Content /home/u/notes.md`, `perl -MList::Util=sum -ne 'print' ${file}`, `cat < ${file} > /dev/null`, `node ${file} 2>>${file}.log`,
   ];
-  for (const command of others) assert.equal(unsettledActions([exists, sh(command)]).length, 1, command);
-  const write = `cat > ${file} <<'EOF'\nx\nEOF`;
+  for (const command of others.filter(runsHere)) assert.equal(unsettledActions([exists, sh(command)]).length, 1, command);
+  const write = `echo x > ${file}`;
   assert.deepEqual(unsettledActions([exists, sh(write, { ok: false, output: "exit code 1" })]).map((u) => u.tool), ["write_code", "shell"], "a command that failed");
-  assert.equal(unsettledActions([exists, sh(`cd /home/u/workspace/logstat/test && cat > cli.test.js <<'EOF'\nx\nEOF\nls`, { output: "exit code 0\nsh: 1: cd: can't cd to /home/u/workspace/logstat/test: No such file or directory" })]).length, 1, "it says that it failed");
+  assert.equal(unsettledActions([exists, sh("cd /home/u/workspace/logstat/test && echo x > cli.test.js; ls", { output: "exit code 0\nsh: 1: cd: can't cd to /home/u/workspace/logstat/test: No such file or directory" })]).length, 1, "it says that it failed");
   assert.equal(unsettledActions([sh(write), exists]).length, 1, "a command before it");
   assert.equal(unsettledActions([{ ...exists, denied: true }, sh(write)])[0]?.state, "refused", "a change that was not allowed stays refused");
   assert.equal(unsettledActions([{ ...exists, unknown: true }, sh(write)])[0]?.state, "unknown", "one that may have happened stays");
