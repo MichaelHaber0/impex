@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acceptanceVerdict, checklistItems, discoverDocs, diskReaders, mergeDocs, parseAudit, reopen, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
+import { acceptanceVerdict, checklistItems, auditVerdict, discoverDocs, diskReaders, mergeDocs, reopen, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -123,9 +123,10 @@ test("a checklist written by a shell command is found by its change time, and a 
 
 test("audit lines are parsed and only the named ticked items are reopened", () => {
   const reply = "I checked.\nFAIL: Settings menu with audio volume - no settings code in src\n* FAIL: Fullscreen toggle\nAUDIT: 2 failed of 3";
-  assert.deepEqual(parseAudit(reply), ["Settings menu with audio volume", "Fullscreen toggle"]);
+  const failed = auditVerdict(reply)!.failed.map((f) => f.item);
+  assert.deepEqual(failed, ["Settings menu with audio volume", "Fullscreen toggle"]);
   const text = "## Acceptance\n- [x] Settings menu with audio volume (verified)\n- [x] Pause menu\n- [x] Fullscreen toggle\n";
-  const r = reopen(text, parseAudit(reply));
+  const r = reopen(text, failed);
   assert.equal(r.reopened, 2);
   assert.equal(r.text, "## Acceptance\n- [ ] Settings menu with audio volume (verified)\n- [x] Pause menu\n- [ ] Fullscreen toggle\n");
 });

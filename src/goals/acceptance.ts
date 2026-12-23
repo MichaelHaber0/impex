@@ -99,7 +99,7 @@ export function briefFiles(objective: string, wrote: readonly string[], exists: 
 }
 const baseName = (p: string): string => p.split(/[\\/]/).at(-1)!.toLowerCase();
 
-export interface Verdict { ok: boolean; reason?: string; /** When ok: the checklist files (as named) the verdict rests on. */ checklists?: string[] }
+export interface Verdict { ok: boolean; reason?: string; /** When ok: the checklist files (as named) the verdict rests on, and the items in them. */ checklists?: string[]; items?: string[] }
 
 export interface GateInput {
   objective: string;
@@ -137,7 +137,7 @@ export function acceptanceVerdict(g: GateInput): Verdict {
       return { ok: false, reason: `Your acceptance checklist has ${items.length} items but ${s} lists about ${units} separate requirements. Give every requirement of ${s} its own "- [ ]" line (features, quality, packaging, delivery), in its own words, then verify each with a tool.` };
     }
   }
-  return { ok: true, checklists: [...new Set(items.map((i) => i.file))] };
+  return { ok: true, checklists: [...new Set(items.map((i) => i.file))], items: items.map((i) => i.text) };
 }
 
 /** A checklist must have at least this share of the specification's requirement count. */
@@ -188,14 +188,16 @@ export const MAX_AUDITS = 2;
  * The independent audit of a goal that says it is done (run 3: eight ticked boxes for settings, fullscreen, pause menu, music
  * and lighting that were nowhere in the source). A fresh session with no memory of the work, whose only job is to refute the
  * ticks with tool evidence. Its verdict can only reopen items, never grant "done", so a wrong or lazy auditor costs one session.
+ * `copies`: the workspaces it works in, made for it (E-1564).
  */
-export function auditPrompt(title: string, files: readonly string[]): string {
+export function auditPrompt(title: string, files: readonly string[], copies: readonly string[] = []): string {
   return [
     `Independent audit of "${title}". You did not do this work and you are not here to be kind to it.`,
     "These acceptance checklists claim every ticked item is done and verified:",
     ...files.map((f) => `- ${f}`),
+    ...(copies.length ? [`Work only in ${copies.join(", ")}: a copy of the project, made for this audit and thrown away after it, so what you run or write there changes nothing in the real one.`] : []),
     "Read them, find the project they describe, and try to REFUTE each ticked item with a tool: search the source for the feature, read the code that should implement it, run the program or its tests. An item you cannot prove from a tool result you got just now counts as failed; a claim about a feature that is not in the source is failed; a test that only parses or imports does not prove behaviour.",
-    "Reply with one line per failed item, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line: AUDIT: <failed> failed of <checked>. Do not fix anything and do not tick or edit any file.",
+    "Reply with one line per failed item, and none for an item that holds, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line: AUDIT: <failed> failed of <checked>. Do not fix anything and do not tick or edit any file.",
   ].join("\n");
 }
 
@@ -203,15 +205,42 @@ const norm = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").
 
 /** What an audit that was cut off is told when it goes on (E-1562): its conversation above holds what it already proved. */
 export const AUDIT_GOES_ON = [
-  "This audit was cut off (IMPEX stopped, or no model was available) and goes on now. Everything above already happened and still counts: no work was done on the goal since. Go on with the ticked items you have not settled yet.",
-  "Reply as you were asked: one line per failed item, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line: AUDIT: <failed> failed of <checked>.",
+  "This audit was cut off before its verdict (IMPEX stopped, no model was available, or your last answer did not settle every item) and goes on now. Everything above already happened and still counts: no work was done on the goal since. Go on with the ticked items you have not settled yet.",
+  "Reply as you were asked: one line per failed item, and none for an item that holds, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line: AUDIT: <failed> failed of <checked>.",
 ].join("\n");
 
-/** The FAIL lines of an audit reply: the item text each names. */
-export function parseAudit(text: string): string[] {
-  const out: string[] = [];
-  for (const m of text.matchAll(/^[ \t>*_-]*FAIL:\s*(.+?)(?:\s+[-–—]\s+.*)?$/gim)) if (m[1]!.trim()) out.push(m[1]!.trim());
-  return out;
+/** An item an audit refuted, and what it found. */
+export interface Refuted { item: string; found: string }
+/** What an audit came to: the items it refuted, how many more failures it counts without naming them, and how many items it says it checked. */
+export interface AuditVerdict { failed: Refuted[]; unnamed: number; checked?: number }
+
+/** Marks, a list number or a sign in front of the word, as small models write them ("1. **FAIL:**", "❌ FAIL:"). */
+const LEAD = "^[^\\p{L}\\p{N}\\n]*(?:\\d{1,3}[.)]\\s*)?[^\\p{L}\\p{N}\\n]*";
+const FAIL_LINE = new RegExp(`${LEAD}FAIL(?:ED)?[*_\`]*\\s*:\\s*(.+)$`, "gimu"), AUDIT_LINE = new RegExp(`${LEAD}AUDIT[*_\`]*\\s*:\\s*(.+)$`, "gimu");
+const bare = (s: string) => s.replace(/^[\s*_`"'“]+(?:\[[ xX]\]\s*)?/, "").replace(/[\s*_`"'”]+$/, "");
+
+/**
+ * The verdict in an audit's answer, or undefined when it gives none: an answer cut short at a limit, or "so far so good", has no
+ * FAIL line either, and counted as a check that found nothing wrong (E-1563). `items`: the ticks it was to refute, so an item with
+ * a dash of its own is told from what was found.
+ */
+export function auditVerdict(text: string, items: readonly string[] = []): AuditVerdict | undefined {
+  const known = items.map((i) => norm(i).slice(0, 40)).filter(Boolean);
+  const failed = [...text.matchAll(FAIL_LINE)].map((m): Refuted => {
+    const line = bare(m[1]!);
+    const cuts = [...line.matchAll(/\s+[-–—]+\s+/g)];
+    const at = cuts.find((c) => known.some((k) => norm(line.slice(0, c.index)).startsWith(k))) ?? cuts[0];
+    return at ? { item: bare(line.slice(0, at.index)), found: line.slice(at.index + at[0].length).trim() } : { item: line, found: "" };
+  }).filter((f) => /\p{L}{3}/u.test(f.item) && !/^(?:none|nothing|no (?:items?|failures?))\b/i.test(f.item)); // "Failed: 0" names none
+  // "0 failed of 7", "0/7 failed", "none failed of 7", "7 of 7 passed", "all 7 items passed"; any other form is asked for again.
+  const said = [...text.matchAll(AUDIT_LINE)].at(-1)?.[1] ?? "";
+  const of = "\\s*(?:/|(?:out )?of)\\s*(?:the\\s+)?", thing = "(?:\\s*(?:items?|ticks?|claims?))?\\s*", failedWord = "(?:failed|refuted)", fine = "(?:passed|proven|verified|ok)\\b";
+  const read = (form: string) => new RegExp(form, "i").exec(said)?.slice(1).map((x) => Number(x) || 0);
+  const count = read(`\\b(\\d+|none|no|zero)${thing}${failedWord}${of}(\\d+)`) ?? read(`\\b(\\d+)${of}(\\d+)${thing}${failedWord}`);
+  const passed = read(`\\b(\\d+)${of}(\\d+)${thing}${fine}`) ?? read(`\\ball\\s+((\\d+))${thing}${fine}`);
+  const [bad, checked] = count ?? (passed ? [passed[1]! - passed[0]!, passed[1]!] : []);
+  if (bad === undefined && !failed.length) return undefined;
+  return { failed, unnamed: Math.max(0, (bad ?? 0) - failed.length), ...(checked === undefined ? {} : { checked }) };
 }
 
 /** Untick the ticked items an audit named (matched on the start of their normalized text, either way round). */

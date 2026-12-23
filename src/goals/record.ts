@@ -18,7 +18,7 @@ const MAX_PAGES = 100;
 const MAX_FIELD = 160;
 const MAX_RECIPIENTS = 600; // the answer checks compare every address with this field, so it may not lose one early
 
-const oneLine = (s: string, max = MAX_FIELD): string => s.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
+export const oneLine = (s: string, max = MAX_FIELD): string => s.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
 
 /** Every tool call in these messages that ran, succeeded and changed something, oldest first. */
 export function deedsIn(messages: readonly ChatMessage[], changes: (tool: string, input: unknown) => boolean): Deed[] {

@@ -428,6 +428,6 @@ test("E-1436: the audit is told how to open a checklist in a workspace, and what
   ]);
   const g = await k.round();
   assert.deepEqual([g.status, g.audits], ["active", 1]);
-  assert.match(k.gemini.calls[5]!.messages.at(-1)!.text, new RegExp(`- course/acceptance\\.md in the workspace ${k.ws()} \\(workspace_read\\)`));
+  assert.match(k.gemini.calls[5]!.messages.at(-1)!.text, /- course\/acceptance\.md in the workspace w-copy[a-z0-9]{8} \(workspace_read\)/); // a copy of it (E-1564)
   assert.equal(k.app.workspaces.get(k.ws())!.read("course/acceptance.md").toString("utf8"), box(false));
 });

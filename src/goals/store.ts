@@ -72,8 +72,9 @@ export interface Goal {
   /**
    * "Done" was said and IMPEX's own checks passed: only the independent audit is still to come. A stop or a model limit goes on
    * with that, not with another work session; `audit` is the audit's own conversation, so it is not begun again either (E-1562).
+   * `copies`: the workspaces it works in, each a copy of the project that names it here (E-1564).
    */
-  claim?: { report: string; audit?: string };
+  claim?: { report: string; audit?: string; copies?: Record<string, string> };
   /** E-374 (ADR-0285): the goal wrote program source; "exercised" once a test or a foreground run showed it working since. */
   program?: "unexercised" | "exercised";
   /** Times its "done" was refused because the program was never exercised (MAX_PROGRAM_REFUSALS, then blocked). */

@@ -58,6 +58,9 @@ export class ClaimError extends Error {}
 
 const TENANT = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ID = /^w-[a-z0-9]{12}$/;
+/** A copy of a project to try things in (`copyOf`): the tools open it by its id like any other; no list, search or clean-up by age knows it. */
+const COPY = /^w-copy[a-z0-9]{8}$/;
+const newId = (length: number) => randomBytes(9).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "0").slice(0, length);
 
 /** A folder-safe name for a tenant id: kept when it is already one, otherwise a stable hash (no id text on disk). */
 export function tenantKey(id: string): string {
@@ -338,7 +341,7 @@ export class TenantWorkspaces {
 
   private ids(): string[] {
     if (!fs.existsSync(this.root)) return [];
-    return fs.readdirSync(this.root).filter((n) => ID.test(n) && fs.existsSync(path.join(this.root, n, "meta.json")));
+    return fs.readdirSync(this.root).filter((n) => ID.test(n) && !COPY.test(n) && fs.existsSync(path.join(this.root, n, "meta.json")));
   }
 
   usedBytes(): number { return fs.existsSync(this.root) ? dirBytes(this.root) : 0; }
@@ -354,13 +357,38 @@ export class TenantWorkspaces {
     if (!title) throw new Error("Give the workspace a title.");
     const active = this.list().length;
     if (active >= this.quotas.tenantWorkspaces) throw new QuotaError(`You have ${active} workspaces, the limit; archive or delete one first.`);
-    const id = `w-${randomBytes(9).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "0").slice(0, 12)}`;
+    const id = `w-${newId(12)}`;
     const dir = path.join(this.root, id);
     fs.mkdirSync(path.join(dir, "files"), { recursive: true, mode: 0o700 });
     const now = this.now();
     const meta: WorkspaceMeta = { id, tenant: this.tenant, title, objective: (o.objective ?? title).slice(0, 2000), status: "active", createdAt: now, lastUsedAt: now };
     writeAtomic(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2));
     return new Workspace(this, dir);
+  }
+
+  /** A copy of a project's files, so that trying them out changes nothing in it. What came from outside stays marked in it. */
+  copyOf(ws: Workspace): Workspace {
+    const { bytes } = ws.usage();
+    this.checkTenantRoom(bytes);
+    const id = `w-copy${newId(8)}`;
+    const dir = path.join(this.root, id);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.cpSync(ws.filesDir, path.join(dir, "files"), { recursive: true, verbatimSymlinks: true });
+    const outside = [...ws.untrusted()];
+    if (outside.length) writeAtomic(path.join(dir, "untrusted.json"), JSON.stringify(outside));
+    const { title, objective } = ws.meta;
+    const now = this.now();
+    const meta: WorkspaceMeta = { id, tenant: this.tenant, title: `Copy of ${title}`.slice(0, 120), objective, status: "active", createdAt: now, lastUsedAt: now };
+    writeAtomic(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2)); // last: without it the folder is no workspace
+    return new Workspace(this, dir);
+  }
+
+  /** Delete every copy but these. One whose files are still in use (Windows) goes the next time. */
+  dropCopies(keep: readonly string[] = []): void {
+    if (!fs.existsSync(this.root)) return;
+    for (const id of fs.readdirSync(this.root).filter((n) => COPY.test(n) && !keep.includes(n))) {
+      try { fs.rmSync(path.join(this.root, id), { recursive: true, force: true, maxRetries: 2 }); } catch { /* the next time */ }
+    }
   }
 
   /** A workspace of this tenant, or undefined (an id of another tenant is simply not found). */

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Goal } from "../../src/goals/store.ts";
+import { auditVerdict } from "../../src/goals/acceptance.ts";
 import { MAX_AUDIT_MISSES, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -168,4 +169,134 @@ test("E-1562: what he adds while the check waits is worked on, and a box opened 
   const g = await after.round();
   assert.deepEqual([g.status, after.gemini.calls.length], ["active", 0]);
   assert.match(g.notes, /"GOAL: done" was refused[\s\S]*Pause menu/);
+});
+
+// ---------------------------------------------------------------- E-1563: a check that gives no verdict
+
+test("E-1563: a check that ends without a verdict has cleared nothing; it goes on and is asked for one", async () => {
+  // A limit, a stall or a slip of a small model leaves "so far so good": no FAIL line in it, so it counted as passed.
+  const k = atItsEnd([look(), done, look(), look(), look(), { reply: "So far everything looks fine. Next I will try the pause menu." }, { reply: "FAIL: Pause menu - no key opens it\nAUDIT: 1 failed of 1" }]);
+  let g = await k.round();
+  assert.deepEqual([g.status, g.audits ?? 0, g.auditMisses], ["active", 0, 1], g.notes);
+  assert.match(g.notes, /could not run to its end yet \([^)]*no verdict/);
+  g = await k.round();
+  assert.match(k.asked(6), /Independent audit of "The game"[\s\S]*AUDIT: <failed> failed of <checked>/);
+  assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["active", 1, 0], g.notes);
+  assert.equal(fs.readFileSync(k.doc, "utf8"), "## Acceptance\n- [ ] Pause menu\n");
+});
+
+test("E-1563: a check that settled only some of the items goes on with the rest", async () => {
+  const k = atItsEnd([look(), done, look(), look(), look(), { reply: "AUDIT: 0 failed of 1" }, { reply: "AUDIT: 0 failed of 3" }]);
+  fs.writeFileSync(k.doc, "## Acceptance\n- [x] Pause menu\n- [x] Sound\n- [x] High scores\n");
+  let g = await k.round();
+  assert.deepEqual([g.status, g.auditMisses], ["active", 1], g.notes);
+  assert.match(g.notes, /1 of the 3 items/);
+  g = await k.round();
+  assert.deepEqual([g.status, g.audits], ["done", 1], g.notes);
+});
+
+test("E-1563: a check that counts failures it does not name never ends as a finished goal", async () => {
+  const unnamed: FakeStep = { reply: "Two things are broken.\nAUDIT: 2 failed of 2" };
+  const k = atItsEnd([look(), done, look(), look(), look(), unnamed, unnamed], { auditMisses: MAX_AUDIT_MISSES - 2 });
+  let g = await k.round();
+  assert.deepEqual([g.status, g.auditMisses], ["active", MAX_AUDIT_MISSES - 1], g.notes);
+  g = await k.round();
+  assert.equal(g.status, "blocked", g.notes);
+  assert.match(g.needs ?? "", /2 item\(s\) it did not name/);
+});
+
+test("E-1563: the forms small models write a verdict in", () => {
+  const items = ["Settings menu with volume", "Fullscreen toggle", "Pause menu", "Sound"];
+  const reply = [
+    "1. FAIL: Settings menu with volume - no settings code in src", "- **FAIL:** Fullscreen toggle — nothing found", "❌ **FAIL**: Pause menu - no key opens it", "> FAILED: Sound - no audio file",
+    "", "**AUDIT: 4 failed of 7**",
+  ].join("\n");
+  const v = auditVerdict(reply)!;
+  assert.deepEqual([v.failed.map((f) => f.item), v.unnamed, v.checked], [items, 0, 7]);
+  assert.deepEqual(v.failed.map((f) => f.found), ["no settings code in src", "nothing found", "no key opens it", "no audio file"]);
+  for (const [line, checked] of [["AUDIT: 0 failed of 7", 7], ["AUDIT: 0/7 failed", 7], ["_AUDIT_: none failed of 7.", 7], ["AUDIT: 7 of 7 passed", 7], ["AUDIT: all 7 items passed", 7]] as const) {
+    assert.deepEqual(auditVerdict(`All good. Failed: 0\nFailed: none\n${line}`), { failed: [], unnamed: 0, checked }, line);
+  }
+  for (const none of ["All good.", "AUDIT: still running", "I will now audit: 0 of 7 done", "AUDIT: 3 of 7 passed", "The AUDIT: 0 failed of 7 line comes later"]) assert.notDeepEqual(auditVerdict(none)?.failed.length === 0 && auditVerdict(none)?.unnamed === 0, true, none);
+  // An item with a dash of its own is known by the checklist.
+  assert.deepEqual(auditVerdict("FAIL: Export - CSV and PDF - only CSV is there - see export.js\nAUDIT: 1 failed of 2", ["Sound", "Export - CSV and PDF"])!.failed, [{ item: "Export - CSV and PDF", found: "only CSV is there - see export.js" }]);
+});
+
+test("E-1566: the next session is told what the check found, not only which box it opened", async () => {
+  // Without the reason it looked again, found nothing, ticked the box again, and the second check refuted it again (run 4).
+  const k = atItsEnd([look(), done, look(), look(), look(), { reply: "FAIL: Pause menu - the README says P pauses, but no key handler reads P\nAUDIT: 1 failed of 1" }, look(), { reply: "I added it.\nGOAL: continue" }]);
+  await k.round();
+  await k.round();
+  assert.match(k.asked(6), /"Pause menu"[^\n]*the README says P pauses, but no key handler reads P/);
+});
+
+// ---------------------------------------------------------------- E-1564: the check works in a copy
+
+/** The finished goal with its checklist and a file in a project; the check's calls name the project its prompt named. */
+function inProject(check: (project: () => string) => FakeStep[]) {
+  let t = undefined as unknown as Kit;
+  const named = () => /workspace (w-[a-z0-9]{12})/.exec(t.gemini.calls.flatMap((c) => c.messages).find((m) => m.role === "user" && m.text.startsWith("Independent audit"))!.text)![1]!;
+  t = testApp({ gemini: [look(), done, ...check(named)], groq: limits });
+  const id = t.app.goals.add({ title: "The tracker", objective: "Build an expense tracker", maxRounds: 9 }).id;
+  const ws = t.app.workspaces.create({ title: "Expense tracker" });
+  ws.write("tracker/acceptance.md", "## Acceptance\n- [x] The export prints what the README says\n");
+  ws.write("tracker/README.md", "It prints: Exported 30 expenses\n");
+  t.app.goals.update(id, { did: [{ tool: "workspace_write", input: { workspace: ws.id, path: "tracker/README.md" } }] });
+  const files = () => Object.fromEntries(ws.list().map((f) => [f.path, ws.read(f.path).toString("utf8")]));
+  return { ...drive(t, () => id), id, ws, named, files, before: files() };
+}
+const call = (name: string, input: () => Record<string, unknown>): FakeStep => ({ reply: "", stopReason: "tool_use", get toolCalls() { return [{ id: `c-${Math.random().toString(36).slice(2)}`, name, input: input() }]; } } as FakeStep);
+
+test("E-1564: what the check writes, adds or deletes never reaches the finished project", async () => {
+  // Live: a check ran the program's "add" in the project, the next one took those expenses for the project's own, and deleted a file of it.
+  let seen: string[] = [];
+  const k = inProject((project) => [
+    call("workspace_read", () => ({ workspace: project(), path: "tracker/acceptance.md" })),
+    call("workspace_write", () => ({ workspace: project(), path: "expenses.json", content: "[1,2]" })),
+    call("workspace_move", () => ({ workspace: project(), path: "tracker/README.md" })),
+    call("workspace_write", () => { seen = [...k.app.workspaces.list(), ...k.app.workspaces.find("expense tracker")].map((m) => m.id); return { workspace: project(), path: "tracker/acceptance.md", content: "## Acceptance\n- [ ] Nothing\n" }; }),
+    { reply: "AUDIT: 0 failed of 1" },
+  ]);
+  const g = await k.round();
+  assert.deepEqual(k.gemini.calls.at(-1)!.messages.filter((m) => m.role === "tool" && m.isError).map((m) => m.text), [], "its calls worked");
+  assert.equal(g.status, "done", g.notes);
+  assert.deepEqual(k.files(), k.before);
+  assert.notEqual(k.named(), k.ws.id);
+  assert.deepEqual([...new Set(seen)], [k.ws.id], "no list and no search shows the copy");
+  assert.equal(k.app.workspaces.get(k.named()), undefined, "the copy is gone afterwards");
+  assert.doesNotMatch(k.told[0]!.text, /expenses\.json/);
+});
+
+test("E-1564: a check that was cut off goes on in the same copy, and a box it refutes is opened in the project", async () => {
+  const k = inProject((project) => [
+    call("workspace_read", () => ({ workspace: project(), path: "tracker/acceptance.md" })), call("workspace_write", () => ({ workspace: project(), path: "out.csv", content: "id" })), ...limits,
+  ]);
+  let g = await k.round();
+  const copy = k.named();
+  assert.deepEqual([g.status, g.auditMisses, k.app.workspaces.get(copy)?.exists("out.csv")], ["active", 1, true], g.notes);
+  const after = restarted(k.dataDir, k.id, [call("workspace_read", () => ({ workspace: copy, path: "out.csv" })), { reply: "FAIL: The export prints what the README says - it exports 2\nAUDIT: 1 failed of 1" }]);
+  g = await after.round();
+  assert.deepEqual([g.status, g.audits], ["active", 1], g.notes);
+  assert.equal(after.gemini.calls[1]!.messages.at(-1)!.isError, undefined);
+  assert.deepEqual(k.files(), { ...k.before, "tracker/acceptance.md": "## Acceptance\n- [ ] The export prints what the README says\n" });
+  assert.equal(after.app.workspaces.get(copy), undefined);
+});
+
+test("E-1564: the copy of a check that nobody goes on with is deleted; the one of a waiting check stays", async () => {
+  const k = inProject((project) => [call("workspace_read", () => ({ workspace: project(), path: "tracker/acceptance.md" })), ...limits]);
+  await k.round();
+  const copy = k.named();
+  await recoverGoals(k.app);
+  assert.ok(k.app.workspaces.get(copy), "the check still waits for a model");
+  k.app.goals.update(k.id, { status: "cancelled" });
+  await recoverGoals(k.app);
+  assert.equal(k.app.workspaces.get(copy), undefined);
+  assert.ok(k.app.workspaces.get(k.ws.id));
+});
+
+test("E-1565: what the check cost counts for the goal's allowance", async () => {
+  const k = atItsEnd([look(), done, ...passed]);
+  const handle = k.app.orchestrator.handle.bind(k.app.orchestrator);
+  k.app.orchestrator.handle = async (session, text, o) => ({ ...(await handle(session, text, o)), costUsd: /^Independent audit/.test(text) ? 0.25 : 0.5 });
+  assert.equal((await k.round()).costUsd, 0.75);
 });
