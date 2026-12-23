@@ -34,6 +34,8 @@ interface Live {
   labels: Map<string, string>;
   lastUsed: number;
   downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
+  /** Message boxes the page opened since the last answer, and what was answered (E-1411). */
+  boxes: string[];
 }
 
 export interface Snapshot { url: string; title: string; text: string; refs: number }
@@ -157,7 +159,7 @@ export class WorkspaceBrowsers {
     fs.mkdirSync(dlDir, { recursive: true });
     await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
     const page = await this.firstPage(port);
-    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), lastUsed: Date.now(), downloads };
+    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), lastUsed: Date.now(), downloads, boxes: [] };
     this.listenDownloads(live);
     await this.prepare(live);
     this.live.set(ws.dir, live);
@@ -174,6 +176,15 @@ export class WorkspaceBrowsers {
   }
 
   private async prepare(l: Live): Promise<void> {
+    // A box a page opens stops it, and every command with it, until somebody answers (E-1411). An alert has only its OK button,
+    // and leaving a page is what the model just asked for. A question gets No: a Yes could delete or buy something.
+    const page = l.page;
+    page.on((method, p) => {
+      if (method !== "Page.javascriptDialogOpening") return;
+      const asks = p.type === "confirm" || p.type === "prompt";
+      if (l.boxes.length < 10) l.boxes.push(`${String(p.type)} ${JSON.stringify(String(p.message ?? "").slice(0, 300))}${asks ? " (answered No)" : ""}`);
+      void page.send("Page.handleJavaScriptDialog", { accept: !asks }).catch(() => { /* it closed by itself */ });
+    });
     await l.page.send("Page.enable");
     await l.page.send("Network.enable");
     await l.page.send("Network.setBypassServiceWorker", { bypass: true });
@@ -426,6 +437,9 @@ export class WorkspaceBrowsers {
     await fetch(`http://127.0.0.1:${l.port}/json/activate/${t.id}`);
     return `Switched to ${t.id.slice(0, 8)} (${t.title.slice(0, 60)}).`;
   }
+
+  /** The boxes the page opened since this was asked last: page text, so untrusted. */
+  boxes(ws: Workspace): string[] { return this.live.get(ws.dir)?.boxes.splice(0) ?? []; }
 
   downloads(ws: Workspace): Array<{ name: string; bytes: number; done: boolean; failed?: boolean }> {
     return [...(this.live.get(ws.dir)?.downloads.values() ?? [])];

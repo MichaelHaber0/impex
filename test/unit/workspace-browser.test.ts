@@ -11,6 +11,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { findChrome } from "../../src/browser/internal.ts";
 import { isPrivateAddress, startEgressProxy } from "../../src/workspace/egress.ts";
+import { browserTools } from "../../src/workspace/browser-tools.ts";
 import { WorkspaceBrowsers } from "../../src/workspace/browser.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
 
@@ -110,6 +111,29 @@ test("Test C: navigate, snapshot, fill and submit a form, extract a table, go ba
     assert.ok(fs.existsSync(path.join(ws.dir, "browser-profile")), "the profile lives in the workspace");
     assert.ok(!fs.existsSync(path.join(ws.filesDir, "browser-profile")), "and not where sandboxed code can read it");
   } finally { await browsers.closeAll(); s.close(); }
+});
+
+test("a box a page opens does not stop the browser: an alert is closed, a question is answered No, and the model is told both (E-1411)", { skip, timeout: 60_000 }, async () => {
+  const srv = http.createServer((_req, res) => res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Stock</title><h1>Stock list</h1>
+    <button onclick="document.querySelector('p').textContent = confirm('Delete all 12 items?') ? 'gone' : 'still here'">Clear the list</button>
+    <button onclick="document.querySelector('p').textContent = 'name: ' + prompt('Your name?')">Rename</button><p>twelve items</p><script>alert('Welcome to the stock room')</script>`));
+  await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
+  const port = (srv.address() as AddressInfo).port, st = store(), started = Date.now();
+  const browsers = new WorkspaceBrowsers({ chrome: chrome!, policy: { localPorts: [port] } });
+  const tools = new Map(browserTools({ store: st, tenant: "owner", browsers }).map((t) => [t.name, t]));
+  const run = async (name: string, input: Record<string, unknown>) => String(await tools.get(name)!.run(input, {} as never));
+  try {
+    const opened = await run("web_go", { url: `http://127.0.0.1:${port}/` });
+    assert.match(opened, /Stock list[^]*twelve items/);
+    assert.match(opened, /alert "Welcome to the stock room"/);
+    const ref = (name: string, page: string) => new RegExp(`\\[(e\\d+)\\] button "${name}"`).exec(page)![1]!;
+    const cleared = await run("web_act", { action: "click", ref: ref("Clear the list", opened) });
+    assert.match(cleared, /still here/, "nothing is deleted by a box nobody answered");
+    assert.match(cleared, /confirm "Delete all 12 items\?"[^\n]*No/);
+    assert.doesNotMatch(cleared, /Welcome to the stock room/, "each box is told once");
+    assert.match(await run("web_act", { action: "click", ref: ref("Rename", cleared) }), /name: null/);
+    assert.ok(Date.now() - started < 25_000, `it took ${Date.now() - started} ms`);
+  } finally { await browsers.closeAll(); srv.closeAllConnections(); srv.close(); }
 });
 
 test("the human-only guard: robot checks are never clicked", { skip, timeout: 60_000 }, async () => {

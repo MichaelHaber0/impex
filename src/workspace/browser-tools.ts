@@ -44,8 +44,8 @@ export function browserTools(o: BrowserToolOptions): Tool<any>[] { // eslint-dis
     }
   };
   const page = async (ws: Workspace, lead: string) => {
-    const s = await o.browsers.snapshot(ws);
-    return `${lead}\nWorkspace ${ws.id} — ${s.title || "(no title)"} — ${s.url}\n${s.text}`;
+    const s = await o.browsers.snapshot(ws), boxes = o.browsers.boxes(ws);
+    return `${lead}\nWorkspace ${ws.id} — ${s.title || "(no title)"} — ${s.url}\n${boxes.length ? `The page opened a message box: ${boxes.join("; ")}.\n` : ""}${s.text}`;
   };
 
   // An address chosen after reading untrusted text could carry data out in its query, path or host name (E-431).
