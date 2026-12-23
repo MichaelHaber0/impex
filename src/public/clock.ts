@@ -11,7 +11,7 @@ import { aside } from "./closing.ts";
 export function clockLine(now: number, zone: string | undefined): string {
   const utc = `Current time: ${new Date(now).toISOString()} (UTC).`;
   return zone ? `${utc} For the user it is ${localWhen(now, zone)} (${zone}, ${localIso(now, zone)}): every time they say or hear is in that zone.`
-    : `${utc} The user's time zone is not known: before anything at a clock time, ask which city they are in and call set_timezone.`;
+    : `${utc} The user's time zone is not known: before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
 }
 
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
