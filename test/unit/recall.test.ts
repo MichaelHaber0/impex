@@ -263,6 +263,16 @@ test("what somebody adds in a second message belongs to the first one", () => {
   assert.ok(recall(list, "whats our dogs name").includes("his name is Rufus"));
   assert.ok(recall(list, "what can i cook for my sister").includes("she's vegan so no cheese"));
   assert.ok(recall(list, "does the sofa fit").includes("its too big for the room"));
+  const work = chat([[76, "we are thinking about a trampoline park for Leos birthday", "Great idea."], [70, "the one on Harbor Blvd wants 28 per kid", "That is normal."], [58, "new client, a dentist in Oakland, wants a full rebrand", "Congratulations!"], [57, "budget is 6k and the deadline is feb 20", "Tight but doable."], [44, "she hates teal", "Good to know early."], [40, "the budget for the bathroom is 4000", "Okay."]]);
+  assert.equal(work[5]!.lead, undefined, "it says itself whose budget");
+  assert.ok(recall(work, "How much was the trampoline place").includes(work[1]!.said));
+  const due = readAsk("when is the dentist rebrand due", { now: NOW, zone: ZONE })!;
+  assert.match(rank(due, work, { now: NOW, max: 4 }).map((f) => talkLine(f, { now: NOW, zone: ZONE, said: 160, answer: 80, who: "Michael" })).join("\n"), /deadline is feb 20/, "a line that goes on with it shows it");
+  // However long it gets, a talk of several texts keeps where it began and the last one.
+  const long = "we are planning the move to the new office in the old mill by the river with all twelve people and the two dogs that belong to the team, and it has to be done before the lease ends";
+  const move = chat([[9, long, "Okay."], [9, "it has four floors, a garden at the back and room for thirty desks, which is more than we need, so we may let the third floor to the design people from next door", "Okay."], [8, "they can only pay from march", "Noted."]]);
+  assert.ok(move[2]!.lead!.said!.startsWith("we are planning the move to the new office") && move[2]!.lead!.said!.includes("; it has four floors"), move[2]!.lead!.said);
+  assert.ok(recall(work, "Suggest a color palette for the dentist").includes(work[4]!.said));
 });
 
 test("a question for a day or a number also takes the line that has one, though it shares fewer words", () => {
@@ -278,6 +288,12 @@ test("the verb of an order says what to do, not what it is about; hours, days an
   assert.deepEqual(recall(list, "Email the caterer about the new headcount"), [list[1]!.said]);
   assert.deepEqual(recall(list, "What are our opening hours"), [list[2]!.said]);
   assert.deepEqual(recall(list, "Order a pizza"), []);
+  const more = talks([[126, "Working with a coffee brand called Ember & Oak, contact is Julien", "Nice client name!"], [112, "he picked the terracotta color", "Good choice!"], [36, "taxes: i need to set aside 28% this year", "Smart."], [20, "the report for the bank is done", "Great."]]);
+  assert.deepEqual(recall(more, "Write an email to Julien about a new packaging project"), [more[0]!.said]);
+  assert.deepEqual(recall(more, "how much should i put away from a 3000 invoice for taxes"), [more[2]!.said]);
+  // "The" makes a thing theirs only when all of it is known.
+  for (const ask of ["what is the pantone color of the year", "is the annual report of apple out", "write a poem about a bank robber"]) assert.deepEqual(recall(more, ask), [], ask);
+  assert.deepEqual(recall(more, "send the report"), [more[3]!.said]);
 });
 
 test("what matters for somebody's health and body comes up for a medicine, an exercise and a hotel", () => {
@@ -287,6 +303,12 @@ test("what matters for somebody's health and body comes up for a medicine, an ex
   assert.deepEqual(recall(list, "Find me a hotel in Tucson."), [list[1]!.said]);
   assert.deepEqual(recall(list, "whats my job"), [list[2]!.said]);
   assert.deepEqual(recall(list, "who invented aspirin"), []);
+  const more = talks([[120, "Mom of three here, Ava is 11, Leo is 8 and Mila is 4", "Sounds like a full house."], [110, "im a trucker, home base is Amarillo", "Safe roads!"], [39, "back pain is killing me after 10 hrs", "Stretch every two hours."], [33, "I'm trying to cut down on sugar", "Good for you."], [30, "Ava wont eat sandwiches anymore", "Try wraps."]]);
+  assert.deepEqual(recall(more, "how old are my kids"), [more[0]!.said]);
+  assert.deepEqual(recall(more, "whats my job"), [more[1]!.said]);
+  assert.deepEqual(recall(more, "give me a stretch i can do in the cab"), [more[2]!.said]);
+  assert.ok(recall(more, "suggest a dessert").includes(more[3]!.said));
+  assert.ok(recall(more, "what can i pack ava for lunch").includes(more[4]!.said));
 });
 
 // ---- days ahead -----------------------------------------------------------------------------------------------------------
@@ -303,7 +325,10 @@ test("what do i have on friday: everything said for that day, however it was put
   assert.deepEqual(at("am i free on saturday"), lines(3), "the dinner was last Saturday");
   assert.deepEqual(at("any plans for the 24th?"), lines(3));
   assert.deepEqual(at("Make the January schedule"), lines(7));
-  for (const ask of ["whats the weather tomorrow", "call me tomorrow", "what day is tomorrow", "see you on wednesday", "is there school on wednesday in france", "wake me up at 7 tomorrow"]) assert.deepEqual(at(ask), [], ask);
+  // Where something is to be arranged for a day, what is on already matters too.
+  assert.ok(at("book a table at Umi for wednesday").includes(list[0]!.said));
+  assert.deepEqual(at("where am i on christmas"), lines(3));
+  for (const ask of ["whats the weather tomorrow", "call me tomorrow", "remind me on wednesday to call the bank", "what day is tomorrow", "see you on wednesday", "is there school on wednesday in france", "wake me up at 7 tomorrow"]) assert.deepEqual(at(ask), [], ask);
 });
 
 test("a question nobody could answer is not evidence", () => {
@@ -386,7 +411,8 @@ test("earlier talk that matters for a request also comes for what they ask right
 
 test("a name they gave somebody is known from then on, also written small", () => {
   for (const [said, names] of [["my dog rex is a 9 year old beagle", ["rex"]], ["noa is my sister", ["noa"]], ["i went with my friend Dan to the lake", ["dan"]], ["my wife's name is maya", ["maya"]], ["we named the boat luna", ["luna"]], ["our cat is called miso", ["miso"]],
-    ["my dog ate the couch", []], ["my boss wants the report on monday", []], ["my sister lives in boston", []], ["i called customer service", []], ["my son called yesterday", []], ["is rex my dog?", []], ["this is my brother", []]] as const) assert.deepEqual(namesIn(said), names.map(stem), said);
+    ["Kasey called, daughter Kasey got into Texas Tech", ["kasey"]], ["Mom of three here, Ava is 11, Leo is 8", ["ava", "leo"]], ["load to Memphis paid well", ["memphis"]], ["we read The Covenant of Water on Harbor Blvd", []], ["send me a PDF by Friday", []],
+    ["my dog ate the couch", []], ["my boss wants the report on monday", []], ["my sister lives in boston", []], ["i called customer service", []], ["my son called yesterday", []], ["is rex my dog?", []], ["this is my brother", []]] as const) assert.deepEqual(namesIn(said).sort(), names.map(stem).sort(), said);
   const said = ["my dog rex is a 9 year old beagle", "rex sleeps a lot lately", "noa is my sister, she loves pottery", "my boss wants the quarterly report on monday", "the lake house was cold"];
   const talks: Talk[] = said.map((t, i) => ({ id: String(i), at: NOW - (20 - i) * DAY, said: t, answer: "Okay." }));
   const found = (text: string) => { const ask = readAsk(text, { now: NOW, zone: "America/New_York" }); return ask ? rank(ask, talks, { now: NOW, max: 4 }).map((f) => f.talk.said) : []; };
@@ -394,6 +420,40 @@ test("a name they gave somebody is known from then on, also written small", () =
   assert.deepEqual(found("gift ideas for noa"), [said[2]]);
   assert.deepEqual(found("is the annual report of apple out"), [], "a thing is not a name");
   assert.deepEqual(found("a story about a house in the woods"), []);
+});
+
+test("what must be known about somebody comes up when they are named, whatever is asked", () => {
+  const list = talks([[118, "Leo has asthma so we always carry the blue inhaler", "Good to know."], [100, "my mother in law Carol can't have gluten", "Noted."], [50, "Leo loves dinosaurs", "Fun."], [40, "Ava needs new skates", "Which size?"], [10, "leo lost a tooth", "Tooth fairy time!"]]);
+  assert.ok(recall(list, "What does Leo need for the field trip").includes(list[0]!.said));
+  assert.ok(recall(list, "what does leo need for the field trip").includes(list[0]!.said), "also written small");
+  assert.ok(recall(list, "book a table for four, carol is coming").includes(list[1]!.said));
+  assert.deepEqual(recall(list, "what does Ava need for the field trip").filter((said) => /asthma|gluten/.test(said)), []);
+});
+
+test("what they answered when IMPEX asked about them is known from then on", () => {
+  const list = chat([[60, "hey can you help me with some stuff", "Of course! What's your name?"], [60, "Rowan", "Nice to meet you, Rowan!"], [50, "suggest something for dinner tonight", "Sure! Any allergies or foods you avoid?"], [50, "shellfish", "Then lemon chicken with rice."],
+    [40, "i need new running shoes", "Happy to help. What size do you wear?"], [40, "10.5", "Got it."], [30, "plan a trip to the coast", "Sounds good. Where do you live?"], [30, "Leeds", "Then Whitby is close."], [20, "we got a puppy", "Aww, what's her name?"], [20, "Biscuit", "Cute!"],
+    [15, "what should i cook tonight", "What do you feel like eating?"], [15, "why do you ask", "To suggest something you like."]]);
+  assert.ok(recall(list, "whats my name").includes("Rowan"));
+  assert.deepEqual(recall(list, "plan a dinner for four"), ["shellfish"], "a request that only got a question back says nothing");
+  assert.ok(recall(list, "find me some sneakers under 100").includes("10.5"));
+  assert.ok(recall(list, "any good bakeries near me").includes("Leeds"));
+  assert.ok(recall(list, "what can biscuit chew on").includes("Biscuit"), "a name is one, also written small");
+  for (const ask of ["who won the league", "whats 12 times 9", "why do cats purr"]) assert.deepEqual(recall(list, ask), [], ask);
+  const a = readAsk("plan a dinner for four", { now: NOW, zone: ZONE })!;
+  assert.match(talkLine(rank(a, list, { now: NOW, max: 3 })[0]!, { now: NOW, zone: ZONE, said: 160, answer: 80, who: "Michael" }), /You asked: "Any allergies or foods you avoid\?" Michael: "shellfish"/);
+});
+
+test("what matters also comes up when they only say what they are about to do", () => {
+  const list = talks([[100, "my passport expires in January", "Renew it soon."], [80, "my left knee hurts when I run downhill", "Take care."], [60, "my mother in law Carol can't have gluten", "Noted."]]);
+  for (const [said, want] of [["we're flying to Rome after new year", 0], ["just signed up for a half marathon", 1], ["thinking about a marathon in spring", 1], ["we are having people over for dinner on saturday", 2], ["im so hungry", 2]] as const) assert.deepEqual(recall(list, said), [list[want]!.said], said);
+  for (const said of ["our flight was awful", "dinner was great", "im running late", "we ran out of milk", "the marathon is on tv", "book me a train to Boston", "i was hungry all day yesterday"]) assert.deepEqual(recall(list, said).filter((x) => x !== list[0]!.said || !/train/.test(said)), [], said);
+});
+
+test("people leave out who when they text: it is about them all the same", () => {
+  const list = talks([[90, "allergic to walnuts btw", "Noted."], [80, "moved to Leeds last month", "How is it?"], [70, "hurt my knee playing football", "Rest it."], [60, "working as a nurse now", "Congrats!"], [50, "love hiking", "Nice."], [40, "have a good day", "You too."], [30, "got it", "Good."], [20, "hate to say it but the soup was bad", "Oh no."]]);
+  for (const [ask, want] of [["suggest a cake", 0], ["any good bakeries near me", 1], ["whats my job", 3], ["what do i like", 4]] as const) assert.deepEqual(recall(list, ask), [list[want]!.said], ask);
+  assert.deepEqual(recall(list, "make me a workout plan"), [list[2]!.said, list[4]!.said]);
 });
 
 test("notes about the person come up for a question about themselves, however they were saved", () => {

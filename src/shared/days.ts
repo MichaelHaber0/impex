@@ -9,6 +9,11 @@ export interface Span { from: number; to: number }
 const DAY = 86_400_000, HOUR = 3_600_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** Feasts with a date of their own: the month from 0 and the day. */
+const FEASTS: Readonly<Record<string, readonly [month: number, day: number, name: string]>> = { "(?:christmas|xmas) eve": [11, 24, "christmas"], "(?:christmas|xmas)(?: day)?": [11, 25, "christmas"], "new year'?s eve|nye": [11, 31, "eve"], "new year'?s(?: day)?": [0, 1, "year"],
+  "halloween": [9, 31, "halloween"], "valentine'?s?(?: day)?": [1, 14, "valentine"], "(?:4th|fourth) of july|independence day": [6, 4, "july"], "st\\.? patrick'?s?(?: day)?": [2, 17, "patrick"] };
+/** Where a text names one of them; not in a wish. */
+export const HOLIDAYS = new RegExp(`(?<!\\b(?:happy|merry) )\\b(?:${Object.keys(FEASTS).join("|")})\\b`, "gi");
 /** The names of days and months, by which a message about a day is looked up. */
 export const CALENDAR: ReadonlySet<string> = new Set([...WEEKDAYS, ...MONTHS].map(stem));
 const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, couple: 2, two: 2, few: 3, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -86,8 +91,9 @@ export function daysNamed(text: string, at: number, zone: string): Days {
   const next = (m: number, d: number) => (day(m, d) < today - 7 ? day(m, d, year + 1) : day(m, d));
   const sunday = today + (7 - weekday) % 7;
   for (let t of text.toLowerCase().replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
-    const over = OVER.test(t) && !MOVED.test(t);
+    const over = OVER.test(t) && !MOVED.test(t), every = weekly.length;
     const each = (re: RegExp, what: (m: RegExpMatchArray) => void) => { t = t.replace(re, (...m) => { what(m as unknown as RegExpMatchArray); return " "; }); };
+    if (!over) each(HOLIDAYS, (m) => { const [mm, d] = Object.entries(FEASTS).find(([how]) => new RegExp(`^(?:${how})$`, "i").test(m[0]))![1]; add(next(mm, d)); });
     each(/\bday after tomorrow\b/g, () => add(today + 2));
     each(/\b(?:tomorrow|tmrw|tmr|2morrow)\b/g, () => add(today + 1));
     if (!over) each(/\b(?:today|tonight|this (?:morning|afternoon|evening))\b/g, () => add(today));
@@ -104,17 +110,18 @@ export function daysNamed(text: string, at: number, zone: string): Days {
     each(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b`, "g"), (m) => add(next(monthOf(m[2]!), Number(m[1]))));
     each(/\b(?:on|by|until|till|from|for|due|is) (1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])\b/g, (m) => add(next(Number(m[1]) - 1, Number(m[2]))));
     each(/\bthe (\d{1,2})(?:st|nd|rd|th)(?: ?(?:to|-|–|through|until|till) ?(?:the )?(\d{1,2})(?:st|nd|rd|th)?)?\b/g, (m) => { const d = Number(m[1]), n = d < now.getUTCDate() ? month + 1 : month; add(day(n, d), day(n, Math.max(d, Number(m[2] ?? d)))); });
-    each(new RegExp(`\\b(?:(?:in|this|next|early|mid|late|by|until|during) ${MONTH}|(?!may\\b|march\\b)${MONTH})\\b`, "g"), (m) => { const n = monthOf(m[1] ?? m[2]!), y = n < month ? year + 1 : year; add(Math.max(today, day(n, 1, y)), day(n + 1, 1, y) - 1); });
+    each(new RegExp(`\\b(?:(?:in|this|next|early|mid|late|by|until|during) ${MONTH}|(?!may\\b|march\\b)${MONTH})\\b`, "g"), (m) => { const n = monthOf(m[1] ?? m[2]!), y = n < month ? year + 1 : year; add(Math.max(today, day(n, 1, y)), day(n + 1, 1, y) - 1); weekly.length = every; }); // "fridays off in January" are no others
     each(new RegExp(`\\b(next )?${DAY_NAME}\\b`, "g"), (m) => {
       if (!m[3] && /^(?:sat|sun)$/.test(m[2]!)) return; // words of their own
       const first = today + (LONG[m[2]!.slice(0, 3) as keyof typeof LONG] - weekday + 7) % 7;
       add(first);
       if (m[1] || first === today) add(first + 7);
     });
+    if (!spans.length && !weekly.length && /\bmy (?:day|morning|afternoon|evening)\b/.test(t)) add(today);
   }
   return { spans, weekly };
 }
 /** The names those days go by in a text, as `stem` spells them. */
-export const namesOf = (d: Days): string[] => [...new Set([...d.spans.flatMap(({ from, to }) => Array.from({ length: Math.min(7, to - from + 1) }, (_, i) => new Date((from + i) * DAY)).flatMap((x) => [WEEKDAYS[x.getUTCDay()]!, MONTHS[x.getUTCMonth()]!])), ...d.weekly.map((w) => WEEKDAYS[w]!)])].map(stem);
+export const namesOf = (d: Days): string[] => [...new Set([...d.spans.flatMap(({ from, to }) => Array.from({ length: Math.min(7, to - from + 1) }, (_, i) => new Date((from + i) * DAY)).flatMap((x) => [WEEKDAYS[x.getUTCDay()]!, MONTHS[x.getUTCMonth()]!, ...Object.values(FEASTS).filter(([m, d]) => m === x.getUTCMonth() && d === x.getUTCDate()).map(([, , name]) => name)])), ...d.weekly.map((w) => WEEKDAYS[w]!)])].map(stem);
 /** Whether two of them have a day in common. */
 export const sameDay = (a: Days, b: Days): boolean => a.spans.some((x) => b.spans.some((y) => x.from <= y.to && y.from <= x.to) || x.to - x.from < 7 && b.weekly.some((w) => (w - (x.from + 4) % 7 + 7) % 7 <= x.to - x.from)) || a.weekly.some((w) => b.weekly.includes(w));
