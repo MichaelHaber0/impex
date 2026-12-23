@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
-import { documentText, memoryWarnings, toJpeg, toVoiceNote } from "../../src/public/media.ts";
+import { documentText, MEDIA_LIMITS, memoryWarnings, toJpeg, toVoiceNote } from "../../src/public/media.ts";
 import { zipStore } from "./zip-helper.ts";
 
 const media = pathToFileURL(join(import.meta.dirname, "../../src/public/media.ts")).href;
@@ -62,8 +62,8 @@ test("E-1500: ordinary files are read as before: sheet names, empty and far cell
     "xl/worksheets/sheet2.xml": '<row><c r="A1" t="inlineStr"><is><t>5 &lt; 6</t></is></c></row>',
   }), "== Q1 & Q2\nName |  | 7\n | Tom & Ann\n== Notes\n5 < 6");
   assert.equal(await doc("a.docx", { "word/document.xml": "<w:p><w:t>Caf&#233; &amp; bar</w:t></w:p><w:p><w:t>&#x1F600;</w:t></w:p>" }), "== word/document.xml\nCafé & bar\n😀");
-  const long = String(await doc("a.docx", { "word/document.xml": "<w:p><w:t>A line of the report &amp; more.</w:t></w:p>".repeat(3000) }));
-  assert.match(long, /^== word\/document\.xml\nA line of the report & more\.\n/); assert.match(long, /only its beginning was read\.\]$/); assert.ok(long.length > 19_900 && long.length < 20_100, String(long.length));
+  const most = MEDIA_LIMITS.textFileChars, long = String(await doc("a.docx", { "word/document.xml": "<w:p><w:t>A line of the report &amp; more.</w:t></w:p>".repeat(most / 20) }));
+  assert.match(long, /^== word\/document\.xml\nA line of the report & more\.\n/); assert.match(long, /only its beginning was read\.\]$/); assert.ok(Math.abs(long.length - most) < 100, String(long.length));
 });
 
 /** A pdftotext or ffmpeg that notes how it was started and fails when told, or by itself after `ms`. */

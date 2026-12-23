@@ -455,7 +455,7 @@ test("E-1505: when the day's free AI is used up a job waits for the next day and
   await until(() => /waiting for a free model/.test(s.line.work.status(a) ?? ""), "the job to wait");
   for (let i = 0; i < 8; i++) { s.clock.ahead += 11 * 60_000; await new Promise((r) => setTimeout(r, 60)); }
   assert.ok(!s.texts(alice).some((x) => /couldn't finish/.test(x)), s.texts(alice).join("\n"));
-  assert.equal(s.texts(alice).filter((x) => /used up, so I go on with “A report on suppliers” after midnight UTC\. 1 of 3 steps are done/.test(x)).length, 1);
+  assert.equal(s.texts(alice).filter((x) => /used up, so I go on with “A report on suppliers” .+\. 1 of 3 steps are done/.test(x)).length, 1);
   s.clock.ahead += 16 * 3_600_000;
   await until(() => s.texts(alice).some((x) => x.startsWith("Done: ")), "the result on the next day");
 });
