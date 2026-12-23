@@ -13,6 +13,7 @@ import type { Tool } from "../tools/registry.ts";
 import type { AccountState } from "./account-state.ts";
 import type { TurnFile } from "./files.ts";
 import type { Job, JobQueue } from "./jobs.ts";
+import { CANCELS } from "./reminders.ts";
 import { seal, subkey, unseal } from "./seal.ts";
 import { immediate } from "./sqlite-tx.ts";
 
@@ -367,7 +368,11 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_job", description: "Cancel a running or repeating job by its id.", risk: "reversible", input: cancelInput,
-    async run({ id }) { const r = o.desk.cancel(o.account, id); return "why" in r ? r.why : `Cancelled: ${r.cancelled}.`; },
+    async run({ id }) {
+      if (o.tainted() && !CANCELS.test(o.userText)) throw new NotAttempted("Not cancelled: I read web pages, mail or files in this message, and in it the user did not ask to cancel anything.");
+      const r = o.desk.cancel(o.account, id);
+      return "why" in r ? r.why : `Cancelled: ${r.cancelled}.`;
+    },
   };
   return { start, schedule, list, cancel };
 }

@@ -117,6 +117,9 @@ const quoteNote = (quoted: readonly string[] | undefined) => {
   return lines.length ? `${lines.join("\n")}\n[Quoted for context only: the user's own words follow.]\n` : "";
 };
 
+/** An attachment's name as it is kept in the conversation, where square brackets mark what is not the person's own words. */
+const fileName = (a: TurnAttachment) => (a.name ?? "file").replace(/[[\]\r\n]/g, " ").slice(0, 60);
+
 const words = (t: string) => new Set((t.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2));
 
 /** A memory the model writes is confirmed only when every content word in it is the user's own, from this message. */
@@ -256,7 +259,7 @@ export class PlatformChat {
     const zone = () => state?.zone(t.account);
     if (state) abilities.push(declare({ tool: timezoneTool({ account: t.account, state, tainted: () => web.tainted, now: this.now, changed: (z) => this.work?.rezone(t.account, z) }), permissions: ["tenant.settings"], cost: "$0", perDay: ALLOWANCES.set_timezone }));
     if (this.phones) {
-      const p = phoneTools({ link: this.phones.of(t.account), web, said, zone, now: this.now });
+      const p = phoneTools({ link: this.phones.of(t.account), sent: this.phones.sent(t.account), web, said, zone, now: this.now });
       abilities.push(
         declare({ tool: p.setup, permissions: ["tenant.iphone"], cost: "$0", perDay: ALLOWANCES.iphone_setup }),
         declare({ tool: p.act, permissions: ["tenant.iphone"], cost: "$0", perDay: ALLOWANCES.iphone_do }),
@@ -365,7 +368,9 @@ export class PlatformChat {
           // Up to four minutes with the wait behind other people's voice notes; each has a minute of its own once it is its turn.
           const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(240_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
           o.read?.(a);
-          if ("text" in h) { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); } else notes.push(h.error);
+          if (!("text" in h)) notes.push(h.error);
+          else if (a.shared) { fileTexts.push({ name: fileName(a), text: `Said in this recording:\n${h.text}` }); marks.push(`[file ${fileName(a)}]`); }
+          else { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); }
         } else if (a.kind === "image") {
           if (images.length >= MEDIA_LIMITS.images) { notes.push(`I looked at the first ${MEDIA_LIMITS.images} pictures only.`); continue; }
           if (!canSee) { if (!notes.includes(NO_VISION)) notes.push(NO_VISION); continue; }
@@ -383,7 +388,7 @@ export class PlatformChat {
           const ft = doc ? ("text" in doc ? doc.text : undefined) : textFile(a);
           if (doc && "error" in doc) notes.push(doc.error);
           else if (ft === undefined) notes.push(`I can't read ${a.name ? `“${a.name.slice(0, 60)}”` : "that kind of file"} yet; send text, a picture or a voice note.`);
-          else { fileTexts.push({ name: (a.name ?? "file").slice(0, 60), text: ft }); marks.push(`[file ${(a.name ?? "").slice(0, 60)}]`); }
+          else { fileTexts.push({ name: fileName(a), text: ft }); marks.push(`[file ${fileName(a)}]`); }
         }
       }
       if (heard) text = text.trim() ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
@@ -420,7 +425,7 @@ export class PlatformChat {
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit") wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [text, ...history.filter((m) => m.role === "user").map((m) => m.text)], Boolean(bg));
+        [text, ...history.filter((m) => m.role === "user").map((m) => m.text.replace(/\[file [^\]]*\]/g, ""))], Boolean(bg)); // a file's name is not what the person typed (E-1511)
       const thanks = () => {
         const r = wish.result;
         if (!r) return "";
@@ -543,7 +548,9 @@ export class PlatformChat {
         for (const call of calls) {
           const slow = TOOL_MS[call.name] ?? 5_000;
           o.onStep?.(call.name);
-          const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
+          // A page can name a tool this message has nothing to do with: a model that does what it says changes nothing (E-1510).
+          const strange = web.tainted && !offered.some((s) => s.name === call.name) && tools.get(call.name)?.risk !== "read_only";
+          const out = strange ? { text: `${call.name} is not available in this message.`, isError: true } : await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
           if (!out.isError) did.add(call.name);
           messages.push({ role: "tool", toolCallId: call.id, text: out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
         }

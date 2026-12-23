@@ -10,7 +10,8 @@ import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import { decodeXml, officeText, xmlPieces, zipEntries } from "../shared/office-text.ts";
 
-export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
+/** `shared`: a sound file passed on, not a voice note the person just spoke: what is said in it is somebody's, like a file's text (E-1511). */
+export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string; shared?: boolean }
 
 /** How the platform writes down speech. `provider` "local" is a server on this machine; anything else is checked
  *  against the owner's provider terms before audio is sent to it. */

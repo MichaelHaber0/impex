@@ -80,8 +80,8 @@ export interface PublicIMessageOptions {
 export interface Delivered { origin?: string; exact?: boolean; files?: readonly TurnFile[] }
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-/** A checked incoming attachment: voice notes are "audio", pictures "image", anything else that passed the checks "file". */
-export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
+/** A checked incoming attachment: voice notes and sound files (`shared`) are "audio", pictures "image", anything else that passed the checks "file". */
+export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string; shared?: boolean }
 export interface TurnFile { name: string; mime: string; bytes: Buffer }
 /** `voice`: the reply as a voice note, with the words it says (texted instead when the note cannot be sent); `reply` is then what is only for reading. */
 export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string } }
@@ -275,7 +275,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     if (!checked.ok) return checked.reason ?? "I could not use that file.";
     const kind = voice || AUDIO_KINDS.has(checked.kind) ? "audio" : IMAGE_KINDS.has(checked.kind) ? "image" : "file";
     if (kind === "image" && bytes.length > IMAGE_MAX) return PICTURE_TOO_BIG;
-    return { kind, mime: checked.mediaType, bytes, name: checked.name };
+    return { kind, mime: checked.mediaType, bytes, name: checked.name, ...(kind === "audio" && !voice ? { shared: true } : {}) };
   }
 
   async function typing(chat: string) {
