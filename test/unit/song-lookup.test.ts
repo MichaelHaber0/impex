@@ -86,8 +86,71 @@ test("a version of a song is that song: its title is told without the version, a
   assert.match((await run(tool, services, { words: "take me out with the crowd buy me some peanuts", want: "next" })).answer!, /“Take Me Out to the Ball Game” by The Bleachers\./);
   assert.match((await run(tool, services, { then: "other_song" })).answer!, /^I found no other song with those words: they are in “Take Me Out to the Ball Game” by The Bleachers\./);
   // With another song that has the words, it is that one.
-  services.songs.push({ title: "Crowd Song", artist: "Sampler", year: 2015, words: "Yeah we are here\nTake me out with the crowd\nBuy me some peanuts\nTurn it up and sing it loud", texts: 3 });
+  services.songs.push({ title: "Crowd Song", artist: "Sampler", year: 2015, words: "Yeah we are here\nTake me out with the crowd\nBuy me some peanuts\nTurn it up and sing it loud\nAll night long and all day too\nEverybody I ever knew\nHands in the air, feet on the floor\nNobody leaves till they hear some more", texts: 3 });
   assert.match((await run(tool, services, { then: "other_song" })).answer!, /^Then it's “Crowd Song” by Sampler\. It goes on: “Turn it up and sing it loud”/);
+});
+
+test("several songs of one name with the same line in them: the one most singers sing is meant, told in its own words with its own singer", async () => {
+  // Live, 2026-12-23: "take me out to the ballgame" was answered with the next line of a newer song of that name.
+  const old = ["A", "B", "C", "D", "E", "F"].map((x, i) => ({ title: "Take Me Out to the Ball Game", artist: `Singer ${x}`, year: 1990 + i, words: BALL_GAME, texts: 2, plays: 90_000 + i, searchable: i === 0 }));
+  const newer = { title: "Take Me Out to the Ballgame", artist: "New Star", year: 1985, words: "The truck is on the driveway\nWon't you take me out to the ballgame\nMeet me there at seven\nBring your brother and his glove", texts: 2, plays: 900_000 };
+  const desk = new SongDesk(), tool = songTool(desk), services = musicServices({ songs: [newer, ...old] });
+  assert.match((await run(tool, services, { words: "take me oout to teh ballgmae", want: "next" })).answer!, /^That's “Take Me Out to the Ball ?[Gg]ame”\. It goes on: “Take me out with the crowd”/);
+  // "No" is the other one, and "no" once more is no way back to the first.
+  assert.match((await run(tool, services, { then: "other_song" })).answer!, /^Then it's “Take Me Out to the Ballgame” by New Star\. It goes on: “Meet me there at seven”/);
+  assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “Bring your brother and his glove”");
+  assert.match((await run(tool, services, { then: "other_song" })).answer!, /^I found no other song with those words/);
+  // Two songs known about as well: whichever it is, the singer and the words are of one song (live: one's name with the other's next line).
+  const road = { title: "The Valley Road", artist: "The Early Birds", year: 1985, words: "They say the valley road\nIs a curious thing\nIt brings the old folks home", texts: 5, plays: 800_000 };
+  const lane = { title: "The Valley Road", artist: "Vera Lane", year: 1993, words: "I am ready to learn\nAbout the valley road\nThe sound of the river running\nThe voice that called me home", texts: 9, plays: 810_000 };
+  const both = musicServices({ songs: [road, lane] }), two = songTool(new SongDesk());
+  assert.match((await run(two, both, { words: "the valley road", want: "next" })).answer!, /^I think that's “The Valley Road” by Vera Lane\. It goes on: “The sound of the river running”/);
+  assert.match((await run(two, both, { then: "other_song" })).answer!, /^Then I think it's “The Valley Road” by The Early Birds\. It goes on: “Is a curious thing”/);
+  // Asked which song it is, both are told.
+  assert.match((await run(songTool(new SongDesk()), both, { words: "the valley road", want: "which" })).answer!, /^I think that's “The Valley Road” by Vera Lane\. The line is “About the valley road”\. The same words are in “The Valley Road” by The Early Birds\.$/);
+  // The singer was named: that one's song, however many texts the other has.
+  assert.match((await run(songTool(new SongDesk()), both, { words: "the valley road", want: "next", guess: "The Early Birds - The Valley Road" })).answer!, /by The Early Birds\. It goes on: “Is a curious thing”/);
+});
+
+test("a song goes on the way most of its singers sing it, not with what one of them says in between", async () => {
+  // Live, 2026-12-23: "when the saints go marching in" went on with a spoken greeting to the trombone player.
+  const spoken = VALLEY.replace("so low\n", "so low\nHere he comes, brother Tom, with his trombone\n");
+  const services = musicServices({ songs: [
+    { title: "Down in the Valley", artist: "Big Band Leader", year: 1950, words: spoken, texts: 8, plays: 700_000 },
+    ...["A", "B", "C"].map((x, i) => ({ title: "Down in the Valley", artist: `Singer ${x}`, year: 1960 + i, words: VALLEY, texts: 1, plays: 100_000 })),
+  ] });
+  assert.match((await run(songTool(new SongDesk()), services, { words: "down in the valley the valley so low", want: "next" })).answer!, /^That's “Down in the Valley” by Big Band Leader\. It goes on: “Hang your head over, hear the wind blow”/);
+});
+
+test("a song that quotes another one does not get its credit, and the title is spelled the way most have it", async () => {
+  // Live, 2026-12-23: a rap song that takes two lines of "Danny Boy" was named as the singer of it, with 19 texts of 20.
+  const quoting = "Daisy, Daisy, your answer, do\nI'm half crazy all for the love of you\nThat's what my grandma used to say\nBack when we lived down by the bay\nNow I am grown and on my own\nI count the bricks, I count the stones\nNobody rides with me today\nI pawned the bicycle anyway";
+  const services = musicServices({ songs: [
+    { title: "Daisy Bell (Daisy, Daisy)", artist: "The Bicycles", year: 1965, words: DAISY, texts: 1, plays: 300_000 },
+    { title: "Daisy Bell (Daisy, Daisy)", artist: "Street Crew", year: 1992, words: quoting, texts: 9, plays: 100_000, searchable: false },
+  ] });
+  assert.match((await run(songTool(new SongDesk()), services, { words: "daisy daisy give me your answer do", want: "next" })).answer!, /^That's “Daisy Bell \(Daisy, Daisy\)” by The Bicycles\. It goes on: “I'm half crazy all for the love of you”/);
+  // The same with a title of its own, and a date that the old song's recording does not have: more singers sing the old one.
+  const line = "Oh Daisy, give me your answer do\nMy phone is dead, my rent is due\nI walk the city, block by block\nAnd wait for you at two o'clock";
+  const others = musicServices({ songs: [
+    { title: "Answer Do", artist: "New Star", year: 2016, words: line, texts: 3, plays: 500_000 },
+    ...["A", "B", "C", "D"].map((x, i) => ({ title: "Daisy Bell", artist: `Singer ${x}`, year: 2018 + i, words: DAISY, texts: 1, plays: 20_000 })),
+  ] });
+  assert.match((await run(songTool(new SongDesk()), others, { words: "daisy give me your answer do", want: "next" })).answer!, /“Daisy Bell”.* It goes on: “I'm half crazy all for the love of you”/);
+  const spelled = musicServices({ songs: [{ title: "Daisy (Bell)", artist: "Odd Cover", year: 2020, words: DAISY, texts: 1 }, { title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 5, searchable: false }] });
+  assert.match((await run(songTool(new SongDesk()), spelled, { words: "daisy daisy give me your answer do", want: "which" })).answer!, /^That's “Daisy Bell” by The Bicycles\./);
+});
+
+test("a next line that is only sounds, or the same words again, is read together with the one after it", async () => {
+  const words = "Down in the valley, the valley so low\nOoh-ooh, ooh, yeah\nHang your head over, hear the wind blow\nHear the wind blow, dear, hear the wind blow\nHear the wind blow, dear, hear the wind blow\nHang your head over, hear the wind blow\nLa la la la\nRoses love sunshine, violets love dew\nAngels in heaven know I love you";
+  const services = musicServices({ songs: [{ title: "Down in the Valley", artist: "The Hills", year: 1980, words, texts: 4 }] });
+  const tool = songTool(new SongDesk());
+  assert.match((await run(tool, services, { words: "down in the valley the valley so low", want: "next" })).answer!, /^That's “Down in the Valley” by The Hills\. It goes on: “Ooh-ooh, ooh, yeah” “Hang your head over, hear the wind blow”\n/);
+  assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “Hear the wind blow, dear, hear the wind blow”");
+  assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “Hear the wind blow, dear, hear the wind blow” “Hang your head over, hear the wind blow”");
+  // Six lines are the most, whatever they are.
+  assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “La la la la”");
+  assert.match((await run(tool, services, { then: "next_line" })).answer!, /^That's as much of/);
 });
 
 test("continue, no and a guess stay on the song of this conversation", async () => {
@@ -197,6 +260,17 @@ test("a title of one short word finds the song of that name, never a song that o
   for (const want of ["lyrics", "next"] as const) assert.match((await run(songTool(new SongDesk()), services, { words: "hello", want })).answer!, /^That's “Hello” by The Neighbours\. It opens with “I waved across the garden wall”\./);
   assert.equal((await run(songTool(new SongDesk()), services, { words: "hello", want: "which" })).answer, "That's “Hello” by The Neighbours.");
   assert.equal((await run(songTool(new SongDesk()), musicServices({ songs: [greeting] }), { words: "hello", want: "lyrics" })).failed, true);
+});
+
+test("a title that is also a singer's name: the song of that name is found, not one by that singer", async () => {
+  // Live, 2026-12-23: "lyrics to danny boy" gave a song by a singer called Danny Boy.
+  const services = musicServices({ songs: [
+    ...["Come Home", "One More Mile", "Red Shoes"].map((title, i) => ({ title, artist: "Daisy Bell", year: 2010 + i, words: `It is ${title.toLowerCase()} for me\nSigned with love, your daisy bell\nAnd nothing more to tell`, texts: 2 })),
+    { title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 5, searchable: false },
+  ] });
+  assert.match((await run(songTool(new SongDesk()), services, { words: "daisy bell", want: "lyrics" })).answer!, /^That's “Daisy Bell” by The Bicycles\. It opens with “Daisy, Daisy, give me your answer, do”/);
+  // Without a song of that name, one with the words in it is still better than nothing.
+  assert.match((await run(songTool(new SongDesk()), musicServices({ songs: services.songs.slice(0, 3) }), { words: "daisy bell", want: "lyrics" })).answer!, /“(?:Come Home|One More Mile|Red Shoes)” by Daisy Bell/);
 });
 
 test("\"no\" to a title: another song of that name, never the same one by somebody else", async () => {

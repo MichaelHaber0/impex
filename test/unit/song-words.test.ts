@@ -141,6 +141,8 @@ test("other words do not pass for this song, and a few letters have to match alm
   for (const t of ["take me out to the ball game", "tkae me oout to teh bal gmae", "biy me sone peamuts and crakcer jakc", "if they dont win its a shame"]) assert.equal(sure(t), true, t);
   assert.equal(surely("take me out to the ballgame", SONG, 0), true, "one word or two");
   assert.equal(surely("take me out to teh ball game", ["Take me out to the ballgame"], 0), true, "two words or one");
+  assert.equal(surely("take me oout to teh ballgmae", SONG, 0), true, "one word with a slip for two");
+  assert.equal(surely("take me out to the bal gmae", ["Take me out to the ballgame"], 0), true, "two words with slips for one");
   for (const t of ["take me out to the old town", "take me out tonight with you", "take me out", "the ball game"]) assert.equal(sure(t), false, t);
   assert.equal(letters("Every day, you’re cuz"), letters("everyday your because"));
   assert.equal(hear("", SONG), undefined);

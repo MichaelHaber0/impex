@@ -286,7 +286,10 @@ export function surely(words: string, lines: readonly string[], line: number): b
   const typed = wordsOf(words).map(bare);
   if (typed.join("").length >= 45) return true;
   const there = wordsOf(lines.slice(Math.max(0, line - Math.ceil(typed.length / 4)), line + 1).join(" ")).map(bare), row = there.join("");
-  // "Ballgame" and "ball game" are the same words.
-  const stands = (w: string) => w.length >= 4 && row.includes(w) || there.some((t) => slips(w, t, 2) <= (Math.min(w.length, t.length) < 3 ? 0 : Math.max(w.length, t.length) < 7 ? 1 : 2));
-  return typed.length >= 5 && typed.filter((w) => !stands(w)).length <= Math.floor(typed.length / 8);
+  const near = (w: string, of: readonly string[]) => of.some((t) => slips(w, t, 2) <= (Math.min(w.length, t.length) < 3 ? 0 : Math.max(w.length, t.length) < 7 ? 1 : 2));
+  // "Ballgame" and "ball game" are the same words, with a slip in them too.
+  const together = there.slice(1).map((t, i) => there[i]! + t);
+  const stands = (w: string, i: number) => w.length >= 4 && row.includes(w) || near(w, there) || w.length >= 6 && near(w, together)
+    || [(typed[i - 1] ?? "") + w, w + (typed[i + 1] ?? "")].some((two) => two.length >= 6 && two.length > w.length && near(two, there));
+  return typed.length >= 5 && typed.filter((w, i) => !stands(w, i)).length <= Math.floor(typed.length / 8);
 }

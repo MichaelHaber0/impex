@@ -7,7 +7,7 @@ import { BALL_GAME, DAISY, musicServices, type Services } from "./song-services.
 
 const SONGS = [
   { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 },
-  { title: "Crowd Song", artist: "Sampler", year: 2015, words: "Yeah we are here\nTake me out to the ball game\nTurn it up and sing it loud", texts: 3 },
+  { title: "Crowd Song", artist: "Sampler", year: 2015, words: "Yeah we are here\nTake me out to the ball game\nTurn it up and sing it loud\nAll night long and all day too\nEverybody I ever knew\nHands in the air, feet on the floor\nNobody leaves till they hear some more", texts: 3 },
 ];
 const INVENTED = "Dancing all night with a glass of champagne, living the life in the pouring rain.";
 const web = (services: Services) => ({ fetch: services.fetch });
@@ -74,7 +74,7 @@ for (const [line, run] of LINES) {
       assert.equal(calls.length, 3);
       const back = calls[2]!.messages.at(-1)!;
       assert.equal(back.role, "user");
-      assert.match(back.text, /“Daisy, Daisy, give me your hand, do you love me\? I said yes” is not in the words of “Daisy Bell” by The Bicycles\..*word for word.*“Daisy, Daisy, give me your answer, do”/s);
+      assert.match(back.text, /“Daisy, Daisy, give me your hand, do you love me\? I said yes” is not in the words of “Daisy Bell” by The Bicycles\..*word for word.*“Daisy, Daisy, give me your answer, do”.*say nothing about a check or a correction\.$/s);
     }, web(DAISY_BELL));
   });
 

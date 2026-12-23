@@ -20,6 +20,10 @@ const MAX_BYTES = 3 * 1024 * 1024;
 /** Candidates whose text is read for one question, different texts of one song compared, and lines of a song quoted in a conversation. */
 const CHECKED = 6;
 const VERSIONS = 8;
+/** The same when the songs of one name are told apart: the library's first page holds twenty texts, of a few different songs. */
+const NAMESAKES = 24;
+/** Other songs with the same words that are remembered, for "no". */
+const OTHERS = 3;
 const QUOTED = 6;
 /** Replies about songs that are remembered in a conversation: what they quoted may be quoted again. */
 const TOLD = 12;
@@ -31,6 +35,10 @@ interface Candidate extends Song {
   released: number;
   /** Sung by many and nobody's in particular (a standard, a nursery rhyme): naming one of its singers would be wrong. */
   standard?: boolean;
+  /** This very song, not another one of its name: its singer was named, or the other one was not meant. */
+  meant?: boolean;
+  /** Another song of the same name that is about as well known. */
+  rival?: boolean;
 }
 /** A song a conversation is about, and how far it was quoted. */
 export interface SongPlace extends Song {
@@ -94,11 +102,27 @@ const same = (a: string, b: string) => { const x = letters(a), y = letters(b); r
 /** The title without anything in brackets: "Sweet Caroline (Good Times Never Seemed So Good)" is told as "Sweet Caroline" by most. */
 const shortTitle = (t: string): string => { const p = plainTitle(t); return p.replace(IN_BRACKETS, "").trim() || p; };
 const sameTitle = (a: string, b: string) => same(a, b) || same(shortTitle(a), shortTitle(b));
-/** Two texts of one song, whatever each is called: most lines of the shorter one are in the other. */
+/** What texts are compared by, worked out once for each: all its letters, and its pairs of neighbouring words. */
+const prints = new WeakMap<readonly string[], { all: string; pairs: Set<string> }>();
+function print(lines: readonly string[]): { all: string; pairs: Set<string> } {
+  let p = prints.get(lines);
+  if (!p) {
+    const words = lines.join(" ").toLowerCase().normalize("NFKD").replace(/['\u2019\u2018`\u00B4]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+    prints.set(lines, p = { all: letters(lines.join(" ")), pairs: new Set(words.slice(1).map((w, i) => `${words[i]} ${w}`)) });
+  }
+  return p;
+}
+/**
+ * Two texts of one song, whatever each is called: a good third of the word pairs of the shorter one are in the other. Versions of a
+ * song share half of them and more, however the lines are broken; two different songs never more than a quarter, whether they have
+ * the name in common or one quotes the other (measured on 2,192 texts: docs/evals/song-lookup-2026-12-22.md).
+ */
 function sameText(a: readonly string[], b: readonly string[]): boolean {
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  const own = [...new Set(short.map(letters))].filter((l) => l.length >= 8), all = letters(long.join(" "));
-  return own.length > 0 && own.filter((l) => all.includes(l)).length >= own.length * 0.6;
+  const [x, y] = [print(a), print(b)], [short, long] = x.pairs.size <= y.pairs.size ? [x, y] : [y, x];
+  if (!short.pairs.size) return x.all === y.all;
+  let n = 0;
+  for (const p of short.pairs) if (long.pairs.has(p)) n++;
+  return n >= short.pairs.size * 0.35;
 }
 
 /**
@@ -117,12 +141,17 @@ function phrasings(words: string): string[] {
   return ways.length ? ways : [typed];
 }
 
+/** What Apple finds. `titles`: only songs that are called that, where any words would find the singer of that name too. */
+async function apple(phrase: string, ctx: ToolContext, titles = false): Promise<Candidate[]> {
+  const found = await getJson(ctx, `https://itunes.apple.com/search?term=${encodeURIComponent(phrase)}&entity=song${titles ? "&attribute=songTerm" : ""}&limit=8`);
+  return list(found, "results").map((r) => ({ title: str(r.trackName), artist: str(r.artistName), released: Date.parse(str(r.releaseDate)) || Infinity }));
+}
+
 /** What the two music searches suggest for a phrase, best first. Throws only when neither answered; `half`: one did not. */
 async function suggested(phrase: string, ctx: ToolContext): Promise<{ list: Candidate[]; half: boolean }> {
-  const q = encodeURIComponent(phrase);
-  const [apple, deezer] = await Promise.allSettled([getJson(ctx, `https://itunes.apple.com/search?term=${q}&entity=song&limit=8`), getJson(ctx, `https://api.deezer.com/search?q=${q}&limit=8`)]);
-  if (apple.status === "rejected" && deezer.status === "rejected") throw apple.reason instanceof Error ? apple.reason : new Error(String(apple.reason));
-  const a = apple.status === "fulfilled" ? list(apple.value, "results").map((r) => ({ title: str(r.trackName), artist: str(r.artistName), released: Date.parse(str(r.releaseDate)) || Infinity })) : [];
+  const [first, deezer] = await Promise.allSettled([apple(phrase, ctx), getJson(ctx, `https://api.deezer.com/search?q=${encodeURIComponent(phrase)}&limit=8`)]);
+  if (first.status === "rejected" && deezer.status === "rejected") throw first.reason instanceof Error ? first.reason : new Error(String(first.reason));
+  const a = first.status === "fulfilled" ? first.value : [];
   const d = deezer.status === "fulfilled" ? list(deezer.value, "data").map((r) => ({ title: str(r.title), artist: str((r.artist as { name?: unknown } | undefined)?.name), released: Infinity })) : [];
   const all = Array.from({ length: Math.max(a.length, d.length) }, (_, i) => [a[i], d[i]]).flat().filter((x) => x !== undefined && x.title && x.artist).map((x) => ({ ...x!, title: plainTitle(x!.title) }));
   const out: Candidate[] = [];
@@ -132,7 +161,7 @@ async function suggested(phrase: string, ctx: ToolContext): Promise<{ list: Cand
     else out.push(c);
   }
   const imitation = (c: Song) => IMITATION.test(`${c.title} ${c.artist}`);
-  return { list: [...out.filter((c) => !imitation(c)), ...out.filter(imitation)], half: apple.status === "rejected" || deezer.status === "rejected" };
+  return { list: [...out.filter((c) => !imitation(c)), ...out.filter(imitation)], half: first.status === "rejected" || deezer.status === "rejected" };
 }
 
 interface Text extends Song { lines: string[] }
@@ -153,13 +182,14 @@ function library(ctx: ToolContext): Library {
   };
 }
 
+type HeardText = Heard & { text: Text };
 /** Where the words are in each of these texts; the same text under another entry is not compared again. */
-function heardIn(words: string, of: readonly Text[]): (Heard & { text: Text })[] {
+function heardIn(words: string, of: readonly Text[], versions = VERSIONS): HeardText[] {
   const seen = new Map<string, Heard | undefined>();
-  const out: (Heard & { text: Text })[] = [];
+  const out: HeardText[] = [];
   for (const t of of) {
-    const key = letters(t.lines.join(" "));
-    if (!seen.has(key) && seen.size < VERSIONS) seen.set(key, hear(words, t.lines));
+    const key = print(t.lines).all;
+    if (!seen.has(key) && seen.size < versions) seen.set(key, hear(words, t.lines));
     const h = seen.get(key);
     if (h && fits(words, h.score)) out.push({ text: t, ...h });
   }
@@ -168,92 +198,150 @@ function heardIn(words: string, of: readonly Text[]): (Heard & { text: Text })[]
 
 /** The person's words in one of the texts of this song, when they are there. */
 function inTexts(words: string, c: Candidate, of: readonly Text[]): Match | undefined {
-  const best = heardIn(words, of).reduce<(Heard & { text: Text }) | undefined>((b, h) => (!b || h.score > b.score ? h : b), undefined);
+  const best = heardIn(words, of).reduce<HeardText | undefined>((b, h) => (!b || h.score > b.score ? h : b), undefined);
   return best && { ...c, lines: best.text.lines, score: best.score, line: best.line, rest: best.rest };
 }
 
-interface Singer { artist: string; texts: Text[]; plays: number }
+interface Singer { artist: string; texts: HeardText[]; plays: number }
+interface Played { artist: string; plays: number }
 /** The first singer named, without "The": how one singer is known again under "X", "The X" and "X feat. Y". */
 const singerKey = (a: string) => letters(a.replace(/\s+(?:feat|ft|featuring|with)\b.*$|\s*[,&、/•].*$/i, "").replace(/^the\s+/i, ""));
 const NOBODY = /^(?:various(?: artists?)?|v\.?\s?a\.?|unknown(?: artist)?|traditional|anonymous)$/i;
 
 /** How much each singer's recording of a title is played, by Deezer's own count. */
-async function played(title: string, ctx: ToolContext): Promise<{ artist: string; plays: number }[]> {
+async function played(title: string, ctx: ToolContext): Promise<Played[]> {
   const found = list(await getJson(ctx, `https://api.deezer.com/search?q=${encodeURIComponent(title)}&limit=15`), "data");
   return found.filter((r) => sameTitle(str(r.title), title)).map((r) => ({ artist: str((r.artist as { name?: unknown } | undefined)?.name), plays: typeof r.rank === "number" ? r.rank : 0 }));
 }
 
+/** An "oh" or a "well" in front of a line that one singer has and another one leaves out. */
+const FILLER = /^(?:oh|ooh|well|yes|yeah|and)+(?=.{6})/;
+/** How a text goes on after the words. */
+const goesOn = (h: HeardText): string => letters(`${h.rest} ${h.text.lines[h.line + 1] ?? ""}`).replace(FILLER, "").slice(0, 14);
+
 /**
- * Whose song it is: the search may have found a cover. The library has a text for most versions people listen to, and Deezer
- * says which are played most. The singer with the most texts gets the credit when they are about as popular as anybody, else the
- * one played far more than the others. A song spread evenly over five singers or more is nobody's in particular: naming one of
- * them would be wrong (measured on 53 songs: docs/evals/song-lookup-2026-12-22.md).
+ * The texts of each song. Several songs can go by one name and have a line in common ("The Power of Love" is four), and a singer
+ * of one must never be told with the words of another.
  */
-async function credited(m: Match, words: string, texts: Library, ctx: ToolContext): Promise<Match> {
-  const none = (): never[] => { ctx.signal.throwIfAborted(); return []; };
-  const title = shortTitle(m.title);
-  const [own, wide, plays] = await Promise.all([texts(m.title, "").catch(none), texts(title, "").catch(none), played(title, ctx).catch(none)]);
+function apart(of: readonly HeardText[]): HeardText[][] {
+  const songs: HeardText[][] = [];
+  for (const h of of) {
+    const [home, ...more] = songs.filter((s) => s.some((o) => sameText(o.text.lines, h.text.lines)));
+    if (!home) { songs.push([h]); continue; }
+    home.push(h, ...more.flat());
+    for (const s of more) songs.splice(songs.indexOf(s), 1);
+  }
+  return songs;
+}
+
+/** Everybody who sings a song, with their texts of it and how much they are played. */
+function singersOf(song: readonly HeardText[], plays: readonly Played[], also?: string): Singer[] {
   const singers: Singer[] = [];
   // "Jimi Hendrix" and "The Jimi Hendrix Experience" are one singer.
   const known = (artist: string) => { const k = singerKey(artist); return singers.find((s) => { const o = singerKey(s.artist); return o === k || Math.min(o.length, k.length) >= 8 && (o.startsWith(k) || k.startsWith(o)); }); };
-  const add = (artist: string, more: { text?: Text; plays?: number }) => {
+  const add = (artist: string, more: { text?: HeardText; plays?: number }) => {
     if (NOBODY.test(artist) || !singerKey(artist)) return;
     let s = known(artist);
     if (!s) singers.push(s = { artist, texts: [], plays: 0 });
     if (more.text) s.texts.push(more.text);
     s.plays = Math.max(s.plays, more.plays ?? 0);
   };
-  const having = withLine(m, words, [...new Set([...own, ...wide])]);
-  add(m.artist, {});
-  for (const t of having) add(t.artist, { text: t });
+  if (also) add(also, {});
+  for (const h of song) add(h.text.artist, { text: h });
   for (const p of plays) if (known(p.artist)) add(p.artist, p);
-  // The most played ones the library's first page did not show: is theirs this song, or another one of that name?
-  const top = Math.max(0, ...singers.map((s) => s.plays));
-  const unread = plays.filter((p) => !known(p.artist) && p.plays > top).sort((a, b) => b.plays - a.plays).slice(0, 2);
-  for (const [p, of] of await Promise.all(unread.map(async (p) => [p, await texts(title, p.artist).catch(none)] as const))) {
-    const text = withLine(m, words, of)[0];
-    if (text) { having.push(text); add(p.artist, { text, plays: p.plays }); }
-  }
+  return singers;
+}
+
+/**
+ * Whose song it is: the search may have found a cover. The library has a text for most versions people listen to, and Deezer
+ * says which are played most. The singer with the most texts gets the credit when they are about as popular as anybody (with
+ * nothing known about that, when half the texts are theirs), else the one played far more than the others. A song spread evenly over five singers or more is nobody's in particular: naming one of
+ * them would be wrong (measured on 53 songs: docs/evals/song-lookup-2026-12-22.md).
+ */
+function whose(singers: readonly Singer[], texts: number, found?: string): Singer | undefined {
   const [first] = [...singers].sort((a, b) => b.texts.length - a.texts.length || b.plays - a.plays), [best, second] = [...singers].sort((a, b) => b.plays - a.plays);
-  const share = (s: Singer) => s.texts.length / Math.max(1, having.length);
-  const whose = !first || !best ? undefined
-    : share(first) >= 0.3 && first.plays >= best.plays * 0.7 ? first
+  const share = (s: Singer) => s.texts.length / Math.max(1, texts);
+  return !first || !best ? undefined
+    : best.plays > 0 && share(first) >= 0.3 && first.plays >= best.plays * 0.7 ? first
     : best.plays > 0 && (second?.plays ?? 0) <= best.plays * 0.6 && (best.texts.length >= 3 || share(best) >= 0.25) ? best
     : share(first) >= 0.5 ? first
     : singers.length >= 5 ? undefined
-    : best.plays > 0 ? best : known(m.artist) ?? first;
-  // The text most of them agree on after that line: a version with words of its own does not decide how the song goes on.
-  const text = agreed(m, whose ? whose.texts : having), h = text && hear(words, text.lines);
-  const called = (t: string) => having.filter((x) => letters(x.title) === letters(t)).length;
-  return {
-    ...m, title: called(title) > called(plainTitle(m.title)) ? title : plainTitle(m.title), ...(whose ? { artist: whose.artist } : { standard: true }),
-    ...(text && h && fits(words, h.score) ? { lines: text.lines, score: h.score, line: h.line, rest: h.rest } : {}),
-  };
+    : best.plays > 0 ? best : singers.find((s) => found !== undefined && singerKey(s.artist) === singerKey(found)) ?? first;
 }
 
-/** The texts that have the line which was found, or at least the words that were asked for. */
-function withLine(m: Match, words: string, of: readonly Text[]): Text[] {
-  const at = (i: number) => letters(m.lines[i] ?? ""), line = at(m.line);
-  const has = (t: Text) => { const all = letters(t.lines.join(" ")); return line.length >= 14 ? all.includes(line) : [at(m.line - 1) + line, line + at(m.line + 1)].some((l) => l.length > line.length && all.includes(l)); };
-  const sure = new Set(of.filter(has));
-  for (const h of heardIn(words, of.filter((t) => !sure.has(t)))) sure.add(h.text);
-  return of.filter((t) => sure.has(t));
+/** The text to read on from: after the words most of the singers go on that way. What one of them says in between does not decide it. */
+function agreed(song: readonly HeardText[], singer: Singer | undefined): HeardText {
+  const ways = new Map<string, HeardText[]>();
+  for (const h of song) ways.set(goesOn(h), [...(ways.get(goesOn(h)) ?? []), h]);
+  const singers = (l: readonly HeardText[]) => new Set(l.map((h) => singerKey(h.text.artist))).size, own = (l: readonly HeardText[]) => l.filter((h) => singer?.texts.includes(h));
+  const [way] = [...ways.values()].sort((a, b) => singers(b) - singers(a) || own(b).length - own(a).length || b.length - a.length);
+  return own(way!)[0] ?? way![0]!;
 }
-/** One of the texts that go on after the line the way most of them do. */
-function agreed(m: Match, of: readonly Text[]): Text | undefined {
-  const line = letters(m.lines[m.line] ?? ""), groups = new Map<string, Text[]>();
-  for (const t of of) {
-    const i = t.lines.findIndex((l) => letters(l) === line), next = i < 0 ? "" : letters(t.lines[i + 1] ?? "-");
-    if (next) groups.set(next, [...(groups.get(next) ?? []), t]);
+
+const mostOften = (of: readonly string[]): string | undefined => { const n = (t: string) => of.filter((x) => x === t).length; return [...new Set(of)].sort((a, b) => n(b) - n(a))[0]; };
+/** What a song is called: as it was found, unless more of its texts have the shorter title, or another one; spelled as most have it. */
+function calledMost(song: readonly HeardText[], found: string): string {
+  const titles = song.map((h) => h.text.title), like = (t: string) => titles.filter((x) => letters(x) === letters(t));
+  const short = shortTitle(found), plain = plainTitle(found), [a, b] = [like(short), like(plain)];
+  return a.length || b.length ? mostOften(a.length > b.length ? a : b)! : mostOften(titles) ?? plain;
+}
+
+/**
+ * The same words in songs of different names: a sample, a quote, an old line in a new song. People know them from the one that
+ * clearly more singers have sung; when that does not tell, it is the one put first (the older).
+ */
+async function foremost(matches: readonly Match[], words: string, texts: Library, none: () => never[]): Promise<Match> {
+  const first = matches[0]!, rivals: Match[] = [];
+  for (const m of matches) if (Math.round(m.score * 10) === Math.round(first.score * 10) && rivals.length < OTHERS && !rivals.some((r) => sameTitle(r.title, m.title))) rivals.push(m);
+  if (first.meant || rivals.length < 2) return first;
+  const singers = await Promise.all(rivals.map(async (m) => new Set(heardIn(words, await texts(shortTitle(m.title), "").catch(none), NAMESAKES).map((h) => singerKey(h.text.artist))).size));
+  const most = Math.max(...singers);
+  return most >= 3 && most >= singers[0]! * 2 ? rivals[singers.indexOf(most)]! : first;
+}
+
+/**
+ * The song that is meant and after it the others that have the words. The search names one of a title; the library's texts say
+ * which songs go by that title and have the line. The one with the most singers and texts, weighed by how much it is played, is the
+ * one people mean: "take me out to the ballgame" is the old one, however popular a newer song of that name is just now.
+ */
+async function songs(matches: readonly Match[], words: string, ctx: ToolContext, o: { texts?: Library; not?: readonly Rejected[] } = {}): Promise<Match[]> {
+  if (!matches.length) return [];
+  const texts = o.texts ?? library(ctx), none = (): never[] => { ctx.signal.throwIfAborted(); return []; }, not = o.not ?? [];
+  const first = await foremost(matches, words, texts, none);
+  const title = shortTitle(first.title);
+  const [own, wide, plays] = await Promise.all([texts(first.title, "").catch(none), texts(title, "").catch(none), played(title, ctx).catch(none)]);
+  const named = matches.filter((m) => sameTitle(m.title, first.title)), pool = [...new Set([...own, ...wide])];
+  // What the searches found by its singer may not be on the library's first page.
+  const found = named.filter((m) => !pool.some((t) => print(t.lines).all === print(m.lines).all)).map((m): Text => ({ title: m.title, artist: m.artist, lines: m.lines }));
+  const all = apart(heardIn(words, [...found, ...pool], NAMESAKES));
+  const of = (m: Match) => all.find((s) => s.some((h) => print(h.text.lines).all === print(m.lines).all));
+  const isOut = (s: readonly HeardText[]) => not.some((n) => s.some((h) => sameText(n.lines, h.text.lines)));
+  const fit = (s: readonly HeardText[]) => Math.max(...s.map((h) => h.score)), most = Math.max(0, ...plays.map((p) => p.plays));
+  const weight = (s: readonly HeardText[]) => { const singers = singersOf(s, plays); return (s.length + 3 * singers.length) * (0.2 + (most && Math.max(0, ...singers.map((x) => x.plays)) / most)); };
+  const open = all.filter((s) => !isOut(s)).sort((a, b) => weight(b) - weight(a));
+  const asFound = of(first), best = Math.max(0, ...open.map(fit));
+  const song = [...(first.meant && asFound ? asFound : open.find((s) => fit(s) >= best - 0.05 && s.some((h) => sameTitle(h.text.title, first.title))) ?? asFound ?? [{ ...first, text: first }])];
+  // The most played singers the library's first page did not show: is theirs this song, or another one of that name?
+  const also = asFound && song[0] === asFound[0] ? first.artist : undefined, top = Math.max(0, ...singersOf(song, plays, also).map((s) => s.plays));
+  const unread = plays.filter((p) => p.plays > top && !singersOf(song, [p], also).some((s) => s.plays === p.plays)).sort((a, b) => b.plays - a.plays).slice(0, 2);
+  for (const texted of await Promise.all(unread.map(async (p) => texts(title, p.artist).catch(none)))) {
+    const h = heardIn(words, texted)[0];
+    if (h && apart([...song, h]).length === apart(song).length) song.push(h);
   }
-  return [...groups.values()].sort((a, b) => b.length - a.length)[0]?.[0];
+  const asMatch = (s: readonly HeardText[], found?: string): Match => {
+    const singer = whose(singersOf(s, plays, found), s.length, found), h = agreed(s, singer);
+    return { title: calledMost(s, first.title), artist: singer?.artist ?? h.text.artist, released: first.released, lines: h.text.lines, score: h.score, line: h.line, rest: h.rest, ...(singer ? {} : { standard: true }) };
+  };
+  const answer = asMatch(song, also);
+  const others = open.filter((s) => !s.some((h) => song.includes(h))).slice(0, OTHERS).map((s): Match => ({ ...asMatch(s), meant: true, ...(weight(s) * 3 >= weight(song) ? { rival: true } : {}) }));
+  return [answer, ...others, ...matches.filter((m) => !named.includes(m) && !rejected(m, [first, answer, ...others, ...not]))];
 }
 
 /** `matches`: best first; `line` is -1 when the words are the song's title. `unchecked`: the search named a song whose text could not be read. */
 export interface Found { matches: Match[]; unchecked?: Candidate }
 
-/** Is this one of the songs it is not: that title, or the same text under another title? */
-const rejected = (c: Song & { lines?: string[] }, not: readonly Rejected[]) => not.some((n) => sameTitle(n.title, c.title) || letters(n.title).includes(letters(c.title)) && letters(c.title).length >= 6 || c.lines !== undefined && sameText(n.lines, c.lines));
+/** Is this one of the songs it is not: that title, or the same text under another title? Of a song known to be another one of that name only the text counts. */
+const rejected = (c: Song & { lines?: string[]; meant?: boolean }, not: readonly Rejected[]) => not.some((n) => !c.meant && (sameTitle(n.title, c.title) || letters(n.title).includes(letters(c.title)) && letters(c.title).length >= 6) || c.lines !== undefined && sameText(n.lines, c.lines));
 
 /** Looks for the song with these words. `guess`: a song somebody thinks it is; checked like every other candidate. */
 export async function findSong(words: string, ctx: ToolContext, o: { want?: SongAsk["want"]; guess?: string; spelled?: string; not?: readonly Rejected[] } = {}): Promise<Found> {
@@ -265,30 +353,30 @@ export async function findSong(words: string, ctx: ToolContext, o: { want?: Song
   let down: unknown;
   const seen: Song[] = [];
   const texts = library(ctx);
-  const check = async (c: Candidate): Promise<void> => {
+  const check = async (c: Candidate, singer = false): Promise<void> => {
     const byTitle = isTitle(words, c);
     // "No" to a song asked for by its title means another one of that name: only the text says whether it is the same song.
     const out = (m: Song & { lines?: string[] }) => (byTitle ? m.lines !== undefined && not.some((n) => sameText(n.lines, m.lines!)) : rejected(m, not));
     if (out(c) || seen.some((s) => same(s.title, c.title) && same(s.artist, c.artist))) return;
     seen.push(c);
     read += 1;
-    let of: Text[];
+    let of: Text[], meant = singer;
     try {
       of = await texts(c.title, c.artist);
-      if (!of.length) of = await texts(c.title, "");
+      if (!of.length) { of = await texts(c.title, ""); meant = false; }
     } catch (e) { ctx.signal.throwIfAborted(); down = e; unchecked ??= c; return; }
-    const m = inTexts(words, c, of);
+    const m = inTexts(words, meant ? { ...c, meant } : c, of);
     if (m && enough(words) && !out(m)) matches.push(m); // "hello" is in a hundred songs: only as a title does it name one
     const whole = byTitle && of.length ? { ...c, lines: (m ?? of[0]!).lines, score: 1, line: -1, rest: "" } : undefined;
     if (whole && !titled && !out(whole)) titled = whole;
   };
   // Asked for by its title a song starts at its first line, also when the title is words of it; a line goes on from where it is.
-  const best = async (): Promise<Match[]> => (!titled || matches.length && o.want !== "lyrics" ? songs(matches, words, ctx, texts)
-    : [{ ...await credited({ ...titled, line: 0 }, titled.lines[0]!, texts, ctx), line: -1, rest: "" }]);
+  const best = async (): Promise<Match[]> => (!titled || matches.length && o.want !== "lyrics" ? songs(matches, words, ctx, { texts, not })
+    : (await songs([{ ...titled, line: 0, meant: true }], titled.lines[0]!, ctx, { texts })).slice(0, 1).map((m) => ({ ...m, line: -1, rest: "" })));
   const typed = phrasings(words), ways = o.spelled && enough(o.spelled) ? [...new Set([...phrasings(o.spelled), ...typed.slice(0, 1)])] : typed;
   if (o.guess?.trim()) {
     const [artist, title] = splitGuess(o.guess);
-    await check({ title: plainTitle(title), artist, released: Infinity });
+    await check({ title: plainTitle(title), artist, released: Infinity }, artist !== "");
     if (matches.length) return { matches: await best() };
     ways.unshift(`${ways[0] ?? words} ${o.guess.trim()}`.slice(0, 150)); // only the singer was named, or the title half right
   }
@@ -302,20 +390,16 @@ export async function findSong(words: string, ctx: ToolContext, o: { want?: Song
       if (read >= (matches.length ? 3 : CHECKED)) break;
       await check(c);
     }
-    if (matches.length || titled) break;
+    if (titled || matches.length && o.want !== "lyrics") break;
   }
   // "Hello by Adele": when no search answered with it, the lyrics library is asked for exactly that.
   const by = matches.length || titled ? undefined : BY.exec(words.trim());
   if (by) await check({ title: by[1]!, artist: by[2]!, released: Infinity });
+  // Asked for a title, and no song of that name among what was found ("Danny Boy" is a singer too).
+  else if (!titled && o.want === "lyrics") for (const c of await apple(words, ctx, true).catch((): Candidate[] => { ctx.signal.throwIfAborted(); return []; })) if (!titled && isTitle(words, { ...c, title: plainTitle(c.title) })) await check({ ...c, title: plainTitle(c.title) });
   matches.sort((a, b) => Math.round(b.score * 10) - Math.round(a.score * 10) || a.released - b.released);
   if (!matches.length && !titled && !unchecked && down) throw down instanceof Error ? down : new Error(String(down));
   return { matches: await best(), ...(unchecked && !matches.length && !titled ? { unchecked } : {}) };
-}
-
-/** The best match with its singer, and after it only other songs: a version of the same song is no second answer. */
-async function songs(matches: readonly Match[], words: string, ctx: ToolContext, texts = library(ctx)): Promise<Match[]> {
-  const best = matches[0] && await credited(matches[0], words, texts, ctx);
-  return best ? [best, ...matches.slice(1).filter((m) => !rejected(m, [matches[0]!, best]))] : [];
 }
 
 const BY = /^(.{2,60}?)\s+by\s+(.{2,60})$/i;
@@ -343,7 +427,7 @@ const quote = (l: string) => `“${l.replace(/[,;:\-–—\s]+$/, "").slice(0, 1
 
 /** Where a conversation is in a song that was found. Lines of the same song that were quoted before still count. */
 function place(m: Match, words: string, others: Match[], not: Rejected[], at: number, last?: SongPlace): SongPlace {
-  return { title: m.title, artist: m.artist, standard: m.standard, words, lines: m.lines, next: m.line + 1, quoted: last && same(last.title, m.title) ? last.quoted : 0, others: others.slice(0, 2), not, byTitle: m.line < 0, at };
+  return { title: m.title, artist: m.artist, standard: m.standard, words, lines: m.lines, next: m.line + 1, quoted: last && same(last.title, m.title) ? last.quoted : 0, others: others.slice(0, OTHERS), not, byTitle: m.line < 0, at };
 }
 /** How a song starts: its first line, and the one after it when that is only a sound or the title again. */
 const opening = (m: Match): string[] => m.lines.slice(0, letters(m.lines[0]!).length < 10 || sameTitle(m.lines[0]!, m.title) ? 2 : 1);
@@ -354,11 +438,18 @@ function refrain(lines: readonly string[]): string | undefined {
   const [most] = [...times].filter(([l, n]) => n > 1 && l.length >= 14).sort((a, b) => b[1] - a[1]);
   return most && lines.find((l) => letters(l) === most[0]);
 }
+/** Sung without words: "Ooh-ooh, ooh, yeah", "La la la". */
+const onlySounds = (line: string): boolean => (line.toLowerCase().match(/\p{L}+/gu) ?? []).every((w) => /^(?:o+h*|a+h*|u+h+|e+h*|l[ae]+h?|na+h?|da+h?|doo*|m+|hm+|ye+a+h*|he+y+|wh?oa+h*|ba+|sha+|bop)$/.test(w));
+/** What is read out from a line on: the line, and with one of only sounds, or the words before it again, the next one too. Never more than may still be quoted. */
+function onward(p: SongPlace, from: number, most = 2): string[] {
+  const line = p.lines[from], bare = (l: string | undefined) => letters(l ?? "").replace(FILLER, "");
+  if (!line) return [];
+  return p.lines.slice(from, from + Math.min(most, Math.max(1, QUOTED - p.quoted), onlySounds(line) || bare(line) === bare(p.lines[from - 1]) ? 2 : 1));
+}
 const enoughQuoted = (p: SongPlace) => `That's as much of ${named(p)} as I can quote here.${LINK}${page(p)}`;
 
 function told(p: SongPlace, m: Match, want: SongAsk["want"]): string {
   const said = m.lines[m.line];
-  const follow = m.lines[p.next];
   const start = `${m.line < 0 || surely(p.words, m.lines, m.line) ? "That's" : "I think that's"} ${named(p)}.`;
   if (want !== "which" && p.quoted >= QUOTED) return `${start} I can't quote more of it here.${LINK}${page(p)}`;
   if (m.line < 0) {
@@ -368,14 +459,14 @@ function told(p: SongPlace, m: Match, want: SongAsk["want"]): string {
     return `${start} It opens with ${first.map(quote).join(" ")}.${LINK}${page(p)}`;
   }
   if (want === "which") {
-    const other = p.others.find((o) => !same(o.title, p.title) && o.score >= m.score - 0.02);
+    const other = p.others.find((o) => (o.rival || !same(o.title, p.title)) && o.score >= m.score - 0.02);
     return `${start} The line is ${quote(said!)}.${other ? ` The same words are in ${named(other)}.` : ""}`;
   }
   // Two words or more left of the line they quoted: that is the first half of the answer.
   const rest = letters(m.rest).length >= 4 ? m.rest : "";
-  const next = [rest, ...(follow ? [follow] : [])].filter(Boolean).slice(0, 2);
+  const lines = onward(p, p.next, rest ? 1 : 2), next = [...(rest ? [rest] : []), ...lines];
   p.quoted += next.length;
-  if (follow) p.next += 1;
+  p.next += lines.length;
   if (!next.length) return `${start} ${quote(said!)} is its last line.${LINK}${page(p)}`;
   return `${start} It goes on: ${next.map(quote).join(" ")}${LINK}${page(p)}`;
 }
@@ -384,8 +475,9 @@ function further(p: SongPlace): string {
   const line = p.lines[p.next];
   if (!line) return `That was the last line of ${named(p)}.`;
   if (p.quoted >= QUOTED) return enoughQuoted(p);
-  p.quoted += 1; p.next += 1;
-  return `Next: ${quote(line)}`;
+  const lines = onward(p, p.next);
+  p.quoted += lines.length; p.next += lines.length;
+  return `Next: ${lines.map(quote).join(" ")}`;
 }
 
 const input = z.object({
@@ -415,6 +507,9 @@ export function songCall(desk: SongDesk, conversation: string, m: { text: string
   return ask && { name: "find_song", input: ask, otherwise: NO_SONG };
 }
 
+/** Live, 2026-12-23: a model wrote "the song's corrected lines are ..." into the answer. */
+const UNSEEN = "They never saw the first version: say nothing about a check or a correction.";
+
 /**
  * An answer a model wrote, with the lines it quotes held against the song that was looked up since `since` (E-1539). A
  * half-remembered line gets the song's own words right here. `nudge` goes back to the model, once; `note` is what the person reads
@@ -427,13 +522,13 @@ export function songCheck(desk: SongDesk, conversation: string, m: { asked: stri
   const said = c.wrong.map(quote).join(" and "), [is, line, it] = c.wrong.length > 1 ? ["are", "lines", "them"] : ["is", "line", "it"];
   if (!song) return {
     text: c.text,
-    nudge: `[IMPEX check] ${said} ${is === "is" ? "was" : "were"} not checked against the song. Call find_song with ${it}, then write the whole answer again with the words it gives you, or without the ${line}.`,
+    nudge: `[IMPEX check] ${said} ${is === "is" ? "was" : "were"} not checked against the song. Call find_song with ${it}, then write the whole answer again with the words it gives you, or without the ${line}. ${UNSEEN}`,
     note: `I could not check ${said} against the song, so the words may not be exact.`,
   };
   const own = (c.wrong[0] && ownWords(c.wrong[0], song.lines)?.words) || refrain(song.lines) || song.lines[0]!;
   return {
     text: c.text,
-    nudge: `[IMPEX check] ${said ? `${said} ${is} not in the words of ${named(song)}.` : `A line of ${named(song)} was asked for, and there is none in your answer.`} Write the whole answer again with a line of the song, word for word: one that find_song gave you, or ${quote(own)}. Put no words of your own in quotation marks.`,
+    nudge: `[IMPEX check] ${said ? `${said} ${is} not in the words of ${named(song)}.` : `A line of ${named(song)} was asked for, and there is none in your answer.`} Write the whole answer again with a line of the song, word for word: one that find_song gave you, or ${quote(own)}. Put no words of your own in quotation marks. ${UNSEEN}`,
     note: said ? `${said} ${is} my own wording, not ${is === "is" ? "a line" : "lines"} of “${song.title}”.` : `There is no line of “${song.title}” in this.`,
   };
 }
@@ -464,7 +559,7 @@ export function songTool(desk: SongDesk, o: { conversation?: (ctx: ToolContext) 
       if (!asked) throw new Error("Give `words`: the line or title as the person typed it.");
       const not = then === "other_song" && last ? [...last.not, { title: last.title, lines: last.lines }] : last && same(last.words, asked) ? last.not : [];
       const known = then === "other_song" && last ? last.others.filter((m) => !rejected(m, not)) : [];
-      const found: Found = known.length && !guess ? { matches: await songs(known, asked, ctx) } : await findSong(asked, ctx, { ...(guess ? { guess } : {}), ...(spelled ? { spelled } : {}), not, want: then === "other_song" && last?.byTitle ? "lyrics" : want });
+      const found: Found = known.length && !guess ? { matches: await songs(known, asked, ctx, { not }) } : await findSong(asked, ctx, { ...(guess ? { guess } : {}), ...(spelled ? { spelled } : {}), not, want: then === "other_song" && last?.byTitle ? "lyrics" : want });
       const m = found.matches[0];
       if (m) {
         const p = place(m, asked, found.matches.filter((x) => x !== m), not, now, last);

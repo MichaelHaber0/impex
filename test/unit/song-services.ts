@@ -40,7 +40,9 @@ export function musicServices(o: { songs: FakeSong[]; down?: string[]; /** The s
     asked.push(url.href);
     if (o.down?.includes(url.hostname)) return json({ error: "refused" }, 403);
     const found = o.only && !o.only.test(url.searchParams.get("term") ?? url.searchParams.get("q") ?? "") ? [] : o.songs.filter((s) => s.searchable !== false);
-    if (url.hostname === "itunes.apple.com") return json({ results: found.map((s) => ({ trackName: s.title, artistName: s.artist, releaseDate: `${s.year}-01-01T00:00:00Z` })) });
+    // Asked for titles only, Apple looks at nothing else, and finds what the search by any words did not.
+    const titled = url.searchParams.get("attribute") === "songTerm" ? o.songs.filter((s) => letters(s.title).includes(letters(url.searchParams.get("term") ?? ""))) : undefined;
+    if (url.hostname === "itunes.apple.com") return json({ results: (titled ?? found).map((s) => ({ trackName: s.title, artistName: s.artist, releaseDate: `${s.year}-01-01T00:00:00Z` })) });
     if (url.hostname === "api.deezer.com") return json({ data: found.map((s) => ({ title: s.title, artist: { name: s.artist }, rank: s.plays ?? 0 })) });
     if (url.hostname === "lrclib.net") {
       const title = letters(url.searchParams.get("track_name") ?? ""), artist = letters(url.searchParams.get("artist_name") ?? "");
