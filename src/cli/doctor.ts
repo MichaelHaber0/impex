@@ -118,7 +118,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
   for (const p of config.freeProviders) {
     const info = freeProvider(p.id)!;
     await run(p.id, info.name, async () => {
-      const ids = await listModels(p.baseUrl, p.apiKey, fetchFn, info.usable);
+      const ids = await listModels(p.baseUrl, p.apiKey, fetchFn, info.usable, p.model);
       const models = p.model ? [p.model] : pickModels(info, ids);
       if (p.model && !ids.map((id) => id.replace(/^models\//, "")).includes(p.model)) return { level: "warn", title: `${info.name} answers, but it does not list the model set for it (${p.model})`, detail: `It offers: ${ids.slice(0, 10).join(", ")}` };
       const how = info.keyless && !p.apiKey ? " (no key needed; used when the others are at their limit)" : "";
