@@ -72,17 +72,20 @@ export const enough = (s: string): boolean => (s.match(/[\p{L}\p{N}]+/gu)?.lengt
 export function songAsk(text: string, earlier: readonly string[] = []): SongAsk | undefined {
   const found = read(text);
   if (!found || AND_MORE.test(found.words)) return undefined;
-  if (enough(found.words)) return found;
-  if (/[\p{L}\p{N}]/u.test(found.words) && (found.words.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) > 1) return undefined;
+  const { named, ...ask } = found;
+  if (named || enough(ask.words)) return ask;
+  // "Finish the lyrics bro" is about the line before it, "birthday song" is about something else.
+  if (!stray(ask.words)) return undefined;
   for (const e of earlier.slice(-4).reverse()) {
     const asked = read(e);
     const words = asked ? asked.words : A_REQUEST.test(e) ? "" : trim(e);
-    if (enough(words) && words.length <= 400) return { want: found.want, words };
+    if (enough(words) && words.length <= 400) return { want: ask.want, words };
   }
   return undefined;
 }
 
-function read(text: string): SongAsk | undefined {
+/** `named`: too short to be a line, but it stands where a title does: "lyrics to hello", "bad guy lyrics". */
+function read(text: string): (SongAsk & { named: boolean }) | undefined {
   const t = text.trim();
   if (!t || t.length > 600 || NOT_A_LOOKUP.test(t)) return undefined;
   const list = tokens(t);
@@ -118,11 +121,17 @@ function read(text: string): SongAsk | undefined {
   if (want === "which" && has("sings", "sang") && !has("song", "lyrics") && (words.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 8) return undefined;
   // "What song did queen sing at live aid" has words behind it that are not words of a song.
   if (want === "which" && !cut && !behind && words && !has("sings", "sang", ...POINTS_AT_WORDS)) return undefined;
-  return { want, words };
+  // "A christmas song", "love song": a kind of song, and nothing is asked.
+  if (want === "lyrics" && !has("lyrics", "lyric", "verse", "chorus") && words && wordsOf(words).length <= 2) return undefined;
+  const named = has("lyrics", "lyric") && letters(words).length >= 3 && (inFront && ["to", "of", "for"].includes(front[front.length - 1]!) || !stray(words) && (inFront ? front.length === 1 : ["lyrics", "lyric"].includes(back[0]!)));
+  return { want, words, named };
 }
 
 const GO_ON = new Set("continue next line lines go on keep going more rest the finish finished it and then what whats is comes come after that this please pls plz one sing lyrics song of give me a ok okay now carry".split(" "));
 const NOT_IT = new Set("no nope nah wrong not thats that its it is isnt wasnt the this song one another other different right correct incorrect sorry false bro dude man lol but i meant mean another a try again".split(" "));
+/** Said along with a request, and no word of a song or a title: "finish the lyrics bro thx". */
+const CHAT = new Set("bestie babe sis fam yo buddy mate pal boss sir thx thanks thank ty rn fr asap now quick quickly lmao haha omg btw here there already".split(" "));
+const stray = (s: string): boolean => wordsOf(s).map((w) => w.toLowerCase().replace(/['’]/g, "")).every((w) => GO_ON.has(w) || NOT_IT.has(w) || CHAT.has(w));
 
 /**
  * What a few words mean right after a song was named or a line of it quoted: "continue", "next line", "the rest" ask for the
@@ -234,7 +243,8 @@ export function fits(words: string, score: number): boolean {
 export function surely(words: string, lines: readonly string[], line: number): boolean {
   const typed = wordsOf(words).map(bare);
   if (typed.join("").length >= 45) return true;
-  const there = wordsOf(lines.slice(Math.max(0, line - Math.ceil(typed.length / 4)), line + 1).join(" ")).map(bare);
-  const stands = (w: string) => there.some((t) => slips(w, t, 2) <= (Math.min(w.length, t.length) < 3 ? 0 : Math.max(w.length, t.length) < 7 ? 1 : 2));
+  const there = wordsOf(lines.slice(Math.max(0, line - Math.ceil(typed.length / 4)), line + 1).join(" ")).map(bare), row = there.join("");
+  // "Ballgame" and "ball game" are the same words.
+  const stands = (w: string) => w.length >= 4 && row.includes(w) || there.some((t) => slips(w, t, 2) <= (Math.min(w.length, t.length) < 3 ? 0 : Math.max(w.length, t.length) < 7 ? 1 : 2));
   return typed.length >= 5 && typed.filter((w) => !stands(w)).length <= Math.floor(typed.length / 8);
 }

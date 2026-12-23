@@ -171,6 +171,44 @@ test("a title with its singer, and a title with a slip in it", async () => {
   }
 });
 
+test("a song asked for by its title is opened at its first line, also when the title is words of the song", async () => {
+  // Live, 2026-12-23: a card "with a line from daisy bell". The title was found in the middle of the text, the tool went on from
+  // there, and the model that did not see the line everybody knows made one up.
+  const hills = (texts: number, searchable = true) => ({ title: "Down in the Valley", artist: searchable ? "Cover Machine" : "The Hills", year: searchable ? 2020 : 1980, words: `Birds in the morning, sing to me now\n${VALLEY}`, texts, searchable });
+  const services = musicServices({ songs: [hills(1), hills(7, false)] });
+  for (const input of [{ words: "down in the valley" }, { words: "Down in the Valley", guess: "The Hills - Down in the Valley" }]) {
+    const r = await run(songTool(new SongDesk()), services, { ...input, want: "lyrics" });
+    assert.match(r.answer!, /^That's “Down in the Valley” by The Hills\. It opens with “Birds in the morning, sing to me now”\.\nAll the words: https:/);
+    // A model that needs a line for a card is given the one that comes back in the song as well.
+    assert.match(r.text, /The line that comes back most: “Hang your head over, hear the wind blow”/);
+    assert.doesNotMatch(r.answer!, /Hang your head/);
+  }
+  // The rest of a line that is also the title is still the rest of that line.
+  assert.match((await run(songTool(new SongDesk()), services, { words: "down in the valley", want: "next" })).answer!, /It goes on: “the valley so low” “Hang your head over, hear the wind blow”/);
+  // An opening line that only says the title again says nothing: the one after it comes with it.
+  const ball = musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }] });
+  assert.match((await run(songTool(new SongDesk()), ball, { words: "take me out to the ballgame", want: "lyrics" })).answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It opens with “Take me out to the ball game” “Take me out with the crowd”\./);
+});
+
+test("a title of one short word finds the song of that name, never a song that only has the word in it", async () => {
+  const greeting = { title: "Good Morning", artist: "The Early Birds", year: 1970, words: "Hello, hello, the sun is up\nHello to everyone", texts: 5 };
+  const hello = { title: "Hello", artist: "The Neighbours", year: 1980, words: "I waved across the garden wall\nAnd you waved back to me", texts: 5 };
+  const services = musicServices({ songs: [greeting, hello] });
+  for (const want of ["lyrics", "next"] as const) assert.match((await run(songTool(new SongDesk()), services, { words: "hello", want })).answer!, /^That's “Hello” by The Neighbours\. It opens with “I waved across the garden wall”\./);
+  assert.equal((await run(songTool(new SongDesk()), services, { words: "hello", want: "which" })).answer, "That's “Hello” by The Neighbours.");
+  assert.equal((await run(songTool(new SongDesk()), musicServices({ songs: [greeting] }), { words: "hello", want: "lyrics" })).failed, true);
+});
+
+test("\"no\" to a title: another song of that name, never the same one by somebody else", async () => {
+  const bicycles = { title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 6 };
+  const cover = { title: "Daisy Bell", artist: "Cover Machine", year: 2019, words: DAISY, texts: 1 };
+  const other = { title: "Daisy Bell", artist: "Somebody Else", year: 2020, words: "Ring the bell for Daisy\nShe is out tonight\nWho will let her in", texts: 2 };
+  const tool = songTool(new SongDesk()), services = musicServices({ songs: [bicycles, cover, other] });
+  assert.match((await run(tool, services, { words: "daisy bell", want: "lyrics" })).answer!, /^That's “Daisy Bell” by The Bicycles\./);
+  assert.match((await run(tool, services, { then: "other_song" })).answer!, /^Then it's “Daisy Bell” by Somebody Else\. It opens with “Ring the bell for Daisy”\./);
+  assert.match((await run(tool, services, { then: "other_song" })).answer!, /^I found no other song called “Daisy Bell”\. If you mean another one, tell me who sings it or a line from it\.$/);
+});
+
 test("a service that refuses: the others answer, and when none does it is an error, never an invention", async () => {
   const songs = [{ title: "Daisy Bell", artist: "Harry Dacre Band", year: 1999, words: DAISY, texts: 7 }];
   const words = "daisy daisy give me your answer do";

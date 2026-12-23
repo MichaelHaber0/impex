@@ -56,6 +56,18 @@ test("a message about a song: what it asks for, and the line in the person's own
   for (const [text, earlier, want, words] of asks) assert.deepEqual(songAsk(text, earlier), { want, words }, text);
 });
 
+test("a title of one short word is a title, and a stray word after the request is none", () => {
+  // "lyrics to hello" looked up whatever had been written before it (2026-12-23).
+  const before = ["my dog is three today and so big"];
+  for (const [text, want, words] of [
+    ["lyrics to hello", "lyrics", "hello"], ["hello lyrics", "lyrics", "hello"], ["what are the lyrics to imagine", "lyrics", "imagine"], ["lyrics halo", "lyrics", "halo"], ["halelujah lyrics pls", "lyrics", "halelujah"],
+    ["bad guy lyrics", "lyrics", "bad guy"], ["lyrics of bad guy", "lyrics", "bad guy"], ["finish the lyrics to hello", "next", "hello"], ["lyrics to one", "lyrics", "one"],
+  ] as const) assert.deepEqual(songAsk(text, before), { want, words }, text);
+  for (const text of ["finish the lyrics bro", "lyrics man", "continue the lyrics thx", "finish the lyrics rn", "what are the lyrics to that one", "bro lyrics"]) assert.equal(songAsk(text, before)?.words, before[0], text);
+  // A kind of song is no title, and not a question about what was written before either.
+  for (const text of ["birthday song", "love song", "a christmas song", "the song hello"]) assert.equal(songAsk(text, before), undefined, text);
+});
+
 test("nothing is looked up for another kind of request, for work of their own, or for more than the song", () => {
   for (const [text, earlier] of [
     ["finish the report"], ["continue"], ["what is the next step"], ["whats next"], ["what comes after the meeting"], ["whats the next line in the csv file"],
@@ -120,6 +132,8 @@ test("other words do not pass for this song, and a few letters have to match alm
   // A line with a phrase of this song in it can still fit: then it is only a guess. Typos do not make it one, a few words alone do.
   const sure = (words: string) => surely(words, SONG, hear(words, SONG)!.line);
   for (const t of ["take me out to the ball game", "tkae me oout to teh bal gmae", "biy me sone peamuts and crakcer jakc", "if they dont win its a shame"]) assert.equal(sure(t), true, t);
+  assert.equal(surely("take me out to the ballgame", SONG, 0), true, "one word or two");
+  assert.equal(surely("take me out to teh ball game", ["Take me out to the ballgame"], 0), true, "two words or one");
   for (const t of ["take me out to the old town", "take me out tonight with you", "take me out", "the ball game"]) assert.equal(sure(t), false, t);
   assert.equal(letters("Every day, you’re cuz"), letters("everyday your because"));
   assert.equal(hear("", SONG), undefined);
