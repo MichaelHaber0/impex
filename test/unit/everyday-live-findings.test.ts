@@ -94,3 +94,23 @@ test("E-1596: a CSV file can be given as CSV text, with the same care as rows", 
   await assert.rejects(make({ content: "Item,Amount\nRent,1200\n", rows }), /not both/);
   await assert.rejects(make({ content: "  \n" }), /rows/);
 });
+
+// ---------------------------------------------------------------- E-1602: the same file made again was offered three times
+
+const budget = (left: string) => ({ name: "monthly-budget.csv", format: "csv", rows: [["Item", "Amount"], ["Left over", left]] });
+
+test("E-1602: a file made again under its name is one file in the answer, the last one", async () => {
+  let folder = "";
+  const newest = () => fs.readdirSync(path.join(folder, "chat-artifacts")).find((id) => readArtifact(folder, id)!.bytes.includes("1030"))!;
+  const first = () => fs.readdirSync(path.join(folder, "chat-artifacts")).find((id) => readArtifact(folder, id)!.bytes.includes("999"))!;
+  for (const wrote of ["Done, 1,030 is left: [monthly-budget.csv](/v1/artifacts/FIRST)", "Done, 1,030 is left: [monthly-budget.csv](https://v1/artifacts/NEWEST)", "Done, 1,030 is left."]) {
+    const { r } = await job("Make me a monthly budget as a spreadsheet file, and a note about it.", (dir) => [createArtifactTool(folder = dir)], [
+      uses("a", "create_artifact", budget("999")),
+      uses("b", "create_artifact", { name: "note.txt", format: "txt", content: "Rent is due on the 1st." }),
+      uses("c", "create_artifact", budget("1030")),
+      { get reply() { return wrote.replace("FIRST", first()).replace("NEWEST", newest()); } },
+    ]);
+    const links = [...r.text.matchAll(/\[([^\]]+)\]\(\/v1\/artifacts\/([a-f0-9-]{36})\)/g)].map((m) => `${m[1]} ${m[2] === newest() ? "newest" : m[2] === first() ? "first" : "other"}`);
+    assert.deepEqual(links.sort(), ["monthly-budget.csv newest", "note.txt other"], r.text);
+  }
+});

@@ -919,18 +919,20 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const problem = evidenceProblem(text);
     return problem ? `I couldn’t verify the proposed answer. ${problem}` : text;
   };
+  /** The files of this task by name, at the address of the last one made under it: a file made again is one file (E-1602). */
+  const filesMade = () => new Map([...artifacts].map(([at, name]) => [name, at]));
   /**
    * A file of this task under the address its tool gave it (E-1597): free models wrote "https://v1.artifacts/<id>" around the
    * right id in three of nine answers, and such a link opens nothing.
    */
-  const ownLinks = (text: string) => [...artifacts].reduce((said, [at, name]) => {
-    const id = ARTIFACT_PATH.exec(at)?.[1];
+  const ownLinks = (text: string) => [...artifacts].reduce((said, [made, name]) => {
+    const id = ARTIFACT_PATH.exec(made)?.[1], at = filesMade().get(name)!;
     if (!id || !said.includes(id)) return said;
     return said.replace(new RegExp(`\\[[^\\]\\n]*${id}[^\\]\\n]*\\](?=\\()`, "g"), () => `[${name}]`)
       .replace(new RegExp(`[^\\s()[\\]<>"'\`|*]{0,200}${id}(?:[./?#][^\\s()[\\]<>"'\`|*]*[\\p{L}\\p{N}])?`, "gu"), () => at);
   }, text);
   const withDownloads = (text: string) => {
-    const missing = [...artifacts].filter(([path]) => !text.includes(path)).map(([path, name]) => `[${name}](${path})`);
+    const missing = [...filesMade()].filter(([, path]) => !text.includes(path)).map(([name, path]) => `[${name}](${path})`);
     return missing.length ? [text, ...missing].filter(Boolean).join("\n\n") : text;
   };
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out

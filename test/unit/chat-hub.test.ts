@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createChatHub, splitMessage } from "../../src/chat/hub.ts";
+import { readArtifact } from "../../src/tools/builtin/artifacts.ts";
 import type { ApprovalRequest } from "../../src/orchestrator.ts";
 import { testApp } from "./helpers.ts";
 
@@ -61,6 +62,21 @@ test("approvals in different chats do not wait for each other", async () => {
 test("splitMessage honors a custom limit", () => {
   assert.deepEqual(splitMessage("aaaa\nbbbb", 6), ["aaaa", "bbbb"]);
   assert.deepEqual(splitMessage("", 6), ["(empty reply)"]);
+});
+
+test("E-1602: a file IMPEX made again under its name reaches the phone once, as the last one", async () => {
+  const make = (id: string, left: string) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name: "create_artifact", input: { name: "budget.csv", format: "csv", rows: [["Item", "Amount"], ["Left over", left]] } }] });
+  const { app, dataDir } = testApp({ gemini: [make("a", "999"), make("b", "1030"), { reply: "Your budget is ready, 1,030 is left." }] });
+  const files: string[] = [];
+  const hub = createChatHub<number>(app, {
+    name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"),
+    sendOne: async () => {}, sendArtifact: async (_chat, id) => void files.push(readArtifact(app.config.dataDir, id)!.bytes.toString("utf8")),
+  });
+  hub.onMessage(1, "make me a budget as a csv file");
+  await hub.idle();
+  assert.equal(files.length, 1, files.join("\n"));
+  assert.match(files[0]!, /1030/);
+  app.close();
 });
 
 // Bug B-10: the queue of received messages lived in memory only; a restart dropped it without a word.
