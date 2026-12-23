@@ -3,7 +3,7 @@
 // the real entry point and real processes; nothing reaches the network (network-trap.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -64,6 +64,17 @@ test("processStartedAt tells when a process began, for this one and for another;
     assert.ok(began !== undefined && began > before - 3_000 && began <= Date.now() + 3_000, `other start ${began} against ${before}`);
   } finally { other.kill("SIGKILL"); }
   assert.equal(processStartedAt(2_147_483_000), undefined);
+});
+
+test("E-1551: a start time is also read where PowerShell is not told where its modules are", () => {
+  // A program with a cut-down environment (a service, a helper) has no PSModulePath, and there the first PowerShell command
+  // (cmdlet) searches for its module (E-53). On a Windows runner that used up the whole time the question has; without an
+  // answer an old number counts as a running IMPEX again.
+  const running = pathToFileURL(path.join(ROOT, "src", "shared", "running.ts")).href;
+  const code = `const { processStartedAt } = await import("${running}"); const t = performance.now(); console.log(JSON.stringify([processStartedAt(process.pid), performance.timeOrigin, performance.now() - t]));`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, encoding: "utf8" });
+  const [at, began, took] = JSON.parse(r.stdout) as [number | null, number, number];
+  assert.ok(at !== null && Math.abs(at - began) < 5_000, `answer ${at} for a start at ${began}, after ${Math.round(took)} ms; ${r.stderr}`);
 });
 
 test("E-1551: a process number that another program got since then is not the process that wrote it down", async () => {
