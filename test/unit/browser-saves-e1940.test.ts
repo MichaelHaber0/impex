@@ -23,13 +23,19 @@ test("E-1940: what a browser tool saves stays in the browser's own folder, whate
   const names: Record<string, string> = {
     ".env": "env", "src/governor.ts": "governor.ts", "data/tasks.jsonl": "tasks.jsonl", "../../.ssh/authorized_keys": "authorized_keys", "C:\\Users\\M\\impex-core\\.env": "env",
     "a/b/../../CLAUDE.md": "CLAUDE.md", ".playwright-mcp/../.env": "env", ".playwright-mcp/shop.png": "shop.png", "x.txt:hidden": "x.txt-hidden", "Rechnung März 2026.pdf": "Rechnung-März-2026.pdf",
-    "..": "page", "": "page", "   ": "page", "\u0000.env\n": "env",
+    "..": "page", "\u0000.env\n": "env",
   };
   const saves = ["browser_console_messages", "browser_snapshot", "browser_take_screenshot", "browser_network_requests", "browser_network_request", "browser_pdf_save", "browser_evaluate", "browser_find", "browser_storage_state"];
   for (const uiControl of [true, false]) for (const tool of saves) for (const [name, safe] of Object.entries(names)) {
     assert.deepEqual(await asked(uiControl, tool, { filename: name, level: "info" }), { filename: `.playwright-mcp/${safe}`, level: "info" }, `${tool} ${JSON.stringify(name)}`);
   }
   assert.ok(String((await asked(true, "browser_snapshot", { filename: `${"x".repeat(5000)}.md` })).filename).length <= 120);
+});
+
+test("E-1940: an empty name is no name, so the page still stands in the answer (weak models fill in every field)", async () => {
+  for (const tool of ["browser_snapshot", "browser_console_messages", "browser_network_requests", "browser_take_screenshot", "browser_pdf_save", "browser_evaluate"]) for (const filename of ["", "   ", "\n"]) {
+    assert.deepEqual(await asked(true, tool, { filename, level: "info" }), { level: "info" }, `${tool} ${JSON.stringify(filename)}`);
+  }
 });
 
 test("E-1940: a call that saves nothing, a tool that reads the file and other servers stay as they were", async () => {

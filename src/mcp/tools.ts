@@ -50,8 +50,11 @@ function riskOf(info: McpToolInfo, cfg: McpToolPolicy): Risk {
  */
 function savedInItsFolder(tool: string, args: Record<string, unknown>): Record<string, unknown> {
   if (typeof args.filename !== "string" || !tool.startsWith("browser_") || /run_code|set_storage_state/.test(tool)) return args;
-  const last = args.filename.trim().split(/[\\/]/).at(-1)!.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[.-]+|[.-]+$/g, "");
-  return { ...args, filename: `.playwright-mcp/${last.slice(-100) || "page"}` };
+  const { filename, ...rest } = args;
+  // Weak models fill in every field they may leave out: an empty name is no name, and then the answer itself shows the page.
+  if (!filename.trim()) return rest;
+  const last = filename.trim().split(/[\\/]/).at(-1)!.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[.-]+|[.-]+$/g, "");
+  return { ...rest, filename: `.playwright-mcp/${last.slice(-100) || "page"}` };
 }
 
 /** Claude rejects the whole request if any tool schema is not a plain object schema. */
