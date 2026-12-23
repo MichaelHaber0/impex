@@ -168,8 +168,8 @@ const DAYS = { day: 1, week: 7, month: 31, year: 366 } as const;
 
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 // E-95 (E-1012): the old text sent the model to "a known site", and live it guessed a dozen page addresses that answered 404.
-// Say what is true: search is down, a page can be read only from an address Michael gave or one a result showed.
-const UNAVAILABLE = "Do not guess page addresses and do not search again for now. Read only an address Michael gave or one a search result showed; if none is left, tell Michael plainly that web search is not working from this computer and name what you could not look up.";
+// Forbidding every other address went too far: the front page of an official site needs no guess and links to the rest (E-1738).
+const UNAVAILABLE = "Do not guess page addresses and do not search again for now. Read an address Michael gave or one a search result showed; if you know for certain which official site has the answer, read its home page (nothing after the domain) and follow a link shown there. Otherwise tell Michael plainly that web search is not working from this computer and name what you could not look up.";
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();

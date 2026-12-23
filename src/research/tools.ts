@@ -7,11 +7,11 @@
 // The judgement is code (ledger.ts), so a page or a free model cannot raise a claim's standing by saying so.
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
-import { LINKS_HEAD, fetchUrl, withoutFragment } from "../tools/builtin/fetch-url.ts";
+import { LINKS_HEAD, fetchUrl, inRoom, withoutFragment } from "../tools/builtin/fetch-url.ts";
 import { plainReadMayCarryOut } from "../tools/builtin/exfil.ts";
 import { isPrimaryFor } from "./credibility.ts";
 import { Ledger, type Claim, type Evaluated, type LedgerSource } from "./ledger.ts";
-import type { ResearchCache } from "./cache.ts";
+import { CACHE_LIMITS, type ResearchCache } from "./cache.ts";
 
 export const RESEARCH_GROUP = "research";
 const MAX_LEDGERS = 20;
@@ -60,7 +60,8 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
 
   const readInput = z.object({
     url: z.string().describe("Absolute http(s) URL of ONE page to read as a source."),
-    chars: z.number().int().min(500).max(6_000).optional().describe("How much of the page to show (default 2500). Claims are checked against the whole page."),
+    chars: z.number().int().min(500).max(6_000).optional().describe("How much of the page to show (default 2500; with find 5000). Claims are checked against the whole page."),
+    find: z.string().trim().max(200).optional().describe("For a long page: words of the part you need. Shows the parts that have them."),
   }).strict();
 
   const read: Tool<z.infer<typeof readInput>> = {
@@ -70,13 +71,13 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
     serviceFor: ({ url }) => { try { return new URL(url).host; } catch { return "web"; } },
     askWhenTainted: ({ url }, known) => plainReadMayCarryOut(withoutFragment(url), known),
     input: readInput,
-    async run({ url, chars = 2_500 }, ctx: ToolContext): Promise<ToolOutput> {
+    async run({ url, find, chars = find ? 5_000 : 2_500 }, ctx: ToolContext): Promise<ToolOutput> {
       const ledger = ledgerFor(ctx.sessionId);
       const cached = o.cache.get(url);
       let page = cached;
       let fromCache = Boolean(cached);
       if (!page) {
-        const out = await fetchUrl.run({ url, maxChars: 20_000 }, ctx);
+        const out = await fetchUrl.run({ url, maxChars: CACHE_LIMITS.charsPerPage }, ctx);
         const result: ToolOutput = typeof out === "string" ? { text: out } : out;
         if (result.failed || !result.source) return { text: `Could not read ${url} as a source: ${result.text.trim().slice(0, 600)}`, failed: true };
         const at = result.text.lastIndexOf(`\n\n${LINKS_HEAD}\n`);
@@ -92,7 +93,7 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
       const date = s.published ? `published ${s.published}` : s.updated ? `last updated ${s.updated} (publication date not stated)` : "no date on the page";
       const age = s.freshness.ageDays !== undefined ? `, ${s.freshness.ageDays} days old` : "";
       const head = `[${s.n}] ${s.url}\nPublisher: ${s.credibility.tier}, credibility ${s.credibility.score}/100 (${s.credibility.reasons[0]}). Date: ${date} (${s.freshness.label}${age}).${fromCache ? " Read from the cache." : ""}`;
-      const text = `${head}\n---\n${page.text.slice(0, chars)}${page.text.length > chars ? `\n[${page.text.length - chars} more characters kept for checking quotes]` : ""}\n---\n${typeof page.links === "string" ? `${page.links}\n---\n` : ""}File claims from it with research_claim (source ${s.n}, a verbatim quote); finish with research_report.`;
+      const text = `${head}\n---\n${inRoom(page.text, chars, find)}\n---\n${typeof page.links === "string" ? `${page.links}\n---\n` : ""}File claims from it with research_claim (source ${s.n}, a verbatim quote); finish with research_report.`;
       return {
         text, links: [...(page.links ?? "").matchAll(/: (https?:\/\/\S+)$/gm)].map((m) => m[1]!),
         source: { url: s.url, retrievedAt: s.retrievedAt, ...(s.published ? { publishedAt: new Date(s.published).toISOString() } : {}), ...(page.lastModified ? { lastModified: new Date(page.lastModified).toISOString() } : {}) },

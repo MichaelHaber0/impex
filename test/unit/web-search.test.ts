@@ -193,6 +193,16 @@ function network(hosts: Record<string, Answer>) {
 const on = (net: { fetch: typeof globalThis.fetch }, now: () => number = Date.now) => ({ signal: new AbortController().signal, now, fetch: net.fetch });
 const asOutput = (r: string | ToolOutput): ToolOutput => (typeof r === "string" ? { text: r } : r);
 
+test("E-1738: with every engine refusing, the front page of the site that surely has the answer may be read; a guessed page still not", async () => {
+  // Seen live on 2026-12-23: "What is the newest stable version of Python?" was given up, because only an address Michael gave or a result showed was allowed.
+  await assert.rejects(webSearch.run({ query: "newest stable python version" }, on(network({}))), (e: Error) => {
+    assert.match(e.message, /Do not guess page addresses and do not search again for now\./, "a dozen guessed pages answered 404 (E-1012)");
+    assert.match(e.message, /know for certain which official site[^.]*home page[^.]*nothing after the domain[^.]*follow a link/);
+    assert.match(e.message, /Otherwise tell Michael plainly that web search is not working from this computer and name what you could not look up\.$/);
+    return true;
+  });
+});
+
 test("E-1460: a page about one word of the question is no answer, and is not handed on as one", async () => {
   const net = network({ "www.bing.com": new Response(bingPage(ABOUT_ONE_WORD)) });
   await assert.rejects(webSearch.run({ query: HEAT_PUMP }, on(net)), /answered about something else[\s\S]*Do not guess page addresses[\s\S]*tell Michael/);
