@@ -80,6 +80,13 @@ function needsNoDelivery(s: StepRecord, steps: readonly StepRecord[]): boolean {
   return file !== "" && steps.some((x) => x.ok && OUTSIDE_WORKSPACES.has(x.tool) && filesMadeBy(x).some((f) => bare(f) === file));
 }
 
+const READING = /^\s*(?:cat|type|head|tail|ls|dir|wc|pwd)(?:\s[^|;&<>`$\r\n]*)?$/i;
+/** A sandbox run that was refused because its "program" was a reading command ("cat products.csv"): a look, and a look leaves nothing undone (E-1735). */
+function wasALook(s: StepRecord): boolean {
+  const entry = s.input && typeof s.input === "object" ? (s.input as { entry?: unknown }).entry : undefined;
+  return s.tool === "workspace_run" && s.rejected === true && !s.denied && typeof entry === "string" && READING.test(entry);
+}
+
 const CLASS_WORDS: Record<ErrorClass, string> = {
   transient: "the service was temporarily unavailable",
   ambiguous: "the answer was lost after the request may have been taken",
@@ -111,7 +118,7 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
 export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
-    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
+    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps) || wasALook(s)) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).

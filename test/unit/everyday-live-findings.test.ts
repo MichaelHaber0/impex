@@ -18,9 +18,13 @@ import { createLogger } from "../../src/shared/logger.ts";
 import { createMemoryStore } from "../../src/memory/store.ts";
 import { memoryTools } from "../../src/memory/tools.ts";
 import { createArtifactTool, readArtifact } from "../../src/tools/builtin/artifacts.ts";
+import { dataTools } from "../../src/tools/builtin/data.ts";
 import { worldTools } from "../../src/tools/builtin/world.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 import { wrongWeekday } from "../../src/brain/verifier.ts";
+import { NodePermissionBackend } from "../../src/workspace/sandbox.ts";
+import { WorkspaceStore } from "../../src/workspace/store.ts";
+import { workspaceTools } from "../../src/workspace/tools.ts";
 
 /** One job in the real loop with a scripted model. */
 async function job(request: string, toolsOf: (dir: string) => Tool<any>[], replies: FakeStep[]) {
@@ -195,6 +199,33 @@ test("E-1607: a dictated mail that went out is a done task though the look into 
   ]);
   assert.deepEqual([r.record.status, r.record.incomplete], ["done", undefined]);
   assert.deepEqual(r.notices, []);
+});
+
+// ---------------------------------------------------------------- E-1735: a cleaned and saved table was "not done" because of three helper calls that never ran
+
+test("E-1735: a cleaned table is a done task though a look and a delivery by the wrong tool were refused on the way", async () => {
+  let folder = "", project = "";
+  const toolsOf = (dir: string) => {
+    folder = dir;
+    fs.writeFileSync(path.join(dir, "products.csv"), "SKU,Product\nA-100,Bath towel\n,\nA-101,Hand towel\nA-100,Bath towel\n");
+    const opening = workspaceTools({ store: new WorkspaceStore({ root: path.join(dir, "projects") }), tenant: "owner", dataDir: dir, backends: [new NodePermissionBackend({ pollMs: 100 })], outputsDir: dir })
+      .map((t) => (t.name !== "workspace_open" ? t : { ...t, run: async (i: any, c: any) => { const said = await t.run(i, c); project = /w-[a-z0-9]{12}/.exec(typeof said === "string" ? said : said.text)![0]; return said; } }));
+    return [...opening, ...dataTools({ workspace: dir })];
+  };
+  const inProject = (id: string, name: string, input: object): FakeStep => ({ reply: "", stopReason: "tool_use", get toolCalls() { return [{ id, name, input: { workspace: project, ...input } }]; } });
+  // The calls of the live run of 2026-12-23, in their order.
+  const { r } = await job("Clean up products.csv: remove the empty rows and the duplicate SKUs, and save the result as products-clean.xlsx.", toolsOf, [
+    uses("a", "workspace_open", { title: "products.csv cleanup", objective: "Remove empty rows and duplicate SKUs." }),
+    uses("b", "data_table", { file: "products.csv", show: 5 }),
+    uses("c", "workspace_run", { workspace: "/srv/impex/workspace", kind: "node", entry: "cat products.csv" }),
+    inProject("d", "workspace_run", { kind: "node", entry: "cat products.csv" }),
+    uses("e", "data_table", { file: "products.csv", save_as: "products-clean.xlsx", steps: [{ op: "clean" }, { op: "dedupe", by: ["SKU"] }] }),
+    inProject("f", "workspace_deliver", { path: "products-clean.xlsx" }),
+    { reply: "Cleaned: two products are left. The file is products-clean.xlsx." },
+  ]);
+  assert.ok(fs.existsSync(path.join(folder, "products-clean.xlsx")));
+  assert.deepEqual(r.record.steps.filter((s) => !s.ok).map((s) => s.tool), ["workspace_run", "workspace_run", "workspace_deliver"]);
+  assert.deepEqual([r.record.status, r.record.incomplete, r.text], ["done", undefined, "Cleaned: two products are left. The file is products-clean.xlsx."]);
 });
 
 // ---------------------------------------------------------------- E-1608: "remember that my accountant is ..." was kept as a phone book entry that did not say who she is

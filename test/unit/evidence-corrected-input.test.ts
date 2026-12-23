@@ -127,6 +127,21 @@ test("E-1606: a run the sandbox refused before it started is no failed check of 
   assert.match(taskEvidence([write, nameless, run(false)]).unverifiedCode ?? "", /last code change failed/);
 });
 
+test("E-1735: a sandbox run that was refused because its program was a reading command was only a look", () => {
+  // Live 2026-12-23, "clean up products.csv": data_table read, cleaned and saved the table, and the job still read "not done".
+  const run = (entry: string, s: Partial<StepRecord> = {}) => rejected({ tool: "workspace_run", input: { workspace: "w-t0zgcin6dpmn", kind: "node", entry }, output: "Tool workspace_run failed: This sandbox runs JavaScript or TypeScript files (.js, .mjs, .cjs, .ts, .mts, .cts).", ...s });
+  const cleaned = step({ tool: "data_table", input: { file: "products.csv", steps: [{ op: "dedupe", by: ["SKU"] }], save_as: "products-clean.xlsx" }, output: "Saved products-clean.xlsx" });
+  const delivery = rejected({ tool: "workspace_deliver", input: { workspace: "w-t0zgcin6dpmn", path: "products-clean.xlsx" }, output: "Tool workspace_deliver failed: No file products-clean.xlsx in this workspace." });
+  assert.deepEqual(taskEvidence([run("cat products.csv"), cleaned, delivery]), { ok: true, unsettled: [] });
+  for (const entry of ["head -5 products.csv", "ls -la", "type products.csv", "wc -l products.csv"]) assert.deepEqual(unsettledActions([run(entry), cleaned]), [], entry);
+  // What was to make or change something is still said, and so is a run that started or was not allowed.
+  for (const entry of ["clean.py", "cat products.csv > clean.csv", "cat products.csv | tee clean.csv", "cat a.csv; rm a.csv", "cat a.csv && rm a.csv", "cat $(rm a.csv)", "cat `rm a.csv`", "cat a.csv\nrm a.csv", "npm run build", "catalog build"]) {
+    assert.equal(unsettledActions([run(entry), cleaned]).length, 1, entry);
+  }
+  assert.equal(unsettledActions([run("cat products.csv", { rejected: false }), cleaned]).length, 1);
+  assert.equal(unsettledActions([run("cat products.csv", { denied: true }), cleaned]).length, 1);
+});
+
 test("E-96: a schema failure and a tool's NotAttempted are classed invalid and marked rejected; other errors are not", async () => {
   const tool: Tool<{ path: string; mode?: string | undefined }> = {
     name: "maker", description: "x", risk: "reversible", input: z.object({ path: z.string(), mode: z.string().optional() }).strict(),
