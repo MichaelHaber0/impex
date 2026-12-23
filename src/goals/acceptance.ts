@@ -201,6 +201,12 @@ export function auditPrompt(title: string, files: readonly string[]): string {
 
 const norm = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
+/** What an audit that was cut off is told when it goes on (E-1562): its conversation above holds what it already proved. */
+export const AUDIT_GOES_ON = [
+  "This audit was cut off (IMPEX stopped, or no model was available) and goes on now. Everything above already happened and still counts: no work was done on the goal since. Go on with the ticked items you have not settled yet.",
+  "Reply as you were asked: one line per failed item, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line: AUDIT: <failed> failed of <checked>.",
+].join("\n");
+
 /** The FAIL lines of an audit reply: the item text each names. */
 export function parseAudit(text: string): string[] {
   const out: string[] = [];

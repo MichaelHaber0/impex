@@ -14,7 +14,7 @@ import { callChanges, type StepRecord } from "../brain/agent.ts";
 import type { IncompleteReason } from "../brain/completion.ts";
 import { renderPlan } from "../brain/plan.ts";
 import { fetchedBefore } from "../brain/verifier.ts";
-import { acceptanceVerdict, auditPrompt, briefFiles, discoverDocs, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, parseAudit, PROGRAM_UNEXERCISED, programState, reopen, writtenDocs } from "./acceptance.ts";
+import { acceptanceVerdict, AUDIT_GOES_ON, auditPrompt, briefFiles, discoverDocs, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, parseAudit, PROGRAM_UNEXERCISED, programState, reopen, writtenDocs } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -203,8 +203,8 @@ export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan" | "in
   return { state: reply.status === "done" && !planOpen && reply.plan && ran ? "done" : "continue", report };
 }
 
-/** How often "done" waits for an audit that could not run: then the goal ends, and the message says nobody else checked it. */
-export const MAX_AUDIT_MISSES = 4;
+/** How many tries an audit gets to run to its end (waits of 5 to 40 minutes between them): then the goal ends, and the message says nobody else checked it. */
+export const MAX_AUDIT_MISSES = 5;
 
 export interface GoalRunOptions {
   signal: AbortSignal;
@@ -219,27 +219,34 @@ export interface GoalRunOptions {
 }
 
 /** What an independent audit came to: the ticks it refuted (none: it found nothing wrong), or why it says nothing (E-1439). */
-type Audit = { refuted: string[] } | { missed: string; tooLittle?: true; retryAfterMs?: number };
+type Audit = { refuted: string[] } | { missed: string; tooLittle?: true; goesOn?: true; retryAfterMs?: number };
 const AUDIT_LIMIT_MIN = 30;
 
 /**
- * The independent audit of a "done" claim (acceptance.ts): a fresh session that tries to refute the ticks with tools. It can
- * only reopen items. An audit that fails to run, or that looked at fewer than three things, is no audit: it says why.
+ * The independent audit of a "done" claim (acceptance.ts): a session of its own that tries to refute the ticks with tools. It can
+ * only reopen items. An audit that fails to run, or that looked at fewer than three things, is no audit: it says why. One that was
+ * cut off goes on in its own conversation (`goal.claim.audit`), so what it proved stays proved (E-1562).
  */
 async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSignal): Promise<Audit> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), AUDIT_LIMIT_MIN * 60_000);
   timer.unref?.();
+  const looks = (steps: readonly StepRecord[]) => steps.filter((x) => x.ok && !x.denied).length;
   try {
-    const session = app.orchestrator.createSession();
-    const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"` });
-    const looked = (r.steps ?? []).filter((x) => x.ok && !x.denied).length;
+    const cut = goal.claim?.audit ? app.sessions.load(goal.claim.audit) : undefined;
+    const session = cut ?? app.orchestrator.createSession();
+    if (!cut) app.goals.update(goal.id, { claim: { report: goal.claim?.report ?? "", audit: session.id } });
+    const before = looks(stepsIn(app, session.messages));
+    const r = await app.orchestrator.handle(session, cut ? AUDIT_GOES_ON : auditPrompt(goal.title, files), {
+      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"`, ...(cut ? { resume: true } : {}),
+    });
+    const looked = before + looks(r.steps ?? []);
     if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return { missed: "it looked at too little to count", tooLittle: true }; }
     return { refuted: parseAudit(r.text) };
   } catch (e) {
     app.logger.warn("goal_audit_failed", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
-    if (limit.signal.aborted) return { missed: `it took longer than ${AUDIT_LIMIT_MIN} minutes` };
-    if (passing(e)) return { missed: "no model was available for it", retryAfterMs: (e as ModelError).retryAfterMs ?? Infinity };
+    if (limit.signal.aborted) return { missed: `it took longer than ${AUDIT_LIMIT_MIN} minutes`, goesOn: true };
+    if (passing(e)) return { missed: "no model was available for it", goesOn: true, retryAfterMs: (e as ModelError).retryAfterMs ?? Infinity };
     return { missed: "it ended with an error" };
   } finally {
     clearTimeout(timer);
@@ -303,7 +310,9 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const name = () => { if (fresh) app.sessions.link(session.id, { title: `Goal: ${goal.title}`, ...(goal.parentSession ? { parent: goal.parentSession } : {}) }); };
   // ADR-0182: a goal has a wall-clock allowance too (IMPEX_GOAL_HOURS, or its own); past it, it pauses and says so.
   const hours = goal.maxHours ?? app.config.goals.maxHours;
-  if (now() - Date.parse(goal.startedAt ?? goal.createdAt) >= hours * 3_600_000) {
+  // Its work is done and only the independent audit is still to come: no work session, no allowance of work (E-1562).
+  const claim = goal.claim;
+  if (!claim && now() - Date.parse(goal.startedAt ?? goal.createdAt) >= hours * 3_600_000) {
     const needs = `It worked for its ${hours}-hour allowance without finishing.`;
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
     const told = tell(`Goal paused: ${goal.title}`, `${needs} Say "resume goal ${goal.id}" to give it more time.\n\n${goal.notes}`.trim(), goal.sessionId, [], { category: "problem", priority: "high" });
@@ -311,21 +320,21 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     await told;
     return;
   }
-  const round = goal.rounds + 1;
+  const round = claim ? goal.rounds : goal.rounds + 1;
   const faultedSince = goal.faultSince;
   // The last session was cut off and the conversation still ends in it: carry that task on, so what it did (or may
   // have done) is seen by the replay guard. If it died before anything was saved, there is nothing to carry on.
-  const cut = goal.cutOff && !fresh && endsInRound(session.messages, goal, goal.cutOff.round) ? goal.cutOff : undefined;
-  app.logger.info("goal_round", { goal: goal.id, round, ...(cut ? { carriedOn: cut.reason } : {}) });
+  const cut = !claim && goal.cutOff && !fresh && endsInRound(session.messages, goal, goal.cutOff.round) ? goal.cutOff : undefined;
+  app.logger.info("goal_round", { goal: goal.id, round, ...(claim ? { onlyAudit: 1 } : {}), ...(cut ? { carriedOn: cut.reason } : {}) });
   const before = cut ? stepsIn(app, session.messages.slice(Math.max(0, lastTaskStart(session.messages)))) : [];
   const record = recordOf(app, goal, session.messages);
   const there = whatIsThere(record.did, (id) => app.workspaces.get(id));
   // Its specification is what was there before it wrote anything of that name: looked for at every start, so a brief he adds later counts too.
   const specs = mergeDocs(goal.specs, briefFiles(goal.objective, wrotePaths(record.did), placesOf(app, record.did).given));
   // Marked before it starts: if IMPEX dies now, the next start knows this session was cut off (recoverRunning).
-  const startPhase: Phase = round === 1 && !goal.cutOff ? "planning" : goal.phase ?? "executing";
+  const startPhase: Phase = claim ? "testing" : round === 1 && !goal.cutOff ? "planning" : goal.phase ?? "executing";
   app.goals.update(goal.id, { running: { round, startedAt: at(0), pid: process.pid }, phase: startPhase, ...record, ...(specs.length ? { specs } : {}) });
-  app.goals.note(goal.id, cut ? `session ${round} carried on after a cut (${cut.reason})` : `session ${round} started`);
+  app.goals.note(goal.id, claim ? "the independent check goes on" : cut ? `session ${round} carried on after a cut (${cut.reason})` : `session ${round} started`);
   // The watchdog: a session that hangs (a tool or a wait that never returns) is stopped, so the goals after it run.
   const limit = new AbortController();
   const roundLimitMs = opts.roundLimitMs ?? app.config.goals.sessionMs;
@@ -342,9 +351,9 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const stillActive = app.goals.get(goal.id)?.status === "active";
     app.goals.update(goal.id, { running: undefined, ...(stillActive ? { cutOff: { round, at: at(0), reason: "stopped" as const }, nextRunAt: at(0) } : {}) });
   };
-  let reply: Reply;
+  let reply: Pick<Reply, "text" | "status" | "costUsd" | "steps" | "plan" | "refused" | "incomplete">;
   try {
-    reply = await withLogContext({ goal: goal.id, round }, () => app.orchestrator.handle(session, cut ? resumePrompt(goal, cut.reason, there) : goalPrompt(goal, there), {
+    reply = claim ? { text: claim.report, status: "done", costUsd: 0, steps: [] } : await withLogContext({ goal: goal.id, round }, () => app.orchestrator.handle(session, cut ? resumePrompt(goal, cut.reason, there) : goalPrompt(goal, there), {
       signal,
       unattended: GOAL_RUN,
       request: requestOf(goal),
@@ -442,7 +451,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const t = app.tools.get(step.tool);
     return Boolean(t) && t!.noReplay !== true && t!.risk !== "consequential";
   };
-  let out = parseOutcome(reply, { repeatable });
+  let out: Outcome = claim ? { state: "done", report: claim.report } : parseOutcome(reply, { repeatable });
   const rounds = round;
   const costUsd = goal.costUsd + reply.costUsd;
   // A session that was cut off did work before the cut too: its checklist and its program are held to the same gates (E-1430).
@@ -459,15 +468,16 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   } else if (out.why) refusal = `\n\nYour "GOAL: done" does not count yet: ${out.why}.`;
   let audits = app.goals.get(goal.id)?.audits ?? 0;
   let unproven = app.goals.get(goal.id)?.unproven;
-  // E-1439: audits in a row that could not run; whether "done" waits for one, for how long, and what he is told if it ends without.
+  // E-1439: audits in a row that could not run to their end, and what he is told when the goal ends without one.
   let misses = app.goals.get(goal.id)?.auditMisses ?? 0;
-  let awaitsAudit = false, waitMs: number | undefined, unchecked = "";
+  let unchecked = "";
   const notProven = (list: string[]) => {
     refusal = `\n\nNot verified: the independent audit refuted ${list.length} claim(s) and no audit has cleared them since: ${list.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}.`;
     out = { ...out, state: "blocked", needs: `Work sessions finished, but ${list.length} claim(s) the independent audit refuted were ticked again without a passing audit (${list.slice(0, 4).map((t) => t.slice(0, 60)).join("; ")}). They are not proven.` };
     app.logger.info("goal_done_unproven", { goal: goal.id, round, unproven: list.length });
   };
   const nowRecord = recordOf(app, { ...goal, ...record }, session.messages);
+  const plan = carriedRequirements(reply.plan) ?? goal.plan;
   const places = placesOf(app, nowRecord.did);
   // E-374 (ADR-0285): a goal that wrote program source is not done until a test or a foreground run showed the program working
   // after its last change (run 4: "verified" was a process still alive after Start-Process, and the exe went to GAME OVER).
@@ -502,21 +512,24 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       // Every box is ticked and the checklist covers the brief: now someone who did not do the work tries to refute the ticks.
       const files = verdict.checklists.map((f) => places.locate(f) ?? f);
       const named = files.map((f) => { const at = inWorkspaceOf(f, places.workspaces); return at ? `${at.rel} in the workspace ${at.ws.id} (workspace_read)` : f; });
+      // On the disk before it starts: whatever cuts it off, the next start goes on with the audit and not with the work (E-1562).
+      app.goals.update(goal.id, { claim: { ...claim, report: out.report }, rounds, costUsd, docs, ...(program ? { program } : {}), ...nowRecord, ...(plan ? { plan } : {}), phase: "testing" });
       const stops = stopsOf(app, goal.id, opts.haltPollMs);
-      const audit = await runAudit(app, goal, named, AbortSignal.any([opts.signal, stops.signal])).finally(stops.end);
-      // Stopped while it ran: the session is not over before its check is, so it is carried on like any other that was cut off.
+      const audit = await withLogContext({ goal: goal.id, audit: audits + 1 }, () => runAudit(app, app.goals.get(goal.id)!, named, AbortSignal.any([opts.signal, stops.signal]))).finally(stops.end);
       if (opts.signal.aborted || stops.signal.aborted) return cutOffHere();
       if ("missed" in audit) {
         // It says nothing about the work, so it is none of the two and clears nothing. Most often every free model has just reached
-        // its limit: "done" waits for a check that ran, a few times. One that looked at too little is only made again for a claim
-        // that an earlier one refuted.
+        // its limit: "done" waits for an audit that ran to its end, a few times. One that looked at too little is only made again for
+        // a claim that an earlier one refuted.
         misses += 1;
-        awaitsAudit = (!audit.tooLittle || Boolean(unproven?.length)) && misses < MAX_AUDIT_MISSES && rounds < goal.maxRounds;
-        app.logger.info("goal_audit_missed", { goal: goal.id, round, inRow: misses, waits: awaitsAudit });
-        if (awaitsAudit) {
-          if (audit.retryAfterMs !== undefined) waitMs = Math.min(Math.max(audit.retryAfterMs + 5_000, 60_000), errorWaitMs(misses));
-          refusal = `\n\nYour "GOAL: done" waits: the independent check of your ticks could not run (${audit.missed}). That is no fault of the work. Look at the finished files once more with a tool and say "GOAL: done" again; change nothing that is right.`;
-          out = { ...out, state: "continue" };
+        const again = (!audit.tooLittle || Boolean(unproven?.length)) && misses < MAX_AUDIT_MISSES;
+        app.logger.info("goal_audit_missed", { goal: goal.id, round, inRow: misses, again });
+        if (again) {
+          const ms = audit.retryAfterMs === undefined ? opts.restMs ?? 20_000 : Math.min(Math.max(audit.retryAfterMs + 5_000, 60_000), errorWaitMs(misses));
+          const kept = audit.goesOn ? app.goals.get(goal.id)!.claim! : { report: out.report };
+          const note = `\n\nThe work is finished. The independent check of it could not run to its end yet (${audit.missed}); it goes on by itself.`;
+          app.goals.update(goal.id, { ...settled, claim: kept, auditMisses: misses, nextRunAt: at(ms), notes: clipEnd(clipEnd(out.report, MAX_NOTES - 300) + note, MAX_NOTES) });
+          return;
         } else if (unproven?.length) notProven(unproven);
         else unchecked = `Not checked independently: the final check could not be made (${audit.missed}), so only the work sessions themselves checked this.`;
       } else {
@@ -534,6 +547,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
           }
           refusal = `\n\nThe independent audit refuted ${failed.length} of your ticks and they were reopened: ${failed.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}${failed.length > 6 ? "; ..." : ""}. Fix each one for real, check it with a tool, tick it again.`;
           app.logger.info("goal_done_audit_failed", { goal: goal.id, round, failed: failed.length });
+          app.goals.update(goal.id, { phase: "improving" });
           out = { ...out, state: "continue" };
         }
       }
@@ -542,14 +556,13 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   // The same "done" refused again and again while nothing changes: another session will not settle it (E-1427). It ends as
   // blocked, with the reason, instead of using up its sessions and the free models' allowance.
   const changedNow = steps.some((s) => s.ok && !s.denied && s.risk !== undefined && s.risk !== "read_only");
-  const refusals = awaitsAudit ? goal.refusals ?? 0 : refusal && out.state === "continue" ? (changedNow ? 1 : (goal.refusals ?? 0) + 1) : 0;
+  const refusals = refusal && out.state === "continue" ? (changedNow ? 1 : (goal.refusals ?? 0) + 1) : 0;
   if (refusals >= MAX_REFUSALS) {
     out = { ...out, state: "blocked", needs: `My last ${refusals} work sessions changed nothing, and my own check still does not accept the result: ${reply.refused ?? out.why ?? refusal.replace(/^\s*Your "GOAL: done" was refused\. /, "")}` };
     app.logger.info("goal_done_not_accepted", { goal: goal.id, round, refusals });
   }
-  const plan = carriedRequirements(reply.plan) ?? goal.plan;
   const base = {
-    ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, auditMisses: misses || undefined, ...(program ? { program } : {}), programRefusals, refusals,
+    ...settled, claim: undefined, rounds, costUsd, errors: 0, docs, audits, unproven, auditMisses: misses || undefined, ...(program ? { program } : {}), programRefusals, refusals,
     ...nowRecord, ...(plan ? { plan } : {}),
     notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES),
   };
@@ -586,7 +599,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const last = goal.pingedAt ?? goal.startedAt ?? goal.createdAt;
     const due = now() - Date.parse(last) >= app.config.goals.pingMs;
     const ping = due ? { pingedAt: new Date(now()).toISOString() } : {};
-    app.goals.update(goal.id, { ...base, ...ping, nextRunAt: at(waitMs ?? opts.restMs ?? 20_000) });
+    app.goals.update(goal.id, { ...base, ...ping, nextRunAt: at(opts.restMs ?? 20_000) });
     if (due) await tell(`Still on it: ${goal.title}`, goalPing(goal.title, rounds, goal.maxRounds, out.report), session.id, [], { category: "progress", priority: "low" });
   }
 }

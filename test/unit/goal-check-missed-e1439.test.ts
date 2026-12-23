@@ -1,14 +1,15 @@
 // E-1439: before a goal with a checklist may end, a fresh session tries to refute its ticks. When that check could not run (every
 // free model at its limit, which is likeliest at the end of a long goal), it used up one of the two checks and "done" went through
 // as if somebody had looked. And while it ran nothing could stop it: a cancelled goal was reported finished, a restart ended it
-// unchecked. Scripted models; the real worker, store, checklist files and notifier.
+// unchecked. E-1562, seen live an hour later: the machine died nine minutes and 150 messages into such a check, and it began again
+// from nothing, after one more work session. Scripted models; the real worker, store, checklist files, conversations and notifier.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Goal } from "../../src/goals/store.ts";
-import { MAX_AUDIT_MISSES, runGoalRound } from "../../src/goals/worker.ts";
+import { MAX_AUDIT_MISSES, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
 
@@ -19,28 +20,40 @@ const passed: FakeStep[] = [look(), look(), look(), { reply: "AUDIT: 0 failed of
 const limit: FakeStep = { fail: { status: 429, retryAfterMs: 38 * min } };
 const limits = Array.from({ length: 30 }, () => limit);
 
+type Kit = ReturnType<typeof testApp>;
+/** The goal `id` of this app, run one session at a time, and what he is told. */
+function drive(t: Kit, id: () => string) {
+  const told = new Array<{ title: string; text: string }>();
+  t.app.notifier.addChannel({ name: "phone", kind: "push", priority: 1, async send(text, o) { told.push({ title: o.title ?? "", text }); } });
+  const goal = () => t.app.goals.get(id())!;
+  const stop = new AbortController();
+  const round = async (signal = stop.signal) => { await runGoalRound(t.app, goal(), { signal, restMs: 0, haltPollMs: 5 }); return goal(); };
+  /** What the model is asked first in the n-th call: the prompt that starts its task. */
+  const asked = (n: number) => t.gemini.calls[n]!.messages.filter((m) => m.role === "user").map((m) => m.text).join("\n");
+  return { ...t, goal, round, told, stop, asked };
+}
 /** A goal whose checklist is ticked, at its last session: what the script says comes after "GOAL: done" is its check. */
-function atItsEnd(gemini: FakeStep[] | ((t: () => ReturnType<typeof testApp>, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}) {
+function atItsEnd(gemini: FakeStep[] | ((t: () => Kit, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}) {
   const doc = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-check-")), "acceptance.md");
   fs.writeFileSync(doc, "## Acceptance\n- [x] Pause menu\n");
-  let [t, id] = [undefined as unknown as ReturnType<typeof testApp>, ""];
+  let [t, id] = [undefined as unknown as Kit, ""];
   t = testApp({ gemini: typeof gemini === "function" ? gemini(() => t, () => id) : gemini, groq: limits });
   id = t.app.goals.add({ title: "The game", objective: "Build a small game", maxRounds: 9 }).id;
   t.app.goals.update(id, { docs: [doc], ...patch });
-  const told = new Array<{ title: string; text: string }>();
-  t.app.notifier.addChannel({ name: "phone", kind: "push", priority: 1, async send(text, o) { told.push({ title: o.title ?? "", text }); } });
-  const goal = () => t.app.goals.get(id)!;
-  const stop = new AbortController();
-  const round = async (signal = stop.signal) => { await runGoalRound(t.app, goal(), { signal, restMs: 0, haltPollMs: 5 }); return goal(); };
-  return { ...t, goal, round, told, stop };
+  return { ...drive(t, () => id), doc, id };
 }
+/** The same goal in a new process: IMPEX started again on this data folder, when every model is free again (their rests are kept there). */
+const restarted = (dataDir: string, id: string, gemini: FakeStep[]) => {
+  fs.rmSync(path.join(dataDir, "model-limits.json"), { force: true });
+  return drive(testApp({ gemini, groq: limits }, { IMPEX_DATA_DIR: dataDir }), () => id);
+};
 
 test("E-1439: a check that no model was free for is not one of the two, and \"done\" waits for one that ran", async () => {
   const k = atItsEnd([look(), done, ...limits]);
   const from = Date.now();
   let g = await k.round();
   assert.deepEqual([g.status, g.audits ?? 0, g.auditMisses, g.refusals ?? 0], ["active", 0, 1, 0], g.notes);
-  assert.match(g.notes, /"GOAL: done" waits: the independent check[^\n]*could not run \(no model was available/);
+  assert.match(g.notes, /independent check[^\n]*could not run[^\n]*no model was available/);
   assert.match(g.notes, /The game is finished/, "its report stays");
   const wait = (Date.parse(g.nextRunAt) - from) / min;
   assert.ok(wait >= 4.9 && wait <= 5.5, `it looks again in minutes, not in 38 and not at once: ${wait}`);
@@ -60,8 +73,10 @@ test("E-1439: when the check cannot run again and again, the finished goal ends,
   assert.deepEqual([g.status, g.audits ?? 0], ["done", 0], g.notes);
   assert.equal(k.told[0]?.title, "Goal finished: The game");
   assert.match(k.told[0]!.text, /^The game is finished\.\n\nNot checked independently: /);
-  // The same with its last work session: "it is not finished" would be untrue, and there is no session left to wait in.
+  // Waiting takes none of its work sessions, and its hours are for work: a finished goal is never "paused, not finished".
   const last = atItsEnd([look(), done, ...limits], { rounds: 8 });
+  assert.deepEqual([(await last.round()).status, last.goal().rounds], ["active", 9]);
+  last.app.goals.update(last.id, { startedAt: "2026-01-01T00:00:00.000Z", auditMisses: MAX_AUDIT_MISSES - 1 });
   assert.equal((await last.round()).status, "done");
   assert.match(last.told[0]!.text, /Not checked independently/);
 });
@@ -79,20 +94,6 @@ test("E-1439: what a check refuted is still open when the next one cannot run, a
   assert.match(g.needs ?? "", /Pause menu/);
 });
 
-test("E-1439: IMPEX is shut down while the check runs: the goal goes on at the next start, and the check is made then", async () => {
-  const k = atItsEnd(() => [
-    look(), done, look(), { ...look(), get toolCalls() { k.stop.abort(); return [{ id: "c-stop", name: "calculate", input: { expression: "2+2" } }]; } } as FakeStep,
-    look(), { reply: "I looked again, everything is there.\nGOAL: done" }, ...passed,
-  ]);
-  let g = await k.round();
-  assert.deepEqual([g.status, g.running, g.cutOff?.reason, g.audits ?? 0], ["active", undefined, "stopped", 0], g.notes);
-  assert.ok(Date.parse(g.nextRunAt) <= Date.now());
-  assert.equal(k.told.length, 0);
-  g = await k.round(new AbortController().signal);
-  assert.deepEqual([g.status, g.audits, g.rounds], ["done", 1, 1], g.notes); // the same work session, not another one
-  assert.deepEqual(k.told.map((m) => m.text), ["I looked again, everything is there."]);
-});
-
 test("E-1439: a goal he cancels or halts while the check runs stops there, and is not reported as finished", async () => {
   const during = (act: (t: ReturnType<typeof testApp>, id: string) => void) => atItsEnd((t, id) => [
     look(), done, look(), { ...look(), get toolCalls() { act(t(), id()); return [{ id: "c-act", name: "calculate", input: { expression: "2+2" } }]; } } as FakeStep,
@@ -106,4 +107,65 @@ test("E-1439: a goal he cancels or halts while the check runs stops there, and i
   const g = await halted.round();
   assert.deepEqual([g.status, g.cutOff?.reason], ["active", "stopped"], g.notes);
   assert.equal(halted.told.length, 0);
+});
+
+// ---------------------------------------------------------------- E-1562: the check itself goes on where it was cut off
+
+test("E-1562: a check cut off by the model limit goes on where it stopped, and the finished work is not done again", async () => {
+  const k = atItsEnd([look(), done, look(), look(), ...limits]);
+  let g = await k.round();
+  assert.deepEqual([g.status, g.rounds, g.auditMisses], ["active", 1, 1], g.notes);
+  const after = restarted(k.dataDir, k.id, [look(), { reply: "AUDIT: 0 failed of 1" }]); // one look: enough only with the two before the cut
+  g = await after.round();
+  assert.deepEqual([g.status, g.audits, g.rounds, after.gemini.calls.length], ["done", 1, 1, 2], g.notes);
+  assert.match(after.asked(0), /Independent audit of "The game"[\s\S]*cut off/);
+  assert.equal(after.gemini.calls[0]!.messages.filter((m) => m.role === "tool").length, 2, "it sees what it looked at before");
+  assert.deepEqual(after.told, [{ title: "Goal finished: The game", text: "The game is finished." }]);
+});
+
+test("E-1562: shut down, or killed, while the check runs: the next start goes on with the check", async () => {
+  const during = (act: (k: Kit) => void): FakeStep => ({ ...look(), get toolCalls() { act(k); return [{ id: "c-act", name: "calculate", input: { expression: "2+2" } }]; } } as FakeStep);
+  let k = atItsEnd((t) => [look(), done, look(), look(), during(() => { k.stop.abort(); })]);
+  let g = await k.round();
+  assert.deepEqual([g.status, g.running, g.cutOff?.reason, g.audits ?? 0], ["active", undefined, "stopped", 0], g.notes);
+  assert.ok(Date.parse(g.nextRunAt) <= Date.now());
+  assert.equal(k.told.length, 0);
+  let after = restarted(k.dataDir, k.id, [look(), { reply: "AUDIT: 0 failed of 1" }]);
+  g = await after.round();
+  assert.deepEqual([g.status, g.audits, g.cutOff, after.gemini.calls.length], ["done", 1, undefined, 2], g.notes);
+
+  // Killed: what is on the disk in that moment is all the next process has.
+  const dead = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dead-"));
+  k = atItsEnd((t) => [look(), done, look(), look(), during(() => { fs.cpSync(k.dataDir, dead, { recursive: true }); }), look(), { reply: "AUDIT: 0 failed of 1" }]);
+  await k.round();
+  after = restarted(dead, k.id, [look(), { reply: "FAIL: Pause menu - there is none\nAUDIT: 1 failed of 1" }, look(), { reply: "I built it.\nGOAL: continue" }]);
+  assert.equal(after.goal().running?.round, 1, "it died in the middle");
+  await recoverGoals(after.app);
+  g = await after.round();
+  assert.match(after.asked(0), /Independent audit of "The game"[\s\S]*cut off/);
+  // What it refutes sends the goal back to work, as ever.
+  assert.deepEqual([g.status, g.audits, g.rounds], ["active", 1, 1], g.notes);
+  assert.equal(fs.readFileSync(k.doc, "utf8"), "## Acceptance\n- [ ] Pause menu\n");
+  g = await after.round();
+  assert.match(after.asked(2), /work session 2 of at most 9/);
+  assert.equal(g.rounds, 2);
+});
+
+test("E-1562: what he adds while the check waits is worked on, and a box opened meanwhile is not finished", async () => {
+  const pausing: FakeStep = { ...look(), get toolCalls() { k.app.goals.pause(k.id); return [{ id: "c-pause", name: "calculate", input: { expression: "2+2" } }]; } } as FakeStep;
+  let k = atItsEnd([look(), done, look(), pausing]);
+  await k.round();
+  assert.deepEqual([k.goal().status, k.goal().paused !== undefined, k.goal().claim?.report], ["active", true, "The game is finished."]);
+  k.app.goals.resume(k.id, undefined, "Also add a help page");
+  let after = restarted(k.dataDir, k.id, [look(), { reply: "Working on the help page.\nGOAL: continue" }]);
+  await after.round();
+  assert.match(after.asked(0), /work session 2 of at most 9\.[\s\S]*Also add a help page/); // a new session, not the finished one "carried on"
+
+  k = atItsEnd([look(), done, look(), ...limits]);
+  await k.round();
+  fs.writeFileSync(k.doc, "## Acceptance\n- [ ] Pause menu\n");
+  after = restarted(k.dataDir, k.id, []);
+  const g = await after.round();
+  assert.deepEqual([g.status, after.gemini.calls.length], ["active", 0]);
+  assert.match(g.notes, /"GOAL: done" was refused[\s\S]*Pause menu/);
 });
