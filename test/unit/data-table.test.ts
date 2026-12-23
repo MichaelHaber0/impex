@@ -113,6 +113,17 @@ test("E-1599: a table given as JSON rows is that table, not one line of text", a
   assert.match(String(await tool!.run({ csv: "[ref],n\n[1],2" } as never, ctx)), /^Loaded 1 rows × 2 columns/);
 });
 
+test("E-1605: a saved table and a drawn chart say how the file reaches Michael, a table that is only shown does not", async () => {
+  const dir = ws();
+  const [tool] = dataTools({ workspace: dir });
+  const csv = "City,Revenue\nNewark,300\nHoboken,120";
+  const run = async (input: Record<string, unknown>) => String(await tool!.run({ csv, ...input } as never, ctx));
+  const hand = /Give this path in your answer and Michael has the file; no tool has to deliver it\./;
+  assert.match((await run({ save_as: "cities.xlsx" })).split("\n").find((l) => l.startsWith("Saved"))!, hand);
+  assert.match((await run({ chart: { type: "bar", x: "City", y: "Revenue", save_as: "cities.svg" } })).split("\n").find((l) => l.startsWith("Drew"))!, hand);
+  assert.doesNotMatch(await run({}), /Give this path/);
+});
+
 test("E-1600: a row with more cells than the header is refused, never cut into other numbers", async () => {
   // Seen live: "Beach towel,$1,200.00,3" was read as price 1 and stock 200, and the 3 was gone without a word.
   const [tool] = dataTools({ workspace: ws() });

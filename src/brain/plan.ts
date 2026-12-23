@@ -299,6 +299,16 @@ export interface PlanEvidence {
 const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|explain|tell|write[- ]?up|present|conclu(?:de|sion))\b/i;
 
 /**
+ * A step that hands the result to Michael himself ("Deliver the file to Michael", "Provide the download link"): the answer does
+ * that (E-1605). Asked for a tool result of its own, models took a finished file through a second place to deliver it, until the
+ * time was up. Not without something made, and not for anybody else: that is an action (ACTION_TITLE, or another recipient).
+ */
+const HANDS_OVER = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:deliver|hand(?:\s+over)?|give|provide|return)\s+(?:(?:michael|him|the user|the owner)\s+)?(?:the|a|an|his|its|it|this|that|them)\b/i;
+const TO_MICHAEL = /\bto\s+(?:michael|him|the\s+user|the\s+owner)\s*[.!]?\s*$/i;
+const handsOver = (title: string, evidence: PlanEvidence): boolean =>
+  (evidence.okChanges ?? 1) > 0 && HANDS_OVER.test(title) && !ACTION_TITLE.test(title) && !RECIPIENT.test(title.replace(TO_MICHAEL, "")) && !/\band\b/i.test(title);
+
+/**
  * A step that sends, posts or changes something outside the task: "Send the update", "Delete the old files". Narrow on purpose
  * (E-194): it starts with the verb and a determiner, so "Check the inbox", "Order the results by date" and "Post office hours"
  * are not held to it. A miss only keeps the older rule (any successful tool step backs the step).
@@ -353,7 +363,7 @@ function pointedAt(step: PlanStep, opened: number, shown: NonNullable<PlanEviden
 export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefined, evidence: PlanEvidence): number[] {
   const before = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s.status]));
   const claims = steps.flatMap((s, i) => {
-    if (s.status !== "done" || before.get(s.title.toLowerCase()) === "done" || ANSWER_STEP.test(s.title)) return [];
+    if (s.status !== "done" || before.get(s.title.toLowerCase()) === "done" || ANSWER_STEP.test(s.title) || handsOver(s.title, evidence)) return [];
     // A step that was open needs a successful tool step since it opened; one first written as done records work
     // already done in this task, so at least one tool step must have succeeded.
     return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
@@ -398,7 +408,8 @@ const RECIPIENT = /\b(?:to|via|through|into|for)\s+\S/i;
  * unfinished step.
  */
 export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: Plan; closed: number[] } {
-  const answerStep = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && PURE_ANSWER.test(s.title) && !ACTION_TITLE.test(s.title) && !RECIPIENT.test(s.title);
+  const answerStep = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length
+    && ((PURE_ANSWER.test(s.title) && !ACTION_TITLE.test(s.title) && !RECIPIENT.test(s.title)) || handsOver(s.title, evidence));
   // E-421: a step the model never advanced (still pending) is held to the same bar as one it started: the live budget-sheet job
   // did all its work and left steps 2 and 3 "pending". One result still backs one step, so a plan with more open steps than
   // successful results keeps the surplus open.
@@ -406,7 +417,7 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
   // A step the model already marked done spent a result of its own (unbackedDone held it to that), so it is not available to back
   // another: [A done, B pending] with one successful result leaves B open (E-128 tests; found when pending steps became closable).
-  const claimed = plan.steps.filter((s) => s.status === "done" && !ANSWER_STEP.test(s.title)).length;
+  const claimed = plan.steps.filter((s) => s.status === "done" && !ANSWER_STEP.test(s.title) && !handsOver(s.title, evidence)).length;
   const backed = new Set<number>();
   plan.steps.map((s, i) => [s, i] as const).filter(([s]) => worked(s))
     .map(([s, i]) => ({ i, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }))

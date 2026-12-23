@@ -7,6 +7,7 @@ import path from "node:path";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
 import { htmlToText } from "../../shared/html.ts";
 import { officeText } from "../../shared/office-text.ts";
+import { GIVE_ITS_PATH } from "../../shared/reply-files.ts";
 import { z } from "zod";
 import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
@@ -235,7 +236,7 @@ export function documentTools(opts: PlaceOptions & { printPdf?: (html: string) =
       } else writeChecked(out, toHtml(blocks, title));
       noteWritten(out, ctx.tainted);
       const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());
-      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}${readBack(out, blocks)}`;
+      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}${readBack(out, blocks)} ${GIVE_ITS_PATH}`;
     },
   };
   return [write];

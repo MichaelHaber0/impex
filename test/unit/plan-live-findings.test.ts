@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runTask, type TaskOptions } from "../../src/brain/agent.ts";
-import { applyPlanUpdate, type PlanEvidence } from "../../src/brain/plan.ts";
+import { applyPlanUpdate, closeFromEvidence, type PlanEvidence } from "../../src/brain/plan.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import { createRegistry } from "../../src/models/registry.ts";
@@ -181,4 +181,32 @@ test("E-1474: a plan asked for in the middle of a task is asked to hold what is 
   assert.equal(asked.length, 1, asked.join("\n"));
   assert.match(asked[0]!, /update_plan .*already done.* with what its result showed.* steps left/);
   assert.deepEqual(r.record.plan?.steps.map((s) => s.status), ["done", "done"]);
+});
+
+// ---------------------------------------------------------------- E-1605: the answer hands a finished file over
+
+const WROTE = { text: "Wrote /home/m/workspace/heat-pumps.docx (3 KB: 5 headings, 4 paras).", changes: true };
+
+test("E-1605: a step that hands the result to Michael is done by the answer, once something was made", () => {
+  const write = step("Generate heat-pumps.docx with write_document", "done", "Wrote heat-pumps.docx (3 KB)");
+  for (const title of ["Deliver the file to Michael", "Hand over the document", "Give Michael the download link", "Then provide the file to him", "5. Return the finished file to the user"]) {
+    const done = claim([write, step(title, "done", "its path is in the answer")], [WROTE], 0);
+    assert.ok(done.ok, done.ok ? "" : `${title}: ${done.error}`);
+    // Left open by the model: IMPEX closes it from the record, and it takes no result away from the step that did the work.
+    const open = applyPlanUpdate(undefined, { steps: [step(write.title, "in_progress"), step(title, "pending")] });
+    assert.ok(open.ok);
+    assert.deepEqual(closeFromEvidence(open.plan, record([write.title, title], [WROTE], 0)).closed, [1, 2], title);
+  }
+});
+
+test("E-1605: handing over needs something made, and handing it to somebody else needs its own result", () => {
+  const read = { text: "HTTP 200 text/html\nHeat pump vs gas", changes: false };
+  const only = (title: string, shown: { text: string; changes: boolean }[]) => claim([step("Look at the page", "done", "read it"), step(title, "done", "handed over")], shown, 0);
+  assert.equal(only("Deliver the file to Michael", [read]).ok, false, "nothing was made");
+  for (const title of ["Deliver the offer to Dana", "Deliver the file to Michael by email", "Give the customer a refund", "Provide the numbers to the accountant", "Deliver and publish the page"]) {
+    assert.equal(only(title, [WROTE]).ok, false, title);
+    const open = applyPlanUpdate(undefined, { steps: [step("Generate heat-pumps.docx", "in_progress"), step(title, "pending")] });
+    assert.ok(open.ok);
+    assert.deepEqual(closeFromEvidence(open.plan, record(["Generate heat-pumps.docx", title], [WROTE], 0)).closed, [1], title);
+  }
 });

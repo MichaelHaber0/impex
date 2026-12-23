@@ -46,6 +46,20 @@ test("every workspace tool is in the workspace group and the writing ones are co
   assert.equal(checkTool(deliver, new Set(), { input: {}, autonomy: "ask", tainted: true }).decision, "allow", "delivering is a private download in Michael's own chat: nothing leaves the computer");
 });
 
+test("E-1605: workspace_deliver asked for a file that lies in no workspace says that it needs no delivery", async () => {
+  const k = kit();
+  const ws = idIn((await k.call("workspace_open", { title: "Clean products", objective: "A cleaned product list" })).text);
+  const hint = /A file from write_document or data_table is in no workspace and needs no delivery: give its path in your answer\./;
+  for (const file of ["products-clean.xlsx", "/home/m/workspace/products-clean.xlsx", "C:\\Users\\m\\products-clean.xlsx"]) {
+    await assert.rejects(k.call("workspace_deliver", { workspace: ws, path: file }), (e: Error) => e.message.startsWith(`No file ${file} in this workspace.`) && hint.test(e.message), file);
+  }
+  // Handed the file's whole path and no workspace, as models do with what the document tool answered.
+  const tool = k.byName.get("workspace_deliver")! as Tool<unknown>;
+  const parsed = tool.input.safeParse({ path: "/home/m/workspace/heat-pumps.docx" });
+  assert.ok(!parsed.success);
+  assert.match(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "), hint);
+});
+
 test("Test A: a website is built, checked by its own tests in the sandbox and delivered as a valid download", async () => {
   const k = kit();
   const ws = idIn((await k.call("workspace_open", { title: "Sunrise Bakery website", objective: "A one-page website for Sunrise Bakery with menu and contact" })).text);

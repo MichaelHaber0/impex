@@ -295,6 +295,8 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     },
   };
 
+  // write_document and data_table write outside the project workspaces: their file has nothing here to be delivered from (E-1605).
+  const NOT_HERE = "A file from write_document or data_table is in no workspace and needs no delivery: give its path in your answer.";
   const deliver: Tool<{ workspace: string; path: string }> = {
     name: "workspace_deliver",
     description: "Hand a finished workspace file to Michael: it is checked (Office files, PDF, CSV, JSON, HTML, ZIP), stored as a private download and attached in chat. Include the exact Markdown link from the result in the answer.",
@@ -303,10 +305,11 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     // with nosniff (never rendered in IMPEX's origin), so handing over a report after browsing does not ask.
     contained: true,
     group: WORKSPACE_GROUP,
-    input: z.object({ workspace: id, path: rel }).strict(),
+    input: z.object({ workspace: z.string({ error: `the workspace the file is in. ${NOT_HERE}` }).pipe(id).describe("The workspace id from workspace_open."), path: rel }).strict(),
     async run(i): Promise<ToolOutput> {
       const ws = get(i.workspace);
-      const clean = cleanRelative(i.path);
+      const clean = /^\s*(?:[/\\~]|[a-z]:)/i.test(i.path) ? "" : cleanRelative(i.path);
+      if (!clean || !ws.exists(clean)) throw new Error(`No file ${i.path.trim()} in this workspace. ${NOT_HERE}`);
       const bytes = ws.read(clean);
       const v = validateFile(clean, bytes);
       if (!v.ok) {
