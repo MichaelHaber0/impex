@@ -81,6 +81,23 @@ test("data_table: profile, clean, dedupe, filter, group, sort, join, and save as
   assert.equal(tool!.riskFor!({ file: "leads.csv", save_as: "x.csv" }), "reversible");
 });
 
+test("E-1476: empty rows left out while a file is read are said, so the answer cannot claim there were none", async () => {
+  const dir = ws();
+  const [tool] = dataTools({ workspace: dir });
+  const load = async (name: string, text: string, steps: unknown[] = []) => {
+    fs.writeFileSync(path.join(dir, name), text);
+    return String(await tool!.run({ file: name, steps } as never, ctx)).split("\n");
+  };
+  const lines = await load("products.csv", "SKU,Product,Price\nA-100,Towel,12\n,,\nA-101,Robe,30\n\nA-100,Towel,12\n", [{ op: "clean" }]);
+  assert.match(lines[0]!, /^Loaded 3 rows × 3 columns from .*products\.csv\. 2 empty rows were left out\.$/);
+  assert.equal(lines[1], "clean: 3 → 3 rows");
+  assert.match((await load("one.csv", "a,b\n1,2\n,\n3,4"))[0]!, / 1 empty row was left out\.$/);
+  assert.match((await load("tail.csv", "a,b\n1,2\n,\n,\n"))[0]!, / 2 empty rows were left out\.$/, "Excel's trailing rows of separators are empty rows");
+  for (const text of ["a,b\n1,2\n", "a,b\n1,2", "a,b\r\n1,2\r\n\r\n"]) assert.match((await load("full.csv", text))[0]!, /columns from .*full\.csv\.$/, "the end of a file is not an empty row");
+  const typed = String(await tool!.run({ csv: "a,b\n1,2\n,\n3,4" } as never, ctx));
+  assert.match(typed, /^Loaded 2 rows × 2 columns from the csv text\. 1 empty row was left out\.\n/);
+});
+
 test("Michael's words about spreadsheets load the data tool", () => {
   assert.ok(hintedGroups("dedupe this spreadsheet of leads and total the revenue by city").includes("data"));
   assert.ok(hintedGroups("clean up the list in customers.csv").includes("data"));

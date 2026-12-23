@@ -148,7 +148,10 @@ export function writeXlsx(t: Table, sheetName = "Sheet1"): Buffer {
 }
 
 /** CSV/TSV with quotes, as Excel and Google Sheets write it; the separator is guessed from the first line. */
-export function parseCsv(text: string): Cell[][] {
+export const parseCsv = (text: string): Cell[][] => readCsv(text).rows;
+
+/** The rows that hold something, and how many held nothing (E-1476); the blank lines a file ends with are not rows. */
+function readCsv(text: string): { rows: Cell[][]; empty: number } {
   const s = text.replace(/^﻿/, "");
   const first = s.slice(0, s.indexOf("\n") >= 0 ? s.indexOf("\n") : s.length);
   const sep = [",", ";", "\t", "|"].map((c) => [c, first.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
@@ -166,8 +169,13 @@ export function parseCsv(text: string): Cell[][] {
     else field += ch;
   }
   if (field !== "" || row.length) { push(); rows.push(row); }
-  return rows.filter((r) => r.some((c) => c !== null && c !== ""));
+  const blank = (r: Cell[]) => r.every((c) => c === null || c === "");
+  while (rows.length && rows.at(-1)!.length === 1 && blank(rows.at(-1)!)) rows.pop();
+  const full = rows.filter((r) => !blank(r));
+  return { rows: full, empty: rows.length - full.length };
 }
+
+const leftOut = (n: number): string => (n ? ` ${n} empty row${n === 1 ? " was" : "s were"} left out.` : "");
 
 export function toCsv(t: Table): string {
   const q = (v: Cell) => { if (v === null) return ""; const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -226,7 +234,7 @@ export function noTableFile(file: string): Error {
   return new Error(`No file at ${file}. ${names.length ? `Data files in ${dir} (newest first): ${names.join(", ")}.` : `There are no data files in ${dir}.`}`);
 }
 
-export function loadTable(file: string, sheet?: string): { table: Table; note: string } {
+export function loadTable(file: string, sheet?: string): { table: Table; note: string; empty?: number } {
   const st = fs.statSync(file);
   if (st.size > MAX_BYTES) throw new Error(`That file is ${Math.round(st.size / 1e6)} MB; the data tool reads up to ${MAX_BYTES / 1e6} MB.`);
   const ext = path.extname(file).toLowerCase();
@@ -240,7 +248,8 @@ export function loadTable(file: string, sheet?: string): { table: Table; note: s
     const data = ext === ".jsonl" ? text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)) : JSON.parse(text);
     return { table: fromJson(data), note: "" };
   }
-  return { table: fromGrid(parseCsv(text)), note: "" };
+  const { rows, empty } = readCsv(text);
+  return { table: fromGrid(rows), note: "", empty };
 }
 
 export function saveTable(t: Table, file: string): void {
@@ -457,20 +466,24 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       if ((i.file === undefined) === (i.csv === undefined)) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
       let start: Table;
       let from: string;
+      let empty = 0;
       if (i.csv !== undefined) {
-        const grid = parseCsv(i.csv);
+        const read = readCsv(i.csv);
+        const grid = read.rows;
         if (!grid.length || !grid[0]!.length) throw new Error("The csv text has no header row.");
         start = { columns: grid[0]!.map(String), rows: grid.slice(1).filter((r) => r.some((c) => c !== null && String(c).trim() !== "")) };
+        empty = read.empty + grid.length - 1 - start.rows.length;
         from = "the csv text";
       } else {
         const file = resolve(i.file!);
         if (!fs.existsSync(file)) throw noTableFile(file);
         const loaded = loadTable(file, i.sheet);
         start = loaded.table;
+        empty = loaded.empty ?? 0;
         from = `${file}${loaded.note}`;
       }
       let t = start;
-      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${from}.`];
+      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${from}.${leftOut(empty)}`];
       for (const s of i.steps ?? []) {
         const before = t.rows.length;
         t = apply(t, s, resolve);
