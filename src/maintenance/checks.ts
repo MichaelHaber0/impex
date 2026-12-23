@@ -1,5 +1,6 @@
-// How a delivered product is checked (ADR-0273): the site builder's file check of its folder (no browser), a command
-// of an allow-listed shape run in its folder, or an http(s) health address with the status and text it must give.
+// How a delivered product is checked (ADR-0273): the site builder's file check of its folder (and, when the check asks for
+// it, its pages in a real browser: site-browser.ts), a command of an allow-listed shape run in its folder, or an http(s)
+// health address with the status and text it must give.
 // Each result says whether the failure looks temporary (src/recovery/classify.ts reads the error text), so a passing
 // outage (a 503, a dropped connection) is waited out and never handed to a repair.
 import fs, { realpathSync } from "node:fs";
@@ -11,10 +12,17 @@ import { classifyFailure } from "../recovery/classify.ts";
 import { scopeOf } from "../authz/store.ts";
 import { checkStatic, scanSite } from "../sitebuilder/check-static.ts";
 import { Findings, passes, sortFindings } from "../sitebuilder/findings.ts";
+import { flowSchema } from "../sitebuilder/flows.ts";
+import { lookAtSite, openSite, type Look, type OpenSite } from "./site-browser.ts";
+import type { Limits } from "./files.ts";
 
 const name = z.string().trim().min(1).max(40);
 export const checkSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("site"), name: name.default("site check") }).strict(),
+  z.object({
+    type: z.literal("site"), name: name.default("site check"),
+    /** Also open its pages in a real browser on this computer (E-872); without one the file check stands and says so. */
+    browser: z.boolean().optional(), flows: z.array(flowSchema).max(6).optional(),
+  }).strict(),
   z.object({ type: z.literal("command"), name, command: z.string().trim().min(1).max(300) }).strict(),
   z.object({
     type: z.literal("http"), name, url: z.string().url().max(500).refine((u) => /^https?:\/\//i.test(u), "an http(s) address"),
@@ -36,6 +44,8 @@ export interface CheckResult {
   cause?: string;
   /** site checks: the blocker and major findings, as "id page" (made by code). */
   findings?: string[];
+  /** What this check was asked to look at and could not, with the reason. */
+  note?: string;
 }
 
 export interface RunResult { code: number | null; output: string; timedOut: boolean }
@@ -159,7 +169,11 @@ export const defaultRunner: Runner = (argv0, o) => new Promise((resolve) => {
   });
 });
 
-export interface CheckDeps { runner: Runner; fetch?: Fetch | undefined; timeoutMs: number }
+export interface CheckDeps {
+  runner: Runner; fetch?: Fetch | undefined; timeoutMs: number;
+  /** Opens a site in the browser (a stand-in in tests), and the last looks by check name, kept by the caller. */
+  openSite?: OpenSite | undefined; looks?: Record<string, Look> | undefined; now?: (() => number) | undefined; limits?: Limits | undefined;
+}
 
 function failed(spec: CheckSpec, output: string, error: string, findings?: string[], temporary?: boolean): CheckResult {
   const f = classifyFailure(new Error(error));
@@ -173,7 +187,17 @@ export async function runCheck(spec: CheckSpec, folder: string | undefined, d: C
       const out = new Findings();
       checkStatic(scanSite(folder), out);
       const bad = sortFindings(out.list).filter((f) => f.severity === "blocker" || f.severity === "major");
-      if (passes(out.list)) return { name: spec.name, type: spec.type, ok: true, output: `${out.list.length} minor or info findings, none blocking`, temporary: false };
+      if (passes(out.list)) {
+        const good = (more = "", note?: string): CheckResult => ({ name: spec.name, type: spec.type, ok: true, output: `${out.list.length} minor or info findings, none blocking${more}`, temporary: false, ...(note ? { note } : {}) });
+        if (!spec.browser && !spec.flows?.length) return good();
+        const now = d.now ?? Date.now, t = now();
+        const look = await lookAtSite(folder, spec.flows ?? [], d.looks?.[spec.name], { open: d.openSite ?? openSite, now, limits: d.limits });
+        if (d.looks) d.looks[spec.name] = look;
+        if (look.skipped) return good("", `not opened in a browser: ${look.skipped}`);
+        const when = Date.parse(look.at) < t ? ` at ${look.at}; the files are the same since` : "";
+        if (!look.broken.length) return good(`; opened in a real browser${when}`);
+        return failed(spec, look.broken.slice(0, 12).map((b) => b[1]).join("\n"), look.broken[0]![1], look.broken.map((b) => b[0]), false);
+      }
       const lines = bad.slice(0, 12).map((f) => `[${f.severity}] ${f.id}${f.page ? ` ${f.page}` : ""}: ${f.message}`);
       return failed(spec, lines.join("\n"), lines[0] ?? "site check failed", bad.slice(0, 20).map((f) => `${f.id}${f.page ? ` ${f.page}` : ""}`), false);
     }

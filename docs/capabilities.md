@@ -368,7 +368,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Product maintenance (ADR-0273, `src/maintenance/`, group `maintenance`, `IMPEX_MAINTENANCE` on by default, `IMPEX_MAINTENANCE_MIN`):
   `maintenance_watch` / `maintenance_status`; a failure seen twice is investigated, one repair goal is created under the owner's standing
   permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying
-  is the owner's. Mocked repair agent; no live run (E-874).
+  is the owner's. A site check with `browser: true` also opens the pages in headless Chrome when a file changed and once a day (script
+  errors, layout, flows; E-872). Mocked repair agent; no live run (E-874).
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
 - Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
   an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,
