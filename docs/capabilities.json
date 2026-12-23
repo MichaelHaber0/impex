@@ -54,7 +54,7 @@
      "everyday-live.research-doc"
     ]
    },
-   "gaps": "In live runs 60 to 80 percent of calls were refused or timed out, so jobs finish but unreliably; capacity depends on the day (ADR-0175). Not a defect to fix in code alone."
+   "gaps": "In live runs 55 to 80 percent of calls were refused or timed out, so jobs finish but unreliably; capacity depends on the day (ADR-0175). Of the 18 everyday jobs that can be tested without a key, 14, 11 and 13 passed in three runs on 2026-12-22 and 12-23 (docs/evals/everyday-live-2026-12-2*.md). Not a defect to fix in code alone."
   },
   {
    "id": "keyed-free-providers",
@@ -223,7 +223,7 @@
      "everyday-live.plan-dates"
     ]
    },
-   "gaps": "Mocked ratchet suites pass; the live plan-dates job failed in the 2026-12-13 baseline (once incomplete, once done with no date tool). No live proof for broad objectives."
+   "gaps": "Mocked ratchet suites pass; the live plan-dates job failed in the 2026-12-13 baseline (once incomplete, once done with no date tool) and passed in two of three runs on 2026-12-22 and 12-23. No live proof for broad objectives."
   },
   {
    "id": "plan-dependencies",
@@ -341,7 +341,7 @@
      "everyday-live.exchange-rate"
     ]
    },
-   "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json)."
+   "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json) and 2026-12-23 (docs/evals/everyday-live-2026-12-23-run3.md); there $250 came out as 235 instead of 233.86 euros, because the tool rounded the rate first (E-1733, fixed, not run live again)."
   },
   {
    "id": "web-search-and-pages",
@@ -364,7 +364,7 @@
    "issues": [
     "E-95"
    ],
-   "gaps": "Search from datacenter IPs mostly fails (E-95); the server is likely the same and was not measured."
+   "gaps": "From a cloud container 36 of 37 searches found pages about the question in two live runs on 2026-12-23, 11 of 35 before (ADR-0369, E-1460). Not measured on the server, where DuckDuckGo refuses every search; the public line has no agent search."
   },
   {
    "id": "documents-and-spreadsheets",
@@ -390,7 +390,7 @@
    "issues": [
     "E-96"
    ],
-   "gaps": "clean-spreadsheet passed live; presentation never passed reliably (E-96, fix in a draft PR); pdf-summary needs the owner's PC."
+   "gaps": "presentation passed live in both runs of 2026-12-23. clean-spreadsheet passed once in three runs: the file was right each time, IMPEX's own record called it unfinished (E-1474, E-1605, E-1606, E-1735, fixed). pdf-summary needs the owner's PC."
   },
   {
    "id": "mail-tools",
