@@ -104,8 +104,9 @@ test("web_search retries a 202 exactly once, as the HTML form's POST with a brow
 test("web_search gives up after the POST retry and Bing, and says plainly not to guess addresses (E-95, E-1012)", async () => {
   const seen: string[] = [];
   await assert.rejects(webSearch.run({ query: "x" }, ctx("", 202, seen)), /rate-limiting this server\)\. Do not guess page addresses/);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 4);
   assert.match(seen[2]!, /^https:\/\/www\.bing\.com\/search\?q=x/);
+  assert.match(seen[3]!, /^https:\/\/mwmbl\.org\/api\/v1\/search\/\?s=x$/);
 });
 
 const BING = `<ol><li class="b_algo" data-id><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=abc&amp;u=a1${Buffer.from("https://www.booking.com/city/us/boston.html").toString("base64url")}&amp;ntb=1" h="x">10 Best Boston <strong>Hotels</strong></a></h2><div class="b_caption"><p class="b_lineclamp2">Great savings on hotels in Boston.</p></div></li>` +
@@ -312,6 +313,73 @@ test("E-1460: with no search engine left, Wikipedia's articles are given as what
   await assert.rejects(createWebSearch({ encyclopedia: true }).run({ query: HEAT_PUMP }, on(none)), /Web search is unavailable right now/);
 });
 
+// ---------------------------------------------------------------- E-1622: with DuckDuckGo refusing and Bing answering about one word, a job got no page of the web at all
+
+const FREE = "mwmbl.org";
+/** Its rows as it sends them: the words in pieces, the ones that were asked for in bold. */
+const freeAnswer = (rows: [string, string, string][]) => {
+  const pieces = (words: string) => words.split(/(heat pumps?)/i).filter(Boolean).map((value) => ({ value, is_bold: /heat pump/i.test(value) }));
+  return Response.json(rows.map(([title, url, extract]) => ({ title: pieces(title), url, extract: pieces(extract), source: "mwmbl", engine: null })));
+};
+const FREE_ROWS: [string, string, string][] = [
+  ["Heat pump water heaters", "http://www.example.com/water-heaters", "They take heat from the air of a home."],
+  ["Heat (1995 film)", "https://film.example/heat", "A heist gone wrong."],
+  ["How a heat pump works: the refrigeration cycle that heats a home", "https://science.example/cycle", "Cycle, compressor, heating."],
+  ["Heat pump water heaters", "https://example.com/water-heaters", "The same page again."],
+  ["not an address", "javascript:alert(1)", "heat pump"],
+];
+
+test("E-1622: when the big engines have nothing, a free one is asked: only what fits, the best first, links the server can open", async () => {
+  const net = network({ "www.bing.com": new Response(bingPage(ABOUT_ONE_WORD)), [FREE]: () => freeAnswer(FREE_ROWS) });
+  const out = asOutput(await webSearch.run({ query: `${HEAT_PUMP} site:energy.gov` }, on(net)));
+  assert.deepEqual(out.urls, ["https://science.example/cycle", "https://www.example.com/water-heaters"]);
+  assert.match(out.text, /^1\. How a heat pump works: the refrigeration cycle that heats a home\n {3}https:\/\/science\.example\/cycle\n {3}Cycle, compressor, heating\./);
+  assert.match(out.text, /a small free one/);
+  assert.deepEqual(net.hosts(), ["html.duckduckgo.com", "html.duckduckgo.com", "www.bing.com", FREE]);
+  const asked = net.calls.at(-1)!;
+  assert.equal(asked.url.searchParams.get("s"), "heat pump works refrigeration cycle home", "the words that count, no operators");
+  assert.doesNotMatch(JSON.stringify(asked.init.headers), /Mozilla|cookie/i, "a program that says it is one");
+  // The page with the name that was asked for goes before those that share more of the common words (seen live).
+  const others = ["Arches", "Acadia", "Canyonlands"].map((p): [string, string, string] => [`${p} National Park entrance fee waivers`, `https://park.example/${p}`, "Each vehicle."]);
+  const parks = network({ [FREE]: () => freeAnswer([...others, ["Yellowstone National Park: fees", "https://park.example/yell", "Open all year."]]) });
+  assert.equal(asOutput(await webSearch.run({ query: "yellowstone national park entrance fee per vehicle" }, on(parks))).urls![0], "https://park.example/yell");
+  const fits = network({ "www.bing.com": new Response(bingPage(ABOUT_IT)), [FREE]: () => freeAnswer(FREE_ROWS) });
+  await webSearch.run({ query: HEAT_PUMP }, on(fits));
+  assert.ok(!fits.hosts().includes(FREE), "not asked when Bing's page is about the question");
+});
+
+test("E-1622: with Wikipedia behind it, its best articles come along; a question that names somebody's number stays away from it", async () => {
+  const wiki = wikiAnswer([["Heat pump", "A heat pump uses a refrigeration cycle to warm a home."]]);
+  const net = network({ [FREE]: () => freeAnswer(FREE_ROWS), [WIKI]: wiki });
+  const out = asOutput(await createWebSearch({ encyclopedia: true }).run({ query: HEAT_PUMP }, on(net)));
+  assert.deepEqual(out.urls, ["https://science.example/cycle", "https://www.example.com/water-heaters", "https://en.wikipedia.org/wiki/Heat_pump"]);
+  assert.doesNotMatch(out.text, /only Wikipedia/);
+  const many = network({ [FREE]: () => freeAnswer(Array.from({ length: 9 }, (_, i) => [`Heat pump cycle ${i}`, `https://e${i}.example/`, "home"])), [WIKI]: wiki });
+  const three = asOutput(await createWebSearch({ encyclopedia: true }).run({ query: HEAT_PUMP, maxResults: 3 }, on(many)));
+  assert.deepEqual(three.urls, ["https://e0.example/", "https://e1.example/", "https://en.wikipedia.org/wiki/Heat_pump"]);
+  const named = network({ [FREE]: () => freeAnswer(FREE_ROWS), [WIKI]: wiki });
+  await createWebSearch({ encyclopedia: true }).run({ query: "heat pump refrigeration cycle call (555) 010-4477 1234" }, on(named));
+  assert.ok(!named.hosts().includes(FREE));
+});
+
+test("E-1622: a refusal of the free engine lets it rest, and an answer that cannot be read counts as none", async () => {
+  searchTiming.restMs = 600_000;
+  try {
+    const clock = Date.now() + 10_000_000, tool = createWebSearch({ encyclopedia: true });
+    const wiki = wikiAnswer([["Heat pump", "A heat pump uses a refrigeration cycle to warm a home."]]);
+    const full = network({ [FREE]: () => new Response("slow down", { status: 429 }), [WIKI]: wiki });
+    for (let i = 0; i < 2; i++) assert.deepEqual(asOutput(await tool.run({ query: HEAT_PUMP }, on(full, () => clock))).urls, ["https://en.wikipedia.org/wiki/Heat_pump"]);
+    assert.equal(full.hosts().filter((h) => h === FREE).length, 1);
+    for (const [i, body] of ["<html>maintenance</html>", "{}", "[null, 1, {\"url\": \"https://a.example/\"}]", "[{\"url\": \"https://a.example/\", \"title\": \"heat pump\"}]"].entries()) {
+      const odd = network({ [FREE]: () => new Response(body), [WIKI]: wiki });
+      assert.deepEqual(asOutput(await tool.run({ query: HEAT_PUMP }, on(odd, () => clock + (i + 2) * 1_000_000))).urls, ["https://en.wikipedia.org/wiki/Heat_pump"], body);
+      assert.ok(odd.hosts().includes(FREE));
+    }
+  } finally {
+    searchTiming.restMs = 0;
+  }
+});
+
 test("E-1460: IMPEX's own web_search has every source, and the server may reach them", async (t) => {
   const net = network({ [AGENT_HOST]: () => new Response(agentAnswer(AGENT_RESULTS), { headers: { "content-type": "text/event-stream" } }) });
   t.mock.method(globalThis, "fetch", net.fetch);
@@ -321,5 +389,5 @@ test("E-1460: IMPEX's own web_search has every source, and the server may reach 
   assert.ok(JSON.stringify(gemini.calls[1]!.messages).includes("energy.gov/energysaver/air-source-heat-pumps"), "the results reached the model");
   const unit = fs.readFileSync(path.resolve(import.meta.dirname, "../../deploy/impex-egress.service"), "utf8");
   const allowed = /^Environment=IMPEX_EGRESS_ALLOW=(\S+)/m.exec(unit)![1]!.split(",");
-  for (const host of [AGENT_HOST, WIKI]) assert.ok(allowed.includes(host), host);
+  for (const host of [AGENT_HOST, FREE, WIKI]) assert.ok(allowed.includes(host), host);
 });

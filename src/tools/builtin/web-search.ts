@@ -1,5 +1,6 @@
 // web_search: keyless web search, one source after another (ADR-0369): DuckDuckGo's HTML page; for Michael's own tasks
-// a free search made for agents; Bing's page, kept only when it is about the question; last, where it helps, Wikipedia.
+// a free search made for agents; Bing's page, kept only when it is about the question; a small free engine (ADR-0368);
+// last, where it helps, Wikipedia.
 // Fragile by nature (web pages and free limits, no contract); failures are reported, never hidden.
 import crypto from "node:crypto";
 import { z } from "zod";
@@ -111,13 +112,40 @@ export function fitsQuestion(query: string, results: readonly SearchResult[]): b
   const asked = contentWords(query);
   if (!asked.length || UNSPACED.test(query)) return true;
   const need = asked.length === 1 ? 1 : asked.length <= 5 ? 2 : 3;
-  const counting = results.filter((r) => {
-    let address = r.url;
-    try { address = decodeURIComponent(r.url); } catch { /* as it stands */ }
-    const has = wordsOf(`${r.title} ${r.snippet} ${address}`);
-    return asked.filter((w) => has.some((x) => sameWord(w, x))).length >= need;
-  });
-  return counting.length * 3 >= results.length;
+  return results.filter((r) => shared(asked, r).length >= need).length * 3 >= results.length;
+}
+
+/** The question's words that a result has. */
+function shared(asked: readonly string[], r: SearchResult): string[] {
+  let address = r.url;
+  try { address = decodeURIComponent(r.url); } catch { /* as it stands */ }
+  const has = wordsOf(`${r.title} ${r.snippet} ${address}`);
+  return asked.filter((w) => has.some((x) => sameWord(w, x)));
+}
+
+/** For an engine whose own order says little: first the pages with the words few others have, such as the name that was asked for. */
+function byRareWords(asked: readonly string[], results: readonly SearchResult[]): SearchResult[] {
+  const words = results.map((r) => shared(asked, r));
+  const weight = new Map(asked.map((w) => [w, 0.1 + Math.log(results.length / (words.filter((has) => has.includes(w)).length || 1))]));
+  const worth = words.map((has) => has.reduce((n, w) => n + weight.get(w)!, 0));
+  return results.map((_, i) => i).sort((a, b) => worth[b]! - worth[a]!).map((i) => results[i]!);
+}
+
+/** Mwmbl, a non-profit engine that is open to programs: no key, no account, no record of who asked (ADR-0368). */
+const FREE_ENGINE_URL = "https://mwmbl.org/api/v1/search/?s=";
+
+/** Its rows: the words of a title in pieces, the ones that were asked for in bold. The server opens https pages only. */
+function parseFreeEngine(body: string): SearchResult[] {
+  const words = (v: unknown) => (Array.isArray(v) ? v : []).map((x: { value?: unknown } | null) => (typeof x?.value === "string" ? x.value : "")).join("").replace(/\s+/g, " ").trim();
+  let rows: unknown;
+  try { rows = JSON.parse(body); } catch { return []; }
+  const found = new Map<string, SearchResult>();
+  for (const r of (Array.isArray(rows) ? rows : []) as Array<{ url?: unknown; title?: unknown; extract?: unknown } | null>) {
+    const url = webUrl(String(r?.url))?.replace(/^http:/, "https:"), title = words(r?.title).slice(0, 200);
+    const page = url?.replace(/^https:\/\/(?:www\.)?|\/$/g, "");
+    if (url && page && title && !found.has(page)) found.set(page, { title, url, snippet: words(r?.extract).slice(0, 300) });
+  }
+  return [...found.values()];
 }
 
 /** Parallel's free search for agents: no key, no account, nothing to bill; over its limit it refuses. */
@@ -203,7 +231,7 @@ function serialized<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
 }
 
 /** Until when a source that refused is left alone. A refusal is of this computer's address, so it holds for every tool. */
-const restUntil = new Map<"duckduckgo" | "agent", number>();
+const restUntil = new Map<"duckduckgo" | "agent" | "free", number>();
 const REFUSALS = new Set([202, 401, 402, 403, 429]);
 
 export interface SearchSources {
@@ -248,7 +276,7 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
           const { status, text } = await ask(url, { ...init, headers: { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9", ...init?.headers } });
           return { status, results: status === 200 ? parse(text) : [] };
         };
-        const rests = (source: "duckduckgo" | "agent") => searchTiming.restMs > 0 && (restUntil.get(source) ?? 0) > ctx.now();
+        const rests = (source: "duckduckgo" | "agent" | "free") => searchTiming.restMs > 0 && (restUntil.get(source) ?? 0) > ctx.now();
         const q = encodeURIComponent(query).replace(/%20/g, "+");
         const date = freshness ? `&df=${freshness[0]}` : "";
         let status = 202;
@@ -287,11 +315,23 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
             if (freshness) note = "The fallback results have no provider date filter. ";
           }
         }
-        if (!results.length && encyclopedia) {
-          const words = contentWords(query).slice(0, 10).join(" ") || query;
-          const articles = await searchWikipedia({ fetch: ctx.fetch, signal: deadline }, words, maxResults).catch(() => { deadline.throwIfAborted(); return []; });
-          results = articles.filter((a) => fitsQuestion(query, [a]));
-          note = "The search engines refuse this computer right now, so these are only Wikipedia articles: no news, prices, shops or opening hours. If those were asked for, say plainly that they could not be looked up. ";
+        if (!results.length) {
+          const asked = contentWords(query), words = asked.slice(0, 10).join(" ") || query;
+          const smallEngine = async () => {
+            if (rests("free") || namesSomeone(query)) return [];
+            const { status: said, text } = await ask(FREE_ENGINE_URL + encodeURIComponent(words), { headers: { "user-agent": "IMPEX (chat assistant)", accept: "application/json" } });
+            if (REFUSALS.has(said)) restUntil.set("free", ctx.now() + searchTiming.restMs);
+            return byRareWords(asked, parseFreeEngine(text).filter((r) => fitsQuestion(query, [r])));
+          };
+          const [pages, articles] = await Promise.all([
+            smallEngine(),
+            encyclopedia ? searchWikipedia({ fetch: ctx.fetch, signal: deadline }, words, maxResults).catch(() => { deadline.throwIfAborted(); return []; }) : [],
+          ]);
+          const known = articles.filter((a) => fitsQuestion(query, [a]) && !pages.some((p) => p.url === a.url));
+          results = [...pages.slice(0, Math.max(maxResults - Math.min(known.length, 2), 1)), ...known];
+          note = pages.length
+            ? "The big search engines refuse this computer right now; these come from a small free one" + (known.length ? " and Wikipedia" : "") + ", which may miss the best page: read a page before you give its prices, hours or dates, and say what could not be found. "
+            : "The search engines refuse this computer right now, so these are only Wikipedia articles: no news, prices, shops or opening hours. If those were asked for, say plainly that they could not be looked up. ";
         }
         if (!results.length) {
           // Never echo the query: it is model-written text.
