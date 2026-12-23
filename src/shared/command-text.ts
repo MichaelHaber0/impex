@@ -39,6 +39,9 @@ export const handedOn = (text: string): string => text.replace(LETTERS, (l) => S
 /** For a check that looks at words alone. */
 export const lettersAway = (text: string): string => text.replace(LETTERS, "_");
 
+/** A longer one is read as commands. */
+const MAX_SUM = 2_000;
+
 const FILL = "\u0002";
 const FILLED = /\u0002(\d+)\u0002/g;
 /** The numbers of the commands whose output fills a part of these words. */
@@ -93,25 +96,43 @@ export function splitCommand(given: string, powershell = false): SplitCommand {
   let k = 0;
   let fresh = true; // a word starts here, where `#` opens a comment
   const lineEnd = (from: number) => { const e = text.indexOf("\n", from); return e < 0 ? text.length : e; };
-  /** The length of `((...))` or `$((...))` at `k`, where << shifts, or 0. */
+  /** The length of `((...))` or `$((...))` at `k`, where << shifts and # is a letter, or 0: `$((a); (b))` runs a and b. */
   const arithmetic = () => {
-    if (powershell || !/^\$?\(\(/.test(text.slice(k, k + 3))) return 0;
-    const close = text.indexOf("))", k);
-    return close > 0 && close < lineEnd(k) ? close + 2 - k : 0;
+    if (powershell || !/^\$?\(\(/.test(text.slice(k, k + 3)) || (text[k] === "(" && by() === '"')) return 0;
+    let depth = 0;
+    const last = Math.min(text.length, k + MAX_SUM);
+    for (let e = k + (text[k] === "$" ? 2 : 1); e < last; e++) {
+      const c = text[e]!;
+      if (c === "\\") e++;
+      else if (/["'`]/.test(c)) { const close = text.indexOf(c, e + 1); if (close < 0) return 0; e = close; } else if (c === "(") depth++;
+      else if (c === ")" && --depth === 0) return text[e + 1] === ")" ? e + 2 - k : 0;
+    }
+    return 0;
   };
+  /** What runs within arithmetic, with the marks of what runs within that. */
+  const runsIn = (sum: string): string => ranInText(sum.replace(/^\$/, "")).map((c) => {
+    const s = splitCommand(c);
+    const base = runs.length;
+    const shifted = (t: string) => t.replace(FILLED, (_, n: string) => `${FILL}${Number(n) + base}${FILL}`);
+    runs.push(...s.runs.map(shifted), shifted(s.line));
+    return `${FILL}${runs.length - 1}${FILL}`;
+  }).join("");
   while (k < text.length) {
     const c = text[k]!;
     const wasFresh = fresh;
     fresh = false;
     const sum = c === "$" || c === "(" ? arithmetic() : 0;
     if (sum) {
-      put(text.slice(k, k + sum));
+      const all = text.slice(k, k + sum);
+      out += all;
+      line += (c === "$" ? "0" : ": ") + runsIn(all); // a number, or a command that only counts
       k += sum;
+      fresh = c === "(";
     } else if (c === escape && k + 1 < text.length) {
       const goesOn = /^\r?\n/.exec(text.slice(k + 1, k + 3))?.[0];
-      put(goesOn ? " " : SPECIAL.test(text[k + 1]!) ? asLetter(text[k + 1]!) : text.slice(k, k + 2));
+      put(goesOn ? (powershell ? " " : "") : SPECIAL.test(text[k + 1]!) ? asLetter(text[k + 1]!) : text.slice(k, k + 2));
       k += 1 + (goesOn?.length ?? 1);
-      fresh = goesOn !== undefined;
+      fresh = goesOn !== undefined && (powershell || wasFresh); // bash joins the lines, also within a word
     } else if (text[k + 1] === "(" && (c === "$" || (!powershell && by() !== '"' && (c === "<" || c === ">")))) {
       put(`${c}(`); // `$(...)`, and `<(...)` in bash
       enter("$(");
@@ -155,12 +176,15 @@ export function splitCommand(given: string, powershell = false): SplitCommand {
         k += n;
       }
     } else {
-      if ((c === ")" && (by() === "(" || by() === "$(")) || (c === "`" && by() === "`")) leave(c); else {
+      const was = by();
+      const closes = c === ")" ? was === "(" || was === "$(" : c === "`" && was === "`";
+      if (closes) leave(c); else {
         put(c);
         if (c === '"' || c === "(" || c === "`") enter(c);
       }
       k++;
-      fresh = /[\s;|&()`]/.test(c);
+      // After `$(...)` and backticks the word goes on: the `#` in `$(echo 1)#b` is a letter.
+      fresh = closes && !powershell ? was === "(" : /[\s;|&()`]/.test(c);
       if (c !== "\n") continue;
       for (const w of waiting.at(-1)!) {
         const t = texts[w.n]!;

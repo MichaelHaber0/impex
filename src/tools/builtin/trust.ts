@@ -14,9 +14,13 @@ import os from "node:os";
 import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
 import { carriedIn, filledIn, handedOn, ranInText, splitCommand, unfilled, type CarriedText, type SplitCommand } from "../../shared/command-text.ts";
-import { markScratch, nobodyElses, ownScratch, watchScratch, type NamedFile } from "./scratch.ts";
+import { BLOCK, commandParts, noteValues, redirected, sayings, withoutRedirects, WORD_BRACES, type Part, type Step, type Values } from "../../shared/command-parts.ts";
+import { FETCHES, NETWORK_CODE, programsStarted, recipes, talksToNetwork, unknownLibraries, VALUE } from "./code-reach.ts";
+import { besideOthers, markScratch, nobodyElses, ownScratch, watchScratch, type NamedFile } from "./scratch.ts";
 
 const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
+/** Another name for the folder a program works in, or for `/`: what lies behind it is not looked up. */
+const PROC = /^\/proc\/[^/]+\/(?:cwd|root)\/./;
 const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
 // The system's temporary folders, where browsers, mail and installers put what they fetch (E-326). A folder that is
 // merely named tmp or temp inside a project is the project's own.
@@ -82,7 +86,7 @@ function namesCarrier(command: string): boolean {
 /** Whether text written by others lands at this path; "temp" for the system's temporary folders, where a task's own scratch files are too. */
 function landing(p: string): "others" | "temp" | undefined {
   const s = slashed(p);
-  if (CLONES.test(s) || (carriers.size > 0 && carriers.has(carrierKey(p)))) return "others";
+  if (CLONES.test(s) || PROC.test(s) || (carriers.size > 0 && carriers.has(carrierKey(p)))) return "others";
   const rest = insideOwnPlace(s);
   if (rest !== undefined) return LANDS_HERE.test(rest) ? "others" : undefined;
   return LANDS_HERE.test(s) ? "others" : inSystemTemp(s) ? "temp" : undefined;
@@ -95,8 +99,11 @@ export function thirdPartyPath(p: string): boolean {
 }
 
 // The temporary folder by its variable: `$TMPDIR/x`, `${TMPDIR:-/tmp}/x`, `$env:TEMP\x`, `%TEMP%\x` (E-1547). `$tmp` is a script's own name.
-const TEMP_NAME = /^(?:\$TMPDIR|\$\{TMPDIR(?::?-[^}]*)?\}|\$[Ee][Nn][Vv]:[Tt][Ee]?[Mm][Pp]|%TE?MP%)(?=[\\/]|$)/;
-const tempNamed = (w: string): string => w.replace(TEMP_NAME, () => os.tmpdir());
+const TEMP_NAME = /^(?:\$TMPDIR|\$\{TMPDIR(?::?-[^}]*)?\})(?=[\\/]|$)/;
+const WINDOWS_TEMP_NAME = /^(?:\$env:TE?MP|\$\{env:TE?MP\}|%TE?MP%|(?:\$env:LOCALAPPDATA|\$\{env:LOCALAPPDATA\}|%LOCALAPPDATA%)[\\/]Temp)(?=[\\/]|$)/i;
+const tempNamed = (w: string): string => w.replace(TEMP_NAME, () => os.tmpdir()).replace(WINDOWS_TEMP_NAME, () => os.tmpdir());
+/** An option that its value is glued to: `-Path:C:\x`, `-f/tmp/x`. */
+const OPTION = /^--?[A-Za-z][\w-]*:?(?=[\\/~$%]|[A-Za-z]:[\\/])/;
 /** `"$TMPDIR"/x` is `"$TMPDIR/x"`. */
 const joinTempName = (command: string): string => command.replace(/"(\$\{?TMPDIR[^"\s]*)"(?=\/)/g, "$1");
 
@@ -144,81 +151,74 @@ const LEFT_OUT = [
   new RegExp(String.raw`(?<=\s)-i?(?:path|name|wholename)\s+${WORD}(?:\s+-o\s+-i?(?:path|name|wholename)\s+${WORD})*\s+(?:(?:\ue029|\\?\))\s+)?-prune(?=\s|$)`, "g"),
   new RegExp(String.raw`(?<=\s)--(?:exclude|exclude-dir|ignore|ignore-dir)(?:=|\s+)${WORD}`, "g"),
   new RegExp(String.raw`(?<=\s)(?:-g|--i?glob)(?:=|\s*)(?:"![^"]*"|'![^']*'|![^\s;|&()]+)`, "g"),
-  new RegExp(String.raw`\b[ef]?grep\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*v[A-Za-z]*\s+(?:-[A-Za-z]+\s+)*${WORD}`, "g"),
+  // The pattern of `grep -v`, unless an option brings its own: in `grep -e foo -v file` the word is the file.
+  new RegExp(String.raw`\b[ef]?grep\s+(?:-[abcEFGHhIiLlnoPqRrsTUwxyZz]+\s+)*-[abcEFGHhIiLlnoPqRrsTUvwxyZz]*v[abcEFGHhIiLlnoPqRrsTUvwxyZz]*\s+(?:-[abcEFGHhIiLlnoPqRrsTUvwxyZz]+\s+)*(?!-)${WORD}`, "g"),
   new RegExp(String.raw`(?<=\s)-(?:Exclude|c?notmatch|c?notlike)\s+${WORD}(?:\s*,\s*${WORD})*`, "gi"),
   // `./node_modules/.bin/vitest` is `npx vitest`: judged by the program's name.
   /(?<=^|[\n;|&(])[ \t]*(?:\.[\\/])?node_modules[\\/]\.bin[\\/](?=[\w.-]+(?:[\s;|&)]|$))/g,
   // Its own name says nothing: `echo $env:TEMP`.
-  /(?<=^|[\n;])[ \t]*(?:(?:echo|Write-Output|Write-Host)[ \t]+)?(["']?)(?:\$env:(?:TEMP|TMP)|\$\{?TMPDIR\}?|%TE?MP%)\1[ \t]*(?=$|[\n;])/gi,
+  /(?<=^|[\n;])[ \t]*(?:(?:echo|Write-Output|Write-Host)[ \t]+)?(["']?)(?:\$env:TE?MP|\$\{env:TE?MP\}|\$\{?TMPDIR\}?|%TE?MP%)\1[ \t]*(?=$|[\n;])/gi,
   // Nor is what it only removes or makes (E-1547).
   new RegExp(String.raw`(?<=^|[\n;|&(])[ \t]*(?:(?:then|else|do|sudo)[ \t]+)*(?:rm|rmdir|unlink|mkdir|touch|Remove-Item)(?=[ \t])(?:[ \t]+(?!-[A-Za-uw-z]*v|--verbose|${ALL_OF_IT})${WORD}(?=[\s;|&()]|$))+`, "gi"),
 ];
+
+/** The word before which this text ends goes to a program that takes it as it is, or is written to. */
+const TAKEN_AS_IT_IS = /(?:^|[\n;|&({])[ \t]*(?:(?:if|then|else|do|while|until|!|sudo|time)[ \t]+)*(?:cat|cd|pushd|ls|find|mkdir|rmdir|rm|touch|cp|mv|ln|head|tail|wc|grep|sort|diff|stat|chmod|test|\[|Set-Location|sl|Push-Location|Get-ChildItem|gci|Get-Content|gc|New-Item|ni|Remove-Item|ri|Copy-Item|Move-Item|Set-Content|Out-File|Test-Path)(?:[ \t]+[^\n;|&(){}"'`$<>]+)*[ \t]+["']?$|>[ \t]*["']?$/i;
 
 /** A word of a command that names a path where others' text lands. */
 function namesThirdPartyPath(given: string): boolean {
   let command = joinTempName(given);
   for (const out of LEFT_OUT) command = command.replace(out, " ");
   for (const m of command.matchAll(PATH_WORD)) {
-    const w = tempNamed(m[0]);
+    const option = OPTION.exec(m[0])?.[0].length ?? 0;
+    const w = tempNamed(m[0].slice(option));
     if (!/[\\/]/.test(w) || isUrl(w)) continue;
     const where = landing(w);
     if (where === undefined) continue;
-    const named = where === "temp" ? fileNamed(command, m.index, m.index + m[0].length) ?? globFolder(w) : undefined;
+    const named = where === "temp" ? (option ? undefined : fileNamed(command, m.index, m.index + m[0].length)) ?? globFolder(w) : undefined;
     if (named === undefined || !ownScratch(named)) return true;
+    // `p=/tmp/x/mail; cat "$p.txt"`: a name that is put together later may be the one of a file beside it (E-1644).
+    if (besideOthers(named) && !TAKEN_AS_IT_IS.test(command.slice(0, m.index))) return true;
   }
-  return false;
+  return /\bGetTempPath\(\)/i.test(command);
 }
 
-/** From inside a temporary folder (`cd /tmp/w && cat ../mail.txt`) `..` may lead to somebody else's file. */
-function climbsOut(text: string, ctx: Ctx): boolean {
-  if (!ctx.temps.size || !text.includes("..")) return false;
-  return [...text.matchAll(PATH_WORD)].some(([w]) => /(?:^|[\\/{])\.\.(?:[\\/}]|$)/.test(w) && !path.isAbsolute(w)
-    && (ctx.temps.has(UNKNOWN) || /[$%*?[{]/.test(w) || [...ctx.temps].some((d) => thirdPartyPath(path.resolve(d, w)))));
+/**
+ * Whether a path leads to somebody else's place from where the command works: `cat ../mail.txt` in a temporary folder, `cat tmp/a.txt`
+ * in `/`. One whose start cannot be told (`$D/../mail.txt`) may do so as soon as a temporary folder plays a part.
+ */
+function leadsOut(text: string, known: Known, dirs: Iterable<string> = known.dirs): boolean {
+  for (const [w] of text.matchAll(PATH_WORD)) {
+    const up = /(?:^|[\\/{])\.\.(?:[\\/}]|$)/.test(w);
+    if (!(up || /[\\/]/.test(w)) || isUrl(w) || path.isAbsolute(w)) continue; // a whole path is judged by its own words
+    if (up && (known.temps.has(UNKNOWN) || (/[$%*?[{]/.test(w) && (known.namesTemp || known.temps.size > 0)))) return true;
+    if (/[$%*?[{~]/.test(w) || (!up && landing(w) !== undefined)) continue;
+    for (const d of dirs) if (thirdPartyPath(path.resolve(d, w))) return true;
+  }
+  return false;
 }
 /** `cd "$D"`, in a command that names or makes a temporary folder. */
 const UNKNOWN = "?";
 
-/** The word at `i`..`j` is what the command empties or removes: `> file`, `| tee file`, `rm -f file`, `Set-Content file`. */
-function emptiesIt(text: string, i: number, j: number): boolean {
-  const before = text.slice(Math.max(0, i - 300), i);
-  return /(?<![<>&\d=-])(?:&|\d)?>\|?[ \t]*["']?$/.test(before)
-    || /(?:^|[\n;|&(){}])[ \t]*(?:sudo[ \t]+)?(?:tee[ \t]+["']?|(?:rm|rmdir|unlink|Remove-Item)[ \t][^\n;|&(){}]*)$/i.test(before)
-    || (/\b(?:Set-Content|Out-File)[ \t]+(?:-(?:Literal|File)?Path[ \t]+)?["']?$/i.test(before) && !/^[^\n;|]*[ \t]-Append\b/i.test(text.slice(j, j + 300)));
-}
-
-/**
- * Nothing that stands before it decides whether it runs: no branch or loop is open, and only what does not fail comes before
- * an `&&`. `false && echo new > file; cat file` shows what was there.
- */
-function surelyRuns(before: string): boolean {
-  const plain = before.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "_");
-  const count = (r: RegExp): number => plain.match(r)?.length ?? 0;
-  if (count(/\b(?:if|case|do)\b/g) !== count(/\b(?:fi|esac|done)\b/g) || count(/\(/g) !== count(/\)/g) || count(/\{/g) !== count(/\}/g)) return false;
-  const steps = plain.slice(Math.max(plain.lastIndexOf(";"), plain.lastIndexOf("\n")) + 1);
-  return !steps.includes("||") && steps.split("&&").slice(0, -1).every((s) => /^\s*(?:mkdir|cd|pushd|echo|printf|export|set|umask|rm|touch|true|:|cat|tee|New-Item|Set-Location)(?=\s|$)/i.test(s));
-}
-
 // Time passes here, in which somebody else can put a file there or add to it.
-const PAUSE = /\b(?:sleep|settimeout|setinterval|inotifywait|watch(?:file)?)\b|\btail\s+-\w*f/i;
+const PAUSE = /\b(?:sleep|settimeout|setinterval|inotifywait|fswatch|entr|chokidar|nodemon|flock|watch(?:file)?|wait(?:[-_]\w+)?)\b|\btail\s+-\w*f/i;
 const LOOP = /\b(?:while|until)\b/i;
 /** The part that only looks at a file: `cat file`, `[ -f file ]`, `existsSync("file")`. */
 const LOOKS = /(?:(?:^|[\n;|&(){}])[ \t]*(?:(?:if|then|else|do)[ \t]+)?(?:cat|head|tail|less|more|wc|grep|ls|stat|find|test|\[|type|gc|get-content|test-path)[ \t][^\n;|&(){}]*|\bexists\w*\(["']?)$/i;
+/** A part of its own at the start of a line or after `;`, with nothing before it that decides whether it runs. */
+const SURELY = /^(?:(?!\b(?:if|for|while|until|case|function|exit|return|exec)\b)[^{}()|&])*(?:^|[;\n])[^{}()|&;\n]*$/;
 
-/** What a command first does with the file named at `i`..`j`. */
-function firstUse(text: string, i: number, j: number): { emptied: boolean; awaited: boolean } {
-  const before = text.slice(0, i);
-  const waitsAfter = PAUSE.test(text.slice(j)) || LOOP.test(text.slice(j));
-  if (emptiesIt(text, i, j)) {
-    const sure = surelyRuns(before);
-    return { emptied: sure && !waitsAfter, awaited: !sure && waitsAfter };
-  }
-  if (/>>[ \t]*["']?$/.test(before)) return { emptied: false, awaited: false }; // the command itself makes it here
-  return { emptied: false, awaited: PAUSE.test(before) || LOOP.test(before.slice(before.lastIndexOf("\n") + 1)) || (waitsAfter && LOOKS.test(before)) };
+/** Whether the file named at `i`..`j` may be one that a command waits for until somebody else puts it there. */
+function awaited(text: string, i: number, j: number): boolean {
+  const before = text.slice(0, i), after = text.slice(j);
+  const waitsAfter = PAUSE.test(after) || LOOP.test(after);
+  if (/>\|?[ \t]*["']?$/.test(before)) return waitsAfter && !SURELY.test(before); // the command itself makes it here
+  return PAUSE.test(before) || LOOP.test(before.slice(before.lastIndexOf("\n") + 1)) || (waitsAfter && LOOKS.test(before));
 }
 
 const MAX_NAMED = 100;
 
-/** The files in a temporary folder that a command names, and what it first does with each. */
+/** The files in a temporary folder that a command names. */
 function scratchNamedIn(command: string, powershell: boolean): NamedFile[] {
   let { command: line, texts } = splitCommand(command, powershell);
   if (texts.some((t) => !t.closed)) [line, texts] = [command, []];
@@ -230,11 +230,8 @@ function scratchNamedIn(command: string, powershell: boolean): NamedFile[] {
       if (named === undefined) continue;
       const file = path.resolve(named);
       const known = out.get(file);
-      if (known && n === 0) continue;
-      const use = firstUse(text, m.index, end);
-      // A script that is given to a program may read the file before the command empties it.
-      if (known) [known.emptied, known.awaited] = [false, known.awaited || use.awaited];
-      else if (out.size < MAX_NAMED) out.set(file, { file, emptied: use.emptied && n === 0, awaited: use.awaited });
+      if (known) known.awaited ||= n > 0 && awaited(text, m.index, end);
+      else if (out.size < MAX_NAMED) out.set(file, { file, awaited: awaited(text, m.index, end) });
     }
   }
   return [...out.values()];
@@ -266,25 +263,10 @@ export function writingScratch<T>(file: string, ctx: { tainted?: boolean }, whol
   return out;
 }
 
-const FETCHES = /(?:^|[\s;|&(`"'])(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|gh|ssh|scp|sftp|ftp|nc|ncat|telnet|lynx|w3m|aria2c|yt-dlp)(?:\.exe)?(?=\s|$)|\bgit\s+(?:clone|pull|fetch|push|submodule|ls-remote)\b|https?:\/\/|\b(?:WebClient|DownloadString|DownloadFile|HttpClient|urllib|urlopen)\b|requests\.(?:get|post)\(|\bfetch\(/i;
-
 /** A command whose output can carry text from the network (it downloads, or talks to another machine). */
 export function fetchesRemote(command: string): boolean {
   return FETCHES.test(command);
 }
-
-/** Program code that talks to the network: a script, `node -e` or `python -c` with this in it fetches. */
-const NETWORK_CODE = new RegExp([
-  String.raw`\bfetch\s*\(`,
-  String.raw`\b(?:axios|superagent|node-fetch|undici|XMLHttpRequest|WebSocket|EventSource)\b`,
-  String.raw`\brequire\s*\(\s*["'](?:node:)?(?:https?|http2|net|tls|dgram|dns|got|ky|axios|ws)["']\s*\)`,
-  String.raw`\bfrom\s+["'](?:node:)?(?:https?|http2|net|tls|dgram|dns|got|ky|axios|ws)["']`,
-  String.raw`\bimport\s+(?:[\w.]+\s*,\s*)*(?:requests|httpx|aiohttp|urllib3?|urllib\.request|socket|http\.client|ftplib|smtplib|imaplib|poplib|websockets?|paramiko|selenium|playwright)\b`,
-  String.raw`\bfrom\s+(?:requests|httpx|aiohttp|urllib3?|urllib\.request|urllib|socket|http\.client|ftplib|smtplib|imaplib|poplib|websockets?|paramiko|selenium|playwright|bs4)\b`,
-  String.raw`\b(?:urlopen|urlretrieve)\b`,
-  String.raw`\b(?:Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|Net\.WebClient|HttpClient|DownloadString|DownloadFile)\b`,
-  String.raw`(?:^|[\s;|&(\x60"'])(?:curl|wget|ssh|scp|nc)(?=\s)`,
-].join("|"), "i");
 
 // Programs whose output is what is on this computer, whatever their arguments (a URL or a fetching program inside
 // them is caught by FETCHES on the whole command). Lower case, without .exe.
@@ -353,6 +335,8 @@ const KEYWORD_HEADER = new Set(["for", "foreach", "case", "esac", "function", "p
 /** What follows a value in brackets is no command: `(Get-Content a.txt) -replace "a", "b"`. */
 const PS_OPERATOR = /^-(?:[ci]?(?:replace|split|eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin)|join|is|isnot|as|f|and|or|xor|not|band|bor|bxor|shl|shr)$/i;
 const MAX_DEPTH = 3;
+/** `$(...)` in `$(...)`: nobody writes that many. */
+const MAX_WITHIN = 40;
 
 export interface TrustOptions {
   /** Whose shell the command is written for: PowerShell on "win32", bash elsewhere. Default: this computer. */
@@ -457,7 +441,6 @@ export function thirdPartyPlace(p: string, o: TrustOptions = {}): boolean {
  * Splits a command line into the simple commands in it, each a list of words, quotes kept on the words. `{}` (the
  * placeholder of find and xargs) and `\;` (find's end) stay words of the command they belong to.
  */
-const WORD_BRACES = /^(?:\$\{[^\s{}]*\}|\{(?:[^\s{}'"`$();|&<>]|\{[^\s{}'"`$();|&<>]*\})*(?:,|\.\.)(?:[^\s{}'"`$();|&<>]|\{[^\s{}'"`$();|&<>]*\})*\})/;
 /** `whole`: `${name}` and `src/{a,b}` stay a part of their word (E-1581). */
 export function commandSegments(command: string, whole = false): string[][] {
   const out: string[][] = [];
@@ -495,87 +478,261 @@ const segments = (command: string): string[][] => commandSegments(command, true)
 
 const unquote = (w: string): string => w.replace(/^(["'])([\s\S]*)\1$/, "$2");
 const programName = (w: string): string => path.basename(unquote(w).replace(/\\/g, "/")).toLowerCase().replace(/\.(?:exe|com|cmd|bat)$/, "");
-const isRedirect = (w: string): boolean => /^\d?[<>]/.test(w);
-/** Without `2>file`, `> file`, `< file`. */
-const withoutRedirects = (words: string[]): string[] => words.filter((w, i) => !isRedirect(w) && !/^\d?(?:>>?|<|<>|>\|)$/.test(words[i - 1] ?? ""));
 
 type Shell = "bash" | "powershell" | "cmd";
 
-interface Ctx {
-  cwd: string;
-  depth: number;
-  o: TrustOptions;
-  read: (f: string) => string | undefined;
-  /** Whose words the command is in. */
-  shell: Shell;
-  /** The texts the command line carries (a here-document), in the order of their marks. */
-  texts: CarriedText[];
-  /** What runs in its `$(...)`, in the order of their marks. */
-  runs: string[];
-  /** Files the command line wrote such a text to: what is in them is known, also when it removes them at its end. */
-  written: Map<string, string>;
-  /** The temporary folders it has worked in, and `UNKNOWN` for one whose name cannot be told. */
+/** A text of the command line, and the files it is written to. `disk`: it comes from a file that was there before. */
+interface Text extends CarriedText { to: string[]; depth: number; disk?: true }
+/** A program that ran. `fills`: a part of its words is what another program prints. */
+interface Ran { program: string; args: string[]; fills: boolean }
+
+/** What is known of a whole command line, with the shells and scripts it runs. */
+interface Known {
+  ran: Ran[];
+  texts: Text[];
+  /** What the line wrote to a file, also when it removes the file at its end. Undefined: that cannot be told. */
+  written: Map<string, string | undefined>;
+  /** The folders it worked in, and the temporary ones of them, with `UNKNOWN` for one whose name cannot be told. */
+  dirs: Set<string>;
   temps: Set<string>;
   /** It names a temporary folder, or makes one with mktemp. */
   namesTemp: boolean;
 }
 
-/** The texts given to these words. */
-const ownTexts = (words: string[], ctx: Ctx): CarriedText[] => carriedIn(words.map((w) => unfilled(w, ctx.runs))).map((n) => ctx.texts[n]).filter((t) => t !== undefined);
-/** The texts a program that runs its input would run: those given to it, else every one of the line (a pipe may hand it on). */
-const fedTexts = (words: string[], ctx: Ctx): CarriedText[] => { const own = ownTexts(words, ctx); return own.length ? own : ctx.texts; };
-const runAsCommands = (texts: CarriedText[], ctx: Ctx, shell: Shell = ctx.shell): boolean =>
-  texts.some((t) => ctx.depth >= MAX_DEPTH || judge(t.body, { ...ctx, shell, depth: ctx.depth + 1 }));
-const runAsCode = (texts: CarriedText[], ctx: Ctx): boolean => texts.some((t) => fetchesRemote(t.body) || namesThirdPartyPath(t.body) || climbsOut(t.body, ctx) || NETWORK_CODE.test(t.body));
+interface Ctx {
+  cwd: string;
+  /** The folders it may still be in, as a `cd` can fail, and whether the last `cd` surely did not. */
+  maybe: string[];
+  sure: boolean;
+  depth: number;
+  /** In how many `$(...)` it stands. */
+  within: number;
+  o: TrustOptions;
+  read: (f: string) => string | undefined;
+  /** Whose words the command is in. */
+  shell: Shell;
+  /** The texts the command line carries (a here-document), in the order of their marks. */
+  texts: Text[];
+  /** What runs in its `$(...)`, in the order of their marks. */
+  runs: string[];
+  /** What the names in it stand for. */
+  values: Values;
+  /** What a pipe brings: texts, or "unknown" for what another program prints. Undefined: there is no pipe. */
+  fed: Text[] | "unknown" | undefined;
+  /** What the command prints, in the same way. */
+  gives: Text[] | "unknown";
+  /** What runs when the shell ends: `trap '...' EXIT`. */
+  later: string[];
+  known: Known;
+}
 
-/** `cat > run.js <<'EOF'`: remembers what run.js holds. */
-function noteWrittenText(raw: string[], ctx: Ctx): void {
-  const own = ownTexts(raw, ctx);
-  if (!own.length) return;
-  raw.forEach((w, i) => {
-    const to = /^1?(>>?)(.*)$/.exec(w);
-    const target = to && (to[2] || raw[i + 1]);
-    if (!target) return;
-    const file = path.resolve(ctx.cwd, unquote(target));
-    ctx.written.set(file, (to[1] === ">>" ? ctx.written.get(file) ?? "" : "") + own.map((t) => t.body).join(""));
-  });
+// ------------------------------------------------------------------ texts: what a command is given, prints and writes
+
+/** The texts given to these words by a here-document. */
+const ownTexts = (words: string[], ctx: Ctx): Text[] => carriedIn(words.map((w) => unfilled(w, ctx.runs))).map((n) => ctx.texts[n]).filter((t) => t !== undefined);
+const newText = (body: string, ctx: Ctx, more: Partial<Text> = {}): Text => ({ body, literal: true, closed: true, to: [], depth: ctx.depth, ...more });
+
+/** What a word says when its shell has filled it in; undefined when that cannot be told. */
+const said = (word: string, ctx: Ctx): string[] | undefined => (ctx.shell === "bash" ? sayings(word, ctx.values) : /^'[^']*'$|^"[^"$`]*"$|^[^"'$`\u0002]+$/.test(word) ? [handedOn(unquote(word))] : undefined);
+/** The files that a word may name. */
+const filesNamed = (word: string, ctx: Ctx): string[] => (said(word, ctx) ?? [unquote(word)]).map((n) => path.resolve(ctx.cwd, tempNamed(n)));
+/** What is in a file: what this command line wrote there and what is there now. Empty when neither can be told. */
+const contentsOf = (file: string, ctx: Ctx): string[] => [...new Set([ctx.known.written.get(file), ctx.read(file)])].filter((t) => t !== undefined);
+
+/** What a command reads: the text or file given to it, else what a pipe brings. Undefined: nothing is given to it. */
+function inputOf(raw: string[], ctx: Ctx): Text[] | "unknown" | undefined {
+  const out = ownTexts(raw, ctx);
+  for (const { word } of redirected(raw, "<<<")) {
+    const values = said(word, ctx);
+    if (!values) return "unknown";
+    out.push(...values.map((v) => newText(`${v}\n`, ctx)));
+  }
+  for (const file of redirected(raw, "<").flatMap(({ word }) => filesNamed(word, ctx))) {
+    const texts = contentsOf(file, ctx);
+    if (!texts.length) return "unknown";
+    out.push(...texts.map((t) => newText(t, ctx, { disk: true })));
+  }
+  return out.length ? out : ctx.fed;
+}
+/** The code that a shell or an interpreter without a script gets. A loop or a group may hand on any text of the line. */
+const codeGiven = (raw: string[], ctx: Ctx): Text[] | "unknown" => inputOf(raw, ctx) ?? ctx.texts;
+
+/** Programs that print what they are told, and those that print what they read as it is, or lines of it. */
+const SAYS = new Set(["echo", "printf", "write-output", "write-host", "write"]);
+const AS_IT_IS = new Set(["cat", "type", "get-content", "gc", "tee", "tee-object", "head", "tail", "grep"]);
+const PS_WRITES = new Set(["set-content", "sc", "add-content", "ac", "out-file", "tee-object", "new-item", "ni"]);
+
+/** Remembers what a command prints, and what it writes to files. */
+function handOn(program: string, args: string[], raw: string[], ctx: Ctx): void {
+  const input = inputOf(raw, ctx);
+  const names = args.filter((a, i) => !/^-./.test(unquote(a)) && !/^-(?:encoding|width|value|delimiter|inputobject|stream|itemtype|type)$/i.test(unquote(args[i - 1] ?? "")));
+  if (SAYS.has(program)) {
+    const words = args.filter((a) => !/^-\w$/.test(a)).map((a) => said(a, ctx)?.[0]);
+    ctx.gives = Array.isArray(input) && input.length ? input : words.includes(undefined) ? "unknown" : [newText(`${words.join(" ").replaceAll("\\n", "\n")}\n`, ctx)];
+  } else if (AS_IT_IS.has(program)) {
+    const files = /^tee/.test(program) ? [] : program === "grep" ? names.slice(1) : names.filter((n) => n !== "-");
+    const texts = files.flatMap((n) => filesNamed(n, ctx)).map((f) => contentsOf(f, ctx).map((t) => newText(t, ctx, { disk: true })));
+    ctx.gives = !files.length ? input ?? [] : texts.some((t) => !t.length) ? "unknown" : texts.flat();
+  } else if (program === "") ctx.gives = input ?? [];
+  for (const { word, append } of redirected(raw, ">")) noteFile(word, ctx.gives, append, ctx);
+  if (program === "tee") for (const n of names) noteFile(n, input ?? [], args.some((a) => /^(?:-a|--append)$/.test(a)), ctx);
+  if (PS_WRITES.has(program)) {
+    const at = args.findIndex((a) => /^-(?:path|literalpath|filepath|lp)$/i.test(a));
+    const to = at < 0 ? names[0] : args[at + 1];
+    if (to) noteFile(to, input ?? "unknown", /^a/.test(program) || args.some((a) => /^-append$/i.test(a)), ctx);
+  }
+  if (program === "sed" && args.some((a) => /^(?:-[a-zA-Z]*i|--in-place)/.test(unquote(a)))) for (const n of names) for (const f of filesNamed(n, ctx)) if (ctx.known.written.has(f)) ctx.known.written.set(f, undefined);
+}
+
+function noteFile(word: string, texts: Text[] | "unknown", append: boolean, ctx: Ctx): void {
+  const { written, texts: all } = ctx.known;
+  for (const file of filesNamed(word, ctx)) {
+    if (texts === "unknown") { if (!append) written.set(file, undefined); continue; }
+    for (const t of texts) if (!t.disk) { t.to.push(file); if (!all.includes(t)) all.push(t); }
+    written.set(file, (append ? contentsOf(file, ctx)[0] ?? "" : "") + texts.map((t) => t.body).join(""));
+  }
 }
 
 /** `cp /tmp/a.js b.js && node b.js; rm b.js`: remembers that b.js held what a.js holds. */
 function noteCopied(args: string[], ctx: Ctx): void {
-  const names = args.map(unquote).filter((a) => !a.startsWith("-"));
+  const names = args.filter((a) => !unquote(a).startsWith("-"));
   if (names.length !== 2) return;
-  const [from, to] = names.map((n) => path.resolve(ctx.cwd, tempNamed(n))) as [string, string];
-  const text = ctx.read(from) ?? ctx.written.get(from);
-  if (text !== undefined) for (const file of [to, path.join(to, path.basename(from))]) if (!ctx.written.has(file)) ctx.written.set(file, text);
+  const [from, to] = names.map((n) => filesNamed(n, ctx)[0]!) as [string, string];
+  const text = contentsOf(from, ctx)[0];
+  if (text !== undefined) for (const file of [to, path.join(to, path.basename(from))]) if (!ctx.known.written.has(file)) ctx.known.written.set(file, text);
 }
 
-/** Whether running this script file can bring third-party text: it lives where others' text lands, cannot be read, or uses the network. */
-function scriptIsThirdParty(file: string, ctx: Ctx): boolean {
-  const abs = path.resolve(ctx.cwd, unquote(file));
-  if (thirdPartyPlace(abs, ctx.o)) return true;
-  const text = ctx.read(abs) ?? ctx.written.get(abs);
-  if (text === undefined) return true; // what cannot be read cannot be judged
-  if (!SHELL_SCRIPT.test(abs)) return NETWORK_CODE.test(text);
-  const shell = /\.psm?1$/i.test(abs) ? "powershell" : /\.(?:bat|cmd)$/i.test(abs) ? "cmd" : "bash";
-  // Comments run nothing: `#` ones go in `judge`, where the text of a file the script writes is told from its commands.
-  const code = shell === "cmd" ? text.split(/\r?\n/).filter((l) => !/^\s*(?:::|rem\b|@echo\s+off\b)/i.test(l)).join("\n") : text;
-  if (NETWORK_CODE.test(shell === "cmd" ? code : handedOn(splitCommand(code, shell === "powershell").command))) return true;
-  return ctx.depth >= MAX_DEPTH || judge(code, { ...ctx, shell, cwd: path.dirname(abs), depth: ctx.depth + 1 });
+// ------------------------------------------------------------------ texts: what they reach for when a program reads or runs them
+
+const names = (s: string): Set<string> => new Set(s.split(" "));
+/** Programs that write, move, show or compare files, or only say something: a text goes through them as it is and nothing in it runs. */
+const HANDLES = names("= : true false test [ [[ exit return break continue shift set shopt umask export unset local declare typeset readonly let trap for foreach case esac fi done in if switch function param timeout cd chdir pushd popd pwd ls dir tree mkdir md rmdir rd rm del unlink touch cp copy mv move ln chmod chown cat type tee echo printf head tail wc nl tac rev cut tr uniq sort comm diff cmp grep egrep fgrep rg paste join fold column seq yes od xxd hexdump strings base64 md5sum sha1sum sha256sum shasum cksum truncate split basename dirname realpath readlink stat file du df date whoami hostname uname id uptime free nproc which where hash jobs wait sleep kill pkill killall ps clear history tput mktemp jq yq tsc "
+  + "set-content sc add-content ac out-file get-content gc get-childitem gci new-item ni remove-item ri copy-item cpi move-item mi rename-item rni test-path set-location sl get-location gl push-location pop-location resolve-path rvpa split-path join-path write-output write write-host write-error write-warning write-verbose out-null out-host out-string select-string sls select-object select sort-object measure-object measure where-object ? format-table ft format-list fl get-filehash get-date get-item gi get-command gcm convertto-json convertfrom-json compare-object start-sleep get-process gps");
+const GIT_HANDLES = names("add commit status init diff log show rm mv branch checkout switch restore tag stash rev-parse ls-files blame reset apply reflog shortlog describe check-ignore --version");
+/** What a program prints that no text can decide. */
+const SAYS_LITTLE = names("mktemp pwd get-location gl date get-date dirname basename split-path join-path whoami hostname uname id nproc which where command get-command wc seq uuidgen");
+
+const isMessage = (r: Pick<Ran, "program" | "args">): boolean => r.program === "git" && /^(?:commit|tag)$/.test(r.args[0] ?? "");
+
+/** Whether this program can do nothing with a text of the line but write it, move it or show it. */
+function onlyHandles(r: Ran): boolean {
+  const { program, args } = r;
+  const first = args[0] ?? "";
+  if (r.fills && !SAYS.has(program) && !isMessage(r)) return false;
+  if (args.some((a) => /^--(?:filter|compress-program|files0-from|pre|pathspec-from-file|hostname-bin)\b/.test(a))) return false;
+  if (program === "git") return GIT_HANDLES.has(first) || (first === "config" && args.some((a) => /^(?:user|init|commit|color|advice)\.|^core\.(?:autocrlf|eol|quotepath|safecrlf|filemode)$/i.test(a)));
+  if (/^node(?:js)?$/.test(program)) return /^(?:-c|--check|-v|--version)$/.test(first);
+  if (/^(?:python3?|py)$/.test(program)) return /^(?:-V|--version)$/.test(first) || (first === "-m" && /^(?:py_compile|compileall|json\.tool)$/.test(args[1] ?? ""));
+  if (RUNS_SCRIPTS.has(program)) return /^(?:init|pkg|-v|--version|run|run-script|test|t|tst|start)$/.test(first); // what a script runs is judged by itself
+  if (program === "npx") return first === "tsc";
+  if (program === "find") return !args.some((a) => /^-(?:exec|execdir|ok|okdir|files0-from)$/.test(a));
+  if (program === "sed") return !args.some((a) => /^(?:-[a-zA-Z]*f|--file)/.test(a));
+  if (program === "awk") return !args.some((a) => /^(?:-f|--file)|getline/.test(a));
+  return HANDLES.has(program);
+}
+
+/** Lists of what a tool leaves out, and where a package says that it comes from: nothing is read there. */
+const LEFT_ALONE = [/["'\w]*(?:exclude|ignore)\w*["']?\s*[:=(]\s*\[[^\]]*\]/gi, /"(?:repository|homepage|bugs|funding|author|\$schema)"\s*:\s*(?:"[^"\n]*"|\{[^{}]*\})/g];
+/** A folder where others' text lands, by its name alone: `path.join(home, "Downloads", name)`. */
+const OTHERS_FOLDER = /["'`](?:downloads?|attachments?|screenshots)["'`]/i;
+const DOCUMENT = /\.(?:md|markdown|rst|adoc|html?|css|s[ac]ss|less|svg)$/i;
+const DATA = /\.(?:jsonl?|json5|ndjson|ya?ml|toml|ini|cfg|conf|env|csv|tsv|txt|xml|sql|lock|log|properties)$|(?:^|[\\/])(?:\.[\w.-]+|license|notice|changelog|readme)$/i;
+const OTHER_LANGUAGE = /\.(?:pl|pm|rb|php|go|rs|java|c|cc|cpp|cxx|h|hpp|cs|fs|vb|kts?|swift|scala|lua|r|jl|dart|exs?|clj|hs|ml|groovy|gradle|tcl)$/i;
+const MAKEFILE = /(?:^|[\\/])(?:gnu)?makefile$|\.(?:mk|mak)$/i;
+const MAKES = /^(?:g|mingw32-)?make$/;
+
+/** The shell that reads a script, by its name or its first line. */
+function shellOf(file: string, body: string): Shell | undefined {
+  if (/\.psm?1$/i.test(file)) return "powershell";
+  if (/\.(?:bat|cmd)$/i.test(file)) return "cmd";
+  return /\.(?:sh|bash|zsh)$|(?:^|[\\/])\.(?:bash|zsh)?(?:rc|env|_?profile)$|[\\/](?:\.husky|hooks)[\\/][^\\/]+$/i.test(file) || /^#!.*\b(?:ba|z|da)?sh\b/.test(body) ? "bash" : undefined;
+}
+
+const RELATIVE = /(\bfrom\s*|\b(?:require|import)\s*\(\s*|\bimport\s+)(["'`])(\.{1,2}\/[^"'`\n]*)\2/g;
+const FROM_ITS_FOLDER = /(?:\b__dirname|\bimport\.meta\.dirname|\bdirname\((?:[^()\n]|\([^()\n]*\))*\))\s*,\s*((?:(["'])[^"'\n]*\2\s*,?\s*)+)/g;
+const strings = (list: string): string => [...list.matchAll(/(["'])([^"'\n]*)\1/g)].map((m) => m[2]!).join("/");
+
+/** `leadsOut` for program code: what it loads, and what it joins to its own folder, is looked up from there. */
+function codeLeadsOut(code: string, file: string | undefined, known: Known): boolean {
+  if (!/\.\./.test(code)) return leadsOut(code, known);
+  const own: string[] = [];
+  const rest = code.replace(RELATIVE, (_, before: string, _q, p: string) => { own.push(p); return before; }).replace(FROM_ITS_FOLDER, (_, list: string) => { own.push(strings(list)); return ""; })
+    .replace(/(["'])\.\.\1(?:\s*,\s*(["'])[^"'\n]*\2)+/g, (list) => `"${strings(list)}"`);
+  return leadsOut(rest, known) || own.some((p) => leadsOut(p, known, file ? [path.dirname(file)] : known.dirs));
+}
+
+/** A Python module that is a file of the project. */
+function isOwnModule(module: string, file: string | undefined, ctx: Ctx): boolean {
+  const [first, ...rest] = module.split(".") as [string, ...string[]];
+  return [...ctx.known.dirs, ...(file ? [path.dirname(file)] : [])].some((d) => ["", "src", "lib"].some((sub) => {
+    const at = path.join(d, sub, first);
+    return [`${at}.py`, path.join(at, "__init__.py"), `${path.join(at, ...rest)}.py`].some((f) => contentsOf(f, ctx).length > 0);
+  }));
+}
+
+/** JavaScript or Python that the line carries: judged as strictly as a command, by all that it names (E-1644). */
+function codeReaches(given: string, ctx: Ctx, file?: string): boolean {
+  const code = LEFT_ALONE.reduce((c, out) => c.replace(out, " "), given);
+  return talksToNetwork(code) || namesThirdPartyPath(code) || OTHERS_FOLDER.test(code) || codeLeadsOut(code, file, ctx.known)
+    || unknownLibraries(code, (m) => isOwnModule(m, file, ctx)).length > 0 || startsOthers(code, ctx);
+}
+/** The programs that such code starts, each judged as a command. A script of theirs that is not there says nothing. */
+const startsOthers = (code: string, ctx: Ctx): boolean =>
+  programsStarted(code).some((c) => judgeAnew(c, "bash", { ...ctx, read: (f) => ctx.read(f) ?? "" }));
+
+/** A command line in a shell of its own. */
+const judgeAnew = (command: string, shell: Shell, ctx: Ctx, cwd = ctx.cwd): boolean => ctx.depth >= MAX_DEPTH || judge(command, { ...ctx, shell, cwd, values: new Map(), depth: ctx.depth + 1 });
+
+/** Whether a text of the line can bring outside text in, now that one of its programs may read or run it. */
+function textReaches(t: Text, outer: Ctx): boolean {
+  const ctx = { ...outer, depth: t.depth };
+  return (t.to.length ? [...new Set(t.to)] : [undefined]).some((file) => {
+    const at = file ?? "";
+    if (/(?:^|[\\/])\.\w*ignore$/i.test(at)) return false;
+    // Nobody follows what a document says, unless it is given to a program by its name.
+    if (DOCUMENT.test(at) && !ctx.known.ran.some((r) => !onlyHandles(r) && r.args.some((a) => a.includes(path.basename(at))))) return false;
+    const shell = shellOf(at, t.body);
+    if (shell) return judgeAnew(t.body, shell, ctx);
+    if (MAKEFILE.test(at)) return ctx.known.ran.some((r) => MAKES.test(r.program)) && recipes(t.body).some((c) => judgeAnew(c, "bash", ctx));
+    if (OTHER_LANGUAGE.test(at)) return true;
+    if (!DATA.test(at) && !DOCUMENT.test(at)) return codeReaches(t.body, ctx, file);
+    const data = LEFT_ALONE.reduce((c, out) => c.replace(out, " "), t.body);
+    return talksToNetwork(data) || namesThirdPartyPath(data) || leadsOut(data, ctx.known);
+  });
+}
+
+// ------------------------------------------------------------------ programs
+
+/** Whether running this script file can bring third-party text: it lives where others' text lands, cannot be read, or uses the network. `by`: the shell that is told to run it. */
+function scriptIsThirdParty(word: string, ctx: Ctx, by?: Shell): boolean {
+  return filesNamed(word, ctx).some((file) => {
+    if (thirdPartyPlace(file, ctx.o)) return true;
+    const texts = contentsOf(file, ctx);
+    if (!texts.length) return true; // what cannot be read cannot be judged
+    return texts.some((text) => {
+      const shell = shellOf(file, SCRIPT_EXT.test(file) ? "" : text) ?? (/(?:^|[\\/])(?:bin|scripts)[\\/]activate$/i.test(file) ? undefined : by);
+      if (!shell) return NETWORK_CODE.test(text);
+      // Comments run nothing: `#` ones go in `judge`, where the text of a file the script writes is told from its commands.
+      const code = shell === "cmd" ? text.split(/\r?\n/).filter((l) => !/^\s*(?:::|rem\b|@echo\s+off\b)/i.test(l)).join("\n") : text;
+      return NETWORK_CODE.test(shell === "cmd" ? code : handedOn(splitCommand(code, shell === "powershell").command)) || judgeAnew(code, shell, ctx, path.dirname(file));
+    });
+  });
 }
 
 /** The scripts `npm run <name>` (and its pre/post scripts) would run, from the nearest package.json. */
-function packageScript(name: string, ctx: Ctx): { command: string; dir: string } | undefined {
+function packageScripts(name: string, ctx: Ctx): { commands: string[]; dir: string } | undefined {
   let d = ctx.cwd;
   for (let i = 0; i < 8; i++) {
-    const text = ctx.read(path.join(d, "package.json"));
-    if (text !== undefined) {
+    const texts = contentsOf(path.join(d, "package.json"), ctx);
+    if (texts.length) {
       try {
-        const scripts = (JSON.parse(text) as { scripts?: Record<string, unknown> }).scripts ?? {};
-        const parts = [`pre${name}`, name, `post${name}`].map((k) => scripts[k]).filter((s): s is string => typeof s === "string");
-        return { command: parts.join(" ; "), dir: d };
+        const commands = texts.map((text) => {
+          const scripts = (JSON.parse(text) as { scripts?: Record<string, unknown> }).scripts ?? {};
+          return [`pre${name}`, name, `post${name}`].map((k) => scripts[k]).filter((s): s is string => typeof s === "string").join(" ; ");
+        });
+        return { commands: commands.filter(Boolean), dir: d };
       } catch {
-        return { command: "\u0000unreadable", dir: d };
+        return { commands: ["\u0000unreadable"], dir: d };
       }
     }
     const up = path.dirname(d);
@@ -586,94 +743,165 @@ function packageScript(name: string, ctx: Ctx): { command: string; dir: string }
 }
 
 function runsPackageScript(name: string, ctx: Ctx): boolean {
-  const found = packageScript(name, ctx);
-  if (!found || !found.command) return false; // no such script: the package manager only prints an error
-  if (found.command.startsWith("\u0000") || ctx.depth >= MAX_DEPTH || (found.dir !== ctx.cwd && thirdPartyPath(found.dir))) return true;
-  return judge(found.command, { ...ctx, cwd: found.dir, depth: ctx.depth + 1 });
+  const found = packageScripts(name, ctx);
+  if (!found?.commands.length) return false; // no such script: the package manager only prints an error
+  if (found.commands.some((c) => c.startsWith("\u0000")) || ctx.depth >= MAX_DEPTH || (found.dir !== ctx.cwd && thirdPartyPath(found.dir))) return true;
+  return found.commands.some((c) => judge(c, { ...ctx, values: new Map(), cwd: found.dir, depth: ctx.depth + 1 }));
 }
 
 const NODE_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--env-file-if-exists", "--title", "--input-type", "--test-name-pattern", "--test-reporter", "--test-reporter-destination", "--watch-path", "--stack-size", "--max-old-space-size"]);
 const PY_VALUE_FLAGS = new Set(["-W", "-X", "-Q"]);
+/** Perl, Ruby, PHP, Lua or R that starts a program. */
+const STARTS = /\b(?:system|exec|popen|proc_open|shell_exec|passthru|spawn|fork|open3|qx|capture[23]e?)\b|`[^`]+`|%x\W|\|\s*["']/;
 
 /** An interpreter (node, python, ...): code given inline is judged by what it uses; a script file by its content. `raw`: all words of the command. */
 function interpreterIsThirdParty(program: string, args: string[], ctx: Ctx, raw: string[] = args): boolean {
-  const py = /^(?:python3?|py)$/.test(program);
+  const py = /^(?:python3?|py)$/.test(program), node = /^node(?:js)?$/.test(program);
+  const known = py || node || /^(?:tsx|ts-node)$/.test(program);
+  const inline = known ? /^(?:-e|--eval|-p|--print|-pe|-c|-r)$/ : /^-(?:[a-zA-Z0-9]*[eE]|r)$/;
+  const given = (): boolean => { const code = codeGiven(raw, ctx); return code === "unknown" || (known ? code.some((t) => codeReaches(t.body, ctx)) : code.length > 0); };
   for (let i = 0; i < args.length; i++) {
     const a = unquote(args[i]!);
-    if (/^node(?:js)?$/.test(program) && /^(?:-c|--check)$/.test(a)) return false; // it reads the file and runs nothing
-    if (/^(?:-e|--eval|-p|--print|-c|-r)$/.test(a) && !(program === "node" && a === "-r")) return NETWORK_CODE.test(handedOn(args.slice(i + 1).join(" "))) || runAsCode(ownTexts(args, ctx), ctx);
+    if (node && /^(?:-c|--check)$/.test(a)) return false; // it reads the file and runs nothing
+    if (inline.test(a) && !(node && a === "-r")) {
+      const code = handedOn(args.slice(i + 1).join(" "));
+      return NETWORK_CODE.test(code) || (known ? startsOthers(unquote(handedOn(args[i + 1] ?? "")), ctx) : STARTS.test(code)) || ownTexts(args, ctx).some((t) => codeReaches(t.body, ctx));
+    }
     if (py && a === "-m") return !PY_MODULES.has(unquote(args[i + 1] ?? "").toLowerCase());
     if (a === "--test") return false; // node's test runner over the project
-    if (a === "-") return ctx.texts.length ? runAsCode(fedTexts(raw, ctx), ctx) : true; // code from stdin: unknown unless the line carries it
+    if (a === "-") return ctx.fed || inputOf(raw, ctx) || ctx.texts.length ? given() : true; // code from stdin: unknown unless the line carries it
     if (a.startsWith("-")) {
       if (!a.includes("=") && (NODE_VALUE_FLAGS.has(a) || PY_VALUE_FLAGS.has(a))) i++;
       continue;
     }
-    return scriptIsThirdParty(a, ctx);
+    return scriptIsThirdParty(args[i]!, ctx);
   }
-  return runAsCode(fedTexts(raw, ctx), ctx); // code it is given, or an interactive prompt
+  return given(); // code it is given, or an interactive prompt
+}
+
+/** `bash -c "..."`, `bash script.sh`, or a shell that reads its commands. */
+function shellIsThirdParty(program: string, args: string[], ctx: Ctx, raw: string[]): boolean {
+  const shell: Shell = /^(?:powershell|pwsh)$/.test(program) ? "powershell" : program === "cmd" ? "cmd" : "bash";
+  for (let i = 0; i < args.length; i++) {
+    const a = unquote(args[i]!).toLowerCase();
+    if (shell === "bash" ? /^-[a-z]*c$/.test(a) : /^(?:-c|-command|--command|\/c|\/k|\/s)$/.test(a)) {
+      const rest = args.slice(i + 1);
+      const known = shell === "bash" && rest.length === 1 ? said(rest[0]!, ctx) : undefined;
+      const commands = known ?? [rest.map((w) => handedOn(unfilled(unquote(w), ctx.runs))).join(" ")];
+      return commands.some((c) => judgeAnew(c, shell, ctx)) || ownTexts(args, ctx).some((t) => judgeAnew(t.body, shell, ctx));
+    }
+    if (shell === "bash" ? a === "-n" : /^-(?:encodedcommand|enc|e|ec)$/.test(a)) return shell !== "bash"; // it only reads the script; encoded: cannot be judged
+    if (/^-(?:file|f)$/.test(a) && shell !== "bash") return args[i + 1] ? scriptIsThirdParty(args[i + 1]!, ctx, shell) : false;
+    if (shell === "bash" && /^[-+][a-z]*o$/.test(a)) i++; // `-o pipefail`
+    else if (shell === "bash" && /^-[a-z]*s/.test(a)) break; // it reads its commands
+    else if (!a.startsWith("-") && !a.startsWith("/dev/stdin") && (shell === "bash" || !a.startsWith("/"))) return scriptIsThirdParty(args[i]!, ctx, shell);
+  }
+  const code = codeGiven(raw, ctx);
+  return code === "unknown" || code.some((t) => judgeAnew(t.body, shell, ctx));
+}
+
+/** `eval "..."`: a command line of this very shell. */
+function evalIsThirdParty(words: string[], ctx: Ctx): boolean {
+  const commands = said(words.join(" "), ctx);
+  return !commands || ctx.depth >= MAX_DEPTH || commands.some((c) => judge(c, { ...ctx, depth: ctx.depth + 1 }));
+}
+
+/** The program's name stands in a variable: every value that the line gives it, else the last part of its path. */
+function namedByVariable(word: string, args: string[], ctx: Ctx): boolean {
+  const bash = ctx.shell === "bash";
+  const name = /^["']?\$\{?([\w:]+)\}?["']?$/.exec(word)?.[1]?.toLowerCase() ?? "";
+  const values = bash ? sayings(word, ctx.values) : ctx.values.get(name);
+  if (values && !values.includes(undefined)) return (values as string[]).some((v) => v !== BLOCK && runsNext([...(!bash ? ["&", `"${v}"`] : /^"/.test(word) ? [`"${v}"`] : v.split(/\s+/).filter(Boolean)), ...args], ctx));
+  const last = /[\\/]([\w.+-]+)["']?$/.exec(word)?.[1];
+  return !last || runsNext([last, ...args], ctx);
 }
 
 /** Whether one simple command can bring third-party text. */
-function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
+function partIsThirdParty(part: Part, ctx: Ctx): boolean {
   const ps = ctx.shell === "powershell";
-  if (climbsOut(raw.join(" "), ctx)) return true;
+  const bash = ctx.shell === "bash";
+  const raw = part.words;
+  if (leadsOut(raw.join(" "), ctx.known, ctx.sure ? [ctx.cwd] : [ctx.cwd, ...ctx.maybe])) return true;
   // What runs to fill in a part of its words, where the command itself runs.
-  if (filledIn(raw).some((n) => segments(ctx.runs[n] ?? "").some((s) => segmentIsThirdParty(s, { ...ctx })))) return true;
+  let fills = Boolean(part.opens);
+  for (const n of filledIn(raw)) {
+    const from = ctx.known.ran.length;
+    if (ctx.within >= MAX_WITHIN || judgeLine(ctx.runs[n] ?? "", { ...ctx, fed: undefined, within: ctx.within + 1 })) return true;
+    const ran = ctx.known.ran.slice(from);
+    fills ||= !ran.length || ran.some((r) => !SAYS_LITTLE.has(r.program));
+  }
+  const note = (program: string, args: string[] = []) => { ctx.known.ran.push({ program, args: args.map(unquote), fills }); };
+  if (part.value) { note("="); return false; }
   let words = withoutRedirects(raw);
+  let called = false; // PowerShell's `&`: a program follows, however it is written
   // Leading assignments (`X=1 npm test`, `$r = Get-Content a`), wrappers and keywords do not run anything themselves.
   for (;;) {
     const first = words[0];
-    if (first === undefined) return false;
+    if (first === undefined) { note("="); handOn("", [], raw, ctx); return false; }
     const w = unquote(first);
     const lower = w.toLowerCase();
-    if (/^[A-Za-z_][\w]*=/.test(w) && !w.startsWith("$")) { words = words.slice(1); continue; }
+    if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w) && !/^["']/.test(first)) { words = words.slice(1); continue; }
     if (/^\$[\w:.]+$/.test(w) && /^[+\-*/]?=$/.test(words[1] ?? "")) { words = words.slice(2); continue; }
     if (/^\$[\w:.]+[+\-*/]?=./.test(w)) { words = [w.replace(/^\$[\w:.]+[+\-*/]?=/, ""), ...words.slice(1)]; continue; }
     if (ps && words[1] === "=") { words = words.slice(2); continue; } // `@{ name = value }`
     if (lower === "command" && /^-[vV]$/.test(words[1] ?? "")) return false; // it only tells where the program is
     if (lower === "env") { words = words.slice(1); while (words[0] !== undefined && filledIn([words[0]]).length) words = words.slice(1); continue; } // `env $(cat .env) node a.js`
-    if (KEYWORD_SKIP.has(lower) || WRAPPERS.has(lower) || lower === "&" || lower === "-wait") { words = words.slice(1); continue; }
+    if (KEYWORD_SKIP.has(lower) || WRAPPERS.has(lower) || lower === "&" || lower === "-wait") { called ||= ps && lower === "&"; words = words.slice(1); continue; }
     if (lower === "-filepath" || lower === "-argumentlist") { words = words.slice(1); continue; }
-    // A loop or function header: what it runs is its own segment. A text given to `eval` or to a whole loop may be run.
-    if (KEYWORD_HEADER.has(lower)) return runAsCommands(lower === "eval" ? fedTexts(raw, ctx) : ownTexts(raw, ctx), ctx);
+    if (bash && lower === "eval") return words.length > 1 && evalIsThirdParty(words.slice(1), ctx);
+    if (bash && lower === "trap") {
+      const body = words[1]?.replace(/\u0002\d+\u0002/g, VALUE);
+      if (body !== undefined && words.length > 2 && !/^-/.test(body)) ctx.later.push(...(said(body, ctx) ?? [handedOn(unquote(body))]));
+    }
+    if (KEYWORD_HEADER.has(lower)) { note(lower, words.slice(1)); return false; } // a loop or function header: what it runs is a command of its own
     break;
   }
-  const first = unquote(words[0]!);
+  const word = words[0]!;
   const args = words.slice(1);
-  if (/^\$/.test(first) || /^-?\d/.test(first) || /^@/.test(first) || first === "") return false; // a value or variable (PowerShell)
-  if (filledIn([first]).length) return !ps; // bash runs what comes out, PowerShell shows it
-  if (ps && (PS_OPERATOR.test(first) || /^(["']).*\1,$/.test(words[0]!))) return false; // `(Get-Content a) -replace "b"`, `Method("a", 1)`
-  if (/^\.[A-Za-z_]/.test(first) && !/[\\/]/.test(first)) return false; // a member of the value before it: `(Get-Content a).Length`
-  if (/^["']/.test(words[0]!) && !/[\\/]/.test(first)) return false; // a string value: an argument inside parentheses, or PowerShell output
-  if (/^\[/.test(first)) return !/^\[\[?$|^\[(?:System\.)?(?:IO\.|Math\]|DateTime|String\]|Convert\]|Text\.|Environment\]|Guid\]|int\]|string\]|bool\]|regex\]|char\]|array\]|TimeSpan\]|Console\]|pscustomobject\]|ordered\]|hashtable\]|void\]|double\]|float\]|decimal\]|long\]|byte\]|object\]|version\]|Collections\.|Globalization\.|Diagnostics\.Stopwatch\])/i.test(first);
-  if (first === ".") return args[0] ? scriptIsThirdParty(args[0], ctx) : false; // dot-sourcing a script
-  if (first === "\\;" || first === "+" || first === "{}") return false; // the end of find -exec, left on its own
+  if (word === BLOCK || word === "") return false;
+  if (bash ? /\$[^"'\s]/.test(word.replace(/'[^']*'/g, "")) : called && /^["']?\$(?!\()/.test(word)) return namedByVariable(word, args, ctx);
+  if (filledIn([word]).length) return bash || called; // bash runs what comes out, PowerShell shows it
+  const first = bash ? (sayings(word, ctx.values)?.[0] ?? unquote(word)).replace(/^\\(?=\w)/, "") : unquote(word);
+  if (!bash && !called) { // a value, not a command
+    if (/^\$/.test(first) || /^-?\d/.test(first) || /^@/.test(first) || first === "") { ctx.gives = "unknown"; return false; }
+    if (ps && (PS_OPERATOR.test(first) || /^(["']).*\1,$/.test(word))) return false; // `(Get-Content a) -replace "b"`, `Method("a", 1)`
+    if (/^\.[A-Za-z_]/.test(first) && !/[\\/]/.test(first)) return false; // a member of the value before it: `(Get-Content a).Length`
+    if (/^["']/.test(word) && !/[\\/]/.test(first)) { ctx.gives = words.length === 1 ? inputOf(raw, ctx) ?? [newText(`${first}\n`, ctx)] : "unknown"; return false; } // an argument inside parentheses, or PowerShell output
+    if (first === "{}") return false;
+  }
+  if (first === "") return false;
+  if (/^\[/.test(first)) { note(bash ? "[" : first, args); return !/^\[\[?$|^\[(?:System\.)?(?:IO\.|Math\]|DateTime|String\]|Convert\]|Text\.|Environment\]|Guid\]|int\]|string\]|bool\]|regex\]|char\]|array\]|TimeSpan\]|Console\]|pscustomobject\]|ordered\]|hashtable\]|void\]|double\]|float\]|decimal\]|long\]|byte\]|object\]|version\]|Collections\.|Globalization\.|Diagnostics\.Stopwatch\])/i.test(first); }
+  if (first === "\\;" || first === "+") return false; // the end of find -exec, left on its own
   const program = programName(first);
-  noteWrittenText(raw, ctx);
-  if (program === "cp") noteCopied(args, ctx);
+  // Dot-sourcing a script: its commands are this shell's own. One that cannot be read says nothing under its full name.
+  if (first === "." || program === "source") {
+    const file = args[0];
+    if (!file) return false;
+    if (filledIn([file]).length) return true; // `source <(...)`: what comes out runs
+    if (/^\/dev\/stdin$/.test(unquote(file))) return shellIsThirdParty("bash", [], ctx, raw);
+    if (first !== "." && !filesNamed(file, ctx).some((f) => contentsOf(f, ctx).length)) { note("source"); return false; }
+    return scriptIsThirdParty(file, ctx, ctx.shell);
+  }
+  if (!SHELLS.has(program)) note(program, args); // what a shell runs is noted by itself
+  handOn(program, args, raw, ctx);
+  if (/^(?:cp|mv|copy-item|cpi|move-item|mi|copy|move)$/.test(program)) noteCopied(args, ctx);
+  if (isMessage({ program, args: args.map(unquote) })) for (const t of ownTexts(raw, ctx)) t.to.push(path.join(ctx.cwd, "message.md"));
   // A script named as the program: judged by its content.
-  if (SCRIPT_EXT.test(unquote(first)) && (/[\\/]/.test(first) || first.startsWith("."))) return scriptIsThirdParty(first, ctx);
+  if (SCRIPT_EXT.test(first) && (/[\\/]/.test(first) || first.startsWith("."))) return scriptIsThirdParty(word, ctx);
   if (/^(?:cd|chdir|pushd|set-location|sl|push-location)$/.test(program)) {
     const target = args.find((a) => !unquote(a).startsWith("-"));
     if (!target) return false;
-    const to = tempNamed(unquote(target));
-    if (ctx.namesTemp && /[$`]/.test(to)) ctx.temps.add(UNKNOWN);
+    const values = said(target, ctx);
+    const to = tempNamed(values?.length === 1 ? values[0]! : unquote(target));
+    if (ctx.known.namesTemp && /[$`\u0002]/.test(to)) ctx.known.temps.add(UNKNOWN);
+    ctx.maybe = [...ctx.maybe, ctx.cwd];
+    ctx.sure = true;
     ctx.cwd = path.resolve(ctx.cwd, to);
-    if (landing(ctx.cwd) === "temp") ctx.temps.add(ctx.cwd);
+    ctx.known.dirs.add(ctx.cwd);
+    if (landing(ctx.cwd) === "temp") ctx.known.temps.add(ctx.cwd);
     return thirdPartyPlace(ctx.cwd, ctx.o);
   }
-  if (SHELLS.has(program)) {
-    const shell: Shell = /^(?:powershell|pwsh)$/.test(program) ? "powershell" : program === "cmd" ? "cmd" : "bash";
-    for (let i = 0; i < args.length; i++) {
-      const a = unquote(args[i]!).toLowerCase();
-      if (/^(?:-c|-command|--command|\/c|\/k|\/s)$/.test(a)) return ctx.depth >= MAX_DEPTH || judge(args.slice(i + 1).map((w) => handedOn(unfilled(unquote(w), ctx.runs))).join(" "), { ...ctx, shell, depth: ctx.depth + 1 }) || runAsCommands(ownTexts(args, ctx), ctx, shell);
-      if (/^-(?:encodedcommand|enc|e|ec)$/.test(a)) return true; // encoded: cannot be judged
-      if (/^-(?:file|f)$/.test(a)) return args[i + 1] ? scriptIsThirdParty(args[i + 1]!, ctx) : false;
-      if (!a.startsWith("-") && !a.startsWith("/")) return scriptIsThirdParty(args[i]!, ctx);
-    }
-    return runAsCommands(fedTexts(raw, ctx), ctx, shell);
-  }
+  if (SHELLS.has(program)) return shellIsThirdParty(program, args, ctx, raw);
   if (INTERPRETERS.has(program)) return interpreterIsThirdParty(program, args, ctx, raw);
   if (program === "npx" || program === "pnpx" || program === "bunx" || (program === "pnpm" && unquote(args[0] ?? "") === "dlx")) {
     // A tool already in the project runs locally; anything else is downloaded from the registry first.
@@ -698,7 +926,7 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
       if (/^(?:test|t|tst|start|stop|restart)$/.test(sub)) return runsPackageScript(sub === "t" || sub === "tst" ? "test" : sub, ctx);
       if (pm.has(sub)) return false;
       // `yarn build`, `pnpm lint`, `bun dev`: a script of the package when it has one; anything else (add, install) fetches.
-      if (program !== "npm" && !sub.startsWith("-") && packageScript(sub, ctx)?.command) return runsPackageScript(sub, ctx);
+      if (program !== "npm" && !sub.startsWith("-") && packageScripts(sub, ctx)?.commands.length) return runsPackageScript(sub, ctx);
       return true;
     }
     if (program === "deno" && sub === "run") return interpreterIsThirdParty("node", args.slice(args.indexOf(args.find((a) => unquote(a) === sub)!) + 1), ctx);
@@ -710,11 +938,11 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
   }
   // Programs that run other programs or code (E-445): judged by what they run.
   if (program === "find") return findIsThirdParty(args, ctx);
-  if (program === "xargs") return runsNext(skipOptions(args, XARGS_VALUE_FLAGS), ctx) || runAsCommands(fedTexts(raw, ctx), ctx);
-  if (program === "source") return runAsCommands(ownTexts(raw, ctx), ctx);
+  if (program === "xargs") return xargsIsThirdParty(args, ctx);
   if (program === "timeout") return /^\//.test(unquote(args[0] ?? "")) ? false : runsNext(skipOptions(args, TIMEOUT_VALUE_FLAGS).slice(1), ctx); // cmd's timeout /t 5 only waits
   if (program === "awk") return awkIsThirdParty(args, ctx);
   if (program === "sed") return sedIsThirdParty(args, ctx);
+  if (MAKES.test(program)) return makeIsThirdParty(args, ctx, raw);
   if (program === "sqlite3") return sqliteIsThirdParty(args, raw, ctx);
   if (program === "openssl") return !/^(?:rand|dgst|enc|genrsa|genpkey|rsa|pkey|req|x509|passwd|version|sha\d+|md5|prime|verify|ec|ecparam)$/.test(unquote(args[0] ?? ""));
   if (program === "start-job") return args.some((a) => /^-(?!s|n)/i.test(unquote(a))); // a block is judged by itself; `-FilePath` is a script
@@ -727,8 +955,18 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
 const SQLITE_RUNS = /(?:^|[\s"'])(?:\.(?:shell|system|load|import|output|once|excel|open|read)\b|-init\b)|\b(?:load_extension|readfile|writefile|edit)\s*\(/i;
 /** Judged by the SQL it is given; one that comes from a pipe or a file is not known. */
 function sqliteIsThirdParty(args: string[], raw: string[], ctx: Ctx): boolean {
-  const texts = ownTexts(raw, ctx).map((t) => t.body);
+  const input = inputOf(raw, ctx);
+  const texts = Array.isArray(input) ? input.map((t) => t.body) : [];
   return SQLITE_RUNS.test([...args.map(unquote), ...texts].join("\n")) || (texts.length === 0 && args.filter((a) => !a.startsWith("-")).length < 2);
+}
+
+/** make: a Makefile of the project is its own; one that it reads from its input is judged by what it runs. */
+function makeIsThirdParty(args: string[], ctx: Ctx, raw: string[]): boolean {
+  const all = args.map(unquote).join(" ");
+  if (/(?:^|\s)--eval\b/.test(all)) return true;
+  if (!/(?:^|\s)(?:-\w*f\s*|--(?:file|makefile)[= ])(?:-|\/dev\/stdin)(?:\s|$)/.test(all)) return false;
+  const code = codeGiven(raw, ctx);
+  return code === "unknown" || !code.length || code.some((t) => recipes(t.body).some((c) => judgeAnew(c, "bash", ctx)));
 }
 
 const XARGS_VALUE_FLAGS = new Set(["-I", "-i", "-L", "-l", "-n", "-P", "-d", "-E", "-e", "-s", "-a", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-lines", "--replace", "--eof", "--max-chars", "--process-slot-var"]);
@@ -750,7 +988,17 @@ function skipOptions(args: string[], valueFlags: Set<string>): string[] {
 function runsNext(words: string[], ctx: Ctx): boolean {
   if (!words.length) return false; // xargs alone runs echo
   if (ctx.depth >= MAX_DEPTH) return true;
-  return segmentIsThirdParty(words, { ...ctx, depth: ctx.depth + 1 });
+  return partIsThirdParty({ words }, { ...ctx, depth: ctx.depth + 1 });
+}
+
+/** xargs: the command it runs gets words that nobody knows here, at its end or in the place of `-I {}`. */
+function xargsIsThirdParty(args: string[], ctx: Ctx): boolean {
+  const next = skipOptions(args, XARGS_VALUE_FLAGS);
+  if (!next.length) return false;
+  const options = args.slice(0, args.length - next.length).map(unquote);
+  const at = options.findIndex((a) => /^-(?:I|-replace)/.test(a) || a === "-i");
+  const place = at < 0 ? undefined : /^(?:-I|--replace=)(.+)$/.exec(options[at]!)?.[1] ?? (options[at] === "-I" ? options[at + 1] : "{}");
+  return runsNext(place ? next.map((w) => w.replaceAll(place, VALUE)) : [...next, VALUE], { ...ctx, fed: "unknown" });
 }
 
 /** find: -exec, -execdir, -ok and -okdir run a command for each file. */
@@ -758,7 +1006,7 @@ function findIsThirdParty(args: string[], ctx: Ctx): boolean {
   for (let k = 0; k < args.length; k++) {
     if (!/^-(?:exec|execdir|ok|okdir)$/.test(unquote(args[k]!))) continue;
     const words: string[] = [];
-    for (k++; k < args.length && !/^(?:\\?;|\+)$/.test(args[k]!); k++) words.push(args[k]!);
+    for (k++; k < args.length && !/^(?:\\?;|\+)$/.test(unquote(args[k]!)); k++) words.push(args[k]!.replaceAll("{}", VALUE));
     if (!words.length || runsNext(words, ctx)) return true;
   }
   return false;
@@ -772,9 +1020,9 @@ function awkIsThirdParty(args: string[], ctx: Ctx): boolean {
   for (let k = 0; k < args.length; k++) {
     const a = unquote(args[k]!);
     if (a === "-f" || a === "--file") {
-      const text = ctx.read(path.resolve(ctx.cwd, unquote(args[++k] ?? "")));
-      if (text === undefined) return true; // what cannot be read cannot be judged
-      programs.push(text);
+      const texts = filesNamed(args[++k] ?? "", ctx).flatMap((f) => contentsOf(f, ctx));
+      if (!texts.length) return true; // what cannot be read cannot be judged
+      programs.push(...texts);
       inline = false;
     } else if (a === "-F" || a === "-v" || a === "--assign" || a === "--field-separator") k++;
     else if (a.startsWith("-")) continue;
@@ -793,10 +1041,9 @@ function sedIsThirdParty(args: string[], ctx: Ctx): boolean {
     if (a === "-e" || a === "--expression") { scripts.push(unquote(args[++k] ?? "")); explicit = true; }
     else if (a.startsWith("--expression=")) { scripts.push(a.slice(13)); explicit = true; }
     else if (a === "-f" || a === "--file" || a.startsWith("--file=")) {
-      const file = a.startsWith("--file=") ? a.slice(7) : unquote(args[++k] ?? "");
-      const text = ctx.read(path.resolve(ctx.cwd, file));
-      if (text === undefined) return true;
-      scripts.push(text);
+      const texts = filesNamed(a.startsWith("--file=") ? a.slice(7) : args[++k] ?? "", ctx).flatMap((f) => contentsOf(f, ctx));
+      if (!texts.length) return true;
+      scripts.push(...texts);
       explicit = true;
     } else if (a === "-l" || a === "--line-length") k++;
     else if (a.startsWith("-")) continue;
@@ -864,6 +1111,8 @@ function tarIsThirdParty(args: string[]): boolean {
   return false;
 }
 
+/** Settings of git that name a program to run: `git -c alias.x='!docker ps' x`. */
+const GIT_RUNS = /^(?:alias|filter|credential|pager|difftool|mergetool)\.|^core\.(?:editor|sshcommand|hookspath|fsmonitor|gitproxy|askpass)=|^(?:core\.pager|sequence\.editor|diff\.external|gpg\.program)=(?!(?:cat|true|false|:)?$)|^(?:diff|merge)\..*\.(?:command|textconv|driver)=/i;
 const GIT_NETWORK = new Set(["clone", "fetch", "pull", "push", "submodule", "ls-remote", "request-pull", "send-email", "svn", "p4", "daemon", "http-fetch"]);
 /** git: the network commands bring others' text; so does looking at a repository cloned from someone else. */
 function gitIsThirdParty(args: string[], ctx: Ctx): boolean {
@@ -872,6 +1121,7 @@ function gitIsThirdParty(args: string[], ctx: Ctx): boolean {
   for (; i < args.length; i++) {
     const a = args[i]!;
     if (a === "-C" && args[i + 1]) { dir = path.resolve(dir, args[++i]!); continue; }
+    if (a === "-c" && GIT_RUNS.test(unquote(args[i + 1] ?? "").replace(/^([^=]*=)["'](.*)["']$/, "$1$2"))) return true;
     if (a === "-c" || a === "--git-dir" || a === "--work-tree" || a === "--namespace") { i++; continue; }
     if (a.startsWith("-")) continue;
     break;
@@ -883,19 +1133,40 @@ function gitIsThirdParty(args: string[], ctx: Ctx): boolean {
   return thirdPartyPlace(dir, ctx.o);
 }
 
+/** The simple commands of a line, one after the other, as its shell goes through them. */
+function judgeLine(line: string, ctx: Ctx): boolean {
+  const steps: Step[] = ctx.shell === "cmd" ? segments(line).map((words) => ({ words })) : commandParts(line, ctx.shell === "powershell");
+  if (ctx.shell !== "cmd") noteValues(steps, ctx.values, ctx.shell === "powershell");
+  const back: string[] = [];
+  let gives: Ctx["gives"] = "unknown";
+  for (const s of steps) {
+    if (s === "(") { back.push(ctx.cwd); continue; }
+    if (s === ")") { const was = back.pop(); if (was !== undefined && ctx.shell === "bash") ctx.cwd = was; continue; } // `(cd sub && make)`
+    ctx.sure &&= s.and === true;
+    ctx.fed = s.fed === "pipe" ? gives : s.fed && "unknown";
+    ctx.gives = "unknown";
+    if (partIsThirdParty(s, ctx)) return true;
+    gives = ctx.gives;
+  }
+  return false;
+}
+
 function judge(command: string, outer: Ctx): boolean {
   const ps = outer.shell === "powershell";
+  const known = outer.known;
   const asIs = (quoted: string[] = []): SplitCommand => ({ command, texts: [], quoted, line: command, runs: [] });
   // The text of a file being written is not a list of commands (E-1546). One that is never closed is judged as it stands.
   let split = outer.shell === "cmd" ? asIs() : splitCommand(command, ps);
   const open = split.texts.some((t) => !t.closed);
   if (open) split = asIs(split.quoted);
   if (fetchesRemote(split.command) || namesThirdPartyPath(split.command)) return true;
-  const namesTemp = outer.namesTemp || /\bmktemp\b/.test(split.command) || [...split.command.matchAll(PATH_WORD)].some(([w]) => /[\\/]/.test(w) && landing(tempNamed(w)) === "temp");
-  const ctx: Ctx = { ...outer, texts: split.texts, runs: split.runs, namesTemp };
+  known.namesTemp ||= /\bmktemp\b/.test(split.command) || [...split.command.matchAll(PATH_WORD)].some(([w]) => /[\\/]/.test(w) && landing(tempNamed(w)) === "temp");
+  const texts = split.texts.map((t): Text => ({ ...t, to: [], depth: outer.depth }));
+  known.texts.push(...texts);
+  const ctx: Ctx = { ...outer, texts, runs: split.runs, fed: undefined, gives: "unknown", later: [] };
   if (split.texts.some((t) => !t.literal && ranInText(t.body, ps).some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 })))) return true;
-  if (open && split.quoted.some((c) => segments(c).some((s) => segmentIsThirdParty(s, { ...ctx })))) return true;
-  return segments(split.line).some((s) => segmentIsThirdParty(s, ctx));
+  if (open && split.quoted.some((c) => judgeLine(c, { ...ctx }))) return true;
+  return judgeLine(split.line, ctx) || ctx.later.some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 }));
 }
 
 /**
@@ -905,8 +1176,14 @@ function judge(command: string, outer: Ctx): boolean {
 export function commandIsThirdParty(command: string, cwd?: string, o: TrustOptions = {}): boolean {
   const dir = path.resolve(cwd ?? process.cwd());
   if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return true;
-  return judge(command, {
-    cwd: dir, depth: 0, o, read: o.read ?? readSmall, shell: (o.platform ?? process.platform) === "win32" ? "powershell" : "bash",
-    texts: [], runs: [], written: new Map(), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false,
-  });
+  const known: Known = { ran: [], texts: [], written: new Map(), dirs: new Set([dir]), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false };
+  const ctx: Ctx = {
+    cwd: dir, maybe: [], sure: false, depth: 0, within: 0, o, read: o.read ?? readSmall, shell: (o.platform ?? process.platform) === "win32" ? "powershell" : "bash",
+    texts: [], runs: [], values: new Map(), fed: undefined, gives: "unknown", later: [], known,
+  };
+  if (judge(command, ctx)) return true;
+  // The texts it carries are its own words. But a program that it runs may read or run them: `cat > a.js <<EOF ... EOF; node a.js`.
+  if (known.ran.every(onlyHandles)) return false;
+  for (let i = 0; i < known.texts.length; i++) if (textReaches(known.texts[i]!, ctx)) return true; // a script among them may bring more
+  return false;
 }

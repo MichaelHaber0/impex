@@ -44,6 +44,7 @@ test("interpreters: a missing script, flags that take a value, and the interacti
 });
 
 test("PowerShell assignments, wrappers and dot-sourcing are judged by what they run", () => {
+  const third = (c: string) => commandIsThirdParty(c, P, { ...o, platform: "win32" }); // read as PowerShell reads it wherever the test runs (E-1644)
   assert.equal(third("$r = Get-Content a.txt"), false);
   assert.equal(third("$r=Get-Content a.txt"), false);
   assert.equal(third("$n += 1"), false);

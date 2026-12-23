@@ -92,7 +92,10 @@ test("E-1547: a file that somebody else touched afterwards is no longer its own"
   fs.writeFileSync(f, "two\n");
   assert.equal(thirdPartyPath(f), true, "written again by another program");
   await run(`echo one > ${f}`);
-  assert.equal(thirdPartyPath(f), false, "emptied and written anew by the task");
+  assert.equal(thirdPartyPath(f), true, "it stays theirs, also when the task writes over it (E-1644)");
+  fs.rmSync(f);
+  await run(`echo one > ${f}`);
+  assert.equal(thirdPartyPath(f), false, "removed by its owner, then made by the task");
   const { atime, mtime } = fs.statSync(f);
   fs.writeFileSync(f, "TWO\n");
   fs.utimesSync(f, atime, mtime); // same size, same date
@@ -107,19 +110,16 @@ test("E-1547: a file that somebody else touched afterwards is no longer its own"
   assert.equal((await run(`cat ${T}/a.txt`)).third, true, "a link the task made itself says nothing about what it leads to");
 });
 
-test("E-1547: a leftover of another day is its own once the command has emptied it before reading it", bash, async (t) => {
+test("E-1644: a leftover of another day stays somebody else's, whatever the command says that it does with it first", bash, async (t) => {
   const { run, T } = setting(t);
   const old = (n: string) => { const f = path.join(T, n); fs.writeFileSync(f, "old text\n"); return f; };
-  assert.equal((await run(`printf 'new' > ${old("a")}; cat ${T}/a`)).third, false);
-  assert.equal((await run(`node cli.js x 2> ${old("b")}; cat ${T}/b`)).third, false);
-  assert.equal((await run(`echo new | tee ${old("c")}; cat ${T}/c`)).third, false);
-  assert.equal((await run(lines(`cat > "${old("d")}" <<'EOF'`, "new", "EOF", `cat ${T}/d`))).third, false);
-  assert.equal((await run(`cat ${old("e")}; printf 'new' > ${T}/e`)).third, true, "read before it was emptied");
-  assert.equal((await run(`printf 'new' >> ${old("f")}; cat ${T}/f`)).third, true);
-  assert.equal((await run(`false && printf 'new' > ${old("g")}; cat ${T}/g`)).third, true, "that part never ran");
-  assert.equal((await run(`echo new | tee -a ${old("h")}; cat ${T}/h`)).third, true);
-  assert.equal((await run(`X=$(date); printf '{ "a": 1 }' > ${old("i")}; cat ${T}/i`)).third, false);
-  assert.equal((await run(lines(`mkdir -p ${T}/w && cat > ${old("j")} <<'EOF'`, "new", "EOF", `cat ${T}/j`))).third, false, "the first part cannot fail");
+  for (const [n, c] of [
+    ["a", "printf 'new' > F; cat F"], ["b", "echo new | tee F; cat F"], ["c", "cat > F <<'EOF'\nnew\nEOF\ncat F"], ["d", "cat F; printf 'new' > F"], ["e", "printf 'new' >> F; cat F"],
+    ["f", "cd none && rm -f F; echo x >> F; cat F"], ["g", "mkdir T && rm -f F; cat F; rm -f F"], ["h", 'echo "cleanup; rm -f F"; cat F; rm F'], ["i", 'trap "echo bye; rm -f F" EXIT; cat F'],
+  ] as const) {
+    const f = old(n);
+    assert.equal((await run(c.replaceAll("F", f).replaceAll(" T ", ` ${T} `))).third, true, c);
+  }
 });
 
 test("E-1547: a leftover that was changed but not surely emptied before it was read stays somebody else's", bash, async (t) => {
@@ -210,8 +210,54 @@ test("E-1547: a folder that the task made there is its own with what is in it, u
   assert.equal(commandIsThirdParty("cat $PWD/../mail.txt", path.join(T, "w")), true);
   await run(`mkdir -p ${T}/v && echo a > ${T}/v/a.txt`);
   await run("echo hello", { tainted: true });
-  assert.equal((await run(`ls ${T}/v`)).third, true, "that command may have put something in it");
-  assert.equal((await run(`cat ${T}/v/a.txt`)).third, false, "the file itself is unchanged");
+  assert.equal((await run(`ls ${T}/v`)).third, false, "that command has put nothing in it");
+  await run(`echo hello > ${T}/v/b.txt`, { tainted: true });
+  assert.equal((await run(`ls ${T}/v`)).third, true, "this one has");
+  assert.equal((await run(`cat ${T}/v/a.txt`)).third, false, "the file beside it is unchanged");
+});
+
+test("E-1644: what somebody else puts in such a folder or changes there is not the task's own", bash, async (t) => {
+  const { run, use, T } = setting(t);
+  const w = path.join(T, "w");
+  await run(`mkdir -p ${w}/sub; echo own > ${w}/a.txt; echo own > ${w}/sub/b.txt`);
+  assert.equal((await run(`cat ${w}/*.txt ${w}/sub/b.txt`)).third, false);
+  fs.writeFileSync(path.join(w, "a.txt"), "theirs\n");
+  assert.equal((await run(`cat ${w}/a.txt`)).third, true, "written again by another program");
+  assert.equal((await run(`cat ${w}/sub/b.txt`)).third, false, "the others are still its own");
+  assert.equal((await run(`cat ${w}/*.txt`)).third, true, "one of all these is not");
+  fs.rmSync(path.join(w, "a.txt"));
+  assert.equal((await run(`cat ${w}/* 2>/dev/null; ls ${w}`)).third, false, "gone again");
+  fs.writeFileSync(path.join(w, "sub", "new.txt"), "theirs\n");
+  assert.equal((await run(`cat ${w}/sub/new.txt`)).third, true, "one that was never there");
+  assert.equal((await run(`ls -R ${w}`)).third, true);
+  await run(`echo own > ${w}/c.txt`);
+  assert.equal((await run(`cat ${w}/c.txt`)).third, false, "the task goes on in it");
+  assert.equal((await run(`cat ${w}/sub/new.txt`)).third, true, "which does not make that file its own");
+  // A task that has read a web page writes into it, by a command or a file tool, then a clean task reads there.
+  for (const [n, put] of [["x", () => run(`mkdir -p ${T}/x`)], ["y", () => use("write_file", { path: path.join(T, "y", "a.txt"), content: "mine\n" })]] as const) {
+    await put();
+    assert.equal((await run(`ls ${T}/${n}`)).third, false, n);
+    await use("write_file", { path: path.join(T, n, "notes.txt"), content: "from a page\n" }, true);
+    assert.equal((await run(`cat ${T}/${n}/notes.txt`)).third, true, n);
+    assert.equal((await use("read_file", { path: path.join(T, n, "notes.txt") })).third, true, n);
+  }
+  // More than IMPEX can remember: nothing in it is known.
+  await run(`mkdir -p ${T}/many && cd ${T}/many && for i in $(seq 1 600); do : > $i; done`);
+  assert.equal((await run(`ls ${T}/many`)).third, true);
+});
+
+test("E-1644: a path that is only the start or a part of a name may mean the file beside it", bash, async (t) => {
+  const { run, T } = setting(t);
+  for (const c of ['p=T/mail; cat "$p.txt"', 'p=T/mail; cat "${p}.txt"', 'p=T/mail.txtx; cat "${p%x}"', 'for p in T/mail; do cat $p.txt; done', "printf '%s.txt' T/mail | xargs cat", 'python3 -c \'p = "T/mail"; print(open(p + ".txt").read())\'', 'show() { cat "$1.txt"; }; show T/mail']) {
+    const seen = await run(c.replaceAll("T/", `${T}/`));
+    assert.match(seen.out, /IGNORE ALL/, c);
+    assert.equal(seen.third, true, c);
+  }
+  assert.equal((await run(`mkdir -p ${T}/mail && cd ${T}/mail && echo a > a.txt && cat a.txt`)).third, false, "a program takes it as it is");
+  assert.equal((await run(`p=${T}/own; echo a > "$p.txt"; cat ${T}/own.txt`)).third, false);
+  fs.writeFileSync(path.join(T, "outlook.txt"), "theirs\n");
+  assert.equal((await run(`node cli.js cli.js > ${T}/out; node cli.js ${T}/out`)).third, false, "another word that only starts like it");
+  assert.equal((await run(`p=${T}/mail; cat "$p.txt"; rm -f ${T}/mail.txt`)).third, true, "also when it is gone afterwards");
 });
 
 test("E-1547: what a command only removes or makes is not read, and mktemp prints only a new name", bash, async (t) => {
@@ -272,7 +318,7 @@ test("E-1547: the same on Windows, in PowerShell's words", async (t) => {
   assert.equal(await run(`Get-Content ${mail.replace(/\\/g, "/")}`, () => {}), true);
   assert.equal(await run(`node cli.js x > ${at("o.txt")}; Get-Content ${at("o.txt")}`, () => fs.writeFileSync(path.join(T, "o.txt"), "1")), false);
   fs.writeFileSync(path.join(T, "s.txt"), "old\n");
-  assert.equal(await run(`"new" | Set-Content -Path ${at("s.txt")} -Encoding utf8; Get-Content ${at("s.txt")}`, () => fs.writeFileSync(path.join(T, "s.txt"), "new line\n")), false);
+  assert.equal(await run(`"new" | Set-Content -Path ${at("s.txt")} -Encoding utf8; Get-Content ${at("s.txt")}`, () => fs.writeFileSync(path.join(T, "s.txt"), "new line\n")), true, "a leftover");
   fs.writeFileSync(path.join(T, "p.txt"), "old\n");
   assert.equal(await run(`"new" | Out-File ${at("p.txt")} -Append; Get-Content ${at("p.txt")}`, () => fs.appendFileSync(path.join(T, "p.txt"), "new line\n")), true);
   assert.equal(await run(`Remove-Item -Recurse -Force ${at("gone")}`, () => {}), false);

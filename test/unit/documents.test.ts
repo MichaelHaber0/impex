@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { documentTools, parseMarkdown, runs, toDocx } from "../../src/tools/builtin/docs.ts";
 import { unzip } from "../../src/tools/builtin/data.ts";
+import { setOwnPlaces, thirdPartyPath } from "../../src/tools/builtin/trust.ts";
 
 const MD = `# Saunders Wholesale: Price List
 
@@ -77,6 +78,11 @@ test("transcribe_audio: recordings written down with the voice speech-to-text, s
   assert.match(String(await tool.run({ path: "memo.m4a", save_as: "memo.txt" }, ctx)), /^Call Dana about the bamboo order on Monday\.\n\n\(Saved to /);
   assert.equal(got, "audio/mp4");
   assert.equal(fs.readFileSync(path.join(dir, "memo.txt"), "utf8"), "Call Dana about the bamboo order on Monday.\n");
+  setOwnPlaces([dir]);
+  try {
+    assert.equal(thirdPartyPath(path.join(dir, "memo.txt")), true, "the words of whoever speaks there, also when a later task reads them (E-1644)");
+    assert.equal(thirdPartyPath(path.join(dir, "mine.txt")), false);
+  } finally { setOwnPlaces([]); }
   await assert.rejects(tool.run({ path: "notes.docx" }, ctx), /Not a recording/);
   const off = transcribeTool({ workspace: dir, can: () => false, transcribe: async () => "" });
   await assert.rejects(off.run({ path: "memo.m4a" }, ctx), /GROQ_API_KEY/);
