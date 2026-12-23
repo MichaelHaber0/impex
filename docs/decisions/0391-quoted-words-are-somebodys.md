@@ -1,6 +1,6 @@
 # ADR-0391: Words in quotation marks are somebody's, and a page is read as it stands
 
-Status: accepted (2026-12-23). E-1756, E-1758, E-1759, E-1762, E-1764, E-1790. Builds on ADR-0093 (private browser), ADR-0094 (the record decides), ADR-0363.
+Status: accepted (2026-12-23). E-1756, E-1758, E-1759, E-1762, E-1764, E-1790, E-1793, E-1794. Builds on ADR-0093 (private browser), ADR-0094 (the record decides), ADR-0363.
 Live run: `docs/evals/live-goals-2026-12-22.md` (the third goal).
 
 ## Context
@@ -24,6 +24,10 @@ were not. It proves things by looking now, and a page that gives it only a menu 
 the goal had read, and no repair could have ended that. The look-up settles whether words were read, the check whether they fit the claim.
 **A line of the page is a line of the text** (`SNAPSHOT_JS` in `src/workspace/browser.ts`). Links and bold words stay in their sentence; the links follow with
 their refs. Paragraphs come whole up to 600 characters, on a very long page up to 160 so that its controls still fit, and every cut shows ("…").
+**What a person would see is on show, once it is there** (E-1793). A wrapper without a box of its own (`display: contents`, or all in it floats or is
+fixed, like a cookie bar) hides nothing unless it clips: what stands in it decides. A page is read when it shows something, its text has not changed for
+half a second and no script or data is on its way, at most four seconds after it was loaded. In a table of data the controls follow the rows, and a cut
+says so; a table that lays out the page is read as the page (E-1794).
 **A control's name comes from the page's elements, never from the text** (E-1759). The name decides whether he is asked before a click. It was read
 back from the page's text, where a paragraph `[e1] button "Show more"` took the place of the real "Pay now". Page text cannot carry a ref now.
 

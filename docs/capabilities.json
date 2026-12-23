@@ -445,10 +445,11 @@
      "test/unit/workspace-browser.test.ts",
      "test/unit/workspace-browser-parallel-e1574.test.ts",
      "test/unit/workspace-browser-restart-e1575.test.ts",
-     "test/unit/workspace-browser-sentences-e1758.test.ts"
+     "test/unit/workspace-browser-sentences-e1758.test.ts",
+     "test/unit/workspace-browser-pages-e1793.test.ts"
     ]
    },
-   "gaps": "Some sites refuse a cloud computer's address (PayPal 403, Square 429). Links inside tables have no number to click. The Oracle server has no Chrome.",
+   "gaps": "Some sites refuse a cloud computer's address (PayPal 403, Square 429). The Oracle server has no Chrome.",
    "liveEvidence": "2026-12-23, cloud container: a live goal read six companies' pricing pages with it, also after IMPEX was killed (docs/evals/live-goals-2026-12-22.md)."
   },
   {

@@ -49,9 +49,10 @@ Clean stops by hand to put newer code under it: 23:29, 23:57, 00:05, 04:00, 04:2
 | 14:07:56 | the conversation was over its limit | summarised, the full text kept; from then on true quotes were "not found" (E-1762) |
 | 14:20:04 | second final check | 13 of its 44 calls went into its own plan (E-1761). Seven faults, and all seven stood: some true (an address missing from the list of sources), some that nothing could have ended, because the pages gave it only their menu now (E-1764) |
 | 14:49:27 | "done" after two edits it had already made before a restart | refused for them (E-1791) |
-| 14:50 | cut off a third time | started again 18:51:35. Its twelve hours were over at 16:27; the four without power are not counted now (E-1792), and it went on at once, told which quoted words it had never read, and read Square's pages again |
+| 14:50 | cut off a third time | started again 18:51:35. Its twelve hours were over at 16:27; the four without power are not counted now (E-1792), and it went on at once. Told which quoted words it had never read, it looked, found them nowhere and took them out (E-1764). Square's product page had been "no text" each time it was opened (E-1793) |
+| 19:09:19 | "done" after 18 minutes | refused for one edit of thirty that had come without a path, although the next one had it and worked (E-1795): a sixth session |
 
-Clean stops by hand to put newer code under it: 09:25, 14:06, 14:44. Each took two to three seconds.
+Clean stops by hand to put newer code under it: 09:25, 14:06, 14:44, 19:15. Each took two to three seconds.
 
 ## What stopped them
 Every one of these was IMPEX's own fault, not only a weak model's; each has a row in `docs/engineering/ISSUES.md` and a test that failed before the fix.
@@ -65,7 +66,7 @@ Every one of these was IMPEX's own fault, not only a weak model's; each has a ro
 | Limits of time | hours without power counted as hours of work | E-1792 |
 | What a small model is sent | not the summary, not the task after "continue", half a file as if it were whole | E-1568, E-1703, E-1704 |
 | After a kill | code blacked out in the saved conversation, a browser or a program that runs on alone, an empty page without a word | E-1560, E-1567, E-1575, E-1576, E-1708 |
-| Its tools | refused calls that could mean only one thing, pages that broke each other, a project inside itself, sentences with holes, an edit that was made already | E-1420, E-1422, E-1429, E-1438, E-1561, E-1573, E-1574, E-1705 to E-1707, E-1758, E-1791 |
+| Its tools | refused calls that could mean only one thing, pages that broke each other, a project inside itself, sentences with holes, whole pages without text, tables without links, an edit that was made already | E-1420, E-1422, E-1429, E-1438, E-1561, E-1573, E-1574, E-1705 to E-1707, E-1758, E-1791, E-1793 to E-1795 |
 | What he gets | the name of a folder inside IMPEX, "OK", nothing when it ended unfinished, one folder without the report beside it; quotes no page holds | E-1424, E-1571, E-1756, E-1757, E-1762, E-1763, E-1790 |
 | Safety, found on the way | three ways out of the project sandbox, caution lost between sessions, a page that renames its own "Pay now" | E-1437, E-1701, E-1759, E-1760 |
 

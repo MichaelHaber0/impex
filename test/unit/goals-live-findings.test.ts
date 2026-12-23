@@ -120,6 +120,24 @@ test("E-1791: a text that is not there stays an error when the new one is not th
   assert.deepEqual(ws.edit("a.md", "The fee is 2.9% for every card.", "The fee is 3.3% for every card payment on the free plan."), { path: "a.md", replaced: 0 });
 });
 
+// ---------------------------------------------------------------- E-1795: a call refused for a missing field
+
+test("E-1795: a call without a field it needs is put right by the complete one, and by nothing else", async () => {
+  // Live, 19:09 UTC: one edit of thirty came without its path. The next one had it and worked, and the goal's "done" still did not count.
+  const edits = (complete: boolean) => goalKit((ws) => [
+    calls("load_tools", () => ({ group: "workspace" })), calls("workspace_open", () => ({ title: "Fees", objective: "Compare" })),
+    calls("workspace_write", () => ({ workspace: ws(), path: "data.csv", content: "tool,fee\nSquare,2.9%\n" })),
+    calls("workspace_edit", () => ({ workspace: ws(), find: "Square,2.9%", replace: "Square,3.3%" })),
+    ...(complete ? [calls("workspace_edit", () => ({ workspace: ws(), path: "data.csv", find: "2.9%", replace: "3.3%" }))] : []),
+    ...Array.from({ length: 3 }, () => ({ reply: "data.csv has the fee of Square.\nGOAL: done" })),
+  ], "Put the fee of Square into data.csv.");
+  const good = edits(true), g = await good.round();
+  assert.equal(g.status, "done", g.notes);
+  const bad = await edits(false).round();
+  assert.notEqual(bad.status, "done");
+  assert.match(bad.notes ?? "", /workspace_edit failed: Invalid input for workspace_edit: path/);
+});
+
 // ---------------------------------------------------------------- E-1423: a later session speaks for the whole goal
 
 const signal = new AbortController().signal;

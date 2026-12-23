@@ -1,6 +1,6 @@
 # ADR-0363: A long goal keeps its own record, and its checks read that
 
-Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436, E-1568, E-1570, E-1571, E-1763, E-1791, E-1792. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
+Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436, E-1568, E-1570, E-1571, E-1763, E-1791, E-1792, E-1795. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
 its record), ADR-0104 (durable goals), ADR-0182 (a day or more), ADR-0183 (acceptance). Live runs: `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -33,7 +33,7 @@ by its own check, out of sessions or hours, stopped by faults), as "As it is now
 
 **A slip that leaves no doubt is no refusal**: `null` for a field that may be left out, and a project call without a workspace when the task works
 in exactly one (`src/brain/project-in-use.ts`). The record and the answer say which. An edit that is asked for again after a restart and is there
-already succeeds and says so, and a call refused for its path is put right by the next one of its kind (E-1791).
+already succeeds and says so, and a call refused for its path or for a missing field is put right by the next one of its kind (E-1791, E-1795).
 
 **Hours without IMPEX are not hours of work** (E-1792): the goals file is touched once a minute while goals run, and a gap of more than five minutes
 (off, a power cut, a sleeping computer) is taken off the allowance of ADR-0182. Waiting for a free model still counts.

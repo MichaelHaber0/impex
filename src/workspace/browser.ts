@@ -36,6 +36,8 @@ interface Live {
   /** The address of the newest snapshot. */
   at?: string;
   labels: Map<string, string>;
+  /** What the page on show has asked for and not got yet: when it asked, by request. The page itself (`main`), its scripts and its data; not pictures. */
+  asked: Map<string, { at: number; main: boolean }>;
   lastUsed: number;
   downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
 }
@@ -53,7 +55,15 @@ const SNAPSHOT_JS = String.raw`(() => {
   const lines = []; let n = 0, size = 0, long = 600, labels = {}; const MAX = 14000;
   const push = (s) => { if (size < MAX) { lines.push(s); size += s.length + 1; } };
   const say = (s) => push(s.replace(/\[(e\d+)\]/g, '($1)')); // only a control has a ref, whatever the page's own words look like
-  const visible = (el) => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
+  const seen = (el) => getComputedStyle(el).visibility === 'visible';
+  // On show. A wrapper that has no box of its own (display: contents, or all in it floats or is fixed, like a cookie bar) or is itself
+  // not to be seen hides nothing unless it clips: what stands in it decides (E-1793: whole pages were "no text").
+  const visible = (el) => {
+    const s = getComputedStyle(el), r = el.getBoundingClientRect(), wide = r.width >= 1, high = r.height >= 1;
+    if (s.display === 'none' || Number(s.opacity) <= 0.05) return false;
+    if (wide && high && s.visibility === 'visible') return true;
+    return el.hasChildNodes() && !interactive(el) && !/^(?:IFRAME|TABLE|H[1-6])$/.test(el.tagName) && (wide || s.overflowX === 'visible') && (high || s.overflowY === 'visible');
+  };
   const cut = (s, max) => { const t = (s || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; };
   const clean = (s) => cut(s, 160);
   const label = (el) => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || (el.tagName === 'INPUT' ? '' : el.innerText) || el.getAttribute('alt') || el.getAttribute('name') || el.id || '');
@@ -61,7 +71,7 @@ const SNAPSHOT_JS = String.raw`(() => {
   const ref = (el, kind, name) => { const id = 'e' + (++n); refs.set(id, el); labels[id] = name; return '[' + id + '] ' + kind + ' ' + JSON.stringify(name); };
   const nothing = (el) => /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName);
   const INLINE = /^(?:A|ABBR|B|BDI|BDO|BR|CITE|CODE|DATA|DEL|DFN|EM|FONT|I|IMG|INS|KBD|MARK|PICTURE|Q|S|SAMP|SMALL|SPAN|STRIKE|STRONG|SUB|SUP|TIME|TT|U|VAR|WBR)$/;
-  const inline = (el) => nothing(el) || el.tagName === 'svg' || (INLINE.test(el.tagName) && getComputedStyle(el).display.startsWith('inline') && [...el.children].every(inline));
+  const inline = (el) => nothing(el) || el.tagName === 'svg' || (INLINE.test(el.tagName) && /^(?:inline|contents)/.test(getComputedStyle(el).display) && [...el.children].every(inline));
   const control = (el) => {
     const tag = el.tagName, t = tag === 'INPUT' && el.hasAttribute('type') ? el.type : '';
     if (tag === 'A') push(ref(el, 'link', label(el)) + ' -> ' + cut(el.getAttribute('href'), 300));
@@ -77,18 +87,25 @@ const SNAPSHOT_JS = String.raw`(() => {
     if (el.tagName === 'IFRAME') push(ref(el, 'frame', clean(el.title || el.getAttribute('src') || '')));
     else if (interactive(el)) control(el);
     else if (/^H[1-6]$/.test(el.tagName)) { say('#'.repeat(Number(el.tagName[1])) + ' ' + clean(el.innerText)); controlsIn(el); }
-    else if (el.tagName === 'TABLE') say('table: ' + [...el.rows].slice(0, 30).map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')).join(' / '));
+    else if (el.tagName === 'TABLE') table(el);
     else walk(el);
   };
+  // Data: one line of rows, then the controls in them, as after a sentence (E-1794). A table that lays out the page is read as the page.
+  const table = (el) => {
+    const rows = [...el.rows], shown = rows.slice(0, 30), before = n;
+    if (el.querySelector('table') || rows.some((r) => [...r.cells].some((c) => (c.innerText || '').length > 1000))) return walk(el);
+    say('table: ' + shown.map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')).join(' / ') + (rows.length > shown.length ? ' / … ' + (rows.length - shown.length) + ' more rows: web_read with what=tables gives them' : ''));
+    for (const r of shown) { if (n - before >= 40) { push('… more controls in this table: web_read with what=links gives its links'); break; } controlsIn(r); }
+  };
   const walk = (node) => {
-    let line = '', parts = [], said = false; // what stands in one line of the page so far
+    let line = '', parts = [], said = false; const own = seen(node); // what stands in one line of the page so far
     const end = () => {
       if (line.trim() && (said || !parts.length)) { say(cut(line, long)); parts.forEach(controlsIn); } else parts.forEach(one);
       line = ''; parts = []; said = false;
     };
     for (const c of node.childNodes) {
       if (size >= MAX) return;
-      if (c.nodeType === 3) { line += c.textContent; said = said || spoken(c.textContent); continue; }
+      if (c.nodeType === 3) { if (own) { line += c.textContent; said = said || spoken(c.textContent); } continue; }
       if (c.nodeType !== 1 || nothing(c)) continue;
       if (c.tagName === 'BR') { line += ' '; continue; }
       if (!visible(c)) continue;
@@ -104,6 +121,9 @@ const SNAPSHOT_JS = String.raw`(() => {
   if (size >= MAX) read(160); // a long page: more of its lines, and its controls, in place of whole paragraphs
   return { url: location.href, title: document.title, text: lines.join('\n'), refs: n, labels, ...(size >= MAX ? { cut: true } : {}) };
 })()`;
+
+/** Is it loaded, and how much text does it show; a picture or a file has none to wait for. */
+const STANDS_JS = "({ state: document.readyState, size: document.body && /html/.test(document.contentType) ? document.body.innerText.trim().length : 1 })";
 
 export class BrowserError extends Error {}
 
@@ -207,7 +227,7 @@ export class WorkspaceBrowsers {
     fs.mkdirSync(dlDir, { recursive: true });
     await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
     const page = await this.firstPage(port);
-    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), lastUsed: Date.now(), downloads };
+    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), asked: new Map(), lastUsed: Date.now(), downloads };
     this.listenDownloads(live);
     await this.prepare(live);
     this.live.set(ws.dir, live);
@@ -256,6 +276,13 @@ export class WorkspaceBrowsers {
   }
 
   private async prepare(l: Live): Promise<void> {
+    const asked = l.asked = new Map<string, { at: number; main: boolean }>(); // a tab's own
+    l.page.on((method, p) => {
+      if (method === "Network.requestWillBeSent") {
+        const main = p.type === "Document" && p.frameId === l.pageId;
+        if (main || /^(?:Script|Fetch|XHR)$/.test(p.type)) asked.set(p.requestId, { at: Date.now(), main });
+      } else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") asked.delete(p.requestId);
+    });
     await l.page.send("Page.enable");
     await l.page.send("Network.enable");
     await l.page.send("Network.setBypassServiceWorker", { bypass: true });
@@ -322,15 +349,22 @@ export class WorkspaceBrowsers {
     return r.result.value as T;
   }
 
+  /**
+   * Waits until the page is there and stands still (E-1793). "Loaded" is not enough: a page may hide itself for a second while it compares two
+   * versions of itself, and an application writes its text after that, often with data it has to fetch first. So it is read when it shows
+   * something, its text has not changed for half a second, and no script or data is on its way; at most four seconds after it was loaded.
+   */
   private async settle(l: Live, ms = 10_000): Promise<void> {
     const until = Date.now() + ms;
-    await new Promise((r) => setTimeout(r, 150));
-    while (Date.now() < until) {
-      try {
-        const state = await this.evaluate<string>(l, "document.readyState", false);
-        if (state === "complete") return;
-      } catch { /* navigating */ }
-      await new Promise((r) => setTimeout(r, 150));
+    let size = -1, since = 0, loaded = 0;
+    while (Date.now() < until && !l.page.closed) {
+      await new Promise((r) => setTimeout(r, 100));
+      const now = await this.evaluate<{ state: string; size: number }>(l, STANDS_JS, false).catch(() => undefined); // not while it changes to another page
+      const at = Date.now(), asked = [...l.asked.values()];
+      if (now?.state !== "complete" || asked.some((a) => a.main)) { loaded = 0; continue; }
+      loaded ||= at;
+      if (now.size !== size || asked.some((a) => at - a.at < 3000)) { size = now.size; since = at; } // one that takes longer is a line kept open
+      if (at - loaded >= 4000 || (size !== 0 && at - since >= 500)) return;
     }
   }
 
