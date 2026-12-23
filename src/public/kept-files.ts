@@ -3,7 +3,7 @@
 // the text is kept the way messages are (sealed, counted, exported, deleted with the chat) and the model opens it again
 // with read_file. It is still somebody else's text: wrapped as untrusted, and the turn that reads it is tainted.
 import { z } from "zod";
-import { fitting, fold, holds, wordsIn } from "../shared/passages.ts";
+import { fitting, fold, wordsIn } from "../shared/passages.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import type { KeptFile, Tenant } from "./tenant-store.ts";
@@ -35,12 +35,6 @@ export function pageParts(text: string, find: string, max: number, share: number
   const beginning = cut.slice(0, at > cut.length / 2 ? at + 1 : cut.length), more = fitting(text.slice(beginning.length), find, max - beginning.length);
   return more ? `${beginning}${more}` : `${text.slice(0, max - 5)}\n[…]`;
 }
-/** The lines that hold two of the words, or the only one. */
-export function linesWith(lines: readonly string[], find: string): string[] {
-  const has = wordsIn(find).map(holds), need = Math.min(2, has.length);
-  return has.length ? lines.filter((l) => { const line = fold(l); return has.filter((h) => h(line)).length >= need; }) : [];
-}
-
 /** One part of a long file, for reading on. */
 function partOf(text: string, part: number): string {
   const all = Math.ceil(text.length / READ_CHARS);
