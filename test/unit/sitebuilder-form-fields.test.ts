@@ -134,6 +134,21 @@ test("E-1404: site_check fills in every kind of field by itself and sends the fo
   void out;
 });
 
+test("E-1404: a form in the model's own markup, without a class anywhere, passes the check: its buttons are big enough, a dialog's close button is no form to fill in", { skip: chrome ? false : "no browser here", timeout: 120_000 }, async () => {
+  const k = kit(), field = (id: string, label: string, type = "text") => `<label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" required>`;
+  const html = `<form action="mailto:book@casalumbre.test" method="post">${field("who", "Your name")}${field("mail", "Your email", "email")}<button>Send</button></form>
+    <button type="button" popovertarget="rye">?</button><div id="rye" popover>Rye is a grain.</div>
+    <button type="button" command="show-modal" commandfor="sizes">Sizes</button><dialog id="sizes"><p>Small and large.</p><form method="dialog"><button>Close</button></form></dialog>
+    <details><summary>Delivery</summary><p>Every day.</p></details>`;
+  const second = `<form action="mailto:book@casalumbre.test" method="post">${field("week", "Which week?")}<input type="submit" value="Go"></form>`;
+  const built = await k.call("site_build", { spec: { name: "Casa Lumbre", contact: { email: "book@casalumbre.test", source: "owner" }, pages: [{ slug: "", title: "Order", description: "Order bread for tomorrow from the oven of Casa Lumbre, by the harbour.",
+    sections: [{ type: "html", title: "Order bread", html }, { type: "html", title: "Order by the week", html: second }] }] } });
+  assert.equal(built.failed, false, built.text);
+  const checked = await k.call("site_check", { viewports: ["mobile", "desktop"] });
+  assert.match(checked.text, /0 blocker, 0 major/, checked.text);
+  assert.doesNotMatch(checked.text, /target-small|target-tight|contrast/);
+});
+
 test("E-1413: addresses nobody set up are recognised, and an address somebody could have set up is not", () => {
   for (const url of ["https://formspree.io/f/sample-endpoint", "https://formspree.io/f/your-form-id", "https://formspree.io/f/YOUR_FORM_ID", "https://formspree.io/f/xxxxxxxx", "https://formspree.io/f/placeholder", "https://formspree.io/f/example",
     "https://formspree.io/f/{form_id}", "https://formspree.io/", "https://formspree.io/f/", "https://example.com/api/contact", "https://api.example.org/forms", "https://northfield.example/contact", "https://getform.io/f/your-unique-id", "https://formsubmit.co/your@email.com", "https://formsubmit.co/hello@example.com",

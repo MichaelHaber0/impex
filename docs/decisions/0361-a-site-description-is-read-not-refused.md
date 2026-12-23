@@ -1,6 +1,7 @@
 # ADR-0361: A site description is read as it was meant, kept, and corrected place by place
 
-Status: accepted (2026-12-23). E-1403 to E-1406, E-1413, E-1414. Replaces the rule of E-1296 that nothing is dropped or guessed.
+Status: accepted (2026-12-23). E-1403 to E-1406, E-1413, E-1414, E-1416, E-1418. Replaces the rule of E-1296 that nothing is dropped
+or guessed.
 
 ## Context
 Free models name the right thing with another word: a button as `{ text, url }`, a list called `questions`, a colour in words. Five
@@ -8,21 +9,33 @@ of six descriptions in one real run were refused over that, and each refusal cos
 two minutes), often with other parts changed on the way. Small models also resend a refused description unchanged.
 
 ## Decision
-- `readSpec` (`sitebuilder/spec-read.ts`) puts what has one clear meaning into the schema's form. What the builder cannot use is
-  left out and **named** in the answer, in a refusal too. A picture is completed from its file; one that is not there is left out.
-- Refused is only what the model has to settle: a missing fact or word, unsafe markup, a link to nowhere, a made-up detail next to
-  a real address, another site's name in the same folder.
-- A refused description is kept per conversation (memory only), a built one in `.site/spec.json`. `site_build` with `fix` changes
-  only the places it names (`[{ "at": "pages.1.sections.0.title", "value": "…" }]`; no value removes, `+` adds); nothing is changed by
-  halves, and a place that does not exist is answered with what is there. The rename guard (E-1286) and the lost-page warning stay.
-- Facts: contact details nobody vouches for, and a form no address stands behind, are shown as sample content; that mark is decided
-  again at every build, so it goes when the real address comes. A business the owner never named is an example on every page.
-  Prices, people, figures and founding years that are not in the owner's words (`facts.ts`; the conversation and IMPEX's notes about
-  them, only compared, never written to the site) are listed for the owner. `source: "owner"` from a model is not proof.
+- **Read.** `readSpec` (`sitebuilder/spec-read.ts`) puts what has one clear meaning into the schema's form: other field names, lists
+  given as objects, hours, prices with sizes, a look in words, text given as JSON. What the builder cannot use is left out and
+  **named** in the answer, in a refusal too. A picture is completed from its file; one that is not there is left out.
+- **Markup** is tidied the way a browser would read it (`markup.ts`): parts of a whole document, closing tags too many or too few and
+  a cut-off end stay inside their section; markup that is right is not touched. Scripts, `on…` attributes and script addresses are
+  refused. An address that ends up in a header or a robots file is one plain https address or left out.
+- **Refused** is only what the model has to settle: a missing fact or word, text nobody wrote ("Lorem ipsum", "Your text here"),
+  unsafe markup, a link to nowhere, a made-up detail next to a real address, another site's name in the same folder.
+- **Kept.** A refused description is kept per conversation and site (memory only), a built one in `.site/spec.json`. `site_build` with
+  `fix` changes only the places it names (`[{ "at": "pages.1.sections.0.title", "value": "…" }]`; no value removes, `+` adds). All of
+  it or nothing: a place that does not exist is answered with what is there. Parts of a description without pages are merged into
+  the site at hand. A description never changes a site of another name (E-1286, E-1418), and a page somebody rewrote by hand is
+  copied to `.site/edited/` before it is generated anew.
+- **Facts.** `facts.ts` compares names, prices, people, figures, years, ratings, licence numbers, hours, contact details and the
+  addresses of forms with the owner's words (this task, the conversation, IMPEX's notes; only compared, never written to the site).
+  What is not there is listed for the owner. `source: "owner"` from a model is no proof, and his own words win over what the model
+  calls the source. Contact details nobody vouches for, a form no address stands behind and an open fact ("Price: TBD") are shown as
+  sample content; that is decided again at every build. A business the owner never named is an example on every page.
+- **Forms.** A request that names a form ("a wholesale inquiry form") gets that form offered with fitting fields, read from what the
+  form is for; "no booking form" is respected.
+- **Record.** Each build and check adds short `record` lines (what is not ready, what was not tested, a digest of the files). They, not
+  the model's answer, decide what is said at the end and whether a check still holds after a change (ADR-0094).
 
 ## Limits
 - What the owner said in an earlier conversation counts only as far as IMPEX noted it. A fact in other words can be listed although
   the owner gave it: a line to confirm, never a refusal.
 - A made-up form address at a real service cannot be told from a real one by looking: the check says that nobody has seen a message
-  arrive.
+  arrive. A script that cancels the form, calls only a counter and says thank you still counts as sent.
+- Two of 12,000 random pieces of broken markup (formatting tags in a table but outside its cells) still move the next section.
 - A correction under another name for a field ("heading" for "title") adds a field the builder does not know; the answer names it.

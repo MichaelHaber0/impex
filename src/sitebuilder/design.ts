@@ -302,6 +302,9 @@ input,select,textarea{font:inherit;color:var(--text);background:var(--surface);b
 textarea{min-height:9rem;resize:vertical}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline-offset:1px}
 input[type=checkbox],input[type=radio]{width:1.4rem;min-height:1.4rem;height:1.4rem;accent-color:var(--brand)}
+button:where(:not(.btn,.menu-toggle)),input:where([type=submit],[type=button],[type=reset]){width:auto;min-height:44px;min-width:44px;padding:0 .8rem;border:1.5px solid var(--muted);border-radius:calc(var(--radius) * .7);background:var(--surface);color:var(--text);font:600 1rem/1.2 var(--font-body);cursor:pointer}
+form button:where(:not([type=button],[type=reset],.btn,.menu-toggle)),input:where([type=submit]){min-height:48px;padding:0 var(--s5);border-color:var(--brand);background:var(--brand);color:var(--on-brand)}
+summary{min-height:44px;padding:var(--s2) 0;cursor:pointer}
 .check{display:flex;gap:var(--s3);align-items:center;min-height:44px}
 .check input{flex:none}
 .check label{font-weight:400;flex:1}

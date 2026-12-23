@@ -249,9 +249,10 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     for (const b of byTag(doc, "button")) if (!nameOf(b)) here({ id: "button-name", severity: "major", category: "a11y", message: "A button has no text or label.", where: describe(b), fix: "Add text or aria-label." });
     for (const f of byTag(doc, "form")) {
       // A search box is not a form to fill in: role=search, or a form whose only field is a search input (a real form with one extra search input is still a form).
-      const fields = byAll(f).filter((c) => (c.tag === "input" && !/^(?:hidden|submit|button)$/i.test(c.attrs.type ?? "")) || c.tag === "textarea" || c.tag === "select");
+      const fields = byAll(f).filter((c) => (c.tag === "input" && !/^(?:hidden|submit|button|reset|image)$/i.test(c.attrs.type ?? "")) || c.tag === "textarea" || c.tag === "select");
       const isSearch = f.attrs.role === "search" || (fields.length === 1 && fields[0]!.tag === "input" && (fields[0]!.attrs.type ?? "").toLowerCase() === "search");
-      if (!isSearch) (f.attrs["data-impex-form"] === "contact" ? readyForms : formPages).add(page);
+      // One without a field (the button that closes a dialog) has nothing to fill in: the crawl presses its button (E-1404).
+      if (!isSearch && fields.length) (f.attrs["data-impex-form"] === "contact" ? readyForms : formPages).add(page);
       // The page's main form is the one with the most fields, not a newsletter box above it.
       if (!isSearch && fields.length > (mostFields.get(page) ?? 0)) { const flow = formFlow(doc, f, page); if (flow) { flowFor.set(page, flow); mostFields.set(page, fields.length); } }
       const action = f.attrs.action;

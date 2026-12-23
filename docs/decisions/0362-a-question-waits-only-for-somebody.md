@@ -13,7 +13,10 @@ chat started a second task instead of answering.
 - "Nobody can answer now" comes at once, with what to do instead (choose, go on, mark what only the owner knows as an example, say so
   at the end), when the task was started without a way to ask, when no window is open (none seen for 90 s) and no phone channel took
   the message, or when the owner already left a question of the same task unanswered.
-- A control word (`/stop`, `/halt`) ends the wait without counting as an answer. "No" to "press Done" is told as not done.
+- What counts as the answer is what the owner wrote after the question was shown. A command (`/stop`, `/halt`) ends the wait and is no
+  answer. Asked for a moment ("give me an hour"), the question waits longer. A file is an answer: the task gets its place. A "yes"
+  written before the question reached the phone does not answer it, and "no" to "press Done" is told as not done. A question that
+  could not be sent is not waited for.
 
 ## Limits
 - With a window open and nobody in front of it, the first question still waits its 15 minutes; the second does not.
