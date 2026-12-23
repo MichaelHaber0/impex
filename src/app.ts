@@ -90,6 +90,7 @@ import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
 import { ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION, adapterTools, createAdapterStore } from "./capabilities/adapters.ts";
 import { capabilityEntries, describeRoute, routeFor } from "./capabilities/registry.ts";
+import { KNOWN_SERVICES, namesService } from "./connections/known.ts";
 import { categoryOf, createStrategyLedger, type Category } from "./strategy/ledger.ts";
 import { selfStatusTool } from "./self/status.ts";
 import { checkHealth, healthText } from "./automations/health.ts";
@@ -1848,7 +1849,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // The closest tools for a job and what to do when none fits (ADR-0250); the registry is read at the time of the question.
     find: (need) => {
       const entries = [...capabilityEntries(app.tools.manifest(), strategy.reliability), ...(adapterStore?.entries() ?? [])];
-      const connectable = app.connections.list().map((c) => ({ name: c.name, description: `${c.title} ${c.about}`, status: c.status }));
+      const have = app.connections.list();
+      const connectable = [
+        ...have.map((c) => ({ name: c.name, title: c.title, description: `${c.title} ${c.about}`, status: c.status as string, named: namesService(need, KNOWN_SERVICES.find((k) => k.id === c.name)?.names ?? [c.name, c.title.toLowerCase()]) })),
+        ...KNOWN_SERVICES.filter((k) => !have.some((c) => c.name === k.id)).map((k) => ({ name: k.id, title: k.title, description: k.about, status: "known", named: namesService(need, k.names) })),
+      ];
       return describeRoute(need, routeFor(need, entries, connectable, Boolean(adapterStore)));
     },
     strategy: (about) => strategy.report(about),
