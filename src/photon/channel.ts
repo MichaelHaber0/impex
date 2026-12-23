@@ -175,7 +175,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     if (on === phoneTools) return;
     phoneTools = on;
     if (!on) return app.tools.remove(IPHONE_TOOLS);
-    app.tools.add(iphoneTools({ link: phone, contact: app.contactNamed }));
+    app.tools.add(iphoneTools({ link: phone, contact: app.contactNamed, confirmed: app.contactPhoneConfirmed }));
     app.tools.describeGroup(IPHONE_GROUP, IPHONE_DESCRIPTION);
   }
   // The one gate for any file IMPEX hands to the owner, whether it came with a reply or from a finished goal.

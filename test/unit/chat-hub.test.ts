@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createChatHub, splitMessage } from "../../src/chat/hub.ts";
+import { checkTool } from "../../src/governor.ts";
 import type { ApprovalRequest } from "../../src/orchestrator.ts";
 import { testApp } from "./helpers.ts";
 
@@ -45,6 +46,24 @@ test("an approval that times out does not swallow the answer to the next one", a
   assert.match(sent[1]!, /second_tool/);
   hub.onMessage(1, "yes");
   assert.equal(await second, true);
+});
+
+test("a question in a chat says why it is asked, unless the risk it shows is the whole reason (E-1485)", async () => {
+  const { hub, sent } = setup();
+  const reasonOf = (more: object, ctx: object) => {
+    const v = checkTool({ name: "pay_bill", risk: "consequential", ...more }, new Set(), { input: { to: "x" }, ...ctx });
+    return v.decision === "ask" ? v.reason : assert.fail("it should ask");
+  };
+  const ask = async (reason: string) => {
+    const answer = hub.askApproval(1, { ...req("pay_bill"), input: { to: "x" }, reason });
+    await tick();
+    hub.onMessage(1, "yes");
+    await answer;
+    return sent.at(-1)!;
+  };
+  assert.equal(await ask(reasonOf({}, {})), 'IMPEX wants to run pay_bill (consequential):\n{"to":"x"}\nReply yes or no.');
+  assert.equal(await ask(reasonOf({ mustAsk: () => "This can move money." }, { autonomy: "full" })), 'IMPEX wants to run pay_bill (consequential):\n{"to":"x"}\nWhy it asks: This can move money.\nReply yes or no.');
+  assert.match(await ask(reasonOf({ askWhenTainted: () => true }, { tainted: true, autonomy: "auto" })), /Why it asks: pay_bill would send data to a place chosen after reading untrusted content/);
 });
 
 test("approvals in different chats do not wait for each other", async () => {

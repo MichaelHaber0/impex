@@ -46,5 +46,5 @@ through, and a name he wrote ("email Bob") bound to whatever address a mail chos
 ## Limits (E-907)
 A memory note the model saved in an earlier conversation still makes an address known once the call that wrote it has left
 the history. Addresses split across a line or written "bob @ x.com" and internationalized addresses are refused. Phone
-numbers are not checked. A name that is not a contact binds to any address that holds the name (as before). All mocked:
+numbers are marked and asked about where a text goes to a contact (E-1205, ADR-0316), and not checked elsewhere. A name that is not a contact binds to any address that holds the name (as before). All mocked:
 scripted models and fake mail tools; nothing live.

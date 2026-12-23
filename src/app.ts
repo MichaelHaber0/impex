@@ -180,6 +180,8 @@ export interface App {
   imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
   /** A saved contact by name, email or id: who a text from his iPhone goes to (ADR-0316). */
   contactNamed(name: string): Contact | undefined;
+  /** He said yes to a text to this number of a contact, which came from outside text (E-1205). */
+  contactPhoneConfirmed(id: string, number: string): void;
   /** The record and review of Michael's own conversations (ADR-0185); absent when IMPEX_SESSION_LOG is off. */
   sessionLog?: SessionLog;
   /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
@@ -1715,7 +1717,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
-    mailAccounts, processes, contactNamed: (name) => contacts.resolve(name),
+    mailAccounts, processes, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
     get gmail() {

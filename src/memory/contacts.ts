@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { sameNumber, writtenNumber } from "../shared/phone-number.ts";
 
 export interface Contact {
   id: string;
@@ -25,6 +26,8 @@ export interface Contact {
    * Bob") never binds to one of these; one stays here until a task of his that read nothing from outside saves it again.
    */
   outsideEmails?: string[];
+  /** The same for phone numbers (E-1205): a text to one of these asks him first and shows the number. */
+  outsidePhones?: string[];
   links: Array<{ id: string; relation: string }>;
   lastContact?: { at: string; how: string; about: string };
   createdAt: string;
@@ -40,9 +43,9 @@ export interface ContactInput {
   role?: string;
   tags?: string[];
   note?: string;
-  /** Saved by a task that had read outside text (E-131): its new addresses and its note are marked as from outside. */
+  /** Saved by a task that had read outside text (E-131): its new addresses, phone numbers and its note are marked as from outside. */
   outside?: boolean;
-  /** Addresses his own words give in this task: only these lose an outside mark when saved again. Unset: all given. */
+  /** Addresses and phone numbers his own words give in this task: only these lose an outside mark when saved again. Unset: all given. */
   confirmed?: string[];
 }
 
@@ -54,6 +57,8 @@ export interface ContactStore {
   upsert(input: ContactInput): { contact: Contact; created: boolean };
   note(id: string, text: string, contact?: { how: string; about: string }, outside?: boolean): Contact;
   link(a: string, b: string, relation: string): void;
+  /** He said yes to this number: it loses its outside mark. */
+  confirmPhone(id: string, number: string): void;
   remove(id: string): boolean;
 }
 
@@ -64,6 +69,7 @@ const NOTES_MAX = 40;
 const low = (s: string) => s.trim().toLowerCase();
 /** Each value once (case and spaces ignored), in the form first seen. */
 const uniq = (xs: string[]) => { const m = new Map<string, string>(); for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!m.has(low(x))) m.set(low(x), x); return [...m.values()]; };
+const holds = (numbers: readonly string[] | undefined, n: string) => (numbers ?? []).some((x) => sameNumber(x, n));
 
 export function createContactStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): ContactStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -117,7 +123,13 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       const marked = i.outside ? uniq([...(c.outsideEmails ?? []), ...fresh]) : (c.outsideEmails ?? []).filter((x) => !mine.some((e) => low(e) === low(x)));
       if (marked.length) c.outsideEmails = marked; else delete c.outsideEmails;
       c.emails = uniq([...c.emails, ...given]);
-      c.phones = uniq([...c.phones, ...(i.phones ?? [])]);
+      // Phone numbers likewise, except that one his own words give is his in a task that has read outside text too.
+      const numbers = uniq(i.phones ?? []).filter((n, at, all) => !holds(all.slice(0, at), n));
+      const his = i.confirmed ? numbers.filter((n) => holds(i.confirmed, n)) : i.outside ? [] : numbers;
+      const added = numbers.filter((n) => !holds(c.phones, n));
+      const foreign = [...(c.outsidePhones ?? []), ...(i.outside ? added : [])].filter((n) => !holds(his, n));
+      if (foreign.length) c.outsidePhones = foreign; else delete c.outsidePhones;
+      c.phones = uniq([...c.phones, ...added]);
       c.tags = uniq([...c.tags, ...(i.tags ?? [])]);
       if (i.company) c.company = i.company.trim();
       if (i.role) c.role = i.role.trim();
@@ -151,6 +163,14 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       if (!y.links.some((l) => l.id === a)) { y.links.push({ id: a, relation: `(${relation}) of` }); touch(y); }
       save();
     },
+    confirmPhone(id, number) {
+      const c = contacts.find((x) => x.id === id);
+      if (!c || !holds(c.outsidePhones, number)) return;
+      const left = c.outsidePhones!.filter((n) => !sameNumber(n, number));
+      if (left.length) c.outsidePhones = left; else delete c.outsidePhones;
+      touch(c);
+      save();
+    },
     remove(id) {
       const before = contacts.length;
       contacts = contacts.filter((c) => c.id !== id);
@@ -166,9 +186,10 @@ export function createContactStore(file: string, now: () => number = Date.now, w
 /** One contact, for the model: who, how to reach, links by name, the last contact and the latest notes. */
 export function describeContact(c: Contact, all: Contact[]): string {
   const name = (id: string) => all.find((x) => x.id === id)?.name ?? id;
+  const mark = (value: string, outside: boolean) => (outside ? `${value} (from outside text, not confirmed by Michael)` : value);
   return [
     `[${c.id}] ${c.name} (${c.kind}${c.role ? `, ${c.role}` : ""}${c.company && c.kind === "person" ? ` at ${c.company}` : ""})`,
-    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => ((c.outsideEmails ?? []).some((x) => low(x) === low(e)) ? `${e} (from outside text, not confirmed by Michael)` : e)), ...c.phones].join(", ")}` : "",
+    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => mark(e, (c.outsideEmails ?? []).some((x) => low(x) === low(e)))), ...c.phones.map((n) => mark(n, holds(c.outsidePhones, n)))].join(", ")}` : "",
     c.tags.length ? `  tags: ${c.tags.join(", ")}` : "",
     c.links.length ? `  links: ${c.links.map((l) => `${l.relation} ${name(l.id)}`).join("; ")}` : "",
     c.lastContact ? `  last contact: ${c.lastContact.at.slice(0, 10)} by ${c.lastContact.how}: ${c.lastContact.about}` : "",
@@ -200,9 +221,12 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     privateOutput: true,
     input: saveInput,
     async run(i, ctx) {
-      // A mark from outside text goes only when his own words in this task give the address (review 2026-12-16).
+      // A mark from outside text goes only when his own words in this task give the address or number (review 2026-12-16).
       const origin = currentTaskOrigin();
-      const confirmed = origin ? (i.emails ?? []).filter((e) => origin.said.some((t) => t.toLowerCase().includes(e.trim().toLowerCase()))) : undefined;
+      const confirmed = origin ? [
+        ...(i.emails ?? []).filter((e) => origin.said.some((t) => t.toLowerCase().includes(e.trim().toLowerCase()))),
+        ...(i.phones ?? []).filter((n) => writtenNumber(n, origin.said)),
+      ] : undefined;
       const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}) });
       return `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`;
     },
