@@ -80,7 +80,8 @@ async function answering(ws: Workspace): Promise<boolean> {
 test("E-1575: after IMPEX was killed, its project opens pages again, and nothing of the old browser stays", { skip, timeout: 120_000 }, async () => {
   const { root, ws } = project();
   await killedWhileBrowsing(root, ws.id);
-  assert.equal(await answering(ws), true, "the killed IMPEX left its browser running");
+  // On Windows it ends with IMPEX: Node starts a program there in a job that closes with it. Everything after this holds there too.
+  if (process.platform !== "win32") assert.equal(await answering(ws), true, "the killed IMPEX left its browser running");
   const next = impex(root);
   // What the goal does next: it reads the page it had open.
   const read = await next.use("web_read", { workspace: ws.id, what: "text" });

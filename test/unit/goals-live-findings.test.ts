@@ -11,6 +11,7 @@ import { unsettledActions } from "../../src/brain/evidence.ts";
 import { goalPrompt, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
 import { MAX_AUDITS } from "../../src/goals/acceptance.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { RESTARTING } from "../../src/shared/stopping.ts";
 import { codeTools } from "../../src/tools/builtin/code.ts";
 import { fetchUrl } from "../../src/tools/builtin/fetch-url.ts";
 import { pcTools } from "../../src/tools/builtin/pc.ts";
@@ -456,4 +457,38 @@ test("E-1577: a goal that wants to read an address it made up after outside text
   const seen = pageStub(chat.app);
   await chat.app.orchestrator.handle(chat.app.orchestrator.createSession(), "Compare the prices of coffee makers.", { approve: async (req) => { asked.push(req.tool); return true; } });
   assert.deepEqual([asked, seen], [["fetch_url"], ["https://coffee.test/prices", "https://coffee.test/prices?currency=USD"]]);
+});
+
+// ---------------------------------------------------------------- E-1579: a stop while a question to him is open
+
+const sendNote: Tool<{ text: string }> = {
+  name: "send_note", description: "Send a note.", risk: "consequential", input: z.object({ text: z.string() }).strict(),
+  run: () => Promise.resolve({ text: "Sent." }),
+};
+
+test("E-1579: a stop ends a goal's session at once, also while it waits for his yes, and the question goes with it", async () => {
+  // Live: SIGTERM did nothing for minutes, because the session sat in a question that nobody answered. The service manager then
+  // kills IMPEX hard after 90 seconds, in the middle of whatever else it does.
+  const k = goalKit(() => [calls("send_note", () => ({ text: "Hello" })), { reply: "I asked.\nGOAL: continue" }], "Send the note.");
+  k.app.tools.add([sendNote as Tool]);
+  const stop = new AbortController();
+  const round = runGoalRound(k.app, k.goal(), { signal: stop.signal, restMs: 0, approve: (_goal, req) => k.app.askMichael(req, "a goal") });
+  while (!k.app.approvals.list().length) await new Promise((r) => setTimeout(r, 5));
+  stop.abort(RESTARTING);
+  const ended = await Promise.race([round.then(() => "ended"), new Promise((r) => setTimeout(() => r("still waiting"), 2000))]);
+  assert.deepEqual([ended, k.app.approvals.list().length], ["ended", 0]);
+  assert.deepEqual([k.goal().status, k.goal().errors, k.goal().rounds], ["active", 0, 0]); // cut off, to go on after the restart
+});
+
+test("E-1700: a second question of the same goal is announced too, not dropped as a repeat of the first", async () => {
+  // Live: a goal asked at 04:31 and again at 04:50. The second one was "a duplicate", so it waited ten minutes and nobody had been told.
+  const t = testApp({}), told: string[] = [];
+  t.app.notifier.addChannel({ name: "phone", priority: 1, kind: "push", send: async (text) => { told.push(text); } });
+  for (let i = 0; i < 2; i++) {
+    const answer = t.app.askMichael({ tool: "send_note", input: { text: String(i) }, risk: "consequential", reason: "It sends something." }, "goal \"Course\"");
+    await new Promise((r) => setTimeout(r, 20));
+    t.app.approvals.answer(t.app.approvals.list()[0]!.id, false);
+    assert.equal(await answer, false);
+  }
+  assert.equal(told.length, 2);
 });

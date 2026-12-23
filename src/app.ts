@@ -1,5 +1,6 @@
 // Composition root: the only module that knows about concrete providers.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -804,8 +805,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
     if (notifier.canAsk()) return notifier.ask(req, context);
     // No phone channel can ask: the question waits in the chat window, and a notification says so.
-    void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
-    return approvals.ask("background", req, { context });
+    // Every question is news, also when it reads like the one before it (E-1700).
+    void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval", category: "approval", key: `approval:${randomUUID()}` });
+    return approvals.ask("background", req, { context, ...(req.signal ? { signal: req.signal } : {}) });
   };
   // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
   const pcControl = process.env.IMPEX_PC_TOKEN?.trim()

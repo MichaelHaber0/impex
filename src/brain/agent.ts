@@ -28,6 +28,7 @@ import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
 import { ProjectInUse } from "./project-in-use.ts";
+import { unlessStopped } from "../shared/sleep.ts";
 import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
@@ -58,6 +59,8 @@ export interface ApprovalRequest {
   input: unknown;
   risk: Risk;
   reason: string;
+  /** Aborted when the task ends before he answered: nobody waits for the answer any more. */
+  signal?: AbortSignal;
 }
 
 export interface StepRecord {
@@ -1574,7 +1577,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
-            approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason });
+            // A stop does not wait for his answer: a goal's question may stay open for ten minutes (E-1579).
+            approved = await unlessStopped(opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, signal }), signal);
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
