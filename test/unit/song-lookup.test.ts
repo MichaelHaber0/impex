@@ -145,9 +145,9 @@ test("a next line that is only sounds, or the same words again, is read together
   const words = "Down in the valley, the valley so low\nOoh-ooh, ooh, yeah\nHang your head over, hear the wind blow\nHear the wind blow, dear, hear the wind blow\nHear the wind blow, dear, hear the wind blow\nHang your head over, hear the wind blow\nLa la la la\nRoses love sunshine, violets love dew\nAngels in heaven know I love you";
   const services = musicServices({ songs: [{ title: "Down in the Valley", artist: "The Hills", year: 1980, words, texts: 4 }] });
   const tool = songTool(new SongDesk());
-  assert.match((await run(tool, services, { words: "down in the valley the valley so low", want: "next" })).answer!, /^That's “Down in the Valley” by The Hills\. It goes on: “Ooh-ooh, ooh, yeah” “Hang your head over, hear the wind blow”\n/);
+  assert.match((await run(tool, services, { words: "down in the valley the valley so low", want: "next" })).answer!, /^That's “Down in the Valley” by The Hills\. It goes on: “Ooh-ooh, ooh, yeah\nHang your head over, hear the wind blow”\n/);
   assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “Hear the wind blow, dear, hear the wind blow”");
-  assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “Hear the wind blow, dear, hear the wind blow” “Hang your head over, hear the wind blow”");
+  assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “Hear the wind blow, dear, hear the wind blow\nHang your head over, hear the wind blow”");
   // Six lines are the most, whatever they are.
   assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “La la la la”");
   assert.match((await run(tool, services, { then: "next_line" })).answer!, /^That's as much of/);
@@ -247,10 +247,10 @@ test("a song asked for by its title is opened at its first line, also when the t
     assert.doesNotMatch(r.answer!, /Hang your head/);
   }
   // The rest of a line that is also the title is still the rest of that line.
-  assert.match((await run(songTool(new SongDesk()), services, { words: "down in the valley", want: "next" })).answer!, /It goes on: “the valley so low” “Hang your head over, hear the wind blow”/);
+  assert.match((await run(songTool(new SongDesk()), services, { words: "down in the valley", want: "next" })).answer!, /It goes on: “the valley so low\nHang your head over, hear the wind blow”/);
   // An opening line that only says the title again says nothing: the one after it comes with it.
   const ball = musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }] });
-  assert.match((await run(songTool(new SongDesk()), ball, { words: "take me out to the ballgame", want: "lyrics" })).answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It opens with “Take me out to the ball game” “Take me out with the crowd”\./);
+  assert.match((await run(songTool(new SongDesk()), ball, { words: "take me out to the ballgame", want: "lyrics" })).answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It opens with “Take me out to the ball game\nTake me out with the crowd”\./);
 });
 
 test("a title of one short word finds the song of that name, never a song that only has the word in it", async () => {

@@ -423,7 +423,8 @@ export const withoutLink = (answer: string): string => answer.split(LINK)[0]!;
 export const linkIn = (answer: string): string => { const at = answer.indexOf(LINK); return at < 0 ? "" : answer.slice(at + 1); };
 const page = (s: Song & { standard?: boolean }) => `https://genius.com/search?q=${encodeURIComponent(s.standard ? s.title : `${s.title} ${s.artist}`)}`;
 const named = (s: Song & { standard?: boolean }) => `“${s.title}”${s.standard || !s.artist ? "" : ` by ${s.artist}`}`;
-const quote = (l: string) => `“${l.replace(/[,;:\-–—\s]+$/, "").slice(0, 140)}”`;
+/** Lines that belong together stand under each other in one pair of quotes, the way lyrics are written: “Can / Anybody find me” reads as one thought. */
+const quote = (...lines: string[]) => `“${lines.map((l) => l.replace(/[,;:\-–—\s]+$/, "").slice(0, 140)).join("\n")}”`;
 
 /** Where a conversation is in a song that was found. Lines of the same song that were quoted before still count. */
 function place(m: Match, words: string, others: Match[], not: Rejected[], at: number, last?: SongPlace): SongPlace {
@@ -456,7 +457,7 @@ function told(p: SongPlace, m: Match, want: SongAsk["want"]): string {
     if (want === "which") return start;
     const first = opening(m);
     p.quoted += first.length; p.next = first.length;
-    return `${start} It opens with ${first.map(quote).join(" ")}.${LINK}${page(p)}`;
+    return `${start} It opens with ${quote(...first)}.${LINK}${page(p)}`;
   }
   if (want === "which") {
     const other = p.others.find((o) => (o.rival || !same(o.title, p.title)) && o.score >= m.score - 0.02);
@@ -468,7 +469,7 @@ function told(p: SongPlace, m: Match, want: SongAsk["want"]): string {
   p.quoted += next.length;
   p.next += lines.length;
   if (!next.length) return `${start} ${quote(said!)} is its last line.${LINK}${page(p)}`;
-  return `${start} It goes on: ${next.map(quote).join(" ")}${LINK}${page(p)}`;
+  return `${start} It goes on: ${quote(...next)}${LINK}${page(p)}`;
 }
 
 function further(p: SongPlace): string {
@@ -477,7 +478,7 @@ function further(p: SongPlace): string {
   if (p.quoted >= QUOTED) return enoughQuoted(p);
   const lines = onward(p, p.next);
   p.quoted += lines.length; p.next += lines.length;
-  return `Next: ${lines.map(quote).join(" ")}`;
+  return `Next: ${quote(...lines)}`;
 }
 
 const input = z.object({
@@ -519,7 +520,7 @@ export function songCheck(desk: SongDesk, conversation: string, m: { asked: stri
   const last = desk.get(conversation, now), song = last && last.at >= m.since ? last : undefined;
   const c = checkLines({ asked: m.asked, answer: m.answer, lines: song?.lines ?? [], known: [m.asked, ...(last?.told ?? []), ...(last?.lines ?? [])] });
   if (!c.wrong.length && !c.missing) return { text: c.text };
-  const said = c.wrong.map(quote).join(" and "), [is, line, it] = c.wrong.length > 1 ? ["are", "lines", "them"] : ["is", "line", "it"];
+  const said = c.wrong.map((w) => quote(w)).join(" and "), [is, line, it] = c.wrong.length > 1 ? ["are", "lines", "them"] : ["is", "line", "it"];
   if (!song) return {
     text: c.text,
     nudge: `[IMPEX check] ${said} ${is === "is" ? "was" : "were"} not checked against the song. Call find_song with ${it}, then write the whole answer again with the words it gives you, or without the ${line}. ${UNSEEN}`,
