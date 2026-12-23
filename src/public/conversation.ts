@@ -168,6 +168,8 @@ export class PlatformChat {
   work: WorkDesk | undefined;
   /** Set where "call me" gives a link. */
   calls = false;
+  /** Told what a person had deleted, by a line that keeps notes of its own of what was said (`says`: whether a text would bring it back). */
+  forgotten: ((account: string, says: (text: string) => boolean) => void) | undefined;
   /** Where the privacy page is, when the person is not already on the web site. */
   site: string | undefined;
 
@@ -236,7 +238,7 @@ export class PlatformChat {
       declare({ tool: f.spreadsheet, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_spreadsheet }),
     ];
     abilities.push(declare({ tool: forgetTool({
-      tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply],
+      tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply], gone: (says) => this.forgotten?.(t.account, says),
       zone: () => { const had = state?.zone(t.account) !== undefined; if (had) state!.set(t.account, "zone", null); return had; },
       stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0; return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : [])]; },
     }), permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.forget_memory }));

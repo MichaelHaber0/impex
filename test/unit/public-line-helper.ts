@@ -47,7 +47,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     } }) as never,
   });
   const secret = randomBytes(32);
-  const sent: { to: string; type: string; text: string; parentMessageId?: string }[] = [];
+  const sent: { to: string; type: string; text: string; id: string; parentMessageId?: string }[] = [];
   const uploads: { type: string; bytes: Buffer }[] = [];
   const files = new Map<string, { name: string; type: string; bytes: Buffer }>(), downloads: string[] = [];
   let assignments = 0, ids = 0;
@@ -61,7 +61,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     if (url.pathname.endsWith("/attachments")) { uploads.push({ type: req.headers.get("content-type") ?? "", bytes: Buffer.from(await req.arrayBuffer()) }); return Response.json({ id: `pho_att_up${uploads.length}` }, { status: 201 }); }
     if (url.pathname.endsWith("/messages")) {
       const b = await req.json() as { spaceId: string; parentMessageId?: string; content: { type: string; text?: string; attachmentId?: string } };
-      if (b.content.type !== "typing") sent.push({ to: "+1202555" + b.spaceId.slice(-4), type: b.content.type, text: b.content.text ?? b.content.attachmentId ?? "", ...(b.parentMessageId ? { parentMessageId: b.parentMessageId } : {}) });
+      if (b.content.type !== "typing") sent.push({ to: "+1202555" + b.spaceId.slice(-4), type: b.content.type, text: b.content.text ?? b.content.attachmentId ?? "", id: `pho_msg_out${ids + 1}`, ...(b.parentMessageId ? { parentMessageId: b.parentMessageId } : {}) });
     }
     return Response.json({ id: `pho_msg_out${++ids}`, status: "dispatched" }, { status: 202 });
   }) as typeof fetch;
@@ -78,11 +78,11 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   t.after(() => close());
   const port = (server.address() as { port: number }).port, base = `http://127.0.0.1:${port}`;
   let seq = Math.floor(Math.random() * 1e9);
-  const send = async (phone: string, content: Record<string, unknown>) => {
+  const send = async (phone: string, content: Record<string, unknown>, more: { parentMessageId?: string } = {}) => {
     const n = ++seq, id = `pho_evt_${n}`, common = { projectId, platform: "imessage" }, user = "pho_usr_" + phone.slice(-4);
     const body = JSON.stringify({ id, type: "message.received", data: { projectId, object: { ...common, id: `pho_msg_${n}`, status: "received",
       sentBy: { ...common, id: user, handle: phone, kind: "human" }, receivedBy: { ...common, id: "pho_usr_line", handle: lineNumber, kind: "agent" },
-      space: { ...common, id: "pho_spc_" + phone.slice(-4), kind: "direct", participantIds: [user, "pho_usr_line"] }, content } } });
+      space: { ...common, id: "pho_spc_" + phone.slice(-4), kind: "direct", participantIds: [user, "pho_usr_line"] }, content, ...more } } });
     const ts = String(Math.floor(Date.now() / 1000)), signature = "v1," + createHmac("sha256", secret).update(`${id}.${ts}.`).update(body).digest("base64");
     const res = await fetch(`${base}/photon/public-webhook`, { method: "POST", headers: { "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": signature, "x-impex-client-ip": "198.51.100.1" }, body });
     await res.arrayBuffer();

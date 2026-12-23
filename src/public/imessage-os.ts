@@ -25,6 +25,7 @@ import type { CallSink } from "../chat/hub.ts";
 import type { EventInput } from "../sessionlog/events.ts";
 import { createBudget, createPublicInbox, type InboxRow, type Kept } from "./imessage-inbox.ts";
 import type { Waited } from "./limits.ts";
+import { seal, unseal } from "./seal.ts";
 import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardFile, type ContactCardOptions } from "./contact-card.ts";
 
 export interface PublicIMessageOptions {
@@ -34,6 +35,8 @@ export interface PublicIMessageOptions {
   apiKey: string;
   /** SQLite file for this line's receipts, inbox, outbox and routes. Never the owner's file. */
   dbFile: string;
+  /** 32 bytes: what people write and the notes of what they were sent are sealed with it on the disk (E-1783). */
+  key: Buffer;
   /** The IMPEX account this sender may use, or undefined to ignore the message silently (unknown numbers get nothing).
    *  Seats, sign-up, the one-time start phrase and phone sealing stay with the caller (the pilot's accounts). */
   accountFor: (sender: { phone: string; line: string; linePhone: string; spaceId: string; text?: string }) => string | undefined;
@@ -139,6 +142,8 @@ const BUSY_NOTE_MS = 8_000;
 const FLOOD_NOTE_MS = 10 * 60_000;
 /** Told at most this often that messages are kept, and so many chats with kept messages are looked at in one pass. */
 const KEPT_NOTE_MS = 10 * 60_000, WAKES = 4;
+/** The write-ahead log is emptied this often: a text lies there as it was sent until then (E-1784). */
+const LOG_MS = 10 * 60_000;
 /** A turn that is still using its tools after this long says once what it is doing. */
 const PROGRESS_MS = 25_000;
 const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", read_page: "Still reading up on this.", make_document: "I'm writing the document now.", writing: "I'm writing it now. A long text takes me a minute or two." };
@@ -164,8 +169,15 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     CREATE TABLE IF NOT EXISTS public_imessage_routes (chat TEXT PRIMARY KEY, space TEXT NOT NULL, line TEXT NOT NULL, account TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS public_imessage_cards (chat TEXT PRIMARY KEY, line_phone TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0)`);
   try { db.exec("ALTER TABLE public_imessage_cards ADD COLUMN step INTEGER NOT NULL DEFAULT 0"); } catch { /* the column exists */ }
-  const inbox = createPublicInbox(db, now);
-  const outbox = createPhotonOutbox(db, now, { maxAttempts: 20 });
+  const inbox = createPublicInbox(db, o.key, now);
+  const outbox = createPhotonOutbox(db, now, { maxAttempts: 20, notes: {
+    seal: (note, key) => seal(o.key, note, `note:${key}`),
+    open: (sealed, key) => { try { return unseal<string>(o.key, sealed, `note:${key}`); } catch { return undefined; } },
+  } });
+  let emptied = now();
+  /** What was answered, sent or deleted must not live on in the write-ahead log. */
+  const emptyLog = () => { emptied = now(); try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* busy: the next one does it */ } };
+  emptyLog(); // the notes of an older version were sealed just now
   const upsertRoute = (chat: string, space: string, line: string, account: string, linePhone: string) => {
     db.prepare(`INSERT INTO public_imessage_routes (chat, space, line, account) VALUES (?, ?, ?, ?)
       ON CONFLICT(chat) DO UPDATE SET space = excluded.space, line = excluded.line, account = excluded.account`).run(chat, space, line, account);
@@ -210,8 +222,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   // free place into the one running turn. What arrives during a turn stays in the inbox and is answered next.
   interface Part { id: number; chars: number; waited?: Waited; file?: TurnAttachment; quoted?: string; free?: () => void }
   interface Batch { texts: string[]; parts: Part[]; asked?: string; since: number; spoken?: boolean }
-  /** `settle`: its messages leave the inbox, unless they are `kept`. */
-  interface Run { control: AbortController; began: number; noted: boolean; kept?: Kept; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
+  /** `settle`: its messages leave the inbox, unless they are `kept`. `forgot`: the person had something deleted, and the answer may name it. */
+  interface Run { control: AbortController; began: number; noted: boolean; kept?: Kept; forgot?: true; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
   interface Talk {
     picked: Map<string, Part>; // by message id
     batch?: Batch;
@@ -236,6 +248,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   };
   /** Live calls: where the answer to a spoken sentence goes while the call lasts. */
   const sinks = new Map<string, CallSink>();
+  const chatsOf = (account: string) => (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ?").all(account) as { chat: string }[]).map((r) => r.chat);
   const chatOf = (account: string) => (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ? ORDER BY rowid DESC LIMIT 1").get(account) as { chat: string } | undefined)?.chat;
   const places = createBudget(o.maxTurns ?? 12);
   const fileRoom = createBudget(FILE_BYTES);
@@ -368,7 +381,9 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         reply = [words, written].filter(Boolean).join("\n\n");
       }
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
-      return delivery.sendText(chat, reply, { queued: run.settle, ...(replyTo ? { replyTo } : {}) });
+      const states = await delivery.sendText(chat, reply, { queued: run.settle, ...(run.forgot ? { unnoted: true } : {}), ...(replyTo ? { replyTo } : {}) });
+      if (run.forgot && !stop.signal.aborted) emptyLog();
+      return states;
     };
     let answered = false;
     let step = "";
@@ -666,6 +681,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         const account = routeOf(chat)?.account;
         inbox.wake(chat, account ? o.ready?.(account, since, inbox.needsVision(chat)) : undefined);
       }
+      if (Math.abs(now() - emptied) > LOG_MS) emptyLog();
       await Promise.all(inbox.chats().map(pick));
     } catch { if (!stop.signal.aborted) log("public_imessage_inbox_unavailable"); }
   }
@@ -789,7 +805,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     },
     /** Removes everything this layer keeps for an account (call when the pilot frees its seat). */
     forget(account: string) {
-      const chats = (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ?").all(account) as { chat: string }[]).map((r) => r.chat);
+      const chats = chatsOf(account);
       for (const chat of chats) {
         const t = talks.get(chat);
         if (t) {
@@ -806,9 +822,17 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         keptNoted.delete(chat);
         sinks.delete(chat);
       }
-      // What was deleted must not live on in the write-ahead log.
-      if (chats.length) try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* busy: the next checkpoint does it */ }
+      if (chats.length) emptyLog();
       return chats.length;
+    },
+    /** The person had IMPEX forget something: the notes of what it sent go too where they say it, and the answer to this message leaves none (E-1784). */
+    forgot(account: string, says: (text: string) => boolean): void {
+      for (const chat of chatsOf(account)) {
+        const run = talks.get(chat)?.run;
+        if (run) run.forgot = true;
+        outbox.forget(chat, says);
+      }
+      emptyLog();
     },
     close() { clearInterval(timer); clearTimeout(first); stop.abort(); db.close(); },
     /** For a status page: counts only, no content. `kept`: messages waiting for a free model. */

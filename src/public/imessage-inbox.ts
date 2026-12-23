@@ -3,10 +3,11 @@
 // written to the outbound ledger, and is marked started only when a turn really begins. So a run that was killed is
 // exact about what it leaves behind: messages it had not started are answered by the next run, and only the ones a turn
 // had begun with are reported to the person, never run twice (E-1164). A message no free model could answer goes back in,
-// held until a time (E-1443).
+// held until a time (E-1443). What the person wrote is sealed from the moment it is recorded (E-1783).
 import type { DatabaseSync } from "node:sqlite";
 import { RECEIPT_TABLES, RETENTION_MS, receiptDigest, type PhotonWork } from "../photon/receipts.ts";
 import type { Waited } from "./limits.ts";
+import { seal, unseal } from "./seal.ts";
 
 /** `waited`: it was held before. */
 export interface InboxRow { id: number; work: PhotonWork; waited?: Waited }
@@ -14,8 +15,10 @@ export interface InboxRow { id: number; work: PhotonWork; waited?: Waited }
 export interface Kept { until?: number; failed?: boolean; vision?: boolean }
 
 const PRUNE_EVERY_MS = 10 * 60_000;
+/** What stands in the row beside the sealed message, in the person's place: for a version that cannot open it (one from before, after a move back). */
+const UNREADABLE = "(My last message was lost in an update of IMPEX. Ask me to send it again.)";
 
-export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now) {
+export function createPublicInbox(db: DatabaseSync, key: Buffer, now: () => number = Date.now) {
   db.exec(RECEIPT_TABLES);
   const columns = (db.prepare("PRAGMA table_info(photon_inbox)").all() as { name: string }[]).map((c) => c.name);
   if (!columns.includes("claimed_at")) db.exec("ALTER TABLE photon_inbox ADD COLUMN claimed_at INTEGER");
@@ -31,7 +34,14 @@ export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now
     db.exec("BEGIN IMMEDIATE");
     try { const out = fn(); db.exec("COMMIT"); return out; } catch (e) { db.exec("ROLLBACK"); throw e; }
   }
-  const parse = (r: Record<string, unknown>): InboxRow => ({ id: Number(r.id), work: JSON.parse(String(r.payload)) as PhotonWork,
+  const place = (work: { chat: string; messageId: string }) => `inbox:${work.chat}:${work.messageId}`;
+  const close = (work: PhotonWork) => JSON.stringify({ chat: work.chat, messageId: work.messageId, content: { type: "text", text: UNREADABLE }, sealed: seal(key, work, place(work)) });
+  const open = (payload: string): PhotonWork => {
+    const { sealed, ...work } = JSON.parse(payload) as PhotonWork & { sealed?: string };
+    if (sealed === undefined) return work; // written by an older version
+    try { return unseal<PhotonWork>(key, sealed, place(work)); } catch { return work; } // the person is asked for it: a row nobody can read would hold up the chat
+  };
+  const parse = (r: Record<string, unknown>): InboxRow => ({ id: Number(r.id), work: open(String(r.payload)),
     ...(r.held_until === null ? {} : { waited: { since: Number(r.received_at), times: Number(r.fails) } }) });
   const each = (sql: string, ids: readonly number[], chat: string) => { const s = db.prepare(sql); for (const id of ids) s.run(id, chat); };
 
@@ -52,7 +62,7 @@ export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now
         also();
         const fresh = db.prepare("INSERT OR IGNORE INTO photon_receipts VALUES (?, ?, ?)")
           .run(receiptDigest([scope, eventId]), receiptDigest([scope, messageId]), at).changes === 1;
-        if (fresh) db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, JSON.stringify(work), at);
+        if (fresh) db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, close(work), at);
         return fresh;
       });
     },

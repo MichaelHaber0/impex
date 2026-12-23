@@ -12,6 +12,7 @@ import { createPublicCalls } from "./calls.ts";
 import { readBody } from "./http.ts";
 import { createPhones } from "./iphone.ts";
 import { lineAbilities, lineHelp } from "./line-abilities.ts";
+import { subkey } from "./seal.ts";
 import { WorkDesk } from "./work.ts";
 
 export interface IMessageLineOptions {
@@ -105,7 +106,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
     },
   });
   imessageOs = createPublicIMessage({
-    projectId: o.projectId, apiKey: o.apiKey, webhookSecrets: [o.webhookSecret], dbFile: o.dbFile,
+    projectId: o.projectId, apiKey: o.apiKey, webhookSecrets: [o.webhookSecret], dbFile: o.dbFile, key: o.accounts.attach((_db, key) => subkey(key, "imessage-line")),
     contactCard,
     accountFor: (s) => imessage.accountFor(s),
     // Photos, files and voice notes are byte-checked by the layer and handed to the turn (ADR-0170); files it returns are sent.
@@ -133,6 +134,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   const layer = imessageOs;
   platform.hooks.deliver = (account, text) => layer.deliver(account, text);
   platform.hooks.accountDeleted = forget;
+  platform.chat.forgotten = (account, says) => layer.forgot(account, says);
   return {
     imessage, imessageOs: layer, work, ...(calls ? { calls } : {}), ...(callRoutes ? { callRoutes } : {}),
     /** Before the web server closes: an open call page would keep it from ever closing, and what a caller has not heard is texted. */

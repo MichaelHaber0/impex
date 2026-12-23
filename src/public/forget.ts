@@ -78,6 +78,8 @@ export const onlyForgets = (text: string): boolean => text.length <= 160 && !/[?
 
 const input = z.object({ about: z.string().trim().min(2).max(500).optional().describe("What to forget, in the user's words (\"my birthday\"). Leave it out for everything.") }).strict();
 const quote = (all: readonly string[]) => `${all.slice(0, 5).map((x) => `“${x.length > 140 ? `${x.slice(0, 139).trimEnd()}…` : x}”`).join(", ")}${all.length > 5 ? ` and ${all.length - 5} more` : ""}`;
+/** A text without spaces, signs and Markdown: a bubble is a piece of the message as it is stored. */
+const letters = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const list = (all: readonly string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0] ?? "");
 
@@ -89,11 +91,15 @@ export function forgetTool(o: {
   zone: () => boolean;
   /** What has tools of its own and stays, such as "1 reminder". */
   stays: () => string[];
+  /** Told at once what was deleted, for copies kept elsewhere: whether a text says it, or stood in a message that is gone. */
+  gone: (says: (text: string) => boolean) => void;
 }): Tool<z.infer<typeof input>> {
   const { tenant, forgot } = o, userText = o.userText.replace(/\[Voice note\]\s*/g, "");
   const no = (why: string) => new NotAttempted(`Nothing was deleted: ${why}`);
-  /** The request is kept without what it names. */
-  const done = (line: string, says: (text: string) => boolean): string => {
+  /** The request is kept without what it names. `lost`: the messages that were deleted. */
+  const done = (line: string, says: (text: string) => boolean, lost: readonly string[] = []): string => {
+    const all = lost.map(letters);
+    o.gone((t) => says(t) || (letters(t) !== "" && all.some((m) => m.includes(letters(t)))));
     if (forgot.mine !== undefined) tenant.erase([], [forgot.mine]);
     forgot.mine = tenant.addMessage(forgot.conversation, "user", ASKED, o.now());
     forgot.lines.push(line);
@@ -143,7 +149,7 @@ export function forgetTool(o: {
       for (const [i, m] of messages.entries()) if (m.role === "user" && gone.has(m.id) && messages[i + 1]?.role === "assistant") gone.add(messages[i + 1]!.id); // the answer to it
       tenant.erase(hit.map((m) => m.id), [...gone]);
       return done(hit.length ? `Deleted: ${quote(hit.map((m) => m.text))}. ${hit.length > 1 ? "They are" : "It is"} gone from my notes, and so are the messages that said it.`
-        : "Deleted: the messages in which you said that, and my answers to them. I had no note of it.", says);
+        : "Deleted: the messages in which you said that, and my answers to them. I had no note of it.", says, messages.filter((m) => gone.has(m.id)).map((m) => m.text));
     },
   };
 }

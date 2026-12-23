@@ -148,9 +148,10 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
      * Sends one whole reply. Each call is its own origin: the ledger's own retries reuse the stored key, so a reply is
      * never sent twice; a reply the hub sends again is a new reply. Throws only when Photon refused a part.
      * `queued` runs in the same transaction that writes the parts (ordered lines with their own connection): what the
-     * reply answers is then done exactly when the reply is safely written, whatever is killed when.
+     * reply answers is then done exactly when the reply is safely written, whatever is killed when. `unnoted`: no note of
+     * what it says is kept (it names what the person had deleted).
      */
-    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean; queued?: () => void } = {}): Promise<DeliveryState[]> {
+    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean; unnoted?: boolean; queued?: () => void } = {}): Promise<DeliveryState[]> {
       const origin = opts.origin ?? "reply:" + randomUUID();
       // `exact`: lines a shortcut on the phone reads (ADR-0316); nothing in them is Markdown.
       let rendered: ReturnType<typeof renderReply> = opts.exact ? { messages: [text] } : renderReply(text);
@@ -171,7 +172,7 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
       // Every part is written before the first is sent, so /stop (cancelQueued) reaches the parts not yet sent.
       const keys = outbox.together(() => {
         opts.queued?.();
-        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content).key);
+        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content, opts.unnoted ? false : undefined).key);
       });
       if (deps.ordered) return flushFor(chat, keys);
       const states: DeliveryState[] = [];
