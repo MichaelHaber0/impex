@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { ProjectInUse } from "../../src/brain/project-in-use.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { createToolRegistry, type Tool, type ToolContext } from "../../src/tools/registry.ts";
 import { testApp } from "./helpers.ts";
@@ -108,6 +109,28 @@ test("E-1429: with two projects in one task the call is not guessed", async () =
   assert.match(write.output, /Invalid input for workspace_write: workspace:/);
   assert.deepEqual(t.projects().map((id) => t.file(id, "store.js")), [undefined, undefined]);
   t.app.close();
+});
+
+test("E-1706: the browser's workspace is no second project, and an id written together with the path is read apart", () => {
+  // Live: a goal with web pages in one workspace and its files in another had eleven such calls refused; each meant what is read here.
+  const [files, pages] = ["w-aaaaaaaaaaaa", "w-bbbbbbbbbbbb"], field = { type: "string", pattern: "^w-[a-z0-9]{12}$" };
+  const schema = { properties: { workspace: field, path: { type: "string" } }, required: ["workspace", "path"] };
+  const p = new ProjectInUse();
+  const read = (input: unknown, name = "workspace_read") => p.complete({ id: `c${JSON.stringify(input)}${name}`, name, input }, schema).input;
+  p.saw("web_go", { workspace: pages, url: "https://example.com" });
+  assert.deepEqual(read({ path: "downloads/a.pdf" }), { workspace: pages, path: "downloads/a.pdf" }, "the only one there is");
+  p.saw("workspace_open", { title: "Comparison" }, `Created workspace ${files}: "Comparison".`);
+  assert.deepEqual(read({ path: "data.csv" }), { workspace: files, path: "data.csv" });
+  assert.deepEqual(read({ path: "x" }, "web_read"), { workspace: pages, path: "x" });
+  assert.match(p.noteFor(`c${JSON.stringify({ path: "data.csv" })}workspace_read`), new RegExp(`No workspace was named: this used ${files}`));
+  // The id in the wrong place says which project it is, whatever else is open.
+  p.saw("workspace_write", { workspace: "w-cccccccccccc", path: "other.md" });
+  assert.deepEqual(read({ path: "data.csv" }), { path: "data.csv" }, "two projects: not guessed");
+  assert.deepEqual(read({ path: `${files}/data.csv` }), { workspace: files, path: `${files}/data.csv` });
+  assert.deepEqual(read({ path: "w-dddddddddddd/data.csv" }), { path: "w-dddddddddddd/data.csv" }, "one this task never used");
+  assert.deepEqual(read({ workspace: `${files}/notes/wave.md` }), { workspace: files, path: "notes/wave.md" });
+  assert.match(p.noteFor(`c${JSON.stringify({ workspace: `${files}/notes/wave.md` })}workspace_read`), /notes\/wave\.md in w-aaaaaaaaaaaa/);
+  for (const input of [{ workspace: `${files}/notes`, path: "wave.md" }, { workspace: "notes/wave.md" }, { workspace: `${files}/` }]) assert.deepEqual(read(input), input);
 });
 
 test("E-1429: the project of an earlier request in the same chat is not taken for this one's", async () => {
