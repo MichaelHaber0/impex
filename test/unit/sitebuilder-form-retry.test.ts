@@ -152,7 +152,7 @@ test("E-1391: an honest account of a failed check stays as written, and a site t
 test("E-1397: when a script answered the form, the answer of site_check itself says that delivery was not tested", { skip: chrome ? false : "no Chrome here", timeout: 240_000 }, async () => {
   const k = kit();
   const s = spec();
-  s.pages[0].sections[1].html = `<form method="post" action="https://forms.example/x"><p><label for="cafe">Cafe name</label> <input id="cafe" name="cafe" required></p><p><button type="submit">Ask</button></p></form><p id="said"></p>`;
+  s.pages[0].sections[1].html = `<form method="post" action="https://forms.test/x"><p><label for="cafe">Cafe name</label> <input id="cafe" name="cafe" required></p><p><button type="submit">Ask</button></p></form><p id="said"></p>`;
   const ws = wsOf((await k.call("site_build", { spec: s })).text);
   // The own page stands in for a form service: the site's security policy refuses every other address.
   const js = `document.addEventListener("submit", (e) => { e.preventDefault(); fetch("index.html").catch(() => {}).then(() => { document.getElementById("said").textContent = "Thank you"; }); });`;

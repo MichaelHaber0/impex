@@ -11,6 +11,7 @@ import { makeZip } from "../workspace/artifacts.ts";
 import type { CapabilityRegistry } from "../workspace/capabilities.ts";
 import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
+import { ownerFacts, type OwnerWords } from "./facts.ts";
 import { checkSite, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, handWrittenCredits, parseCredits, sealProblems, siteImageTool } from "./images.ts";
 import { scanSite } from "./check-static.ts";
@@ -29,7 +30,7 @@ export const SITE_DESCRIPTION = "website and web app builder";
 
 /** How to work when this group is loaded: short, because it is sent with every call of the task. */
 export const SITE_PROMPT = `Website or app work: ask nothing the request already answers; decide the kind, the look and the pages yourself.
-1. site_plan: what a complete one needs. Collect the real facts (name, offer, address, hours, prices, contact) from the request and from research; never invent them; every contact detail says where it came from (contact.source: owner, research with sourceUrl, or sample). Where you have none, mark the section sample: true so it says so on the page.
+1. site_plan: what a complete one needs. Take the facts (name, offer, address, hours, prices, contact) from the request, and look on the web only for the owner's own business by its name; another company's name, people, story, prices or reviews never go on the site. Every contact detail says where it came from (contact.source: owner, research with sourceUrl, or sample). A fact you do not have is made up as an example in a section marked sample: true, which says so on the page.
 2. A few pictures where they help: site_image, in plain English words; use the paths it answers in the spec. None found is fine.
 3. site_build from a spec (words and facts; the design system, layout, accessibility and security headers are generated). Your own styles and code go in assets/custom.css and assets/main.js.
 4. site_check. It opens every page and fills in and sends every form by itself; add flows for other behaviour (click, type, expect). Fix the cause of its findings, build again, check again until it passes with no blocker and no major finding.
@@ -47,6 +48,8 @@ export interface SiteToolOptions {
   /** The host folder finished work is copied to (workspace/outputs); where a staged site goes so site_publish can read it. */
   outputsDir?: string;
   now?: () => Date;
+  /** What the owner is known to have said (E-1414): which facts on a site are theirs. Undefined: not known here, nothing is claimed. */
+  ownerWords?: () => OwnerWords | undefined;
   /** How site_image waits between tries of a busy search; a test passes one that returns at once. */
   pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
@@ -61,6 +64,13 @@ function rememberedFlows(ws: Workspace, dir: string): Remembered[] {
 }
 function rememberFlows(ws: Workspace, dir: string, flows: Remembered[]): void {
   try { if (flows.length || ws.exists(`${dir}/${FLOWS_FILE}`)) ws.write(`${dir}/${FLOWS_FILE}`, JSON.stringify({ flows: flows.slice(0, MAX_FLOWS) })); } catch (e) { if (!(e instanceof QuotaError)) throw e; }
+}
+/** What the last build knew about the owner's facts (E-1414): that they named the business, and which facts are not in their words. */
+const FACTS_FILE = ".site/facts.json";
+const factsSchema = z.object({ named: z.string().optional(), unsaid: z.array(z.string()).default([]) });
+function factsOf(ws: Workspace, dir: string): z.infer<typeof factsSchema> {
+  try { const r = factsSchema.safeParse(JSON.parse(ws.read(`${dir}/${FACTS_FILE}`).toString("utf8"))); if (r.success) return r.data; } catch { /* no build yet */ }
+  return { unsaid: [] };
 }
 const dirIn = z.string().min(1).max(100).default("site").describe("The folder in the workspace that holds the site (default site).");
 const tail = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[...cut]` : s);
@@ -146,7 +156,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (!read.ok) return { text: `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`, failed: true };
         given = read.value;
       }
-      const read = readSpec(given);
+      const theirs = o.ownerWords?.(), read = readSpec(given, theirs ? `${theirs.said}\n${theirs.noted ?? ""}` : "");
       if (!read.spec) {
         const lines = read.problems.slice(0, 12).map((e) => `- ${e.at || "(spec)"}: ${e.message}`);
         // The fields of the section types that were wrong (all of them when a type itself is unknown), so the next spec can be right.
@@ -190,7 +200,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ws.write(`${dir}/${CREDITS_FILE}`, JSON.stringify({ ...doc, pictures: credits }, null, 2));
         for (const f of unproven) if (/^assets\/img\/[\w.-]+$/.test(f) && ws.exists(`${dir}/${f}`)) ws.remove(`${dir}/${f}`);
       }
-      const out = renderSite(spec, { now: now(), credits });
+      // A long conversation is shortened: a name the last build found in it stays the owner's.
+      const known = theirs && factsOf(ws, dir).named === spec.name;
+      const facts = theirs ? ownerFacts(spec, known ? { ...theirs, said: `${theirs.said}\n${spec.name}` } : theirs) : { example: false, named: false, unsaid: [] };
+      const out = renderSite(spec, { now: now(), credits, example: facts.example });
       // Files written before and no longer generated (a page dropped from the spec) are removed.
       let previous: string[] = [];
       try { previous = (JSON.parse(ws.read(`${dir}/.site/manifest.json`).toString("utf8")) as { files?: string[] }).files ?? []; } catch { /* first build */ }
@@ -200,6 +213,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else ws.write(`${dir}/${rel}`, content); }
       ws.write(`${dir}/.site/manifest.json`, JSON.stringify({ files: [...out.files.keys()] }));
       ws.write(`${dir}/.site/spec.json`, JSON.stringify(spec, null, 2));
+      if (theirs) ws.write(`${dir}/${FACTS_FILE}`, JSON.stringify({ ...(facts.named ? { named: spec.name } : {}), unsaid: facts.unsaid }));
       // What this build lost that the last one had (E-881): said now, kept in .site/dropped.json, and failed by site_check until it is back.
       const nowFeatures = featuresOf(spec);
       let before: Features | undefined;
@@ -225,6 +239,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(i.removed && before ? [`Removed on purpose, as you said: ${i.removed}.`] : []),
         ...(kept.length ? [`Kept your files: ${kept.join(", ")}.`] : []),
         ...(out.sample.length ? [`Sample content on: ${out.sample.join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
+        ...(facts.example ? [`Example business: the owner named none, so every page says that "${spec.name}" is an example. Invent what it needs; take no name, people, story, prices or reviews from a real company's pages. Tell the owner that it needs their real facts.`] : []),
+        ...(facts.unsaid.length ? [`Not from the owner: ${facts.unsaid.join("; ")}. Where you made them up, mark the section sample: true or take them out; where you read them on this business's own pages, ask the owner to confirm them.`] : []),
         ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address. Do not invent one; tell the owner.`] : []),
         ...(read.notes.length ? [`Read differently from what you sent:\n${read.notes.map((n) => `- ${n}`).join("\n")}`] : []),
         ...out.notes,
@@ -327,6 +343,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: `${byHand.length ? `Not saved by site_image: ${byHand.slice(0, 6).join(", ")}. Editing credits.json cannot fix that. Run site_build again with a spec that leaves these pictures out (it then removes them), or that uses a picture site_image saves now.` : ""}${altered.length > byHand.length ? `${byHand.length ? " For the others: put" : "Put"} assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image.` : ""}` });
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
+        const unsaid = factsOf(ws, dir).unsaid;
+        if (unsaid.length) known = [...known, { id: "facts-unconfirmed", severity: "info", category: "content", message: `Not in the owner's words: ${unsaid.slice(0, 12).join("; ")}.`, fix: "Ask the owner to confirm these facts, or take them out." }];
         const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         // Kept only if nothing changed while it was measured; a partial check of the same files leaves the older one alone.
         if (r.measured && digest !== undefined && digestOf(root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
@@ -346,7 +364,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const text = [
           head,
           `Checked: ${dir}/ in workspace ${ws.id}.`,
-          ...known.filter((f) => f.id === "feature-removed").map((f) => `${f.id}: ${f.message}`),
+          ...known.filter((f) => f.id === "feature-removed" || f.id === "facts-unconfirmed").map((f) => `${f.id}: ${f.message}`),
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? `Passes, but not publish-ready yet: ${notReady(r)}.` : "Fix the blockers and majors, then run site_check again.",
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
           ...(r.flows.length ? r.flows.map((f) => `Flow "${f.name}" (${f.viewport}${f.from ? (f.from === "check" ? ", made by the check itself" : ", from an earlier check") : ""}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`) : []),

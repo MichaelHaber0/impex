@@ -1,4 +1,4 @@
-import { runWithOrigin, saidIn } from "./brain/initiative.ts";
+import { runWithOrigin, saidIn, type TaskOrigin } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
 import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
@@ -448,7 +448,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
-      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      const origin: TaskOrigin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(h.unattended ? {} : { wrote: () => [...session.messages.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), ...origin.said] }) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));

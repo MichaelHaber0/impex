@@ -64,6 +64,8 @@ export function stem(word: string): string {
   return cut.length >= 3 ? cut : s;
 }
 const plain = new Set(PLAIN.split(/\s+/).filter(Boolean).map(stem));
+/** A word for a thing, a trade or a look, not a name. */
+export const isPlainWord = (word: string): boolean => plain.has(stem(word));
 const unaccented = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u2019/g, "'");
 /** A word as people write it: small letters, a capital first, or all capitals. Mixed case could carry more than the word. */
 const WORD = /^(?:[a-z]+|[A-Z][a-z]*|[A-Z]+)(?:'s)?$/;

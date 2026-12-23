@@ -223,11 +223,11 @@ test("E-1285: the model is told the fields of a section: all of them in the plan
   assert.match(plan, /\nfaq: items: \[\{ q, a \}\]\n/);
   assert.match(plan, /\nhero: eyebrow\?, text\?, actions\?: \[\{ label, href, style\?: primary\|secondary\|accent \}\]/);
   assert.match(plan, /home page has slug ""/);
-  const refused = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "faq", title: "Questions", items: [{ question: "Do you ship?", answer: "Yes." }] }, { type: "text", body: "Soft towels." }] }] } });
+  const refused = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "faq", title: "Questions", items: [{ question: "Do you ship?" }] }, { type: "text", body: "Soft towels." }] }] } });
   assert.equal(refused.failed, true);
   assert.match(refused.text, /\nfaq: items: \[\{ q, a \}\]\n/);
   assert.doesNotMatch(refused.text, /\nhero: /, "only the sections that were wrong");
-  const unknown = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "banner", text: "Hi" }] }] } });
+  const unknown = await k.call("site_build", { dir: "shop", spec: { name: "Towels", pages: [{ slug: "", title: "Home", sections: [{ type: "banner" }] }] } });
   assert.match(unknown.text, /\nhero: /, "an unknown type: every type is shown");
 });
 
@@ -283,11 +283,14 @@ test("E-1296: a spec whose only faults have one clear meaning is built as meant 
   assert.match(page("visit.html"), /Find us/);
 });
 
-test("E-1296: nothing is guessed: two readings, or a real home page beside an \"index\" page, are still refused", async () => {
+test("E-1296, E-1403: two buttons and two texts are both kept, and an \"index\" page beside a real home page is still refused", async () => {
   const k = kit();
   const build = (sections: unknown[], more: unknown[] = []) => k.call("site_build", { spec: { name: "Ember Roast", pages: [{ slug: "", title: "Home", sections }, ...more] } });
-  const link = { label: "Shop", href: "#cta-1" };
-  assert.match((await build([{ type: "cta", actions: [link, link] }])).text, /Unrecognized key: "actions"/);
-  assert.match((await build([{ type: "features", items: [{ title: "Fresh", text: "Weekly.", description: "Daily." }] }])).text, /Unrecognized key: "description"/);
-  assert.match((await build([{ type: "text", body: "Hello there." }], [{ slug: "index", title: "Other", sections: [{ type: "text", body: "Hello again." }] }])).text, /"index" and "404" are reserved/);
+  const text = { type: "text", title: "Beans", body: "Roasted weekly." };
+  const two = await build([text, { type: "cta", title: "Order", actions: [{ label: "Shop", href: "#text-1" }, { label: "Beans", href: "#text-1" }] }, { type: "features", items: [{ title: "Fresh", text: "Weekly.", description: "Daily." }] }]);
+  assert.notEqual(two.failed, true, two.text);
+  const home = k.store.forTenant("owner").get(wsOf(two.text))!.read("site/index.html").toString("utf8");
+  assert.match(home, />Shop<\/a>[^]*>Beans<\/a>/);
+  assert.match(home, /Weekly\.[^]*Daily\./);
+  assert.match((await build([text], [{ slug: "index", title: "Other", sections: [text] }])).text, /"index" and "404" are reserved/);
 });

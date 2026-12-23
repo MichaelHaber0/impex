@@ -68,7 +68,7 @@ test("E-1394: a script that answers on the page, a form service on another site 
   const thanks = await run(site(own, on(`setTimeout(() => { document.querySelector("h1").textContent = "Thank you"; }, 900);`)),
     { name: "thanks", steps: [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Send order" }, { do: "expect", sent: true, text: "Thank you" }] });
   assert.deepEqual([thanks.ok, thanks.sent, thanks.answered], [true, ["/"], ["/"]], JSON.stringify(thanks.steps));
-  const away = await run(site(form(NAME, "Send order", "https://forms.example/x")));
+  const away = await run(site(form(NAME, "Send order", "https://forms.test/x")));
   assert.deepEqual([away.ok, away.sent, away.errors], [true, ["/index.html"], []], JSON.stringify(away.steps));
   const save = await run(site(`<form action="#">${NAME}<button type="button">Save</button></form><p id="o"></p>`, `document.querySelector("button").onclick = () => { document.getElementById("o").textContent = "Saved"; };`),
     { name: "own", steps: [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Save" }, { do: "expect", text: "Saved" }] });
@@ -117,7 +117,7 @@ test("E-1397: 'Thank you' from a script that swallowed the message is a lost mes
     ["plain button", form(NAME).replace(`type="submit"`, `type="button"`), `document.querySelector("form button").onclick = () => { ${say} };`],
   ] as const) { const c = await run(site(body + thanks, js), { name, steps }); assert.deepEqual([c.sent, c.unsent.length], [[], 1], name); assert.match(c.unsent[0]!.why, /nothing was sent to mailto:a@b\.test/, name); }
   // A script that sends the form's data itself may answer on the page.
-  const fetched = await run(site(form(NAME, "Send order", "https://forms.example/x") + thanks, on(`fetch("https://forms.example/x", { method: "POST" }).catch(() => {}).then(() => { ${say} });`)), { name: "fetched", steps: [...steps.slice(0, 2), { do: "wait", until: "Send order" }, { do: "wait", ms: 500 }, steps[2]!] });
+  const fetched = await run(site(form(NAME, "Send order", "https://forms.test/x") + thanks, on(`fetch("https://forms.test/x", { method: "POST" }).catch(() => {}).then(() => { ${say} });`)), { name: "fetched", steps: [...steps.slice(0, 2), { do: "wait", until: "Send order" }, { do: "wait", ms: 500 }, steps[2]!] });
   assert.deepEqual([fetched.ok, fetched.answered.length], [true, 1], JSON.stringify([fetched.steps, fetched.unsent]));
   // The live run of 2026-12-22: the form went, the flow waited for words such a form never shows.
   const plain = await run(site(form(NAME)), { name: "plain", steps });

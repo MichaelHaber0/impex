@@ -249,7 +249,8 @@ const siteDepth = (s: StepRecord) => (!/^Result:[^\n]*Tested in headless Chrome/
 const part = (s: StepRecord) => JSON.stringify([inputOf(s).pages, inputOf(s).viewports]);
 const settlesSite = (pass: StepRecord, fail: StepRecord): boolean =>
   pass.ok && siteVerdict(pass) === "PASS" && siteKey(pass) === siteKey(fail) && (siteDepth(pass) === 2 || (siteDepth(pass) === siteDepth(fail) && part(pass) === part(fail)));
-const nameOfSite = (s: StepRecord): string | undefined => { const n = (inputOf(s).spec as { name?: unknown } | undefined)?.name; return typeof n === "string" ? n.trim().toLowerCase() : undefined; };
+/** By the build's own answer: a call that sends only corrections names no site (E-1406). */
+const nameOfSite = (s: StepRecord): string | undefined => { const n = /^Built (?:the app|\d+ page\(s\)) of "([^"\n]+)"/.exec(s.output)?.[1] ?? (inputOf(s).spec as { name?: unknown } | undefined)?.name; return typeof n === "string" ? n.trim().toLowerCase() : undefined; };
 /** The site of step i was given up: the same business's site was later built somewhere else and passed its full test there. */
 function replacedSite(steps: readonly StepRecord[], i: number): boolean {
   const key = siteKey(steps[i]!), mine = steps.findLast((x) => x.tool === "site_build" && x.ok && siteKey(x) === key), name = mine && nameOfSite(mine);

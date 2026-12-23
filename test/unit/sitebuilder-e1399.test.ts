@@ -139,7 +139,7 @@ test("E-1400: a form no flow was given for is filled in and sent by the check it
 });
 
 test("E-1400: where a script answers, the check says what the page showed and hands over the finished flow; it never decides that by itself", opts, async () => {
-  const form = `<form action="https://forms.example/f" method="post">${FIELDS}</form><p id="o"></p>`;
+  const form = `<form action="https://forms.test/f" method="post">${FIELDS}</form><p id="o"></p>`;
   const answers = (send: string, says: string) => `document.querySelector("form").addEventListener("submit", async (e) => { e.preventDefault(); ${send} document.getElementById("o").textContent = ${JSON.stringify(says)}; });`;
   const dir = site(form, answers(`await fetch(e.target.action, { method: "POST", body: new FormData(e.target) }).catch(() => {});`, "Thanks, we will write within two days."));
   const r = await quick(dir);
@@ -152,7 +152,7 @@ test("E-1400: where a script answers, the check says what the page showed and ha
   // A thank-you without any sending loses the message, silence is a defect too, and a form the check cannot get through is said with the reason.
   const lost = await quick(site(form, answers("", "Thank you!")));
   assert.deepEqual(ids(lost), ["major form-not-sent"]);
-  assert.match(lost.findings.find((f) => f.id === "form-not-sent")!.message, /The check filled in the form, but the form was never sent: .*nothing was sent to https:\/\/forms\.example\/f/);
+  assert.match(lost.findings.find((f) => f.id === "form-not-sent")!.message, /The check filled in the form, but the form was never sent: .*nothing was sent to https:\/\/forms\.test\/f/);
   assert.deepEqual(ids(await quick(site(form, answers("", "")))), ["major form-not-sent"]);
   const covered = await quick(site(`${mail}<div style="position:fixed;inset:0;background:#fff"></div>`, ""));
   assert.match(covered.findings.find((f) => f.id === "form-not-exercised")?.message ?? "", /tried it by itself on index\.html and got stuck at step 2 \(type\): Something covers the field "Cafe name"/);

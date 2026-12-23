@@ -1103,7 +1103,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
-  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"), now: () => new Date(now()) });
+  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"), now: () => new Date(now()),
+    // Which facts on a site are his (E-1414): what he wrote in this conversation or asked an unattended run for, and IMPEX's notes about him.
+    ownerWords: () => { const t = currentTaskOrigin(); return t && { said: [...(t.wrote?.() ?? t.said), t.objective ?? ""].join("\n"), noted: memory.current().map((m) => m.text).join("\n") }; } });
   // Business analyses that only read files in a workspace and write a report (ADR-0270): nothing is sent, paid or changed outside.
   const bizops = bizopsTools({ store: workspaceStore, tenant: "owner", now: () => new Date(now()) });
   // Watched products (ADR-0273): a health cycle, a repair goal under his standing permission, his own re-check, one message.

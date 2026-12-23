@@ -237,7 +237,7 @@ export const AUDIT = String.raw`(() => {
 export const FOCUS_BASELINE = String.raw`(() => {
   const sig = (el) => { const s = getComputedStyle(el); return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderTopColor, s.borderTopWidth, s.backgroundColor, s.color, s.textDecorationLine, s.textDecorationThickness, s.transform].join('|'); };
   const map = new WeakMap();
-  const items = Array.from(document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,summary,video[controls],audio[controls],iframe,[tabindex]:not([tabindex="-1"])')).filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; });
+  const items = Array.from(document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,summary,[tabindex]:not([tabindex="-1"])')).filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; });
   for (const e of items) map.set(e, sig(e));
   window.__impexFocus = { map, sig, items: items.length, ids: new WeakMap(), next: 1 };
   return items.length;

@@ -239,13 +239,17 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   // A check counts only for the folder and workspace that were built.
   const at = (s: StepRecord) => (typeof inputOf(s).workspace === "string" ? inputOf(s).workspace : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1]);
   const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && at(x.s) === wsOf);
-  // Contact details say who gave them (E-897); made-up ones are named in the answer (E-898). The owner's own facts add no caveat line: a tested site needs none.
-  const contact = (buildIn.spec as { contact?: { email?: unknown; phone?: unknown; address?: unknown; hours?: unknown; source?: unknown } } | undefined)?.contact;
-  const given = contact ? (["email", "phone", "address", "hours"] as const).filter((f) => Array.isArray(contact[f]) ? contact[f].length > 0 : Boolean(contact[f])) : [];
-  if (contact && given.length) {
-    if (contact.source === "sample") status.unchecked.push(`the contact details (${given.join(", ")}) are made up as examples, not the business's real ones: they need the real facts before the site is published`);
-  }
-  if (/"sample"\s*:\s*true/.test(JSON.stringify(buildIn.spec ?? ""))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
+  // What the builder said about its own work (E-898, E-1413, E-1414): it decides what is an example, whatever the spec claimed. The
+  // owner's own facts add no caveat line: a tested site needs none.
+  const said = (re: RegExp) => re.exec(steps[build]!.output)?.[1];
+  const samples = (said(/^Sample content on: ([^\n]*?)\. The site is not publish-ready/m) ?? "").split("; ").filter(Boolean);
+  const details = samples.map((x) => /^Contact details \((.*) made up as an example\)$/.exec(x)?.[1]).find(Boolean), others = samples.filter((x) => !/^Contact details \(/.test(x));
+  const example = said(/^Example business: [^\n]*?("[^"\n]*")/m), unsaid = said(/^Not from the owner: ([^\n]*?)\. Where you made them up/m), nobody = said(/^Form not connected: ([^\n]*?)\. /m);
+  if (example) status.unchecked.push(`nobody named the business, so ${example} on it is an example: its name, people, story, products and prices need the real ones before it is published`);
+  if (details) status.unchecked.push(`the contact details (${details}) are made up as examples, not the business's real ones: they need the real facts before the site is published`);
+  if (others.length) status.unchecked.push(`sample content is still on it (${others.slice(0, 5).join("; ")}${others.length > 5 ? `; and ${others.length - 5} more` : ""}): it needs the real facts before it is published`);
+  if (unsaid) status.unchecked.push(`these facts on it are not in what you wrote: ${unsaid}: check them before it is published`);
+  if (nobody) status.unchecked.push(`the form on ${nobody} reaches nobody yet: it needs the email address or the form service its messages should go to`);
   const last = checks.at(-1);
   if (!last) {
     status.problems.push(`${d.label} was built but never tested (site_check opens it in a real browser at four widths and runs its behaviour)`);
@@ -279,6 +283,7 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
   // Flows kept from an earlier check count as well (E-1399): the check names every flow it ran.
   if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length) && !/^Flow "[^\n]*" \(\w+(?:, from an earlier check)?\): /m.test(last.s.output)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  if (/^form-delivery-unknown: /m.test(last.s.output)) status.unchecked.push("nobody has seen a message from its form arrive: send one yourself once the site is online");
   const pictures = steps.filter((s) => s.tool === "site_image");
   if (pictures.length && !pictures.some((s) => s.ok)) status.unchecked.push("no pictures could be fetched for it, so it has none");
   if (/Stock pictures:/.test(last.s.output)) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
@@ -289,7 +294,7 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).map((d): DeliverableStatus => {
     // An "app" that is a script, bot or command-line tool is not a site: the builder's record applies only to a web app.
-    const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app") || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
+    const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (/^Built the app of "/.test(s.output) || (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app")) || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
     const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
     if (build >= 0) return siteBuilderStatus(d, steps, build);
     const made = madeBy(d, steps);

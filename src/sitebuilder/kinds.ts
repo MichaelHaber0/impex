@@ -185,7 +185,7 @@ export function describePlan(p: SitePlan, request: string): string {
     ...p.legal.map((n) => `  - ${n}`),
     "Quality bar the check enforces:",
     ...p.requirements.map((r) => `  - ${r}`),
-    "Next: research real examples and the facts (web tools), write the content, then site_build, site_preview, site_check; fix what it reports and check again until no blocker or major finding is left; then site_package.",
+    "Next: when the owner named their business, look up its own facts (web tools). Otherwise it is an example: write the content yourself; another company's pages are no source for a name, people, a story, prices or reviews. Then site_build, site_preview, site_check; fix what it reports and check again until no blocker or major finding is left; then site_package.",
   ];
   return lines.join("\n");
 }

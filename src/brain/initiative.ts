@@ -28,6 +28,8 @@ export type InitiativeMode = "ask" | "never" | "allow";
 export interface TaskOrigin {
   /** What Michael wrote: this message and the few before it in the conversation. */
   said: string[];
+  /** Everything he wrote in this conversation (E-1414): which facts are his. What he allowed is read from `said` alone. */
+  wrote?: () => string[];
   /** Set when no message from Michael started this run: what did ("a scheduled task", "a background goal"). */
   unattended?: string;
   /** The request of an unattended run (a scheduled task's or goal's objective, written when he asked for it). */

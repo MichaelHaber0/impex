@@ -164,8 +164,9 @@ export const inventedPhone = (phone: string): boolean => {
 /** A domain nobody owns: example.com/org/net, .test, .example, .invalid, .localhost. */
 export const exampleHost = (host: string): boolean => /^(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:test|example|invalid|localhost)|example|test|invalid|localhost)$/i.test(host.trim());
 export const exampleDomain = (email: string): boolean => /@/.test(email) && exampleHost(email.slice(email.lastIndexOf("@") + 1));
-/** An address nobody can own, given as a real one. Not `.test`: that is a staging address, and what the tests use for the owner's own. */
-export const nobodysEmail = (email: string): boolean => exampleDomain(email) && !/\.test$/i.test(email.trim());
+/** An address nobody can own, given as a real one. Not `.test`: that is a staging address, and what the tests use for a real one. */
+const nobodysHost = (host: string): boolean => exampleHost(host) && !/\.test$/i.test(host.trim());
+export const nobodysEmail = (email: string): boolean => /@/.test(email) && nobodysHost(email.slice(email.lastIndexOf("@") + 1));
 export const placeholderIn = (s: string): string | undefined => PLACEHOLDERS.find(([re]) => re.test(s))?.[1];
 /** The made-up fact a text holds, when nothing else in it is unfinished. */
 export const inventedFact = (s: string): string | undefined => { const hits = PLACEHOLDERS.filter(([re]) => re.test(s)); return hits.length && hits.every((h) => h[2]) ? hits[0]![1] : undefined; };
@@ -223,10 +224,10 @@ export function htmlProblem(html: string): string | undefined {
 export function exampleEndpoint(address: string): boolean {
   let u: URL;
   try { u = new URL(address); } catch { return true; }
-  if (exampleHost(u.hostname)) return true;
+  if (nobodysHost(u.hostname)) return true;
   const rest = decodeURIComponent(u.pathname.replace(/%(?![0-9a-f]{2})/gi, "%25")), parts = rest.split("/").filter(Boolean), last = parts.at(-1) ?? "";
   if (/[{}<>[\]]|\.\.\.|your[-_ ]?(?:unique|own|form|id|end|code|key|name|user|e?mail|address|token)|(?:sample|example|placeholder|dummy|fake|change[-_]?me|replace[-_]?(?:me|this)|form[-_]?id)(?![a-z])|x{5,}|1234567?|abc[-_]?123|abcdef|your@/i.test(rest)) return true;
-  if (/@/.test(last)) return exampleDomain(last);
+  if (/@/.test(last)) return nobodysEmail(last);
   if (/^(?:demo|test|todo|foo|bar|endpoint|id|form)$/i.test(last)) return true;
   // Formspree names every form with eight letters the service makes up.
   return /(?:^|\.)formspree\.io$/i.test(u.hostname) && !/^\/(?:f\/)?[a-z]{7,9}\/?$/.test(u.pathname);

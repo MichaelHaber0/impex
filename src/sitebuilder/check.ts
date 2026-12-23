@@ -465,6 +465,7 @@ export function notReady(r: { verification?: string | undefined; complete?: bool
   return [
     r.verification !== "browser" ? "it was not tested in a browser" : r.complete ? "" : "only a part of it was tested",
     has("sample-content") ? "sample content is still on the pages" : "",
+    has("facts-unconfirmed") ? "some facts on it are not in the owner's words" : "",
     has("contrast-unverified") ? "the contrast of some text could not be measured" : "",
   ].filter(Boolean).join("; ");
 }

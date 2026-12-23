@@ -110,7 +110,7 @@ test("a model cannot dress its own form as the generated one, or hide it with a 
   assert.match(htmlProblem(`<form class="form" data-impex-form="contact"></form>`) ?? "", /data-impex/);
   const dir = tmp();
   const page = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact us today please</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><h1>Hi</h1>${body}</main></body></html>`;
-  fs.writeFileSync(path.join(dir, "index.html"), page(`<form class="form" aria-labelledby="x-form-title" method="post" action="https://f.example/x"><h3 id="x-form-title">Hi</h3><label for="a">A</label><input id="a" name="a"><label for="s">S</label><input id="s" type="search" name="s"><button>Go</button></form>`));
+  fs.writeFileSync(path.join(dir, "index.html"), page(`<form class="form" aria-labelledby="x-form-title" method="post" action="https://f.test/x"><h3 id="x-form-title">Hi</h3><label for="a">A</label><input id="a" name="a"><label for="s">S</label><input id="s" type="search" name="s"><button>Go</button></form>`));
   const r = checkStatic(scanSite(dir), new Findings());
   assert.deepEqual(r.forms, ["index.html"], "own markup, with a search input added: still a form to test");
   assert.deepEqual(r.readyForms, []);

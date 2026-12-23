@@ -282,9 +282,10 @@ function pagesToNav(spec: SiteSpec, current: Page): string {
 /** Contact details the builder was told are an example (E-897). */
 const sampleContact = (spec: Spec): boolean => spec.contact?.source === "sample" && Boolean(spec.contact.email || spec.contact.phone || spec.contact.address || spec.contact.hours?.length);
 
-function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false): string {
+function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false, example = false): string {
   const k = spec.contact ?? {};
-  const sampleNote = sampleContact(spec) ? `<p class="notice" role="note"><strong>Sample content.</strong> The contact details on this site are examples. Replace them with the real ones before publishing.</p>` : "";
+  const examples = example ? `The business on this site is an example: its name, people, story, products${sampleContact(spec) ? ", prices and contact details" : " and prices"} are not real.` : sampleContact(spec) ? "The contact details on this site are examples." : "";
+  const sampleNote = examples ? `<p class="notice" role="note"><strong>Sample content.</strong> ${examples} Replace them with the real ones before publishing.</p>` : "";
   const contact = [k.email ? `<li>${mark(spec, `<a href="mailto:${esc(k.email)}">${esc(k.email)}</a>`)}</li>` : "", k.phone ? `<li>${mark(spec, `<a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a>`)}</li>` : "", k.address ? `<li>${mark(spec, esc(k.address))}</li>` : ""].filter(Boolean).join("");
   const links = (spec.footer?.links ?? []).map((l) => `<li><a href="${href(l.href)}">${esc(l.label)}</a></li>`).join("");
   return `<footer class="site-footer">
@@ -341,7 +342,7 @@ function creditsBody(spec: Spec, used: Credit[]): string {
 </div></section>`;
 }
 
-export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {}): Rendered {
+export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[]; /** Nobody named this business (facts.ts): every page says that it is an example. */ example?: boolean } = {}): Rendered {
   const now = o.now ?? new Date();
   const shown = specImages(spec);
   const used = (o.credits ?? []).filter((c) => shown.has(c.file) && /^https:\/\//.test(c.source));
@@ -397,7 +398,7 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {
     const file = pageFile(page.slug);
     files.set(file, shell(spec, tokens, {
       page: file, pageTitle: title(spec, page, page.slug === ""), description: description(page.description), home: page.slug === "",
-      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited), scripts: '<script src="assets/main.js"></script>',
+      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited, o.example), scripts: '<script src="assets/main.js"></script>',
     }));
   });
   const nav404 = `<ul><li><a href="index.html">Home</a></li></ul>`;
