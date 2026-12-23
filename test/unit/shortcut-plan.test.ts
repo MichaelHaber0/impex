@@ -209,6 +209,38 @@ test("the reply tells the person how to add it, what to answer and how it starts
   assert.match(readyCard(plan([{ do: "notify", text: "Welcome" }], { start: "when I get home" }), true), /when you arrive home/);
 });
 
+test("a place in a list is counted from 1, as the phone does, however it was written", () => {
+  const cases = [["results[0].name", "results.1.name"], ["results.0.name", "results.1.name"], ["results.1.name", "results.1.name"], ["$.results[1].name", "results.2.name"], ["[0].q", "1.q"], ["0.meanings.0.definitions.1.definition", "1.meanings.1.definitions.2.definition"], ["rates['EUR']", "rates.EUR"], ["rates.EUR", "rates.EUR"]] as const;
+  for (const [written, apple] of cases) {
+    const url = "https://api.example.com/x";
+    assert.equal(params(plan([{ do: "get_data", url, value: written, save_as: "x" }, { do: "show", text: "{x}" }]), "getvalueforkey").WFDictionaryKey, apple);
+    const later = plan([{ do: "get_data", url, save_as: "data" }, { do: "show", text: `It is {data${written.startsWith("[") ? "" : "."}${written}}` }]);
+    assert.ok(whole(later).includes(`"DictionaryKey":"${apple}"`), `${written}: ${whole(later)}`);
+  }
+});
+
+test("a mistake is answered with how that step is written, and an unknown step with all there are", () => {
+  const known = problem([{ do: "travel_time", save_as: "eta" }, { do: "show", text: "{eta}" }]);
+  assert.match(known, /How these steps are written:\ntravel_time\(to, type\? = driving\|walking\|transit\)→/);
+  assert.doesNotMatch(known, /alarm\(/);
+  const unknown = problem([{ do: "make_coffee" }, { do: "show", text: "Done" }]);
+  assert.match(unknown, /Every step there is: ask, choose, menu, .*for_each.*setup/);
+  // A name or a description that is wrong says nothing about steps.
+  assert.doesNotMatch(problem([{ do: "show", text: "Hi" }], { name: "Notes" }), /are written|there is:/);
+});
+
+test("every start can be written as one short text", () => {
+  const cases = [
+    ["arrive gym", "arrive", "gym"], ["arrive at the gym", "arrive", "the gym"], ["arrive: work", "arrive", "work"], ["leave work", "leave", "work"], ["app Instagram", "app", "Instagram"], ["message from Mom", "message", "Mom"], ["message running late", "message", "running late"],
+    ["email invoice", "email", "invoice"], ["battery 20%", "battery", "20%"], ["battery 20", "battery", "20"], ["bluetooth AirPods Pro", "bluetooth", "AirPods Pro"], ["nfc desk tag", "nfc", "desk tag"], ["focus Work", "focus", "Work"], ["wifi HomeNet", "wifi", "HomeNet"],
+    ["share link", "share", "link"], ["share photo", "share", "photo"], ["share: text", "share", "text"], ["when I arrive at home", "arrive", "home"],
+  ] as const;
+  for (const [text, when, what] of cases) assert.deepEqual(readStart(text), { when, what }, text);
+  assert.deepEqual(readStart("weekdays at 18:30"), { when: "time", time: "18:30", days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] });
+  assert.deepEqual(readStart("time 07:00"), { when: "time", time: "07:00" });
+  for (const text of ["tap", "sunrise", "sunset", "alarm_stopped", "bedtime", "charger", "unplugged", "carplay", "low_power", "airplane", "screenshot", "wifi"]) assert.deepEqual(readStart(text), { when: text }, text);
+});
+
 test("the list of steps stays small enough to send with a model call", () => {
   const text = catalogue();
   assert.ok(text.length < 4_800, `${text.length} characters`);

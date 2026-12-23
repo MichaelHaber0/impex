@@ -162,10 +162,14 @@ export function readStart(raw: unknown): Start | string {
   const text = typeof raw === "string" ? raw : say("when", "type", "trigger", "kind", "on", "start") ?? "";
   const time = clockIn(`${text} ${say("time", "at", "hour") ?? ""}`);
   const said = SAID.map(([words, w]) => ({ w, m: words.exec(text) })).find((x) => x.m);
-  const when = whenOf(text) ?? (time ? "time" : said?.w);
+  // "arrive at the gym", "app Instagram", "message from Mom": the start first, then what it needs to know.
+  const [, lead = "", rest = ""] = /^\s*([\p{L}_-]+)\s*[:,]?\s+(.+)$/u.exec(text) ?? [];
+  const first = whenOf(lead);
+  const pair = first && (first === "wifi" || (STARTS[first] as Kind).needs === "what") ? { w: first, what: rest.replace(/^(?:at|to|in|on|from|with|containing|that says|below|under|is)\s+/i, "") } : undefined;
+  const when = whenOf(text) ?? (time ? "time" : pair?.w ?? said?.w);
   if (!when) return `start.when "${text.slice(0, 40)}" is not one of: ${words}`;
   const home = when === "arrive" && /\bhome\b/i.test(text) ? "home" : undefined;
-  const what = (say("what", "place", "location", "app", "device", "contains", "from", "sender", "name", "input", "level", "percent", "network", "focus", "tag") ?? (whenOf(text) ? undefined : home ?? said?.m?.[1]))?.trim().replace(/[.!]$/, "");
+  const what = (say("what", "place", "location", "app", "device", "contains", "from", "sender", "name", "input", "level", "percent", "network", "focus", "tag") ?? (whenOf(text) ? undefined : home ?? pair?.what ?? said?.m?.[1]))?.trim().replace(/[.!]$/, "");
   if (when === "time") {
     if (!time) return `start.time is missing: a time like "07:00"`;
     const days = daysIn(`${text} ${say("days", "day", "repeat", "weekdays") ?? ""}`);

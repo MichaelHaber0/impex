@@ -5,10 +5,10 @@
 import { NotAttempted } from "../tools/outcome.ts";
 import { containsCredential, redactRecord } from "../shared/logger.ts";
 import { phoneClock } from "../iphone/jobs.ts";
-import { Build, SPECIAL, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, yearlyDay, type Action, type Question } from "./build.ts";
+import { Build, SPECIAL, dataPath, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, yearlyDay, type Action, type Question } from "./build.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
-import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
+import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, sameUnit, sameValue, type Line } from "./draft.ts";
 
 export const MAX_STEPS = 60;
@@ -78,12 +78,14 @@ export function readPlan(draft: Draft): Plan {
     KINDS[line.step.do]!.make(line.step, b);
   }
   if (problems.list.length || "problem" in name || "problem" in description) {
-    throw new NotAttempted(`Nothing was made yet. Put this right and call it again with the whole plan:\n${problems.list.map((p) => `- ${p}`).join("\n")}`);
+    throw new NotAttempted(`Nothing was made yet. Put this right and call it again with the whole plan:\n${problems.list.map((p) => `- ${p}`).join("\n")}${reminder(problems)}`);
   }
   // The card tells the person what to type; the file only holds the question.
   const asks = b.asks.map((a) => { const known = answers.get(/^answer "(.+)"$/.exec(a)?.[1] ?? ""); return known ? `${a} with ${known}` : a; });
   return { name: name.name, description: description.description, start, steps: lines.map((l) => l.step), actions: b.actions, questions: b.questions, asks, changes: [...changes], limits: [...limits], wordsOnly: used.has("other") };
 }
+/** How the steps that went wrong are written: a small model may have been sent the tool without its list of steps. */
+const reminder = ({ kinds, unknown }: Problems) => `${kinds.size ? `\nHow these steps are written:\n${[...kinds].slice(0, 8).map(howWritten).join("\n")}` : ""}${unknown ? `\nEvery step there is: ${Object.keys(KINDS).join(", ")}` : ""}`;
 const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return []; } };
 const refsUsed = (lines: Line[]) => new Set(lines.flatMap((l) => refsOf(l.step).map((r) => r.name)));
 const gives = (step: Step) => !!KINDS[step.do]!.gives || step.do === "setup";
@@ -161,6 +163,7 @@ function values(line: Line, fresh: Fresh, problems: Problems): Line[] {
   if (step.do === "translate" && step.to && !languageCode(step.to)) wrong(`Apple translates into ${LANGUAGE_NAMES.join(", ")}. For another language use ai with "Translate this into ${step.to.slice(0, 20)}: {text}"`);
   if (step.do === "speak" && step.to && !voice(step.to)) delete step.to;
   if (step.url && !refs(step.url).length && !/^[a-z][a-z0-9+.-]*:/i.test(step.url)) step.url = `https://${step.url}`;
+  if (step.do === "get_data" && step.value) step.value = dataPath(step.value);
   if ((step.do === "get_data" || step.do === "page_text") && step.url && !/^(?:https?:\/\/|\{)/i.test(step.url)) wrong("url must be a web address that begins with https://");
   amount(step, k, wrong);
   return [...times(step, n, fresh, wrong), line];

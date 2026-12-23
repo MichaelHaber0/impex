@@ -9,8 +9,12 @@ import { FIELDS, KINDS, voice, type Field, type Step } from "./steps.ts";
 export interface Line { step: Step; n: number; bad?: true }
 export class Problems {
   readonly list: string[] = [];
+  /** The kinds of step something is wrong with, and whether one was written that does not exist. */
+  readonly kinds = new Set<string>();
+  unknown = false;
   add(text: string) { if (!this.list.includes(text)) this.list.push(text); }
-  at(line: Line, text: string) { line.bad = true; this.add(`step ${line.n} (${line.step.do}): ${text}`); }
+  about(n: number, kind: string, text: string) { this.kinds.add(kind); this.add(`step ${n} (${kind}): ${text}`); }
+  at(line: Line, text: string) { line.bad = true; this.about(line.n, line.step.do, text); }
 }
 
 type Loose = Record<string, unknown>;
@@ -265,6 +269,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     if (typeof item === "string") {
       const bare = stepFor(item);
       if (bare && !KINDS[bare.do]!.needs?.length) return push({ do: bare.do }, n);
+      problems.unknown = true;
       return problems.add(`step ${n} is a sentence; write it as fields, like ${EXAMPLE}`);
     }
     if (!isLoose(item)) return problems.add(`step ${n} is empty`);
@@ -279,6 +284,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     if (!word) {
       const said = str(fields.do ?? fields.action ?? fields.step ?? fields.type);
       const near = suggest(wordKey(said), Object.keys(KINDS));
+      problems.unknown = true;
       return problems.add(said ? `step ${n}: there is no step "${said.slice(0, 40)}"${near.length ? `; did you mean ${near.join(" or ")}?` : ""}` : `step ${n} has no "do"; write it like ${EXAMPLE}`);
     }
     const kind = stepFor(fields[word] as string)!;
@@ -339,7 +345,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     const missing = (k.needs ?? []).filter((f) => free(f) && f !== "options");
     if (missing.length === 1 && extra.length === 1) { put(missing[0]!, later.find(([f]) => f === extra[0])![1]); extra.pop(); }
     else if (missing.length === 1 && missing[0] === "title" && step.text && kind.do !== "log") { step.title = step.text; delete step.text; } // a reminder's words, called its text
-    for (const f of extra) problems.add(`step ${n} (${kind.do}): it has no "${f}"; it takes ${takes.length ? takes.join(", ") : "nothing"}`);
+    for (const f of extra) problems.about(n, kind.do, `it has no "${f}"; it takes ${takes.length ? takes.join(", ") : "nothing"}`);
     if (kind.do === "if") wholeCondition(step);
     return step;
   };

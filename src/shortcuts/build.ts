@@ -14,17 +14,27 @@ export interface Source { token: Keyed; sort: Sort; many?: boolean; show?: Keyed
 type Named = { save_as?: string };
 
 const A = "is.workflow.actions.";
-/** `{bill}` or `{weather.temperature}`. */
-const REF = /\{\s*([\p{L}][\p{L}\p{N}_ -]{0,40}?)\s*(?:\.\s*([\p{L}\p{N}_ .-]{1,60}?)\s*)?\}/gu;
+/** `{bill}`, `{weather.temperature}` or `{data.results[0].name}`. */
+const REF = /\{\s*([\p{L}][\p{L}\p{N}_ -]{0,40}?)\s*(?:(?:\.\s*|(?=\[))([\p{L}\p{N}_ .$'"[\]-]{1,80}?)\s*)?\}/gu;
 const PLACEHOLDER = "\ufffc"; // Apple's mark for "a value goes here"
 
 /** Names are compared without case and with spaces and underscores alike. */
 export const nameKey = (name: string): string => name.trim().toLowerCase().replace(/[\s_-]+/g, " ");
 export const label = (name: string): string => nameKey(name).replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase()).replace(/\b(?:Pdf|Qr|Url|Eta|Id|Ai)\b/g, (w) => w.toUpperCase());
 
+/**
+ * Where something is in fetched data, as Apple writes it: "results.1.name" is the name of the FIRST result (seen in real
+ * shortcuts: "choices.1.message.content"). Code counts from 0, so "[0]" and ".0." move up by one.
+ */
+export function dataPath(path: string): string {
+  const from0 = /\[\s*\d+\s*\]|(?:^|\.)0(?=\.|$)/.test(path);
+  const parts = path.trim().replace(/^\$(?=[.[]|$)/, "").replace(/\[\s*["']?([^\]"']+?)["']?\s*\]/g, ".$1").replace(/^\./, "").split(".");
+  return parts.map((p) => (from0 && /^\d+$/.test(p) ? String(Number(p) + 1) : p)).join(".");
+}
+
 export interface Ref { name: string; detail?: string; at: number; length: number }
 export function refs(text: string | undefined): Ref[] {
-  return [...(text ?? "").matchAll(REF)].map((m) => ({ name: nameKey(m[1]!), ...(m[2] ? { detail: m[2].trim() } : {}), at: m.index, length: m[0].length }));
+  return [...(text ?? "").matchAll(REF)].map((m) => ({ name: nameKey(m[1]!), ...(m[2] ? { detail: dataPath(m[2]) } : {}), at: m.index, length: m[0].length }));
 }
 /** The one value a text is, or undefined when it is words (with or without values in them). */
 export function onlyRef(text: string | undefined): Ref | undefined {

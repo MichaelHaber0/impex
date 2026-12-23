@@ -380,7 +380,7 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}getwebpagecontents`, { WFInput: b.token(s.url) }, "Contents of Web Page", "text"),
   },
   get_data: {
-    group: "Apps", needs: ["url"], may: ["value"], hint: { url: "a web address that answers JSON, one you know works", value: "which part, like rates.EUR" }, gives: "data", sends: true,
+    group: "Apps", needs: ["url"], may: ["value"], hint: { url: "a web address that answers JSON, one you know works", value: "which part, like rates.EUR, or results.1.name for the first of a list" }, gives: "data", sends: true,
     say: (s, w) => `Get the data at ${w.v(s.url)}${s.value ? ` and take ${w.q(s.value)} from it` : ""}${w.keep(s)}`,
     make: (s, b) => {
       if (!s.value) return b.out(s, `${A}downloadurl`, { WFURL: b.text(s.url) }, "Contents of URL", "data");
@@ -591,17 +591,20 @@ const clockApp = (intent: string): Plist => ({ TeamIdentifier: "0000000000", Bun
 const textFile = (name: string | undefined) => `${(name ?? "Log").replace(/\.txt$/i, "").replace(/[/\\:]+/g, " ").trim() || "Log"}.txt`;
 const plainStart = (text: string | undefined) => { const t = (text ?? "").replace(/\{[^{}]*\}/g, "…").replace(/\s+/g, " ").trim(); return t.length > 40 ? `${t.slice(0, 38)}…` : t; };
 
-/** The list of steps as the model reads it: one line per group, `ask(question, type? text|number…) gives an answer`. */
+/** One step as the model reads it: "ask(question, type? = text|number)→", the arrow for a result save_as can name. */
+export function howWritten(name: string): string {
+  const k = KINDS[name]!;
+  const field = (f: Field, optional: boolean) => {
+    const values = k.one?.[f]?.length ? k.one[f]!.join("|") : k.hint?.[f];
+    const extra = k.one?.[f]?.length && k.hint?.[f] ? `; ${k.hint[f]}` : "";
+    return `${f}${optional ? "?" : ""}${values ? ` = ${values}${extra}` : ""}`;
+  };
+  const fields = [...(k.needs ?? []).map((f) => field(f, false)), ...(k.may ?? []).map((f) => field(f, true))].join(", ");
+  return `${name}${fields ? `(${fields})` : ""}${k.gives ? "→" : ""}`;
+}
+/** All of them, one line per group. */
 export function catalogue(): string {
   const groups = new Map<string, string[]>();
-  for (const [name, k] of Object.entries(KINDS)) {
-    const field = (f: Field, optional: boolean) => {
-      const values = k.one?.[f]?.length ? k.one[f]!.join("|") : k.hint?.[f];
-      const extra = k.one?.[f]?.length && k.hint?.[f] ? `; ${k.hint[f]}` : "";
-      return `${f}${optional ? "?" : ""}${values ? ` = ${values}${extra}` : ""}`;
-    };
-    const fields = [...(k.needs ?? []).map((f) => field(f, false)), ...(k.may ?? []).map((f) => field(f, true))].join(", ");
-    groups.set(k.group, [...(groups.get(k.group) ?? []), `${name}${fields ? `(${fields})` : ""}${k.gives ? "→" : ""}`]);
-  }
+  for (const [name, k] of Object.entries(KINDS)) groups.set(k.group, [...(groups.get(k.group) ?? []), howWritten(name)]);
   return [...groups].map(([g, list]) => `${g}: ${list.join(" · ")}`).join("\n");
 }
