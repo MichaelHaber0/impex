@@ -40,47 +40,69 @@ interface Live {
   downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
 }
 
-export interface Snapshot { url: string; title: string; text: string; refs: number }
+/** `labels`: the name of each control by its ref, from the page itself and not from `text`, where the page can write what it likes (E-1759). `cut`: the page goes on. */
+export interface Snapshot { url: string; title: string; text: string; refs: number; labels: Record<string, string>; cut?: boolean }
 
 const HUMAN_ONLY_FIELD = /pass(word|code|phrase)|\bpin\b|one[- ]?time|otp|2fa|two[- ]factor|verification code|security code|auth(entication)? code|card ?number|\bcvv\b|\bcvc\b|\bcc-?(number|csc|exp)\b|social security|\bssn\b/i;
 const ROBOT_CHECK = /recaptcha|hcaptcha|turnstile|captcha|arkose|funcaptcha|i'?m not a robot|verify you are human|are you a robot/i;
 
-// Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach.
+// Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach. A line of the page is a line of the text: the links
+// and bold words of a sentence stand in it, and its links follow with their refs (E-1758: "Square has . Our software is , ...").
 const SNAPSHOT_JS = String.raw`(() => {
   const refs = new Map(); globalThis.__impex = refs;
-  const lines = []; let n = 0, size = 0; const MAX = 14000;
+  const lines = []; let n = 0, size = 0, long = 600, labels = {}; const MAX = 14000;
   const push = (s) => { if (size < MAX) { lines.push(s); size += s.length + 1; } };
+  const say = (s) => push(s.replace(/\[(e\d+)\]/g, '($1)')); // only a control has a ref, whatever the page's own words look like
   const visible = (el) => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const cut = (s, max) => { const t = (s || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; };
+  const clean = (s) => cut(s, 160);
   const label = (el) => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || (el.tagName === 'INPUT' ? '' : el.innerText) || el.getAttribute('alt') || el.getAttribute('name') || el.id || '');
   const interactive = (el) => el.matches('a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true]');
-  const ref = (el, kind) => { const id = 'e' + (++n); refs.set(id, el); return '[' + id + '] ' + kind; };
-  const walk = (node) => {
-    if (size >= MAX) return;
-    for (const el of node.children) {
-      const tag = el.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SVG') continue;
-      if (!visible(el)) continue;
-      if (tag === 'IFRAME') { const src = el.getAttribute('src') || ''; push(ref(el, 'frame') + ' ' + JSON.stringify(clean(el.title || src))); continue; }
-      if (interactive(el)) {
-        const t = el.getAttribute('type') || '';
-        if (tag === 'A') push(ref(el, 'link') + ' ' + JSON.stringify(label(el)) + ' -> ' + (el.getAttribute('href') || '').slice(0, 200));
-        else if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) push(ref(el, t) + ' ' + JSON.stringify(label(el)) + (el.checked ? ' (checked)' : ''));
-        else if (tag === 'INPUT' || tag === 'TEXTAREA') push(ref(el, (tag === 'TEXTAREA' ? 'textarea' : 'input' + (t ? '[' + t + ']' : ''))) + ' ' + JSON.stringify(label(el)) + (t === 'password' ? (el.value ? ' (filled)' : '') : el.value ? ' value=' + JSON.stringify(String(el.value).slice(0, 120)) : ''));
-        else if (tag === 'SELECT') push(ref(el, 'select') + ' ' + JSON.stringify(label(el)) + ' options=' + JSON.stringify([...el.options].slice(0, 30).map((o) => (o.selected ? '*' : '') + clean(o.text))));
-        else push(ref(el, 'button') + ' ' + JSON.stringify(label(el)));
-        if (tag !== 'BUTTON' && tag !== 'A') continue;
-        continue;
-      }
-      if (/^H[1-6]$/.test(tag)) { push('#'.repeat(Number(tag[1])) + ' ' + clean(el.innerText)); continue; }
-      if (tag === 'TABLE') { const rows = [...el.rows].slice(0, 30).map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')); push('table: ' + rows.join(' / ')); continue; }
-      const own = [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(' ');
-      if (clean(own)) push(clean(own));
-      walk(el);
-    }
+  const ref = (el, kind, name) => { const id = 'e' + (++n); refs.set(id, el); labels[id] = name; return '[' + id + '] ' + kind + ' ' + JSON.stringify(name); };
+  const nothing = (el) => /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName);
+  const INLINE = /^(?:A|ABBR|B|BDI|BDO|BR|CITE|CODE|DATA|DEL|DFN|EM|FONT|I|IMG|INS|KBD|MARK|PICTURE|Q|S|SAMP|SMALL|SPAN|STRIKE|STRONG|SUB|SUP|TIME|TT|U|VAR|WBR)$/;
+  const inline = (el) => nothing(el) || el.tagName === 'svg' || (INLINE.test(el.tagName) && getComputedStyle(el).display.startsWith('inline') && [...el.children].every(inline));
+  const control = (el) => {
+    const tag = el.tagName, t = tag === 'INPUT' && el.hasAttribute('type') ? el.type : '';
+    if (tag === 'A') push(ref(el, 'link', label(el)) + ' -> ' + cut(el.getAttribute('href'), 300));
+    else if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) push(ref(el, t, label(el)) + (el.checked ? ' (checked)' : ''));
+    else if (tag === 'INPUT' || tag === 'TEXTAREA') push(ref(el, tag === 'TEXTAREA' ? 'textarea' : 'input' + (t ? '[' + t + ']' : ''), label(el)) + (t === 'password' ? (el.value ? ' (filled)' : '') : el.value ? ' value=' + JSON.stringify(String(el.value).slice(0, 120)) : ''));
+    else if (tag === 'SELECT') push(ref(el, 'select', label(el)) + ' options=' + JSON.stringify([...el.options].slice(0, 30).map((o) => (o.selected ? '*' : '') + clean(o.text))));
+    else push(ref(el, 'button', label(el)));
   };
-  walk(document.body || document.documentElement);
-  return { url: location.href, title: document.title, text: lines.join('\n'), refs: n };
+  const controlsIn = (el) => { if (interactive(el)) control(el); else for (const c of el.children) if (!nothing(c) && visible(c)) controlsIn(c); };
+  const spoken = (s) => /[\p{L}\p{N}]/u.test(s);
+  const words = (el) => el.tagName !== 'svg' && !interactive(el) && [...el.childNodes].some((c) => (c.nodeType === 3 ? spoken(c.textContent) : c.nodeType === 1 && !nothing(c) && words(c)));
+  const one = (el) => {
+    if (el.tagName === 'IFRAME') push(ref(el, 'frame', clean(el.title || el.getAttribute('src') || '')));
+    else if (interactive(el)) control(el);
+    else if (/^H[1-6]$/.test(el.tagName)) { say('#'.repeat(Number(el.tagName[1])) + ' ' + clean(el.innerText)); controlsIn(el); }
+    else if (el.tagName === 'TABLE') say('table: ' + [...el.rows].slice(0, 30).map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')).join(' / '));
+    else walk(el);
+  };
+  const walk = (node) => {
+    let line = '', parts = [], said = false; // what stands in one line of the page so far
+    const end = () => {
+      if (line.trim() && (said || !parts.length)) { say(cut(line, long)); parts.forEach(controlsIn); } else parts.forEach(one);
+      line = ''; parts = []; said = false;
+    };
+    for (const c of node.childNodes) {
+      if (size >= MAX) return;
+      if (c.nodeType === 3) { line += c.textContent; said = said || spoken(c.textContent); continue; }
+      if (c.nodeType !== 1 || nothing(c)) continue;
+      if (c.tagName === 'BR') { line += ' '; continue; }
+      if (!visible(c)) continue;
+      if (!inline(c)) { end(); one(c); continue; }
+      const text = c.innerText || '';
+      line += getComputedStyle(c).display === 'inline' ? text : ' ' + text + ' '; // a badge or a button-like word stands apart
+      parts.push(c); said = said || words(c);
+    }
+    end();
+  };
+  const read = (max) => { long = max; lines.length = n = size = 0; labels = {}; refs.clear(); walk(document.body || document.documentElement); };
+  read(600);
+  if (size >= MAX) read(160); // a long page: more of its lines, and its controls, in place of whole paragraphs
+  return { url: location.href, title: document.title, text: lines.join('\n'), refs: n, labels, ...(size >= MAX ? { cut: true } : {}) };
 })()`;
 
 export class BrowserError extends Error {}
@@ -318,11 +340,7 @@ export class WorkspaceBrowsers {
     const world = await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false });
     l.world = world.executionContextId;
     const snap = await this.evaluate<Snapshot>(l, SNAPSHOT_JS);
-    l.labels = new Map();
-    for (const line of snap.text.split("\n")) {
-      const m = /^\[(e\d+)\] \w+(?:\[[^\]]*\])? ("(?:[^"\\]|\\.)*")/.exec(line);
-      if (m) l.labels.set(m[1]!, JSON.parse(m[2]!) as string);
-    }
+    l.labels = new Map(Object.entries(snap.labels));
     l.at = snap.url;
     l.lastUsed = Date.now();
     return snap;

@@ -198,8 +198,8 @@ export interface HandleOptions {
   earlier?: EarlierWork & { plan?: Plan };
   /** Whether an answer is only a progress note of work that goes on ("GOAL: continue"), not the final answer. */
   interim?: (answer: string) => boolean;
-  /** Whether an answer is what this run is for, a check's verdict on somebody else's work: taken as it is (E-1572). */
-  finding?: (answer: string) => boolean;
+  /** Whether an answer is what this run is for, a check's verdict on somebody else's work: taken as it is (E-1572), "settled" also with its own plan open (E-1755). */
+  finding?: (answer: string) => boolean | "settled";
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
   /**

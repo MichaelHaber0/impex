@@ -409,9 +409,27 @@ test("E-1572: a verdict it gave before its last words counts", async () => {
   const g = await k.round();
   assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["active", 1, 0], g.notes);
   assert.match(g.notes, /prints 0 expenses, not 30/);
-  // Changed after a second look: the newest counts.
-  const changed = probing(plan("in_progress"), given, plan("done"), { reply: "I had read the wrong line: it prints 30.\nAUDIT: 0 failed of 1" });
-  assert.equal((await changed.round()).status, "done", changed.goal().notes);
+  // Changed while it did what was left of its plan: the newest counts.
+  const changed = probing(plan("in_progress"), { reply: "AUDIT: 0 failed of 1" }, plan("done"), given, look(), stands);
+  const newest = await changed.round();
+  assert.deepEqual([newest.status, newest.audits], ["active", 1], newest.notes);
+  assert.match(newest.notes, /prints 0 expenses, not 30/);
+});
+
+test("E-1755: a verdict that settles the whole list and refutes something is taken at once, open plan or not", async () => {
+  // Live: "5 failed of 8" was sent back to close the check's own plan. The next model gave its "complete final answer" again: 8 failed
+  // of 8, three of them made up ("report.md has one table row": it has six).
+  const plan = (status: string) => call("update_plan", () => ({ steps: [{ title: "Run the examples", status: "done", note: "ran them" }, { title: "Read the source", status }] }));
+  const seen = (k: ReturnType<typeof probing>) => k.gemini.calls.map((c) => c.messages.filter((m) => m.role === "user").at(-1)!.text);
+  const k = probing(plan("in_progress"), given, look(), given);
+  const g = await k.round();
+  assert.deepEqual([g.status, g.audits], ["active", 1], g.notes);
+  assert.ok(!seen(k).some((t) => /Your plan still has unfinished steps/.test(t)), "it is not asked for its plan");
+  assert.match(g.notes, /prints 0 expenses, not 30/);
+  // One that clears everything has to have done what it planned.
+  const cleared = probing(plan("in_progress"), { reply: "AUDIT: 0 failed of 1" }, plan("done"), { reply: "All of it done.\nAUDIT: 0 failed of 1" });
+  assert.equal((await cleared.round()).status, "done", cleared.goal().notes);
+  assert.ok(seen(cleared).some((t) => /Your plan still has unfinished steps/.test(t)));
 });
 
 test("E-1572: killed after the check gave its verdict: the next start takes it and does not ask for it again", async () => {

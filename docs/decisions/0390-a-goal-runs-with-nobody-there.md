@@ -1,6 +1,6 @@
 # ADR-0390: A goal runs with nobody there: its questions, its caution, its browser, and what a small model is sent
 
-Status: accepted (2026-12-23). E-1437, E-1573 to E-1577, E-1579, E-1700, E-1701, E-1703 to E-1707. Builds on ADR-0014, ADR-0017 (summaries), ADR-0093
+Status: accepted (2026-12-23). E-1437, E-1573 to E-1577, E-1579, E-1700, E-1701, E-1703 to E-1709. Builds on ADR-0014, ADR-0017 (summaries), ADR-0093
 (workspaces), ADR-0363. Live runs: `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -26,16 +26,21 @@ stays, at most a third of the room, and gives way only when the request itself n
 "continue", the note after a restart and what he adds while a task runs belong to the task before them. The router counts all of these when
 it asks whether a model is large enough.
 
+**Waiting for a model** (`src/models/router.ts`). When two models behind one gateway fail, the gateway rests for a minute. With nothing else left the
+request waits for that, within the time a request may wait (`IMPEX_MAX_WAIT_MIN`), and asks the models first that did not fail. Without a
+connection it does not wait. The time an error names is still one a provider gave, because a goal tells a used-up allowance from an outage by it.
+
 **A project is named in more ways than one.** Its own id in front of a path is the project itself, not a folder in it, for every tool that takes a path; a mark
 for outside text is found under both names, and deleting "the copy" does not delete the only file. A call without a project gets the one the
 task's file tools use; the browser's workspace is no second project. The answer says how the call was read.
 
 **Programs** start in the folder they are written for (`workspace_run` `cwd`). The sandbox is closed where it was open: look-ups of outside modules, name
-resolvers, datagram groups, native handles, engine flags and the network part of reports.
+resolvers, datagram groups, native handles, engine flags and the network part of reports. A program ends with the IMPEX that watches it: one that
+waits sees that its parent is gone; one that computes is ended by the system after more processor time than its run could use
+(`ulimit -t`, set by a shell that then becomes the program). Windows ends child processes with their parent by itself.
 
 ## Limits
 - Two harmless look-ups remain in the sandbox on Linux and macOS: the certificate file named in `SSL_CERT_FILE` and the time-zone file named in
   `TZ` are read by the runtime itself. Not checked on Windows.
-- A program that runs in the sandbox when IMPEX is killed may run on until its own time limit; not tested.
 - The address rule still asks in a goal when the page is needed and was never shown by a tool: the goal has to find another way or ends with a question.
 - The third of the room for the summary is a choice, not a measurement.

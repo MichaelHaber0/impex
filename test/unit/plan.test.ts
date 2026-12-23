@@ -80,9 +80,9 @@ test("the nudge names step numbers and statuses but never model-written titles",
   assert.match(text, /reply with just: OK/);
 });
 
-test("isAck accepts a bare OK only", () => {
-  for (const t of ["OK", "ok", " OK. ", "Ok!"]) assert.equal(isAck(t), true, t);
-  for (const t of ["OK, here is more", "", "Done"]) assert.equal(isAck(t), false, t);
+test("isAck accepts a bare OK only, or one with the line a goal's session ends with (E-1757)", () => {
+  for (const t of ["OK", "ok", " OK. ", "Ok!", "OK\nGOAL: done", "OK.\n\n**GOAL: done**", "ok\nGOAL: blocked: his bank's login"]) assert.equal(isAck(t), true, t);
+  for (const t of ["OK, here is more", "", "Done", "OK\nI also changed the README.\nGOAL: done", "GOAL: done"]) assert.equal(isAck(t), false, t);
 });
 
 test("done means verified: a step that was open cannot be marked done without a successful tool step since it opened (audit P4)", () => {

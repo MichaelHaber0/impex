@@ -21,13 +21,14 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
+import { acknowledged, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
 import { ProjectInUse } from "./project-in-use.ts";
+import { unreadQuotes } from "./quotes.ts";
 import { unlessStopped } from "../shared/sleep.ts";
 import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
@@ -177,9 +178,10 @@ export interface TaskOptions {
   /**
    * Whether an answer is what this run is for, a check's verdict on somebody else's work (E-1572): taken as it is. What the run did
    * itself is not its subject, and the checks below are about just that: they sent a right verdict back because the check had tried
-   * bad input, and would take "all tests pass" out of the item it refutes. Its own plan still has to be closed.
+   * bad input, and would take "all tests pass" out of the item it refutes. Its own plan still has to be closed, unless the answer
+   * leaves nothing open ("settled"): asked once more for its plan, a small model gave a worse verdict (E-1755).
    */
-  finding?: (answer: string) => boolean;
+  finding?: (answer: string) => boolean | "settled";
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -834,6 +836,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   traceBase.addResult(opts.system);
   traceBase.add(words);
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
+  // Words a document gives as somebody's own, looked up in all this conversation has read, not in what still fits a model's request (E-1756).
+  const quotesNote = (input: unknown): string => unreadQuotes({
+    input, system: opts.system, fromWorld, messages: [...(opts.traceFrom ?? history), ...newMessages],
+    request: [objective, ...continuedTask.flatMap((m) => (m.role === "user" ? [m.text] : []))].join("\n"),
+  });
   // Safe to fetch even when tainted (and links Michael adds while it runs). A page an earlier session opened tells its site nothing new.
   const knownUrls = new Set([...urlsIn(words), ...(opts.earlier?.read ?? [])]);
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
@@ -1233,7 +1240,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
-        if (!planNudge && keep && !unfinished && opts.finding?.(answer)) {
+        const found = keep && !unfinished ? opts.finding?.(answer) : false;
+        if (found === "settled" || (found && !planNudge)) {
           newMessages.push(pieces.length ? { role: "assistant", text: answer } : assistant);
           finish("done");
           return { text: answer, messages: withoutPictures(newMessages), record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
@@ -1350,7 +1358,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push(nudge);
           continue;
         }
-        const written = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
+        const written = draft === undefined ? answer : !keep ? draft : isAck(r.text) ? acknowledged(draft, r.text) : answer;
         const proposed = unopenedOut(written);
         if (proposed !== written) notices.push("An address the answer named was never opened in this task, so it was left out.");
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview && !interim(proposed) ? await reviewResearch(proposed) : undefined);
@@ -1695,7 +1703,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text + project.noteFor(call.id), toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text + project.noteFor(call.id) + (step.ok && !priorAttempt ? quotesNote(call.input) : ""), toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;
       }
       checkpoint();

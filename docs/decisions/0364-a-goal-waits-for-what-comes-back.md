@@ -1,6 +1,6 @@
 # ADR-0364: A goal waits for the model that comes back, and its final check is worked for like the goal
 
-Status: accepted (2026-12-22, last part 2026-12-23). E-1431, E-1433, E-1439, E-1562 to E-1567, E-1569, E-1572, E-1578, E-1702. Builds on ADR-0028, ADR-0183. Live runs:
+Status: accepted (2026-12-22, last part 2026-12-23). E-1431, E-1433, E-1439, E-1562 to E-1567, E-1569, E-1572, E-1578, E-1702, E-1755, E-1757. Builds on ADR-0028, ADR-0183. Live runs:
 `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -25,6 +25,11 @@ nobody else checked it; it ends blocked when something was refuted, or failures 
 
 **A verdict counts once it is given.** The engine's checks of an answer about work do not send it back or change its words, it is read from all the
 audit answered (the newest complete one first), and one given before IMPEX was killed is taken at the next start without asking a model again.
+One that settles every item and refutes something ends the audit at once, whatever its own plan still says: sent back for that, "5 failed of 8"
+came back as 8 of 8, three of them made up (E-1755). One that clears everything has to have done what it planned.
+
+**He is told what the goal said it did.** A session that is asked for its open plan answers "OK / GOAL: done"; that confirms its report and does not
+replace it (E-1757: after twelve hours the message was "OK" and the files).
 
 **Each further audit settles only what is open**: the ticks no audit has confirmed (new and reworded items too) and what the last one refuted, told
 what that found. A small model that looks for faults in everything finds one somewhere, so checking all again each time never let a

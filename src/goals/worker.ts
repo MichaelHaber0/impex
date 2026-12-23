@@ -250,12 +250,21 @@ function dropCopies(app: App): void {
 /** For a check of the goal's work: nothing it did itself, but the checklist it reads was written by sessions that may have read outside text. */
 const wroteBefore = (app: App, goal: Goal) => ({ did: [], read: [], ...(app.goals.get(goal.id)?.outside ? { outside: true } : {}) });
 
+/**
+ * Whether an answer of a check is its verdict (`TaskOptions.finding`). One that settles every item and refutes something is taken at
+ * once: live, sent back for its own plan, "5 failed of 8" came back as 8 of 8, three of them made up (E-1755).
+ */
+const verdictOf = (items: readonly string[], more?: readonly string[]) => (answer: string): boolean | "settled" => {
+  const v = auditVerdict(answer, items, more);
+  return v?.failed.length && settlesAll(v, items.length) ? "settled" : v !== undefined;
+};
+
 /** What of an audit's refuted ticks stands after a second look, a session that has not seen the first (E-1578). One that could not be made, or that looked at nothing, takes nothing away. */
 async function secondLook(app: App, goal: Goal, files: readonly string[], copies: readonly string[], first: readonly Refuted[], signal: AbortSignal): Promise<{ refuted: readonly Refuted[]; costUsd: number }> {
   try {
     const session = app.orchestrator.createSession(), items = first.map((r) => r.item);
     const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first), {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items) !== undefined,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items),
     });
     const refuted = looks(r.steps ?? []) ? standsAfter(first, verdictIn(answersIn(session.messages), items)) : first;
     app.logger.info("goal_audit_second_look", { goal: goal.id, refuted: first.length, stands: refuted.length });
@@ -290,7 +299,7 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
     const known = cut && before >= 3 ? given() : undefined;
     const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange) : auditPrompt(goal.title, named, Object.values(copies), open, after), {
-      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items, more) !== undefined, ...(cut ? { resume: true } : {}),
+      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items, more), ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r?.steps ?? []);
     const costUsd = r?.costUsd ?? 0;

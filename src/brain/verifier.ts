@@ -27,9 +27,16 @@ export function nudgeText(open: number[], plan: Plan): string {
   );
 }
 
-/** The reply after a nudge only confirms the previous answer. */
+/** The reply after a nudge only confirms the previous answer. The line a goal's session has to end with may follow (E-1757). */
 export function isAck(text: string): boolean {
-  return /^\s*ok\s*[.!]?\s*$/i.test(text);
+  return /^\s*ok\s*[.!]?(?:\s*\n[ \t>*_-]*GOAL:\s*(?:done|continue|blocked)\b[^\n]*)?\s*$/i.test(text);
+}
+
+/** The answer an "OK" confirms, with its newest word on the goal: "OK / GOAL: done" was all he was told after a twelve-hour goal (E-1757). */
+export function acknowledged(draft: string, ack: string): string {
+  const lines = (text: string) => [...text.matchAll(/^[ \t>*_-]*GOAL:.*$/gim)].map((m) => m[0].trim());
+  const now = lines(ack).at(-1);
+  return now && now !== lines(draft).at(-1) ? `${draft.trimEnd()}\n${now}` : draft;
 }
 
 /** Tools that send something to someone; his own iPhone sends texts, and its setup is a message to him (ADR-0316). */

@@ -53,6 +53,24 @@ test("E-1424: a finished goal hands over the folder it made, as one zip, with a 
   assert.match(r.goal.notes, /coffee-course\.zip/, "the goal's own page shows it too");
 });
 
+test("E-1757: the report of a finished goal is what the session said, not the \"OK\" it gave when its plan was closed", async () => {
+  // Live, after twelve hours: "Goal finished: Build the expense tracker" and then "OK Files: expense-tracker.zip". The session had
+  // reported everything, was asked for its open plan ("... then reply with just: OK") and answered "OK" with the line every goal ends with.
+  const written = (last: string) => finish("Write two short notes, notes-a.md and notes-b.md.", (ws) => [
+    open, plan, write(ws, "notes-a.md"), write(ws, "notes-b.md"), { reply: "Both notes are written: one on storage, one on heat.\nGOAL: done" }, planDone, { reply: last },
+  ]);
+  for (const last of ["OK\nGOAL: done", "OK.\n\n**GOAL: done**", "OK"]) {
+    const r = await written(last);
+    assert.equal(r.goal.status, "done", r.goal.notes);
+    assert.match(r.end!.text, /^Both notes are written: one on storage, one on heat\.\n\nFiles: /, JSON.stringify(last));
+    assert.match(r.goal.notes, /^Both notes are written/);
+  }
+  // The newest word on the goal itself counts.
+  const more = await written("OK\nGOAL: continue");
+  assert.equal(more.goal.status, "active", more.goal.notes);
+  assert.match(more.goal.notes, /^Both notes are written/);
+});
+
 test("E-1424: one to three documents come as they are; a page with its script and style comes together", async () => {
   const docs = await finish("Write two short notes, notes-a.md and notes-b.md.", (ws) => [open, plan, write(ws, "notes-a.md"), write(ws, "notes-b.md"), planDone, { reply: "Both notes are written.\nGOAL: done" }]);
   assert.deepEqual(docs.links.map((l) => [l.name, l.file!.bytes.toString()]), [["notes-a.md", "# notes-a.md\n"], ["notes-b.md", "# notes-b.md\n"]]);
