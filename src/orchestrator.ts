@@ -198,6 +198,8 @@ export interface HandleOptions {
   earlier?: EarlierWork & { plan?: Plan };
   /** Whether an answer is only a progress note of work that goes on ("GOAL: continue"), not the final answer. */
   interim?: (answer: string) => boolean;
+  /** Whether an answer is what this run is for, a check's verdict on somebody else's work: taken as it is (E-1572). */
+  finding?: (answer: string) => boolean;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
   /**
@@ -496,6 +498,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
           ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read } } : {}),
           ...(h.interim ? { interim: h.interim } : {}),
+          ...(h.finding ? { finding: h.finding } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;

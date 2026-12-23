@@ -14,7 +14,7 @@ import { callChanges, type StepRecord } from "../brain/agent.ts";
 import type { IncompleteReason } from "../brain/completion.ts";
 import { renderPlan } from "../brain/plan.ts";
 import { fetchedBefore } from "../brain/verifier.ts";
-import { acceptanceVerdict, AUDIT_GOES_ON, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, stillToCheck, writtenDocs } from "./acceptance.ts";
+import { acceptanceVerdict, AUDIT_GOES_ON, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, settlesAll, stillToCheck, verdictIn, writtenDocs } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -260,17 +260,21 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     const copies = cut ? goal.claim?.copies ?? {} : copiesFor(app, goal, projects);
     if (!cut) app.goals.update(goal.id, { claim: { report: goal.claim?.report ?? "", audit: session.id, copies } });
     const named = files.map((f) => { const at = inWorkspaceOf(f, projects); return at ? `${at.rel} in the workspace ${copies[at.ws.id] ?? at.ws.id} (workspace_read)` : f; });
+    const items = open.map((o) => o.item);
+    const given = () => verdictIn(session.messages.flatMap((m) => (m.role === "assistant" && !m.toolCalls?.length ? [m.text] : [])), items);
     const before = looks(stepsIn(app, session.messages));
-    const r = await app.orchestrator.handle(session, cut ? AUDIT_GOES_ON : auditPrompt(goal.title, named, Object.values(copies), goal.confirmed?.length || open.some((o) => o.found) ? open : []), {
-      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"`, ...(cut ? { resume: true } : {}),
+    // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
+    const known = cut && before >= 3 ? given() : undefined;
+    const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? AUDIT_GOES_ON : auditPrompt(goal.title, named, Object.values(copies), goal.confirmed?.length || open.some((o) => o.found) ? open : []), {
+      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items) !== undefined, ...(cut ? { resume: true } : {}),
     });
-    const looked = before + looks(r.steps ?? []);
-    const costUsd = r.costUsd;
+    const looked = before + looks(r?.steps ?? []);
+    const costUsd = r?.costUsd ?? 0;
     if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return { missed: "it looked at too little to count", tooLittle: true, costUsd }; }
-    const verdict = auditVerdict(r.text, open.map((o) => o.item));
+    const verdict = given();
     if (verdict?.failed.length) return { refuted: verdict.failed, all: (verdict.checked ?? 0) >= open.length, costUsd };
-    if (verdict && !verdict.unnamed && (verdict.checked ?? open.length) >= open.length) return { refuted: [], all: true, costUsd };
-    app.logger.warn("goal_audit_no_verdict", { goal: goal.id, status: r.status, unnamed: verdict?.unnamed, checked: verdict?.checked, items: open.length });
+    if (verdict && settlesAll(verdict, items.length)) return { refuted: [], all: true, costUsd };
+    app.logger.warn("goal_audit_no_verdict", { goal: goal.id, status: r?.status, unnamed: verdict?.unnamed, checked: verdict?.checked, items: open.length });
     const missed = !verdict ? "it ended with no verdict" : verdict.unnamed ? `it says ${verdict.unnamed} item(s) failed and not which` : `it settled only ${verdict.checked} of the ${open.length} items`;
     return { missed, goesOn: true, costUsd, ...(verdict?.unnamed ? { unnamed: verdict.unnamed } : {}) };
   } catch (e) {

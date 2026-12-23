@@ -227,7 +227,7 @@ const sameItem = (a: string, b: string): boolean => { const [x, y] = [norm(a), n
 /** What an audit that was cut off is told when it goes on (E-1562): its conversation above holds what it already proved. */
 export const AUDIT_GOES_ON = [
   "This audit was cut off before its verdict (IMPEX stopped, no model was available, or your last answer did not settle every item) and goes on now. Everything above already happened and still counts: no work was done on the goal since. Go on with the ticked items you have not settled yet.",
-  "Reply as you were asked: one line per failed item, and none for an item that holds, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line: AUDIT: <failed> failed of <checked>.",
+  "Reply as you were asked: one line per failed item, and none for an item that holds, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line, which counts every item you settled since this audit began: AUDIT: <failed> failed of <checked>.",
 ].join("\n");
 
 /** An item an audit refuted, and what it found. */
@@ -262,6 +262,18 @@ export function auditVerdict(text: string, items: readonly string[] = []): Audit
   const [bad, checked] = count ?? (passed ? [passed[1]! - passed[0]!, passed[1]!] : []);
   if (bad === undefined && !failed.length) return undefined;
   return { failed, unnamed: Math.max(0, (bad ?? 0) - failed.length), ...(checked === undefined ? {} : { checked }) };
+}
+
+/** Whether a verdict settles all `n` items it was asked about, and names each one it refutes. */
+export const settlesAll = (v: AuditVerdict, n: number): boolean => !v.unnamed && (v.checked ?? 0) >= n;
+
+/**
+ * The verdict of an audit, from everything it answered (E-1572): the newest answer that settles every item, or else the newest that
+ * gives one. Its last words alone do not do: sent back once more, a small model answers "the audit result stands, as reported".
+ */
+export function verdictIn(answers: readonly string[], items: readonly string[]): AuditVerdict | undefined {
+  const given = answers.flatMap((a) => auditVerdict(a, items) ?? []).reverse();
+  return given.find((v) => settlesAll(v, items.length)) ?? given[0];
 }
 
 /** An item an audit confirmed, as the goal keeps it: a reworded item is another one, and nobody has looked at it. */

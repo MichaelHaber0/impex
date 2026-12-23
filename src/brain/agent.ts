@@ -172,6 +172,12 @@ export interface TaskOptions {
   /** Whether an answer is only a progress note of work that goes on (a goal's "GOAL: continue"): not judged as the final answer (E-1423). */
   interim?: (answer: string) => boolean;
   /**
+   * Whether an answer is what this run is for, a check's verdict on somebody else's work (E-1572): taken as it is. What the run did
+   * itself is not its subject, and the checks below are about just that: they sent a right verdict back because the check had tried
+   * bad input, and would take "all tests pass" out of the item it refutes. Its own plan still has to be closed.
+   */
+  finding?: (answer: string) => boolean;
+  /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
    * conversation what already ran, and "continue" does not do it again.
@@ -1219,6 +1225,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
+        if (!planNudge && keep && !unfinished && opts.finding?.(answer)) {
+          newMessages.push(pieces.length ? { role: "assistant", text: answer } : assistant);
+          finish("done");
+          return { text: answer, messages: withoutPictures(newMessages), record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
+        }
         // E-1101: "Say continue and I'll do step 2" is the model's wish for a pause, not Michael's: back to work, up to three times,
         // whatever else was sent back before (the shared nudge above is spent after one). Needs a tool that changes something.
         const goAhead = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && goAheadNudges < MAX_GO_AHEAD_NUDGES && !limitReached()

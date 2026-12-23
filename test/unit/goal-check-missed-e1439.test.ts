@@ -355,3 +355,60 @@ test("E-1565: what the check cost counts for the goal's allowance", async () => 
   k.app.orchestrator.handle = async (session, text, o) => ({ ...(await handle(session, text, o)), costUsd: /^Independent audit/.test(text) ? 0.25 : 0.5 });
   assert.equal((await k.round()).costUsd, 0.75);
 });
+
+// ---------------------------------------------------------------- E-1572: a verdict that was given counts
+
+const item = "All tests pass when run, and the README examples print what it says";
+/** The finished goal of `inProject` with the item above: its check writes a script, runs it (it fails: the check tries bad input), then goes on with `then`. */
+const probing = (...then: Array<FakeStep | ((project: () => string) => FakeStep)>) => {
+  const k = inProject((project) => [
+    call("workspace_read", () => ({ workspace: project(), path: "tracker/acceptance.md" })),
+    call("workspace_read", () => ({ workspace: project(), path: "tracker/README.md" })),
+    call("workspace_write", () => ({ workspace: project(), path: "probe.js", content: "console.error('Damaged file'); process.exit(1);\n" })),
+    call("workspace_run", () => ({ workspace: project(), kind: "node", entry: "probe.js" })),
+    ...then.map((s) => (typeof s === "function" ? s(project) : s)),
+  ]);
+  k.ws.write("tracker/acceptance.md", `## Acceptance\n- [x] ${item}\n`);
+  return k;
+};
+const given: FakeStep = { reply: `One item does not survive.\n\nFAIL: ${item} - the export example prints 0 expenses, not 30\n\nAUDIT: 1 failed of 1` };
+const stands: FakeStep = { reply: "Tests run again. The audit result stands, as reported." };
+
+test("E-1572: a check's verdict is taken as it is, whatever the check itself left broken in its copy", async () => {
+  // Live: 17 minutes of work and a right verdict. The check had tried bad input, so IMPEX sent it back to "run the tests after your
+  // last change"; it answered "the audit result stands", and that answer has no verdict in it. It began to check again.
+  const k = probing(given, stands);
+  const g = await k.round();
+  assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["active", 1, 0], g.notes);
+  assert.match(g.notes, /refuted 1 of your ticks[^\n]*the export example prints 0 expenses, not 30/);
+  assert.match(k.files()["tracker/acceptance.md"]!, /- \[ \] All tests pass when run/);
+});
+
+test("E-1572: a verdict it gave before its last words counts", async () => {
+  const plan = (status: string) => call("update_plan", () => ({ steps: [{ title: "Run the examples", status: "done", note: "ran them" }, { title: "Read the source", status }] }));
+  const k = probing(plan("in_progress"), given, plan("done"), { reply: "Every step of my plan is done now. The verdict above stands." });
+  const g = await k.round();
+  assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["active", 1, 0], g.notes);
+  assert.match(g.notes, /prints 0 expenses, not 30/);
+  // Changed after a second look: the newest counts.
+  const changed = probing(plan("in_progress"), given, plan("done"), { reply: "I had read the wrong line: it prints 30.\nAUDIT: 0 failed of 1" });
+  assert.equal((await changed.round()).status, "done", changed.goal().notes);
+});
+
+test("E-1572: killed after the check gave its verdict: the next start takes it and asks no model again", async () => {
+  const dead = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dead-"));
+  const k = probing(given, stands);
+  const handle = k.app.orchestrator.handle.bind(k.app.orchestrator);
+  k.app.orchestrator.handle = async (session, text, o) => {
+    const r = await handle(session, text, o);
+    if (/^Independent audit/.test(text)) fs.cpSync(k.dataDir, dead, { recursive: true });
+    return r;
+  };
+  await k.round();
+  const after = restarted(dead, k.id, []);
+  assert.equal(after.goal().running?.round, 1, "it died before the goal knew");
+  await recoverGoals(after.app);
+  const g = await after.round();
+  assert.deepEqual([g.status, g.audits, after.gemini.calls.length], ["active", 1, 0], g.notes);
+  assert.match(g.notes, /prints 0 expenses, not 30/);
+});
