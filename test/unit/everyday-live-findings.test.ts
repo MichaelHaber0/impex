@@ -9,6 +9,8 @@ import { z } from "zod";
 import { runTask, type TaskOptions } from "../../src/brain/agent.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import { GroqProvider } from "../../src/models/providers/groq.ts";
+import { OpenAiCompatProvider } from "../../src/models/providers/openai-compat.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
@@ -16,6 +18,7 @@ import { createLogger } from "../../src/shared/logger.ts";
 import { createMemoryStore } from "../../src/memory/store.ts";
 import { memoryTools } from "../../src/memory/tools.ts";
 import { createArtifactTool, readArtifact } from "../../src/tools/builtin/artifacts.ts";
+import { worldTools } from "../../src/tools/builtin/world.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 import { wrongWeekday } from "../../src/brain/verifier.ts";
 
@@ -229,4 +232,30 @@ test("E-1608: what he asks IMPEX to remember goes into its memory, not only into
   await quiet("Remember that trip to Rome?", [{ reply: "You went in May." }]);
   await quiet("Remember to call the dentist tomorrow.", [{ reply: "What time?" }]);
   await quiet("Remember that my wifi password is hunter2-blue.", [{ reply: "I do not keep passwords." }]);
+});
+
+// ---------------------------------------------------------------- E-1733: 250 dollars were 235 euros by a rate cut to two digits
+
+test("E-1733: a currency rate asked for without an amount is given in full, not rounded to cents first", async () => {
+  const rates: Record<string, number> = { EUR: 0.93545, USD: 0.00641 };
+  const fetchFn = (async (url: string) => new Response(JSON.stringify({ date: "2026-12-22", rates }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+  const tools = createToolRegistry(worldTools());
+  const rate = async (input: unknown) => (await tools.execute({ id: "1", name: "exchange_rate", input }, { signal: new AbortController().signal, now: Date.now, fetch: fetchFn })).text;
+  // It said "1 USD = 0.94 EUR (1 USD = 0.93545 EUR, ...)", and the model reckoned with 0.94: 235 instead of 233.86.
+  assert.equal(await rate({ from: "USD", to: "EUR" }), "1 USD = 0.93545 EUR (ECB reference rate of 2026-12-22)");
+  assert.equal(await rate({ from: "JPY", to: "USD", amount: 1 }), "1 JPY = 0.00641 USD (ECB reference rate of 2026-12-22)");
+  assert.equal(await rate({ from: "USD", to: "EUR", amount: 250 }), "250 USD = 233.86 EUR (1 USD = 0.93545 EUR, ECB reference rate of 2026-12-22)");
+});
+
+// ---------------------------------------------------------------- E-1734: a tool called by its name and a control word of the model behind it
+
+test("E-1734: a tool name that ends in the model's own control words is the tool's name", async () => {
+  // gpt-oss-20b on OVHcloud, 2026-12-23: the call was refused as an unknown tool, and the name stood in the conversation from then on.
+  const call = { id: "c1", type: "function", function: { name: "list_skills<|channel|>commentary", arguments: "{\"group\":\"learning\"}" } };
+  const answer = (async () => new Response(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "", tool_calls: [call] }, finish_reason: "tool_calls" }] }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  const model = { provider: "ovh" as const, id: "gpt-oss-20b", maxOutputTokens: 1000, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "free tier" };
+  const request = { model, system: "sys", messages: [{ role: "user" as const, text: "make slides" }], maxTokens: 100, signal: new AbortController().signal };
+  for (const provider of [new OpenAiCompatProvider({ baseUrl: "https://free.test/v1", fetch: answer }), new GroqProvider({ apiKey: "gsk_test", timeoutMs: 5000, fetch: answer })]) {
+    assert.deepEqual((await provider.complete(request)).toolCalls, [{ id: "c1", name: "list_skills", input: { group: "learning" } }]);
+  }
 });
