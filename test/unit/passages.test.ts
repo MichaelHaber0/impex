@@ -48,3 +48,34 @@ test("E-1772: a word is found in the letters its page uses", () => {
     assert.match(fitting(text, find, 2_500) ?? "nothing found", /copy out/, `${find} on a page that says ${page}`);
   }
 });
+
+test("E-1773: the time to look for words grows with the text only, however it is cut up", () => {
+  // Found by an independent review: a page of 3,000 nested boxes (12 KB of text) stopped IMPEX, which is one thread, for 59 seconds.
+  const within = (text: string, find: string, max: number): string => {
+    const t = performance.now(), found = fitting(text, find, max), took = Math.round(performance.now() - t);
+    assert.ok(took < 3_000, `${text.length} characters took ${took} ms`);
+    assert.ok(found && found.length <= max, `${found?.length} characters for a room of ${max}`);
+    return found;
+  };
+  const tiny = (n: number) => Array.from({ length: n }, (_, i) => `x${i % 10}`).join("\n\n");
+  for (const n of [800, 20_000, 400_000]) within(tiny(n), "x1 x2 x3 x4 x5 x6 x7 x8 x9", 20_000);
+  within("word ".repeat(400_000), "word", 20_000); // not one blank line in 2 MB
+  within(Array.from({ length: 20_000 }, (_, i) => `Word ${i}\n\n${"A sentence about the word that is not short at all. ".repeat(2)}`).join("\n\n"), "word", 20_000);
+});
+
+test("E-1773: in a list with a blank line between all its lines, what belongs together is shown together", () => {
+  const shop = ["Our prices", ...Array.from({ length: 3_000 }, (_, i) => `Item ${i}: towel\n\n$${(i % 90) + 5}.00`)].join("\n\n");
+  assert.match(fitting(shop, "item 1733", 2_500)!, /Item 1733: towel\n\n\$28\.00\n/, "the price under the item");
+  for (const heading of [["II.", "THE STORAGE OF ROOTS"], ["Storage", "Main article: Root cellar"], ["Storage", "See also: Cellars", "Main article: Root cellar"]]) {
+    const page = [START, ...Array.from({ length: 40 }, (_, i) => `Line ${i}`), ...heading, SECTION.slice(9), filler(60, "roots went into storage")].join("\n\n");
+    assert.ok(fitting(page, "storage", 4_000)!.includes([...heading, "They keep for months"].join("\n\n")), `${heading.join(" / ")}: a heading among short lines still brings its text`);
+  }
+});
+
+test("E-1773: in a small room the best part is shown rather than the first one", () => {
+  const text = [START, "A long beginning that says what this is about, word after word. ".repeat(9), filler(60, "nothing of note was told"), `The key lies under the third stone. ${"It is a heavy one. ".repeat(24)}`, filler(60, "nothing of note was told")].join("\n\n");
+  for (const max of [500, 505, 700, 1_000, 1_500]) {
+    const found = fitting(text, "key stone", max)!;
+    assert.ok(found.length <= max && /under the third stone/.test(found), `${max}: ${found.length} characters, "${found.slice(0, 60)}"`);
+  }
+});

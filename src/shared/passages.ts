@@ -21,12 +21,13 @@ const asWord = (word: string): ((text: string) => boolean) => {
 };
 
 const BLOCK = 500, HEADING = 80;
-/** The text as paragraphs of at most BLOCK characters, cut where a line or a sentence ends. Together they are the text. */
-function paragraphs(text: string): string[] {
+/** The text in pieces of at most BLOCK characters, cut where a paragraph, a line or a sentence ends. Together they are the text. */
+function pieces(text: string): string[] {
   const out: string[] = [];
+  let blank = -1;
   for (let from = 0; from < text.length;) {
-    const blank = text.indexOf("\n\n", from);
-    let to = blank < 0 ? text.length : blank + 2;
+    if (blank < from) { const next = text.indexOf("\n\n", from); blank = next < 0 ? text.length : next; } // once for each blank line, not once for each piece (E-1773)
+    let to = Math.min(blank + 2, text.length);
     if (to - from > BLOCK) {
       const part = text.slice(from, from + BLOCK);
       const end = Math.max(part.lastIndexOf("\n"), part.lastIndexOf(". ") + 1);
@@ -35,6 +36,24 @@ function paragraphs(text: string): string[] {
     out.push(text.slice(from, to));
     from = to;
   }
+  return out;
+}
+/** `head`: its first line when that is short enough for a heading, of joined pieces the first line of each. */
+interface Part { text: string; head: string }
+const firstLine = (p: string): string => { const line = p.slice(0, HEADING + 1).split("\n", 1)[0]!; return line.length <= HEADING ? line : ""; };
+/**
+ * The pieces, with short ones that follow each other joined into one of up to BLOCK characters: a price stays with its item, and
+ * a page of nothing but single words is not a hundred thousand parts (E-1773). A short line before a longer text is its heading and stays alone.
+ */
+function paragraphs(text: string): Part[] {
+  const all = pieces(text), out: Part[] = [];
+  let open: Part | undefined;
+  all.forEach((p, i) => {
+    const short = p.length <= HEADING, heading = short && (all[i + 1]?.length ?? 0) > HEADING;
+    if (open && short && !heading && open.text.length + p.length <= BLOCK) { open.text += p; open.head += `\n${firstLine(p)}`; return; }
+    out.push({ text: p, head: firstLine(p) });
+    open = short && !heading ? out.at(-1) : undefined;
+  });
   return out;
 }
 
@@ -50,8 +69,7 @@ const KINDS: readonly (readonly [RegExp, RegExp])[] = [
  */
 export function fitting(text: string, find: string, max: number): string | undefined {
   const parts = paragraphs(text);
-  const folded = parts.map(fold);
-  const heading = folded.map((p) => { const line = p.slice(0, HEADING + 1).split("\n", 1)[0]!; return line.length <= HEADING ? line : ""; });
+  const folded = parts.map((p) => fold(p.text)), heading = parts.map((p) => fold(p.head));
   const score = parts.map(() => 0), named = new Set<number>();
   const short = new Set(asked(find).filter((w) => w.length <= 4 && !UNSPACED.test(w)).map(stem));
   const words = wordsIn(find).map((w) => { const whole = asWord(w); return short.has(w) && folded.some(whole) ? whole : holds(w); });
@@ -64,26 +82,30 @@ export function fitting(text: string, find: string, max: number): string | undef
   }
   const best = parts.map((_, i) => i).filter((i) => score[i]! > 0).sort((a, b) => score[b]! - score[a]! || a - b);
   if (!best.length) return undefined;
-  const shown = new Set([0]);
-  const render = (set: ReadonlySet<number>) => {
-    let out = "";
-    parts.forEach((p, i) => { if (set.has(i)) out += `${i && !set.has(i - 1) ? "[…]\n" : ""}${p}${p.endsWith("\n") || i === parts.length - 1 ? "" : set.has(i + 1) ? "" : "\n"}`; });
-    return `${out}${set.has(parts.length - 1) ? "" : "[…]"}`;
-  };
+  const shown = new Set<number>();
+  let used = 3; // the mark at the end
+  /** Shows these parts when there is room for all of them: each counts with the mark and the line end it may need. */
   const add = (...more: number[]): boolean => {
-    const next = new Set([...shown, ...more.filter((i) => i >= 0 && i < parts.length)]);
-    if (render(next).length > max) return false;
+    const next = more.filter((i) => i >= 0 && i < parts.length && !shown.has(i));
+    const need = next.reduce((n, i) => n + parts[i]!.text.length + 5, 0);
+    if (used + need > max) return false;
+    used += need;
     for (const i of next) shown.add(i);
     return true;
   };
+  if (!add(0, best[0]!) && !add(best[0]!)) return `${parts[best[0]!]!.text.slice(0, Math.max(0, max - 3))}[…]`;
   const chosen: number[] = [];
   for (const i of best) {
     // A heading brings the text under it, a paragraph the heading over it.
-    if (!add(i, ...(parts[i]!.length <= HEADING ? [i + 1] : []), ...(i > 0 && parts[i - 1]!.length <= HEADING ? [i - 1] : []))) break;
+    if (!add(i, ...(parts[i]!.text.length <= HEADING ? [i + 1] : []), ...(i > 0 && parts[i - 1]!.text.length <= HEADING ? [i - 1] : []))) break;
     chosen.push(i);
     // The section may use a third of the room: its text often says "they" where the heading says what (E-1739).
-    if (named.has(i)) for (let k = i + 1, room = max / 3; k < parts.length && (room -= parts[k]!.length) >= 0 && add(k); k++);
+    if (named.has(i)) for (let k = i + 1, room = max / 3; k < parts.length && (room -= parts[k]!.text.length) >= 0 && add(k); k++);
   }
   for (const i of chosen.slice(0, 3)) add(i + 1); // the sentence after the best ones
-  return render(shown);
+  let out = "";
+  parts.forEach(({ text: p }, i) => {
+    if (shown.has(i)) out += `${i && !shown.has(i - 1) ? "[…]\n" : ""}${p}${p.endsWith("\n") || i === parts.length - 1 || shown.has(i + 1) ? "" : "\n"}`;
+  });
+  return `${out}${shown.has(parts.length - 1) ? "" : "[…]"}`;
 }
