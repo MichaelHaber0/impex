@@ -78,6 +78,13 @@ for (const [line, run] of LINES) {
     }, web(DAISY_BELL));
   });
 
+  test(`${line}: when no model is left to write it again, the first answer is still given`, async () => {
+    // Live, 2026-12-23: every free model was at its limit by then, and the whole answer was lost for "try again later".
+    await run([look, card(invented)], async (ask) => {
+      assert.match(await ask(asked), /^Happy birthday, Mom!.*Love, Sam.*is my own wording, not a line of “Daisy Bell”\./s);
+    }, web(DAISY_BELL));
+  });
+
   test(`${line}: a line quoted without any lookup goes back to be checked`, async () => {
     const meaning = (l: string) => ({ text: `The line "${l}" is about a couple too poor for a carriage.` });
     await run([meaning("they rode away on wheels of silver"), look, meaning("I can't afford a carriage")], async (ask, calls) => {

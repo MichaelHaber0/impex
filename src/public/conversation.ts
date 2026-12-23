@@ -451,13 +451,14 @@ export class PlatformChat {
       // Lines of a song a model quotes are held against the song (E-1539); one that is not in it goes back to the model once.
       const since = Date.now();
       const checked = (answer: string) => songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since }, Date.now());
-      let held = "";
+      let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
       let answered = false; // a model answered in this turn: the message's one request is spent
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
       let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
       for (let round = 0; round < (only ? 3 : 6) && !(only && reply); round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+        if (held && Date.now() > heldUntil) break; // there is an answer: nobody waits long for a better one
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
         const offered = only ? tools.specs().filter((s) => s.name === only.name) : toolsOn ? offerTools(tools.specs(), about, history.map((m) => m.text), undefined, zone !== undefined) : [];
@@ -465,6 +466,7 @@ export class PlatformChat {
         // One message is one request of the user's allowance: only until a model has answered in this turn.
         const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}), ...(o.voice === true || o.voice === "line" ? { quick: true } : {}) });
         let choice = ask(toolsOn);
+        if (!choice.ok && held) break;
         // Every model that takes tool calls is resting (pools used up, 429s, failures): answer in plain text from one that
         // does not, when nothing has been done with tools yet and no picture needs a model that sees it. A background step
         // waits instead: research written from a model's memory is not research.
@@ -494,7 +496,7 @@ export class PlatformChat {
         // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it, and so does a
         // message that says nothing without the talk before it: "continue" alone can only be answered with something made up (E-1524).
         const lastResort = this.gate.lastResort(choice.candidate.provider);
-        if (lastResort && (bg || usedTools || images.length > 0 || fileTexts.length > 0 || !text.trim() || (history.length > 0 && needsTalk(text)))) {
+        if (lastResort && (bg || usedTools || held !== "" || images.length > 0 || fileTexts.length > 0 || !text.trim() || (history.length > 0 && needsTalk(text)))) {
           choice.settle({ tokens: 0, outcome: "caller" });
           failedProviders.add(choice.candidate.provider);
           continue;
@@ -507,7 +509,7 @@ export class PlatformChat {
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.${lastResort && history.length ? " You cannot see the earlier messages of this chat: if this one depends on them, say so and ask for it in full." : ""}`,
           messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly ? { tools: offered } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
-          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : 45_000), ...(o.signal ? [o.signal] : [])]),
+          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : held ? 25_000 : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
@@ -563,6 +565,7 @@ export class PlatformChat {
           const back = held ? undefined : checked(reply).nudge;
           if (!back) break;
           held = reply;
+          heldUntil = Date.now() + 30_000;
           messages.push({ role: "assistant", text: reply }, { role: "user", text: back });
           continue;
         }

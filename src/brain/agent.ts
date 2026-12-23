@@ -1835,7 +1835,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (draft !== undefined && last && !cancelled) {
       // Preserve useful draft content only when it passes deterministic evidence checks.
       const detail = opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200));
-      notices.push(`Verification step failed: ${detail}`);
+      notices.push(opts.checkAnswer?.(draft).note ?? `Verification step failed: ${detail}`);
       // E-421: the call that was to settle the plan failed (every free model at its limit), but the runtime's own record may
       // already settle it. When the only thing asked was to close the plan, the same deterministic decision as at a normal end
       // applies: a finished task is not "incomplete" because the model could not be asked once more.
