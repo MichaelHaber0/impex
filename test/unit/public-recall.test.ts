@@ -1,0 +1,388 @@
+// Earlier talk on the public line (ADR-0387): what a person said long ago in their chat comes up by itself when it belongs to
+// what they write now, out of the sealed store and never out of somebody else's. SQLite is real, the models are scripts.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { test, type TestContext } from "node:test";
+import type { DatabaseSync } from "node:sqlite";
+import { FIRST, SECOND, type Person } from "../../evals/recall-cases.ts";
+import type { AdapterRequest } from "../../src/models/types.ts";
+import { Accounts } from "../../src/public/accounts.ts";
+import { createPlatform } from "../../src/public/platform.ts";
+import { Tenant, TenantStore } from "../../src/public/tenant-store.ts";
+import { leadOf, rank, readAsk, type Talk } from "../../src/shared/recall.ts";
+import { searchTiming } from "../../src/tools/builtin/web-search.ts";
+
+searchTiming.gapMs = 0;
+searchTiming.retryDelayMs = 0;
+
+const NOW = Date.parse("2026-12-22T14:00:00Z"); // a Tuesday, 9:00 in New York
+const zone = "America/New_York";
+const MIN = 60_000, DAY = 86_400_000;
+
+function rig() {
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  let store!: TenantStore, db!: DatabaseSync, key!: Buffer;
+  accounts.attach((d, k) => { db = d; key = k; store = new TenantStore(d, k, { tenantBytes: 1e9 }); });
+  const account = (name: string): Tenant => {
+    const id = accounts.createPasswordAccount(`${name}@example.com`, "hash", NOW - 300 * DAY)!;
+    store.provision(id, NOW - 300 * DAY);
+    return store.tenant(id);
+  };
+  const A = account("omar"), B = account("lena");
+  const chat = (t: Tenant) => t.conversations()[0]!.id;
+  /** One exchange in the account's chat, `ago` milliseconds before now; gives the id of what they wrote. */
+  const both = (t: Tenant, said: string, answer: string, ago: number, conversation = chat(t)): number => {
+    const id = t.addMessage(conversation, "user", said, NOW - ago);
+    if (answer) t.addMessage(conversation, "assistant", answer, NOW - ago + 5_000);
+    return id;
+  };
+  const ask = (t: Tenant, text: string, more: Parameters<Tenant["recall"]>[1] = {}) => t.recall(text, { now: NOW, zone, ...more });
+  const said = (t: Tenant, text: string, more: Parameters<Tenant["recall"]>[1] = {}) => ask(t, text, more).messages.map((m) => m.talk.said);
+  const rows = (table: string) => Number(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n);
+  /** The program starts again on the same data. */
+  const again = (t: Tenant) => new TenantStore(db, key, { tenantBytes: 1e9 }).tenant(t.account);
+  return { accounts, db, A, B, chat, both, ask, said, rows, again };
+}
+
+test("what somebody said weeks ago is found by other forms of the words and by words that mean the same", () => {
+  const r = rig();
+  r.both(r.A, "my flight to Denver is on the 14th at 7:40 with United", "Have a good trip!", 21 * DAY);
+  r.both(r.A, "our supplier for the knives is Kirschner Steel", "Got it.", 20 * DAY);
+  r.both(r.A, "find me a good sushi place", "Umi on 5th Street.", 19 * DAY);
+  assert.deepEqual(r.said(r.A, "when do i fly to denver"), ["my flight to Denver is on the 14th at 7:40 with United"]);
+  assert.deepEqual(r.said(r.A, "whos our knife vendor again"), ["our supplier for the knives is Kirschner Steel"]);
+  const [found] = r.ask(r.A, "what was that sushi place you found").messages;
+  assert.equal(found!.talk.answer, "Umi on 5th Street.");
+  assert.equal(found!.answer, true, "the answer is what they want");
+  for (const t of ["hi", "thanks!", "tell me a joke", "translate good night to french", "whats a good movie for tonight"]) assert.deepEqual(r.said(r.A, t), [], t);
+});
+
+test("IMPEX's own answer and its question are found too", () => {
+  const r = rig();
+  r.both(r.A, "any idea for my mothers birthday", "A framed photo of the grandchildren, or tickets for the botanical garden.", 9 * DAY);
+  r.both(r.A, "plan a barbecue for saturday", "Nice. How many guests are coming?", 6 * DAY);
+  r.both(r.A, "12", "Then you need about 4 kilos of meat.", 6 * DAY - MIN);
+  assert.deepEqual(r.said(r.A, "what did you say about the botanical garden"), ["any idea for my mothers birthday"]);
+  const guests = r.ask(r.A, "how many guests did i say are coming").messages.find((m) => m.talk.said === "12");
+  assert.equal(guests?.talk.lead?.question, "How many guests are coming?");
+});
+
+test("one person's words never come up for another, however alike the two talk", () => {
+  const r = rig();
+  r.both(r.A, "my locker number is 4471 and the gym is on Pine Street", "Okay.", 9 * DAY);
+  r.both(r.B, "my locker number is 9020 and the gym is on Oak Street", "Okay.", 9 * DAY);
+  for (let i = 0; i < 30; i++) { r.both(r.A, `the knife order ${i} went to Boston`, `Order ${i} is noted.`, 8 * DAY - i * MIN); r.both(r.B, `the wedding cake ${i} has cherries`, "Sounds good.", 8 * DAY - i * MIN); }
+  for (const q of ["whats my locker number", "which street is my gym on", "what did i say about the knife order", "what did i tell you about the wedding cake", "what did we talk about last week", "gym"]) for (const searching of [false, true]) {
+    const a = r.ask(r.A, q, { searching }).messages, b = r.ask(r.B, q, { searching }).messages;
+    for (const m of a) assert.doesNotMatch(JSON.stringify(m.talk), /9020|Oak|cherries/, q);
+    for (const m of b) assert.doesNotMatch(JSON.stringify(m.talk), /4471|Pine|Boston/, q);
+  }
+  assert.match(r.said(r.A, "whats my locker number").join(), /4471/);
+  assert.match(r.said(r.B, "whats my locker number").join(), /9020/);
+  // Even with every row of the index handed to the other account, nothing opens.
+  r.db.prepare("UPDATE talk SET account = ?").run(r.B.account);
+  assert.deepEqual(r.said(r.B, "what did i say about the knife order"), []);
+});
+
+test("the index holds no word of theirs, only marks made with the account's own key", () => {
+  const r = rig();
+  r.both(r.A, "my locker number is 4471 at the gym on Pine Street", "Okay, locker 4471.", 9 * DAY);
+  r.both(r.B, "my locker number is 4471 at the gym on Pine Street", "Okay, locker 4471.", 9 * DAY);
+  r.db.exec("CREATE VIRTUAL TABLE temp.words USING fts5vocab('main', 'talk_terms', 'row')");
+  const words = r.db.prepare("SELECT term, doc FROM temp.words").all() as { term: string; doc: number }[];
+  assert.equal(words.length, 10, "locker, 4471, gym, pine and street, twice");
+  for (const w of words) { assert.match(w.term, /^w[0-9a-f]{12}$/); assert.ok(w.doc <= 2, "the same word of two people has two marks"); }
+  const all = r.db.prepare("SELECT * FROM talk").all();
+  assert.doesNotMatch(JSON.stringify(all), /locker|gym|Pine/i);
+});
+
+/** The made-up chats as talk in memory and as rows of the sealed store, under the same ids. */
+function filled(p: Person) {
+  const r = rig(), chats = new Map<string, string>(), last = new Map<string, Talk>(), talks: Talk[] = [];
+  const when = (days: number, time: string) => { const [h, m] = time.split(":").map(Number), d = new Date(NOW - days * DAY); d.setUTCHours(h! + 5, m!, 0, 0); return d; };
+  for (const [days, time, name, said, answer] of [...p.talk].sort((a, b) => when(a[0], a[1]).getTime() - when(b[0], b[1]).getTime())) {
+    const d = when(days, time);
+    if (!chats.has(name)) chats.set(name, r.A.createConversation(name, NOW - 200 * DAY).id);
+    const lead = leadOf(said, last.get(name)), id = r.both(r.A, said, answer, NOW - d.getTime(), chats.get(name)!);
+    const talk: Talk = { id: String(id), at: d.getTime(), said, answer, ...(lead ? { lead } : {}) };
+    last.set(name, talk);
+    talks.push(talk);
+  }
+  return { ...r, talks };
+}
+
+test("the sealed store finds what the engine finds in memory, message for message", () => {
+  for (const p of [FIRST, SECOND]) {
+    const { A, ask, talks } = filled(p);
+    for (const c of p.cases) {
+      const before = c.before ?? [], wanted = readAsk(c.ask, { now: NOW, zone, before });
+      const memory = wanted ? rank(wanted, talks, { now: NOW, max: wanted.past ? 6 : 4 }) : [];
+      assert.deepEqual(ask(A, c.ask, { before }).messages.map((m) => m.talk.id), memory.map((m) => m.talk.id), c.ask);
+    }
+  }
+});
+
+test("a slip of the finger still finds it, though the message with the slip is stored already", () => {
+  const r = rig();
+  r.both(r.A, "the chiropractor is Dr. Feldman on Main Street", "Okay.", 9 * DAY);
+  const mine = r.A.addMessage(r.chat(r.A), "user", "who is my chiropracter", NOW);
+  assert.deepEqual(r.said(r.A, "who is my chiropracter", { mine }), ["the chiropractor is Dr. Feldman on Main Street"]);
+  assert.deepEqual(r.said(r.A, "chiropracter", { mine, searching: true }), ["the chiropractor is Dr. Feldman on Main Street"], "never the question itself");
+});
+
+test("what is in front of the model is not repeated, and does not count as missing", () => {
+  const r = rig();
+  const seen = new Set([r.both(r.A, "the budget for the kitchen is 9500", "Okay.", 5 * MIN)]);
+  const inView = r.ask(r.A, "what kitchen budget did i tell you", { seen });
+  assert.deepEqual([inView.messages.length, inView.missing], [0, false]);
+  const gone = r.ask(r.A, "what did i tell you about the boat", { seen });
+  assert.deepEqual([gone.messages.length, gone.missing], [0, true], "asked for, and not there");
+  assert.equal(r.ask(r.A, "what boat should i buy", { seen }).missing, false);
+});
+
+test("a follow-up takes its subject from the messages before it, and a day is a day of theirs", () => {
+  const r = rig();
+  r.both(r.A, "the budget for the kitchen is 9500", "Okay.", 13 * DAY);
+  r.both(r.A, "the painter comes at noon", "Okay.", DAY - 30 * MIN); // yesterday 9:30 in New York
+  r.both(r.A, "the plumber was here", "Good.", DAY + 10 * 60 * MIN); // the evening before that
+  assert.match(r.said(r.A, "how much did we say", { before: ["can you help me plan the kitchen"] }).join(), /9500/);
+  assert.deepEqual(r.said(r.A, "what did i tell you yesterday"), ["the painter comes at noon"]);
+});
+
+test("messages stored before this index existed, or by an older version after it, are found all the same, a part at a time", () => {
+  const r = rig(), c = r.chat(r.A);
+  r.both(r.A, "my locker number is 4471", "Okay.", 40 * DAY);
+  for (let i = 0; i < 300; i++) r.both(r.A, `story number ${i} about the lighthouse`, `Part ${i}.`, 30 * DAY - i * MIN);
+  r.both(r.A, "the roofer is called Dana", "Okay.", 9 * DAY);
+  r.db.exec("DELETE FROM talk"); // as an older version leaves it
+  assert.equal(r.rows("talk_terms"), 0);
+  const old = r.again(r.A);
+  assert.deepEqual(old.recall("who is the roofer", { now: NOW, zone }).messages.map((m) => m.talk.said), ["the roofer is called Dana"], "the newest first");
+  const part = r.rows("talk");
+  assert.ok(part > 0 && part < 604, `${part} rows after the first look`);
+  for (let i = 0; i < 6; i++) old.recall("who is the roofer", { now: NOW, zone });
+  assert.equal(r.rows("talk"), 604);
+  assert.match(old.recall("whats my locker number", { now: NOW, zone }).messages.map((m) => m.talk.said).join(), /4471/);
+  r.db.prepare("DELETE FROM talk WHERE account = ? AND at > ?").run(r.A.account, NOW - 10 * DAY); // an older version ran for a while
+  r.A.addMessage(c, "user", "the gardener is called Lee", NOW - DAY);
+  assert.deepEqual(r.said(r.A, "who is the roofer"), ["the roofer is called Dana"]);
+});
+
+test("what is deleted leaves the index at once: a message, a chat, everything, an account", () => {
+  const r = rig();
+  const id = r.both(r.A, "my locker number is 4471", "Locker 4471, noted.", 9 * DAY);
+  r.both(r.A, "write it on the list", "It is on the list.", 9 * DAY - MIN);
+  r.both(r.B, "my locker number is 9020", "Okay.", 9 * DAY);
+  assert.equal(r.rows("talk"), 6);
+  assert.equal(r.A.erase([], [id, id + 1]), true);
+  assert.deepEqual(r.ask(r.A, "whats my locker number").messages.filter((m) => /4471/.test(JSON.stringify(m.talk))), [], "also not as what the next message was about");
+  assert.equal(r.rows("talk"), 4);
+  const words = () => { r.db.exec("DROP TABLE IF EXISTS temp.words; CREATE VIRTUAL TABLE temp.words USING fts5vocab('main', 'talk_terms', 'row')"); return Number(r.db.prepare("SELECT COUNT(*) n FROM temp.words").get()!.n); };
+  const before = words();
+  r.A.eraseAll(true);
+  assert.equal(r.rows("talk"), 2);
+  assert.ok(words() < before);
+  assert.deepEqual(r.said(r.B, "whats my locker number"), ["my locker number is 9020"]);
+  assert.equal(r.B.deleteConversation(r.chat(r.B)), true);
+  assert.deepEqual([r.rows("talk"), words()], [0, 0]);
+  r.both(r.A, "the roofer is called Dana", "Okay.", DAY);
+  r.db.prepare("DELETE FROM accounts WHERE id = ?").run(r.A.account);
+  assert.deepEqual([r.rows("talk"), words()], [0, 0], "with the account");
+});
+
+test("a password comes up only when they ask for one, an API key never", () => {
+  const r = rig();
+  r.both(r.A, "the wifi password at the shop is tulip-77", "Okay.", 9 * DAY);
+  r.both(r.A, `the shipping api key is ${"sk-"}${"a1B2c3D4e5F6g7H8i9J0k1L2"}`, "Okay.", 8 * DAY);
+  assert.deepEqual(r.said(r.A, "find me a good wifi router for the shop"), []);
+  assert.deepEqual(r.said(r.A, "whats the wifi password at the shop"), ["the wifi password at the shop is tulip-77"]);
+  assert.deepEqual(r.said(r.A, "what is the shipping api key"), []);
+  assert.deepEqual(r.said(r.A, "shipping api key", { searching: true }), []);
+});
+
+test("other languages: the small words of Spanish, French and German find nothing, the telling ones do", () => {
+  const r = rig();
+  r.both(r.A, "mi vuelo a Madrid es el 14 de marzo a las 7", "¡Buen viaje!", 21 * DAY);
+  r.both(r.A, "le dentiste de ma fille est dans la rue Molière", "D'accord.", 20 * DAY);
+  r.both(r.A, "der Schlüssel für den Keller ist bei Frau Weber", "Alles klar.", 19 * DAY);
+  assert.deepEqual(r.said(r.A, "cuándo es mi vuelo a Madrid"), ["mi vuelo a Madrid es el 14 de marzo a las 7"]);
+  assert.deepEqual(r.said(r.A, "où est le dentiste de ma fille"), ["le dentiste de ma fille est dans la rue Molière"]);
+  assert.deepEqual(r.said(r.A, "wo ist der Schlüssel für den Keller"), ["der Schlüssel für den Keller ist bei Frau Weber"]);
+  for (const t of ["cuál es la capital de Francia", "qué es lo que hay en el cielo de noche", "quelle est la capitale de la France", "was ist die Hauptstadt von Frankreich und wie groß ist sie"]) assert.deepEqual(r.said(r.A, t), [], t);
+});
+
+test("a year of talk is looked through fast, and a message is stored fast", () => {
+  const r = rig();
+  for (let i = 0; i < 2_500; i++) r.both(r.A, `on day ${i} the ${["baker", "roofer", "painter", "tailor"][i % 4]} in ${["Boston", "Denver", "Austin"][i % 3]} asked for ${i * 7} dollars and a coffee`, `Noted: ${i * 7} dollars, and coffee for the ${["baker", "roofer", "painter", "tailor"][i % 4]}.`, 300 * DAY - i * 60 * MIN);
+  r.both(r.A, "my zebra is called Quagga", "What a name!", 200 * DAY);
+  r.said(r.A, "warm up the painter");
+  const time = (f: () => unknown) => { const t0 = performance.now(); f(); return performance.now() - t0; };
+  const asks = ["whats my zebra called", "how much did the roofer in denver ask for", "find me a good vulcanologist near the lighthouse in portland", "what did we talk about last week"].map((q) => time(() => r.ask(r.A, q)));
+  const add = time(() => { for (let i = 0; i < 50; i++) r.both(r.A, `the florist ${i} is on Elm Street`, "Okay.", MIN); }) / 100;
+  assert.match(r.said(r.A, "whats my zebra called").join(), /Quagga/);
+  assert.ok(Math.max(...asks) < 400, `recall took ${asks.map((x) => x.toFixed(0)).join(", ")} ms`);
+  assert.ok(add < 20, `storing a message took ${add.toFixed(1)} ms`);
+});
+
+// ---- saved notes ---------------------------------------------------------------------------------------------------------
+
+test("saved notes are found the same way: other forms, near words, and what matters for a request without a shared word", () => {
+  const r = rig(), note = (text: string, layer: "fact" | "decision" = "fact") => r.A.remember({ layer, text, source: "user" }, NOW - 30 * DAY);
+  for (const t of ["The user is allergic to peanuts", "Shoe size is 10.5", "I take the train to work", "Our supplier for knives is Kirschner Steel", "The user's sister is called Noa"]) note(t);
+  for (let i = 0; i < 40; i++) note(`Shelf ${i} in the garage holds paint`);
+  const notes = (q: string) => r.ask(r.A, q).relevant.map((m) => m.text);
+  assert.deepEqual(notes("whos our knife vendor"), ["Our supplier for knives is Kirschner Steel"]);
+  assert.deepEqual(notes("plan a dinner for friday"), ["The user is allergic to peanuts"]);
+  assert.deepEqual(notes("find me new sneakers"), ["Shoe size is 10.5"]);
+  assert.deepEqual(notes("whats a good name for a boat"), []);
+  assert.ok(notes("what is on the shelf in the garage").length <= 6);
+});
+
+test("a note is still found by the other wording it was saved with", () => {
+  const r = rig();
+  const m = r.A.remember({ layer: "fact", text: "up at 5:30 for swim practice", source: "user" }, NOW);
+  r.A.alsoFound(m.id, "The user wakes early on training days");
+  assert.deepEqual(r.ask(r.A, "wakes early").relevant.map((x) => x.id), [m.id]);
+  assert.deepEqual(r.ask(r.A, "what is a good day for a long talk").relevant, []);
+});
+
+// ---- in a turn -----------------------------------------------------------------------------------------------------------
+
+type Step = { text?: string; tools?: [string, object][] };
+const page = `<html><div><a class="result__a" href="https://one.example/a">Hotels</a><a class="result__snippet" href="https://one.example/a">Many rooms</a></div></html>`;
+/** The whole public chat with scripted models. `past`: an exchange so many milliseconds ago. */
+function line(t: TestContext, script: (o: { req: AdapterRequest; n: number }) => Step = () => ({ text: "ok" }), zone: string | undefined = "America/New_York") {
+  const accounts = new Accounts(":memory:", randomBytes(32)), asked: AdapterRequest[] = [], searched: string[] = [];
+  const platform = createPlatform({
+    accounts, dataDir: "/nonexistent", memoryLimit: 1e12, now: () => NOW, feedback: { mailer: { async send() { return true; } } as never },
+    webFetch: (async (url: unknown) => { searched.push(String(url)); return new Response(page, { headers: { "content-type": "text/html" } }); }) as typeof fetch,
+    policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 1e9 } }],
+    candidates: [{ provider: "groq", model: "a", price: { input: 0, output: 0 }, tier: "efficient" as const, context: 128_000, tools: true }],
+    providers: () => ({ async complete(req: AdapterRequest) {
+      asked.push(structuredClone({ ...req, signal: undefined }) as unknown as AdapterRequest);
+      const r = script({ req, n: asked.length });
+      return { text: r.text ?? "", toolCalls: (r.tools ?? []).map(([name, input], i) => ({ id: `c${asked.length}_${i}`, name, input })), model: req.model.id, stopReason: "end", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null };
+    } }) as never,
+  });
+  const account = accounts.createPasswordAccount("omar@example.com", "hash", NOW - 99 * DAY)!;
+  platform.store.provision(account, NOW - 99 * DAY);
+  if (zone) platform.state!.set(account, "zone", zone);
+  const tenant = platform.store.tenant(account), conversation = tenant.conversations()[0]!.id;
+  t.after(() => accounts.close());
+  const past = (said: string, answer: string, ago: number) => { tenant.addMessage(conversation, "user", said, NOW - ago); tenant.addMessage(conversation, "assistant", answer, NOW - ago + 5_000); };
+  return {
+    platform, account, tenant, conversation, asked, searched, past,
+    /** Twelve messages about nothing, so that what was said before is out of view. */
+    chatter: () => { for (let i = 0; i < 6; i++) past(`tell me a riddle number ${i}`, "Here is one.", HOUR - i * MIN); },
+    say: (text: string, o: object = {}) => platform.chat.turn(account, conversation, text, o),
+    /** The saved context the model was given. */
+    context: () => { const m = asked.at(-1)!.messages[0]!.text; return m.startsWith("Saved context") ? m : ""; },
+    results: () => asked.at(-1)!.messages.filter((m) => m.role === "tool").map((m) => m.text).join("\n"),
+  };
+}
+const HOUR = 60 * MIN;
+
+test("in a turn: what belongs to the message stands beside it with its day, the answer only when that is what they want", async (t) => {
+  const s = line(t);
+  s.past("my flight to denver is on the 14th at 7:40", "Have a good trip!", 21 * DAY);
+  s.past("find me a good sushi place", "Umi on 5th Street has the best reviews.", 13 * DAY);
+  s.chatter();
+  await s.say("when do i fly to denver");
+  assert.match(s.context(), /\n\[earlier\] \(Tue Dec 1, 3 weeks ago\) The user: "my flight to denver is on the 14th at 7:40"$/);
+  assert.match(s.context(), /as if you simply remember it[\s\S]*\[earlier\]/);
+  await s.say("what was that sushi place you found");
+  assert.match(s.context(), /\[earlier\] \(Wed Dec 9, 13 days ago\) The user: "find me a good sushi place" You: "Umi on 5th Street has the best reviews\."$/);
+  for (const text of ["hi", "tell me a joke", "translate good night to french"]) { await s.say(text); assert.equal(s.context(), "", text); }
+  await s.say("what was that sushi place you found");
+  assert.doesNotMatch(s.context(), /\[earlier\].*what was that sushi/, "not the same question asked a moment ago");
+});
+
+test("in a turn: without their time zone no clock time and no day is claimed", async (t) => {
+  const s = line(t, undefined, "");
+  s.past("the plumber comes on friday", "Okay.", 5 * HOUR);
+  s.past("the budget for the kitchen is 9500", "Okay.", 20 * DAY);
+  s.chatter();
+  await s.say("whats my kitchen budget");
+  assert.match(s.context(), /\[earlier\] \(3 weeks ago\) The user: "the budget/);
+  await s.say("when is the plumber coming");
+  assert.match(s.context(), /\[earlier\] \(5 h ago\) The user: "the plumber/);
+});
+
+test("in a turn: a follow-up is understood from the messages before it", async (t) => {
+  const s = line(t);
+  s.past("the budget for the kitchen is 9500", "Okay.", 20 * DAY);
+  s.chatter();
+  await s.say("can you help me plan the new cabinets for the kitchen");
+  await s.say("how much did we say");
+  assert.match(s.context(), /9500/);
+});
+
+test("in a turn: what they ask for and is not there is looked for, not made up; what is in view is not missing", async (t) => {
+  const s = line(t);
+  s.past("the plumber is called Dana", "Okay.", 20 * DAY);
+  s.chatter();
+  await s.say("what did i tell you about the boat");
+  assert.match(s.context(), /did not turn up[\s\S]*search_memory[\s\S]*never make it up/);
+  assert.doesNotMatch(s.context(), /\[earlier\]/);
+  await s.say("the boat is 12 feet long");
+  await s.say("what did i tell you about the boat");
+  assert.equal(s.context(), "", "it is right there");
+});
+
+test("in a turn: notes never push out the earlier talk", async (t) => {
+  const s = line(t);
+  for (let i = 0; i < 5; i++) s.tenant.remember({ layer: "fact", text: `Kitchen plan ${i}: ${"cabinets, tiles and lamps. ".repeat(70)}`, source: "user" }, NOW - 30 * DAY);
+  s.past("the budget for the kitchen is 9500", "Okay.", 20 * DAY);
+  s.chatter();
+  await s.say("whats my kitchen budget");
+  assert.match(s.context(), /Kitchen plan[\s\S]*\[earlier\].*9500"$/);
+  assert.ok(s.context().length < 4_200, `${s.context().length} characters`);
+});
+
+test("in a turn: a password stays where it is until they ask for one", async (t) => {
+  const s = line(t);
+  s.past("the wifi password at the shop is tulip-77", "Okay.", 20 * DAY);
+  s.chatter();
+  await s.say("find me a good wifi router for the shop");
+  assert.doesNotMatch(JSON.stringify(s.asked.at(-1)!.messages), /tulip/);
+  await s.say("whats the wifi password at the shop");
+  assert.match(s.context(), /tulip-77/);
+});
+
+test("in a turn: search_memory finds by other words, by a day and through a slip, with the day and the answer, never the question itself", async (t) => {
+  let query = "";
+  const s = line(t, ({ n }) => (n % 2 ? { tools: [["search_memory", { query }]] } : { text: "ok" }));
+  s.past("the chiropractor is Dr. Feldman", "Noted.", 20 * DAY);
+  s.past("find me a good sushi place", "Umi on 5th Street.", DAY);
+  s.chatter();
+  query = "chiropracter";
+  await s.say("who is my chiropracter");
+  assert.match(s.results(), /- \(Wed Dec 2, 3 weeks ago\) The user: "the chiropractor is Dr\. Feldman"/);
+  assert.doesNotMatch(s.results(), /who is my/);
+  query = "yesterday";
+  await s.say("what did we do yesterday");
+  assert.match(s.results(), /- \(yesterday 9:00 AM\) The user: "find me a good sushi place" You: "Umi on 5th Street\."/);
+  query = "helicopter";
+  await s.say("did i ever mention a helicopter");
+  assert.match(s.results(), /Nothing found/);
+});
+
+test("in a turn: after a web page was read, words from earlier talk do not leave in a search, words of the frame around it do not count as theirs", async (t) => {
+  const s = line(t, ({ n }) => n === 1 ? { tools: [["web_search", { query: "denver hotels" }]] } : n === 2 ? { tools: [["web_search", { query: "denver hotels near Kirschner" }]] } : n === 3 ? { tools: [["web_search", { query: "denver hotels user weeks" }]] } : { text: "ok" });
+  s.past("my flight to denver is with Kirschner Air", "Have a good trip!", 21 * DAY);
+  s.chatter();
+  await s.say("when do i fly to denver and which hotels are there");
+  assert.match(s.context(), /Kirschner/);
+  assert.match(s.results(), /would send words from your saved notes/);
+  assert.equal(s.searched.filter((u) => /kirschner/i.test(decodeURIComponent(u))).length, 0);
+  assert.ok(s.searched.some((u) => /user/.test(decodeURIComponent(u))), "that search went out");
+});
+
+test("in a turn: a step of a longer job gets the notes that belong to it and no earlier talk", async (t) => {
+  const s = line(t);
+  s.past("the budget for the kitchen is 9500", "Okay.", 20 * DAY);
+  s.tenant.remember({ layer: "fact", text: "The kitchen faces north", source: "user" }, NOW - 30 * DAY);
+  await s.say("step one of the kitchen report", { background: { said: "write a report about my kitchen budget", earlier: "", urls: [] } });
+  assert.match(s.context(), /faces north/);
+  assert.doesNotMatch(JSON.stringify(s.asked.at(-1)!.messages), /9500/);
+});

@@ -1,6 +1,8 @@
 // How both lines find what was said earlier (ADR-0387): word forms, near words, days, and which earlier talk belongs to a message.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { inTheirVoice, namesIn } from "../../src/shared/lasting.ts";
+import { notesFor } from "../../src/shared/notes.ts";
 import { near, stem, wordsOf } from "../../src/shared/words.ts";
 import { pastSpan } from "../../src/shared/past-time.ts";
 import { leadOf, rank, readAsk, talkLine, type Talk } from "../../src/shared/recall.ts";
@@ -27,6 +29,21 @@ test("only words that say something are looked for, and common ones count little
   const w = wordsOf("Can you please find me a good hotel in Lisbon?");
   assert.deepEqual(w.filter((x) => !x.weak).map((x) => x.stem), [stem("hotel"), stem("lisbon")]);
   assert.ok(w.some((x) => x.weak && x.stem === "good"));
+});
+
+test("the small words of other languages say nothing either; as a name they do", () => {
+  const said = (t: string) => wordsOf(t).map((w) => w.stem);
+  assert.deepEqual(said("qué es lo que hay en el cielo"), [stem("cielo")]);
+  assert.deepEqual(said("où est la clé de la maison"), [stem("clé"), stem("maison")]);
+  assert.deepEqual(said("wo ist der Schlüssel für den Keller"), [stem("Schlüssel"), stem("Keller")]);
+  assert.ok(said("my flight to LA is on Friday").includes("la") && said("she studies at MIT now").includes("mit"));
+  for (const t of ["my son broke his arm", "the plants die in winter", "when is bin day", "leave a comment on it", "my daughter mia"]) assert.ok(wordsOf(t).some((w) => !w.weak && /^(?:son|die|dy|bin|comment|mia)$/.test(w.stem)), t);
+});
+
+test("a note is read the way the person would say it", () => {
+  for (const [note, own] of [["The user's sister is called Noa", "my sister is called Noa"], ["User is allergic to peanuts", "I am allergic to peanuts"], ["Shoe size is 10.5", "my Shoe size is 10.5"], ["I hate cilantro", "I hate cilantro"], ["Michael lives in Boston", "my Michael lives in Boston"]] as const)
+    assert.equal(inTheirVoice(note), own);
+  for (const [note, own] of [["Michael lives in Boston", "I live in Boston"], ["Michael has asthma", "I have asthma"], ["Michael's sister is called Noa", "my sister is called Noa"]] as const) assert.equal(inTheirVoice(note, "Michael"), own);
 });
 
 test("words that mean nearly the same are near, a different child is not", () => {
@@ -180,4 +197,52 @@ test("a second made-up chat it was not built against", () => {
   const r = score(SECOND);
   assert.ok(r.found >= Math.ceil(r.asked * 0.8), `${r.found} of ${r.asked}\n${r.missed.join("\n")}`);
   assert.ok(r.extra <= Math.floor(r.plain * 0.1), `${r.extra} of ${r.plain}\n${r.noise.join("\n")}`);
+});
+
+// ---- saved notes --------------------------------------------------------------------------------------------------------
+
+const notes = ["The user is allergic to peanuts", "Shoe size is 10.5", "I take the train to work", "Our supplier for knives is Kirschner Steel", "The user's sister is called Noa", "The chiropractor is Dr. Feldman", "Michael is my brother", ...Array.from({ length: 30 }, (_, i) => `Shelf ${i} in the garage holds paint`)].map((text) => ({ text }));
+const noted = (request: string, before: string[] = []) => notesFor(request, notes, 6, { before }).map((n) => n.text);
+
+test("a note comes up by a telling word in any form, by a near one, and through a slip of the finger", () => {
+  assert.deepEqual(noted("whos our knife vendor"), ["Our supplier for knives is Kirschner Steel"]);
+  assert.deepEqual(noted("whats my sisters name"), ["The user's sister is called Noa"]);
+  assert.deepEqual(noted("call the chiropracter"), ["The chiropractor is Dr. Feldman"]);
+  assert.deepEqual(noted("what is michaels job"), ["Michael is my brother"], "a name is a name, unless it is the person's own");
+  assert.equal(noted("what is on the shelf in the garage").length, 6);
+  for (const t of ["whats a good name for a boat", "hi", "good job", "how high is the eiffel tower", ""]) assert.deepEqual(noted(t), [], t);
+});
+
+test("what matters for a request comes without a shared word, also for what they ask right after it", () => {
+  assert.deepEqual(noted("plan a dinner for friday"), ["The user is allergic to peanuts"]);
+  assert.deepEqual(noted("find me new sneakers"), ["Shoe size is 10.5"]);
+  assert.deepEqual(noted("make it for 6 people", ["plan a dinner for friday"]), ["The user is allergic to peanuts"]);
+  assert.deepEqual(noted("swap the chicken for something else", ["plan a dinner for friday"]), ["The user is allergic to peanuts"]);
+  assert.deepEqual(noted("how high is the eiffel tower", ["plan a dinner for friday"]), []);
+  assert.deepEqual(noted("we had dinner at eight"), [], "nothing is asked for");
+});
+
+test("a limit that can do harm when forgotten comes before tastes", () => {
+  const tastes = [...["pizza", "sushi", "curry", "salad", "soup", "rice", "pasta", "bread"].map((x) => `The user loves ${x}`), "The user is allergic to shellfish"].map((text) => ({ text }));
+  assert.equal(notesFor("find a recipe for tonight", tastes, 3)[0]!.text, "The user is allergic to shellfish");
+});
+
+test("earlier talk that matters for a request also comes for what they ask right after it", () => {
+  const talks: Talk[] = [{ id: "a", at: NOW - 40 * DAY, said: "i'm allergic to shellfish btw", answer: "Good to know." }];
+  const found = (text: string, before: string[]) => { const ask = readAsk(text, { now: NOW, zone: "America/New_York", before }); return ask ? rank(ask, talks, { now: NOW, max: 4 }).map((f) => f.talk.id) : []; };
+  assert.deepEqual(found("swap the beef for something else", ["plan a dinner for friday"]), ["a"]);
+  assert.deepEqual(found("make it for 6 people", ["plan a dinner for friday"]), ["a"]);
+  assert.deepEqual(found("how high is the eiffel tower", ["plan a dinner for friday"]), []);
+});
+
+test("a name they gave somebody is known from then on, also written small", () => {
+  for (const [said, names] of [["my dog rex is a 9 year old beagle", ["rex"]], ["noa is my sister", ["noa"]], ["i went with my friend Dan to the lake", ["dan"]], ["my wife's name is maya", ["maya"]], ["we named the boat luna", ["luna"]], ["our cat is called miso", ["miso"]],
+    ["my dog ate the couch", []], ["my boss wants the report on monday", []], ["my sister lives in boston", []], ["i called customer service", []], ["my son called yesterday", []], ["is rex my dog?", []], ["this is my brother", []]] as const) assert.deepEqual(namesIn(said), names.map(stem), said);
+  const said = ["my dog rex is a 9 year old beagle", "rex sleeps a lot lately", "noa is my sister, she loves pottery", "my boss wants the quarterly report on monday", "the lake house was cold"];
+  const talks: Talk[] = said.map((t, i) => ({ id: String(i), at: NOW - (20 - i) * DAY, said: t, answer: "Okay." }));
+  const found = (text: string) => { const ask = readAsk(text, { now: NOW, zone: "America/New_York" }); return ask ? rank(ask, talks, { now: NOW, max: 4 }).map((f) => f.talk.said) : []; };
+  assert.deepEqual(found("what food is good for rex"), said.slice(0, 2));
+  assert.deepEqual(found("gift ideas for noa"), [said[2]]);
+  assert.deepEqual(found("is the annual report of apple out"), [], "a thing is not a name");
+  assert.deepEqual(found("a story about a house in the woods"), []);
 });

@@ -486,7 +486,7 @@ test("E-1456: what the person said long ago in the same chat is found again when
   assert.doesNotMatch(context(), /rex/i, "not what this message is about");
   await s.say("and what food is good for rex now");
   assert.ok(!s.asked.at(-1)!.messages.slice(2).some((m) => /beagle/.test(m.text)), "no longer in the talk");
-  assert.match(context(), /\[earlier\] my dog rex is a 9 year old beagle/);
+  assert.match(context(), /\[earlier\] \(.*my dog rex is a 9 year old beagle/);
   assert.equal(context().match(/and what food is good/g), null, "not the question itself");
 });
 

@@ -68,5 +68,42 @@ export function mattersFor(request: string): Topic[] {
   return TOPICS.filter((t) => words.some((w) => ASKS.get(t)!.has(w.stem) && !(booking && t === "reading")) || t === "place" && NEAR_ME.test(request) || t === "food" && /\b(?:cook|eat|make for (?:dinner|lunch))\b/i.test(request));
 }
 
+/** Whether a text is about this kind of thing at all: "swap the chicken" is about food. */
+export const speaksOf = (text: string, topic: Topic): boolean => wordsOf(text).some((w) => THINGS.get(topic)!.has(w.stem));
+
+const BEING = "(?:mother|mom|mum|father|dad|brother|sister|son|daughter|kid|child|baby|wife|husband|partner|boyfriend|girlfriend|fianc[eé]e?|cousin|uncle|aunt|grand(?:ma|pa|mother|father|son|daughter)|nephew|niece|friend|boss|manager|co-?worker|colleague|teacher|tutor|coach|trainer|doctor|dentist|vet|therapist|lawyer|accountant|neighbou?r|room ?mate|landlord|client|customer|assistant|nanny|babysitter|dog|puppy|cat|kitten|horse|bird|parrot|rabbit|hamster|turtle)";
+const NAME = "([\\p{L}][\\p{L}'-]+)";
+/** "My dog rex is", "my friend Dan", "noa is my sister", "is called miso", "her name is maya", "we named the boat luna". */
+const NAMED = [
+  new RegExp(`\\b(?:my|our)\\s+(?:[\\p{L}-]+\\s+)?${BEING}\\s+${NAME}(?=\\s+(?:is|was|has|had|will|can|does|did|isn'?t|wasn'?t|hasn'?t|doesn'?t)\\b)`, "giu"),
+  new RegExp(`\\b(?:[Mm]y|[Oo]ur)\\s+(?:[\\p{L}-]+\\s+)?${BEING}\\s+(\\p{Lu}[\\p{L}'-]+)`, "gu"),
+  new RegExp(`(?:^|[.!;,\\n]\\s*|\\b(?:and|but|because|that)\\s+)${NAME}\\s+(?:is|was)\\s+(?:my|our)\\s+(?:[\\p{L}-]+\\s+)?${BEING}\\b`, "giu"),
+  new RegExp(`\\b(?:(?:is|was|are|were|it|him|her)\\s+(?:called|named)|name(?:'s| is| was)|named(?:\\s+(?:the|our|my|a)\\s+[\\p{L}-]+)?|${BEING}\\s+called)\\s+${NAME}`, "giu"),
+];
+/** The names somebody gives here to who and what is theirs, as `stem` spells them: people text them without a capital later. */
+export function namesIn(said: string): string[] {
+  if (said.length > 2_000) return [];
+  const found = new Set<string>();
+  for (const sentence of said.replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
+    if (/\?\s*$/.test(sentence)) continue;
+    for (const how of NAMED) for (const m of sentence.matchAll(how)) for (const w of wordsOf(m[1]!)) if (!w.weak) found.add(w.stem);
+  }
+  return [...found];
+}
+
 /** A limit that can do harm when it is forgotten comes before a taste. */
 export const mustKnow = (said: string): boolean => MATTERS.food.fact!.test(said.replace(/[’`]/g, "'")) || MATTERS.body.fact!.test(said.replace(/[’`]/g, "'"));
+
+/**
+ * A note about the person the way they would say it: "The user's sister is Noa" is "my sister is Noa". What names nobody is
+ * about them too ("Shoe size is 10"). `name`: how the notes call the person besides that. For matching only; what is shown is
+ * the note as it was saved.
+ */
+export function inTheirVoice(note: string, name?: string): string {
+  const who = name ? `(?:the user|user|${name})` : "(?:the user|user)";
+  const own = note.replace(new RegExp(`\\b${who}['’]s\\b`, "gi"), "my").replace(new RegExp(`\\b${who}\\b`, "gi"), "I").replace(/\bI has\b/g, "I have").replace(/\bI is\b/g, "I am").replace(/\bI (?!was\b|does\b|always\b)(\w+[^s\W])s\b/g, "I $1");
+  return OWN.test(own) ? own : `my ${own}`;
+}
+
+/** Words that stand beside what opens something, a password or a card number: it is brought up only where it is safe or asked for. */
+export const OPENS_SOMETHING = /\b(?:pass(?:word|code|phrase)s?|pwd|pin(?: ?code| number)?|cvv|cvc|(?:card|account|routing|passport|licen[cs]e|social security) (?:number|no)|ssn|iban)\b/i;

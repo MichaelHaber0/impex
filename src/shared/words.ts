@@ -66,6 +66,14 @@ const EMPTY = new Set(("a an the and or but nor so if then than that this these 
   + "is isnt are arent was wasnt were werent be been being am do does did didnt dont doesnt done doing have has had havent hasnt having can cant could couldnt will wont would wouldnt should shouldnt shall may might must not no nope yes yeah yep ok of to in on at for from by with without about into onto over under up down out off as "
   + "just only also too very really even ever never always any some all both each every either neither such own same else etc please pls plz thanks thank hi hey hello oh well lol um uh hmm gonna wanna gotta lets let because cause while until till since though although between during before after again still yet already now via per vs "
   + "thats theres theyre were r y n s t re ve ll d m amp impex").split(" "));
+/**
+ * The small words of Spanish, Portuguese, Italian, French and German, but for those that mean something in English (son, war,
+ * die, bin, comment) or are names (Mia, Ella). Written with a capital inside a sentence they are one after all: "to LA", "at MIT".
+ */
+const EMPTY_ELSEWHERE = new Set(("el la los las lo un una unos unas del al que qué quien quién cual cuál cuales cuando cuándo donde dónde como cómo porque es está estoy están era fue ser estar hay ha en con por para sobre entre hasta desde muy más mas pero también si sí ya yo tú él ellos ellas nosotros usted ustedes mi mis tu tus su sus se te le les nos este esta esto ese esa eso "
+  + "um uns umas os da dos das na nas ao aos em com não sim eu você ele ela eles elas meu minha seu sua isso isto quando onde qual quem foi são il gli dei degli della delle nel nella che chi perché è sono sei siamo ho hai abbiamo mio tuo tua suo questo questa quello più non anche "
+  + "des du de et ou où dans sur avec pour par sans est sont était suis êtes je ils elle elles nous vous mon ma mes ton ta tes sa ses ce cet cette ces ça qui quoi quel quelle quels quelles pourquoi quand ne pas plus très mais aussi avons avez ont "
+  + "der den dem ein eine einen einem einer und oder aber nicht auch mit für auf aus bei nach von vom zu zum zur ist sind bist sein haben habe ich er sie wir ihr mich mir dich dir uns euch ihm ihn ihnen mein meine meinen meiner dein deine wer wie wo wann warum welche welcher welches dass daß wenn weil noch schon sehr").split(" "));
 /** Words that say a little: they add to a match and never make one. */
 const LIGHT = new Set(("good great nice best better bad worse new old big small large little long short high low right left full whole real different other another first second third last next few many much more most less enough "
   + "find get give make take put want need like know think look see go come say tell ask help use try keep start stop seem mean bring turn feel leave become happen hold follow show let run set add change check update open close remind remember recommend suggest explain describe create generate translate convert summarize "
@@ -89,9 +97,10 @@ export function wordsOf(text: string): Word[] {
     for (const raw of parts) {
       const low = raw.toLowerCase().replace(/['’]/g, "");
       if (EMPTY.has(low) || EMPTY.has(raw.toLowerCase().replace(/['’].*$/, "")) || low.length < 2 && !UNSPACED.test(raw)) continue;
+      const name = /^\p{Lu}/u.test(raw) && !/(?:^|[.!?:\n"“])\s*$/.test(text.slice(Math.max(0, m.index - 3), m.index)) && m.index > 0;
+      if (!name && EMPTY_ELSEWHERE.has(low)) continue;
       const s = stem(raw), number = /^\d[\d.:]*$/.test(s);
       if (!s) continue;
-      const name = /^\p{Lu}/u.test(raw) && !/(?:^|[.!?:\n"“])\s*$/.test(text.slice(Math.max(0, m.index - 3), m.index)) && m.index > 0;
       const had = found.get(s);
       if (had) { if (name) had.name = true; continue; }
       found.set(s, { stem: s, weak: LIGHT.has(s) || number && s.replace(/\D/g, "").length < 4, name, number });
@@ -127,4 +136,23 @@ export function near(s: string): ReadonlySet<string> {
   if (/^[a-z]{4,}$/.test(s)) for (const who of [`${s}er`, `${s}or`]) if (!NOT_DOERS.has(who)) found.add(who);
   found.delete(s);
   return found;
+}
+
+const KEYS: Record<string, string> = { q: "wa", w: "qeas", e: "wrsd", r: "etdf", t: "ryfg", y: "tugh", u: "yijh", i: "uokj", o: "iplk", p: "ol", a: "qwsz", s: "awedxz", d: "serfcx", f: "drtgvc", g: "ftyhbv", h: "gyujnb", j: "huikmn", k: "jiolm", l: "kop", z: "asx", x: "zsdc", c: "xdfv", v: "cfgb", b: "vghn", n: "bhjm", m: "njk" };
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+/** The words one slip of the finger away: a letter missing, doubled, swapped, or the key or vowel next to it. Never the first or last letter alone. */
+export function slipsOf(word: string): string[] {
+  if (!/^[a-z]{5,14}$/.test(word)) return [];
+  const made = new Set<string>();
+  for (let i = 0; i < word.length; i++) {
+    const a = word.slice(0, i), c = word[i]!, b = word.slice(i + 1);
+    if (i && b) made.add(a + b);
+    if (b) made.add(a + b[0] + c + b.slice(1));
+    if (i) {
+      for (const l of LETTERS) made.add(a + l + c + b);
+      for (const l of KEYS[c]! + (/[aeiou]/.test(c) ? "aeiou" : "")) made.add(a + l + b);
+    }
+  }
+  made.delete(word);
+  return [...made].filter((w) => w.length >= 5);
 }

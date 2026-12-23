@@ -21,7 +21,8 @@ import type { PlatformChat } from "./conversation.ts";
 import type { JobQueue } from "./jobs.ts";
 import { seal, subkey, unseal } from "./seal.ts";
 import { immediate } from "./sqlite-tx.ts";
-import { QuotaError, START_WORDS, type TenantStore } from "./tenant-store.ts";
+import { START_WORDS } from "./talk-index.ts";
+import { QuotaError, type TenantStore } from "./tenant-store.ts";
 
 export const PHRASE_TTL = 10 * 60_000;
 export const FREE_CAPACITY = 25;
