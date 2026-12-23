@@ -12,8 +12,8 @@ Date: 2026-12-22. Status: accepted (draft PR). Issues: E-95, E-1460. Builds on A
 `web_search` asks in this order and takes the first page that is about the question:
 1. **DuckDuckGo**, as before.
 2. **Parallel's free search for agents** (`https://mcp.parallel.ai/mcp`, tool `web_search`, no key, no account): only on the owner's
-   own IMPEX, only while the task holds no private data (`taskHoldsPrivate`, ADR-0109), and never with an email address or a phone, card
-   or account number in the question. Its terms, read 2026-12-22, let it learn from what it is asked and want a contract before personal data
+   own IMPEX, only while the task holds no private data (`taskHoldsPrivate`, ADR-0109), and never with an email address or a number in the
+   question that can be somebody's: phone, card, account or ID, from seven digits on; years, dates, prices and round numbers go (E-1776). Its terms, read 2026-12-22, let it learn from what it is asked and want a contract before personal data
    is sent. It gets the question and a random number for the run, no name and no key.
 3. **Bing**, kept only if its page is about the question (`fitsQuestion`: a third of the results share two of its words).
 4. **Wikipedia's own search**, and the answer says that these are only Wikipedia articles.

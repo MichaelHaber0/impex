@@ -83,12 +83,14 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Agent loop, planning and evidence
 - Plans are read in the forms small models send them (E-1462): JSON text, other names for the list, "completed", steps inside steps, a
   title with its number left out. What a step claims is held to the task's record as before.
-- What backs a plan step (ADR-0125): one result may back several steps whose notes repeat it (E-1474), a step resent in slightly other words is
-  the same step (E-1591), a skipped step nothing called for does not keep a job open (E-1590), a call refused for its input did nothing (E-1595, E-1606, E-1735). The answer hands a
-  file over (E-1605); a look-up given up does not undo a dictated mail that went out (E-1607); open steps joined into one are replaced by it (E-1609).
+- What backs a plan step (ADR-0125): one result may back several steps whose notes repeat it (E-1474), if what was made (the tool, its input, its result) holds the
+  word that sets each step apart: an invoice for Bob is not backed by the offer for Alice (E-1774). A step resent in slightly other words is the same step (E-1591); open
+  steps joined into one are replaced by it, a draft of something else is not (E-1609, E-1774). A skipped step nothing called for keeps no job open: one planned for a case that did not come up, or all about
+  version control, but no push for something online (E-1590, E-1774). A call refused for its input did nothing (E-1595, E-1606, E-1735). The answer hands the finished file to Michael, never
+  a thing to somebody else (E-1605, E-1774); a look-up given up does not undo a dictated mail that went out (E-1607).
 - "Remember that …" with no step that tried `remember` goes back once (E-1608): the phone book alone does not say who somebody is.
-- What the answer is held to besides (E-1597, E-1602, E-1603): a made file's link is put right by its id and offered once, the newest; a weekday
-  that is not its date's own goes back once. After 12 web reads outside a playbook the model is told to answer from them (E-1592).
+- What the answer is held to besides (E-1597, E-1602, E-1603): a made file's link is put right by its id and offered once, the newest, unless the answer names two of one name apart (E-1775); a weekday
+  that is not its date's own goes back once, for dates from 1924 on (E-1777). After 12 web reads outside a playbook the model is told to answer from them (E-1592).
 - Forwarded chat text (ADR-0286, E-456): a message forwarded into Telegram or WhatsApp is held in `inbox/attachments/` and never read as a command, an approval answer or Michael's request; the sandbox runs only on a patched Node (24.13.0 or 25.3.0+, E-454); a plan step that sends or posts something needs a successful non-read-only tool step before the model may mark it done (E-194). Mocked tests only.
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
