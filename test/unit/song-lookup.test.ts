@@ -141,6 +141,24 @@ test("a song that quotes another one does not get its credit, and the title is s
   assert.match((await run(songTool(new SongDesk()), spelled, { words: "daisy daisy give me your answer do", want: "which" })).answer!, /^That's “Daisy Bell” by The Bicycles\./);
 });
 
+test("a song whose versions have a title of their own: one song, told with the name and the singer it is known by", async () => {
+  // Live, 2026-12-23: "im blue da ba dee" was given to a cover band. Its versions are called "I'm Blue (Da Ba Dee)", the song itself
+  // "Blue (Da Ba Dee)": under "Blue" the library and the count of plays only have other songs, so nobody seemed to sing it.
+  const known = { title: "Daisy (A Bicycle Built for Two)", artist: "The Bicycles", year: 1965, words: DAISY, texts: 9, plays: 900_000 };
+  const covers = ["Loud Cover Band", "The Moonlit Trio", "Party Singers", "Anna Bell"].map((artist, i) => ({ title: "My Daisy (A Bicycle Built for Two)", artist, year: 2008 + i, words: `${DAISY}\n${"Ding dong ".repeat(i + 1)}`, texts: i ? 1 : 6, plays: 300_000 - i }));
+  const namesakes = Array.from({ length: 24 }, (_, i) => ({ title: "Daisy", artist: `Flower ${"ABCDEFGHIJKLMNOPQRSTUVWX"[i]}`, year: 2000, words: `Petal number ${i} falls down\nAnd nobody is in town`, texts: 1, searchable: false }));
+  // The same when a version stands first and with the older date.
+  for (const found of [[known, ...covers], [{ ...covers[0]!, year: 1948 }, known, ...covers.slice(1)]]) {
+    const services = musicServices({ songs: [...namesakes, ...found] }), stub = services.fetch;
+    // Asked for one common word, Deezer's first fifteen are other songs too.
+    services.fetch = ((input: string | URL, init?: RequestInit) => (/deezer\.com.*[?&]q=daisy(?:&|$)/i.test(String(input)) ? Promise.resolve(new Response(JSON.stringify({ data: namesakes.slice(0, 15).map((s) => ({ title: s.title, artist: { name: s.artist }, rank: 500_000 })) }))) : stub(input, init))) as typeof fetch;
+    const tool = songTool(new SongDesk());
+    assert.match((await run(tool, services, { words: "daisy daisy give me your answer do", want: "next" })).answer!, /^That's “Daisy \(A Bicycle Built for Two\)” by The Bicycles\. It goes on: “I'm half crazy all for the love of you”/);
+    // "No" does not offer one of its versions as another song.
+    assert.match((await run(tool, services, { then: "other_song" })).answer!, /^I found no other song with those words/);
+  }
+});
+
 test("a next line that is only sounds, or the same words again, is read together with the one after it", async () => {
   const words = "Down in the valley, the valley so low\nOoh-ooh, ooh, yeah\nHang your head over, hear the wind blow\nHear the wind blow, dear, hear the wind blow\nHear the wind blow, dear, hear the wind blow\nHang your head over, hear the wind blow\nLa la la la\nRoses love sunshine, violets love dew\nAngels in heaven know I love you";
   const services = musicServices({ songs: [{ title: "Down in the Valley", artist: "The Hills", year: 1980, words, texts: 4 }] });
