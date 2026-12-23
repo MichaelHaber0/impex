@@ -9,7 +9,7 @@ import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { isGuess, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook } from "../governor-recipients.ts";
+import { isGuess, isGuessedNumber, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, saysPrivate, taskHoldsPrivate } from "../models/private-data.ts";
@@ -603,9 +603,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const signal = opts.signal ?? NEVER;
   let taintedNow = (): boolean => false;
   let guessNow = (_address: string): boolean => false;
-  // Both are read when a tool runs (E-131, E-1487: a contact saved after outside text, or with an address nobody confirmed, is
-  // marked so); they are set further down.
-  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, get tainted() { return taintedNow(); }, isGuess: (address: string) => guessNow(address) };
+  let guessedNumberNow = (_number: string): boolean => false;
+  // Read when a tool runs (E-131, E-1487, E-1205: a contact saved after outside text, or with an address or number nobody
+  // confirmed, is marked so); they are set further down.
+  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, get tainted() { return taintedNow(); }, isGuess: (address: string) => guessNow(address), isGuessedNumber: (number: string) => guessedNumberNow(number) };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
@@ -814,11 +815,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const fromWorld = (name: string | undefined) => { const t = name ? opts.tools.get(name) : undefined; return Boolean(t && !t.modelWrittenOutput); };
   // Last his message with its pictures, after the question he answers when he replied to one inline.
   const his = [...repliedTo(opts.quoted).slice(-1).map((text) => ({ role: "assistant", text })), { role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
-  const traceBase = traceAddresses([...(opts.traceFrom ?? history), ...(opts.unattended ? [] : his)], fromWorld);
-  traceBase.addResult(withoutOwnLines(opts.system));
+  const conversation = [...(opts.traceFrom ?? history), ...(opts.unattended ? [] : his)], records = withoutOwnLines(opts.system);
+  const traceBase = traceAddresses(conversation, fromWorld);
+  traceBase.addResult(records);
   if (opts.unattended) traceBase.add(opts.traceWords ?? "");
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   guessNow = (address) => isGuess(address, addressesNow(), opts.people);
+  guessedNumberNow = (number) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], fromWorld, [records, ...(opts.unattended ? [opts.traceWords ?? ""] : [])], opts.people);
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
@@ -934,10 +937,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const clean = withoutUnopened(text, sources);
     return clean.cites && evidenceProblem(clean.text) === undefined ? clean.text : text;
   };
+  // Words that only say "done" harm nobody, so they stay beside the note; a claim nothing backs does not.
+  const refusal = (problem: string, text: string) => (problem === NOTHING_GIVEN ? `${text}\n\n(IMPEX: ${NOTHING_GIVEN})` : `I couldn’t verify the proposed answer. ${problem}`);
   const checked = (said: string) => {
     const text = unopenedOut(said);
     const problem = evidenceProblem(text);
-    return problem ? `I couldn’t verify the proposed answer. ${problem}` : text;
+    return problem ? refusal(problem, text) : text;
   };
   const withDownloads = (text: string) => {
     const missing = [...artifacts].filter(([path]) => !text.includes(path)).map(([path, name]) => `[${name}](${path})`);
@@ -1338,7 +1343,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (led?.small) opts.logger.info("small_model_answer", { taskId: record.id, model: smallModel, acted: led.small === "acted" });
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
         const deliverables = deliverablesOf();
-        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : led!.text) + note + deliverableNote(deliverables);
+        const said = withDownloads(problem ? refusal(problem, proposed) : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
         if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)

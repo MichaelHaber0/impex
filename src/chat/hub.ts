@@ -18,7 +18,7 @@ import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { amendsJob, asksForCall, CALL_HINT } from "../call/words.ts";
-import { quotedFrom, quotedOf, repliedTo, type Quoted } from "../shared/quoted.ts";
+import { answersQuestion, quotedOf, repliedTo, type Quoted } from "../shared/quoted.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -224,6 +224,8 @@ interface ChatState {
   waiter: ((text: string) => void) | undefined;
   /** The approval question that is waiting, so an inline reply to another message is not taken for its answer. */
   question?: string | undefined;
+  /** The questions before it: a "yes" sent as an inline reply to one of these allows nothing now. */
+  asked: string[];
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -310,7 +312,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), paused: [], resuming: new Map() }));
+    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], asked: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), paused: [], resuming: new Map() }));
     return s;
   };
 
@@ -361,6 +363,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       state.question = question;
       const said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
       state.question = undefined;
+      state.asked = [...state.asked, question].slice(-20);
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : isYes(said) ? "yes" : "no" });
       return isYes(said);
     });
@@ -763,8 +766,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       // The answer to the approval question just asked, unless he sent it as an inline reply to another of IMPEX's messages:
       // a "yes" to that one must never allow this one.
-      const elsewhere = state.question !== undefined && answers.length > 0 && !answers.some((q) => quotedFrom(q, state.question!));
-      if (state.waiter && !attachments && !elsewhere) { seen("answer"); return state.waiter(text); }
+      const mine = state.question !== undefined && answers.length > 0 ? answersQuestion(answers, state.question, state.asked) : "yes";
+      if (state.waiter && !attachments && mine === "unclear") {
+        seen("command");
+        void send(chat, "Two of my questions start with the same words, so I can't tell which one you mean. To answer the newest one, send yes or no without replying to a message.");
+        return;
+      }
+      if (state.waiter && !attachments && mine === "yes") { seen("answer"); return state.waiter(text); }
       enqueue(chat, { ...beside, text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
   }
 

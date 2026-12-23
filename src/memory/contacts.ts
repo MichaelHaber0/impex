@@ -31,6 +31,8 @@ export interface Contact {
   unsureEmails?: string[];
   /** Phone numbers from outside text (E-1205): a text to one of these asks him first and shows the number. */
   outsidePhones?: string[];
+  /** Likewise numbers that stood nowhere: read off a picture, or made up by the model. */
+  unsurePhones?: string[];
   links: Array<{ id: string; relation: string }>;
   lastContact?: { at: string; how: string; about: string };
   createdAt: string;
@@ -50,8 +52,9 @@ export interface ContactInput {
   outside?: boolean;
   /** Addresses and phone numbers his own words give in this task: only these lose an outside mark when saved again. Unset: all given. */
   confirmed?: string[];
-  /** Those of `emails` nobody confirmed; the others lose that mark when saved again. */
+  /** Those of `emails` and of `phones` nobody confirmed; the others lose that mark when saved again. */
   unsure?: string[];
+  unsurePhones?: string[];
 }
 
 export interface ContactStore {
@@ -77,6 +80,8 @@ const low = (s: string) => s.trim().toLowerCase();
 /** Each value once (case and spaces ignored), in the form first seen. */
 const uniq = (xs: string[]) => { const m = new Map<string, string>(); for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!m.has(low(x))) m.set(low(x), x); return [...m.values()]; };
 const holds = (numbers: readonly string[] | undefined, n: string) => (numbers ?? []).some((x) => sameNumber(x, n));
+/** A saved number he neither gave nor confirmed (E-1205): from outside text, read off a picture, or made up. */
+export const unconfirmedNumber = (c: Contact, n: string): boolean => holds(c.outsidePhones, n) || holds(c.unsurePhones, n);
 
 export function createContactStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): ContactStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -138,6 +143,10 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       const added = numbers.filter((n) => !holds(c.phones, n));
       const foreign = [...(c.outsidePhones ?? []), ...(i.outside ? added : [])].filter((n) => !holds(his, n));
       if (foreign.length) c.outsidePhones = foreign; else delete c.outsidePhones;
+      // A guess is marked where it is new, and stays marked until the number comes from somewhere better.
+      const open = (n: string) => holds(i.unsurePhones, n) && (holds(added, n) || holds(c.unsurePhones, n));
+      const guessed = [...(c.unsurePhones ?? []).filter((n) => !holds(numbers, n)), ...numbers.filter(open)];
+      if (guessed.length) c.unsurePhones = guessed; else delete c.unsurePhones;
       c.phones = uniq([...c.phones, ...added]);
       c.tags = uniq([...c.tags, ...(i.tags ?? [])]);
       if (i.company) c.company = i.company.trim();
@@ -174,9 +183,11 @@ export function createContactStore(file: string, now: () => number = Date.now, w
     },
     confirmPhone(id, number) {
       const c = contacts.find((x) => x.id === id);
-      if (!c || !holds(c.outsidePhones, number)) return;
-      const left = c.outsidePhones!.filter((n) => !sameNumber(n, number));
-      if (left.length) c.outsidePhones = left; else delete c.outsidePhones;
+      if (!c || !unconfirmedNumber(c, number)) return;
+      for (const key of ["outsidePhones", "unsurePhones"] as const) {
+        const left = (c[key] ?? []).filter((n) => !sameNumber(n, number));
+        if (left.length) c[key] = left; else delete c[key];
+      }
       touch(c);
       save();
     },
@@ -205,11 +216,11 @@ export function createContactStore(file: string, now: () => number = Date.now, w
 /** One contact, for the model: who, how to reach, links by name, the last contact and the latest notes. */
 export function describeContact(c: Contact, all: Contact[]): string {
   const name = (id: string) => all.find((x) => x.id === id)?.name ?? id;
-  const mark = (value: string, outside: boolean, unsure = false) => (outside ? `${value} (from outside text, not confirmed by Michael)` : unsure ? `${value} (may be read wrong, not confirmed by Michael)` : value);
+  const mark = (value: string, outside: boolean, unsure = false) => (outside ? `${value} (from outside text, not confirmed by Michael)` : unsure ? `${value} (may be wrong, not confirmed by Michael)` : value);
   const among = (list: readonly string[] | undefined, e: string) => (list ?? []).some((x) => low(x) === low(e));
   return [
     `[${c.id}] ${c.name} (${c.kind}${c.role ? `, ${c.role}` : ""}${c.company && c.kind === "person" ? ` at ${c.company}` : ""})`,
-    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => mark(e, among(c.outsideEmails, e), among(c.unsureEmails, e))), ...c.phones.map((n) => mark(n, holds(c.outsidePhones, n)))].join(", ")}` : "",
+    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => mark(e, among(c.outsideEmails, e), among(c.unsureEmails, e))), ...c.phones.map((n) => mark(n, holds(c.outsidePhones, n), holds(c.unsurePhones, n)))].join(", ")}` : "",
     c.tags.length ? `  tags: ${c.tags.join(", ")}` : "",
     c.links.length ? `  links: ${c.links.map((l) => `${l.relation} ${name(l.id)}`).join("; ")}` : "",
     c.lastContact ? `  last contact: ${c.lastContact.at.slice(0, 10)} by ${c.lastContact.how}: ${c.lastContact.about}` : "",
@@ -249,8 +260,8 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
         ...(i.emails ?? []).filter((e) => origin.said.some((t) => addressSpelledIn(t, e.trim()))),
         ...(i.phones ?? []).filter((n) => writtenNumber(n, origin.said)),
       ] : undefined;
-      const unsure = (i.emails ?? []).filter((e) => ctx.isGuess?.(e));
-      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}), ...(unsure.length ? { unsure } : {}) });
+      const unsure = (i.emails ?? []).filter((e) => ctx.isGuess?.(e)), unsurePhones = (i.phones ?? []).filter((n) => ctx.isGuessedNumber?.(n));
+      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}), ...(unsure.length ? { unsure } : {}), ...(unsurePhones.length ? { unsurePhones } : {}) });
       return `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`;
     },
   };

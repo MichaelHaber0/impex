@@ -181,7 +181,7 @@ export interface App {
   imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
   /** A saved contact by name, email or id: who a text from his iPhone goes to (ADR-0316). */
   contactNamed(name: string): Contact | undefined;
-  /** He said yes to a text to this number of a contact, which came from outside text (E-1205). */
+  /** He said yes to a text to this number of a contact, which he had not confirmed before (E-1205). */
   contactPhoneConfirmed(id: string, number: string): void;
   /** The record and review of Michael's own conversations (ADR-0185); absent when IMPEX_SESSION_LOG is off. */
   sessionLog?: SessionLog;

@@ -116,12 +116,26 @@ export function claimsAskedAction(objective: string, answer: string, successfulS
 }
 
 // "Done." and nothing else, with the thing named at most: "I've written the poem.", "Your packing list is ready."
-const ONLY_DONE = /^\W*(?:(?:all|it(?:['’]s| is| has been)|that(?:['’]s| is)|everything(?:['’]s| is)|(?:the|your) (?:[\w'’-]+ ){1,4}(?:is|are|has been|have been)|(?:i|we)(?:['’]ve| have)?(?: just)?) )?(?:now |all )?(?:done|set|finished|completed?|ready|written|created|drafted|prepared|made)(?: (?:it|that|them|this|(?:the|your) [\w'’-]+(?: [\w'’-]+){0,4}))?[\s.!]*$/i;
-const WANTS_WORDS = /\?\s*$|^\W*(?:(?:please|kindly|hey|hi|impex|ok(?:ay)?|now|so|can you|could you|will you|would you|i need you to|i want you to|help me)[,\s]+)*(?:write|draft|compose|create|make|prepare|plan|outline|list|name|explain|describe|summari[sz]e|translate|rewrite|rephrase|shorten|proofread|tell|give|show|say|suggest|recommend|compare|calculate|research|find|look up|analy[sz]e)\b/i;
+const ONLY_DONE = /^\W*(?:(?:all|it(?:['’]s| is| has been)|that(?:['’]s| is)|everything(?:['’]s| is)|(?:the|your) (?<thing>(?:[\w'’-]+ ){1,4})(?:is|are|has been|have been)|(?:i|we)(?:['’]ve| have)?(?: just)?) )?(?:now |all )?(?<state>done|set|finished|completed?|ready|written|created|drafted|prepared|made)(?: (?:it|that|them|this|(?:the|your) (?<made>[\w'’-]+(?: [\w'’-]+){0,4})))?[\s.!]*$/i;
+/** A piece of writing "Done." can never be: a question, a translation, a caption or a title can be answered with one such word. */
+const PIECE = "poem|haiku|limerick|essay|letter|e-?mail|reply|answer|message|text|note|speech|toast|story|song|lyrics|article|post|list|checklist|plan|outline|agenda|itinerary|schedule|recipe|menu|summary|overview|report|comparison|review|proposal|invitation|template|script|program|code|function|query|formula|guide|tutorial|instructions|steps|description|profile|bio|quiz|joke|riddle|ideas?|tips?|suggestions?|options?|questions?|examples?|reasons?|names?";
+const LEAD_IN = "^\\W*(?:(?:please|kindly|hey|hi|impex|ok(?:ay)?|now|so|can you|could you|will you|would you|i need you to|i want you to|help me)[,\\s]+)*";
+/** The verb and what it makes, up to the first word that starts a description of it: "write a title for a poem" asks for a title. */
+const ASKS_FOR_PIECE = new RegExp(`${LEAD_IN}(?:write|draft|compose|create|make|prepare|put together|come up with|(?:give|tell|show|suggest|recommend|list)(?!.*\\b(?:text|message|note|answer|reply|description)\\b))(?:\\s+(?!(?:for|to|about|that|which|who|with|on|in|of|from|saying|where|when|if|and|or)\\b)[\\w'’-]+){0,5}?\\s+(?<piece>${PIECE})s?\\b`, "i");
+const ASKS_TO_EXPLAIN = new RegExp(`${LEAD_IN}(?:plan|outline|explain|describe|summari[sz]e|compare)\\s(?!.*(?:["“”]|\\bstatus\\b|(?<=\\s)['‘]))`, "i");
+/** "In two words", "a one-line text", "a six word story": he may well get two words. */
+const SHORT = /\b(?:one|two|three|four|five|six|seven|single|few|short|\d{1,2})[- ]+(?:words?|lines?|liner|letters?)\b|\bin (?:a|one) (?:word|line)\b/i;
 
-/** A question or a piece of writing was asked for, and the answer only says it is done: he got nothing (E-1493). */
+/**
+ * He asked for a piece of writing and the answer only says it is done: he got nothing (E-1493). Only where that is certain, since
+ * "The backup is finished." is the right answer to a question (review of PR 207): the thing it calls done is the piece he asked
+ * for, or nothing is named, and his own words do not hold the word ("a text that the repair is completed").
+ */
 export function nothingGiven(objective: string, answer: string): boolean {
-  return answer.length <= 120 && ONLY_DONE.test(answer) && WANTS_WORDS.test(objective);
+  const said = answer.length <= 120 ? ONLY_DONE.exec(answer)?.groups : undefined;
+  if (!said || SHORT.test(objective) || new RegExp(`\\b${said.state!.replace(/d$/, "")}`, "i").test(objective)) return false;
+  const piece = ASKS_FOR_PIECE.exec(objective)?.groups?.piece, named = said.thing ?? said.made;
+  return named ? Boolean(piece && named.toLowerCase().includes(piece.toLowerCase().replace(/s$/, ""))) : Boolean(piece) || ASKS_TO_EXPLAIN.test(objective);
 }
 
 /**

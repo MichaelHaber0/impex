@@ -1,7 +1,7 @@
 // The iPhone tools (ADR-0316). They exist only while his own iMessage line is paired: that line is the way to the phone.
 import { z } from "zod";
 import { currentTaskOrigin, whoseIdea } from "../brain/initiative.ts";
-import type { Contact } from "../memory/contacts.ts";
+import { unconfirmedNumber, type Contact } from "../memory/contacts.ts";
 import { localZone } from "../scheduler/time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
@@ -15,10 +15,11 @@ export const IPHONE_DESCRIPTION = "Michael's own iPhone: alarms, timers, reminde
 export const IPHONE_TOOLS = ["iphone_setup", "iphone_do", "iphone_send_text"];
 
 /**
- * The number a text goes to: one Michael wrote himself, or the only one saved for a contact. Never one a model came up with,
- * and never one a page or a mail gave (E-1205) beside the number he has: `outside` when that is all there is, and he is asked.
+ * The number a text goes to: one Michael wrote himself, or the only one saved for a contact. One that is saved but that he
+ * never confirmed (E-1205: a page or a mail gave it, or IMPEX read it off a picture or made it up) never wins over the
+ * number he has: `unconfirmed` when it is all there is, and he is asked. `outside`: it came from outside text.
  */
-export function textRecipient(to: string, said: readonly string[], find: (name: string) => Contact | undefined): { number: string; name?: string; outside?: { id: string } } {
+export function textRecipient(to: string, said: readonly string[], find: (name: string) => Contact | undefined): { number: string; name?: string; unconfirmed?: { id: string; outside: boolean } } {
   const plain = to.trim();
   if (isNumber(plain)) {
     if (writtenNumber(plain, said)) return { number: plain };
@@ -26,16 +27,16 @@ export function textRecipient(to: string, said: readonly string[], find: (name: 
   }
   const c = find(plain);
   if (!c || c.name.toLowerCase() !== plain.toLowerCase()) throw new NotAttempted(`There is no saved contact named exactly "${plain}", so nothing was sent. Look the person up in his contacts, or ask him for the number.`);
-  const his = c.phones.filter((n) => !(c.outsidePhones ?? []).some((x) => sameNumber(x, n)));
+  const his = c.phones.filter((n) => !unconfirmedNumber(c, n));
   const numbers = his.length ? his : c.phones;
   if (numbers.length !== 1) throw new NotAttempted(`${c.name} has ${numbers.length ? "more than one phone number" : "no phone number"} saved, so nothing was sent. Ask him which number to use.`);
-  return { number: numbers[0]!, name: c.name, ...(his.length ? {} : { outside: { id: c.id } }) };
+  return { number: numbers[0]!, name: c.name, ...(his.length ? {} : { unconfirmed: { id: c.id, outside: (c.outsidePhones ?? []).some((n) => sameNumber(n, numbers[0]!)) } }) };
 }
 
 export function iphoneTools(o: {
   link: PhoneLink;
   contact: (name: string) => Contact | undefined;
-  /** He said yes to a text to this number of that contact, which came from outside text. */
+  /** He said yes to a text to this number of that contact, which he had not confirmed before. */
   confirmed?: (contactId: string, number: string) => void;
   now?: () => number; zone?: string;
 }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -92,12 +93,12 @@ export function iphoneTools(o: {
       if (isNumber(to.trim())) return undefined;
       let who: ReturnType<typeof textRecipient>;
       try { who = textRecipient(to, [], o.contact); } catch { return undefined; } // refused by the call itself, with the reason
-      return who.outside ? `The number saved for ${who.name}, ${who.number}, was read on a web page, in a mail or in a file, and nobody confirmed that it is right.` : undefined;
+      return who.unconfirmed ? `The number saved for ${who.name}, ${who.number}, ${who.unconfirmed.outside ? "was read on a web page, in a mail or in a file" : "did not come from you: IMPEX read it off a picture or made it up"}, and nobody confirmed that it is right.` : undefined;
     },
     async run({ to, message }, ctx) {
       const origin = currentTaskOrigin();
       const who = textRecipient(to, [...(origin?.said ?? []), ...(origin?.objective ? [origin.objective] : [])], o.contact);
-      if (who.outside) o.confirmed?.(who.outside.id, who.number); // the call only runs after his yes to the question above
+      if (who.unconfirmed) o.confirmed?.(who.unconfirmed.id, who.number); // the call only runs after his yes to the question above
       return send({ part: "reach", action: "text", a: who.number, b: message }, `a text to ${who.name ?? who.number}`, ctx.signal);
     },
   };

@@ -54,6 +54,24 @@ export function quotedFrom(quote: string, text: string): boolean {
   return q.length > 0 && plain(text).includes(q);
 }
 
+/** How many letters of the quote run on in this text; 0 when it was not cut from it. */
+function shared(quote: string, text: string): number {
+  const q = plain(quote), t = plain(text), at = q ? t.indexOf(q.slice(0, 80)) : -1;
+  let n = 0;
+  if (at >= 0) while (n < q.length && q[n] === t[at + n]) n++;
+  return n;
+}
+
+/**
+ * Whether an inline reply answers the open question. Two questions about mails to one person begin alike, so the quote must fit
+ * the open one better than every question asked before it; "unclear" when it is cut too short to tell them apart (E-1480).
+ */
+export function answersQuestion(quotes: readonly string[], open: string, before: readonly string[]): "yes" | "no" | "unclear" {
+  const others = before.filter((b) => plain(b) !== plain(open));
+  const each = quotes.map((q) => { const mine = shared(q, open), theirs = Math.max(0, ...others.map((b) => shared(q, b))); return !mine || theirs > mine ? "no" : theirs === mine ? "unclear" : "yes"; });
+  return each.includes("yes") ? "yes" : each.includes("unclear") ? "unclear" : "no";
+}
+
 /** The quote is this whole message or its start: a few letters ("Done.") must be all of it, not a word somewhere inside. */
 export function quotesMessage(quote: string, text: string): boolean {
   const q = plain(quote);

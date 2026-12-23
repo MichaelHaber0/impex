@@ -18,6 +18,8 @@ export interface ToolContext {
   tainted?: boolean;
   /** An email address the model read off a picture, or out of words that only sound like one: nobody has confirmed it yet (E-1487). */
   isGuess?(address: string): boolean;
+  /** A phone number that stands neither in his words nor in anything the task read (E-1205). */
+  isGuessedNumber?(number: string): boolean;
 }
 
 export interface Tool<I = unknown> {
