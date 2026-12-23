@@ -8,6 +8,7 @@ import { missionState, STATE_WORDS, type MissionState } from "../missions/state.
 import type { Job } from "../scheduler/store.ts";
 import type { HaltState } from "../shared/halt.ts";
 import { redactValue } from "../shared/logger.ts";
+import type { HeldService } from "../tools/outcome.ts";
 
 export interface MissionRow {
   id: string;
@@ -62,6 +63,8 @@ export interface OpsSnapshot {
   authorizations?: string[];
   /** Tasks a restart cut off that IMPEX is carrying on or waiting to (ADR-0301), as short lines. */
   resuming?: string[];
+  /** Services whose tools kept failing, so no call goes to them for now (E-469): `againInS` 0 means the next call is the trial. */
+  leftAlone?: Array<{ service: string; fails: number; againInS: number; trying: boolean; last: string }>;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -89,7 +92,7 @@ export function buildSnapshot(i: {
   now: number; halt: HaltState; goals: Goal[]; jobs: Job[]; tasks: Array<{ id: string; objective?: string; status: string; startedAt?: string }>;
   todayUsd: number; dailyBudgetUsd: number; defaultHours: number; uptimeS: number; rssBytes: number; pid: number;
   imessage?: OpsSnapshot["imessage"]; quiet?: OpsSnapshot["quiet"];
-  courier?: OpsSnapshot["courier"]; proactive?: OpsSnapshot["proactive"]; recovery?: string[]; authorizations?: string[]; resuming?: string[];
+  courier?: OpsSnapshot["courier"]; proactive?: OpsSnapshot["proactive"]; recovery?: string[]; authorizations?: string[]; resuming?: string[]; leftAlone?: HeldService[];
 }): OpsSnapshot {
   const count = (s: Goal["status"]) => i.goals.filter((g) => g.status === s).length;
   const open = i.goals.filter((g) => g.status === "active" || g.status === "blocked");
@@ -127,6 +130,7 @@ export function buildSnapshot(i: {
     ...(i.recovery?.length ? { recovery: i.recovery } : {}),
     ...(i.authorizations?.length ? { authorizations: i.authorizations } : {}),
     ...(i.resuming?.length ? { resuming: i.resuming } : {}),
+    ...(i.leftAlone?.length ? { leftAlone: i.leftAlone.map((h) => ({ service: h.service, fails: h.fails, againInS: Math.max(0, Math.ceil((h.until - i.now) / 1000)), trying: h.trying, last: clip(h.last.replace(/\s+/g, " "), 120) })) } : {}),
   };
 }
 
@@ -140,7 +144,7 @@ export function opsSnapshot(app: App, now: () => number = Date.now): OpsSnapshot
     ...(app.imessage ? { imessage: app.imessage.summary() } : {}),
     quiet: { hours: app.quiet.describe(), held: app.notifier.heldCount() },
     ...(app.notifier.courier ? { courier: app.notifier.courier.counts() } : {}),
-    proactive: app.proactive.stats(), recovery: app.recovery.lines(), authorizations: app.standing.lines(),
+    proactive: app.proactive.stats(), recovery: app.recovery.lines(), authorizations: app.standing.lines(), leftAlone: app.tools.leftAlone(),
     resuming: app.resumes?.waiting().map((e) => `${clip(e.objective.replace(/\s+/g, " "), 80)}: ${e.running ? "going on now" : e.notBefore ? `tries again ${new Date(e.notBefore).toISOString()}` : "waits its turn"}`) ?? [],
   }), app.logger.redact);
 }
@@ -161,6 +165,7 @@ export function describeOps(o: OpsSnapshot): string {
     ...(o.proactive ? [`Proactive: ${o.proactive.open} open opportunit${o.proactive.open === 1 ? "y" : "ies"}, ${o.proactive.toldToday} told today, ${o.proactive.dropped} weak or unrelated signals set aside.`] : []),
     ...(o.recovery ? [`Recovering: ${o.recovery.length}.`, ...o.recovery.map((l) => `  ${l}`)] : []),
     ...(o.resuming ? [`Going on after a restart: ${o.resuming.length}.`, ...o.resuming.map((l) => `  ${l}`)] : []),
+    ...(o.leftAlone ? [`Left alone for now: ${o.leftAlone.length}.`, ...o.leftAlone.map((h) => `  ${h.service}: ${h.fails} temporary failures in a row, ${h.trying ? "being tried again now" : h.againInS ? `next try in ${h.againInS} s` : "the next call tries it again"} (${h.last})`)] : []),
     ...(o.authorizations ? [`Standing authorizations: ${o.authorizations.length}.`, ...o.authorizations.map((l) => `  ${l}`)] : []),
     `Process: up ${o.process.uptimeS} s, ${o.process.rssMb} MB.`,
   ];

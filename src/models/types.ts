@@ -80,6 +80,8 @@ export interface CatalogEntry {
   timeoutMs?: number;
   /** Found in the provider's own model list at start-up, not in the catalog. */
   discovered?: boolean;
+  /** His own endpoint, which he says keeps what it is sent private (IMPEX_CUSTOM_PRIVATE, E-93): may take his business data. */
+  keepsPrivate?: true;
   pricesCheckedOn: string; // ISO date
 }
 
@@ -89,10 +91,11 @@ export interface ModelRequest {
   /** Michael is waiting on a spoken answer, or only said hello: the fastest free models first (2026-11-19). */
   fast?: boolean;
   /**
-   * A message a person typed and waits for (E-1521): the small free models come after the stronger ones, at the same effort. They
+   * The small free models last, as for hard work, without asking for more reasoning: who answers, not how long it thinks. For
+   * the rest of a task that has already worked (E-950), and for a message a person typed and waits for (E-1521): small models
    * misread a mistyped or half-said message, and made up an answer to a question they did not know.
    */
-  careful?: boolean;
+  strongFirst?: boolean;
   system: string;
   messages: ChatMessage[];
   maxTokens: number;

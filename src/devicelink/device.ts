@@ -7,6 +7,7 @@ import path from "node:path";
 import type { ApprovalRequest, Reply, Session } from "../orchestrator.ts";
 import { asText, questionOf } from "../shared/approval.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
+import { OWNER_NAME } from "../config/index.ts";
 
 /** What the installer's consent screen wrote (`device.json` in the app folder). */
 export interface DeviceSettings {
@@ -25,11 +26,14 @@ export interface DeviceSettings {
 /** Raised whenever the consent screen says something new (2: desktop control is part of full access): an update then asks again. */
 export const CONSENT_VERSION = 2;
 
+/** How the device calls somebody who gave no name at setup. */
+const NO_NAME = "you";
+
 export function readSettings(file: string): DeviceSettings {
   const v = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")) as Partial<DeviceSettings>;
   if (typeof v.relay !== "string" || typeof v.line !== "string") throw new Error("device.json is missing relay or line.");
   if (v.consent !== CONSENT_VERSION) throw new Error("The consent screen has not been accepted. Open IMPEX from the Start menu.");
-  const name = typeof v.name === "string" && v.name.trim() ? v.name.trim().slice(0, 40) : "you";
+  const name = typeof v.name === "string" && v.name.trim() ? v.name.trim().slice(0, 40) : NO_NAME;
   return { relay: v.relay, line: v.line, name, fullAccess: v.fullAccess === true, consent: v.consent };
 }
 
@@ -41,6 +45,7 @@ export function deviceEnv(home: string, settings: DeviceSettings, extra: Record<
   return {
     ...extra,
     IMPEX_DATA_DIR: path.join(home, "data"),
+    IMPEX_OWNER_NAME: settings.name !== NO_NAME && OWNER_NAME.test(settings.name) ? settings.name : "the owner",
     IMPEX_AUTONOMY: "ask",
     IMPEX_SELF_IMPROVE: "off",
     IMPEX_BUSINESS_OS: "off",
@@ -71,13 +76,13 @@ export async function detectOllama(f: typeof globalThis.fetch = globalThis.fetch
 export const NO_MODEL_HINT = "No free AI model answered on your PC. Right-click the IMPEX icon near the clock, choose \"Add a free AI key\" and paste a free key from Google AI Studio or Groq there (never by text). Then text me again.";
 
 /**
- * Operating instructions for every task on a device. IMPEX's built-in instructions and tool descriptions call the person
- * "Michael" (E-301, a rename across the core is pending); here that is the person who installed IMPEX.
+ * Operating instructions for every task on a device. IMPEX's instructions, tools and notes say this person's name
+ * (IMPEX_OWNER_NAME, E-301); a tool's answer or an error may still say "Michael".
  */
 export function deviceHint(name: string): string {
   return [
     `You run on the Windows PC of ${name}, who installed IMPEX and talks to you by iMessage.`,
-    `Wherever your instructions or tool descriptions say "Michael", they mean ${name}: address them as ${name}, never as Michael.`,
+    `"He" and "him" in your instructions mean ${name}, whatever their pronouns. A tool's own answer may call the owner of this IMPEX "Michael"; that is ${name} too: address them as ${name}, never as Michael.`,
     "Replies go out as plain iMessage text: short, no Markdown tables, no code blocks unless asked.",
     `Anything that sends, deletes, pays, installs or changes settings is approved by ${name} on the PC itself; a "yes" in the chat does not approve it.`,
     "You have no access to any other person's data and no business or owner tools.",
@@ -165,7 +170,9 @@ export function createDeviceRunner(o: DeviceRunnerOptions) {
     }
     o.audit("done", { status: reply.status, tools: reply.steps.map((s) => `${s.tool}:${s.ok ? "ok" : s.denied ? "denied" : "failed"}`) });
     const notices = plainNotes(reply.notices);
-    return [reply.text.replace(/\bMichael\b/g, o.name), notices].filter(Boolean).join("\n\n") || "Done.";
+    // A slip in the model's own words is put right; a Michael in the request, a calendar or a mail is somebody else.
+    const theirs = [text, ...reply.steps.map((s) => s.output)].some((t) => /\bMichael\b/.test(t));
+    return [theirs ? reply.text : reply.text.replace(/\bMichael\b/g, o.name), notices].filter(Boolean).join("\n\n") || "Done.";
   };
 }
 

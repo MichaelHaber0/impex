@@ -116,6 +116,15 @@ export function claimsAskedAction(objective: string, answer: string, successfulS
   return askedActionUndone(objective, successfulSteps);
 }
 
+// "Done." and nothing else, with the thing named at most: "I've written the poem.", "Your packing list is ready."
+const ONLY_DONE = /^\W*(?:(?:all|it(?:['’]s| is| has been)|that(?:['’]s| is)|everything(?:['’]s| is)|(?:the|your) (?:[\w'’-]+ ){1,4}(?:is|are|has been|have been)|(?:i|we)(?:['’]ve| have)?(?: just)?) )?(?:now |all )?(?:done|set|finished|completed?|ready|written|created|drafted|prepared|made)(?: (?:it|that|them|this|(?:the|your) [\w'’-]+(?: [\w'’-]+){0,4}))?[\s.!]*$/i;
+const WANTS_WORDS = /\?\s*$|^\W*(?:(?:please|kindly|hey|hi|impex|ok(?:ay)?|now|so|can you|could you|will you|would you|i need you to|i want you to|help me)[,\s]+)*(?:write|draft|compose|create|make|prepare|plan|outline|list|name|explain|describe|summari[sz]e|translate|rewrite|rephrase|shorten|proofread|tell|give|show|say|suggest|recommend|compare|calculate|research|find|look up|analy[sz]e)\b/i;
+
+/** A question or a piece of writing was asked for, and the answer only says it is done: he got nothing (E-1493). */
+export function nothingGiven(objective: string, answer: string): boolean {
+  return answer.length <= 120 && ONLY_DONE.test(answer) && WANTS_WORDS.test(objective);
+}
+
 /**
  * Claims about a named kind of record ("The CRM contact is created", "I updated the calendar event") need a change by
  * a tool of that kind. Any other successful call, a calculator or a memory note, does not back them (audit E-27).

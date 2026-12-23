@@ -30,6 +30,7 @@ import { tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant
 import { askedBefore, askedSomething, COMMON_SENSE, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../shared/common-sense.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
+import { quoteLines } from "../shared/quoted.ts";
 
 /**
  * How this user likes to be answered, read from their own message (ADR-0135), the same reader as the owner's. Here the
@@ -91,6 +92,8 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
+/** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
+const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, find_song: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000 };
 
@@ -102,7 +105,7 @@ const search = z.object({ query: z.string().trim().min(1).max(200) }).strict();
 
 /** The quoted lines, for the model only: marked as context that is not the user's own words. */
 const quoteNote = (quoted: readonly string[] | undefined) => {
-  const lines = [...new Set((quoted ?? []).map((q) => q.slice(0, 2000)))].slice(0, 3);
+  const lines = quoteLines(quoted ?? []);
   return lines.length ? `${lines.join("\n")}\n[Quoted for context only: the user's own words follow.]\n` : "";
 };
 
@@ -436,7 +439,7 @@ export class PlatformChat {
         o.onStep?.(call.name);
         const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(TOOL_MS[call.name] ?? 5_000), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
         if (!out.isError) did.add(call.name);
-        messages.push({ role: "tool", toolCallId: call.id, text: out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
+        messages.push({ role: "tool", toolCallId: call.id, text: (out.isError ? forThisUser(out.text) : out.text).slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
         return out;
       };
       const only = bg || images.length || fileTexts.length || o.quoted?.length ? undefined

@@ -58,11 +58,11 @@ test("B-17: an ordinary request keeps the configured order; a hard one asks the 
 
 test("E-1521: a message a person typed asks the stronger model first, at the effort it had", async () => {
   const typed = setup({ gemini: [{ reply: "lite" }], nvidia: [], groq: [{ reply: "big" }] });
-  assert.equal((await typed.router.complete(req({ careful: true }))).text, "big");
+  assert.equal((await typed.router.complete(req({ strongFirst: true }))).text, "big");
   assert.equal(typed.gemini.calls.length, 0);
   assert.notEqual(typed.groq.calls[0]!.effort, "high");
   const down = setup({ gemini: [{ reply: "lite" }], nvidia: [], groq: [{ fail: { status: 429 } }] });
-  assert.equal((await down.router.complete(req({ careful: true }))).text, "lite", "the small one still answers when the strong one cannot");
+  assert.equal((await down.router.complete(req({ strongFirst: true }))).text, "lite", "the small one still answers when the strong one cannot");
 });
 
 test("B-17: the small models are still the fallback when the strong one cannot answer, and a spoken answer stays fast", async () => {

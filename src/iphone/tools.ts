@@ -5,7 +5,8 @@ import type { Contact } from "../memory/contacts.ts";
 import { localZone } from "../scheduler/time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
-import { isNumber, jobFor, PART_ABOUT, PARTS, phoneInput, writtenNumber, type Job, type Part, type PhoneDo, type PhoneLink } from "./jobs.ts";
+import { isNumber, sameNumber, writtenNumber } from "../shared/phone-number.ts";
+import { jobFor, PART_ABOUT, PARTS, phoneInput, type Job, type Part, type PhoneDo, type PhoneLink } from "./jobs.ts";
 
 export { jobFor } from "./jobs.ts";
 
@@ -13,8 +14,11 @@ export const IPHONE_GROUP = "iphone";
 export const IPHONE_DESCRIPTION = "Michael's own iPhone: alarms, timers, reminders, notes, settings, battery, where it is, texts from his number";
 export const IPHONE_TOOLS = ["iphone_setup", "iphone_do", "iphone_send_text"];
 
-/** The number a text goes to: one Michael wrote himself, or the only one saved for a contact. Never one a model or a page came up with. */
-export function textRecipient(to: string, said: readonly string[], find: (name: string) => Contact | undefined): { number: string; name?: string } {
+/**
+ * The number a text goes to: one Michael wrote himself, or the only one saved for a contact. Never one a model came up with,
+ * and never one a page or a mail gave (E-1205) beside the number he has: `outside` when that is all there is, and he is asked.
+ */
+export function textRecipient(to: string, said: readonly string[], find: (name: string) => Contact | undefined): { number: string; name?: string; outside?: { id: string } } {
   const plain = to.trim();
   if (isNumber(plain)) {
     if (writtenNumber(plain, said)) return { number: plain };
@@ -22,11 +26,19 @@ export function textRecipient(to: string, said: readonly string[], find: (name: 
   }
   const c = find(plain);
   if (!c || c.name.toLowerCase() !== plain.toLowerCase()) throw new NotAttempted(`There is no saved contact named exactly "${plain}", so nothing was sent. Look the person up in his contacts, or ask him for the number.`);
-  if (c.phones.length !== 1) throw new NotAttempted(`${c.name} has ${c.phones.length ? "more than one phone number" : "no phone number"} saved, so nothing was sent. Ask him which number to use.`);
-  return { number: c.phones[0]!, name: c.name };
+  const his = c.phones.filter((n) => !(c.outsidePhones ?? []).some((x) => sameNumber(x, n)));
+  const numbers = his.length ? his : c.phones;
+  if (numbers.length !== 1) throw new NotAttempted(`${c.name} has ${numbers.length ? "more than one phone number" : "no phone number"} saved, so nothing was sent. Ask him which number to use.`);
+  return { number: numbers[0]!, name: c.name, ...(his.length ? {} : { outside: { id: c.id } }) };
 }
 
-export function iphoneTools(o: { link: PhoneLink; contact: (name: string) => Contact | undefined; now?: () => number; zone?: string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function iphoneTools(o: {
+  link: PhoneLink;
+  contact: (name: string) => Contact | undefined;
+  /** He said yes to a text to this number of that contact, which came from outside text. */
+  confirmed?: (contactId: string, number: string) => void;
+  now?: () => number; zone?: string;
+}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const now = o.now ?? Date.now;
   const zone = o.zone ?? localZone();
   async function send(job: Job, what: string, signal: AbortSignal): Promise<ToolOutput> {
@@ -76,9 +88,16 @@ export function iphoneTools(o: { link: PhoneLink; contact: (name: string) => Con
     name: "iphone_send_text",
     description: "Text someone from Michael's own number, through his iPhone. The person sees it as sent by him.",
     risk: "consequential", noReplay: true, group: IPHONE_GROUP, input: textInput,
+    mustAsk({ to }) {
+      if (isNumber(to.trim())) return undefined;
+      let who: ReturnType<typeof textRecipient>;
+      try { who = textRecipient(to, [], o.contact); } catch { return undefined; } // refused by the call itself, with the reason
+      return who.outside ? `The number saved for ${who.name}, ${who.number}, was read on a web page, in a mail or in a file, and nobody confirmed that it is right.` : undefined;
+    },
     async run({ to, message }, ctx) {
       const origin = currentTaskOrigin();
       const who = textRecipient(to, [...(origin?.said ?? []), ...(origin?.objective ? [origin.objective] : [])], o.contact);
+      if (who.outside) o.confirmed?.(who.outside.id, who.number); // the call only runs after his yes to the question above
       return send({ part: "reach", action: "text", a: who.number, b: message }, `a text to ${who.name ?? who.number}`, ctx.signal);
     },
   };

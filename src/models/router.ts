@@ -6,7 +6,7 @@ import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
-import { createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
+import { COUNT_SLACK, createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
 import { SLIM_BELOW, slimTools, tinyTools, toolsWithin } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
@@ -127,6 +127,8 @@ const providerName = (p: ProviderId): string => freeProvider(p)?.name ?? (p === 
 /** "A", "A and B", "A, B and C". */
 const listed = (names: string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 /** The free providers that may be sent private business data (S-02), for the message that says why others were not asked. */
+/** Whether this model may be sent his private business data: by its provider's terms, or his own word about his own endpoint. */
+const privateSafe = (c: CatalogEntry): boolean => c.keepsPrivate === true || keepsDataPrivate(c.provider, c.id);
 const PRIVATE_SAFE = listed(["Groq", ...FREE_PROVIDERS.filter((p) => keepsDataPrivate(p.id)).map((p) => p.name)]);
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -449,7 +451,7 @@ export function createRouter(opts: RouterOptions): Router {
     for (const h of [ledger.held(benchHoldKey(key(e))), isFree(e) ? ledger.held(accountHoldKey(e.provider)) : undefined]) {
       if (h && h.untilMs > own.until) own = { until: h.untilMs, hard: true };
     }
-    const wait = ledger.waitMs(key(e), tokens);
+    const wait = ledger.waitMs(key(e), tokens, COUNT_SLACK);
     return wait > 0 && now() + wait > own.until ? { until: now() + wait, hard: true } : own;
   };
 
@@ -504,7 +506,7 @@ export function createRouter(opts: RouterOptions): Router {
       return null;
     }
     // The same rule as the candidate list (S-02), asked again at the call: no other path may hand private data to such a model.
-    if ((opts.privateRouting?.() ?? "strict") !== "off" && !keepsDataPrivate(entry.provider, entry.id) && carriesPrivate(req)) {
+    if ((opts.privateRouting?.() ?? "strict") !== "off" && !privateSafe(entry) && carriesPrivate(req)) {
       attempts.push({ ...base, outcome: "skipped", detail: "may train on business data", latencyMs: 0 });
       return null;
     }
@@ -787,8 +789,8 @@ export function createRouter(opts: RouterOptions): Router {
     // Held to the private-safe models, whether or not one that may train was configured to hold back (E-109).
     const privateOnly = (opts.privateRouting?.() ?? "strict") !== "off" && carriesPrivate(req);
     if (privateOnly) {
-      privateHeld = [...new Set(candidates.filter((c) => !keepsDataPrivate(c.provider, c.id)).map((c) => providerName(c.provider)))];
-      candidates = candidates.filter((c) => keepsDataPrivate(c.provider, c.id));
+      privateHeld = [...new Set(candidates.filter((c) => !privateSafe(c)).map((c) => providerName(c.provider)))];
+      candidates = candidates.filter(privateSafe);
     }
     // The way out, in plain words: a free key that keeps the data private and is not added yet, or else only waiting.
     const keyless = (["groq", "cloudflare"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
@@ -865,11 +867,11 @@ export function createRouter(opts: RouterOptions): Router {
       if (CODING_FALLBACKS.test(c.id)) return deep ? 2 : 1;
       return deep ? 3 : 2;
     };
-    // Hard work (high effort, code) goes to the stronger free models first (bug B-17): a small model gives way even to a
+    // Hard work (high effort, code, or a caller that says so) goes to the stronger free models first (bug B-17): a small model gives way even to a
     // stronger one that is being saved, whose allowance is best spent exactly here. Small models keep easy requests
     // and remain the fallback. Never for a spoken or chit-chat answer (req.fast), where speed is the point. A message a person
-    // typed is not easy because it is short (E-1521): `careful` gives it the same order, without the higher effort.
-    const hard = !req.fast && (coding || req.effort === "high" || req.careful === true);
+    // typed is not easy because it is short (E-1521): `strongFirst` gives it the same order, without the higher effort.
+    const hard = !req.fast && (coding || req.effort === "high" || req.strongFirst === true);
     const weak = (c: CatalogEntry) => (hard && isFree(c) && isWeakModel(c.id) ? 1 : 0);
     const anyWeak = hard && candidates.some((c) => weak(c)) && candidates.some((c) => isFree(c) && !weak(c));
     // What past tasks of this kind showed (ADR-0252): a small nudge among the free models, never over the rules above.
@@ -1146,7 +1148,7 @@ export function createRouter(opts: RouterOptions): Router {
         ...(unreliable(c) ? { health: "unreliable" as const } : {}),
         saving: switchAt < 1 && peak(ledger.usage(key(c))).at >= switchAt,
         next: false,
-        keepsPrivate: keepsDataPrivate(c.provider, c.id),
+        keepsPrivate: privateSafe(c),
       });
     }
     return finish(out);

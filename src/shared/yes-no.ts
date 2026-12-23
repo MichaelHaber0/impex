@@ -57,6 +57,17 @@ export function yesOrNo(text: string, tool = ""): "yes" | "no" | undefined {
   return only(said, YES_WORDS, (verb) => ACTS.some(([words, about]) => words.split(" ").includes(verb) && about.split(" ").some((w) => name.includes(w)))) ? "yes" : undefined;
 }
 
+const AGAINST = /\b(?:no|nope|not|wrong|but|instead|other|different|never|wait|stop)\b|n't\b/;
+
+/**
+ * A short yes with nothing against it, for what a wrong reading does not set going: whether an address IMPEX named is one he
+ * knows (E-907). "Yes, that's her work one" confirms it; "ok no, that is wrong" does not. An approval needs `yesOrNo`.
+ */
+export function confirms(text: string): boolean {
+  const said = text.trim().length <= 40 ? clean(text) : "";
+  return (YES_WORDS.test(said) || /^(?:send it|that'?s it|exactly)\b/.test(said)) && !AGAINST.test(said);
+}
+
 /** The message begins with a yes or a no and goes on: "yes but say 5 pm". It is about what was asked. */
 export function answersWithMore(text: string): boolean {
   const said = clean(text.slice(0, 200));

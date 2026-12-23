@@ -2,7 +2,7 @@
 // It says what would happen in his words, shows everything the call carries, and says why he is asked when that is not plain
 // (E-1536, ADR-0379). Before, it was the call as the code has it: IMPEX wants to run email_send (consequential): {"to":…}.
 import type { ApprovalRequest } from "../orchestrator.ts";
-export { almostAnswers, answersWithMore, yesOrNo } from "./yes-no.ts";
+export { almostAnswers, answersWithMore, confirms, yesOrNo } from "./yes-no.ts";
 
 /**
  * What a yes lets IMPEX do, and the field that is the text itself (shown as a quote). {field} is filled in, and of the wordings

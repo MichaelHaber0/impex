@@ -35,3 +35,30 @@ export function mailboxAddress(entry: string): string {
   const named = entry.match(NAMED_MAILBOX);
   return (named ? named[2]! : entry).trim();
 }
+
+/** Stands for "at" in a text read as typed: no letter and no space, so "look at me@x.com" keeps its two parts apart. */
+const AT = "\u0001";
+
+/**
+ * A text with its addresses as one would type them (E-907). His voice is transcribed, and people write for people: "jane at
+ * acme dot example", "jane (at) acme.example", "jane @ acme.example". Only good for looking one address up (`addressSpelledIn`):
+ * read the other way round, "look at acme.example" would be an address too.
+ */
+export function asTyped(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ")
+    .replace(/ ?[([{<] ?(?:at|ät|@) ?[)\]}>] ?| (?:at|ät|arroba|arobase) | ?@ ?/g, AT)
+    .replace(/ ?[([{<] ?(?:dot|punkt|punto|\.) ?[)\]}>] ?| (?:dot|punkt|punto) /g, ".")
+    .replace(/ underscore /g, "_").replace(/ (?:dash|hyphen|minus) /g, "-").replace(/ plus /g, "+");
+}
+
+/** Whether a text gives exactly this address, typed or spelled out; `typed`: the text is already read by `asTyped`. */
+export function addressSpelledIn(text: string, address: string, typed = false): boolean {
+  const said = typed ? text : asTyped(text), wanted = address.toLowerCase().replace("@", AT);
+  if (!wanted.includes(AT)) return false;
+  for (let i = said.indexOf(wanted); i >= 0; i = said.indexOf(wanted, i + 1)) {
+    // A whole word on both sides, never a part of a longer address or of one that only looks like it.
+    const before = said[i - 1] ?? " ", after = said.slice(i + wanted.length, i + wanted.length + 2);
+    if (/[\s([{<"'“‘:;,/=\u0001]/.test(before) && /^(?:$|[\s)\]}>"'”’:;,!?\u0001]|\.(?:$|[\s)\]}>"'”’]))/.test(after)) return true;
+  }
+  return false;
+}

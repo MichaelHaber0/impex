@@ -1,0 +1,19 @@
+// Phone numbers as people write them: "+1 (202) 555-0101" and "2025550101" are one number.
+
+const digits = (s: string) => s.replace(/\D/g, "");
+
+/** Written as a phone number and nothing else. */
+export const isNumber = (plain: string) => /^\+?[\d\s().-]{7,20}$/.test(plain) && digits(plain).length >= 7;
+
+/** The same number, however each is written (a leading US 1 may be left out). */
+export function sameNumber(a: string, b: string): boolean {
+  const x = digits(a), y = digits(b);
+  return x.length >= 7 && (x === y || (x.length === 10 && y === `1${x}`) || (y.length === 10 && x === `1${y}`));
+}
+
+/** The phone number `to` is, when one of these texts holds it; undefined when it is no number or nobody wrote it. */
+export function writtenNumber(to: string, said: readonly string[]): string | undefined {
+  const plain = to.trim();
+  if (!isNumber(plain)) return undefined;
+  return said.some((t) => (t.match(/\+?\d[\d\s().-]{5,}\d/g) ?? []).some((other) => sameNumber(other, plain))) ? plain : undefined;
+}

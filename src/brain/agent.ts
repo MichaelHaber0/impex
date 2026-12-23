@@ -1,7 +1,8 @@
 // The execution loop: model → tools → model … until the model answers or a limit is hit.
 // Every tool call passes the governor first. READ.md §3 (execution cycle) and §7 (autonomy).
-import { STEER_PREFIX, withoutSteer } from "./steer.ts";
+import { STEER_PREFIX, named, withoutSteer } from "./steer.ts";
 import { askedBefore, asksMore, needsTalk } from "../shared/common-sense.ts";
+import { own } from "../shared/owner.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -10,10 +11,11 @@ import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAg
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { isSmallTalk } from "../shared/small-talk.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
+import { outgoingAddresses, traceAddresses, type PeopleBook } from "../governor-recipients.ts";
 import { ModelError, plainFailure, stoppedByTaskCap, worthRetrying } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
-import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
+import { holdPrivate, inTaskScope, saysPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { noteFiles, readsPrivateFile } from "../models/private-files.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
@@ -22,7 +24,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { asksAboutPast, withoutWordClaims } from "./own-words.ts";
 import { nearlySame } from "./initiative.ts";
@@ -34,6 +36,8 @@ import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
+import { quotedNote, repliedTo, type Quoted } from "../shared/quoted.ts";
+import { IMAGE_GONE } from "../shared/pictures.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
 import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
 
@@ -209,6 +213,8 @@ export interface TaskOptions {
   preload?: (objective: string) => string[];
   /** Pictures Michael attached to this request. */
   images?: ImagePart[];
+  /** The IMPEX messages his request points at (an inline reply, a reaction): told to the model as IMPEX's note, never as his words. */
+  quoted?: readonly Quoted[];
   /**
    * Michael's messages that arrived while this task runs (ADR-0095): drained before every model call and before the
    * answer is given, and added to the task as his own words. Each string is one message.
@@ -320,7 +326,6 @@ function pairUp(messages: ChatMessage[]): ChatMessage[] {
   return out;
 }
 
-export const IMAGE_GONE = "[A picture was attached here at the time; it is no longer available.]";
 const MAX_LIVE_IMAGES = 2; // pictures are expensive: only the newest stay in front of the model
 
 const dropImage = (m: ChatMessage): ChatMessage => {
@@ -486,6 +491,10 @@ const SOURCE_EVIDENCE = "This request needs successfully retrieved source eviden
 const FILE_EVIDENCE = "The answer names a download without a matching artifact receipt.";
 /** The sentence says itself that it is about an earlier time: "I already sent that", "I sent it at 5:02". */
 const SAYS_EARLIER = /\b(?:already|earlier|before|previous(?:ly)?|last time|yesterday|(?:this|last) (?:morning|afternoon|evening|night|week|month)|ago|at \d{1,2}[:.]\d\d)\b/i;
+const NOTHING_GIVEN = "The answer only says it is done: what was asked for is not in it.";
+const GIVE_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your reply only says it is done. Michael sees nothing but this reply. " +
+  "Give what he asked for in full now, or say plainly what is missing and why.";
 const REVIEW_RESEARCH = /\b(?:fact[- ]check|cross[- ]check|verify (?:whether|the (?:claim|facts?|sources?|reports?)))\b/i;
 const CURRENT_RELEASE = /\b(?:latest|newest) (?:stable |public |software )?(?:version|release)\b|\bcurrent (?:stable |public )?release\b/i;
 const LOCAL_VERSION = /\b(?:locally|installed|this (?:file|copy|checkout|branch|repository)|on (?:this|my) (?:machine|PC|computer))\b/i;
@@ -493,6 +502,9 @@ const WEB_SEARCH_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|already|als
 const LOCAL_CLOCK_QUESTION = /^(?:what(?: is|['’]s)? |(?:please )?(?:tell|show|give) me )(?:the )?(?:current )?(time|date|day(?: of the week)?|weekday)(?: is)?(?: it)?(?: today| right now| now)?[?.!]*$/i;
 const WEEKDAY = /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/gi;
 const MAX_CHECKS = 3; // ignored checks before the task stops with a report
+// Work that finds or does something new with every call is never stopped (ADR-0076: no limit on a task he can stop
+// himself), but a model that wanders off gets no other hint: after this many tool steps without a plan update it is asked to take stock.
+const TAKE_STOCK_EVERY = 96;
 /** Tools that build: their first use in a task waits for a plan. */
 const BUILD_TOOLS = new Set(["write_code", "edit_code", "write_file", "create_tool"]);
 const PLAN_BEFORE_BUILD =
@@ -624,7 +636,7 @@ function loadToolsSpec(groups: ToolGroup[], lineMax = GROUP_LINE_MAX): ToolSpec 
     name: LOAD_TOOLS,
     description:
       "Load a group of extra tools before you need them; they are not available until loaded. Groups: " +
-      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "), lineMax)})`).join("; "),
+      groups.map((g) => `${g.name} (${shortGroup(own(g.description || g.tools.join(", ")), lineMax)})`).join("; "),
     inputSchema: { type: "object", properties: { group: { type: "string", enum: groups.map((g) => g.name) } }, required: ["group"], additionalProperties: false },
   };
 }
@@ -647,10 +659,11 @@ const SMALL_GROUP_LINE = 44;
 /**
  * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
  * conversation that already holds such data starts with it, and every model call of the task, its sub-agents and its
- * checks included, then goes only to providers that keep it private.
+ * checks included, then goes only to providers that keep it private. So does a task whose request Michael himself calls
+ * confidential, or that holds a card, account or social security number (E-93).
  */
 export function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
-  return inTaskScope(history.some((m) => m.privateData === true), () => runTaskInScope(opts, history, objective));
+  return inTaskScope(history.some((m) => m.privateData === true) || saysPrivate(objective), () => runTaskInScope(opts, history, objective));
 }
 
 async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
@@ -703,7 +716,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(saysPrivate(objective) ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const pointsAt = quotedNote(opts.quoted);
+  if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
@@ -807,7 +822,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let costCapped = false;
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
-    : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
+    : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${opts.limits.maxTimeMs < 600_000 ? `${Math.round(opts.limits.maxTimeMs / 1000)}s` : `${Math.round(opts.limits.maxTimeMs / 60_000)} min`})`
     : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
@@ -865,9 +880,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // sub-agent's report never make an address known. An unattended run's objective is IMPEX's own text (a goal's notes,
   // a reminder): only the request it carries counts as his words.
   const fromWorld = (name: string | undefined) => { const t = name ? opts.tools.get(name) : undefined; return Boolean(t && !t.modelWrittenOutput); };
-  const traceBase = traceAddresses(opts.traceFrom ?? history, fromWorld);
+  // Last his message with its pictures, after the question he answers when he replied to one inline.
+  const his = [...repliedTo(opts.quoted).slice(-1).map((text) => ({ role: "assistant", text })), { role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const traceBase = traceAddresses([...(opts.traceFrom ?? history), ...(opts.unattended ? [] : his)], fromWorld);
   traceBase.addResult(opts.system);
-  traceBase.add(opts.unattended ? opts.traceWords ?? "" : objective);
+  if (opts.unattended) traceBase.add(opts.traceWords ?? "");
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
@@ -879,7 +896,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (!got.length) return got;
     steered = true;
     for (const t of got) {
-      newMessages.push({ role: "user", text: STEER_PREFIX + t });
+      const delicate = saysPrivate(t);
+      if (delicate) holdPrivate();
+      newMessages.push({ role: "user", text: STEER_PREFIX + t, ...(delicate ? { privateData: true } : {}) });
       userText += `\n${t}`;
       for (const u of urlsIn(t)) knownUrls.add(u);
     }
@@ -929,6 +948,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // before whose answer is new. A repeat is not progress for the plan's verifier turns either (E-128, OpenCode review).
   let freshSteps = 0;
   let checks = 0; // progress checks sent without a plan change since
+  let stockAt = TAKE_STOCK_EVERY; // steps since the last plan update at which it is asked to take stock
   let askedForPlan = false;
   let planGated = false;
   const actionRuns = new Map<string, number>(); // the latest action's signature -> times run in a row
@@ -974,6 +994,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return text.split(/(?<=[.!?])\s+|\n+/).filter((s) => !(aboutPast || SAYS_EARLIER.test(s)) || missingActionEvidence(s, did) || claimsUnrelatedAction(s, did)).join("\n");
   };
   const evidenceProblem = (text: string) => {
+    if (!changed && artifacts.size === 0 && nothingGiven(objective, text) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     const claims = newClaims(text);
     if ((!changed && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts) || claimsUnrelatedAction(claims, actionReceipts) || asked.some((o) => claimsAskedAction(o, claims, actionReceipts))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
@@ -1007,6 +1028,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         : did.length ? `I can't confirm everything I was about to say. What was done:\n${did.join("\n")}`
         : `That is not done: nothing was sent, saved or changed for this.${opts.unattended || account.length ? "" : " Say \"try again\" and I'll do it."}`;
     }
+    if (problem === NOTHING_GIVEN) return `I said it was done, but what you asked for is not in my answer.${opts.unattended ? "" : " Say \"try again\" and I'll write it out."}`;
     if (problem === MATH_EVIDENCE) return `The calculator says ${record.steps.findLast((s) => s.ok && s.tool === "calculate")!.output.trim()}.`;
     if (problem === DAY_EVIDENCE) return `By the system clock it is ${clockWeekday![0]!.toUpperCase()}${clockWeekday!.slice(1)}.`;
     if (problem === SEARCH_EVIDENCE) return `I did not look this up: no web search ran, so I couldn't verify it and won't give it as fact.${opts.unattended ? "" : " Say \"search the web\" and I will."}`;
@@ -1047,12 +1069,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return complete(messages, withTools);
   };
   const complete = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
-    ...(opts.fast ? { fast: true } : opts.careful ? { careful: true } : {}),
-    // ADR-0285 (E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
-    // models first; a small model stays the fallback. "high" is the flag the router already reads for that (router.ts `hard`).
-    effort: opts.deep || (!opts.fast && record.steps.length > 0) ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
+    // His own message is read by the stronger free models first (E-1521); so is what follows it (ADR-0285, E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
+    // models first; a small model stays the fallback. That says who answers, not how long it thinks: effort "high" was the
+    // flag for it until E-950, and made gpt-oss reason at full effort after every tool step, out of Groq's 8,000 tokens a minute.
+    ...(opts.fast ? { fast: true } : opts.careful || record.steps.length > 0 ? { strongFirst: true } : {}),
+    effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
-    messages: newestPictures(messages),
+    messages: newestPictures(messages).map(named),
     maxTokens: opts.maxTokens,
     sessionId: opts.sessionId,
     // What is left of this task's cost limit: a paid model that could cost more than that is not asked (E-524). Once
@@ -1245,7 +1268,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       if (only) specs = specs.filter((t) => t.name === only!.name);
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
-      const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history);
+      const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history) && !repliedTo(opts.quoted).some((said) => endsWithOffer([{ role: "assistant", text: said }]));
       let r: ModelResponse;
       try {
         r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
@@ -1327,6 +1350,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? (aboutPast || (asksMore(objective) && !asksForWork(userText)) ? CLAIM_ASKED_NUDGE : CLAIM_NUDGE)
+          : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : quoted?.nudge ? quoted.nudge
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
@@ -1579,6 +1603,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             windowChanged = false;
             windowFresh = 0;
             checks = 0;
+            stockAt = TAKE_STOCK_EVERY;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
           newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
@@ -1687,6 +1712,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
+              // He saw whom it goes to and said yes: he is not asked about the same address again in this task (E-1487).
+              if (valid.ok) traceBase.add(outgoingAddresses(valid.input).join("\n"));
               if (risk !== "read_only") checkpoint(call);
               ran = true;
               result = await opts.tools.execute(call, toolCtx);
@@ -1791,8 +1818,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Mail, contacts, customer records (S-02): this task's model calls from now on go only to providers that keep them private.
         // A result made while the task holds them is private too: a sub-agent's report can carry mail it read itself, and only
         // this message is saved in the conversation.
-        const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate());
+        // So is a page of his own in the browser, and a file that such a task wrote (E-93).
+        const shows = ran && !result.isError;
+        const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate()
+          || (shows && (readsPrivateFile(call.name, call.input, result.text) || Boolean(tool?.privateResult && safeBool(() => tool.privateResult!(result.text))))));
         if (privateResult) holdPrivate();
+        if (ran && risk !== "read_only") noteFiles(call.name, call.input, result.text, { holds: taskHoldsPrivate(), since: t0 });
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
@@ -1821,6 +1852,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             checks += 1;
             newMessages.push({ role: "user", text: progressText(sincePlan), internal: true });
           }
+        } else if (sincePlan >= stockAt) {
+          stockAt = sincePlan + TAKE_STOCK_EVERY;
+          newMessages.push({ role: "user", text: progressText(sincePlan), internal: true });
         }
         window = 0;
         windowChanged = false;

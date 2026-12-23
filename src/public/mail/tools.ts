@@ -10,6 +10,7 @@
 import { z } from "zod";
 import type { Tool } from "../../tools/registry.ts";
 import type { JobQueue } from "../jobs.ts";
+import { documentText } from "../media.ts";
 import { REMINDER_KIND, type ReminderPayload } from "../reminders.ts";
 import type { WebTurn } from "../web.ts";
 import { yesOrNo } from "../../shared/yes-no.ts";
@@ -26,7 +27,10 @@ const folderEnum = z.enum(["inbox", "sent", "drafts", "trash", "spam", "archive"
 const listInput = z.object({ folder: folderEnum.default("inbox"), unread_only: z.boolean().optional(), since_hours: z.number().int().min(1).max(24 * 60).optional(), limit: z.number().int().min(1).max(15).default(10) }).strict();
 const searchInput = z.object({ query: z.string().trim().min(1).max(200), folder: folderEnum.optional(), limit: z.number().int().min(1).max(15).default(8) }).strict();
 const idInput = z.object({ id: z.string().trim().min(6).max(40).describe("The id shown in brackets in a list, at least 6 characters.") }).strict();
-const attachInput = z.object({ id: z.string().trim().min(6).max(40), attachment: z.string().trim().min(1).max(120).describe("The attachment's number (1, 2, ...) or its name.") }).strict();
+const attachInput = z.object({
+  id: z.string().trim().min(6).max(40), attachment: z.string().trim().min(1).max(120).describe("The attachment's number (1, 2, ...) or its name."),
+  part: z.number().int().min(1).max(2000).default(1).describe("A long file comes in parts; 1 is its beginning."),
+}).strict();
 const composeInput = z.object({
   to: z.array(z.string().trim().min(3).max(254)).max(5).optional().describe("Recipients. Leave out when replying."),
   subject: z.string().trim().min(1).max(200).describe("Leave a short subject; for a reply it is made from the original."),
@@ -68,6 +72,9 @@ export interface MailToolsOptions {
    */
   lastReply?: string | undefined;
 }
+
+/** How much of a file one call of `email_attachment_text` shows. */
+const PART_CHARS = 6_000;
 
 /** A draft is shown whole: what the user approves is exactly what goes out. */
 export const MAX_DRAFT_CHARS = 9_000;
@@ -156,18 +163,24 @@ export function mailTools(o: MailToolsOptions) {
   };
 
   const attachmentText: Tool<z.infer<typeof attachInput>> = {
-    name: "email_attachment_text", description: "Read the text of a plain-text attachment (txt, csv, md, json, tsv, ics). PDFs, Office files, pictures and archives cannot be read yet.",
+    name: "email_attachment_text", description: "Read the text of an attachment: plain text (txt, csv, md, json, tsv, ics), PDF, Word, Excel or PowerPoint. Pictures and archives cannot be read.",
     risk: "read_only", untrustedOutput: true, input: attachInput,
-    async run({ id, attachment }) {
+    async run({ id, attachment, part }) {
       const m = need(id);
       const metas = m.body.attachments;
       const meta = /^\d{1,2}$/.test(attachment) ? metas[Number(attachment) - 1] : metas.find((a) => a.name.toLowerCase() === attachment.toLowerCase());
       if (!meta) throw new Error("That attachment does not exist; read the message to see its attachments.");
       if (meta.quarantine) throw new Error(`“${oneLine(meta.name, 60)}” is quarantined (${meta.quarantine}); it is never opened.`);
-      if (meta.kind !== "text") throw new Error(`I can't read ${meta.kind === "pdf" ? "PDF" : meta.kind} attachments yet; only plain text files (txt, csv, md, json, tsv, ics).`);
       const file = box.attachment(m.id, meta.id);
       if (!file) throw new Error("The attachment is not available.");
-      return read(`attachment ${oneLine(meta.name, 60)}`, file.bytes.toString("utf8").slice(0, 6000));
+      // The same reader as for a file sent in a message (ADR-0345): unpacked in memory up to a fixed size, never run.
+      const doc = meta.kind === "text" ? { text: file.bytes.toString("utf8") } : await documentText({ kind: "file", mime: meta.type, name: meta.name, bytes: file.bytes });
+      if (!doc) throw new Error(`I can't read “${oneLine(meta.name, 60)}”: only plain text (txt, csv, md, json, tsv, ics), PDF, and Word, Excel or PowerPoint files (docx, xlsx, pptx).`);
+      if ("error" in doc) throw new Error(doc.error);
+      const parts = Math.max(1, Math.ceil(doc.text.length / PART_CHARS));
+      if (part > parts) throw new Error(`“${oneLine(meta.name, 60)}” has only ${parts} part${parts === 1 ? "" : "s"}.`);
+      const text = read(`attachment ${oneLine(meta.name, 60)}`, doc.text.slice((part - 1) * PART_CHARS, part * PART_CHARS));
+      return parts === 1 ? text : `Part ${part} of ${parts} of this file${part < parts ? `; read on with part ${part + 1}` : ""}:\n${text}`;
     },
   };
 

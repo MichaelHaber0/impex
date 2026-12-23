@@ -20,12 +20,14 @@ export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { STEER_PREFIX } from "./brain/agent.ts";
 import { withoutSteer } from "./brain/steer.ts";
 import { askedBefore, askedSomething, COMMON_SENSE, COMMON_SENSE_SHORT, LAST_ANSWER_WRONG, rejectsAnswer } from "./shared/common-sense.ts";
+import { quotedFrom, repliedTo, type Quoted } from "./shared/quoted.ts";
 import { isBanter } from "./shared/small-talk.ts";
 import { settleActions, wasCutOff } from "./brain/carry-on.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
 import { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes, deepLimits } from "./brain/code-modes.ts";
+import { own, ownerName } from "./shared/owner.ts";
 export { PROVIDER_NAMES };
 
 // Static on purpose: no timestamps or per-session data, so the prompt cache stays valid.
@@ -153,12 +155,15 @@ export interface Reply {
   model: string;
   stopReason: StopReason | "limit";
   status: TaskStatus;
+  /** Added up over every model call of the task (a question that needs one tool is two calls). One call's size: `sent` in data/usage.jsonl. */
   tokens: TokenCounts;
   costUsd: number;
   latencyMs: number;
   notices: string[];
   steps: StepRecord[];
   plan?: Plan; // the task's plan, when it made one
+  /** The task held his private business data, so this text may too: whoever hands it to a model keeps the mark (E-93). */
+  private?: true;
 }
 
 export interface HandleOptions {
@@ -172,6 +177,11 @@ export interface HandleOptions {
   onWait?: (provider: ProviderId, ms: number) => void;
   /** Pictures Michael attached to this message. They are shown to the model for this task and never stored. */
   images?: ImagePart[];
+  /**
+   * The IMPEX messages this one points at: an inline reply to them, or his reaction (E-930, ADR-0372). The model is told in a
+   * note of IMPEX's own; nothing that reads his words (recipients, rules, go-aheads, reminders, memory) ever sees them.
+   */
+  quoted?: readonly Quoted[];
   /** The request was spoken and the reply will be read aloud: keep it short and plain. */
   spoken?: boolean;
   /** Ultra code for this message (the web toggle; "ultracode ..." at the start of a message does the same): parallel
@@ -209,6 +219,8 @@ export interface HandleOptions {
   carriedOn?: boolean;
   /** Never carry this task on by itself after a restart: its limits live only as long as the process (a scoped PC job). */
   noResume?: boolean;
+  /** The longest this run may take before it reports what it has: for a run nobody watches. In a chat only his Stop ends a task (ADR-0076). */
+  maxTimeMs?: number;
 }
 
 export interface Orchestrator {
@@ -230,7 +242,7 @@ export interface OrchestratorOptions {
   /** Called after each successful turn (e.g. to persist the session). */
   onSessionUpdated?: (session: Session) => void;
   /** Lessons from past tasks rendered for the prompt, given the request at hand; empty string when there are none. */
-  lessonsBlock?: (objective: string) => string;
+  lessonsBlock?: (objective: string, sessionId?: string) => string;
   onTaskRecord?: (record: TaskRecord) => void;
   /** Long-term memory rendered for the prompt; empty string when there is none. */
   memoryBlock?: (objective: string, sessionId?: string) => string;
@@ -288,6 +300,22 @@ export function isContinuation(text: string, previous?: { status: TaskStatus }, 
   return goesOn(t) || (unanswered && saysRetry(t)) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
 }
 
+/** The task's limits with the run's own time on top: whichever is shorter. 0 in the settings means none (ADR-0076). */
+function withTime(limits: TaskLimits, maxTimeMs: number | undefined): TaskLimits {
+  return maxTimeMs ? { ...limits, maxTimeMs: limits.maxTimeMs > 0 ? Math.min(limits.maxTimeMs, maxTimeMs) : maxTimeMs } : limits;
+}
+
+const CARRY_ON = /^(?:continue|continiue|go on|keep going|carry on|resume|finish(?: it)?|so)[.!?]*$/i;
+/**
+ * A go-ahead sent as an inline reply is about the last task only when the message he replied to is from it. One that is
+ * nowhere in the conversation (IMPEX's own notice about a restart, or a notification) leaves "continue" what it says,
+ * while a bare "yes" answers that message.
+ */
+function answersLastTask(quote: string, text: string, messages: readonly ChatMessage[], taskStart: number): boolean {
+  const said = (from: number, to?: number) => messages.slice(from, to).some((m) => m.role === "assistant" && !m.internal && quotedFrom(quote, m.text));
+  return said(Math.max(0, taskStart)) || (!said(0, Math.max(0, taskStart)) && CARRY_ON.test(text.trim()));
+}
+
 /**
  * The plan of a task, rebuilt from its transcript: the requirements taken from the objective first (ADR-0125: they are
  * not a tool call, so a task cut off before the model's first update_plan lost them), then every accepted update.
@@ -340,7 +368,7 @@ export function personalityPrompt(settings: PersonalitySettings): string {
   const custom = settings.customPersonality?.trim();
   if (custom) parts.push(`Custom personality: ${custom}`);
   if (!parts.length) return "";
-  return ["Apply Michael's reply preferences together. They take precedence over the default writing style and apply within any delivery constraints.", ...parts].join("\n");
+  return [own("Apply Michael's reply preferences together. They take precedence over the default writing style and apply within any delivery constraints."), ...parts].join("\n");
 }
 
 // Goes after the memory in the system prompt, so the cached prefix is unchanged. Open steps by number and
@@ -350,7 +378,7 @@ function continuingNote(objective: string, plan: Plan | undefined, afterStop = f
   const open = plan && !c.ok ? ` Open plan steps: ${describeOpen(c.open, plan)}.` : "";
   return afterStop
     ? `Continuing after IMPEX stopped in the middle of this task: ${objective.slice(0, 300)}.${open} Everything above already happened.`
-    : `Continuing: ${objective.slice(0, 300)}.${open} Michael's message below says to carry on with that task.`;
+    : `Continuing: ${objective.slice(0, 300)}.${open} ${ownerName()}'s message below says to carry on with that task.`;
 }
 
 /**
@@ -396,17 +424,20 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const since = (opts.now ?? Date.now)();
       const previous = lastTasks.get(session.id);
       const taskStart = lastTaskStart(session.messages);
-      const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep ? undefined : firstCallFor(session, text, h.talk);
+      const replied = repliedTo(h.quoted);
+      const elsewhere = replied.length > 0 && !replied.some((q) => answersLastTask(q, text, session.messages, taskStart));
+      const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep || elsewhere ? undefined : firstCallFor(session, text, h.talk);
       const last = session.messages.at(-1);
       const unanswered = last?.internal === true && (last.text === GOT_NOTHING || last.text === STOPPED_BEFORE); // kept by the task that got no answer (E-1532)
-      const continuing = !firstCall && taskStart >= 0 && (h.resume === true || isContinuation(text, previous, unanswered));
+      const continuing = !firstCall && taskStart >= 0 && (h.resume === true || (isContinuation(text, previous, unanswered) && !elsewhere));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
       const { said: saidBefore, answered: lastAnswer } = talkBefore(session);
       const answered = unanswered ? "" : lastAnswer; // that was to an earlier request
       // "No", "that's not it", "no i meant ...": about the question before it, so it gets that question's notes and tools (ADR-0379).
-      const rejected = !continuing && !firstCall && !h.unattended && !h.carriedOn && Boolean(answered) && rejectsAnswer(text) && !askedSomething(answered);
-      const query = continuing ? `${objective}\n${answered.slice(0, 500)}` : rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : text;
+      const rejected = !continuing && !firstCall && !elsewhere && !h.unattended && !h.carriedOn && Boolean(answered) && rejectsAnswer(text) && !askedSomething(answered);
+      const pointsAt = (h.quoted ?? []).flatMap((q) => q.said ?? []).join("\n").slice(0, 500); // which notes and tools may matter, no more
+      const query = continuing ? `${objective}\n${answered.slice(0, 500)}` : rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : pointsAt ? `${text}\n${pointsAt}` : text;
       const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), objective) : undefined;
       const carried = plan && !checkCompletion(plan).ok ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
@@ -419,7 +450,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         if (g) groups.add(g);
       }
       // Not in a coding conversation: there a short "try again" is work, and the fast lane would think at low effort.
-      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
+      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !h.quoted?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
       const personalitySettings = h.personality ?? (typeof opts.personality === "function" ? opts.personality() : opts.personality);
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
       // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
@@ -431,18 +462,19 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
         }
       }
-      const groupPrompt = opts.groupPrompt?.([...groups]) ?? "";
-      const system = [base, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      const groupPrompt = own(opts.groupPrompt?.([...groups]) ?? "");
+      const system = [own(base), own(AUTONOMY_PROMPT[autonomy]), groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? own(ULTRA_CODE_PROMPT) : "", deep ? own(DEEP_CODE_PROMPT) : "", h.spoken ? own(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): the same blocks that carry rules, without the method and the personality.
-      const compactStatic = compactBase === undefined ? undefined : [compactBase, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
-      if (!h.carriedOn) try {
+      const compactStatic = compactBase === undefined ? undefined : [own(compactBase), own(AUTONOMY_PROMPT[autonomy]), groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? own(ULTRA_CODE_PROMPT) : "", deep ? own(DEEP_CODE_PROMPT) : "", h.spoken ? own(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
+      // "That's wrong" as an inline reply to an older message is not about the last task.
+      if (!h.carriedOn && !elsewhere) try {
         opts.onUserTurn?.(session.id, text, rejected);
       } catch (e) {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
       const skillsText = opts.skillsBlock?.(query) ?? "";
-      const memory = [opts.memoryBlock?.(query, session.id) ?? "", skillsText, opts.lessonsBlock?.(query) ?? ""].filter(Boolean).join("\n\n");
+      const memory = [opts.memoryBlock?.(query, session.id) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
       const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id), skillsText].filter(Boolean).join("\n\n") : memory;
       // A long conversation: replace its older part with a summary before going on. Failing to
@@ -485,7 +517,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
-      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages, replied.at(-1)), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -501,11 +533,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, turnNote].filter(Boolean).join("\n\n") } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,
-          maxTokens: opts.maxTokens, sessionId: session.id, limits: deep ? deepLimits(opts.limits) : opts.limits, tasksFile: opts.tasksFile,
+          maxTokens: opts.maxTokens, sessionId: session.id, limits: withTime(deep ? deepLimits(opts.limits) : opts.limits, h.maxTimeMs), tasksFile: opts.tasksFile,
           ...(deep ? { deep: true } : {}),
           ...(opts.now ? { now: opts.now } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
+          ...(h.quoted?.length ? { quoted: h.quoted } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(firstCall ? { firstCall } : {}),
@@ -571,6 +604,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         notices: r.notices,
         steps: r.record.steps,
         ...(r.record.plan ? { plan: r.record.plan } : {}),
+        ...(r.record.private ? { private: true as const } : {}),
       };
     },
   };

@@ -395,11 +395,13 @@
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/web-search.ts",
+    "src/connections/search.ts",
     "src/tools/builtin/fetch-url.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/web-search.test.ts"
+     "test/unit/web-search.test.ts",
+     "test/unit/web-search-e95.test.ts"
     ],
     "live": [
      "everyday-live.fact-with-source",
@@ -409,7 +411,7 @@
    "issues": [
     "E-95"
    ],
-   "gaps": "Search from datacenter IPs mostly fails (E-95); the server is likely the same and was not measured."
+   "gaps": "From a cloud container DuckDuckGo refused half of the searches and Bing answered 4 of 14 questions; Exa answered 12 of 12 once connected (E-95, docs/evals/web-search-2026-12-22.md). The Oracle server and the PC were not measured."
   },
   {
    "id": "documents-and-spreadsheets",
@@ -1478,7 +1480,8 @@
    "checks": {
     "units": [
      "test/unit/maintenance-acceptance.test.ts",
-     "test/unit/maintenance-parts.test.ts"
+     "test/unit/maintenance-parts.test.ts",
+     "test/unit/maintenance-browser.test.ts"
     ]
    },
    "issues": [
@@ -1486,7 +1489,7 @@
     "E-873",
     "E-874"
    ],
-   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files. No browser check, no deploy (interface only), no live run."
+   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files, one check in real headless Chrome. No deploy (interface only), no live run."
   },
   {
    "id": "live-verification-runbook",

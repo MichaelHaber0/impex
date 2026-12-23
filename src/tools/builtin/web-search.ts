@@ -1,8 +1,9 @@
-// web_search: keyless web search via DuckDuckGo's HTML endpoint, with Bing's results page as the fallback.
-// Fragile by nature (it is a web page, not an API); failures are reported, never hidden.
+// web_search: keyless web search via DuckDuckGo's HTML endpoint, then the search service Michael connected (if any), then
+// Bing's results page. Fragile by nature (two of them are web pages, not APIs); failures are reported, never hidden.
 import { z } from "zod";
-import type { Tool } from "../registry.ts";
+import type { Tool, ToolContext } from "../registry.ts";
 import { htmlToText } from "../../shared/html.ts";
+import { own } from "../../shared/owner.ts";
 import { readCapped } from "./fetch-url.ts";
 
 export interface SearchResult {
@@ -64,6 +65,41 @@ export function parseBing(html: string): SearchResult[] {
   return results;
 }
 
+/** Small words that say nothing about what a question is about. */
+const SMALL = new Set(("a an all and any are as at be best but by can could did do does find for from get give good had has have her his how i if in into is it its list make me most my near new not of off on one or our out over per should show so some tell than that the their them then there these they this those to top under up us use via vs was we were what when where which who whose why will with would you your").split(" "));
+const plain = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+/** The start of each word a question is about, in order: five letters, so "flight" also finds "flights". */
+const subject = (query: string) => [...new Set((plain(query).match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !SMALL.has(w)).map((w) => w.slice(0, 5)))];
+
+/**
+ * Whether an answer is about the question. From a server's address Bing answers most questions with pages about their
+ * first word only ("best CRM for small landscaping business" gave Best Buy: 10 of 14 questions on 2026-12-22, E-95), so
+ * the other words decide: two thirds of them must be found somewhere in the results (one of two).
+ */
+export function aboutTheQuestion(query: string, results: SearchResult[]): boolean {
+  const rest = subject(query).slice(1);
+  if (rest.length === 0) return true; // one word, or a script without spaces: nothing to compare
+  const text = plain(results.map((r) => {
+    let url = r.url;
+    try { url = decodeURIComponent(url); } catch { /* as it is */ }
+    return `${r.title} ${r.snippet} ${url}`;
+  }).join("\n"));
+  return rest.filter((w) => text.includes(w)).length >= (rest.length <= 2 ? 1 : Math.ceil((rest.length * 2) / 3));
+}
+
+const SNIPPET_MAX = 300;
+/** The text a connected search service answers with (Exa's: "Title: ...", "URL: ...", then "Highlights:" or "Text:"). */
+export function parseSearchService(text: string): SearchResult[] {
+  return text.split(/\n---\n/).flatMap((block) => {
+    const url = realUrl(/^URL: (\S+)/m.exec(block)?.[1] ?? "");
+    if (!url) return [];
+    const title = /^Title: (.+)/m.exec(block)?.[1]?.trim() ?? "";
+    const day = /^Published: (\d{4}-\d\d-\d\d)/m.exec(block)?.[1];
+    const body = `${day ? `Published ${day}. ` : ""}${(/^(?:Highlights|Text):([\s\S]*)/m.exec(block)?.[1] ?? "").replace(/\s+/g, " ").trim()}`;
+    return [{ title: !title || title === "N/A" ? new URL(url).hostname : title.slice(0, 200), url, snippet: body.length > SNIPPET_MAX ? `${body.slice(0, SNIPPET_MAX)}...` : body }];
+  });
+}
+
 const input = z
   .object({
     query: z.string().min(1).max(300).describe("Search query."),
@@ -111,7 +147,14 @@ function serialized<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
   });
 }
 
-export const webSearch: Tool<z.infer<typeof input>> = {
+export interface WebSearchOptions {
+  /** The search of a service Michael connected (src/connections/search.ts), asked when DuckDuckGo gives nothing. */
+  connected?: () => ((query: string, maxResults: number, ctx: ToolContext) => Promise<SearchResult[]>) | undefined;
+  /** What the model may offer Michael when every search is down. */
+  offer?: () => string | undefined;
+}
+
+export const createWebSearch = (o: WebSearchOptions = {}): Tool<z.infer<typeof input>> => ({
   name: "web_search",
   description:
     "Search the web and get titles, URLs and snippets. Use fetch_url on a result to read the page. " +
@@ -119,9 +162,11 @@ export const webSearch: Tool<z.infer<typeof input>> = {
   risk: "read_only",
   untrustedOutput: true,
   vouchesForUrls: true,
+  ownRetries: true,
   input,
   run({ query, maxResults = 5, freshness }, ctx) {
     const deadline = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
+    const unavailable = () => own([UNAVAILABLE, o.offer?.()].filter(Boolean).join(" "));
     return serialized(deadline, async () => {
       const signal = () => AbortSignal.any([deadline, AbortSignal.timeout(5000)]);
       const headers = { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9" };
@@ -140,7 +185,16 @@ export const webSearch: Tool<z.infer<typeof input>> = {
       };
       let { status, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo);
       let usedUnfilteredFallback = false;
-      if (status === 202 || (status === 200 && results.length === 0)) {
+      const connected = results.length ? undefined : o.connected?.();
+      if (connected) {
+        const found = await connected(query, maxResults, { ...ctx, signal: AbortSignal.any([deadline, AbortSignal.timeout(8000)]) }).catch(() => []);
+        deadline.throwIfAborted();
+        if (found.length) {
+          [status, results] = [200, found];
+          usedUnfilteredFallback = Boolean(freshness);
+        }
+      }
+      if (!results.length && (status === 202 || status === 200)) {
         // The HTML form's own POST is throttled less than the GET.
         await sleep(searchTiming.retryDelayMs, deadline);
         ({ status, results } = await load("https://html.duckduckgo.com/html/", parseDuckDuckGo, {
@@ -151,18 +205,18 @@ export const webSearch: Tool<z.infer<typeof input>> = {
       }
       if (!results.length) {
         const bing = await load(`https://www.bing.com/search?q=${q}&setlang=en`, parseBing);
-        if (bing.results.length) {
+        if (bing.results.length && aboutTheQuestion(query, bing.results)) {
           ({ status, results } = bing);
           usedUnfilteredFallback = Boolean(freshness);
         }
       }
       if (status !== 200) {
         const why = status === 202 ? "the search providers are rate-limiting this server" : status ? `the search provider answered HTTP ${status}` : "the search provider did not respond";
-        throw new Error(`Web search is unavailable right now (${why}). ${UNAVAILABLE}`);
+        throw new Error(`Web search is unavailable right now (${why}). ${unavailable()}`);
       }
       results = results.slice(0, maxResults);
       // Never echo the query: it is model-written text.
-      if (results.length === 0) return { text: `No results (or the search provider is rate-limiting). ${UNAVAILABLE}`, urls: [], failed: true };
+      if (results.length === 0) return { text: `No results (or the search provider is rate-limiting). ${unavailable()}`, urls: [], failed: true };
       return {
         text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n") +
           `\nSearch retrieved at ${new Date(ctx.now()).toISOString()}${freshness ? ` (requested past ${freshness})` : ""}. ` +
@@ -171,4 +225,13 @@ export const webSearch: Tool<z.infer<typeof input>> = {
       };
     });
   },
-};
+});
+
+/** The search without a connected service (the public line). */
+export const webSearch = createWebSearch();
+
+/** The addresses a search found, for code that reads the pages itself. */
+export async function searchUrls(search: ReturnType<typeof createWebSearch>, query: string, maxResults: number, ctx: ToolContext): Promise<string[]> {
+  const found = await search.run({ query, maxResults }, ctx);
+  return typeof found === "string" ? [] : found.urls ?? [];
+}

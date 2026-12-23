@@ -16,6 +16,8 @@ import { pause } from "../shared/sleep.ts";
 import { statusReport } from "../cli/commands.ts";
 import { renderModels } from "../models/tools.ts";
 import { redact } from "../shared/logger.ts";
+import type { Quoted } from "../shared/quoted.ts";
+import { speakWhole } from "../voice/speak-long.ts";
 
 export { splitMessage };
 
@@ -32,6 +34,8 @@ export interface TgUpdate {
     video?: { file_id: string; file_name?: string; mime_type?: string };
     /** Set on a message Michael forwarded: its words are someone else's (E-456). Bot API 7+ sends `forward_origin`; older fields still come. */
     forward_origin?: unknown; forward_from?: unknown; forward_from_chat?: unknown; forward_sender_name?: string; forward_date?: number; forward_signature?: string;
+    /** The message this one is a reply to. */
+    reply_to_message?: { message_id: number; from?: { id: number; is_bot?: boolean }; text?: string; caption?: string };
   };
   /** Someone changed their reaction to a message (needs "message_reaction" in allowed_updates). */
   message_reaction?: {
@@ -187,7 +191,12 @@ export interface BotOptions {
   standbyProbes?: number;
   /** Where received files and held forwarded messages are saved (default `workspace/inbox`). */
   inboxDir?: string;
+  /** Encodes a spoken reply as OGG/Opus (tests pass a stub; the default uses ffmpeg). */
+  encodeVoice?: (audio: Buffer) => Promise<Buffer>;
 }
+
+/** About a minute of speech: more than that is read faster than it is heard. */
+const SPOKEN_CHARS = 900;
 
 /** A message Michael forwarded: Telegram marks it with a forward field, whichever Bot API version made it (E-456). */
 export function isForwarded(m: NonNullable<TgUpdate["message"]>): boolean {
@@ -237,11 +246,13 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }, 30_000);
   summaryTimer.unref();
   opts.signal.addEventListener("abort", () => clearInterval(summaryTimer), { once: true });
-  /** Speak a reply and send it as a voice note: the speech engine gives WAV, ffmpeg makes it OGG/Opus. */
+  /** Speak a reply and send it as a voice note: the speech engine gives WAV, ffmpeg makes it OGG/Opus. A long one also comes in writing (E-1482). */
   async function speakTo(chat: number, text: string): Promise<void> {
-    const plain = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "the link").replace(/[*_#`>|]/g, "").slice(0, 900);
-    const { audio } = await app.voice.speak(plain, opts.signal);
-    await opts.api.sendVoice!(chat, await toOgg(audio));
+    const plain = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "the link").replace(/[*_#`>|]/g, "").trim();
+    const long = plain.length > SPOKEN_CHARS;
+    const { audio } = await speakWhole(app.voice, long ? `${plain.slice(0, SPOKEN_CHARS).replace(/\s+\S*$/, "")}... I wrote the rest down for you.` : plain, opts.signal);
+    await opts.api.sendVoice!(chat, await (opts.encodeVoice ?? toOgg)(audio));
+    if (long) await opts.api.sendMessage(chat, text);
   }
   const hub = createChatHub<number>(app, {
     ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
@@ -275,6 +286,13 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     recentSent.set(`${chat}:${id}`, text.replace(/\s+/g, " ").slice(0, 160));
     if (recentSent.size > 200) recentSent.delete(recentSent.keys().next().value!);
   }
+  /** The IMPEX message this one is a reply to: one it remembers sending, or (after a restart) one from the bot in this private chat. */
+  function pointsAt(m: NonNullable<TgUpdate["message"]>): Quoted[] | undefined {
+    const to = m.reply_to_message;
+    const known = to && recentSent.get(`${m.chat.id}:${to.message_id}`);
+    const said = known !== undefined || (to?.from?.is_bot && m.chat.id === m.from?.id) ? (to?.text ?? to?.caption ?? known) : undefined;
+    return said ? [{ said }] : undefined;
+  }
   void opts.api.setCommands?.().catch((e) => logErr("telegram_commands_failed", e));
   const inbox = opts.inboxDir ?? path.join(path.resolve("workspace"), "inbox");
   /** A photo is shown to the model; any other file is saved to workspace/inbox and its path handed to IMPEX. */
@@ -295,7 +313,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
         ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: file.data.toString("base64") } : undefined;
       // A forwarded file's caption is someone else's words: held in a file, never the request (E-456).
       const held = isForwarded(m) && m.caption?.trim() ? holdForwarded(inbox, m.caption.trim()) : undefined;
-      hub.onMessage(chat, held?.text ?? m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] }, m.message_id);
+      hub.onMessage(chat, held?.text ?? m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] }, m.message_id, pointsAt(m));
     } catch (e) {
       logErr("telegram_file_failed", e);
       await send(chat, `I could not get that file: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -352,7 +370,8 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const action = space < 0 ? args.toLowerCase() : args.slice(0, space).toLowerCase();
       const phrase = space < 0 ? "" : args.slice(space + 1).replace(/^[ \t]+/, "");
       try {
-        if (action === "create" && phrase) { const n = app.vault.create(phrase); await send(chat, `Encrypted vault created and unlocked (${n} secrets). Keep the passphrase safe; it cannot be recovered.`); }
+        if ((action === "create" || action === "unlock") && !app.config.vaultChatUnlock) await send(chat, "The passphrase is not taken in chats here (IMPEX_VAULT_CHAT_UNLOCK=off). Type it in the IMPEX window, under Settings, Vault.");
+        else if (action === "create" && phrase) { const n = app.vault.create(phrase); await send(chat, `Encrypted vault created and unlocked (${n} secrets). Keep the passphrase safe; it cannot be recovered.`); }
         else if (action === "unlock" && phrase) { const n = app.vault.unlock(phrase); const active = await app.activateVaultKeys(); await send(chat, `Vault unlocked (${n} secrets); ${active} saved model provider${active === 1 ? "" : "s"} activated.`); }
         else if (action === "lock" && !phrase) { app.vault.lock(); await send(chat, "Vault locked."); }
         else if (action === "status" && !phrase) await send(chat, `Vault: ${app.vault.state()}${app.vault.remembered() ? ", remembered on this device" : ""}.`);
@@ -479,7 +498,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
 
   /** A voice note becomes the text Michael spoke; he is shown what was heard, so a mishearing is visible. */
-  async function heard(chat: number, fileId: string, mime: string | undefined, messageId?: number, forwarded = false): Promise<void> {
+  async function heard(chat: number, fileId: string, mime: string | undefined, messageId?: number, forwarded = false, quoted?: Quoted[]): Promise<void> {
     try {
       const file = await opts.api.getFile!(fileId, opts.signal);
       const type = mime ?? (file.path.endsWith(".oga") || file.path.endsWith(".ogg") ? "audio/ogg" : "audio/mpeg");
@@ -492,7 +511,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       if (!(opts.api.sendVoice && app.voice.speechEngine())) await send(chat, `Heard: ${text}`);
       spokenChats.add(chat);
       voiceTalk.set(chat, Date.now());
-      hub.onMessage(chat, text, undefined, messageId);
+      hub.onMessage(chat, text, undefined, messageId, quoted);
     } catch (e) {
       logErr("telegram_voice_failed", e);
       await send(chat, `I could not listen to that: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -584,7 +603,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       if (!added.length) return;
       const said = recentSent.get(`${r.chat.id}:${r.message_id}`);
       app.logger.info("telegram_reaction", { chat: r.chat.id, emoji: added.join("") });
-      hub.noteReaction(r.chat.id, `[Michael reacted ${added.join("")} to: ${said ? `"${said}"` : "one of the messages in this chat"}]`);
+      hub.noteReaction(r.chat.id, added.join(""), said);
       return;
     }
     const m = u.message;
@@ -626,12 +645,12 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     }
     if (!text) {
       const sound = m.voice ?? m.audio;
-      if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type, m.message_id);
+      if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type, m.message_id, false, pointsAt(m));
       else if ((m.photo?.length || m.document || m.video) && opts.api.getFile) void received(chat, m);
       else void send(chat, sound ? "I cannot listen to voice messages in this setup (speech-to-text needs GROQ_API_KEY). Please type it." : "I can't open that kind of message. Send text, a voice note, a photo or a file.");
       return;
     }
-    hub.onMessage(chat, text, undefined, m.message_id);
+    hub.onMessage(chat, text, undefined, m.message_id, pointsAt(m));
   }
 
   // A standby copy starts by watching, not polling (F-6). Telegram lets the newest poll win, so a standby that polled at

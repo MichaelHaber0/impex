@@ -27,6 +27,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     risk: "reversible",
     // A standing instruction changes every future prompt: always ask.
     riskFor: (i) => (i.kind === "instruction" || (i.replaces && store.get(i.replaces)?.kind === "instruction") ? "consequential" : "reversible"),
+    keepsText: true,
     input: rememberInput,
     async run({ text, kind, replaces, topic, expires_in_days }, ctx) {
       const expiresAt = expires_in_days ? new Date(ctx.now() + expires_in_days * 86_400_000).toISOString() : undefined;

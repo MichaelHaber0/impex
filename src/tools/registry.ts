@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
-import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass, type HeldService } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
 import { MalformedOutput, checkToolOutput, manifestEntry, type ToolManifestEntry } from "./manifest.ts";
+import { own, ownIn } from "../shared/owner.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
 export type Risk = "read_only" | "reversible" | "consequential";
@@ -30,6 +31,8 @@ export interface Tool<I = unknown> {
    * no outcome to be unsure about: the failure is a plain temporary one and a later success settles it (E-388).
    */
   repeatSafe?: boolean;
+  /** The tool tries again (or elsewhere) by itself, so the registry adds no tries of its own: one refused search made 9 requests (E-95). */
+  ownRetries?: boolean;
   /** Runs programs on this machine itself (a local MCP server's tools): "where work runs" governs it (ADR-0097). */
   runsOnHost?: boolean;
   /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
@@ -78,7 +81,9 @@ export interface Tool<I = unknown> {
   /**
    * Every effect of this tool stays inside a sandboxed workspace (ADR-0093): files in one tenant's workspace and runs
    * without network or host access. A contained reversible call is allowed at every autonomy level, tainted or not,
-   * because nothing outside the workspace changes; consequential inputs (riskFor) still ask.
+   * because nothing outside the workspace changes; consequential inputs (riskFor) still ask. Reading a public page with a
+   * GET is not an effect (E-853, `bizops_competitors`): such a tool sets `untrustedOutput` and `askWhenTainted`, which is
+   * checked before this rule, so an address that could carry something out still asks.
    */
   contained?: boolean;
   /**
@@ -92,6 +97,11 @@ export interface Tool<I = unknown> {
    * nothing is run and nothing leaves the computer, so on the auto level it is not a question after outside text was read.
    */
   newOwnDocument?(input: I): boolean;
+  /**
+   * The text of this call comes back in a later conversation or run as something IMPEX knows (a note, a list, a reminder, a
+   * goal). An email address in it must be traceable now (E-907, ADR-0280): later nobody can tell that a model made it up.
+   */
+  keepsText?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**
@@ -99,6 +109,8 @@ export interface Tool<I = unknown> {
    * task's model requests go only to providers whose terms rule out training and human review (S-02).
    */
   privateOutput?: boolean;
+  /** The same for one result: true when it shows something of his own (his webmail or his bank in the browser, E-93). */
+  privateResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
@@ -189,6 +201,8 @@ export interface ToolRegistry {
   get(name: string): Tool | undefined;
   /** Every tool described by one record: schemas, permission, cost, timeout, retry, side effects, idempotency, availability (ADR-0210). */
   manifest(): ToolManifestEntry[];
+  /** The services left alone for now because they kept failing (E-469). */
+  leftAlone(): HeldService[];
   /** Check the call's input without running it (used before asking for approval); a paid call that may not bill fails it (E-85). */
   validate(call: ToolCall): { ok: true; input: unknown } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
@@ -447,7 +461,10 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     rebuild();
   }
   function rebuild(): void {
-    specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
+    // `own`: the owner's name in IMPEX's own descriptions (E-301); a connected server's tools (their own schema) are left as they came.
+    specs = [...map.values()].map((t) => t.jsonSchema
+      ? { name: t.name, description: t.description, inputSchema: t.jsonSchema }
+      : { name: t.name, description: own(t.description), inputSchema: ownIn(jsonSchema(t.input)) });
   }
   add(tools);
 
@@ -532,6 +549,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
         registered,
       }));
     },
+    leftAlone: () => breaker.snapshot(),
     validate(call) {
       const p = parse(call);
       if (!p.ok) return { ok: false, error: p.error };
@@ -606,7 +624,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // host, a refusal) shows the service is up.
           if (countsAgainstService(errorClass, message)) breaker.failed(service, message);
           else breaker.succeeded(service);
-          const again = risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
+          const again = !tool.ownRetries && risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
           if (again) {
             await pause(READ_RETRIES[attempt]!, ctx.signal);
             continue;

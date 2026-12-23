@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { createChatHub, splitMessage } from "../../src/chat/hub.ts";
+import { checkTool } from "../../src/governor.ts";
 import type { ApprovalRequest } from "../../src/orchestrator.ts";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
@@ -49,6 +50,24 @@ test("an approval that times out does not swallow the answer to the next one", a
   assert.match(sent[1]!, /second tool/);
   hub.onMessage(1, "yes");
   assert.equal(await second, true);
+});
+
+test("a question in a chat says why it is asked, unless the risk it shows is the whole reason (E-1485)", async () => {
+  const { hub, sent } = setup();
+  const reasonOf = (more: object, ctx: object) => {
+    const v = checkTool({ name: "pay_bill", risk: "consequential", ...more }, new Set(), { input: { to: "x" }, ...ctx });
+    return v.decision === "ask" ? v.reason : assert.fail("it should ask");
+  };
+  const ask = async (reason: string) => {
+    const answer = hub.askApproval(1, { ...req("pay_bill"), input: { to: "x" }, reason });
+    await tick();
+    hub.onMessage(1, "yes");
+    await answer;
+    return sent.at(-1)!;
+  };
+  assert.equal(await ask(reasonOf({}, {})), 'OK to use "pay bill"?\n\nTo: x\n\nReply yes or no.');
+  assert.equal(await ask(reasonOf({ mustAsk: () => "This can move money." }, { autonomy: "full" })), 'OK to use "pay bill"?\n\nTo: x\n\nThis can move money.\n\nReply yes or no.');
+  assert.match(await ask(reasonOf({ askWhenTainted: () => true }, { tainted: true, autonomy: "auto" })), /I read something from outside for this \(a page, a mail or a file\), so I ask you first\./);
 });
 
 test("approvals in different chats do not wait for each other", async () => {
@@ -302,7 +321,7 @@ function talk(gemini: FakeStep[]) {
 }
 
 test("E-1525: a question sent while a long job runs knows the talk before it, and the chat remembers its answer", async () => {
-  const { hub, sent, words, gemini, until } = talk([{ reply: "It is by Queen." }, { delayMs: 150, then: { reply: "The report is done." } }, { reply: "In 1975." }, { reply: "Freddie Mercury." }]);
+  const { hub, sent, words, gemini, until } = talk([{ reply: "It is by Queen." }, { delayMs: 150, then: { reply: "Most adults need seven to nine hours of sleep." } }, { reply: "In 1975." }, { reply: "Freddie Mercury." }]);
   hub.onMessage(1, "who sings bohemian rhapsody");
   await hub.idle();
   hub.onMessage(1, "write me a long report about sleep");
@@ -312,10 +331,10 @@ test("E-1525: a question sent while a long job runs knows the talk before it, an
   assert.deepEqual(words(2).slice(-4), ["who sings bohemian rhapsody", "It is by Queen.", "write me a long report about sleep", "what year did that song come out"]);
   assert.match(gemini.calls[2]!.system, /still answering his message before it/);
   await hub.idle();
-  assert.deepEqual(sent, ["It is by Queen.", "In 1975.", "The report is done."], "the quick one did not wait for the long one");
+  assert.deepEqual(sent, ["It is by Queen.", "In 1975.", "Most adults need seven to nine hours of sleep."], "the quick one did not wait for the long one");
   hub.onMessage(1, "who was their singer in that year");
   await hub.idle();
-  assert.deepEqual(words(3).slice(-5), ["write me a long report about sleep", "The report is done.", "what year did that song come out", "In 1975.", "who was their singer in that year"]);
+  assert.deepEqual(words(3).slice(-5), ["write me a long report about sleep", "Most adults need seven to nine hours of sleep.", "what year did that song come out", "In 1975.", "who was their singer in that year"]);
 });
 
 test("E-1525: a correction of the request that is being answered is read by that task; no second one starts", async () => {
@@ -366,7 +385,7 @@ test("E-1525: \"finish the lyrics\" sent while the line before it is still being
 });
 
 test("E-1525: what was asked beside a long job is a conversation of its own without the talk it was given", async () => {
-  const { hub, app, until } = talk([{ reply: "Paris." }, { delayMs: 100, then: { reply: "Done." } }, { reply: "Two million." }]);
+  const { hub, app, until } = talk([{ reply: "Paris." }, { delayMs: 100, then: { reply: "Most adults need seven to nine hours of sleep." } }, { reply: "Two million." }]);
   hub.onMessage(1, "capital of france");
   await hub.idle();
   hub.onMessage(1, "write me a long report about sleep");
@@ -495,4 +514,39 @@ test("E-1527: nobody answering is not reported as a no", async () => {
   assert.match(gemini.calls[1]!.messages.at(-1)!.text, /did not answer/);
   assert.match(sent.at(-1)!, /send_note was not run: Michael did not answer in time/);
   assert.doesNotMatch(sent.at(-1)!, /declined|decided/);
+});
+
+test("E-1492: a restart asked for in chat happens at once, not when the running task is over", async () => {
+  const { app, dataDir } = testApp({});
+  const sent: string[] = [], restarts: string[] = [], asked: string[] = [];
+  let finish = () => {};
+  app.setRestarter(async (note) => { restarts.push(note); return "ok"; });
+  app.orchestrator.handle = (async (_session: unknown, text: string) => {
+    asked.push(text);
+    await new Promise<void>((r) => { finish = r; });
+    return { text: "Here is the report.", record: {}, notices: [] };
+  }) as never;
+  const queueFile = path.join(dataDir, "queue.json");
+  const hub = createChatHub<number>(app, { name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), queueFile, sendOne: async (_chat, text) => void sent.push(text) });
+  hub.onMessage(1, "Write a long report");
+  await tick();
+  hub.onMessage(1, "/restart");
+  await tick();
+  assert.deepEqual(restarts, ["Restarted from chat."], "while the report is still being written");
+  assert.match(sent.at(-1)!, /Restarting IMPEX\. What I'm working on gets up to a minute and a half to finish first/);
+  assert.doesNotMatch(fs.readFileSync(queueFile, "utf8"), /restart/i, "never kept: the next start would restart again");
+  finish();
+  await hub.idle();
+
+  for (const words of ["Please restart IMPEX now.", "restart yourself", "/reset"]) hub.onMessage(1, words);
+  await tick();
+  assert.equal(restarts.length, 4);
+  assert.match(sent.at(-1)!, /back in about 20 seconds/);
+  // Words that only mention it are an ordinary request.
+  hub.onMessage(1, "How do I restart IMPEX on the server?");
+  await tick();
+  assert.equal(restarts.length, 4);
+  assert.equal(asked.length, 2);
+  finish();
+  await hub.idle();
 });

@@ -148,6 +148,71 @@ test("ledger: it learns how a model counts tokens, and sizes requests to a share
   assert.equal(strict.waitMs("ovh/m", 10), 60_000);
 });
 
+const groqRefusal = (used: number, requested: number) => `Rate limit reached for model \`m\` on tokens per minute (TPM): Limit 8000, Used ${used}, Requested ${requested}. Please try again in 1s.`;
+
+test("ledger: a request may turn out a little heavier than counted, so there has to be room for that too (E-923)", () => {
+  const clock = { t: 0 };
+  const ledger = createLedger({ now: () => clock.t });
+  ledger.begin("groq/a", 100);
+  ledger.settled("groq/a", { tokens: 8_000, rate: { limits: { tpm: 8000 }, left: { tpm: { remaining: 0, resetMs: 60_000 } } } });
+  assert.equal(ledger.waitMs("groq/a", 4_000), 30_000);
+  assert.equal(ledger.waitMs("groq/a", 4_000, 0.05), 31_500);
+  // Never more than the whole minute: a request that just fits it is asked when the minute is full, not never.
+  assert.equal(ledger.waitMs("groq/a", 7_900, 0.05), 60_000);
+  assert.equal(ledger.waitMs("groq/a", 8_100, 0.05), Infinity);
+  // With no gauge from the provider the same holds for IMPEX's own count.
+  const own = createLedger({ now: () => clock.t, defaults: () => ({ limits: { tpm: 8000 } }) });
+  own.begin("x/y", 4_100);
+  assert.equal(own.waitMs("x/y", 3_800), 0);
+  assert.equal(own.waitMs("x/y", 3_800, 0.05), 60_000);
+});
+
+test("ledger: refused because the request was heavier than counted, it corrects its count and still trusts the refill (E-923)", () => {
+  const clock = { t: 0 };
+  const ledger = createLedger({ now: () => clock.t, defaults: () => ({ charsPerToken: 3 }) });
+  const used = () => ledger.settled("groq/a", { tokens: 8_000, rate: { limits: { tpm: 8000 }, left: { tpm: { remaining: 0, resetMs: 60_000 } } } });
+  ledger.begin("groq/a", 100);
+  used();
+  clock.t = 30_000; // 4,000 are back, as counted for this request; it weighed 4,800
+  assert.equal(ledger.estimate("groq/a", 12_000), 4_000);
+  ledger.begin("groq/a", 4_000);
+  ledger.limited("groq/a", { retryAfterMs: 6_000, message: groqRefusal(4_000, 4_800) });
+  assert.equal(ledger.estimate("groq/a", 12_000), 4_800); // the same request is counted right the next time
+  clock.t = 36_000;
+  ledger.begin("groq/a", 4_800);
+  used();
+  assert.equal(ledger.waitMs("groq/a", 4_000), 30_000); // half a minute for half its allowance, as before
+});
+
+test("ledger: a model whose allowance comes back all at once is believed to for a day, then tried again (E-923)", () => {
+  const file = path.join(tmp(), "model-limits.json");
+  const clock = { t: Date.UTC(2026, 10, 15, 12) };
+  const used = (l: ReturnType<typeof createLedger>) => {
+    l.begin("ovh/m", 10);
+    l.settled("ovh/m", { tokens: 10, rate: { limits: { tpm: 8000 }, left: { tpm: { remaining: 0, resetMs: 60_000 } } } });
+  };
+  const a = createLedger({ file, now: () => clock.t });
+  used(a);
+  clock.t += 30_000;
+  a.begin("ovh/m", 4_000);
+  a.limited("ovh/m", { retryAfterMs: 30_000, message: groqRefusal(8_000, 4_000) }); // counted right, and still no room
+  clock.t += 60_001;
+  used(a);
+  assert.equal(a.waitMs("ovh/m", 4_000), 60_000);
+  const b = createLedger({ file, now: () => clock.t }); // across a restart
+  used(b);
+  assert.equal(b.waitMs("ovh/m", 4_000), 60_000);
+  clock.t += 25 * 3_600_000;
+  used(b);
+  assert.equal(b.waitMs("ovh/m", 4_000), 30_000);
+  // A mark without a date was made before the count was corrected: Groq's models had it for a request 2 % too heavy.
+  const saved = JSON.parse(fs.readFileSync(file, "utf8")) as { models: Record<string, Record<string, unknown>> };
+  fs.writeFileSync(file, JSON.stringify({ ...saved, models: { "ovh/m": { ...saved.models["ovh/m"], strict: true } } }));
+  const c = createLedger({ file, now: () => clock.t });
+  used(c);
+  assert.equal(c.waitMs("ovh/m", 4_000), 30_000);
+});
+
 const entryOf = (provider: CatalogEntry["provider"], id: string): CatalogEntry => ({ provider, id, maxOutputTokens: 4096, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "test" });
 const req = () => ({ system: "s".repeat(400), messages: [{ role: "user" as const, text: "hi" }], maxTokens: 100, sessionId: "s" });
 

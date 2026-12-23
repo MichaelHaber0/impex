@@ -6,6 +6,7 @@
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE, COMMAND_TOOLS, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
+import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
 
 export interface Unsettled {
   tool: string;
@@ -103,6 +104,8 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
       return;
     }
     if (later.some((x) => x.ok && signature(x) === sig)) return;
+    // A command that only waits or looks left nothing behind: what was looked at after it settles it (E-888).
+    if (s.tool === "run_command" && !s.denied && inertCommand(s.input) && lookedAfter(steps, i)) return;
     // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
