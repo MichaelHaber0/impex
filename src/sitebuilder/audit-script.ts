@@ -194,20 +194,32 @@ export const AUDIT = String.raw`(() => {
   for (const [t, b] of boxes) { if (reach && t - reach > biggest.h) biggest = { h: Math.round(t - reach), at: Math.round(reach) }; reach = Math.max(reach, b); }
   const gaps = { biggest, pageH: Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0) };
 
-  // 8. text over text
+  // 8. text over text, line by line: a text that wraps has one frame around all its lines, as wide as the paragraph, and
+  // the text next to it lies inside that frame (E-1417). A line counts as high as its letters, not as its font's full box.
   const overlaps = [];
   const cand = textEls.filter((t) => cs(t.el).position !== 'fixed' && cs(t.el).position !== 'sticky' && !t.el.closest('header[style*=fixed],[hidden]')).slice(0, 400);
   const rects = cand.map((t) => rectOf(t.el));
+  const lines = new Map();
+  const linesOf = (el) => {
+    if (lines.has(el)) return lines.get(el);
+    const out = [], em = parseFloat(cs(el).fontSize) || 16;
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(n);
+      for (const r of Array.from(range.getClientRects()).slice(0, 200)) { const cut = Math.max(0, (r.height - em) / 2); if (r.width > 1) out.push({ left: r.left, right: r.right, top: r.top + cut, bottom: r.bottom - cut }); }
+    }
+    lines.set(el, out); return out;
+  };
+  const shared = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  const size = (ls) => ls.reduce((n, r) => n + (r.right - r.left) * (r.bottom - r.top), 0);
   for (let i = 0; i < cand.length && overlaps.length < 5; i++) {
     for (let j = i + 1; j < cand.length; j++) {
       const a = cand[i].el, b = cand[j].el;
-      if (a.contains(b) || b.contains(a)) continue;
-      const ra = rects[i], rb = rects[j];
-      const w = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left), h = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
-      if (w > 4 && h > 4) {
-        const area = w * h, small = Math.min(ra.width * ra.height, rb.width * rb.height);
-        if (small > 0 && area / small > 0.35) { overlaps.push({ a: sel(a), b: sel(b), at: clip(cand[i].text, 20) + ' / ' + clip(cand[j].text, 20) }); break; }
-      }
+      if (a.contains(b) || b.contains(a) || shared(rects[i], rects[j]) < 16) continue;
+      const la = linesOf(a), lb = linesOf(b), small = Math.min(size(la), size(lb));
+      let area = 0;
+      for (const x of la) for (const y of lb) area += shared(x, y);
+      if (small > 0 && area / small > 0.35) { overlaps.push({ a: sel(a), b: sel(b), at: clip(cand[i].text, 20) + ' / ' + clip(cand[j].text, 20) }); break; }
     }
   }
 
