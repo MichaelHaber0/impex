@@ -1585,6 +1585,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
   const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
+  let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1815,8 +1816,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
     ...(sessionLog ? { sessionLog } : {}),
-    onClose: (fn) => void closers.push(fn),
-    close: () => closers.splice(0).forEach((c) => c()),
+    onClose: (fn) => { if (closed) fn(); else closers.push(fn); }, // what starts after the end is closed at once (E-1557)
+    close: () => { closed = true; closers.splice(0).forEach((c) => c()); },
   };
   // What IMPEX can do and what it needs from Michael, from its real setup (ADR-0074).
   tools.add([capabilitiesTool(() => ({
@@ -1879,8 +1880,8 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         if (inner !== local) {
           try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }
-        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });
-        app.onClose(() => client.close());
+        // Closed with IMPEX from the moment it runs: one that had not answered yet kept a start that had failed alive (E-1557).
+        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000), started: (c) => app.onClose(() => c.close()) });
         const listed = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
         // A local server is a program on this machine: "where work runs" governs its tools (ADR-0097).
         const tools = "command" in cfg ? listed.map((t) => ({ ...t, runsOnHost: true })) : listed;
