@@ -289,6 +289,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Self-editing
 - Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, `self_restart` with rollback through
   `src/cli/relaunch.ts`, `self_undo`; the restart helper retries, logs to `data/relaunch-last.log` and reports (ADR-0090).
+  The tests run when a change is checked or somebody asks, never by themselves (E-1491); `/restart` works at once (E-1492).
   `self_check` and `ui_check` run without IMPEX's settings and keys (`childEnv()`, E-111), like `run_checks`.
 
 ## Connections and MCP
