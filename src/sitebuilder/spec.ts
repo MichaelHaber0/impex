@@ -259,46 +259,47 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
   const sampleAt = new Set<string>();
   if (spec.kind === "site") {
     const slugs = spec.pages.map((p) => p.slug);
-    if (!slugs.includes("")) add("pages", 'One page needs slug "" (the home page).');
-    if (new Set(slugs).size !== slugs.length) add("pages", "Two pages share a slug.");
-    if (slugs.some((x) => x === "index" || x === "404")) add("pages", 'The slugs "index" and "404" are reserved (the home page has slug "", and 404.html is generated).');
+    if (!slugs.includes("")) add("pages[0].slug", 'One page needs slug "" (the home page).');
+    const twice = slugs.findIndex((x, i) => slugs.indexOf(x) !== i), reserved = slugs.findIndex((x) => x === "index" || x === "404");
+    if (twice >= 0) add(`pages[${twice}].slug`, `Two pages share a slug ("${slugs[twice]}").`);
+    if (reserved >= 0) add(`pages[${reserved}].slug`, 'The slugs "index" and "404" are reserved (the home page has slug "", and 404.html is generated).');
     spec.pages.forEach((p, pi) => {
       const ids = new Set<string>();
       p.sections.forEach((s, si) => {
         const id = sectionId(s, si);
-        if (ids.has(id)) add(`pages[${pi}].sections[${si}]`, `Two sections on "${p.title}" share the id "${id}".`);
+        if (ids.has(id)) add(`pages[${pi}].sections[${si}].id`, `Two sections on "${p.title}" share the id "${id}".`);
         ids.add(id);
         if (s.sample) sampleAt.add(`pages[${pi}].sections[${si}]`);
         if (!s.sample && unconnected(spec, s)) add(`pages[${pi}].sections[${si}]`, "A contact form needs contact.email or contact.formEndpoint (a static site cannot receive a message otherwise). Without either, mark the section sample: true: the form then says that it is not connected. Set form: false to show details only.");
         // A stock picture never stands for a real person of the business (E-736).
         if (s.type === "team") s.items.forEach((m, mi) => { if (m.image && o.stock?.has(m.image.src.replace(/^\.?\//, ""))) add(`pages[${pi}].sections[${si}].items[${mi}].image`, `${m.image.src} is a stock picture (assets/img/credits.json): it cannot show ${m.name}. Use their real photograph or none.`); });
-        if (s.type === "html") { const bad = htmlProblem(s.html); if (bad) add(`pages[${pi}].sections[${si}]`, `An html section ${bad}`); }
+        if (s.type === "html") { const bad = htmlProblem(s.html); if (bad) add(`pages[${pi}].sections[${si}].html`, `An html section ${bad}`); }
       });
       // Link targets on this page.
       const known = new Set(spec.pages.map((q) => pageFile(q.slug)));
       p.sections.forEach((s, si) => {
-        const links: string[] = [];
-        links.push(...(s.actions ?? []).map((a) => a.href));
-        if (s.type === "cta") links.push(s.action.href);
-        if (s.type === "pricing") links.push(...s.plans.flatMap((pl) => (pl.cta ? [pl.cta.href] : [])));
-        for (const h of links) badLink(spec, known, h, `pages[${pi}].sections[${si}]`, add);
+        const links: Array<[string, string]> = (s.actions ?? []).map((a, i) => [`actions[${i}]`, a.href]);
+        if (s.type === "cta") links.push(["action", s.action.href]);
+        if (s.type === "pricing") links.push(...s.plans.flatMap((pl, i): Array<[string, string]> => (pl.cta ? [[`plans[${i}].cta`, pl.cta.href]] : [])));
+        for (const [where, h] of links) badLink(known, h, `pages[${pi}].sections[${si}].${where}.href`, add);
       });
     });
-    if (spec.headerAction) badLink(spec, new Set(spec.pages.map((q) => pageFile(q.slug))), spec.headerAction.href, "headerAction", add);
-    for (const l of spec.footer?.links ?? []) badLink(spec, new Set(spec.pages.map((q) => pageFile(q.slug))), l.href, "footer.links", add);
+    const files = new Set(spec.pages.map((q) => pageFile(q.slug)));
+    if (spec.headerAction) badLink(files, spec.headerAction.href, "headerAction.href", add);
+    (spec.footer?.links ?? []).forEach((l, i) => badLink(files, l.href, `footer.links[${i}].href`, add));
   } else {
     const slugs = spec.views.map((v) => v.slug);
     if (new Set(slugs).size !== slugs.length) add("views", "Two views share a slug.");
     // A view's markup goes into the page exactly like an html section: the same rules (E-741).
-    spec.views.forEach((v, vi) => { const bad = htmlProblem(v.html); if (bad) add(`views[${vi}]`, `A view's html ${bad}`); });
+    spec.views.forEach((v, vi) => { const bad = htmlProblem(v.html); if (bad) add(`views[${vi}].html`, `A view's html ${bad}`); });
   }
   // Contact facts: where they came from (E-897). A model made up a phone number, an address and opening hours and the check
   // called the site publish-ready; patterns cannot tell a true fact from a false one, so the spec has to say who gave it.
   const k = spec.contact;
   if (k?.source === "sample") sampleAt.add("contact");
   if (k && (k.email || k.phone || k.address || k.hours?.length)) {
-    if (!k.source) add("contact", 'Say where the contact details come from: contact.source "owner" (the owner wrote them in the request), "research" (read on the business\'s own real page; add contact.sourceUrl) or "sample" (you made them up as an example: the site shows a Sample content notice and is not publish-ready). Never invent a phone number, address or hours and call them the owner\'s.');
-    else if (k.source === "research" && !k.sourceUrl) add("contact", 'contact.source "research" needs contact.sourceUrl: the page the details were read from.');
+    if (!k.source) add("contact.source", 'Say where the contact details come from: contact.source "owner" (the owner wrote them in the request), "research" (read on the business\'s own real page; add contact.sourceUrl) or "sample" (you made them up as an example: the site shows a Sample content notice and is not publish-ready). Never invent a phone number, address or hours and call them the owner\'s.');
+    else if (k.source === "research" && !k.sourceUrl) add("contact.sourceUrl", 'contact.source "research" needs contact.sourceUrl: the page the details were read from.');
     if (k.source === "sample" && k.email && !exampleDomain(k.email)) add("contact.email", `A sample email must be on a reserved example domain (hello@example.com), not "${k.email}": a made-up address on a real domain can reach a real company.`);
     if (k.source !== "sample" && k.phone && inventedPhone(k.phone)) add("contact.phone", `The phone number "${k.phone}" looks made up (an example or fictional number). Use the real one from the owner, or set contact.source to "sample".`);
   }
@@ -328,14 +329,13 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
   return out;
 }
 
-function badLink(spec: SiteSpec, known: Set<string>, href: string, at: string, add: (at: string, m: string) => void): void {
+function badLink(known: Set<string>, href: string, at: string, add: (at: string, m: string) => void): void {
   if (!safeHref(href)) { add(at, `The link "${href.slice(0, 60)}" is not allowed (use a page like about.html, #section, mailto:, tel: or https://).`); return; }
   if (/^(?:https:|mailto:|tel:|#)/.test(href) || href === "") return;
   const file = href.replace(/^\.?\//, "").replace(/#.*$/, "");
   const target = file === "" || file === "/" ? "index.html" : file.endsWith("/") ? `${file}index.html` : file;
   if (!known.has(target) && !/\.[a-z0-9]{2,5}$/i.test(target)) add(at, `The link "${href}" goes to no page of this site (pages: ${[...known].join(", ")}).`);
   else if (!known.has(target) && target.endsWith(".html")) add(at, `The link "${href}" goes to no page of this site (pages: ${[...known].join(", ")}).`);
-  void spec;
 }
 
 /**

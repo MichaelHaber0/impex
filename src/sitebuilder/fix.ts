@@ -1,41 +1,77 @@
 // Small corrections of a site description (E-1406). A refused description, or one word to change on a built site, meant sending
 // all of it again: 5 to 12 KB, a minute or two on a free model, with other parts changed on the way. A correction names the place
-// ("pages.shop.sections.0.title") and gives the new value; everything else stays what it was.
+// ("pages.shop.sections.0.title") and gives the new value; everything else stays what it was. It must never lose what it does not
+// name (E-1418): an object changes its fields, a section put at a list joins it, and a text is never put over a whole section.
+import { isDeepStrictEqual } from "node:util";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
+import { partInOurWords } from "./spec-read.ts";
 
-export interface Fix { at: string; value?: unknown }
+/** `beside`: what stood next to the place when nothing was called "value". */
+export interface Fix { at: string; value?: unknown; beside?: Obj; insert?: boolean; old?: string }
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const flat = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Marks a removed entry until all corrections are in, so the places of one call count from the list as it was. */
 const GONE = Symbol("gone");
 const NEVER = new Set(["__proto__", "constructor", "prototype"]);
+const MOST = 300;
 
 export const FIX_EXAMPLE = '[{ "at": "pages.0.sections.0.title", "value": "New title" }]';
+const FORM = `Each correction needs a place and a value: fix: ${FIX_EXAMPLE}.`;
+
+const WRAPPED = /^(?:fix|fixes|changes|corrections|edits|patch|updates)$/, PLACE = /^(?:at|path|place|where)$/;
+const OP = /^(?:op|operation|action|do)$/, OPS = /^(?:remove|delete|drop|add|insert|replace|set|update|change|edit)$/i;
+/** What says something about the correction, not about the site. */
+const ABOUT = /^(?:reason|why|old|oldvalue|from|was|before|current|remove|delete|insert)$/;
+/** Other words for "value". A field of the same name ("text", "content") counts as the value only where the place is no object. */
+const VALUE = /^(?:value|val|new|newvalue|newtext|newcontent|to|with|replacement|replacewith|set|setto|data|after|updated)$/;
 
 /** The corrections a call carries, however they are written: a list, one alone, places as keys, or any of these as JSON text. */
 export function readFixes(given: unknown): Fix[] | string {
   if (typeof given === "string") { const r = parseLooseJson(given); given = r.ok ? r.value : undefined; }
-  const list = Array.isArray(given) ? given : isObj(given) ? (typeof (given.at ?? given.path) === "string" ? [given] : Object.entries(given).map(([at, value]) => ({ at, value }))) : [];
+  if (isObj(given)) { const [k, ...more] = Object.keys(given); if (k && !more.length && WRAPPED.test(flat(k)) && typeof given[k] === "object") given = given[k]; }
+  const placeOf = (o: Obj): string | undefined => Object.keys(o).find((k) => PLACE.test(flat(k)) && typeof o[k] === "string");
+  const list = Array.isArray(given) ? given : isObj(given) ? (placeOf(given) ? [given] : Object.entries(given).map(([at, value]) => ({ at, value }))) : [];
+  if (list.length > MOST) return `Nothing was changed: ${list.length} corrections in one call are more than ${MOST}. Send them in parts, or the whole description.`;
   const out: Fix[] = [];
-  for (const f of list.slice(0, 60)) {
-    const at = isObj(f) ? f.at ?? f.path : undefined;
-    if (!isObj(f) || typeof at !== "string" || !at.trim()) return `Each correction needs a place and a value: fix: ${FIX_EXAMPLE}.`;
-    out.push({ at, value: f.value });
+  for (const f of list) {
+    const at = isObj(f) ? placeOf(f) : undefined;
+    if (!isObj(f) || !at || !String(f[at]).trim()) return FORM;
+    out.push(readFix(f, at));
   }
   return out.length ? out : `Nothing was changed: fix is a list of places and values: ${FIX_EXAMPLE}.`;
 }
 
-/** "spec.pages[1].sections[0].title", "/pages/1/sections/0/title" and "pages.about.html.title" as their parts. */
+/** The value by any name. Taken for a removal, "newValue" instead of "value" took whole sections off a site (E-1418). */
+function readFix(f: Obj, at: string): Fix {
+  const rest = Object.entries(f).filter(([k]) => k !== at), op = rest.find(([k, v]) => OP.test(flat(k)) && typeof v === "string" && OPS.test(v.trim()));
+  const old = rest.find(([k, v]) => /^(?:old|oldvalue|from|was|before|current)$/.test(flat(k)) && typeof v === "string")?.[1] as string | undefined;
+  const fix: Fix = { at: String(f[at]), ...(old !== undefined ? { old } : {}), ...(/^(?:add|insert)$/i.test(String(op?.[1] ?? "").trim()) || f.insert === true ? { insert: true } : {}) };
+  if (/^(?:remove|delete|drop)$/i.test(String(op?.[1] ?? "").trim()) || f.remove === true || f.delete === true) return fix;
+  if ("value" in f) return { ...fix, value: f.value };
+  const beside = rest.filter(([k]) => k !== op?.[0] && !ABOUT.test(flat(k)));
+  if (!beside.length) return fix;
+  const named = beside.filter(([k]) => VALUE.test(flat(k)));
+  return named.length === 1 ? { ...fix, value: named[0]![1] } : { ...fix, beside: Object.fromEntries(beside) };
+}
+
+const TOP = /^(?:name|tagline|description|lang|baseurl|design|contact|headeraction|footer|pages|views|kind|sections)$/;
+/** "spec.pages[1].sections[0].title", "/pages/1/sections/0/title", "pages/1/title" and "pages.about.html.title" as their parts. */
 const partsOf = (at: string): string[] => {
-  const parts = at.trim().startsWith("/") ? at.trim().slice(1).split("/") : at.trim().replace(/^\$\.?/, "").replace(/\[\s*["']?([^\]"']*)["']?\s*\]/g, ".$1").replace(/\.html?(?=\.|$)/gi, "").split(".");
-  const clean = parts.map((p) => p.trim()).filter(Boolean);
-  return clean[0] === "spec" || clean[0] === "site" ? clean.slice(1) : clean;
+  const t = at.trim(), slashes = /^\/|^(?:spec\/|site\/)?(?:pages|views|sections|contact|design|footer|headeraction)\//i.test(t);
+  const parts = (slashes ? t.split("/") : t.replace(/^\$\.?/, "").replace(/\[\s*["']?([^\]"']*)["']?\s*\]/g, ".$1").split(".")).map((p) => p.trim()).filter(Boolean);
+  while (parts.length > 1 && /^(?:spec|site|root)$/i.test(parts[0]!)) parts.shift();
+  // A page by its file: "about.html" is one name, while "html" further down is a field.
+  const page = /^pages$/i.test(parts[0] ?? "") ? 1 : TOP.test(flat(parts[0] ?? "")) ? -1 : 0;
+  if (page >= 0 && parts[page] !== undefined) { if (/^html?$/i.test(parts[page + 1] ?? "")) parts.splice(page + 1, 1); parts[page] = parts[page]!.replace(/\.html?$/i, ""); }
+  return parts;
 };
 const plain = (v: unknown): string => String(v ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const nameOf = (v: unknown): string => (!isObj(v) ? "" : v.slug === "" ? "(home)" : String(v.slug ?? v.type ?? v.title ?? v.name ?? v.label ?? v.q ?? ""));
 /** The entries of a list by the names a person would use for them: a page's slug or title, a section's id, type or title. */
 function byName(list: unknown[], name: string): number[] {
   const want = plain(name), home = /^(?:home|index)$/.test(want);
+  if (list.length && /^(?:last|end)$/.test(want)) return [list.length - 1];
   for (const keys of [["slug", "id"], ["type"], ["title", "name", "label", "q"]]) {
     const hits = list.flatMap((v, i) => (isObj(v) && ((home && v.slug === "") || keys.some((k) => v[k] !== undefined && v[k] !== "" && plain(v[k]) === want)) ? [i] : []));
     if (hits.length) return hits;
@@ -44,49 +80,133 @@ function byName(list: unknown[], name: string): number[] {
 }
 const shown = (list: unknown[]): string => (list.length ? `there are ${list.slice(0, 14).map((v, i) => `${i} ${nameOf(v)}`.trim().slice(0, 40)).join(", ")}` : "the list is empty");
 
-/** The corrected copy, or every correction that names no place; nothing is changed by halves. */
-export function applyFixes(base: unknown, fixes: Fix[]): { value: unknown } | { problems: string[] } {
-  const root = structuredClone(base) as Obj, problems: string[] = [];
-  const added = new Map<unknown[], unknown[]>();
+/** The place in full: a section named without its page, a page named without "pages". A text says which ones it could be. */
+function whole(parts: string[], root: Obj): string[] | string {
+  const first = parts[0];
+  if (first === undefined || !Array.isArray(root.pages) || (Object.hasOwn(root, first) && first !== "sections")) return parts;
+  const pages = root.pages as unknown[];
+  if (/^sections?$/i.test(first)) return pages.length === 1 ? ["pages", "0", ...parts] : `say which page: ${pages.slice(0, 6).map((p, i) => `pages.${i}.${parts.join(".")} ${nameOf(p).startsWith("(") ? nameOf(p) : `(${nameOf(p)})`}`).join(", ")}.`;
+  return !TOP.test(flat(first)) && parts.length > 1 && byName(pages, first).length === 1 ? ["pages", ...parts] : parts;
+}
+
+/** The corrected copy with what the answer has to say about it, or every correction that cannot be made; nothing is changed by halves. */
+export function applyFixes(base: unknown, fixes: Fix[], o: { /** The owner asked for something to go: gone already is as good. */ gone?: boolean } = {}): { value: unknown; notes: string[] } | { problems: string[] } {
+  const root = structuredClone(base) as Obj, problems: string[] = [], notes: string[] = [], ALREADY = "already gone";
+  const missing = (at: string, list: unknown[], removal: boolean): string => (removal && o.gone ? ALREADY : `${at}: there is no such entry; ${shown(list)}.`);
+  /** A contact detail named at a form belongs to the whole site: every page's footer shows it. */
+  const toSite = (contact: Obj): void => { if (Object.keys(contact).length) root.contact = { ...(isObj(root.contact) ? root.contact : {}), ...contact }; };
+  const added = new Map<unknown[], unknown[]>(), between = new Map<unknown[], Array<{ at: number; value: unknown }>>();
   for (const f of fixes) {
-    const parts = partsOf(f.at);
-    let here: unknown = root, bad = parts.length ? "" : `${f.at}: this names no place.`;
+    const parts = whole(partsOf(f.at), root);
+    if (typeof parts === "string") { problems.push(`${f.at}: ${parts}`); continue; }
+    const removal = (f.value === undefined || f.value === null) && f.beside === undefined;
+    let here: unknown = root, bad = parts.length ? "" : `${f.at}: this names no place.`, type = "";
+    const real: string[] = []; // the place with numbers and the schema's own names
     for (let i = 0; i < parts.length && !bad; i++) {
       const part = parts[i]!, last = i === parts.length - 1, at = parts.slice(0, i + 1).join(".");
       let key: string | number = part;
       if (Array.isArray(here)) {
         const list = here, extra = added.get(list) ?? [];
-        if (last && (part === "+" || part === "-" || Number(part) === list.length + extra.length)) { if (f.value === undefined || f.value === null) bad = `${at}: there is nothing here to remove.`; else added.set(list, [...extra, valueFor(f.value, list[0])]); break; }
+        if (last && (part === "+" || part === "-" || Number(part) === list.length + extra.length)) { if (removal) bad = `${at}: there is nothing here to remove.`; else added.set(list, [...extra, opened(f.value ?? f.beside)]); break; }
         if (/^\d+$/.test(part)) key = Number(part);
-        else { const hits = byName(list, part); if (hits.length === 1) key = hits[0]!; else { bad = hits.length ? `${at}: ${hits.length} entries fit that name (${hits.join(", ")}); use the number.` : `${at}: there is no such entry; ${shown(list)}.`; break; } }
-        if (!(key in list) || (list[key] as unknown) === GONE) { bad = `${at}: there is no such entry; ${shown(list.filter((v) => (v as unknown) !== GONE))}.`; break; }
+        else { const hits = part === "-1" ? byName(list, "last") : byName(list, part); if (hits.length === 1) key = hits[0]!; else { bad = hits.length ? `${at}: ${hits.length} entries fit that name (${hits.join(", ")}); use the number.` : missing(at, list, removal && last); break; } }
+        if (!(key in list) || (list[key] as unknown) === GONE) { bad = missing(at, list.filter((v) => (v as unknown) !== GONE), removal && last); break; }
+        if (last && f.insert && !removal) { between.set(list, [...(between.get(list) ?? []), { at: key as number, value: opened(f.value ?? f.beside) }]); break; }
       } else if (!isObj(here) || NEVER.has(part)) { bad = `${at}: there is no such place.`; break; }
+      else if (!Object.hasOwn(here, part)) {
+        if (last && !removal && type === "contact" && real.length === 4) { const { contact } = partInOurWords(real, type, { [part]: f.value ?? f.beside }); if (Object.keys(contact).length) { toSite(contact); break; } }
+        key = Object.keys(here).find((k) => flat(k) === flat(part) && flat(k) !== "") ?? sameField(real, type, part, last ? [f.value ?? f.beside, "x"] : /^(?:\d+|\+|-|first|last)$/.test(parts[i + 1]!) ? [[{ zz: 1 }], { zz: 1 }] : [{ zz: 1 }, [{ zz: 1 }]]);
+      }
       const holder = here as Record<string | number, unknown>;
+      real.push(String(key));
       if (last) {
-        if (f.value !== undefined && f.value !== null) holder[key] = valueFor(f.value, holder[key]);
-        else if (Array.isArray(here)) holder[key] = GONE;
-        else delete holder[key];
+        if (!removal) {
+          const got = placed(f, holder[key], real, type || String((holder[key] as Obj | undefined)?.type ?? ""));
+          if ("bad" in got) { bad = `${at} ${got.bad}`; break; }
+          toSite(got.contact ?? {});
+          if (got.note) notes.push(`${real.join(".")} ${got.note}`);
+          if (got.join) added.set(holder[key] as unknown[], [...(added.get(holder[key] as unknown[]) ?? []), got.value]);
+          else holder[key] = got.value;
+        } else if (Array.isArray(here)) holder[key] = GONE;
+        else if (Object.hasOwn(holder, key)) delete holder[key];
+        else notes.push(`${real.join(".")} was not there, so there was nothing to remove.`);
       } else {
-        if (!Object.hasOwn(holder, key) || holder[key] === null) holder[key] = /^(?:\d+|\+)$/.test(parts[i + 1]!) ? [] : {};
+        if (!Object.hasOwn(holder, key) || holder[key] === null) { if (removal) break; holder[key] = /^(?:\d+|\+)$/.test(parts[i + 1]!) ? [] : {}; }
         here = holder[key];
+        if (isObj(here) && real.length === 4 && real[2] === "sections") type = String(here.type ?? "");
       }
     }
-    if (bad) problems.push(bad);
+    if (bad === ALREADY) notes.push(`${f.at} is gone already.`);
+    else if (bad) problems.push(bad);
   }
   if (problems.length) return { problems };
   const settle = (v: unknown): void => {
-    if (Array.isArray(v)) { const kept = [...v.filter((x) => (x as unknown) !== GONE), ...(added.get(v) ?? [])]; v.splice(0, v.length, ...kept); for (const x of v) settle(x); }
-    else if (isObj(v)) for (const x of Object.values(v)) settle(x);
+    if (Array.isArray(v)) {
+      const put = between.get(v) ?? [], kept = [...v.flatMap((x, i) => [...put.filter((p) => p.at === i).map((p) => p.value), ...((x as unknown) === GONE ? [] : [x])]), ...(added.get(v) ?? [])];
+      v.splice(0, v.length, ...kept);
+      for (const x of v) settle(x);
+    } else if (isObj(v)) for (const x of Object.values(v)) settle(x);
   };
   settle(root);
-  return { value: root };
+  return { value: root, notes };
 }
 
-/** What a place gets. JSON sent as text stands for itself, and a section without its type or a page without its sections changes only the fields it names: neither can stand alone. */
-function valueFor(value: unknown, was: unknown): unknown {
-  let v = value;
-  if (typeof v === "string" && /^\s*[[{]/.test(v) && (typeof was === "object" || was === undefined)) { const r = parseLooseJson(v); if (r.ok && typeof r.value === "object") v = r.value; }
-  if (!isObj(v) || !isObj(was)) return v;
-  const given = v;
-  return ["type", "sections"].some((k) => was[k] !== undefined && given[k] === undefined) ? { ...was, ...given } : given;
+/** The field a name that is not there stands for: "heading" is the title, "subtitle" the hero's text, read as in a whole description. */
+function sameField(at: string[], type: string, part: string, probes: unknown[]): string {
+  for (const value of probes) {
+    if (value === undefined || value === null) continue;
+    const read = partInOurWords(at, type, { [part]: value }).part;
+    const same = Object.keys(read).filter((k) => k !== "type" && k !== part && (typeof value === "object" ? isDeepStrictEqual(read[k], value) : String(read[k]) === String(value).trim()));
+    if (same.length === 1) return same[0]!;
+  }
+  return part;
+}
+
+/** JSON sent as text stands for itself. */
+const opened = (v: unknown): unknown => { if (typeof v !== "string" || !/^\s*[[{]/.test(v)) return v; const r = parseLooseJson(v); return r.ok && typeof r.value === "object" ? r.value : v; };
+
+type Got = { value: unknown; note?: string; join?: boolean; contact?: Obj } | { bad: string };
+/** What the place gets. A whole section, page or record is never lost to a part of one. */
+function placed(f: Fix, was: unknown, at: string[], type: string): Got {
+  const beside = f.beside, only = beside && Object.keys(beside).length === 1 ? Object.values(beside)[0] : undefined;
+  let v: unknown = f.value ?? (only !== undefined && (!isObj(was) || typeof only === "object") ? only : beside);
+  if (typeof was === "object" || was === undefined) v = opened(v);
+  if (typeof was === "string") {
+    if (isObj(v)) { const texts = Object.values(v).filter((x) => typeof x === "string"); if (texts.length === 1 && Object.keys(v).length === 1) return { value: texts[0] }; }
+    // "Wood fired" to "Oak fired" in a longer text: only these words change.
+    if (typeof v === "string" && f.old !== undefined && f.old !== was && f.old.trim() && was.includes(f.old)) return { value: was.replace(f.old, () => v as string) };
+    return { value: v };
+  }
+  if (Array.isArray(was)) {
+    const texts = was.length > 0 && was.every((x) => typeof x === "string");
+    if (Array.isArray(v) || (texts && typeof v === "string") || !was.length) return { value: Array.isArray(v) || texts ? v : [v] };
+    if (!isObj(v) && at.length !== 5) return { bad: `is a list: name the entry you mean, for example ${at.join(".")}.0${nameOf(was[0]).replace(/^\(?(.+?)\)?$/, " ($1)")}, or ${at.join(".")}.+ to add one.` };
+    return { value: v, join: true, note: "is a list: what you sent is added at its end." };
+  }
+  if (!isObj(was)) return { value: v };
+  if (typeof v === "string" && at.length === 1 && (at[0] === "design" || at[0] === "footer")) v = { [at[0] === "design" ? "mood" : "text"]: v };
+  if (typeof v === "string") {
+    const said = v.trim();
+    if (was.type === "html" && /<[a-z]/i.test(said)) return { value: { ...was, html: v } };
+    if (at.length === 1 && at[0] === "contact" && /^(?:owner|research|sample)$/i.test(said)) return { value: { ...was, source: said.toLowerCase() } };
+    if (typeof was.href === "string") return { value: { ...was, [/^(?:[a-z]+:|\/|#|\.)|\.html?(?:#|$)/i.test(said) ? "href" : "label"]: said } };
+    if (typeof was.src === "string" || (at.length === 6 && was.type === undefined)) return { value: v }; // another picture; an entry in one line
+    if (was.type === "text") return { value: { ...was, body: v } };
+    const kind = typeof was.type === "string" ? `is a ${was.type} section` : was.sections !== undefined ? "is a whole page" : "holds several fields";
+    const field = ["title", "name", "text", ...Object.keys(was)].find((k) => typeof was[k] === "string" && k !== "type") ?? "title";
+    return { bad: `${kind}, not a text: name the field, for example ${at.join(".")}.${field}, or remove the place first.` };
+  }
+  if (!isObj(v)) return { bad: "holds several fields: name the one you mean." };
+  const { part: given, contact, left } = partInOurWords(at, type, v), taken = Object.keys(v).filter((k) => (v as Obj)[k] === null);
+  if (was.type !== undefined && v.type !== undefined && given.type !== was.type) return { value: v }; // another type is another section
+  const entry = at.length === 6 && was.type === undefined ? ["name", "title", "q", "quote", "label", "src"].find((k) => was[k] !== undefined) : undefined;
+  if (entry && given[entry] !== undefined && plain(given[entry]) !== plain(was[entry])) return { value: given }; // another name is another entry
+  if (typeof was.src === "string" && given.src !== undefined && given.src !== was.src) return { value: given }; // another picture
+  const all = Object.fromEntries(Object.entries({ ...was, ...given }).filter(([k]) => !taken.includes(k)));
+  const kept = Object.keys(all).filter((k) => given[k] === undefined && !["type", "slug", "sections"].includes(k));
+  const note = [
+    ...(left.length ? [`does not take ${left.join("; ")}.`] : []),
+    ...(kept.length && (v.type !== undefined || at.length === 1) ? [`keeps what you did not name: ${kept.join(", ")}. To take one out, name its place and give no value.`] : []),
+  ].join(" It ");
+  return { value: all, contact, ...(note ? { note } : {}) };
 }

@@ -318,7 +318,7 @@ function section(x: unknown, at: string, found: Found): unknown {
   const main = LISTS[type];
   if (main) {
     if (!Array.isArray(o[main])) {
-      const lists = Object.keys(o).filter((k) => Array.isArray(o[k]) && (o[k] as unknown[]).length > 0);
+      const lists = Object.keys(o).filter((k) => k !== "actions" && Array.isArray(o[k]) && (o[k] as unknown[]).length > 0);
       const from = lists.length === 1 ? lists[0] : lists.find((k) => /^(?:items|entries|list|cards|rows)$/.test(flat(k)) || TYPES[flat(k)] === type);
       if (from !== undefined && o[main] === undefined) { o[main] = o[from]; delete o[from]; }
     }
@@ -401,49 +401,58 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
   return o;
 }
 
-/** Gives every page its file: what its slug says in the builder's form, else what the site's own links and its title say. */
-function slugs(pages: Obj[], name: string): void {
-  const targets = new Set<string>();
+/** A name as people compare it, in any script: "/Über-uns.html" and "Über uns" are the same page. */
+const spoken = (t: string): string => { let s = t; try { s = decodeURIComponent(t); } catch { /* not encoded */ } return s.replace(/[?#].*$/, "").replace(/\.html?$/i, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); };
+/** Gives every page its file: what its slug says in the builder's form, else what the site's own links and its title say. Answers which page every name means. */
+function slugs(pages: Obj[], name: string, changed: string[]): Map<string, Obj> {
+  const targets = new Set<string>(), names = new Map<string, Obj>();
+  const call = (as: unknown, p: Obj): void => { const n = typeof as === "string" ? spoken(as) : ""; if (n && !names.has(n)) names.set(n, p); };
   const walk = (v: unknown): void => { if (Array.isArray(v)) v.forEach(walk); else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if (k === "href" && says(x) && !/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(x)) targets.add(slugOf(x)); else walk(x); } };
   walk(pages);
-  const given = pages.map((p) => (typeof p.slug === "string" ? p.slug === "" ? "" : slugOf(p.slug) : undefined));
+  for (const p of pages) call(p.slug, p);
+  // A slug in another script holds none of the letters a file name takes: the title or the page's number names the file then.
+  const given = pages.map((p) => (typeof p.slug === "string" ? p.slug === "" ? "" : slugOf(p.slug) || (spoken(p.slug) ? undefined : "") : undefined));
   let home = pages.findIndex((p) => p.slug === "");
   if (home < 0) home = given.findIndex((s) => s !== undefined && HOME.test(s));
-  if (home < 0) home = pages.findIndex((p, i) => given[i] === undefined && (i === 0 || HOME.test(slugify(String(p.title ?? "")))));
+  if (home < 0) home = pages.findIndex((p, i) => given[i] === undefined && (i === 0 || HOME.test(slugify(String(p.title ?? "")) || "-")));
+  if (home < 0 && pages.length) { home = 0; changed.push(`pages.0: ${says(pages[0]!.title) ? `"${short(pages[0]!.title)}"` : "the first page"} is the home page (index.html), because no page had the slug "".`); }
   const taken = new Set(given.filter((s, i) => s !== undefined && i !== home));
   pages.forEach((p, i) => {
     if (says(p.title)) p.title = pageTitle(p.title, name, i === home);
     if (i === home) p.slug = "";
     else if (given[i] !== undefined) p.slug = given[i];
-    else if (says(p.title)) {
-      const own = slugify(p.title), words = own.split("-"), linked = [...targets].filter((t) => t && !HOME.test(t) && !taken.has(t));
-      const slug = linked.includes(own) ? own : linked.find((t) => own.startsWith(`${t}-`)) ?? linked.find((t) => words.includes(t)) ?? own;
+    else {
+      const own = slugify(String(p.title ?? "")), words = own.split("-"), linked = [...targets].filter((t) => t && !HOME.test(t) && !taken.has(t));
+      let slug = own ? linked.includes(own) ? own : linked.find((t) => own.startsWith(`${t}-`)) ?? linked.find((t) => words.includes(t)) ?? own : "";
+      if (!slug && spoken(String(p.slug ?? p.title ?? ""))) { slug = `page-${i + 1}`; changed.push(`pages.${i}: "${short(String(p.title ?? p.slug))}" is the file ${slug}.html, as a file name takes only plain Latin letters, digits and dashes. Give the page a slug for another one.`); }
       if (slug) { p.slug = slug; taken.add(slug); }
     }
     if (!says(p.title) && typeof p.slug === "string") p.title = p.slug === "" ? "Home" : p.slug.charAt(0).toUpperCase() + p.slug.slice(1).replace(/-/g, " ");
   });
+  for (const p of pages) call(p.title, p);
+  return names;
 }
 
 /** A link in the builder's form ("/shop" is shop.html, "#contact" the contact section of that page). */
-function linkTo(said: string, pages: Obj[], here: Obj | undefined): string {
+function linkTo(said: string, pages: Obj[], names: Map<string, Obj>, here: Obj | undefined): string {
   const href = said.trim();
   if (/^www\./i.test(href)) return `https://${href}`;
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return href;
   const [file = "", hash] = href.split("#", 2) as [string, string | undefined];
-  const s = slugOf(file.replace(/^(?:\.?\/)+/, ""));
-  const known = file === "" ? here : pages.find((p) => p.slug === s) ?? (HOME.test(s) ? pages.find((p) => p.slug === "") : undefined);
+  const s = slugOf(file.replace(/^(?:\.?\/)+/, "")), home = HOME.test(s) && (s !== "" || !spoken(file));
+  const known = file === "" ? here : (s ? pages.find((p) => p.slug === s) : undefined) ?? (home ? pages.find((p) => p.slug === "") : names.get(spoken(file)));
   if (!known || /\.(?!html?$)[a-z0-9]{2,5}$/i.test(file)) return href; // a file of its own (menu.pdf), or a page that is not there: said by the link check
   const sections = (Array.isArray(known.sections) ? known.sections : []).map((x, i) => ({ s: x as Section, id: isObj(x) && says(x.type) ? sectionId(x as Section, i) : "" }));
   const want = hash ? slugify(hash) : "";
   const anchor = !want ? "" : (sections.find((x) => x.id === hash) ?? sections.find((x) => x.s.type === (TYPES[flat(want)] ?? want)) ?? sections.find((x) => says(x.s.title) && (slugify(x.s.title) === want || slugify(x.s.title).startsWith(`${want}-`))))?.id ?? hash;
   return `${file === "" ? "" : pageFile(String(known.slug))}${anchor ? `#${anchor}` : file === "" ? "#" : ""}`;
 }
-function links(v: unknown, pages: Obj[], here?: Obj): void {
-  if (Array.isArray(v)) { for (const x of v) links(x, pages, here); return; }
+function links(v: unknown, pages: Obj[], names: Map<string, Obj>, here?: Obj): void {
+  if (Array.isArray(v)) { for (const x of v) links(x, pages, names, here); return; }
   if (!isObj(v)) return;
   for (const [k, x] of Object.entries(v)) {
-    if (k === "href" && says(x)) v[k] = linkTo(x, pages, here);
-    else if (k !== "html") links(x, pages, here);
+    if (k === "href" && says(x)) v[k] = linkTo(x, pages, names, here);
+    else if (k !== "html") links(x, pages, names, here);
   }
 }
 
@@ -529,11 +538,41 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   o.pages = o.pages.map((p, i) => page(p, `pages.${i}`, found, sample));
   const pages = (o.pages as unknown[]).filter(isObj);
   if (look) pictures(pages, (src) => look(src, String(o.name ?? "")), found);
-  slugs(pages, String(o.name ?? ""));
-  for (const p of pages) links(p, pages, p);
-  links([o.headerAction, o.footer], pages);
+  const names = slugs(pages, String(o.name ?? ""), found.changed);
+  for (const p of pages) links(p, pages, names, p);
+  links([o.headerAction, o.footer], pages, names);
   if (Object.keys(found.contact).length) { contact(found.contact, found.left); o.contact = found.contact; }
   return o;
+}
+
+/**
+ * A part of a description in the schema's words: what a correction names by another word is the same field (E-1418). `at` is its
+ * place in the description, `type` the type of the section it stands in. Contact details named at a form come back apart, as the site's.
+ */
+export function partInOurWords(at: readonly string[], type: string, given: Obj): { part: Obj; contact: Obj; left: string[] } {
+  const found: Found = { left: [], changed: [], contact: {} }, o = solid(given) as Obj, top = at[0], holds = Object.keys(o).some((k) => Array.isArray(o[k]) && !BUTTONS.test(flat(k)));
+  const back = (part: unknown): { part: Obj; contact: Obj; left: string[] } => ({ part: isObj(part) ? part : o, contact: found.contact, left: [...new Set(found.left)] });
+  /** Read with something in the place that would else be made from the rest: a list from its intro, a page's sections from its text. */
+  const padded = (field: string, value: unknown, read: (x: Obj) => unknown): unknown => {
+    if (o[field] !== undefined || holds) return read(o);
+    const r = read({ ...o, [field]: value });
+    if (isObj(r)) delete r[field];
+    return r;
+  };
+  if (top === undefined) { const all = inOurWords(o, found); found.contact = {}; return back(all); }
+  if (top === "contact") { contact(o, found.left); return back(o); }
+  if (top === "design") return back(design(o, found.left) ?? {});
+  if (top === "footer" && at.length === 1) return back((inOurWords({ footer: o }, found) as Obj).footer);
+  if (top === "headerAction" || top === "footer" || /^(?:actions?|cta)$/.test(at.at(-1) ?? "") || at.at(-2) === "actions") return back(button(o));
+  if (at.at(-1) === "image") return back(picture(o));
+  if (top !== "pages") return back(o);
+  if (at.length === 2) return back(padded("sections", [], (x) => page(x, "", found, false)));
+  if (at.length === 4) { const as = says(o.type) ? TYPES[flat(o.type)] ?? type : type, main = LISTS[as]; return back(main ? padded(main, [{}], (x) => section({ ...x, type: as }, "", found)) : section({ ...o, type: as }, "", found)); }
+  if (at.at(-2) === "fields") return back(field(o) ?? o);
+  if (at.length !== 6) return back(o);
+  const read = item(type, { ...o }) as Obj, name = type === "list" ? "name" : "title";
+  // A name made from the text is no name the correction gave.
+  return back(/^(?:list|features|steps)$/.test(type) && says(read[name]) && !Object.values(o).includes(read[name]) ? padded(name, "x", (x) => item(type, x)) : read);
 }
 
 /** Takes out the fields the schema does not have and says which. */
