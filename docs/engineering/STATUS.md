@@ -28,7 +28,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 
 ## Benchmark baseline (2026-12-13, main a1ed6ad + benchmark; details `docs/benchmark/RESULTS.md`, gates `docs/benchmark/GATES.md`)
 - `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.
-- Live on free keyless models in a container: everyday jobs 15 of 20, playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
+- Live on free keyless models in a container: everyday jobs 15 of 20 (2026-12-22 and 12-23: 14, 11 and 13 of the 18 that can be tested without a key, `docs/evals/everyday-live-2026-12-2*.md`), playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
 
 ## Acceptance tests and capability inventory (2026-12-13, draft PR, mocked only)
 - `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 10 partial (1, 2, 3, 4, 5, 6, 7, 9, 10, 12), 1 pending (15). None is live-verified: the first live runs on the owner's PC (2026-12-13, `docs/evals/live-pc-2026-12-13.md`) gave research PASS, site build FAIL, notification PARTIAL; the defects they showed are fixed (E-880..E-885), no second run yet. `docs/acceptance/RESULTS.md`.
