@@ -18,7 +18,8 @@ import { scanSite } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
 import { applyFixes, readFixes } from "./fix.ts";
 import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
-import { describePlan, formAskedFor, planSite, spaced } from "./kinds.ts";
+import { formsAskedFor } from "./asked-forms.ts";
+import { describePlan, planSite, spaced } from "./kinds.ts";
 import { renderSite } from "./render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
@@ -339,9 +340,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
       const nobody = spec.kind === "site" ? spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)) : [];
-      // The owner asked for a form of their own and the site has only the usual one: said with a correction that works as it stands (E-1416).
-      const forms = spec.kind === "site" ? spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html)) ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, own: x.type === "html" || x.type === "contact" && x.fields !== undefined }] : []))) : [];
-      const asked = theirs ? formAskedFor(theirs.said) : undefined, usual = forms.some((f) => f.own) ? undefined : forms[0];
+      // The owner asked for a form of their own and the site has only the usual one, or lacks one of several: said with a correction
+      // that works as it stands (E-1416).
+      const forms = spec.kind === "site" ? spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html)) ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, next: `pages.${pi}.sections.${p.sections.length}`, words: JSON.stringify(x), own: x.type === "html" || (x.type === "contact" && x.fields !== undefined) }] : []))) : [];
+      const own = forms.filter((f) => f.own), asked = theirs && forms.length ? formsAskedFor(theirs.said) : [], owed = own.length < asked.length ? asked.find((a) => !own.some((f) => a.fits(f.words))) : undefined, usual = forms.find((f) => !f.own);
       const weakest = out.tokens.pairs.filter((p) => p.ratio < p.min);
       ws.record("completed", `Built ${out.pages.length} page(s) of "${spec.name}" into ${dir}/`, { evidence: `${out.files.size} generated files, design mood ${out.tokens.mood}, ${out.tokens.pairs.length} colour pairs checked${weakest.length ? `, ${weakest.length} below AA` : ", all AA"}`, by: "tool" });
       const lines = [
@@ -357,7 +359,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(facts.example ? [`Example business: the owner named none, so every page says that "${spec.name}" is an example. Invent what it needs; take no name, people, story, prices or reviews from a real company's pages. Tell the owner that it needs their real facts.`] : []),
         ...(facts.unsaid.length ? [`Not from the owner: ${facts.unsaid.join("; ")}. Where you made them up, mark the section sample: true or take them out; where you read them on this business's own pages, ask the owner to confirm them.`] : []),
         ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address. Do not invent one; tell the owner.`] : []),
-        ...(asked && usual ? [`The form on ${usual.file} asks for name, email and message only. For the "${asked.name}" they asked for, give it its own questions, for example fix: ${spaced([{ at: `${usual.at}.fields`, value: asked.section.fields }])}`] : []),
+        ...(owed ? [usual ? `The form on ${usual.file} asks for name, email and message only. For the "${owed.name}" they asked for, give it its own questions, for example fix: ${spaced([{ at: `${usual.at}.fields`, value: owed.section.fields }])}` : `The "${owed.name}" form they asked for is not there yet. Add it, for example fix: ${spaced([{ at: own[0]!.next, value: owed.section }])}`] : []),
         ...differently(read),
         ...out.notes,
         spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (site_build with fix alone: only the places that change; or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,

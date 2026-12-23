@@ -11,7 +11,7 @@ import type { Tool, ToolContext } from "../../src/tools/registry.ts";
 import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
 import { Findings } from "../../src/sitebuilder/findings.ts";
 import { byTag, parseHtml } from "../../src/sitebuilder/html.ts";
-import { formAskedFor } from "../../src/sitebuilder/kinds.ts";
+import { formsAskedFor } from "../../src/sitebuilder/asked-forms.ts";
 import { exampleEndpoint } from "../../src/sitebuilder/spec.ts";
 import { siteTools } from "../../src/sitebuilder/tools.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
@@ -108,12 +108,12 @@ test("E-1416: a plan for a request that names a form, and a build whose form ask
 });
 
 test("E-1416: which form a request asks for is read from its words", () => {
-  const named = (request: string) => formAskedFor(request)?.name;
+  const named = (request: string) => formsAskedFor(request)[0]?.name;
   assert.equal(named("a shop page and a wholesale inquiry form for cafes"), "Wholesale inquiry");
   assert.equal(named("Add a table reservation form."), "Table reservation");
   assert.equal(named("let people book a table online"), "Booking request");
   assert.equal(named("a page where cafes can ask for a quote"), "Quote request");
-  assert.ok(formAskedFor("a table reservation form")!.section.fields.some((f) => f.type === "date"));
+  assert.ok(formsAskedFor("a table reservation form")[0]!.section.fields.some((f) => f.type === "date"));
   for (const none of ["a website with a contact form", "a site in the form of a story", "a menu page and an about page", "please fill out the form", "a platform for poems", ""]) assert.equal(named(none), undefined, none);
 });
 
