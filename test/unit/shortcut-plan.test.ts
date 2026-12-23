@@ -185,6 +185,7 @@ test("a description says in one sentence what the person gets, and only what a s
   const says = (text: string, steps: string[], start: unknown = "tap") => shortcutDescription(text, "Split the Bill", new Set(steps), readStart(start) as never);
   assert.deepEqual(says("This shortcut lets you split a bill with friends", ["ask", "math", "show"]), { description: "Split a bill with friends." });
   assert.deepEqual(says("Works out the tip. It also looks great!", ["math", "show"]), { description: "Works out the tip. It also looks great." });
+  assert.deepEqual(says("Opens the page you use every morning", ["open_link"]), { description: "Opens the page you use every morning." }); // the person does that, not the shortcut
   for (const [text, steps, why] of [
     ["Split the Bill", ["show"], /say in one sentence/], ["A useful shortcut", ["show"], /does not say|say in one/], ["Makes your life easier and more", ["show"], /does not say/],
     ["Sends your bill to everyone at the table", ["math", "show"], /sends something, but no step does/], ["Shows your steps every morning", ["show"], /runs by itself, but start is by hand/],
@@ -196,7 +197,7 @@ test("the reply tells the person how to add it, what to answer and how it starts
   const p = readPlan(DRAFTS.find((d) => d.name === "On My Way")!);
   assert.equal(readyCard(p, true), [
     "On My Way: Texts Mom when you will be home.",
-    'Open "On My Way.shortcut" above and tap Add Shortcut.',
+    'Tap the file, then Add Shortcut. (If it opens as a file: Share, then Shortcuts.)',
     'While adding it: 1) answer "What is the address of your home?"; 2) pick Mom for the message "On my way, home in …".',
     'Start it with a tap, or say "Siri, on my way".',
   ].join("\n"));

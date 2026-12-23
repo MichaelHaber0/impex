@@ -48,7 +48,7 @@ export function shortcutDescription(raw: unknown, name: string, used: ReadonlySe
   d = `${d[0]!.toUpperCase()}${d.slice(1)}.`;
   if (d.length > 140) return { problem: `description has ${d.length} characters: one sentence of at most 140 that says what the person gets` };
   if (d.split(" ").length < 4 || /\b(?:does (?:stuff|things|something)|is (?:useful|helpful|handy)|makes (?:your )?life easier|useful shortcut|and more)\b/i.test(d)) return { problem: `description "${d}" does not say what the person gets` };
-  if (/\b(?:automatically|by itself|every (?:day|morning|evening|night|week(?:day|end)?|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i.test(d) && !runsByItself(start)) return { problem: "description says it runs by itself, but start is by hand: set start, or say what it does when it is tapped" };
+  if (/\b(?:automatically|by itself|(?<!\byou (?:\w+ ){1,2})every (?:day|morning|evening|night|week(?:day|end)?|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i.test(d) && !runsByItself(start)) return { problem: "description says it runs by itself, but start is by hand: set start, or say what it does when it is tapped" };
   for (const [says, by, what] of PROMISES) if (says.test(d) && !used.has("other") && !by.some((k) => used.has(k))) return { problem: `description says it ${what}, but no step does` };
   return { description: d };
 }

@@ -1,6 +1,7 @@
 // Says a shortcut in plain words (ADR-0384): the lines to paste into Apple's own builder ("Describe a Shortcut", iOS 27 with
 // Apple Intelligence), and what the person reads when it is ready. Both come from the checked steps, never from the model.
 import { label, onlyRef, refs, type Ref } from "./build.ts";
+import { hostsOf } from "./check.ts";
 import type { Plan } from "./plan.ts";
 import { howToStart, startWords, type Start } from "./starts.ts";
 import { KINDS, type Step, type Words } from "./steps.ts";
@@ -60,9 +61,11 @@ export function describePrompt(plan: Plan): string {
 export function readyCard(plan: Plan, file: boolean): string {
   const lines = [`${plan.name}: ${plan.description}`];
   if (file) {
-    lines.push(`Open ${`"${plan.name}.shortcut"`} above and tap Add Shortcut.`);
+    lines.push("Tap the file, then Add Shortcut. (If it opens as a file: Share, then Shortcuts.)");
     if (plan.asks.length === 1) lines.push(`While adding it, ${plan.asks[0]}.`);
     else if (plan.asks.length) lines.push(`While adding it: ${plan.asks.map((a, i) => `${i + 1}) ${a}`).join("; ")}.`);
   } else lines.push('Open Shortcuts on your iPhone, tap +, choose "Describe a Shortcut" and paste this:', "", describePrompt(plan), "", "That needs an iPhone 15 Pro or newer with Apple Intelligence.");
+  const hosts = hostsOf(plan.steps);
+  if (hosts.length) lines.push(`It loads data from ${hosts.join(" and ")}. Your iPhone asks the first time: allow it.`);
   return [...lines, ...howToStart(plan.start, plan.name), ...plan.limits].join("\n");
 }

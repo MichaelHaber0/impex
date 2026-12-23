@@ -54,7 +54,11 @@ export async function signed(sent: Keyed, name: string, o: SignOptions): Promise
   if (!address.searchParams.has("response")) address.searchParams.set("response", "download");
   const limit = AbortSignal.timeout(o.timeoutMs ?? 25_000);
   // The name reaches the phone as our own file name; the service only sees "Shortcut".
-  const res = await o.fetch(address, { method: "POST", headers: { "content-type": "application/octet-stream", "x-filename": "Shortcut.shortcut", accept: "application/octet-stream" }, body: writePlist(sent), signal: o.signal ? AbortSignal.any([limit, o.signal]) : limit });
+  const signal = o.signal ? AbortSignal.any([limit, o.signal]) : limit;
+  const send = () => o.fetch(address, { method: "POST", headers: { "content-type": "application/octet-stream", "x-filename": "Shortcut.shortcut", accept: "application/octet-stream" }, body: writePlist(sent), signal });
+  // Signing twice does no harm, so a service that stumbles is asked once more.
+  let res = await send().catch((err: unknown) => { if (signal.aborted) throw err; return undefined; });
+  if (!res || res.status >= 500) { await res?.body?.cancel().catch(() => {}); res = await send(); }
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
     throw new Error(res.status === 429 ? "The signing service has had enough requests for now (429)." : `The signing service answered with an error (${res.status}).`);
