@@ -19,7 +19,7 @@ import { quotesMessage } from "../shared/quoted.ts";
 
 export const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 export type Priority = (typeof PRIORITIES)[number];
-export const CATEGORIES = ["mission", "problem", "resolved", "opportunity", "deadline", "monitor", "approval", "progress", "summary", "reminder", "message"] as const;
+export const CATEGORIES = ["mission", "problem", "resolved", "opportunity", "deadline", "monitor", "approval", "progress", "delivery", "summary", "reminder", "message"] as const;
 export type Category = (typeof CATEGORIES)[number];
 export type Outcome = "delivered" | "pending" | "held" | "digest" | "duplicate" | "muted" | "failed";
 export type ChannelState = "accepted" | "delivered" | "read" | "failed";
@@ -336,7 +336,7 @@ export function createCourier(opts: CourierOptions): Courier {
     };
     const body = [
       ...group(["mission", "resolved"], "Finished or fixed"),
-      ...group(["problem", "deadline"], "Needs attention"),
+      ...group(["problem", "deadline", "delivery"], "Needs attention"),
       ...group(["opportunity"], "Opportunities"),
       ...group(["monitor"], "Changes I noticed"),
       ...group(["approval"], "Waiting for you"),

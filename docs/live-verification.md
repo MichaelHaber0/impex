@@ -4,7 +4,7 @@ ADR-0288, issues E-1020..E-1025. Most of the work of the last weeks is **mocked 
 This is the one runbook that finds out, on the owner's PC after a deploy, what really runs. It makes one pass/fail table.
 
 ## Who runs it, and when
-The deploy thread, on the PC (a Remote Control session in `C:\Users\Mikej\OneDrive\Desktop\impex-core`), **after** a deploy the
+The deploy thread, on the PC (a Remote Control session; IMPEX is in `C:\Users\Mikej\Desktop\impex-core`, the folder of that name under OneDrive is an empty leftover), **after** a deploy the
 owner approved, with IMPEX running. It is not part of `npm run check` (it needs a running IMPEX, the network and free models) and it
 never deploys, merges, pays or sends anything to anyone but the owner.
 

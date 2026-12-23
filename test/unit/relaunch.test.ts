@@ -6,11 +6,12 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { relaunch, RETRY_WAITS_MS, type RelaunchDeps, type Started } from "../../src/cli/relaunch.ts";
-import { relaunchNote, type UpdateMarker } from "../../src/self/restart.ts";
+import { realDeps, relaunch, RETRY_WAITS_MS, type RelaunchDeps, type Started } from "../../src/cli/relaunch.ts";
+import { nextPort, relaunchNote, type UpdateMarker } from "../../src/self/restart.ts";
+import { TURNED_AWAY_CODE } from "../../src/shared/stopping.ts";
 
-/** A scripted world: each start either comes up or exits at once; `upAlready` is a copy someone else started. */
-function world(o: { outcomes: Array<"up" | "exits">; restored?: string[]; oldAliveFor?: number; upAlready?: boolean }) {
+/** A scripted world: each start comes up, exits at once, is turned away or hangs; `upAlready` is a copy someone else started. */
+function world(o: { outcomes: Array<"up" | "exits" | "turned away" | "hangs">; restored?: string[]; oldAliveFor?: number; upAlready?: boolean; reused?: boolean }) {
   let oldChecks = 0;
   let up = Boolean(o.upAlready);
   const starts: Started[] = [];
@@ -19,11 +20,12 @@ function world(o: { outcomes: Array<"up" | "exits">; restored?: string[]; oldAli
   const slept: number[] = [];
   const d: RelaunchDeps = {
     alive: () => oldChecks++ < (o.oldAliveFor ?? 0),
+    reused: () => Boolean(o.reused),
     kill: () => {},
     sleep: async (ms) => void slept.push(ms),
     start() {
       const outcome = o.outcomes[starts.length] ?? "exits";
-      const child: Started = { exitCode: outcome === "up" ? null : 1, pid: 1000 + starts.length };
+      const child: Started = { exitCode: { up: null, hangs: null, exits: 1, "turned away": TURNED_AWAY_CODE }[outcome], pid: 1000 + starts.length };
       starts.push(child);
       if (outcome === "up") up = true;
       return child;
@@ -67,6 +69,32 @@ test("when nothing comes up: roll back if there is a change set, and in every ca
   assert.deepEqual(back.marker, { rolledBack: true, restored: ["src/app.ts"] });
 });
 
+test("E-1720: starts turned away for a reason outside the code (a taken port, a wrong setting) do not undo the change", async () => {
+  const away = "turned away" as const;
+  const w = world({ outcomes: [away, away, away, away, "up"], restored: ["src/app.ts"] });
+  let undone = 0;
+  const { restore } = w.d;
+  w.d.restore = () => { undone += 1; return restore(); };
+  assert.equal(await relaunch({ pid: 1 }, w.d), "failed");
+  assert.equal(undone, 0, "older code would be turned away as well");
+  assert.deepEqual(w.marker, { relaunchFailed: true, relaunchTries: 4 }, "the next start hears of it");
+  assert.match(w.lines.join("\n"), /outside the code[\s\S]*restart over: failed$/);
+  for (const other of ["exits", "hangs"] as const) {
+    const mixed = world({ outcomes: [away, away, other, away, "up"], restored: ["src/app.ts"] });
+    assert.equal(await relaunch({ pid: 1 }, mixed.d), "rolled-back", `one of them ${other}: that may be the change`);
+  }
+});
+
+test("E-1723: a restart waits for IMPEX at the port that .env names now, not at the one it had when it began", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-next-port-")), ".env");
+  assert.equal(nextPort({}, file), 7700, "no .env: the port IMPEX takes by itself");
+  fs.writeFileSync(file, "IMPEX_API_TOKEN=x\nIMPEX_API_PORT=7800\n");
+  assert.equal(nextPort({ PATH: "x" }, file), 7800);
+  assert.equal(nextPort({ IMPEX_API_PORT: "7900" }, file), 7900, "a port given from outside counts more, as in every start");
+  fs.writeFileSync(file, Buffer.from("\ufeffIMPEX_API_PORT=7801\r\n", "utf16le"));
+  assert.equal(nextPort({}, file), 7801, "as Windows' editors save it");
+});
+
 test("an old process that will not end is stopped before the new one starts", async () => {
   const w = world({ outcomes: ["up"], oldAliveFor: 1000 });
   let killed = 0;
@@ -74,6 +102,34 @@ test("an old process that will not end is stopped before the new one starts", as
   await relaunch({ pid: 42 }, w.d);
   assert.equal(killed, 1);
   assert.match(w.lines.join("\n"), /old process 42 still running after 30 s/);
+});
+
+test("E-1551: another program that got the old process's number is never stopped", async () => {
+  const w = world({ outcomes: ["up"], oldAliveFor: 1000, reused: true });
+  let killed = 0;
+  w.d.kill = () => void killed++;
+  assert.equal(await relaunch({ pid: 42 }, w.d), "up");
+  assert.equal(killed, 0);
+  assert.match(w.lines.join("\n"), /process 42 is another program by now/);
+  // The real check, on a real program: it began before the restart was asked for (it is the old IMPEX) or after (it is not).
+  const other = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)"], { stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((r) => other.stdout.once("data", r));
+  try {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-reused-"));
+    const job = (at: number | undefined) => ({ pid: other.pid!, ...(at === undefined ? {} : { at: new Date(at).toISOString() }), port: 1, entry: "x", args: [], root: dataDir, dataDir, currentSet: path.join(dataDir, "none"), env: {} });
+    assert.equal(realDeps(job(Date.now())).reused(other.pid!), false);
+    assert.equal(realDeps(job(Date.now() - 10 * 60_000)).reused(other.pid!), true);
+    assert.equal(realDeps(job(undefined)).reused(other.pid!), false, "a job that does not say when: as before");
+  } finally { other.kill("SIGKILL"); }
+});
+
+test("the log of a restart ends with its outcome, whatever it is (the desktop window reads it, E-1553)", async () => {
+  const last = async (w: ReturnType<typeof world>) => { await relaunch({ pid: 1 }, w.d); return w.lines.at(-1); };
+  assert.equal(await last(world({ outcomes: ["up"] })), "restart over: up");
+  assert.equal(await last(world({ outcomes: [], upAlready: true })), "restart over: up");
+  assert.equal(await last(world({ outcomes: [] })), "restart over: failed");
+  assert.equal(await last(world({ outcomes: ["exits", "exits", "exits", "exits", "up"], restored: ["src/app.ts"] })), "restart over: rolled-back");
+  assert.equal(await last(world({ outcomes: [], restored: ["src/app.ts"] })), "restart over: failed");
 });
 
 test("the real helper: the first start dies, the retry comes up, and the program's own output is in data/relaunch-last.log", { timeout: 60_000 }, async () => {

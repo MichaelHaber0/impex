@@ -1,6 +1,7 @@
 // Start with Windows (E-362): IMPEX and the local Ollama come back by themselves after a reboot or a power cut, so the
 // owner never has to open them. A shortcut in the user's Startup folder: no stored password, no elevation, no service,
 // removed by deleting the file (`npm run setup:desktop -- --no-autostart`). Windows only; elsewhere there is nothing to do.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { desktopCommand } from "../desktop/launch.ts";
@@ -56,7 +57,30 @@ export const runShell: RunShell = async (script) => {
 
 export interface AutostartWhere extends Where {
   exists?: (p: string) => boolean;
+  /** Whether a shortcut in the Startup folder ("IMPEX.lnk") is switched off in Task Manager; read from Windows. */
+  switchedOff?: (lnk: string) => boolean;
 }
+
+/** Where Windows keeps what Task Manager's "Startup apps" page says about the shortcuts in the Startup folder. */
+const APPROVED = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder";
+
+/** What `reg query` printed for one shortcut: an odd first byte is off, an even one or no entry at all is on. */
+export function switchedOffIn(regQuery: string): boolean {
+  const first = /REG_BINARY\s+([0-9a-f]{2})/i.exec(regQuery)?.[1];
+  return first !== undefined && Number.parseInt(first, 16) % 2 === 1;
+}
+
+function readSwitchedOff(lnk: string): boolean {
+  if (process.platform !== "win32") return false;
+  try {
+    return switchedOffIn(execFileSync("reg.exe", ["query", `HKCU\\${APPROVED}`, "/v", lnk], { encoding: "utf8", timeout: 5_000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch {
+    return false; // no entry
+  }
+}
+
+/** PowerShell that takes the "off" of Task Manager away. It goes first: PowerShell ends with the outcome of its last step, and with nothing to take away this one fails. */
+const switchOnScript = (lnk: string) => `Remove-ItemProperty -Path ${psQuote(`HKCU:\\${APPROVED}`)} -Name ${psQuote(lnk)} -ErrorAction SilentlyContinue;`;
 
 /** The user's Startup folder (undefined off Windows or when Windows did not say where the user's folder is). */
 export function startupFolder(w: AutostartWhere = {}): string | undefined {
@@ -77,10 +101,13 @@ export function ollamaApp(w: AutostartWhere = {}): string | undefined {
 export interface Autostart {
   /** IMPEX starts when this user signs in to Windows. */
   impex: boolean;
+  /** It is in the Startup folder, but switched off in Task Manager: it does not start (E-1555). */
+  impexOff: boolean;
   /** Ollama is installed (its tray app is found). */
   ollamaInstalled: boolean;
   /** Ollama starts when this user signs in to Windows. */
   ollama: boolean;
+  ollamaOff: boolean;
 }
 
 /** What starts with Windows now. Undefined off Windows. */
@@ -88,22 +115,24 @@ export function autostartState(w: AutostartWhere = {}): Autostart | undefined {
   const dir = startupFolder(w);
   if (!dir) return undefined;
   const has = w.exists ?? fs.existsSync;
-  const ollamaInstalled = Boolean(ollamaApp(w));
-  return { impex: has(path.win32.join(dir, "IMPEX.lnk")), ollamaInstalled, ollama: has(path.win32.join(dir, "Ollama.lnk")) };
+  const off = w.switchedOff ?? readSwitchedOff;
+  const [impexThere, ollamaThere] = [has(path.win32.join(dir, "IMPEX.lnk")), has(path.win32.join(dir, "Ollama.lnk"))];
+  const [impexOff, ollamaOff] = [impexThere && off("IMPEX.lnk"), ollamaThere && off("Ollama.lnk")];
+  return { impex: impexThere && !impexOff, impexOff, ollamaInstalled: Boolean(ollamaApp(w)), ollama: ollamaThere && !ollamaOff, ollamaOff };
 }
 
-/** Put IMPEX into the Startup folder. Returns the shortcut's path. */
+/** Put IMPEX into the Startup folder, switched on. Returns the shortcut's path. */
 export async function enableImpexAutostart(run: RunShell = runShell): Promise<string> {
-  return run(shortcutScript(impexShortcut("Startup")));
+  return run(switchOnScript("IMPEX.lnk") + shortcutScript(impexShortcut("Startup")));
 }
 
-/** Put Ollama's tray app into the Startup folder (minimised). Returns the shortcut's path. */
+/** Put Ollama's tray app into the Startup folder (minimised), switched on. Returns the shortcut's path. */
 export async function enableOllamaAutostart(w: AutostartWhere = {}, run: RunShell = runShell): Promise<string> {
   const exe = ollamaApp(w);
   if (!exe) throw new Error("Ollama's app was not found, so there is nothing to start. Install it from ollama.com first.");
-  return run(shortcutScript({ folder: "Startup", name: "Ollama", file: exe, args: "", style: 7, description: "Ollama (local models for IMPEX)" }));
+  return run(switchOnScript("Ollama.lnk") + shortcutScript({ folder: "Startup", name: "Ollama", file: exe, args: "", style: 7, description: "Ollama (local models for IMPEX)" }));
 }
 
 export async function disableImpexAutostart(run: RunShell = runShell): Promise<void> {
-  await run("Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'IMPEX.lnk') -ErrorAction SilentlyContinue");
+  await run("$lnk=Join-Path ([Environment]::GetFolderPath('Startup')) 'IMPEX.lnk';if(Test-Path $lnk){Remove-Item $lnk}");
 }
