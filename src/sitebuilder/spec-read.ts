@@ -4,7 +4,8 @@
 // builder cannot use is left out and named; a made-up fact is shown as the sample content it is. Refused is only what the
 // model has to settle: unfinished text, unsafe markup, a link to nowhere, a fact with no source on a real address.
 import { fold, ownersWords, type OwnersWords } from "./owner-words.ts";
-import { exampleEndpoint, exampleHost, inventedFact, inventedPhone, nobodysEmail, pageFile, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
+import { tidyMarkup } from "./markup.ts";
+import { exampleEndpoint, exampleHost, inventedFact, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
@@ -407,7 +408,7 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
       delete o[to];
     }
   }
-  if (type === "html") { take(o, "html", "markup code content body", says); if (says(o.html)) { const c = cleaned(o.html); if (c.styles) found.changed.push(`${at}: ${c.styles} style attribute${c.styles > 1 ? "s" : ""} taken out (the site's security policy blocks inline styles; use classes and assets/custom.css).`); o.html = c.html; } }
+  if (type === "html") { take(o, "html", "markup code content body", says); if (says(o.html)) o.html = tidied(o.html, at, found); }
   if (type === "text") for (const k of Object.keys(o)) if (/^(?:bullets|points|items|list)$/.test(flat(k)) && Array.isArray(o[k]) && (o[k] as unknown[]).every(says)) { o.body = [o.body, (o[k] as string[]).map((l) => `- ${l.trim()}`).join("\n")].filter(says).join("\n\n"); delete o[k]; }
   // The main button of a call to action stays the main one, wherever it was written; a text with a body keeps the line above it.
   const lead = type === "cta" && isObj(o.action) ? [button(o.action)] : [], above = type === "text" && says(o.body) && says(o.intro) ? o.intro : undefined;
@@ -501,15 +502,11 @@ function apart(x: unknown): unknown[] {
   });
 }
 
-/** Markup without the builder's own marks and without inline styles, which the site's security policy ignores anyway. */
-function cleaned(html: string): { html: string; styles: number } {
-  let styles = 0;
-  const out = html.replace(/<[a-zA-Z](?:"[^"]*"|'[^']*'|[^'"<>])*>/g, (tag) => tag.replace(/\s+([^\s"'<>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g, (all, name: string) => {
-    if (/^data-impex-/i.test(name)) return "";
-    if (/^style$/i.test(name)) { styles++; return ""; }
-    return all;
-  }));
-  return { html: out, styles };
+/** Markup as the part of a page it is, without the builder's own marks and without inline styles, which the security policy ignores. */
+function tidied(html: string, at: string, found: Found): string {
+  const t = tidyMarkup(html);
+  if (t.notes.length) found.changed.push(`${at}: the markup is read so: ${t.notes.join("; ")}.`);
+  return t.html;
 }
 
 /** Completes every picture from the file it names. One the site folder does not hold cannot be shown: it is left out and named. */
@@ -679,9 +676,10 @@ function contact(o: Obj, left: string[]): void {
   take(o, "email", "mail emailaddress", says); take(o, "phone", "telephone tel phonenumber mobile"); take(o, "address", "location streetaddress"); take(o, "hours", "openinghours businesshours times");
   take(o, "formEndpoint", "endpoint formurl formaction", says); take(o, "source", "origin", says); take(o, "sourceUrl", "url", says);
   if (says(o.formEndpoint)) {
-    const to = o.formEndpoint.trim(), mail = /^mailto:([^?]+)/i.exec(to)?.[1];
+    const to = o.formEndpoint.trim().split(/\s/)[0]!, mail = /^mailto:([^?]+)/i.exec(to)?.[1];
     if (mail) { if (o.email === undefined) o.email = mail; else if (o.email !== mail) left.push(elsewhere(mail, String(o.email))); delete o.formEndpoint; }
-    else if (exampleEndpoint(to) || !/^https:/i.test(to)) { left.push(`contact.formEndpoint "${short(to, 80)}" (${/^https:/i.test(to) ? "it looks made up: only an address the owner has set up at a form service receives anything" : "it takes an https address"})`); delete o.formEndpoint; }
+    else if (exampleEndpoint(to) || !plainAddress(to)) { left.push(`contact.formEndpoint "${short(to, 80)}" (${plainAddress(to) ? "it looks made up: only an address the owner has set up at a form service receives anything" : "it takes one plain https address"})`); delete o.formEndpoint; }
+    else o.formEndpoint = to;
   }
   if (yes(o.sample) === true && o.source === undefined) o.source = "sample";
   drop(o, "sample");
@@ -706,8 +704,8 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   if (says(o.lang)) { const [a = "", ...b] = o.lang.trim().split(/[_-]/), lang = [a.toLowerCase(), ...b].join("-"); if (/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(lang)) o.lang = lang; else { found.left.push(`lang "${short(o.lang, 30)}" (it takes a code like en or de)`); delete o.lang; } }
   take(o, "baseUrl", "url siteurl domain website", says);
   if (says(o.baseUrl)) {
-    const url = /^https?:\/\//i.test(o.baseUrl) ? o.baseUrl.replace(/^http:/i, "https:") : `https://${o.baseUrl.trim()}`;
-    if (!URL.canParse(url) || !/\.[a-z]{2,}$/i.test(new URL(url).hostname) || exampleHost(new URL(url).hostname)) { found.left.push(`baseUrl "${short(o.baseUrl)}" (it takes the site's real address, once it is known)`); delete o.baseUrl; } else o.baseUrl = url;
+    const given = o.baseUrl.trim().split(/\s/)[0]!, url = /^https?:\/\//i.test(given) ? given.replace(/^http:/i, "https:") : `https://${given}`;
+    if (!plainAddress(url) || !/\.[a-z]{2,}$/i.test(new URL(url).hostname) || exampleHost(new URL(url).hostname)) { found.left.push(`baseUrl "${short(o.baseUrl)}" (it takes the site's real address, once it is known)`); delete o.baseUrl; } else o.baseUrl = new URL(url).href;
   }
   take(o, "design", "theme style branding look");
   if (o.design !== undefined) { const d = design(o.design, found.left); if (d) o.design = d; else delete o.design; }
@@ -729,7 +727,7 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   sampled(o);
   const sample = yes(o.sample) ?? false;
   delete o.sample;
-  if (o.kind === "app") { if (Array.isArray(o.views)) o.views = o.views.map((v) => { if (!isObj(v)) return v; const w = { ...v }; take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says); const s = slugOf(String(w.slug ?? w.title ?? "")); if (s) w.slug = s; if (says(w.html)) w.html = cleaned(w.html).html; return w; }); return o; }
+  if (o.kind === "app") { if (Array.isArray(o.views)) o.views = o.views.map((v, i) => { if (!isObj(v)) return v; const w = { ...v }; take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says); const s = slugOf(String(w.slug ?? w.title ?? "")); if (s) w.slug = s; if (says(w.html)) w.html = tidied(w.html, `views.${i}`, found); return w; }); return o; }
   if (isObj(o.pages)) o.pages = Object.entries(o.pages).map(([slug, p]) => (isObj(p) ? { slug, ...p } : p));
   if (o.pages === undefined && Array.isArray(o.sections)) { o.pages = [{ slug: "", title: "Home", sections: o.sections }]; delete o.sections; }
   if (!Array.isArray(o.pages)) return o;

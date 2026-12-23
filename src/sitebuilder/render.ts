@@ -4,7 +4,7 @@
 // gives the same files (the year comes from `now`).
 import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
 import type { Credit } from "./images.ts";
-import { hasForm, pageFile, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
+import { hasForm, markupTargets, pageFile, plainAddress, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
 
 export interface Rendered {
   /** Every generated file, by path inside the site folder. They are rewritten on every build. */
@@ -310,7 +310,11 @@ function favicon(spec: Spec, t: Tokens): string {
 export function headersFile(spec: Spec): string {
   const form = new Set<string>(["'self'"]);
   if (spec.contact?.email || (spec.kind === "site" && spec.pages.some((p) => p.sections.some((x) => unconnected(spec, x))))) form.add("mailto:");
-  if (spec.contact?.formEndpoint) form.add(new URL(spec.contact.formEndpoint).origin);
+  // The forms in the site's own markup, too: a header that lacks their address blocks them (E-1413).
+  for (const to of [spec.contact?.formEndpoint, ...markupTargets(spec).map((t) => t.to)]) {
+    if (to && plainAddress(to)) form.add(new URL(to).origin);
+    else if (to && /^mailto:/i.test(to)) form.add("mailto:");
+  }
   const csp = `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'self'; form-action ${[...form].join(" ")}; frame-ancestors 'none'; object-src 'none'`;
   return `/*\n  Content-Security-Policy: ${csp}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n  X-Frame-Options: DENY\n`;
 }

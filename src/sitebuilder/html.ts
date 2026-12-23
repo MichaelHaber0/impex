@@ -5,7 +5,7 @@ export interface El { tag: string; attrs: Record<string, string>; children: Arra
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 const RAW = new Set(["script", "style", "textarea", "title"]);
 // An opening tag that ends another still open: <li> after <li>, and so on.
-const CLOSES: Record<string, string[]> = { li: ["li"], p: ["p"], option: ["option"], tr: ["tr", "td", "th"], td: ["td", "th"], th: ["td", "th"], dt: ["dt", "dd"], dd: ["dt", "dd"], thead: ["tbody"], tbody: ["thead", "tbody"] };
+export const CLOSES: Record<string, string[]> = { li: ["li"], p: ["p"], option: ["option"], tr: ["tr", "td", "th"], td: ["td", "th"], th: ["td", "th"], dt: ["dt", "dd"], dd: ["dt", "dd"], thead: ["tbody"], tbody: ["thead", "tbody"] };
 
 const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", copy: "©", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”" };
 export function decode(s: string): string {

@@ -25,7 +25,7 @@ import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
 import { readSpec, type Held, type Reading } from "./spec-read.ts";
-import { featuresOf, hasForm, lostFeatures, pageFile, sectionFields, specProblems, unconnected, type Features, type Spec } from "./spec.ts";
+import { featuresOf, hasForm, lostFeatures, markupTargets, pageFile, reachesNobody, sectionFields, specProblems, unconnected, type Features, type Spec } from "./spec.ts";
 
 export const SITE_GROUP = "site";
 export const SITE_DESCRIPTION = "website and web app builder";
@@ -339,7 +339,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (i.removed) rememberFlows(ws, dir, rememberedFlows(ws, dir).map((f) => ({ ...f, passed: false })));
       if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
-      const nobody = spec.kind === "site" ? spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)) : [];
+      const loose = spec.kind === "site" ? markupTargets(spec).filter((t) => reachesNobody(t.to)).map((t) => t.file) : [];
+      const nobody = spec.kind === "site" ? [...new Set([...spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)), ...loose])] : [];
       // The owner asked for a form of their own and the site has only the usual one, or lacks one of several: said with a correction
       // that works as it stands (E-1416).
       const forms = spec.kind === "site" ? spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html)) ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, next: `pages.${pi}.sections.${p.sections.length}`, words: JSON.stringify(x), own: x.type === "html" || (x.type === "contact" && x.fields !== undefined) }] : []))) : [];
@@ -358,7 +359,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(out.sample.length ? [`Sample content on: ${[...out.sample.slice(0, 15), ...(out.sample.length > 15 ? [`${out.sample.length - 15} more places`] : [])].join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
         ...(facts.example ? [`Example business: the owner named none, so every page says that "${spec.name}" is an example. Invent what it needs; take no name, people, story, prices or reviews from a real company's pages. Tell the owner that it needs their real facts.`] : []),
         ...(facts.unsaid.length ? [`Not from the owner: ${facts.unsaid.join("; ")}. Where you made them up, mark the section sample: true or take them out; where you read them on this business's own pages, ask the owner to confirm them.`] : []),
-        ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address. Do not invent one; tell the owner.`] : []),
+        ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address${loose.length ? " (a form in your own markup needs it as its action; the form of a contact section does this by itself)" : ""}. Do not invent one; tell the owner.`] : []),
         ...(owed ? [usual ? `The form on ${usual.file} asks for name, email and message only. For the "${owed.name}" they asked for, give it its own questions, for example fix: ${spaced([{ at: `${usual.at}.fields`, value: owed.section.fields }])}` : `The "${owed.name}" form they asked for is not there yet. Add it, for example fix: ${spaced([{ at: own[0]!.next, value: owed.section }])}`] : []),
         ...differently(read),
         ...out.notes,

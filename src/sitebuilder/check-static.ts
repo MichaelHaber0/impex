@@ -254,7 +254,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       // The page's main form is the one with the most fields, not a newsletter box above it.
       if (!isSearch && fields.length > (mostFields.get(page) ?? 0)) { const flow = formFlow(doc, f, page); if (flow) { flowFor.set(page, flow); mostFields.set(page, fields.length); } }
       const action = f.attrs.action;
-      if ((action === undefined || action === "" || action === "#") && !isApp) here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
+      if ((action === undefined || action === "" || action === "#") && !isApp && f.attrs.method?.toLowerCase() !== "dialog") here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
       // Where the message goes (E-1413): a made-up address loses it, and a real-looking one is only as good as its owner says.
       const mail = /^mailto:([^?]*)/i.exec(action ?? "")?.[1], posts = /^https?:/i.test(action ?? "");
       let marked = false;

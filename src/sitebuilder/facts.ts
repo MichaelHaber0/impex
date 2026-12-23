@@ -5,7 +5,7 @@
 // they stand. A miss is possible (a claim without a number or a name); what is listed is only what the owner's words lack.
 import { aboutHours, EMAIL, fold, HOURS, MAGNITUDE, minutesOf, NUMBER, ownersWords, phonesIn, TIME, typings, type OwnersWords } from "./owner-words.ts";
 import { isPlainWord } from "./picture-words.ts";
-import type { Section, Spec } from "./spec.ts";
+import { mailOf, markupTargets, reachesNobody, type Section, type Spec } from "./spec.ts";
 
 /** What the owner is known to have said: `said` in this task, `noted` in what IMPEX keeps about them. */
 export interface OwnerWords { said: string; noted?: string }
@@ -161,15 +161,27 @@ function unsaidIn(s: Section, o: OwnersWords, people: boolean): string[] {
   return [...out, ...[...texts(rest)].flatMap((t) => claims(t, o, people))];
 }
 
+/** Where the forms send what a visitor types, when the owner's words hold no such address: their visitors' messages would go to a stranger (E-1413). */
+function strangeForms(spec: Spec, o: OwnersWords): string[] {
+  const k = spec.contact, all = [...(k?.formEndpoint ? [k.formEndpoint] : []), ...markupTargets(spec).map((t) => t.to)].filter((to) => !reachesNobody(to));
+  const strange = all.flatMap((to) => {
+    const mail = mailOf(to), address = to.replace(/^https?:\/\//i, ""), id = address.split(/[/?#]/).filter(Boolean).at(-1) ?? "";
+    if (mail) return mail === k?.email || o.email(mail) ? [] : [mail];
+    return address === to || o.has(address) || (id.length > 5 && !isPlainWord(id) && o.has(id)) ? [] : [to];
+  });
+  return [...new Set(strange)].slice(0, 3).map((x) => `the form's address ${x}`);
+}
+
 const PER_PAGE = 6, IN_ALL = 18;
 
 export function ownerFacts(spec: Spec, owner: OwnerWords): OwnerFacts {
-  if (spec.kind !== "site") return { example: false, named: false, unsaid: [] };
-  const all = `${owner.said}\n${owner.noted ?? ""}`, known = ownersWords(all), k = spec.contact, theirs = isTheirs(spec.name, owner);
+  const all = `${owner.said}\n${owner.noted ?? ""}`, known = ownersWords(all), forms = strangeForms(spec, known), k = spec.contact;
+  if (spec.kind !== "site") return { example: false, named: false, unsaid: forms };
+  const theirs = isTheirs(spec.name, owner);
   // Details said to be the owner's, or read on a page, belong to a real business: then its name is a fact to confirm, not an example.
   const vouched = k !== undefined && (k.source === "owner" || k.source === "research");
   const details = vouched ? [k.email, k.phone, k.address, ...(k.hours ?? [])].filter((v): v is string => Boolean(v)) : [];
-  if (theirs === false && !details.length) return { example: true, named: false, unsaid: [] };
+  if (theirs === false && !details.length) return { example: true, named: false, unsaid: forms };
   const unknown = details.filter((v) => !(v === k!.phone ? known.phone(v) : v === k!.email ? known.email(v) : v === k!.address ? known.address(v) : known.hours(v)));
   // What the contact details hold is judged there, not again in every text that repeats it. The site's own name is, too.
   const o = ownersWords([all, spec.name, ...details].join("\n")), people = !/^(?:de|lb)\b/i.test(spec.lang);
@@ -185,6 +197,7 @@ export function ownerFacts(spec: Spec, owner: OwnerWords): OwnerFacts {
   const unsaid = [
     ...(theirs ? [] : [`the name "${spec.name}"`]),
     ...(unknown.length ? [`contact details (${unknown.slice(0, 4).join(", ")}${k!.source === "research" && k!.sourceUrl ? `, read on ${new URL(k!.sourceUrl).hostname}` : ""})`] : []),
+    ...forms,
     ...list("Every page", [spec.tagline, spec.description, spec.footer?.text].flatMap((t) => (t ? claims(t, o, people) : []))),
     ...spec.pages.flatMap((p) => list(p.title, [...claims(p.title, o, people), ...claims(p.description ?? "", o, people), ...p.sections.filter((s) => !s.sample).flatMap((s) => unsaidIn(s, o, people))])),
   ];

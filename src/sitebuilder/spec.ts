@@ -3,6 +3,7 @@
 // spec is checked before anything is written: placeholder text, unknown links, bad addresses and pictures without alt
 // text come back as plain errors the model fixes, so they never reach a page.
 import { z } from "zod";
+import { attributesIn, formTargets } from "./markup.ts";
 import { ownersWords, type OwnersWords } from "./owner-words.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -94,12 +95,20 @@ export const pageSchema = z.object({
 }).strict();
 export type Page = z.infer<typeof pageSchema>;
 
+/** One plain https address: it goes into a security header, a robots file and a form, where a blank, a quote or a ";" would start something else. */
+export function plainAddress(address: string): boolean {
+  if (/[\s\u0000-\u0020\u007f-\u00a0"'`<>\\]/.test(address) || !URL.canParse(address)) return false;
+  const u = new URL(address);
+  return u.protocol === "https:" && /^[a-z0-9.-]+$/.test(u.hostname) && !u.username && !u.password;
+}
+const PLAIN_ADDRESS = "one plain https:// address, without blanks, quotes or a password";
+
 const contactSchema = z.object({
   email: z.string().email().max(120).optional(),
   phone: text(80).optional(),
   address: text(300).optional(),
   hours: z.array(text(160)).max(30).optional(),
-  formEndpoint: z.string().url().startsWith("https://").max(300).optional().describe("An https address that receives the form (a free form service the owner has set up). Without it the form opens the visitor's email program."),
+  formEndpoint: z.string().max(300).refine(plainAddress, PLAIN_ADDRESS).optional().describe("An https address that receives the form (a free form service the owner has set up). Without it the form opens the visitor's email program."),
   source: z.enum(["owner", "research", "sample"]).optional().describe("Where the email, phone, address and hours come from (required when any is given): owner = the owner wrote them in the request; research = found on the business's own real page (give sourceUrl); sample = you made them up as an example (the site then shows a Sample content notice and is not publish-ready; a sample email must be on example.com). Never invent facts and call them the owner's."),
   sourceUrl: z.string().url().startsWith("https://").max(300).optional().describe("The page the details were read from, when source is research."),
 }).strict();
@@ -109,7 +118,7 @@ const common = {
   tagline: text(400).optional(),
   description: text(1000).optional(),
   lang: z.string().regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/).default("en"),
-  baseUrl: z.string().url().startsWith("https://").max(200).optional().describe("The final address, when it is known: enables canonical links, the sitemap and social tags."),
+  baseUrl: z.string().max(200).refine(plainAddress, PLAIN_ADDRESS).optional().describe("The final address, when it is known: enables canonical links, the sitemap and social tags."),
   design: designSchema.optional(),
   contact: contactSchema.optional(),
   footer: z.object({
@@ -220,14 +229,15 @@ export const scriptUrl = (raw: string): boolean => /^(?:javascript|vbscript|live
 export function htmlProblem(html: string): string | undefined {
   if (/<\s*script\b/i.test(html)) return "may not hold <script> (the security policy blocks it). Put code in assets/main.js.";
   if (/<\s*style\b/i.test(html)) return "may not hold a <style> element (the security policy blocks it). Use classes and assets/custom.css.";
-  if (/[\s"'\/]style\s*=/i.test(html)) return "may not hold style attributes (the security policy blocks them). Use classes and assets/custom.css.";
-  if (/[\s"'\/]on[a-z]+\s*=/i.test(html)) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
-  if (/[\s"'\/]data-impex-/i.test(html)) return "may not use data-impex-* attributes (they mark what the builder generated).";
-  if (/<\s*(?:iframe|object|embed|base|frame)\b|http-equiv/i.test(html)) return "may not hold iframe, object, embed, base or meta refresh elements.";
-  const attr = /(?<![^\s"'<>\/=])([^\s"'<>\/=]{1,100})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-  for (let m: RegExpExecArray | null; (m = attr.exec(html));) {
-    const v = m[2] ?? m[3] ?? m[4] ?? "";
-    if (/^(?:href|src|action|formaction|xlink:href|poster|data|srcdoc|background|cite|ping)$/i.test(m[1]!) && scriptUrl(v)) return `may not hold javascript: links (found in ${m[1]}, also when written with character references or spaces). Use a real address or a button with code in assets/main.js.`;
+  const attrs = attributesIn(html), set = attrs.filter((a) => a.value !== undefined);
+  if (set.some((a) => a.name === "style")) return "may not hold style attributes (the security policy blocks them). Use classes and assets/custom.css.";
+  if (set.some((a) => /^on[a-z]+$/.test(a.name))) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
+  if (attrs.some((a) => a.name.startsWith("data-impex-"))) return "may not use data-impex-* attributes (they mark what the builder generated).";
+  if (/<\s*(?:iframe|object|embed|base|frame)\b/i.test(html) || attrs.some((a) => a.name === "http-equiv")) return "may not hold iframe, object, embed, base or meta refresh elements.";
+  for (const { name, value = "" } of set) {
+    // An animation in a drawing sets an address, too: values="#;javascript:...".
+    const addresses = /^(?:href|src|action|formaction|xlink:href|poster|data|srcdoc|background|cite|ping)$/.test(name) ? [value] : /^(?:values|to|from|by)$/.test(name) ? urlAsBrowserReads(value).split(";").slice(0, 200) : [];
+    if (addresses.some(scriptUrl)) return `may not hold javascript: links (found in ${name}, also when written with character references or spaces). Use a real address or a button with code in assets/main.js.`;
   }
   return undefined;
 }
@@ -249,6 +259,11 @@ export function exampleEndpoint(address: string): boolean {
 }
 
 export const hasForm = (s: Section): boolean => s.type === "contact" && s.form !== false;
+/** Where the forms in a page's or view's own markup send to. */
+export const markupTargets = (spec: Spec): Array<{ file: string; to: string }> => (spec.kind === "app" ? spec.views.flatMap((v) => formTargets(v.html).map((to) => ({ file: "index.html", to }))) : spec.pages.flatMap((p) => p.sections.flatMap((s) => (s.type === "html" ? formTargets(s.html).map((to) => ({ file: pageFile(p.slug), to })) : []))));
+/** An address that reaches nobody: none, or a made-up one (E-1413). */
+export const reachesNobody = (to: string): boolean => to === "" || (/^mailto:/i.test(to) ? nobodysEmail(mailOf(to)) : /^https?:/i.test(to) && exampleEndpoint(to));
+export const mailOf = (to: string): string => /^mailto:([^?]*)/i.exec(to)?.[1] ?? "";
 /** A form with no address, or only an example one: built and marked as an example, it reaches nobody. */
 export const unconnected = (spec: Spec, s: Section): boolean => hasForm(s) && !spec.contact?.formEndpoint && (!spec.contact?.email || spec.contact.source === "sample");
 
