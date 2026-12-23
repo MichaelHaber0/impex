@@ -56,13 +56,14 @@ decide alone, read the evidence. `SKIP`: not run, with the reason. Only PASS cou
 - **The phone**: `accepted` by a channel is the channel taking the message, not the phone showing it. The notification row says so;
   the owner confirms the buzz. The iMessage progress words (E-626), the `/halt` words and the owner's-PC-from-iMessage path (E-353)
   need a text from the paired iPhone and are not in this table.
-- **Groq's small-window form** (ADR-0282, E-420): `usage.jsonl` `sent.form` is not on `main` yet, so the row checks the key, the call
-  and the private route, not that a mail step fits Groq's 8,000 tokens a minute.
+- **Groq's small-window form** (ADR-0282, E-420): the row checks the key, the call and the private route, not that a mail step fits
+  Groq's 8,000 tokens a minute. `usage.jsonl` now records the form sent (`sent.form`); one mail request on the PC shows it (E-1022).
 - **E-733** (a live site build on free models with the fixed `main`): the website row is that run, once; one pass is not a rate.
-- A model that answers well once says nothing about the next hundred runs; each live row is one sample.
+- A model that answers well once says nothing about the next hundred runs; each live row is one sample. An acceptance test's `live`
+  may say `verified` only after passes on three different days (`passedOn`; `npm test` checks it, E-1021).
 - The server's iMessage line and the public/pilot lines are not reachable from the PC; this table is the PC only.
-- `scripts/live-verify.ps1` is a thin wrapper that was written without a PowerShell to run it in; `npm run live:verify` is the tested
-  entry (a stub-IMPEX test runs the whole table in `npm test`).
+- `scripts/live-verify.ps1` is a thin wrapper around `npm run live:verify`; the Windows check runs it in Windows PowerShell with two
+  setup rows (E-1025), and a stub-IMPEX test runs the whole table on every system.
 - What the mocked tests prove about this runner itself: `test/unit/live-verify.test.ts` (20 tests: each row's pass and fail cases, the
   2026-12-13 defects as fixtures, a stub IMPEX end to end). They do not prove the PC passes.
 

@@ -57,10 +57,16 @@ const caseIds = new Set([...NATIVE_CASES.map((c) => c.id), ...LIVE_CASES.map((c)
 const scripts = (): Record<string, string> => (read<{ scripts: Record<string, string> }>("package.json")).scripts;
 const exists = (p: string): boolean => fs.existsSync(path.join(root, p));
 
+/** What was recorded for a live case. `passedOn`: the days (YYYY-MM-DD) it passed. */
+export interface LiveOutcome { pass: boolean; passedOn?: string[] }
+/** One good run on a pool of free models that refuses most calls is a sample, not a rate (E-1021). */
+const VERIFIED_DAYS = 3;
+const daysPassed = (o: LiveOutcome | undefined): number => new Set((o?.passedOn ?? []).filter((d) => /^20\d\d-\d\d-\d\d$/.test(d))).size;
+
 /** The recorded live outcome of a live case: the record only counts for what it names. */
-export function liveRecord(): Record<string, { pass: boolean }> {
+export function liveRecord(): Record<string, LiveOutcome> {
   const f = path.join(root, "docs/benchmark/live-results.json");
-  return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, "utf8")) as { cases: Record<string, { pass: boolean }> }).cases : {};
+  return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, "utf8")) as { cases: Record<string, LiveOutcome> }).cases : {};
 }
 
 function checkRefs(label: string, c: { cases?: string[]; suites?: string[]; units?: string[]; live?: string[] }, out: string[]): void {
@@ -70,9 +76,8 @@ function checkRefs(label: string, c: { cases?: string[]; suites?: string[]; unit
   for (const u of c.units ?? []) if (!exists(u)) out.push(`${label}: no file ${u}`);
 }
 
-export function validateTests(tests: AcceptanceTest[]): string[] {
+export function validateTests(tests: AcceptanceTest[], rec: Record<string, LiveOutcome> = liveRecord()): string[] {
   const out: string[] = [];
-  const rec = liveRecord();
   if (tests.length !== 15 || tests.some((t, i) => t.id !== i + 1)) out.push("the manifest must hold the owner's 15 tests, numbered 1 to 15 in order");
   for (const t of tests) {
     const l = `test ${t.id} (${t.name})`;
@@ -87,6 +92,7 @@ export function validateTests(tests: AcceptanceTest[]): string[] {
     if (t.status === "passing-mocked" && !t.cases.length) out.push(`${l}: passing-mocked needs at least one benchmark case that runs under npm run acceptance`);
     const done = t.liveCases.map((id) => rec[id]);
     if (t.live === "verified" && (!t.liveCases.length || done.some((d) => !d?.pass))) out.push(`${l}: live is "verified" but not every live case has a recorded pass`);
+    else if (t.live === "verified" && done.some((d) => daysPassed(d) < VERIFIED_DAYS)) out.push(`${l}: live is "verified", but that needs every live case to have passed on three different days (\`passedOn\`); until then it is "partial"`);
     if (t.live === "failed" && !done.some((d) => d && !d.pass)) out.push(`${l}: live is "failed" but no live case has a recorded failure`);
     if (t.live === "not-run" && done.some((d) => d?.pass)) out.push(`${l}: live is "not-run" but a live case has a recorded pass; say "partial" or "verified"`);
   }

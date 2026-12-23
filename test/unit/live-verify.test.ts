@@ -3,6 +3,7 @@
 // step lists. These are MOCKED tests of the runner itself; they prove the table reports what it is given, not that the PC passes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -457,4 +458,18 @@ test("run: with nothing running the live tests are SKIP with the reason, not a h
   assert.match(out, /^FAIL +health +\d+ s +http:\/\/127\.0\.0\.1:9\/health did not answer/m);
   assert.match(out, /^SKIP +live: one-shot website +\d+ s +IMPEX is not answering/m);
   assert.equal(code, 1);
+});
+
+test("live-verify.ps1 prints the same table in Windows PowerShell and hands back its exit code (E-1025)", { skip: process.platform === "win32" ? false : "needs Windows PowerShell" }, (t) => {
+  const run = (...args: string[]) => {
+    const r = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\live-verify.ps1", ...args], { encoding: "utf8", timeout: 100_000 });
+    t.diagnostic(`exit ${r.status}: ${r.stdout.trim().split(/\r?\n/).slice(-3).join(" / ")}`);
+    return r;
+  };
+  const good = run("-Only", "node-version");
+  assert.match(good.stdout, /^PASS +node-version/m, good.stderr);
+  assert.equal(good.status, 0);
+  const bad = run("-Only", "node-version,health", "-Url", "http://127.0.0.1:9", "-LimitMin", "30");
+  assert.match(bad.stdout, /^FAIL +health/m, bad.stderr);
+  assert.equal(bad.status, 1);
 });
