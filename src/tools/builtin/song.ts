@@ -27,6 +27,8 @@ const OTHERS = 3;
 const QUOTED = 6;
 /** Replies about songs that are remembered in a conversation: what they quoted may be quoted again. */
 const TOLD = 12;
+/** Songs of a conversation whose quoted lines are counted. */
+const COUNTED = 50;
 /** Conversations whose song is remembered. Each holds a few lyrics texts, and the public line has 180 MB for everything. */
 const REMEMBERED = 100;
 
@@ -48,6 +50,8 @@ export interface SongPlace extends Song {
   /** The line to quote next, how many were quoted, and the other songs the words fit too. */
   next: number;
   quoted: number;
+  /** How many lines of the songs before it were quoted: going to another song and back does not start the count again. */
+  before?: readonly { title: string; quoted: number }[];
   others: Match[];
   /** Songs the person said it is not. */
   not: Rejected[];
@@ -426,9 +430,11 @@ const named = (s: Song & { standard?: boolean }) => `“${s.title}”${s.standar
 /** Lines that belong together stand under each other in one pair of quotes, the way lyrics are written: “Can / Anybody find me” reads as one thought. */
 const quote = (...lines: string[]) => `“${lines.map((l) => l.replace(/[,;:\-–—\s]+$/, "").slice(0, 140)).join("\n")}”`;
 
-/** Where a conversation is in a song that was found. Lines of the same song that were quoted before still count. */
+/** Where a conversation is in a song that was found. Lines of it that were quoted before still count, also when it was about another song since. */
 function place(m: Match, words: string, others: Match[], not: Rejected[], at: number, last?: SongPlace): SongPlace {
-  return { title: m.title, artist: m.artist, standard: m.standard, words, lines: m.lines, next: m.line + 1, quoted: last && same(last.title, m.title) ? last.quoted : 0, others: others.slice(0, OTHERS), not, byTitle: m.line < 0, at };
+  const before = last ? [{ title: last.title, quoted: last.quoted }, ...(last.before ?? []).filter((s) => !same(s.title, last.title))].slice(0, COUNTED) : [];
+  const quoted = Math.max(0, ...before.filter((s) => sameTitle(s.title, m.title)).map((s) => s.quoted));
+  return { title: m.title, artist: m.artist, standard: m.standard, words, lines: m.lines, next: m.line + 1, quoted, before, others: others.slice(0, OTHERS), not, byTitle: m.line < 0, at };
 }
 /** How a song starts: its first line, and the one after it when that is only a sound or the title again. */
 const opening = (m: Match): string[] => m.lines.slice(0, letters(m.lines[0]!).length < 10 || sameTitle(m.lines[0]!, m.title) ? 2 : 1);

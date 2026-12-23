@@ -412,6 +412,33 @@ test("E-1525: what was asked beside a long job is a conversation of its own with
   assert.equal(app.sessions.load(main!.id)!.messages.length, 6);
 });
 
+// Found in review, 2026-12-23: the talk was copied without the mark that keeps private words from providers that may train on
+// them (S-02, ADR-0109). Here "gemini" is such a provider and "groq" is not.
+test("E-1525: private words stay private in the talk a second request is given, and in the answer that comes back from one", async () => {
+  const mail = { name: "read_mail", description: "Read his mail.", risk: "read_only" as const, privateOutput: true, untrustedOutput: true, input: z.object({}).strict(), run: async () => "From Dana: the offer for the house is 640,000." };
+  const look: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [{ id: "m1", name: "read_mail", input: {} }] }, answer = "Dana offers 640,000 for the house.";
+  const slow = (reply: string): FakeStep => ({ delayMs: 200, then: { reply } }), many = (reply: string): FakeStep[] => Array.from({ length: 6 }, () => ({ reply }));
+  for (const [name, gemini, groq, first, between, last, secret] of [
+    ["asked beside a long job", [look, ...many("2560 BC.")], [{ reply: answer }, slow("The report."), ...many("2560 BC.")], "what does my newest mail say", "write me a long report about sleep", "when was the great pyramid built", /640,000/],
+    ["read beside a long job, asked after it", [slow("The report."), look, ...many("Paris.")], [{ reply: answer }, ...many("Paris.")], "write me a long report about sleep", "what does my newest mail say", "what is the capital of france", /640,000/],
+    ["called confidential", [slow("The report."), ...many("2560 BC.")], [{ reply: "I keep it to myself." }, slow("The report."), ...many("2560 BC.")], "this is confidential: i am selling the company to larsen", "write me a long report about sleep", "when was the great pyramid built", /larsen/],
+  ] as [string, FakeStep[], FakeStep[], string, string, string, RegExp][]) {
+    const t = testApp({ gemini, groq }, {}, { extraTools: [mail] as never });
+    const hub = createChatHub<number>(t.app, { name: "test", signal: new AbortController().signal, mapFile: path.join(t.dataDir, "chat.json"), sendOne: async () => undefined });
+    const until = async (n: number) => { for (let i = 0; i < 400 && t.gemini.calls.length + t.groq.calls.length < n; i++) await tick(); };
+    const waits = name.startsWith("read");
+    hub.onMessage(1, first);
+    if (waits) await until(1); else await hub.idle();
+    const before = t.gemini.calls.length + t.groq.calls.length;
+    hub.onMessage(1, between);
+    if (waits) await hub.idle(); else await until(before + 1);
+    hub.onMessage(1, last);
+    await hub.idle();
+    assert.deepEqual(t.gemini.calls.filter((c) => c.messages.some((m) => secret.test(m.text))).map((c) => c.messages.at(-1)!.text), [], name);
+    assert.ok(t.groq.calls.some((c) => c.messages.at(-1)!.text === last), `${name}: a provider that keeps it private answered`);
+  }
+});
+
 test("E-1525: a correction waits on disk until the running task has read it, and a pause keeps it", async () => {
   const { app, gemini, dataDir } = testApp({ gemini: [{ delayMs: 80, then: { reply: "Twelve lines." } }, { delayMs: 200, then: { reply: "Four lines." } }, { delayMs: 200, then: { reply: "x" } }] });
   const queueFile = path.join(dataDir, "test-queue.json");
@@ -563,4 +590,30 @@ test("E-1492: a restart asked for in chat happens at once, not when the running 
   assert.equal(asked.length, 2);
   finish();
   await hub.idle();
+});
+
+// Found in review, 2026-12-23 (E-1530): read as a stop, "don't" ended every other task of the chat and threw away what was waiting.
+const report = "Most adults need seven to nine hours of sleep.";
+test("\"don't\" and \"never mind\" answer the open question and nothing else; \"stop\" still ends everything", async () => {
+  const ask = { tool: "send_note", input: {}, risk: "consequential" as const, reason: "r" };
+  for (const no of ["don't", "dont do it", "leave it", "never mind", "nvm", "forget it", "don't bother"]) {
+    const { hub, sent, until } = talk([{ delayMs: 80, then: { reply: report } }]);
+    hub.onMessage(1, "write me a long report about sleep");
+    await until(1);
+    const answer = hub.askApproval(1, ask); // a scheduled job asks in the same chat
+    await tick();
+    hub.onMessage(1, no);
+    assert.equal(await answer, false, no);
+    await hub.idle();
+    assert.equal(sent.at(-1), report, no);
+  }
+  const { hub, sent, until } = talk([{ delayMs: 80, then: { reply: report } }]);
+  hub.onMessage(1, "write me a long report about sleep");
+  await until(1);
+  const answer = hub.askApproval(1, ask);
+  await tick();
+  hub.onMessage(1, "stop");
+  assert.equal(await answer, false);
+  await hub.idle();
+  assert.ok(!sent.includes(report), "stop ends what runs");
 });

@@ -16,8 +16,9 @@ const STATUS = whole("\\/status|status(?: update)?|progress|updates?|eta|what(?:
 /** A bare "?", or one word with a question mark, is somebody waiting. */
 const WAITING = /^\s*(?:(?:hello|helo|hey|hi|yo|done|ready|finished|working|and|so|well)\s*)?[?!\s]*\?[?!\s]*$/i;
 const PAUSE = whole(`\\/pause|pause(?: it| that| this| everything| all(?: of it)?)?|hold (?:on${SHORT_WHILE}|it|up)|hang on${SHORT_WHILE}|(?:wait[\\s,.!]+)*wait(?:${SHORT_WHILE}|[\\s,.!]+no)`);
-const STOP = whole("\\/stop|(?:(?:stop|cancel)[\\s,.!]+)*(?:stop|cancel|abort|quit)(?: (?:it|that|this|all(?: of it)?|everything|working(?: on (?:it|that|this))?|doing (?:it|that|this)|the (?:task|job|request)))?"
-  + "|never ?mind|nvm|forget (?:about )?it|(?:don['’]?t|do not)(?: (?:do|bother with) (?:it|that|this)| bother)?|leave it(?: alone| be)?");
+const STOP = whole("\\/stop|(?:(?:stop|cancel)[\\s,.!]+)*(?:stop|cancel|abort|quit)(?: (?:it|that|this|all(?: of it)?|everything|working(?: on (?:it|that|this))?|doing (?:it|that|this)|the (?:task|job|request)))?");
+/** Lets it go. While IMPEX has a question open these answer that question; without one they stop what runs. */
+const LET_GO = whole("never ?mind|nvm|forget (?:about )?it|(?:don['’]?t|do not)(?: (?:do|bother with) (?:it|that|this)| bother)?|leave it(?: alone| be)?");
 const RESUME = whole("\\/resume|unpause|(?:continue|carry on|pick up|resume)(?:[\\s,]+from)? where (?:you|we|u) (?:left off|stopped|were)|(?:continue|resume|go on|carry on|go ahead|keep going|proceed)(?: (?:it|with (?:it|that|this)))?",
   "(?:(?:ok(?:ay)?|yes|yeah|yep|alright|now|please|pls|plz|and|so|impex|(?:you|u) (?:can|may))[\\s,.!]+)*");
 const CHANGE = /^(?:change (?:of )?(?:the )?plans?|new plan|change course|scratch that|forget that|never ?mind that)\b[\s:,.!\-]*(.*)$/is;
@@ -27,8 +28,10 @@ const is = (words: RegExp) => (text: string): boolean => text.length <= 120 && (
 export const asksStatus = (text: string): boolean => is(STATUS)(text) || WAITING.test(text);
 /** "Pause", "hold on", "wait". */
 export const saysPause = is(PAUSE);
+/** "Never mind", "don't", "leave it": a no to the open question, and a stop when nothing was asked. */
+export const letsGo = is(LET_GO);
 /** "Stop", "cancel it", "never mind": the status reply offers "stop to cancel", so plain words cancel like /stop (E-410). */
-export const saysStop = is(STOP);
+export const saysStop = (text: string): boolean => is(STOP)(text) || letsGo(text);
 /** "Continue", "ok go on": picks up what was paused. An "ok" alone only takes note of the pause. */
 export const saysResume = is(RESUME);
 /** "Change the plan: make it blue": what comes after the words, "" when nothing does, undefined when the message is none. */

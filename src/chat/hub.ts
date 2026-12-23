@@ -20,9 +20,10 @@ import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { amendsJob, asksForCall, CALL_HINT } from "../call/words.ts";
-import { asksStatus, changesPlan, saysPause, saysResume, saysStop } from "./orders.ts";
+import { asksStatus, changesPlan, letsGo, saysPause, saysResume, saysStop } from "./orders.ts";
 import { asksMore, needsTalk } from "../shared/common-sense.ts";
 import { withoutSteer } from "../brain/steer.ts";
+import { saysPrivate } from "../models/private-data.ts";
 import { quotedFrom, quotedOf, repliedTo, type Quoted } from "../shared/quoted.ts";
 
 export interface ChatHubOptions<K extends string | number> {
@@ -546,7 +547,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // No quote of his message in front of the answer: Michael asked several times for it to go (2026-11-26).
       if (body === "(no reply)") opts.sessionLog?.note(rec(chat), { t: "reply_empty" });
       state.latest = undefined; // from here on "no" and "the second one" are about this answer
-      if (item.side && said) state.beside.push({ role: "user", text, at: new Date(item.at ?? Date.now()).toISOString() }, { role: "assistant", text: said, at: new Date().toISOString() });
+      // The mark goes with the words (S-02): what his mail says, or what he called confidential, stays with providers that do not train on it.
+      const mark = reply.private ? { privateData: true } : {};
+      if (item.side && said) state.beside.push({ role: "user", text, at: new Date(item.at ?? Date.now()).toISOString(), ...mark }, { role: "assistant", text: said, at: new Date().toISOString(), ...mark });
       if (body) await send(chat, body, item.messageId);
       if (opts.sendFile || opts.sendArtifact) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
@@ -610,10 +613,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const talkSoFar = (chat: K): { messages: ChatMessage[]; note: string } => {
     const state = stateOf(chat);
     const id = sessionOf[String(chat)];
-    const saved = [...(id ? app.sessions.load(id)?.messages ?? [] : []).filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim()), ...state.beside]
-      .map((m) => ({ role: m.role, text: withoutSteer(m.text).slice(0, TALK.chars), ...(m.at ? { at: m.at } : {}) }));
-    const now = [...state.jobs.values()].filter((j) => j.text);
-    const running = now.filter((j) => !saved.some((m) => m.role === "user" && m.text.startsWith(j.text))).map((j) => ({ role: "user" as const, text: j.text, at: new Date(j.at).toISOString() }));
+    const all = [...(id ? app.sessions.load(id)?.messages ?? [] : []), ...state.beside], now = [...state.jobs.values()].filter((j) => j.text);
+    // An answer about his mail carries no mark of its own, the tool result before it does, and that one is not copied: one mark in the conversation
+    // counts for all of it, as it does when the conversation itself goes on (S-02).
+    const mark = all.some((m) => m.privateData === true) || now.some((j) => saysPrivate(j.text)) ? { privateData: true } : {};
+    const saved = all.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim())
+      .map((m) => ({ role: m.role, text: withoutSteer(m.text).slice(0, TALK.chars), ...(m.at ? { at: m.at } : {}), ...mark }));
+    const running = now.filter((j) => !saved.some((m) => m.role === "user" && m.text.startsWith(j.text))).map((j) => ({ role: "user" as const, text: j.text, at: new Date(j.at).toISOString(), ...mark }));
     const note = now.length ? `This message came while you were still answering his message before it (${now.map((j) => `"${brief(j.text)}"`).join(", ")}). That one is being answered separately: answer only the message below, and use the talk above for what it refers to.` : "";
     return { messages: [...saved, ...running].slice(-TALK.messages), note };
   };
@@ -794,6 +800,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         void send(chat, "Emergency stop ON. Nothing that changes anything runs now, and what was running is ended. Reading and answering still work. /unhalt lifts it, /ops shows where things stand.");
         return;
       }
+      // A yes or no sent as an inline reply to another of IMPEX's messages is not the answer to this question: a "yes" to that
+      // one must never allow this one.
+      const elsewhere = state.question !== undefined && answers.length > 0 && !answers.some((q) => quotedFrom(q, state.question!));
+      const asked = attachments || elsewhere ? undefined : state.waiter;
+      // "Don't" and "never mind" decline what was asked, and everything else goes on. "Stop" and "cancel" still end it all.
+      if (asked && letsGo(word)) { seen("answer"); return asked.done("no"); }
       if (saysStop(word) && (running || state.paused.length > 0 || word.startsWith("/")) && !attachments) {
         seen("command", state.inbox.length);
         const held = running ? [] : state.paused.map((p) => `"${brief(p.text)}"`); // "never mind" after a pause: that request is not picked up again
@@ -819,10 +831,6 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         if (invite) { seen("command"); void send(chat, invite); return; }
       }
       const item: Item = { ...beside, text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) };
-      // A yes or no sent as an inline reply to another of IMPEX's messages is not the answer to this question: a "yes" to that
-      // one must never allow this one.
-      const elsewhere = state.question !== undefined && answers.length > 0 && !answers.some((q) => quotedFrom(q, state.question!));
-      const asked = attachments || elsewhere ? undefined : state.waiter;
       if (asked) { // the answer to the approval question just asked
         const said = yesOrNo(word, asked.tool);
         if (said) { seen("answer"); return asked.done(said); }

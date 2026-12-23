@@ -14,6 +14,23 @@ const web = (services: Services) => ({ fetch: services.fetch });
 const says = (...texts: string[]) => texts.map((text) => ({ text }));
 
 for (const [line, run] of LINES) {
+  // Found in review, 2026-12-23: the count started again when another song came in between, and 15 of 16 lines came out.
+  test(`${line}: six lines of a song in one conversation, also when another song comes in between`, async () => {
+    const long = `${BALL_GAME}\nKatie Casey was baseball mad\nHad the fever and had it bad\nJust to root for the home town crew\nEvery sou Katie blew\nOn a Saturday her young beau`, lines = long.split("\n");
+    const songs = [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: long, texts: 6 }, { title: "Daisy Bell", artist: "The Bicycles", year: 1892, words: DAISY, texts: 6 }];
+    await run(Array.from({ length: 12 }, () => ({ text: "Hm." })), async (ask) => {
+      const got = new Set<string>();
+      const read = (reply: string) => { for (const l of lines) if (reply.includes(l)) got.add(l); return reply; };
+      for (const start of [0, 6, 9]) {
+        read(await ask(`finish the lyrics ${lines[start]!.toLowerCase()}`));
+        for (let i = 0; i < 3; i++) read(await ask("continue"));
+        assert.match(await ask("finish the lyrics daisy daisy give me your answer do"), /Daisy Bell/);
+      }
+      assert.equal(got.size, 6, [...got].join(" | "));
+      assert.match(await ask(`finish the lyrics ${lines[0]!.toLowerCase()}`), /Take Me Out to the Ball Game[^]*All the words: https:/, "it still names the song and links to the rest");
+    }, { fetch: musicServices({ songs }).fetch });
+  });
+
   test(`${line}: "fiunish teh lyrics" goes on with the real song, then "continue" and "no" stay on it`, async () => {
     await run(says("Nice one.", INVENTED, INVENTED, INVENTED, INVENTED), async (ask, calls) => {
       await ask("take me oout to teh ball gmae");
