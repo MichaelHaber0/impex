@@ -28,7 +28,7 @@ test("the common failures each get a sentence a non-programmer can act on", () =
   assert.match(explain(Object.assign(new Error("slow down"), { status: 429 })).what, /used up for now/);
   assert.match(explain(new Error("503 Service Unavailable")).what, /problem on its side/);
   assert.match(explain(new Error("SyntaxError: Unexpected token 'export'"), { nodeVersion: "20.1.0" }).what, /Node\.js 20\.1\.0/);
-  assert.match(explain(new ConfigError("IMPEX is already running (pid 42); use self_restart.")).fix, /already open/);
+  assert.match(explain(new ConfigError("IMPEX is already running (pid 42); use self_restart.")).fix, /already open[\s\S]*"Restart IMPEX"[\s\S]*does not answer/); // closing the window leaves IMPEX running
   assert.match(explain(new Error("weird")).fix, /npm run doctor/);
 });
 

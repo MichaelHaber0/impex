@@ -1,6 +1,8 @@
 // ADR-0206: what a request for a finished thing needs, and what the task's own record shows was made.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { testApp } from "./helpers.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, requestedDeliverables } from "../../src/brain/deliverables.ts";
 import type { StepRecord } from "../../src/brain/agent.ts";
 
@@ -196,4 +198,60 @@ test("E-492: a request that names no artifact but asks for one by what it does g
     "I need something for my headache",
     "Is there something to convert pdf to word?",
   ]) assert.deepEqual(kinds(t), [], t);
+});
+
+// The words were written by somebody else (a free model that never saw the reader). Before: 25 of the first 60 requests seen, and 9 of 120
+// messages that only name such a thing ("an excel formula") taken for a request to make one.
+test("E-492, E-1494: requests for a file worded by somebody else are seen; a formula, a job application or a look at a file is not one", () => {
+  const rows = fs.readFileSync(new URL("../../evals/requests-heldout.txt", import.meta.url), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => { const at = l.indexOf(" | "); return [l.slice(0, at), l.slice(at + 3)] as const; });
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind as string);
+  const asked = rows.filter(([want]) => want !== "-"), other = rows.filter(([want]) => want === "-");
+  assert.ok(asked.length >= 130 && other.length >= 350, `${asked.length} requests, ${other.length} other messages`);
+  const seen = asked.filter(([want, t]) => files(t).includes(want)).length;
+  assert.ok(seen / asked.length >= 0.8, `seen ${seen} of ${asked.length}`);
+  // A wrong reading sends a right answer back twice and calls the task unfinished, so it costs more than a missed one.
+  const wrong = other.filter(([, t]) => files(t).length).map(([, t]) => `${t} -> ${files(t).join(",")}`);
+  assert.ok(wrong.length / other.length <= 0.01, wrong.join("\n"));
+});
+
+test("E-1494: an Excel formula is an answer: one model call, and nothing about a spreadsheet nobody made", async () => {
+  const { app, gemini } = testApp({ gemini: [{ reply: 'Use =SUMIF(C2:C200,"paid",B2:B200): it adds what is in B where C says paid.' }] });
+  try {
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), "write me an excel formula to sum only paid invoices");
+    assert.equal(gemini.calls.length, 1);
+    assert.equal(app.recentTasks(1)[0]!.status, "done");
+    assert.doesNotMatch(r.text, /not finished|spreadsheet/i);
+  } finally {
+    app.close();
+  }
+});
+
+test("E-492: what a thing is opened with, printed for or meant for names the file; a deck in the garden and a game plan do not", () => {
+  for (const [t, want] of [
+    ["something I can open in Excel for my rent split please", ["spreadsheet"]],
+    ["can you turn these gas receipts into a spreadsheet for my taxes", ["spreadsheet"]],
+    ["make a budget table for the cafe with rent and wages, in excel format", ["spreadsheet"]],
+    ["make a macro line to delete blank rows in excel", []],
+    ["my teacher wants science fair slides by friday", ["presentation"]],
+    ["my son wants a game for his birthday", []],
+    ["can you make me something i can open in excel for my rent split", ["spreadsheet"]],
+    ["give me a version we can edit in Google Docs", ["document"]],
+    ["need something i can print for the class syllabus", ["document"]],
+    ["slides for monday's pitch, 6 max", ["presentation"]],
+    ["page for our bakery with menu, hours and a map", ["website"]],
+    ["little app for my shop that scans barcodes", ["app"]],
+    ["can u do slides for the safety training", ["presentation"]],
+    ["write a script that renames my photos by date", ["app"]],
+    ["write a script that opens our podcast", []],
+    ["slides for monday are missing page 4", []],
+    ["build a deck in the back yard", []],
+    ["make a game plan for saturday", []],
+    ["write a job application for the barista position", []],
+    ["set up my bank app", []],
+    ["I need a website that sells cheap tires", []],
+    ["I need the pdf contract on my desktop summarized", []],
+    ["make a page for our team in notion", []],
+    ["need a site for my dog walking", ["website"]],
+    ["need a site for cheap flights", []],
+  ] as const) assert.deepEqual(requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind), want, t);
 });

@@ -2,7 +2,7 @@
 // GPT, Claude, Codex and git/npm. What these prove is the controller's own behaviour; the live run is recorded separately.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -857,6 +857,22 @@ test("watchdog: a frozen heartbeat, a run past its step limit and a sleep that n
   w.lock(4242, 1000);
   writeLoop(w.store, { finishedAt: ago(1000), outcome: "waiting", wakeAt: new Date(w.now.getTime() + 3_600_000).toISOString() });
   assert.equal(assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE).verdict, "healthy");
+});
+
+test("watchdog (E-1551): another program that got the dead controller's number is not taken for it, and never stopped", async () => {
+  const w = watchSetup();
+  const other = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)"], { stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((r) => other.stdout!.once("data", r));
+  try {
+    const now = new Date();
+    // The controller beat for the last time an hour ago; the program under its number began just now.
+    w.store.heartbeat(other.pid!, new Date(now.getTime() - 60 * 60_000));
+    const a = assess(w.store, now, DEFAULT_LIMITS);
+    assert.deepEqual([a.verdict, a.action, a.pid], ["not_running", "start", undefined], a.reasons.join("; "));
+    const calls: string[] = [];
+    await recover(w.store, a, { now, kill: async (pid) => { calls.push(`kill ${pid}`); }, start: async () => { calls.push("start"); } });
+    assert.deepEqual(calls, ["start"]);
+  } finally { other.kill("SIGKILL"); }
 });
 
 test("watchdog: alive and looping with no movement for hours and no reason is silent; a restart gives it a fresh chance", async () => {

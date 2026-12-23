@@ -51,6 +51,7 @@ stays short; a row keeps its ID and text. Open findings and the row format: [`IS
 | E-541 | Info | Ledger prices can be estimates and fallbacks hide which model answered; the report counts both, it cannot make them exact | Checked | Claude (tools/routing/memory thread, directive 2026-12-13) | Claude / Codex | accepted 2026-12-23: the report counts estimates and fallbacks and says so | counts shown in the report |
 | E-762 | Info | The adapter network limit is a wrapped `fetch` plus static review, not a kernel boundary; the review is deterministic with no independent model reviewer; packages are only requested, never installed | design | Claude | Codex | accepted 2026-12-23: documented in ADR-0250 "Not claimed" | ADR-0250 "Not claimed" |
 | E-767 | Info | The nudge uses completion rate only, not correctness; categories are keyword based | `src/strategy/ledger.ts` | Claude | Claude | accepted 2026-12-23: a nudge only, it never decides that a task is done | none |
+| E-1025 | P3 | `scripts/live-verify.ps1` was written where no PowerShell exists and has never been run | Checked 2026-12-18: `which pwsh powershell` empty in the container | Claude | verify | verified 2026-12-23: the Windows check runs it in Windows PowerShell, once green and once with nothing running (run 51298812869) | `live-verify.test.ts` "E-1025" passes on the Windows runner |
 
 ## Closed before the backlog had a Status column
 | ID | Sev | Finding | Evidence and fix | Reported by | Verified by |

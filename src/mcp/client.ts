@@ -110,7 +110,8 @@ export class McpClient {
     child.on("error", (e) => fail(`failed to start: ${e.message}`));
   }
 
-  static async connect(name: string, cfg: McpServerConfig, opts: { timeoutMs: number }): Promise<McpClient> {
+  /** `started` gets the client as soon as its program runs, before it has answered: whoever ends IMPEX meanwhile can close it. */
+  static async connect(name: string, cfg: McpServerConfig, opts: { timeoutMs: number; started?: (client: McpClient) => void }): Promise<McpClient> {
     if (cfg.missingEnv?.length) {
       throw new Error(`MCP server "${name}" needs ${cfg.missingEnv.join(", ")} (referenced in impex.mcp.json but not set in the environment or .env).`);
     }
@@ -125,6 +126,7 @@ export class McpClient {
       windowsHide: true,
     });
     const client = new McpClient(name, child);
+    opts.started?.(client);
     try {
       await client.request("initialize", {
         protocolVersion: MCP_PROTOCOL_VERSION,

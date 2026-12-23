@@ -187,6 +187,13 @@ export function fixesAsked(argv: readonly string[]): ChoreId[] | undefined {
   return named as ChoreId[];
 }
 
+/** The chores to do now, credentials before a move. Asked for everything, what somebody chose on this computer stays as it is. */
+export function fixesToDo(argv: readonly string[], chores: readonly Chore[]): ChoreId[] {
+  const asked = fixesAsked(argv) ?? [];
+  const everything = argv.includes("--fix");
+  return CHORE_IDS.filter((id) => asked.includes(id) && chores.some((c) => c.id === id && c.action && !(everything && c.chosen)));
+}
+
 /** What can be told without the network. */
 export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: string; platform?: NodeJS.Platform; exists?: (p: string) => boolean; chores?: Chore[]; privateMode?: "strict" | "off" } = {}): Finding[] {
   const out: Finding[] = [];
@@ -327,7 +334,7 @@ if (isEntryPoint(import.meta.url)) {
     let changed = false;
     if (fixes) {
       console.log(`\nFixes (${apply ? "applying" : "a dry run: add --apply to make these changes"})`);
-      const todo = CHORE_IDS.filter((id) => fixes.includes(id) && chores.some((c) => c.id === id && c.action)); // credentials before a move
+      const todo = fixesToDo(process.argv, chores);
       if (!todo.length) console.log(`${MARK.ok}Nothing to fix.`);
       for (const id of todo) {
         const r = await fixChore(id, { ...ctx, apply, redact });

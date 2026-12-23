@@ -37,6 +37,17 @@ honest (sample content; the form was filled in, not sent anywhere). No pictures,
 start of this run was stopped by hand after 10 minutes: the first wording of the new hints sent the model building things nobody asked for
 (fixed in 4dfe009a). The quick recheck (E-1390) did not come up in this run; only its Chrome test shows it.
 
+## The owner's PC with PR 198 (main 04699b3)
+Website **PASS** (793 s, the PC's own free keys, `npm run live:verify -- --only live-site --limit-min 60`, 23:24Z): 4 pages, 2 builds (5 build
+calls refused on the way), 2 site checks of 57 s, the first FAIL (a flow that waited for the wrong thing), the last PASS with the wholesale form
+filled in and sent, 41 model calls, $0, no question asked. The task's own record says "incomplete" for one reason only: the picture search was
+refused ("too busy"). Not covered by the PASS: the form posts to a made-up address and the reply did not say so; the pages use a real
+roaster's public story without a mark; the reply says "thoroughly tested".
+
+## The PC's other rows that day
+On c52ee8c: `node-version`, `doctor`, `health`, `api` and the notification row PASS (a channel took the message; nobody saw the phone);
+`owner-emails` FAIL (the setting is not set on the PC); `groq-private` FAIL (the call was answered with an empty reply).
+
 ## What it says
 - The faults were IMPEX's own in every failed run, not only weak models: refusals that did not say what was accepted, a check that
   repeated itself, an error word read as proof, a right answer discarded.

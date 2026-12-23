@@ -60,13 +60,13 @@ test("guarded: a start that cannot even load counts as a failure; a start that r
   fs.writeFileSync(path.join(root, "src", "app.ts"), "broken\n");
   const saved = process.exitCode;
   try {
-    await guarded({ root, dataDir: "data", log: (l) => lines.push(l), start: async () => { throw new SyntaxError("Unexpected token"); } });
-    await guarded({ root, dataDir: "data", log: (l) => lines.push(l), start: async () => { throw new SyntaxError("Unexpected token"); } });
+    await guarded({ root, dataDir: "data", log: (l) => lines.push(l), exit: () => {}, start: async () => { throw new SyntaxError("Unexpected token"); } });
+    await guarded({ root, dataDir: "data", log: (l) => lines.push(l), exit: () => {}, start: async () => { throw new SyntaxError("Unexpected token"); } });
     assert.equal(sourceStamp(path.join(root, "src")), before, "back on the last good code");
     assert.ok(lines.some((l) => /last good version/.test(l)));
     process.exitCode = 0;
     let ran = false;
-    await guarded({ root, dataDir: "data", log: (l) => lines.push(l), start: async (onRunning) => { onRunning(); ran = true; } });
+    await guarded({ root, dataDir: "data", log: (l) => lines.push(l), exit: () => {}, start: async (onRunning) => { onRunning(); ran = true; } });
     assert.ok(ran);
   } finally {
     process.exitCode = saved;
