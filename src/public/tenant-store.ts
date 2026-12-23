@@ -14,11 +14,11 @@
 import { createHmac, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
-import { OPENS_SOMETHING } from "../shared/lasting.ts";
+import { asksAboutThem, OPENS_SOMETHING } from "../shared/lasting.ts";
 import { containsCredential } from "../shared/logger.ts";
 import { doubts, topicOf } from "../shared/memory-topics.ts";
 import { notesFor } from "../shared/notes.ts";
-import { earlier, readAsk, without, type Found } from "../shared/recall.ts";
+import { earlier, mostOf, readAsk, without, type Found } from "../shared/recall.ts";
 import { wordsOf } from "../shared/words.ts";
 import { KEPT_FILES } from "./kept-files.ts";
 import { immediate } from "./sqlite-tx.ts";
@@ -494,7 +494,7 @@ export class Tenant {
    * earlier exchanges that belong to it, never the whole history.
    */
   recall(query: string, o: RecallOptions = {}): Recall {
-    const now = o.now ?? Date.now(), limit = o.limit ?? 6, before = o.before ?? [];
+    const now = o.now ?? Date.now(), limit = o.limit ?? (asksAboutThem(query) ? 12 : 6), before = o.before ?? [];
     const live = "account = ? AND (expires IS NULL OR expires > ?) AND disabled = 0 AND confirmed = 1 AND superseded_by IS NULL", always = `(${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?)`;
     const rules = this.db.prepare(`SELECT * FROM memories WHERE ${live} AND layer IN ${always} ORDER BY updated DESC LIMIT ?`)
       .all(this.account, now, ...ALWAYS, o.scope ?? "", o.maxRules ?? 20).map((r) => this.readMemory(r));
@@ -523,7 +523,7 @@ export class Tenant {
     try { talk.catchUp(); } catch { /* the store is busy or full: found with the next message */ }
     // A key never comes up again, and a password only when they ask for one.
     const held = (t: StoredTalk) => { const all = [t.said, t.answer, t.lead?.question, t.lead?.said].filter(Boolean).join("\n"); return containsCredential(all) || OPENS_SOMETHING.test(all) && !OPENS_SOMETHING.test(query); };
-    const { found, missing } = earlier(query, ask, without(talk, held), (t) => Boolean(o.seen?.has(Number(t.id))), { now: o.now, max: o.searching ? o.limit : ask.past ? 6 : 4, ...(o.searching ? { wide: true } : {}) });
+    const { found, missing } = earlier(query, ask, without(talk, held), (t) => Boolean(o.seen?.has(Number(t.id))), { now: o.now, max: o.searching ? o.limit : mostOf(ask), ...(o.searching ? { wide: true } : {}) });
     return { messages: found, missing };
   }
 

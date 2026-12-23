@@ -5,7 +5,7 @@ import { inTheirVoice, namesIn } from "../../src/shared/lasting.ts";
 import { notesFor } from "../../src/shared/notes.ts";
 import { near, stem, wordsOf } from "../../src/shared/words.ts";
 import { pastSpan } from "../../src/shared/past-time.ts";
-import { leadOf, rank, readAsk, talkLine, type Talk } from "../../src/shared/recall.ts";
+import { leadOf, mostOf, rank, readAsk, talkLine, type Talk } from "../../src/shared/recall.ts";
 import { FIRST, saidAt, SECOND, type Person } from "../../evals/recall-cases.ts";
 
 const NOW = Date.parse("2026-12-22T14:00:00Z"); // a Tuesday, 9:00 in New York
@@ -138,10 +138,71 @@ test("a day they name is looked up, whatever they wrote about just before", () =
 test("a word like that, there or it is a reference only when it stands for something", () => {
   const list = talks([[66, "my sister Noa is getting married in June, the wedding is in Lisbon", "How lovely!"]]);
   const up = (ask: string) => recall(list, ask, { before: ["lets plan the trip to my sisters wedding"] }).length;
-  for (const ask of ["what can I cook tonight that's good for me", "are there any good films on", "is it going to rain this weekend", "what should I read this week", "is it safe to eat raw eggs", "what do you know about me", "tell me something that will make me laugh",
+  for (const ask of ["what can I cook tonight that's good for me", "are there any good films on", "is it going to rain this weekend", "what should I read this week", "is it safe to eat raw eggs", "tell me something that will make me laugh",
     "is it ok for me to eat raw eggs", "will it be cold tomorrow", "what time is it", "what day is it today", "what's today's date", "what year is it"]) assert.equal(up(ask), 0, ask);
   for (const ask of ["is that open on sunday", "how far is that", "how do i get there", "is it expensive", "is this any good", "are they open", "what if that is closed", "book that",
     "does that work with my phone", "will that fit", "is it good for kids", "the cheaper one", "what time is it open", "will it rain there"]) assert.equal(up(ask), 1, ask);
+});
+
+test("what a message names itself is looked up by that, not by what they wrote about just before", () => {
+  const wedding = ["the wedding venue has room for 80 guests", "the wedding flowers will be white roses", "the wedding band wants 900 for the evening", "the wedding cake comes from Rosa", "the guest list for the wedding is done", "wedding invitations are printed"];
+  const list = talks([[60, "our new supplier for the knives is Kirschner Steel, ask for Dana there", "Got it."], [55, "find me a good sushi place near the office", "Umi on 5th Street has the best reviews."], [50, "my knee hurts when I run downhill", "Take it easy."],
+    ...wedding.map((said, i) => [30 - i, said, "Noted."] as const)]);
+  const before = ["how many guests does the wedding venue hold", "what do white flowers for the wedding venue cost for 80 guests"];
+  assert.deepEqual(recall(list, "who was that supplier i told you about", { before, max: 6 }), [list[0]!.said]);
+  assert.deepEqual(recall(list, "what was the name of that sushi place you found", { before, max: 6 }), [list[1]!.said]);
+  assert.deepEqual(recall(list, "make me a running plan", { before }), [list[2]!.said]);
+  // It goes on with them when it says so, and they settle which of two is meant.
+  assert.ok(recall(list, "how much was that again", { before: ["is the band for the wedding any good"], max: 6 }).includes(wedding[2]!));
+  const prices = talks([[30, "the hotel in Porto asks a price of 140", "Okay."], [20, "the price of the new bike is 900", "Nice."]]);
+  assert.deepEqual(recall(prices, "what did we say about the price", { before: ["is the hotel in Porto any good"], max: 1 }), [prices[0]!.said]);
+});
+
+test("a question that says little is still about its own words, not about the talk before it", () => {
+  const list = talks([[0.4, "I'll be home at 7", "See you then."], [9, "I have to be at work by 8 on mondays", "Okay."], [20, "we need two more people for the move", "I can ask around."], [17, "find me a cheap flight to Lisbon", "TAP has one for 210 on June 3."],
+    [30, "my telescope has an 8 inch mirror", "Nice."], [28, "the mount of the telescope wobbles in the wind", "Hang a weight under it."], [22, "ordered a 9mm eyepiece for the telescope", "Good for planets."]]);
+  const before = ["which eyepiece fits my telescope", "how much does a better mount for the telescope cost"];
+  const up = (ask: string) => recall(list, ask, { before, max: 6 });
+  assert.deepEqual(up("what time did I say I'd be home"), [list[0]!.said]);
+  assert.deepEqual(up("when did i say i have to be at work"), [list[1]!.said]);
+  assert.deepEqual(up("do i work monday"), [list[1]!.said], "a day that may lie ahead is no day to look up");
+  assert.deepEqual(up("how many people did we need"), [list[2]!.said]);
+  assert.ok(up("what about the flight").includes(list[3]!.said) && up("what about the flight").length <= 3);
+  // What leans on the message before brings back what belonged to that one.
+  for (const ask of ["yes do it", "how much was it", "can you order it"]) assert.ok(up(ask).some((said) => /mount/.test(said)), ask);
+});
+
+// ---- the person themselves ------------------------------------------------------------------------------------------------
+
+const ROWAN = talks([[60, "my name is Rowan by the way", "Nice to meet you, Rowan."], [58, "i'm 34 and i live in Leeds", "Noted."], [55, "i work as a nurse at the children's hospital", "That is a tough job."], [50, "my birthday is on may 3", "Noted."],
+  [45, "whats the name of the actor in Heat", "Al Pacino."], [40, "i'm allergic to peanuts", "Noted."], [30, "what's a good name for a cat", "Miso."], [19, "call me at 5", "I can't call yet."], [15, "i'm 10 minutes away", "Okay."], [12, "i'm working on the fence", "Good luck."],
+  [10, "my wife is called Dana and we have two kids, Tim and Lea", "Lovely family."], [9, "i love climbing and black coffee", "Great mix."], [8, "how do i boil an egg", "Six minutes."], [7, "i like it", "Glad to hear."]]);
+
+test("what people test a memory with: their name, age, home, work and what they like", () => {
+  const telescope = ["which eyepiece fits my telescope", "how much does a better mount cost"];
+  for (const [ask, want] of [["whats my name", 0], ["do you know my name?", 0], ["do you still remember my name", 0], ["how old am i", 1], ["where do i live", 1], ["where do i work", 2], ["whats my job", 2], ["what do i do for a living?", 2], ["when is my birthday", 3], ["what do i like", 11], ["what are my hobbies", 11]] as const)
+    for (const before of [[], telescope]) {
+      const got = recall(ROWAN, ask, { before });
+      assert.ok(got.includes(ROWAN[want]!.said) && got.length <= 2, `${ask}${before.length ? " (after other talk)" : ""}: ${got.join(" | ")}`);
+    }
+});
+
+test("what do you know about me: who they are, one thing of each kind, and nothing that only sounds like it", () => {
+  for (const ask of ["what do you know about me", "tell me what you know about me", "what do you remember about me?", "do you remember me", "who am i", "what have i told you about myself", "write a short bio for me", "remember me?", "whats in your memory about me"]) {
+    const a = readAsk(ask, { now: NOW, zone: ZONE, before: ["which eyepiece fits my telescope"] })!, got = rank(a, ROWAN, { now: NOW, max: mostOf(a) }).map((f) => f.talk.said);
+    for (const i of [0, 1, 2, 5, 10, 11]) assert.ok(got.includes(ROWAN[i]!.said), `${ask}: ${ROWAN[i]!.said}`);
+    for (const i of [4, 6, 7, 8, 9, 12, 13]) assert.ok(!got.includes(ROWAN[i]!.said), `${ask}: not ${ROWAN[i]!.said}`);
+  }
+  assert.equal(mostOf(readAsk("what do you know about me", { now: NOW, zone: ZONE })!), 8);
+  assert.deepEqual(recall(ROWAN, "what do you know about black holes"), []);
+  assert.deepEqual(recall(ROWAN, "tell me about yourself"), []);
+  for (const ask of ["who am i meeting", "do you remember me telling you about the boat", "change my profile picture", "introduce me to jazz", "do i have enough cash on me"]) assert.ok(!readAsk(ask, { now: NOW, zone: ZONE })?.all, ask);
+});
+
+test("a question that looks up a day, a place or a name needs only one word of theirs, one that asks for advice more", () => {
+  const list = talks([[20, "I have to be at work by 8 on mondays", "Okay."], [18, "we need two more people for the move", "I can ask around."], [12, "I'll be home at 7", "See you."], [6, "the house needs a new roof", "Noted."], [3, "I parked on level 3", "Okay."]]);
+  for (const [ask, want] of [["when do i work", 0], ["when am i home", 2], ["where did i park", 4], ["what do we need for the house", 3]] as const) assert.deepEqual(recall(list, ask), [list[want]!.said], ask);
+  for (const ask of ["what do people think of me", "should i work out every day", "what do i say when people ask how i am", "what should i do", "how do i look"]) assert.deepEqual(recall(list, ask), [], ask);
 });
 
 test("who and when ask for a name or a day, not for what to keep in mind", () => {
@@ -277,4 +338,11 @@ test("a name they gave somebody is known from then on, also written small", () =
   assert.deepEqual(found("gift ideas for noa"), [said[2]]);
   assert.deepEqual(found("is the annual report of apple out"), [], "a thing is not a name");
   assert.deepEqual(found("a story about a house in the woods"), []);
+});
+
+test("notes about the person come up for a question about themselves, however they were saved", () => {
+  const notes = ["Name is Rowan", "Allergic to peanuts", "Works as a nurse", "Is 34 years old", "Wife is called Dana", "Lives in Leeds", "Likes climbing", "The store opens on January 20"].map((text) => ({ text }));
+  const found = (ask: string, most = 6) => notesFor(ask, notes, most).map((n) => n.text);
+  for (const [ask, want] of [["whats my name", "Name is Rowan"], ["whats my job", "Works as a nurse"], ["where do i work", "Works as a nurse"], ["how old am i", "Is 34 years old"], ["where do i live", "Lives in Leeds"], ["what do i like", "Likes climbing"]] as const) assert.deepEqual(found(ask), [want], ask);
+  assert.deepEqual(found("what do you know about me", 20).sort(), notes.map((n) => n.text).sort(), "all of it");
 });

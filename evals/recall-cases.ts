@@ -205,3 +205,14 @@ export const SECOND: Person = {
     { ask: "Proofread: Their going to the park tommorow" }, { ask: "Which is heavier, gold or lead" }, { ask: "What can you do" },
   ],
 };
+
+/** Talk about something else altogether, and what was asked about it just before: a chat that never ends is full of that. */
+export const SIDE: readonly Line[] = [
+  [25, "21:10", "stars", "my telescope has an 8 inch mirror", "That gathers a lot of light."], [23, "19:40", "stars", "the astronomy club meets on the roof terrace", "Nice spot."],
+  [21, "22:05", "stars", "i want to photograph Saturn with the telescope", "Use a fast camera and stack the frames."], [19, "21:30", "stars", "the mount of the telescope wobbles in the wind", "Hang a weight under the tripod."],
+  [17, "23:15", "stars", "we saw Jupiter and four moons last night at the club", "Those are the Galilean moons."], [15, "18:20", "stars", "the club wants 40 for a membership", "Okay."],
+  [13, "20:45", "stars", "ordered a 9mm eyepiece for the telescope", "Good for planets."], [11, "17:55", "stars", "the eyepiece came with a scratch, sent it back", "Annoying."],
+];
+export const SIDE_ASKED = ["which eyepiece fits my telescope for Saturn", "how much does a better mount for the telescope cost"];
+/** The same person and the same questions, each asked right after that. */
+export const afterOther = (p: Person): Person => ({ talk: [...p.talk, ...SIDE], cases: p.cases.map((c) => ({ ...c, before: [...SIDE_ASKED, ...c.before ?? []] })) });

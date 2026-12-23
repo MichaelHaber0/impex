@@ -14,8 +14,11 @@ const monthOf = (name: string) => MONTHS.findIndex((m) => m.startsWith(name.slic
 /** The words for a time in the past, so that a search can leave them out. */
 export const TIME_WORDS = new RegExp(`\\b(?:(?:the )?day before yesterday|yesterday|today|(?:this|last|yesterday|earlier this) (?:morning|afternoon|evening|night|week|weekend|month|year|${WEEKDAYS.join("|")}|${MONTH.slice(1, -1)})|tonight|(?:on|over|at) the weekend|(?:the )?other (?:day|night|week)|(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|a few|a couple(?: of)?|couple(?: of)?) (?:minutes?|mins?|hours?|days?|nights?|weeks?|months?|years?) ago|(?:on |last )?(?:${WEEKDAYS.join("|")})|(?:in |on |back in )?${MONTH}(?: \\d{1,2}(?:st|nd|rd|th)?)?|on the \\d{1,2}(?:st|nd|rd|th)|recently|lately|earlier|ago)\\b`, "gi");
 
-/** The stretch of time a question about the past names, or undefined. Never reaches past `now`. */
-export function pastSpan(text: string, now: number, zone: string): Span | undefined {
+/**
+ * The stretch of time a question about the past names, or undefined. Never reaches past `now`. `dates`: a bare "Monday" or
+ * "in March" lies behind; false for "do I work Monday", which says nothing of the past.
+ */
+export function pastSpan(text: string, now: number, zone: string, dates = true): Span | undefined {
   const t = text.toLowerCase();
   const local = now + zoneOffsetMin(zone, now) * 60_000, midnight = Math.floor(local / DAY) * DAY;
   const weekday = new Date(midnight).getUTCDay(), year = new Date(midnight).getUTCFullYear(), month = new Date(midnight).getUTCMonth();
@@ -47,6 +50,7 @@ export function pastSpan(text: string, now: number, zone: string): Span | undefi
   if (/\bthis year\b/.test(t)) return span(Date.UTC(year, 0, 1), midnight + DAY);
   if (/\bother (?:day|night)\b|\b(?:recently|lately)\b/.test(t)) return days(14, 1);
   if (/\bother week\b/.test(t)) return days(28, 5);
+  if (!dates) return undefined;
   const day = new RegExp(`\\b(${WEEKDAYS.join("|")})\\b`).exec(t);
   if (day) { const back = (weekday - WEEKDAYS.indexOf(day[1]!) + 7) % 7 || 7; return days(back, back); }
   const dated = new RegExp(`\\b${MONTH} (\\d{1,2})(?:st|nd|rd|th)?\\b|\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b`).exec(t);

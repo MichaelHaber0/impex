@@ -15,7 +15,7 @@ import type { ChatMessage } from "../models/types.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { mustKnow, OPENS_SOMETHING } from "../shared/lasting.ts";
 import { containsCredential } from "../shared/logger.ts";
-import { earlier, leadOf, readAsk, search, shelf, talkLine, whenSaid, without, type Found, type Talk } from "../shared/recall.ts";
+import { earlier, leadOf, mostOf, readAsk, search, shelf, talkLine, whenSaid, without, type Found, type Talk } from "../shared/recall.ts";
 import { near, wordsOf } from "../shared/words.ts";
 import { keywords } from "./insights.ts";
 
@@ -309,8 +309,7 @@ export function createTalk(o: { dir: string; forgotten: string; now: () => numbe
       const ask = readAsk(said, { now: o.now(), zone: o.zone(), before });
       if (!ask) return "";
       const view = inView(chat, small ? IN_VIEW_SMALL : IN_VIEW), told = flat(shown);
-      const most = small ? 2 : ask.past ? 6 : 4;
-      const { found, missing } = earlier(said, ask, without(all, (t) => isGone(t.id) || t.job && !ask.past), (t) => view.has(t.id) || told !== "" && told.includes(flat(t.said).slice(0, 80)), { now: o.now(), max: most });
+      const { found, missing } = earlier(said, ask, without(all, (t) => isGone(t.id) || t.job && !ask.past), (t) => view.has(t.id) || told !== "" && told.includes(flat(t.said).slice(0, 80)), { now: o.now(), max: mostOf(ask, small) });
       const lines = found.flatMap((f) => {
         if (!f.talk.private || open) return [line(f, { said: small ? 150 : 220, answer: small ? 90 : 220, prompt: true })];
         // Private words stay where they are. That there is something is said only where it is likely to be wanted.
@@ -322,7 +321,7 @@ export function createTalk(o: { dir: string; forgotten: string; now: () => numbe
 
     search(query, { most = 8 } = {}) {
       look(Infinity);
-      const ask = readAsk(query.replace(/\b(?:michael|impex)(?:'s)?\b/gi, " "), { now: o.now(), zone: o.zone(), searching: true });
+      const ask = readAsk(query.replace(/\bimpex(?:'s)?\b/gi, " "), { now: o.now(), zone: o.zone(), searching: true, name: "Michael" });
       if (!ask) return [];
       return search(ask, without(all, (t) => isGone(t.id)), { now: o.now(), max: most, wide: true })
         .map((f) => ({ id: f.talk.id, line: line({ ...f, answer: true }, { said: 300, answer: 300 }), hint: hint(f.talk), outside: f.talk.outside, private: f.talk.private }));

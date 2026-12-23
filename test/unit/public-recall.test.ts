@@ -148,6 +148,22 @@ test("a follow-up takes its subject from the messages before it, and a day is a 
   assert.deepEqual(r.said(r.A, "what did i tell you yesterday"), ["the painter comes at noon"]);
 });
 
+test("what do you know about me: one thing of each kind out of all their talk, the notes with it, and nobody else's", () => {
+  const r = rig(), before = ["which eyepiece fits my telescope"];
+  const about: [string, number][] = [["my name is Omar by the way", 290], ["i'm 41 and i live in Leeds", 280], ["i work as a nurse at the children's hospital", 270], ["i'm allergic to peanuts", 200], ["my wife is called Dana and we have two kids", 150], ["i love climbing and black coffee", 100]];
+  for (const [said, days] of about) r.both(r.A, said, "Noted.", days * DAY);
+  for (let i = 0; i < 60; i++) r.both(r.A, `the telescope shows object number ${i} tonight`, "Nice.", (90 - i) * DAY);
+  r.both(r.B, "my name is Lena and i work as a baker", "Hi Lena!", 20 * DAY);
+  for (let i = 0; i < 20; i++) r.A.remember({ layer: "fact", text: `Has been to town number ${i}`, source: "user" }, NOW - i * DAY);
+  assert.deepEqual(r.said(r.A, "what do you know about me", { before }), about.map(([said]) => said));
+  assert.equal(r.ask(r.A, "what do you know about me", { before }).relevant.length, 12);
+  assert.deepEqual(r.said(r.A, "whats my name", { before }), [about[0]![0]]);
+  assert.deepEqual(r.said(r.B, "whats my name", { before }), ["my name is Lena and i work as a baker"]);
+  // The model looks it up in its own words.
+  assert.deepEqual(r.said(r.A, "user's job", { searching: true, limit: 8 }), [about[2]![0]]);
+  assert.equal(r.said(r.A, "about the user", { searching: true, limit: 8 }).length, about.length);
+});
+
 test("messages stored before this index existed, or by an older version after it, are found all the same, a part at a time", () => {
   const r = rig(), c = r.chat(r.A);
   r.both(r.A, "my locker number is 4471", "Okay.", 40 * DAY);

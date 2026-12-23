@@ -246,6 +246,21 @@ test("a follow-up takes its subject from what he wrote just before in this chat"
   assert.match(r.talk.block("how much did we say", { chat: "here" }), /9500/);
 });
 
+test("what do you know about me: one thing of each kind from all his chats, fewer for a small model, also when the talk before was about something else", () => {
+  const r = rig();
+  const about: [string, number][] = [["i'm 34 and i live in Leeds", 60], ["i run a knife shop with my brother", 50], ["i'm allergic to peanuts", 40], ["my wife is called Dana and we have two kids", 30], ["i love climbing and black coffee", 20], ["i wear a size 44 shoe", 10]];
+  for (const [i, [said, days]] of about.entries()) r.save(`chat${i}`, both(said, "Noted.", days * DAY));
+  r.save("here", [...both("the mount of the telescope wobbles", "Hang a weight under it.", 9 * MIN), ...both("which eyepiece fits my telescope", "A 9 mm one.", 5 * MIN)]);
+  const lines = (b: string) => b.split("\n").slice(1), all = r.talk.block("what do you know about me", { chat: "here" });
+  assert.equal(lines(all).length, about.length, all);
+  for (const [said] of about) assert.ok(all.includes(`"${said}"`), said);
+  assert.equal(lines(r.talk.block("what do you know about me", { chat: "here", small: true })).length, 4);
+  assert.match(r.talk.block("where do i live", { chat: "here" }), /^[^\n]*\n[^\n]*Leeds"$/);
+  // IMPEX looks it up in its own words.
+  assert.match(r.talk.search("Michael's job")[0]!.line, /knife shop/);
+  assert.equal(r.talk.search("about Michael").length, about.length);
+});
+
 test("what another part of the prompt already shows is not said twice", () => {
   const r = rig();
   r.save("home", both("the budget for the kitchen is 9500", "Okay.", 2 * HOUR));
