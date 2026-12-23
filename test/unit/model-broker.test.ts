@@ -24,7 +24,7 @@ const free = (provider: string, model: string): Candidate => ({ provider, model,
 const ok = (text = "hello"): AdapterResult => ({ text, model: "m", stopReason: "end", tokens: { input: 40, output: 10, cacheRead: 0, cacheWrite: 0 }, native: { secret: "raw provider answer" } });
 const ask = (o: Record<string, unknown> = {}) => ({ provider: "p1", model: "m", system: "be brief", messages: [{ role: "user", text: "hi" }], maxTokens: 200, ...o });
 
-function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; reply?: (req: AdapterRequest) => Promise<AdapterResult>; maxInFlight?: number; timeoutMs?: number } = {}) {
+function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; transports?: string[]; reply?: (req: AdapterRequest) => Promise<AdapterResult>; maxInFlight?: number; timeoutMs?: number } = {}) {
   let now = T0;
   const calls: AdapterRequest[] = [];
   const db = new DatabaseSync(":memory:");
@@ -32,7 +32,7 @@ function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; reply
   const transport = { complete: async (req: AdapterRequest) => { calls.push(req); return (o.reply ?? (async () => ok()))(req); } };
   const broker = modelBroker({
     policies: () => ({ policies: o.policies ?? [allowed("p1")], candidates: o.candidates ?? [free("p1", "m")] }),
-    transports: new Map([["p1", transport]]), pool, now: () => now, ...(o.maxInFlight ? { maxInFlight: o.maxInFlight } : {}), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+    transports: new Map((o.transports ?? ["p1"]).map((id) => [id, transport])), pool, now: () => now, ...(o.maxInFlight ? { maxInFlight: o.maxInFlight } : {}), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
   });
   return { broker, calls, pool, tick: (ms: number) => { now += ms; } };
 }
@@ -133,6 +133,19 @@ test("E-1617: a model may take longer over a step of a background job than while
   const r = await broker.complete(toBrokerRequest({ ...job, model }));
   assert.equal(r.status === 200 && r.body.text, "the report");
   assert.ok(!("patient" in toBrokerRequest({ ...job, model, patient: undefined } as unknown as AdapterRequest)), "a broker of the release before gets nothing new in a chat");
+});
+
+test("E-1620: a model that thinks first gets room for the report besides, as much as its provider takes in one request", async () => {
+  // Live: 2,000 tokens were all thought away, and four models in a row handed in an empty report.
+  const providers = ["kilo", "groq", "pollinations"], job = { patient: true, maxTokens: 2_000 };
+  const { broker, calls, pool } = setup({ policies: providers.map((p) => allowed(p)), candidates: [...providers.map((p) => ({ ...free(p, "m"), context: 128_000 })), { ...free("kilo", "small"), context: 8_000 }], transports: [...providers] });
+  for (const provider of providers) assert.equal((await broker.complete(ask({ provider, ...job }))).status, 200);
+  assert.deepEqual(calls.map((c) => [c.model.provider, c.maxTokens]), [["kilo", 8_000], ["groq", 2_000], ["pollinations", 4_096]], "Groq counts the room for the answer against 8,000 tokens a minute and refuses more");
+  await broker.complete(ask({ provider: "kilo", maxTokens: 2_000 }));
+  assert.equal(calls.at(-1)!.maxTokens, 2_000, "in a chat somebody waits: there the time ends it first");
+  await broker.complete(ask({ provider: "kilo", model: "small", ...job, messages: [{ role: "user", text: "a b c d ".repeat(1_750) }] }));
+  assert.equal(calls.at(-1)!.maxTokens, 3_997, "never more than fits into the model beside what it is asked");
+  assert.equal(pool.usage(T0).find((x) => x.provider === "kilo")?.tokens, 150, "and it is charged by what was used");
 });
 
 test("transports exist only for keys given to the broker, with base URLs fixed in code and no keyless endpoints", async () => {
