@@ -334,6 +334,34 @@ export function loadConfig(env: Record<string, string | undefined>): void { if (
   } finally { process.exitCode = saved; delete process.env.IMPEX_TEST_LEVEL; }
 });
 
+test("E-1743: with the data folder outside the program folder, a wrong setting does not undo an update either", async () => {
+  const saved = process.exitCode;
+  const start = async () => { process.exitCode = 1; };
+  try {
+    for (const dataDir of ["data", tmp("impex-data-elsewhere-")]) {
+      const root = tmp("impex-setting-elsewhere-");
+      const write = (file: string, text: string) => { const f = path.join(root, file); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+      // As IMPEX's real settings do, these need an installed package. It lies beside the program, not beside the data.
+      write("node_modules/a-schema/package.json", JSON.stringify({ name: "a-schema", type: "module", exports: "./index.js" }));
+      write("node_modules/a-schema/index.js", "export const allowed = (value, ...values) => values.includes(value);\n");
+      const version = (n: number) => {
+        write("src/config/index.ts", `import { allowed } from "a-schema";
+export const version = ${n};
+export function loadConfig(env: Record<string, string | undefined>): void { if (!allowed(env.IMPEX_TEST_LEVEL, "ask", "auto")) throw Object.assign(new Error("IMPEX_TEST_LEVEL"), { name: "ConfigError" }); }
+`);
+        return sourceStamp(path.join(root, "src"));
+      };
+      version(1);
+      createGuard({ root, dataDir }).good();
+      const update = version(2);
+      process.env.IMPEX_TEST_LEVEL = "sometimes";
+      for (let i = 0; i < 2; i++) await guarded({ root, dataDir, log: () => {}, exit, start });
+      assert.equal(sourceStamp(path.join(root, "src")), update, `the update stays, with the data in ${dataDir}`);
+      assert.equal(process.exitCode, TURNED_AWAY_CODE);
+    }
+  } finally { process.exitCode = saved; delete process.env.IMPEX_TEST_LEVEL; }
+});
+
 test("E-1558: code that cannot be loaded says so, names the place, and leaves a line in the log", async () => {
   const cases: Array<[name: string, files: Record<string, string>, said: RegExp, at: string | undefined]> = [
     ["a syntax error", { "broken.ts": "export const a = 1;\nexport const b = ;\n" }, /broken\.ts:2/, "src/broken.ts:2"],

@@ -3,7 +3,6 @@
 // port for good, or opened a page that asked the owner to sign in. No Electron in here, so the tests run it as it is.
 "use strict";
 const fs = require("node:fs");
-const { parseEnv } = require("node:util");
 
 /** Windows' editors save UTF-16 too: the same cases as in src/config/env-file.ts. */
 function decode(bytes) {
@@ -14,13 +13,32 @@ function decode(bytes) {
 }
 
 /**
+ * The settings a .env holds, as IMPEX's Node reads them. Not with `parseEnv`: the older one inside Electron takes a line without "=" for
+ * the beginning of the next name, and ends the whole window at a quoted value in a last line without a line end (E-1744).
+ */
+function settingsIn(text) {
+  const found = {}, lines = text.replaceAll("\r", "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const [, name, value] = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*)$/.exec(lines[i]) ?? [];
+    if (!name) continue;
+    const quote = /^["'`]/.exec(value)?.[0];
+    const rest = [value, ...(quote ? lines.slice(i + 1) : [])].join("\n"); // a quoted value may run over several lines
+    const end = quote ? rest.indexOf(quote, 1) : -1;
+    if (end < 0) { found[name] = quote ? value : value.split("#")[0]; continue; } // a quote that is never closed belongs to the value
+    found[name] = quote === '"' ? rest.slice(1, end).replaceAll("\\n", "\n") : rest.slice(1, end);
+    i += rest.slice(0, end).split("\n").length - 1;
+  }
+  return found;
+}
+
+/**
  * One of IMPEX's settings, as its next start reads it: what this app was started with counts more than .env, and IMPEX gets that too.
  * The file is read each time. While it cannot be read (an editor is saving it), what it said before counts.
  */
 function createSettings(file, environment = process.env) {
   let kept = {};
   return (name) => {
-    try { kept = parseEnv(decode(fs.readFileSync(file))); } catch (e) { if (e.code === "ENOENT") kept = {}; }
+    try { kept = settingsIn(decode(fs.readFileSync(file))); } catch (e) { if (e.code === "ENOENT") kept = {}; }
     return String(environment[name] ?? kept[name] ?? "").trim();
   };
 }

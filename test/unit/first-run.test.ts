@@ -57,6 +57,14 @@ test("it never changes a value that is already there, and keeps a UTF-16 file UT
   assert.match(text, /IMPEX_API_TOKEN=T{32}/);
 });
 
+test("E-1765: a sign-in code below a name with nothing but a blank after it is seen: no second one is added", () => {
+  const setUp = tmp(), text = `GROQ_API_KEY= \nIMPEX_API_TOKEN=${"a".repeat(30)}\n`;
+  fs.writeFileSync(setUp, text);
+  assert.deepEqual(ensureFirstRun(setUp, {}, { newToken: tok, platform: "win32" }), { created: false, added: [] });
+  assert.equal(fs.readFileSync(setUp, "utf8"), text);
+  assert.deepEqual(ensureEnvFile(setUp, { newToken: tok, platform: "win32" }).added, ["IMPEX_PC_CONTROL", "IMPEX_SELF_IMPROVE"]);
+});
+
 test("starting the window makes .env only on a copy that was never set up", () => {
   const fresh = tmp();
   assert.equal(ensureFirstRun(fresh, {}, { newToken: tok, platform: "win32" }).created, true);

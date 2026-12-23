@@ -54,7 +54,9 @@ const freePort = () => new Promise<number>((resolve, reject) => {
 let port = await freePort();
 const inspect = await freePort();
 const base = () => `http://127.0.0.1:${port}`;
-const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_DISCOVER=off\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}`);
+// As a person may leave it: a line that is no setting, and quotes in a last line without a line end. The first hid the port from the
+// window, the second ended it on the spot (E-1744).
+const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `my own note\n${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}IMPEX_DISCOVER="off"`);
 const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 
 let theWindow: ChildProcess | undefined;
@@ -142,17 +144,30 @@ const steps: Array<[string, () => Promise<string>]> = [
     return `up after ${s} s, the other program was left alone`;
   }],
   ["killed", async () => `back after ${await back(60, kill())} s`],
-  ["a link in the app that only begins like IMPEX's address", async () => {
+  ["a link that only begins like IMPEX's address, in the app and in the console it opens", async () => {
     const elsewhere = http.createServer((_q, r) => r.end("not IMPEX"));
     await new Promise<void>((r) => elsewhere.listen(0, "127.0.0.1", () => r()));
     const link = `${base()}@127.0.0.1:${(elsewhere.address() as net.AddressInfo).port}/`;
+    const windows = async () => (await ask('return electron.BrowserWindow.getAllWindows().map((w) => w.webContents.getURL().replace(/#.*/, ""));')) as string[];
+    const inWindow = (page: string, code: string) => ask(`return electron.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().replace(/#.*/, "") === ${JSON.stringify(base() + page)}).webContents.executeJavaScript(${JSON.stringify(`${code}; 0`)}, true);`);
     try {
       await ask("globalThis.browser = []; electron.shell.openExternal = async (url) => { browser.push(url); };");
-      await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(${JSON.stringify(`window.open(${JSON.stringify(link)}); location.href = ${JSON.stringify(link)}; 0`)}, true);`);
-      await until("the link went to the browser, twice", 10, async () => ((await ask("return browser;")) as string[]).filter((u) => u === link).length === 2);
-      expect((await ask("return electron.BrowserWindow.getAllWindows().length;")) === 1 && (await screen()) === "app", "a page from elsewhere is open in IMPEX's window");
-      return "opened in the browser, not in IMPEX's window";
-    } finally { elsewhere.close(); }
+      for (const page of ["/", "/console"]) {
+        if (page === "/console") {
+          await inWindow("/", 'window.open("/console")');
+          await until("the console is open", 20, async () => (await windows()).includes(`${base()}/console`));
+        }
+        const before = await windows();
+        await ask("browser.length = 0;");
+        await inWindow(page, `window.open(${JSON.stringify(link)}); location.href = ${JSON.stringify(link)}`);
+        await until(`the link on ${page} went to the browser, twice`, 10, async () => ((await ask("return browser;")) as string[]).filter((u) => u === link).length === 2);
+        expect((await windows()).join() === before.join(), "a page from elsewhere is open in IMPEX's window");
+      }
+      return "opened in the browser, not in a window of IMPEX";
+    } finally {
+      elsewhere.close();
+      await ask('electron.BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().endsWith("/console")).forEach((w) => w.destroy());');
+    }
   }],
   ["a wrong setting", async () => {
     settings("IMPEX_AUTONOMY=sometimes\n");

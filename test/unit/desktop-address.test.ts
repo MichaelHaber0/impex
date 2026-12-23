@@ -9,17 +9,19 @@ import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { LOADED_FROM_FILES } from "../../src/config/env-file.ts";
+import { LOADED_FROM_FILES, loadEnvFile } from "../../src/config/env-file.ts";
 import { windowEnv } from "../../src/desktop/launch.ts";
 
 interface Address {
   base(): string; owns(url: string): boolean; healthy(): Promise<boolean>; page(wake?: boolean): string; signedOut(): Promise<boolean>;
   ask(route: string, o?: { method?: string; body?: string; ms?: number }): Promise<Response>;
 }
-const { createSettings, createAddress } = createRequire(import.meta.url)("../../src/desktop/electron/address.cjs") as {
+interface Module {
   createSettings(file: string, environment?: Record<string, string | undefined>): (name: string) => string;
   createAddress(o: { setting: (name: string) => string }): Address;
-};
+}
+const load = createRequire(import.meta.url);
+const { createSettings, createAddress } = load("../../src/desktop/electron/address.cjs") as Module;
 
 const envFile = (text: string | Buffer = "") => { const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-address-")), ".env"); fs.writeFileSync(file, text); return file; };
 
@@ -55,6 +57,32 @@ test("the window reads IMPEX's settings as IMPEX does: what it was started with 
   fs.rmSync(file);
   fs.mkdirSync(file); // it is there and cannot be read, as while an editor saves it
   assert.equal(setting("IMPEX_API_PORT"), "7804", "what it said before");
+});
+
+test("E-1744: the window reads every setting as IMPEX does, without the parser of the older Node inside Electron", () => {
+  // Node 20.18, in Electron 33, takes a line without "=" for the beginning of the next name, and ends the whole program at a quoted value
+  // in a last line without a line end. `npm run check:window` has such a file; here that parser is one that breaks.
+  const util = load("node:util") as { parseEnv(text: string): Record<string, string> };
+  const own = util.parseEnv, place = load.resolve("../../src/desktop/electron/address.cjs"), kept = load.cache[place];
+  util.parseEnv = () => { throw new Error("the window is gone"); };
+  delete load.cache[place];
+  const older = load(place) as Module;
+  util.parseEnv = own;
+  load.cache[place] = kept;
+  const names = ["IMPEX_API_PORT", "IMPEX_API_TOKEN", "IMPEX_DATA_DIR"];
+  for (const text of [
+    "a note to myself\nIMPEX_API_PORT=7711\nIMPEX_API_TOKEN=abc\n",
+    "# mine\r\nremember to change this\r\nIMPEX_API_PORT=7711\r\nIMPEX_API_TOKEN='a b'\r\n",
+    "\tIMPEX_API_PORT = 7711\n\t\tIMPEX_API_TOKEN =  abc \n",
+    'NOTE="first line\nIMPEX_API_PORT=1\nlast line"\nIMPEX_API_PORT=7711 # the port\nIMPEX_API_TOKEN="a#b" # mine\n',
+    "NOTE=\"never closed\nIMPEX_API_PORT=7711\nIMPEX_API_TOKEN=abc\n",
+    "export IMPEX_API_PORT=1\nexport IMPEX_API_PORT=7711\nwords\nIMPEX_API_TOKEN=\nIMPEX_DATA_DIR=`C:\\it's here`",
+  ]) {
+    const file = envFile(text), setting = older.createSettings(file, {}), impex: Record<string, string | undefined> = {};
+    loadEnvFile(file, impex);
+    assert.equal(impex.IMPEX_API_PORT, "7711");
+    assert.deepEqual(names.map(setting), names.map((n) => impex[n] ?? ""), JSON.stringify(text));
+  }
 });
 
 test("E-1718: IMPEX is found at the port .env names now, once it is there; until then where it was", async (t) => {

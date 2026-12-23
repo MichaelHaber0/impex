@@ -6,6 +6,7 @@
 // Michael what happened. Node built-ins only: nothing a broken change can break.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { registerHooks } from "node:module";
 import net from "node:net";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { TURNED_AWAY_CODE } from "../shared/stopping.ts";
@@ -115,15 +116,22 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
     },
     /**
      * Whether the last good version refuses these settings as well: then a setting is wrong, and undoing an update would not
-     * help (E-1711). When that version cannot be asked, the code stays the suspect.
+     * help (E-1711). When that version cannot be asked, the code stays the suspect. It lies in the data folder, which may be
+     * anywhere; the packages it needs are found as from the program folder (E-1743).
      */
     async refusesSettings(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+      const copy = pathToFileURL(good + path.sep).href, here = pathToFileURL(path.join(src, "index.ts")).href;
+      const packages = registerHooks({
+        resolve: (name, context, next) => next(name, context.parentURL?.startsWith(copy) && !/^(?:[./]|node:|file:)/.test(name) ? { ...context, parentURL: here } : context),
+      });
       try {
         const old = (await import(pathToFileURL(path.join(good, "config", "index.ts")).href)) as { loadConfig(env: NodeJS.ProcessEnv): unknown };
         old.loadConfig(env);
         return false;
       } catch (e) {
         return e instanceof Error && e.name === "ConfigError";
+      } finally {
+        packages.deregister();
       }
     },
     /** Once per heal: what happened, for Michael. */
