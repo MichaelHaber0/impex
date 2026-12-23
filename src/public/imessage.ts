@@ -82,7 +82,8 @@ export class StartError extends Error {
 }
 
 const copy = {
-  welcome: "You're connected to IMPEX. Text me what you need: plans, research, drafts, files, reminders. Reply HELP to see what I can do, or STOP (in capitals) to disconnect and delete your data.",
+  /** `more`: a welcome follows that already asks what the person needs (E-1450). */
+  welcome: (more: boolean) => `You're connected to IMPEX. ${more ? "" : "Text me what you need: plans, research, drafts, files, reminders. "}Reply HELP to see what I can do, or STOP (in capitals) to disconnect and delete your data.`,
   stopHint: "To disconnect IMPEX and delete this conversation's data, reply STOP in capitals.",
   stop: "IMPEX is disconnected and this conversation's IMPEX data is deleted. You can start again from the IMPEX website.",
   textOnly: "I can read text messages only for now. Please type your request.",
@@ -123,6 +124,8 @@ export function createIMessagePilot(o: {
   onForget?: (account: string) => void;
   /** The answer to HELP: what works here now. */
   help?: () => string;
+  /** True where onPaired sends a welcome of its own. */
+  welcomed?: boolean;
   /** Called after the start phrase activated a seat, with that message's binding (sends IMPEX's contact card). */
   onPaired?: (sender: { phone: string; line: string; linePhone: string; spaceId: string }, account: string) => void;
 }) {
@@ -323,7 +326,7 @@ export function createIMessagePilot(o: {
             phrase = NULL, expires = NULL, updated = ? WHERE handle = ? AND state = 'pending' AND phrase = ? AND assignment = ?`)
             .run(account, conversation, space.data, sender.data, agent.data, at, handle, row.phrase!, row.assignment!).changes;
           if (changed !== 1) throw new Error("Pairing lost its line.");
-          outText(idemKey(`welcome:${receipt.message}`), handle, copy.welcome);
+          outText(idemKey(`welcome:${receipt.message}`), handle, copy.welcome(Boolean(o.welcomed)));
           paired = account;
           return "paired";
         });

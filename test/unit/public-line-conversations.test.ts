@@ -2,6 +2,7 @@
 // checked on the whole line: what is asked for by text is what comes back by text. Mocked: scripted models, stub Photon.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultContactCard } from "../../src/public/contact-card.ts";
 import { alice, origin, setup, until, wav } from "./public-line-helper.ts";
 
 // ---- E-1442: what IMPEX knows about itself ----
@@ -276,4 +277,17 @@ test("E-1448: an allowance that is used up is back in some hours, not at 00:00 U
   const [said] = await s.say(alice, "i live in berlin");
   assert.match(said!, /back in \d+ (?:hours?|minutes?)/);
   assert.doesNotMatch(said!, /UTC/);
+});
+
+// ---- E-1450: the first texts ----
+
+test("E-1450: a new person is asked once what they need: the first text says how to get help and how to stop, the welcome says the rest", async (t) => {
+  const s = await setup(t, () => ({ text: "ok" }), { card: defaultContactCard({ url: origin }) });
+  await s.pair(alice);
+  assert.equal(s.first[0], "You're connected to IMPEX. Reply HELP to see what I can do, or STOP (in capitals) to disconnect and delete your data.");
+  assert.match(s.first[1]!, /^Welcome to IMPEX\./);
+  assert.equal(s.first.filter((x) => /what you need|ask me|hand me/i.test(x)).length, 1);
+  const bare = await setup(t, () => ({ text: "ok" })); // no welcome follows: the first text says it all
+  await bare.pair(alice);
+  assert.match(bare.first[0]!, /^You're connected to IMPEX\. Text me what you need: .*HELP.*STOP/);
 });
