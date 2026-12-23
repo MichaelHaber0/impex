@@ -1,7 +1,7 @@
 # ADR-0381: The window keeps IMPEX running, and every end leaves a line
 
 Status: accepted (2026-12-22). Builds on ADR-0029 (self-restart), ADR-0065 (self-heal), ADR-0106 (executive controller) and E-362
-(start with Windows). Issues E-1550..E-1555.
+(start with Windows). Issues E-1550..E-1559, E-1710..E-1729 and E-1740..E-1742; the later ones come from an independent review of this change.
 
 ## Context
 On 2026-12-22 the owner's PC was without IMPEX twice.
@@ -23,18 +23,33 @@ that it starts with Windows although its shortcut had been switched off in Task 
    journal, the restart helper and the controller's watchdog all use it. The last two would have *ended* that other program.
    On Windows the question is .NET calls only, no PowerShell command: in a cut-down environment (no `PSModulePath`) the first command
    searches for its module and used up the whole 20 s the question has; now 0.3 s (both measured on a Windows runner; the cause of E-53).
-2. **Only the code's own faults count against the code.** "Runs already", a taken port, a full disk, no memory and an unreadable disk are
-   not counted, because older code meets the same. New: an error nobody caught within the first minute is counted; before, a change that
-   broke IMPEX seconds after it was up restarted for ever.
-3. **Every end leaves a line** in `data/log.jsonl`: `start_refused`, `start_failed`, `crashed` (error, first place in IMPEX's own code),
-   `stopped`, and at the next start `last_run_cut_off` with the last sign of life. Causes only, keys blanked, never what was asked or answered.
-4. **The window does on the PC what systemd does on the server** (`src/desktop/electron/keeper.cjs`). While it runs, in the tray too, it starts
-   IMPEX when it is not there and starts it again when it ended: after 2, 5, 15 and 30 seconds, then every minute. It never starts a second one
-   beside a busy one, waits while the restart helper works, and gives an IMPEX that was asked to stop a minute, for whoever asked to bring it
-   back. The waiting page says why the last start failed. At the third failure in a row the owner gets one Windows notification.
-   An IMPEX that the window or the restart helper started never opens or raises a window itself.
-5. **What a start prints is kept**: `impex-output.log` in the window app's own folder (`%APPDATA%\IMPEX`), at most about 256 KB. Not in `data/`:
-   that folder may be moved while IMPEX starts.
+2. **Only the code's own faults count against the code.** "Runs already", a port that is taken or that Windows keeps for itself, a full
+   disk, no memory, a data file that cannot be read and a setting that the last good code refuses too are not counted, because older code
+   meets the same. The port is asked for before any of IMPEX's own code is loaded: taken then, the reason is outside; free then and taken
+   when IMPEX itself asks, its own change did it and is undone. A start turned away for an outside reason ends with exit code 69, so the
+   restart helper keeps the change as well. New: an error nobody caught within the first minute is counted; before, a change that broke
+   IMPEX seconds after it was up restarted for ever.
+3. **Every end leaves a line** in `data/log.jsonl`: `start_refused`, `start_failed` (code that cannot be loaded too), `crashed` (error,
+   first place in IMPEX's own code), `stopped`, and at the next start `last_run_cut_off` with the last sign of life. Causes only, keys
+   blanked, never what was asked or answered. A start that failed ends within 3 s, whatever still holds the program open: the window can
+   only bring back what is gone.
+4. **The window does on the PC what systemd does on the server** (`src/desktop/electron/keeper.cjs`). While it runs, in the tray too:
+   - It starts IMPEX when it is not there and again when it ended: after 2, 5, 15 and 30 seconds, then every minute. Never a second one
+     beside a busy one; it waits while the restart helper works, and gives an IMPEX that was asked to stop a minute, for whoever asked to
+     bring it back.
+   - A start that never answers is ended after 5 minutes, and every further try gets 5 minutes more, up to 30. An IMPEX that this window
+     started and that did answer is ended after 15 minutes of silence: its longest work in one piece takes minutes. Time in which the PC
+     slept is no silence.
+   - The waiting page says why the last start failed. At the third failure in a row the owner gets one Windows notification; for one that
+     breaks again and again with minutes in between, at most one in six hours.
+   - "Restart IMPEX" in the tray also works on one that hangs or that may not restart itself: the window ends it and starts it
+     at once, however often a start has failed before.
+   - An IMPEX that the window or the restart helper started never opens or raises a window itself.
+   - Port and sign-in code are read from `.env` each time (`address.cjs`), as IMPEX's next start reads them. After a change the window finds
+     the new port and signs its page in again. The window and the restart helper no longer get the values that IMPEX had read from the old
+     `.env`: those would count more than the file.
+5. **What a start prints is kept**: `impex-output.log` in the window app's own folder (`%APPDATA%\IMPEX`). At a start it is cut to its last
+   128 KB when it has more than 256. Not in `data/`: that folder may be moved while IMPEX starts.
 6. **Switched off is said (E-1555).** The Startup folder and Task Manager's flag are read together. The status page's button (or
    `npm run doctor -- --fix=autostart --apply`) switches it on; `doctor --fix` for everything leaves a choice made in Task Manager alone.
 
@@ -49,19 +64,31 @@ the first line, in the owner's words: the window says "IMPEX hasn't connected ye
 |-|-|-|-|
 | Its lock holds a number that another program has now | up, that program left alone | 2 s | 3 s |
 | Killed (`taskkill /F`) | back | 4 s | 3 s |
-| A wrong setting in `.env` | the reason on the page after a click on the icon, one notification at the third failure | 0 s, none possible there | 1 s, shown |
-| Its port taken by another program right after an update, two failed starts | the update stays, up after the port is free | 62 s | 61 s |
-| Restarts itself | one helper, no second copy | 3 s | 3 s |
-| Killed right after that | back | 69 s | 69 s |
-| Window quit, then killed | runs on without the window; after the kill it stays stopped | yes | yes |
+| A link in the app that only begins like IMPEX's address (`http://127.0.0.1:7700@elsewhere/`) | opened in the browser, not in IMPEX's window | yes | in PR 206 |
+| A wrong setting in `.env` | the reason on the page after a click on the icon, one notification at the third failure | 1 s, none possible there | 2 s, shown |
+| Its port taken, right after an update, by a program that takes calls and never answers; two failed starts | the update stays, up after the port is free | 62 s | 61 s |
+| "Restart IMPEX" in the tray | one helper, no second copy | 3 s | 11 s |
+| Killed right after that, the window closed to the tray | back, the window stays closed until "Open IMPEX" | 70 s | 70 s |
+| Another port and another sign-in code in `.env`, then "Restart IMPEX" | the page at the new address, signed in | 12 s | in PR 206 |
+| The sign-in code deleted from `.env`, then killed | IMPEX makes a new one, the page is signed in with it | 71 s | in PR 206 |
+| Stopped in its tracks (`SIGSTOP`), then "Restart IMPEX" | back | 14 s | cannot be done there |
+| "Start with Windows" in the tray | on with a click, off with another | not there | yes |
+| "Quit the app" in the tray, then killed | runs on without the window; after the kill it stays stopped | yes | yes |
+
+"In PR 206": these steps came with the review; the job `window` of that pull request has their numbers. The rows about the link, the new port, the sign-in code and `SIGSTOP` fail with the window as it was before the review.
 
 ## Limits
-- Not run on the owner's PC before the merge. The tray's menu was not tried on Windows.
-- When Windows shuts down, the window stops starting IMPEX. That event exists on Windows only and was not tried.
+- Not run on the owner's PC before the merge.
+- When Windows shuts down, the window stops starting IMPEX. That event exists on Windows only and was not tried; nor was a PC that sleeps
+  and wakes up.
 - Nothing keeps the window itself running. After "Quit the app" a stop stays a stop, and with Start with Windows off a reboot ends both.
-- An IMPEX that hangs without ending is not restarted: it may be busy with work that must not be cut off.
+- An IMPEX that hangs and was started by the restart helper or by another program is not this window's to end: the page and the
+  notification say that it runs and does not answer. Restarting the computer helps.
+- A change that makes IMPEX hang while it starts is undone by the restart helper (IMPEX's own changes), not by the window (an update by hand).
+- A network fault that crashes IMPEX within its first minute still counts against the code.
+- Windows can keep IMPEX's own port 7700 for itself after a reboot (Hyper-V, WSL, Docker); the page then says so. IMPEX does not move to
+  another port by itself: the phone's address and the server's bridge name it.
 - A chat page that is open stays open, with what was typed in it, and says only that IMPEX is not running; the reason comes with the
-  notification or a click on the icon.
+  notification or a click on the icon. A changed sign-in code loads it again.
 - To stop IMPEX for an update, quit the window first; otherwise it starts IMPEX again.
-- A wrong setting, or a network fault that crashes IMPEX within its first minute, still counts against the code.
 - The tray's "Start with Windows" knows only its own entry, not the shortcut in the Startup folder.

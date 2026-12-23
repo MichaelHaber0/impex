@@ -39,6 +39,7 @@ function createKeeper({ healthy, start, restarting = () => false, why = () => ""
   show = quietly(show);
   tell = quietly(tell);
   let child = null; // the start that is under way, and then the IMPEX it became
+  let byHand = false; // its end was asked for: the next one starts at once, and nothing has failed (E-1741)
   let own = ""; // the window's own reason for its end (no such program, no answer): it goes before what IMPEX printed
   let ran = false; // that one has answered
   let fails = 0; // starts in a row that ended before they answered, or soon after
@@ -53,11 +54,12 @@ function createKeeper({ healthy, start, restarting = () => false, why = () => ""
   let looking = null;
   let stopped = false;
 
-  const next = (ms) => { cancel(timer); if (!stopped) timer = wait(() => void look(), ms); };
+  /** The next look. While one is still out for an answer it comes after that one, never instead of it (E-1742). */
+  const next = (ms) => { cancel(timer); if (!stopped) timer = wait(() => (looking ? next(START_LOOK_MS) : void look()), ms); };
 
   function startOne() {
     if (!fails) show({ state: "starting" }); // a retry leaves the reason of the last failure on the screen
-    ran = slow = false;
+    ran = slow = byHand = false;
     silent = 0;
     looked = clock();
     own = "";
@@ -66,6 +68,10 @@ function createKeeper({ healthy, start, restarting = () => false, why = () => ""
       if (child !== mine) return;
       child = null;
       if (stopped) return;
+      if (byHand) {
+        show({ state: "starting" });
+        return startOne();
+      }
       if (ran && code === 0) { // asked to stop or restart: whoever asked brings it back
         show({ state: "down" });
         patience = PATIENCE;
@@ -99,7 +105,7 @@ function createKeeper({ healthy, start, restarting = () => false, why = () => ""
   async function lookOnce() {
     const asked = child;
     const answers = await healthy();
-    if (stopped) return;
+    if (stopped || child !== asked) return; // it ended while it was asked: the next look is set already, after the whole pause (E-1710)
     const now = clock();
     silent = answers ? 0 : silent + Math.min(now - looked, GAP_MS);
     looked = now;
@@ -112,7 +118,6 @@ function createKeeper({ healthy, start, restarting = () => false, why = () => ""
       return next(WATCH_MS);
     }
     steady = 0;
-    if (asked && !child) return; // it ended while it was asked: `ended` has set the next look, after the whole wait (E-1710)
     if (child) { // never a second one beside it
       next(ran ? WATCH_MS : START_LOOK_MS);
       const limit = ran ? HUNG_MS : STUCK_MS * Math.min(fails + 1, 6);
@@ -149,7 +154,7 @@ function createKeeper({ healthy, start, restarting = () => false, why = () => ""
     now,
     /** The owner asked for a restart that IMPEX did not take. False: it answers, and it is not this window's to end (E-1725). */
     async again() {
-      if (child) end("It was ended for a restart."); else await now();
+      if (child) { byHand = true; end(""); } else await now();
       return child !== null;
     },
     /** The window is closing for good: leave IMPEX as it is. */

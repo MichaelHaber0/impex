@@ -238,11 +238,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
 - Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);
   the window is glass over the wallpaper in warm paper and clay (ADR-0027); dictation auto-send; scrolling pages.
-- Staying up on the PC (ADR-0381, `src/desktop/electron/keeper.cjs`, `src/cli/last-words.ts`, `src/shared/running.ts`): while the window's
-  app runs, in the tray too, an IMPEX that did not start or that ended is started again (2 s to 1 min apart), the waiting page says why, the
-  owner is told once at the third failure in a row, and `%APPDATA%\IMPEX\impex-output.log` keeps what it printed. Every end leaves a line in
-  `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the window itself running. `npm run check:window` drives the
-  real window with a real IMPEX through seven cases (on Windows in CI, `.github/workflows/windows.yml`); not yet on the owner's PC.
+- Staying up on the PC (ADR-0381, `src/desktop/electron/keeper.cjs` and `address.cjs`, `src/self/last-words.ts`, `src/shared/running.ts`):
+  while the window's app runs, in the tray too, an IMPEX that did not start or that ended is started again (2 s to 1 min apart), a start that
+  never answers and an IMPEX of this window that hangs for 15 minutes are ended and started again, the waiting page says why, and the owner is
+  told once at the third failure in a row. The window follows a changed port or sign-in code in `.env`. `%APPDATA%\IMPEX\impex-output.log`
+  keeps what IMPEX printed, and every end leaves a line in `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the
+  window itself running. `npm run check:window` drives the real window and its tray with a real IMPEX, on Windows in CI too
+  (`.github/workflows/windows.yml`); not yet on the owner's PC.
 - Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes). ADR-0176: free Cloudflare Aura voice for spoken replies (`src/voice/cloudflare-tts.ts`, after Piper/ElevenLabs, 30% of the day's free Neurons, rests when Cloudflare refuses); mocked only.
 - Inbox and notifier (`src/notify/`, `notify_michael`, Windows toasts, Twilio SMS); a scheduled message reaches the phone
   through the notifier (ADR-0098).

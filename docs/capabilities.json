@@ -1476,14 +1476,16 @@
    "status": "partially-verified",
    "paths": [
     "src/desktop/electron/keeper.cjs",
+    "src/desktop/electron/address.cjs",
     "src/desktop/electron/main.cjs",
-    "src/cli/last-words.ts",
+    "src/self/last-words.ts",
     "src/shared/running.ts",
     "src/self/guard.ts"
    ],
    "checks": {
     "units": [
      "test/unit/desktop-keeper.test.ts",
+     "test/unit/desktop-address.test.ts",
      "test/unit/start-and-end.test.ts",
      "test/unit/relaunch.test.ts",
      "test/unit/autostart.test.ts"
@@ -1495,9 +1497,35 @@
     "E-1552",
     "E-1553",
     "E-1554",
-    "E-1555"
+    "E-1555",
+    "E-1557",
+    "E-1558",
+    "E-1559",
+    "E-1710",
+    "E-1711",
+    "E-1712",
+    "E-1713",
+    "E-1714",
+    "E-1715",
+    "E-1716",
+    "E-1717",
+    "E-1718",
+    "E-1719",
+    "E-1720",
+    "E-1721",
+    "E-1722",
+    "E-1723",
+    "E-1724",
+    "E-1725",
+    "E-1726",
+    "E-1727",
+    "E-1728",
+    "E-1729",
+    "E-1740",
+    "E-1741",
+    "E-1742"
    ],
-   "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC; the tray's menu was not tried on Windows. Nothing keeps the window itself running, and Start with Windows is switched off on that PC."
+   "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
   }
  ]
 }

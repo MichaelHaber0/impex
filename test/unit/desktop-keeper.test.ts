@@ -351,6 +351,42 @@ test("E-1725: a restart that IMPEX itself does not take: the window ends the one
   assert.equal(other.starts.length, 0);
 });
 
+test("E-1741: one that hangs and is restarted by hand is followed by the next at once, however often IMPEX failed before", async () => {
+  for (const asking of [undefined, 1_500]) {
+    const p = pc(asking ? { asking } : {});
+    void p.keeper.now();
+    await p.pass(1_600);
+    for (const ms of RETRY_MS) { await p.ends(1); await p.pass(ms + 1_600); } // a wrong setting, put right after five starts
+    p.world.answers = true;
+    await p.pass(30_000);
+    const n = p.starts.length;
+    p.world.answers = false; // it hangs
+    await p.pass(15_000);
+    assert.equal(await p.keeper.again(), true);
+    await p.settle();
+    assert.deepEqual([p.starts[n - 1]!.killed, p.starts.length], ["SIGKILL", n + 1], "the owner sits in front of the screen: no pause of a minute");
+    assert.equal(p.last()?.state, "starting");
+    await p.pass(1_000);
+    p.world.answers = true;
+    await p.pass(5_000);
+    assert.deepEqual([p.last()?.state, p.starts.length], ["up", n + 1], "one of them");
+  }
+  const p = pc();
+  await p.keeper.now();
+  for (let i = 0; i < 5; i++) { p.world.answers = true; await p.pass(60_000); p.world.answers = false; await p.keeper.again(); await p.settle(); }
+  assert.deepEqual([p.starts.length, p.told], [6, []], "a restart that was asked for is no failure to tell the owner about");
+});
+
+test("E-1742: a question that is still open when the pause ends does not end the watch", async () => {
+  const p = pc({ asking: 3_000 }); // two ports that take the question and say nothing: the old one, and the one .env names now
+  void p.keeper.now();
+  await p.pass(3_600);
+  const n = p.starts.length;
+  await p.ends(1); // asked at that moment; the answer is still out when the first pause (2 s) is over
+  await p.pass(RETRY_MS[0]! + 5_000);
+  assert.equal(p.starts.length, n + 1);
+});
+
 test("E-1724: the owner is told when IMPEX breaks again and again with minutes of running in between, at most every six hours", async () => {
   const p = pc();
   await p.keeper.now();
