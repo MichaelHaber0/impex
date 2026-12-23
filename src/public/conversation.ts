@@ -32,7 +32,7 @@ import { publicFetch, webTools, WebTurn } from "./web.ts";
 import { weatherTool, type Forecasts } from "./weather.ts";
 import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type Waited } from "./limits.ts";
 import type { Choice, ModelGate } from "./model-gate.ts";
-import { askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type Said } from "./own-words.ts";
+import { asksForNow, askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type Said } from "./own-words.ts";
 import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
@@ -202,6 +202,7 @@ export class PlatformChat {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
       async run({ text, kind, expires_in_days }) {
         if (claimsPermission(text)) throw new Error("Not saved: memory never gives permission.");
+        if (asksForNow(text, Boolean(asksForFile(userText)) || wantsLongText(userText))) throw new NotAttempted("Not saved: that is what the user asks for now, not a fact about them. Do it instead.");
         // After web text was read, only this message's own words may be saved: a page cannot plant a memory (ADR-0170).
         const own = inUsersWords(text, userText) ? text : ownSentence(text, web.tainted ? said.slice(0, 1) : said, web.tainted, state?.zone(t.account));
         if (web.tainted && !own) throw new Error("Not saved: after reading web pages I only save what the user said in their own words.");
@@ -562,6 +563,8 @@ export class PlatformChat {
       const madeNone = () => (files.files.length ? undefined : wants);
       const long = !bg && !o.voice && wantsLongText(text); // it takes a free model longer than an answer does (E-1628)
       if (long) o.onStep?.("writing");
+      /** What was done that is worth an answer when no model is left: not a note alone while the file or the text is missing (E-1786). */
+      const done = () => whatWasDone(steps, Boolean(madeNone()) || (long && !written));
       for (let round = 0; ; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         if (!closing && round >= ROUNDS) {
@@ -599,7 +602,7 @@ export class PlatformChat {
             continue;
           }
         }
-        if (!choice.ok && !bg && (whatWasDone(steps) || whatIsUnsure(steps).size || files.files.length || written)) break; // something was done or may have been: that is said below, not "try again later"
+        if (!choice.ok && !bg && (done() || whatIsUnsure(steps).size || files.files.length || written)) break; // something was done or may have been: that is said below, not "try again later"
         if (!choice.ok) return refuse(failed && choice.reason === "no-free-model" ? "no-answer" : choice.reason, choice.retryAt);
         // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
         // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it.
@@ -668,6 +671,7 @@ export class PlatformChat {
         }
         choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, outcome: "ok" });
         answered = true;
+        providerFails.delete(choice.candidate.provider); // it is up: only failures in a row speak against all of its models (E-1787)
         model = choice.candidate.model;
         const calls: ToolCall[] = plainOnly || closing ? [] : (res.toolCalls ?? []).slice(0, CALLS_KEPT);
         if (!calls.length) {
@@ -714,18 +718,19 @@ export class PlatformChat {
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
+      const wrote = Boolean(reply); // a model did: only its words can be the text of a file (E-1786)
       const forgets = forgot.lines.join("\n");
       if (forgets && !reply && onlyForgets(text)) reply = forgets;
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };
       const unsure = whatIsUnsure(steps);
       if (!reply) {
-        const done = whatWasDone(steps), tried = [...unsure.values()].join("\n");
-        if (done || tried) reply = [done, tried, done ? "I couldn't finish the rest of your message. Send me what's missing and I'll do it." : "If you asked for anything else, send me that part again."].filter(Boolean).join("\n\n");
+        const changed = done(), tried = [...unsure.values()].join("\n");
+        if (changed || tried) reply = [changed, tried, changed ? "I couldn't finish the rest of your message. Send me what's missing and I'll do it." : "If you asked for anything else, send me that part again."].filter(Boolean).join("\n\n");
       }
       reply = withoutToolNames(withoutHandles(reply, steps), tools.specs().map((x) => x.name), bg ? `${bg.said}\n${text}` : text);
       // A question back or a sentence is no document; what has a title or a table is one.
-      const kind = bg ? undefined : madeNone(), whole = kind && reply.length >= (closing ? 200 : /^(?:#{1,3} |\|)/m.test(reply) ? 300 : 700) ? asDocument(reply) : "";
+      const kind = bg ? undefined : madeNone(), whole = kind && wrote && reply.length >= (closing ? 200 : /^(?:#{1,3} |\|)/m.test(reply) ? 300 : 700) ? asDocument(reply) : "";
       const made = whole ? fileFrom(web.linked(whole, "document"), kind!, text) : undefined;
       if (made) {
         files.add(made);

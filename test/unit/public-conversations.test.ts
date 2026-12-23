@@ -628,6 +628,61 @@ test("E-1626: the short words beside a file have no heading whose table went int
   assert.equal(inShort("# Walkers\n\n## At a glance\n\n| Who | Price |\n|-|-|\n| One | $25 |\n\n## Each one\n\n### One\n\nCheap.\n\n## Prices\n\n| a | b |\n"), "# Walkers\n\n## Each one\n\n### One\n\nCheap.\n\n");
 });
 
+test("E-1786: no file is made of IMPEX's own words that it could not finish, and a request whose file is missing is kept, unless something was done that must not happen twice", async (t) => {
+  // Seen live on 2026-12-23: a PDF that said "Saved: “plan a 5 day road trip…”. I couldn't finish the rest of your message."
+  const down = () => { throw new ProviderFailure("model broker: provider", { status: 502 }); };
+  const trip = "we are 2 adults and 2 kids, one of them in a wheelchair. compare dog walkers in Portland and send me a PDF with a table";
+  const turn = (s: ReturnType<typeof chat>, text: string) => s.platform.chat.turn(s.account, s.conversation, text, { keep: true });
+  const note: Script = ({ n }) => (n === 1 ? { tools: [["remember", { text: "2 adults and 2 kids, one of them in a wheelchair" }], ["web_search", { query: "dog walkers" }]] } : down());
+  const s = chat(t, note), r = await turn(s, trip);
+  assert.deepEqual([r.files, r.limited, r.again !== undefined], [undefined, "no-answer", true]);
+  assert.match(r.reply, /^My free AI models didn't answer just now\. I've kept your message/);
+  assert.deepEqual(s.history(), [], "it is asked again as if it had just come");
+  const long = await turn(chat(t, note), "write me a 1500 word essay on dogs. we are 2 adults and 2 kids, one of them in a wheelchair");
+  assert.equal(long.again !== undefined, true);
+  // Where nothing is missing but words, the note is the answer, as before (E-1440).
+  assert.match((await turn(chat(t, note), "we are 2 adults and 2 kids, one of them in a wheelchair")).reply, /^Saved: “2 adults and 2 kids, one of them in a wheelchair”\.\n\nI couldn't finish/);
+  // A reminder set now would be set again.
+  const packing = await turn(chat(t, ({ n }) => (n === 1 ? { tools: [["set_reminder", { text: "Pack", in_minutes: 60 }], ["web_search", { query: "packing list" }]] } : down())), "remind me in an hour to pack, and look up what to pack and send it to me as a pdf");
+  assert.deepEqual([packing.files, packing.again], [undefined, undefined]);
+  assert.match(packing.reply, /^Reminder set[^\n]*Pack[\s\S]*I couldn't finish the rest of your message\. Send me what's missing and I'll do it\.$/);
+});
+
+test("E-1787: two models of one provider that fail do not take the whole provider away when another of its models answered in between", async (t) => {
+  // Seen live on 2026-12-23: one gateway, four models. Two ran out of time, two had just answered, and nobody was left for the last call.
+  const down = () => { throw new ProviderFailure("model broker: provider", { status: 502 }); };
+  const s = chat(t, ({ n }) => (n === 1 || n === 3 ? down() : n === 2 ? { tools: [["web_search", { query: "dog walkers" }]] } : { text: "One walks two dogs at a time." }), ["a", "b", "c", "d"]);
+  assert.equal((await s.say("who walks dogs in Portland")).reply, "One walks two dogs at a time.");
+  assert.equal(s.asked.length, 4);
+  const gone = chat(t, down, ["a", "b", "c", "d"]);
+  await gone.say("who walks dogs in Portland");
+  assert.equal(gone.asked.length, 2, "a provider that fails twice in a row is not asked a third time");
+});
+
+test("E-1788: what the person asks for now is not saved as a fact about them; how they want to be treated is", async (t) => {
+  // Seen live on 2026-12-23: remember("User requested a 5-day road trip plan through Yellowstone…"), told to the person as "Saved: “plan a 5 day road trip…”".
+  const saved = async (said: string, note: string) => {
+    const s = chat(t, ({ n }) => (n === 1 ? { tools: [["remember", { text: note }]] } : { text: "Ok." }));
+    const r = await s.say(said);
+    return { ids: r.memorySaved?.length ?? 0, reply: r.reply, told: s.asked.at(-1)!.messages.at(-1)!.text };
+  };
+  for (const [said, note] of [
+    ["plan a 5 day road trip through yellowstone in june for 2 adults and 2 kids. send it to me as a pdf", "User requested a 5-day road trip plan through Yellowstone in June for 2 adults and 2 kids, as a PDF"],
+    ["write me a 1500 word essay on phones and sleep", "The user has asked for a 1500 word essay on phones and sleep"],
+    ["is it gonna snow tomorrow in denver", "User asked about the weather in Denver"],
+    ["when does costco close on sunday", "User is asking when Costco closes on Sunday"],
+  ] as const) {
+    const r = await saved(said, note);
+    assert.deepEqual([r.ids, r.reply], [0, "Ok."], note);
+    assert.match(r.told, /what the user asks for now/i);
+  }
+  for (const [said, note] of [
+    ["call me Mike from now on", "User asked to be called Mike"],
+    ["please always answer me in Spanish", "User asked me to always answer in Spanish"],
+    ["don't text me after 9 pm please", "User requested no text after 9 pm"],
+  ] as const) assert.equal((await saved(said, note)).ids, 1, note);
+});
+
 test("E-1628: a long text gets the time and the room of one from the first try, with a word that it takes a while", async (t) => {
   // Seen live on 2026-12-23: a 1,500 word essay ended at 40 seconds on two models in a row, and came only minutes later.
   const steps: string[] = [];

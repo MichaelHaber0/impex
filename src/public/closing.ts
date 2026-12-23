@@ -61,9 +61,16 @@ export function closingRequest(said: string, steps: readonly Step[], clip: (text
   ].join("\n\n");
 }
 
-/** What the turn really changed, a line each; empty when it changed nothing. */
-export function whatWasDone(steps: readonly Step[]): string {
-  return [...new Set(steps.filter((s) => !s.failed && CHANGES.has(s.call.name)).map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
+/** Done twice, these leave the same as done once: a message may be asked again after them. */
+const REPEATABLE: ReadonlySet<string> = new Set(["remember", "set_timezone"]);
+/**
+ * What the turn really changed, a line each; empty when it changed nothing. `missing`: the file or the long text that was
+ * asked for is not there. Then a saved note is not what the person waits for, and only what must not happen twice counts (E-1786).
+ */
+export function whatWasDone(steps: readonly Step[], missing = false): string {
+  const done = steps.filter((s) => !s.failed && CHANGES.has(s.call.name));
+  if (missing && done.every((s) => REPEATABLE.has(s.call.name))) return "";
+  return [...new Set(done.map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
 }
 
 const PLANNED: Record<string, string> = { alarm: "alarm", timer: "timer", reminder: "reminder", event: "calendar event", note: "note" };

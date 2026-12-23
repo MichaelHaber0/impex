@@ -65,6 +65,16 @@ export function ownSentence(note: string, said: readonly Said[], strict: boolean
   return undefined;
 }
 
+const NOW = "(?:the )?user (?:has |had |just |is |was |also )*";
+const ASKED = new RegExp(`^${NOW}(?:ask(?:ed|s|ing)|inquir(?:ed|es|ing)|wonder(?:ed|s|ing)) (?:me |you |impex )?(?:about|whether|if|how|what|when|where|who|why|which)\\b`, "i");
+const ORDERED = new RegExp(`^${NOW}(?:request(?:ed|s|ing)?|ask(?:ed|s|ing) (?:me |you |impex )?(?:for|to))\\b`, "i");
+/**
+ * "User asked about the weather", "User requested a road trip plan as a PDF": what is wanted now, which is no fact about the
+ * person, though a small model writes it down as one (E-1788). "User asked to be called Mike" is one. `work`: the message
+ * asks for a file or a long text.
+ */
+export const asksForNow = (note: string, work: boolean): boolean => ASKED.test(note) || (work && ORDERED.test(note));
+
 const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|s[ií]|oui|ja|👍)(?:[\s,]+(?:yes|please|thanks|thank you|do it|do|go ahead|remember (?:it|that)|sure))*\s*[.!👍]*\s*$/iu;
 /** Nothing but a yes. */
 export const plainYes = (text: string): boolean => YES.test(text.replace(/^\[Voice note\] /, ""));
