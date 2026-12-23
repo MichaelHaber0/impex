@@ -79,6 +79,39 @@ test("nothing is looked up for another kind of request, for work of their own, o
   ] as [string, string[]?][]) assert.equal(songAsk(text, earlier), undefined, text);
 });
 
+test("only words that are asked about go to the music services: what is said about a song is for a model to read", () => {
+  // Found in review, 2026-12-23: each of these was sent to three music services, and answered with "Who sings it?".
+  for (const text of [
+    "tell sarah i loved the song", "text dan that i loved his song", "my dad died last night and he loved this song", "can you save this song", "add this song to my list", "that song made me think of my ex",
+    "what a great song", "this song is stuck in my head", "john 3 16 verse", "whats the song called that sarah and i heard at the clinic", "the song in the tiktok that dana sent me", "lyrics for our wedding vows",
+    "those lyrics hit me hard after my divorce", "the lyrics are so sad they made me cry", "my grandma loved those lyrics", "she sent me the lyrics", "do the lyrics make sense to you", "find the lyrics i sent you yesterday",
+    "the chorus was so loud last night", "the rest of the song is boring and too long for the wedding", "whats that song dana told me about", "sarah cried at the wedding, what song was that", "who sang at the wedding when we all cried so much last year",
+    "i cant get this song out of my head", "we danced to this song when i met my wife", "this is the song my mom sang to me",
+  ]) assert.equal(songAsk(text), undefined, text);
+  // What still is a question about words.
+  for (const [text, want, words] of [
+    [`the song goes ${BALL}`, "lyrics", BALL], [`what are the lyrics after ${BALL}`, "next", BALL], [`${BALL} song lyrics`, "lyrics", BALL], [`${BALL} whats this song`, "which", BALL], [`what song is that: ${BALL}`, "which", BALL],
+    [`what song is this ${BALL}`, "which", BALL], [`show me the lyrics ${BALL}`, "lyrics", BALL], ["the chorus of daisy bell", "lyrics", "daisy bell"], [`who sings ${BALL} take me out with the crowd`, "which", `${BALL} take me out with the crowd`],
+    [`whats the name of the song that goes ${BALL}`, "which", BALL], [`which song has the line ${BALL}`, "which", BALL], ["full lyrics of daisy bell", "lyrics", "daisy bell"], [`lyrics "${BALL}"`, "lyrics", BALL],
+  ] as const) assert.deepEqual(songAsk(text), { want, words }, text);
+});
+
+test("\"finish the lyrics\" is about the last thing they said, and only when that can be a line of a song", () => {
+  for (const [earlier, text] of [
+    // IMPEX wrote the song that is meant: what they wrote before it is something else, and private.
+    [["my bank pin is 4411 dont forget it", "write me a song about my dog rex"], "finish the lyrics"], [["i got fired today and i dont know how to tell my wife", "write me a song about being strong"], "finish the song"],
+    [["i think sarah is cheating on me", "make me a poem about trust"], "continue the lyrics"], [["i am so sick of my boss", "i need a song about quitting"], "finish the lyrics"], [["i am so sick of my boss", "whats the weather"], "finish the lyrics"],
+    // Closed with a thanks, or with numbers, addresses and work in it: no line of a song.
+    [["the test came back, i am hiv positive", "ok thanks"], "what song is this"], [["i got fired today", "thanks"], "what song is this"], [["my bank pin is 4411 dont forget it"], "finish the lyrics"], [["my address is 12 oak street, the key is under the mat"], "name that song"],
+    [["my email password is hunter, dont tell anyone"], "whats the next line of the song"], [["good night"], "finish the lyrics"],
+  ] as const) assert.equal(songAsk(text, earlier), undefined, `${earlier.at(-1)} / ${text}`);
+  // A no, a stray character or the same question again stands between the line and the request.
+  for (const between of [[], ["\\"], ["no"], ["no thats wrong"], ["what song is this"], ["look up the lyrics"], ["continue"]]) assert.deepEqual(songAsk("finish the lyrics", [BALL, ...between]), { want: "next", words: BALL }, between.join());
+  for (const line of ["hello its me", "hello my baby hello my honey"]) assert.deepEqual(songAsk("finish the lyrics", [line]), { want: "next", words: line }, line);
+  for (const other of ["hey remind me at 5", "hello can you check my mail", "hi there"]) assert.equal(songAsk("finish the lyrics", [other]), undefined, other);
+  assert.deepEqual(songAsk("finish it, the lyrics", [`what song is this: ${BALL}`]), { want: "next", words: BALL }, "the line stood in the last question");
+});
+
 test("when the song tool is at hand: a message about a song, or a bare line that could be out of one", () => {
   for (const t of ["who sings take me out to the ball game", "whats the next line", "lyrcs of amazing grace", "what's that song about a lonely boat", "take me out to the ball game, take me out with the crowd",
     "ive been workin on the railroad all the live long day", "Swing low, sweet chariot,\ncoming for to carry me home",

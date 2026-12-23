@@ -124,3 +124,32 @@ test("owner's line: a spoken reply has no link in it", async () => {
     assert.equal(await ask("finish the lyrics take me out to the ball game", { spoken: true }), "That's “Take Me Out to the Ball Game” by The Bleachers. It goes on: “Take me out with the crowd”");
   }, web(musicServices({ songs: SONGS })));
 });
+
+// Found in review, 2026-12-23 (E-1520): code looked up what they had written before, back to a private message, and took a sentence
+// about a song for a line of one. ADR-0378: only words somebody asks about go to the music services.
+for (const [line, run] of LINES) {
+  test(`${line}: "finish the lyrics" after IMPEX wrote a song is about that song, and nothing private goes out`, async () => {
+    for (const [secret, request, more] of [
+      ["my bank pin is 4411 dont forget it", "write me a song about my dog rex", "finish the lyrics"], ["the test came back, i am hiv positive", "give me a poem with a tune", "continue the lyrics"],
+    ] as const) {
+      const services = musicServices({ songs: SONGS }), verse = "Rex runs out at break of day,\nchasing leaves along the way.", next = "Rex comes home when stars are bright,\nsleeps beside my bed all night.";
+      await run([{ text: "Okay." }, { text: verse }, { text: next }, { text: next }, { text: next }], async (ask) => {
+        await ask(secret);
+        await ask(request);
+        assert.match(await ask(more), /Rex comes home when stars are bright/, "the song goes on");
+        assert.deepEqual(services.asked, [], more);
+      }, { fetch: services.fetch });
+    }
+  });
+
+  test(`${line}: a sentence about a song is read by a model and not looked up`, async () => {
+    for (const said of ["tell sarah i loved the song", "my dad died last night and he loved this song", "those lyrics hit me hard after my divorce", "can you save this song"]) {
+      const services = musicServices({ songs: SONGS });
+      await run(Array.from({ length: 4 }, () => ({ text: "I understand." })), async (ask, calls) => {
+        assert.match(await ask(said), /^I understand\./, said);
+        assert.deepEqual(services.asked, [], said);
+        assert.notEqual(calls[0]!.tools.join(), "find_song", said);
+      }, { fetch: services.fetch });
+    }
+  });
+}

@@ -25,13 +25,17 @@ const COMMAND = ["lyrics", "lyric", "finish", "continue", "complete", "verse", "
 
 // Words of their own to write, a player, the meaning, or a question of fact ("what song won the Grammy in 2024"): work for a
 // model or another tool, never a lookup of words. Leaving one out too many costs a model call, not a wrong answer.
-const NOT_A_LOOKUP = /\b(?:write|wrote|written|compose[sd]?|make\s+up|rap|rhym\w+|rewrite|translat\w+|parody|original|(?:my|our)\s+(?:own\s+)?(?:\w+\s+)?(?:songs?|lyrics|verse|chorus|poem|track|album)|new\s+(?:verse|song|lyrics|chorus)|for\s+my|play(?:s|ed|ing|lists?)?|download\w*|mp3|spotify|volume|queue|record\w*|upload\w*|poem|essay|homework|meaning|means?|about\s+the\s+(?:song|lyrics)|remind|songs?\s+(?:list|should|for(?!\s+me\b)|about|like|similar)|grammys?|billboard|charts?|number\s+one|most\s+(?:popular|famous|streamed)|movie|film|episode|season\s+\d+|album|released?|came\s+out|commercial|trending|recommend\w*|suggest\w*|(?:19|20)\d\d)\b/i;
-/** "What song is THIS", "the song that GOES": the words that follow are words of the song, not a fact about it. */
-const POINTS_AT_WORDS = ["this", "that", "it", "goes", "go", "going", "says", "say", "line", "lines", "word", "words", "lyrics", "lyric", "verse", "chorus", "these", "those"];
+const NOT_A_LOOKUP = /\b(?:write|wrote|written|compose[sd]?|make\s+up|rap|rhym\w+|rewrite|translat\w+|parody|original|(?:my|our)\s+(?:own\s+)?(?:\w+\s+)?(?:songs?|lyrics|verse|chorus|poem|track|album)|new\s+(?:verse|song|lyrics|chorus)|for\s+(?:my|our)|for\s+(?:an?|the|some|his|her|their)\s+(?:[\w'’]+\s+)?(?:card|toast|speech|vows|wedding|funeral|birthday|anniversary|party|caption|post|tattoo|shirt|poster|video|invitation|graduation)|play(?:s|ed|ing|lists?)?|download\w*|mp3|spotify|volume|queue|record\w*|upload\w*|poem|essay|homework|meaning|means?|about\s+the\s+(?:song|lyrics)|remind|songs?\s+(?:list|should|for(?!\s+me\b)|about|like|similar)|grammys?|billboard|charts?|number\s+one|most\s+(?:popular|famous|streamed)|movie|film|episode|season\s+\d+|album|released?|came\s+out|commercial|trending|recommend\w*|suggest\w*|(?:19|20)\d\d)\b/i;
+/** "The song that GOES", "which song has the LINE", "what song IS THIS": the words that follow are words of the song, not a fact or a story about it. */
+const POINTS_AT_WORDS = /(?:^| )(?:goes|go|going|says?|lines?|words?|lyrics?|verse|chorus)(?: |$)|(?:^| )(?:is|whats) (?:this|that|it|these|those)(?: from)?$|(?:^| )(?:sings|sang)$/;
+/** Words that ask: without one of them "those lyrics hit me hard" and "she sent me the lyrics" only say something about a song. */
+const ASKS_FOR = new Set("what whats wat which give show get find search look google tell send say sing know remember name guess identify recognize recognise track".split(" "));
+/** "The song SARAH AND I HEARD at the clinic", "the lyrics I SENT you": where they know it from, no words of it. */
+const FROM_WHERE = /^(?:(?:that|which|who|when|where|while) )?(?:(?:my|your|his|her|our|their) )?[\p{L}'’]+(?: and (?:i|me|my [\p{L}]+|[\p{L}]+))? (?:just |once |always )?(?:sent|gave|told|showed|saved|made|shared|posted|texted|e-?mailed|mentioned|heard|found|sang|loves?|loved|likes?|liked|danced|wrote|wants?|wanted|needs?|needed|asked)\b/iu;
 /** A second request behind the line needs a model as well. */
 const AND_MORE = /\s(?:and|then|also)\s+(?:then\s+|also\s+)?(?:tell|send|text|e-?mail|explain|translate|give|show|write|(?:who|what|when|why|how)(?:['’]?s)?|save|add|make)\b/i;
-/** An earlier message that asked for something is not a line of a song. */
-const A_REQUEST = /^\s*(?:(?:please|pls|can|could|would|will|hey|impex|you|u)[\s,]+)*(?:remind|send|e-?mail|text|call|set|add|delete|remove|open|check|cancel|schedule|book|buy|order|make|create|write|draft|search|look|find|show|tell|give|list|what|who|whom|when|where|why|how|which|is|are|do|does|did|can|could|should|will|would|yes|no|ok|okay|thanks|thank|hi|hello|hey|stop|continue)\b/i;
+/** A message that asks for something is not a line of a song. A greeting in front asks for nothing: "hello darkness my old friend". */
+const A_REQUEST = /^\s*(?:(?:please|pls|can|could|would|will|hi|hello|hey|impex|you|u)[\s,]+)*(?:remind|send|e-?mail|text|call|set|add|delete|remove|open|check|cancel|schedule|book|buy|order|make|create|write|draft|search|look|find|show|tell|give|list|(?:what|who|when|where|why|how)(?:['’]?s|['’]re)?|whom|which|is|are|do|does|did|can|could|should|will|would|yes|no|ok|okay|thanks|thank|stop|continue)\b/i;
 
 /** Work, by its first word or by what it is about: in a bare line such words say that it is no line of a song. */
 const WORK = new RegExp(String.raw`^\s*(?:(?:please|pls|now|then|also|just|ok|okay|so|and|to|i|want|need|let['’]?s|let|me|us)[\s,:]+)*(?:build|export|import|summari[sz]e|sum up|analy[sz]e|compare|research|study|refactor|repair|extract|convert|merge|(?:un)?install|deploy|scan|sort|rename|calculate|compute|generate|produce|organi[sz]e|review|proofread|shorten|prepare|plan|index|connect|forward|reply|respond|post|publish|brief|clean|fix|work out|go through|sign me up|look up|follow up|save|track|monitor|load|update|edit|(?:un)?mute|decide|explain|describe|transcribe|test|design|print|copy|upload|rank|chase|total)\b`
@@ -55,8 +59,13 @@ export const saysSong = (text: string): boolean => says(text, /\b(?:lyrics?|song
 export function aboutSong(text: string): boolean {
   if (OUT_OF_ONE.test(text)) return !TO_PLAY.test(text);
   if (says(text, SONG)) return !TO_PLAY.test(text) && !TO_WRITE.test(text);
+  return couldBeSung(text, 5);
+}
+
+/** A bare line that could be out of a song: it asks for nothing, and there is no number, address or word of work in it. */
+function couldBeSung(text: string, least: number): boolean {
   const t = text.trim(), words = t.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)?.length ?? 0;
-  return words >= 5 && words <= 60 && t.length <= 400 && !/[?@\d#]|https?:|www\./i.test(t) && !A_REQUEST.test(t) && !WORK.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
+  return words >= least && words <= 60 && t.length <= 400 && !/[?@\d#]|https?:|www\./i.test(t) && !A_REQUEST.test(t) && !WORK.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
 }
 
 interface Token { word: string; from: number; to: number }
@@ -75,7 +84,8 @@ export const enough = (s: string): boolean => (s.match(/[\p{L}\p{N}]+/gu)?.lengt
 /**
  * What a message asks about a song, or undefined when it asks something else, or for more than that (a model's job then).
  * `earlier`: what the person wrote before it, oldest first. "Finish the lyrics" on its own is about the line they typed a
- * moment ago, and it is that line that is looked up, never what a model made of it.
+ * moment ago, and it is that line that is looked up, never what a model made of it. Only the last thing they said is that line:
+ * after "write me a song about my dog" the song IMPEX wrote is meant, and what stands before it is nobody else's business.
  */
 export function songAsk(text: string, earlier: readonly string[] = []): SongAsk | undefined {
   const found = read(text);
@@ -84,13 +94,14 @@ export function songAsk(text: string, earlier: readonly string[] = []): SongAsk 
   if (named || enough(ask.words)) return ask;
   // "Finish the lyrics bro" is about the line before it, "birthday song" is about something else.
   if (!stray(ask.words)) return undefined;
-  for (const e of earlier.slice(-4).reverse()) {
-    const asked = read(e);
-    const words = asked ? asked.words : A_REQUEST.test(e) ? "" : trim(e);
-    if (enough(words) && words.length <= 400) return { want: ask.want, words };
-  }
-  return undefined;
+  const line = earlier.slice(-4).findLast((m) => !standsBetween(m));
+  if (line === undefined) return undefined;
+  const words = read(line)?.words ?? (couldBeSung(line, 2) ? trim(line) : "");
+  return enough(words) && words.length <= 400 ? { want: ask.want, words } : undefined;
 }
+
+/** "No", "continue", a stray character or "what song is this" again, between a line and the question about it. A "thanks" or an "ok" closes the matter. */
+const standsBetween = (m: string): boolean => (stray(m) && !/\b(?:thanks?|thx|ty|ok(?:ay)?)\b/i.test(m)) || stray(read(m)?.words ?? "x");
 
 /** `named`: too short to be a line, but it stands where a title does: "lyrics to hello", "bad guy lyrics". */
 function read(text: string): (SongAsk & { named: boolean }) | undefined {
@@ -127,10 +138,19 @@ function read(text: string): (SongAsk & { named: boolean }) | undefined {
   const want = asked.some((w) => NEXT.has(w)) ? "next" : has("song", "songs", "tune", "sings", "sang") && has("what", "whats", "wat", "which", "who", "whos", "name", "named", "guess", "identify", "find", "know", "recognize", "recognise") ? "which" : "lyrics";
   // "Who sings bohemian rhapsody" is a question of fact about a title; a whole line is not a title.
   if (want === "which" && has("sings", "sang") && !has("song", "lyrics") && (words.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 8) return undefined;
-  // "What song did queen sing at live aid" has words behind it that are not words of a song.
-  if (want === "which" && !cut && !behind && words && !has("sings", "sang", ...POINTS_AT_WORDS)) return undefined;
-  // "A christmas song", "love song": a kind of song, and nothing is asked.
-  if (want === "lyrics" && !has("lyrics", "lyric", "verse", "chorus") && words && wordsOf(words).length <= 2) return undefined;
+  // Only words that are asked about are looked up. What is said about a song, or where they know it from, is for a model to read: these words would
+  // go to three music services, and "Who sings it?" is no answer to "my dad died last night and he loved this song".
+  if (words && !cut) {
+    const start = front.join(" "), end = back.join(" "), asks = asked.some((w) => ASKS_FOR.has(w)), last = front.at(-1) ?? "";
+    if (FROM_WHERE.test(words) && !after || has("send") && !has("me", "us")) return undefined;
+    // "What song did queen sing at live aid", "sarah cried at the wedding, what song was that".
+    if (want === "which" && (behind ? back.includes("was") : !POINTS_AT_WORDS.test(start))) return undefined;
+    // "The rest of the song is boring".
+    if (want === "next" && !behind && !asks && /^(?:is|are|was)$/.test(last)) return undefined;
+    // "A christmas song", "he loved this song", "the lyrics are so sad", "my grandma loved those lyrics".
+    if (want === "lyrics" && !(said ? / (?:to|of|for|from|by)$/.test(start) && has("lyrics", "lyric", "chorus", "verse") || has("lyrics", "lyric") && (asks || /^(?:song |full |whole |exact )?lyrics?(?: |$)/.test(start) && !/^(?:is|are|was)$/.test(last)) || /(?:^| )(?:goes|says?)(?: like)?$/.test(start)
+      : has("lyrics", "lyric") && (asks || /^(?:song |full |whole |exact )?lyrics?(?: |$)/.test(end)))) return undefined;
+  }
   const named = has("lyrics", "lyric") && letters(words).length >= 3 && (inFront && ["to", "of", "for"].includes(front[front.length - 1]!) || !stray(words) && (inFront ? front.length === 1 : ["lyrics", "lyric"].includes(back[0]!)));
   return { want, words, named };
 }
