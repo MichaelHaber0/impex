@@ -104,7 +104,7 @@ export function checkTool(
   tool: Checkable,
   grants: ReadonlySet<string> = new Set(),
   ctx: {
-    input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string; standing?: boolean;
+    input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; shownLinks?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string; standing?: boolean;
     /** The addresses this task can trace (E-256): given, a recipient outside them is refused at every autonomy level. */
     knownAddresses?: KnownAddresses;
     /** His own addresses and saved contacts (E-131): "me" and a name he wrote bind to them. */
@@ -124,7 +124,7 @@ export function checkTool(
     if (invented) return { decision: "deny", reason: invented };
   }
   const full = ctx.autonomy === "full";
-  if (!full && ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {
+  if (!full && ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set(), ...(ctx.shownLinks ? { shownLinks: ctx.shownLinks } : {}) })) {
     return { decision: "ask", reason: `${tool.name} would send data to a place chosen after reading untrusted content, so it needs explicit approval.` };
   }
   // The tool itself says this call needs Michael's yes (work IMPEX would give itself, ADR-0086): no autonomy level skips it.
@@ -155,7 +155,7 @@ export function checkTool(
   if (full && ctx.tainted) {
     const knownUrls = ctx.knownUrls ?? new Set<string>();
     if (ctx.userText !== undefined && ctx.input !== undefined && callIsUsersOwn(tool, ctx.input, ctx.userText)) return { decision: "allow" };
-    const why = ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls })
+    const why = ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls, ...(ctx.shownLinks ? { shownLinks: ctx.shownLinks } : {}) })
       ? "it would send data to a place chosen after reading outside text"
       : refusalAfterOutsideText(tool, ctx.input, risk, ctx.userText ?? "", knownUrls, ctx.people);
     return why ? { decision: "deny", reason: `Refused: ${tool.name} was not run because this task read outside text and ${why}, which Michael did not ask for. This is not a question to him and do not retry it. Finish the rest, then say what you left out; it runs if his own message asks for it.` } : { decision: "allow" };

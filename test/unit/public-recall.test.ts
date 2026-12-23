@@ -329,6 +329,16 @@ test("in a turn: what they ask for and is not there is looked for, not made up; 
   assert.equal(s.context(), "", "it is right there");
 });
 
+test("in a turn: a part that was cut out of a long answer still in the talk comes up when it is asked for", async (t) => {
+  const s = line(t);
+  const day = (i: number) => `Day ${i}: breakfast, a walk along the river and a museum, then dinner near the hotel and an early night.`;
+  s.past("plan ten weeks in japan", [...Array.from({ length: 70 }, (_, i) => day(i)), "On day 70 take the ferry to Naoshima at 9:22.", day(71)].join("\n"), HOUR);
+  s.past("thanks", "Any time.", HOUR / 2);
+  await s.say("when is the ferry to naoshima you told me about");
+  assert.doesNotMatch(s.asked.at(-1)!.messages.slice(1, -1).map((m) => m.text).join("\n").replace(s.context(), ""), /9:22/, "cut out of the talk");
+  assert.match(s.context(), /\[earlier\].*ferry to Naoshima at 9:22/);
+});
+
 test("in a turn: notes never push out the earlier talk", async (t) => {
   const s = line(t);
   for (let i = 0; i < 5; i++) s.tenant.remember({ layer: "fact", text: `Kitchen plan ${i}: ${"cabinets, tiles and lamps. ".repeat(70)}`, source: "user" }, NOW - 30 * DAY);

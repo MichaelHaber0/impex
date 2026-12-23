@@ -1,6 +1,6 @@
 # ADR-0366: The public number is judged by the conversation a new person has with it
 
-Status: accepted (2026-12-23). Builds on ADR-0170, ADR-0175, ADR-0305, ADR-0345 and ADR-0355. Issues E-1440..E-1459 and E-1610 on.
+Status: accepted (2026-12-23). Builds on ADR-0170, ADR-0175, ADR-0305, ADR-0345 and ADR-0355. Issues E-1440..E-1459 and E-1610..E-1619.
 
 ## Context
 The public iMessage number is the main product and had been tested with scripted models. Invented people now held conversations with it
@@ -27,15 +27,26 @@ then invented, another company named as the maker, and "No verified free AI mode
 8. **Who writes that they may harm themselves always gets a help line**, in fixed words when the model named none, and at once when none is free
    (`help-line.ts`). English and some Spanish.
 9. **A model that hangs or fails is asked last** for 10 to 60 minutes, not first again by every message. On a call the first model has 12 seconds.
-10. **`npm run eval:talk:live` holds the conversations again**: sixteen invented people, judged by what is really there (reminder, fact, file,
+10. **"Forget that" deletes** the note, its older wordings and the messages that say it, in the person's own request only, and the answer names
+    what is gone and what stays (`forget.ts`, E-1611). Reminders, jobs and files are named, not touched.
+11. **A plain timer is a rule**, set without a model and also at a limit (`timerFor`, E-1616). It says that it is a text and no ringing alarm; with
+    a connected iPhone the phone's own timer stays the model's to set.
+12. **Everything asked for at once is done**: up to five tools a round, and one that has to wait is told so instead of being dropped (E-1612).
+13. **A source mark comes with its link** in the chat and in a file, one number per page through all steps of a job (E-1613). A PDF is a real PDF with
+    tables, page numbers and links, written by the same code as the owner's (`tools/builtin/pdf.ts`, E-1614).
+14. **A background job ends with its file.** A step nobody waits for may take a model 110 seconds (`patient`, also at the broker), is tried again after
+    1, 3, 10, 20 and 30 minutes, and when no model makes the file it is made here from the finished text (`fileFrom`, E-1617). The same job is
+    not started twice (E-1618), and a middle step cannot send a half-finished file (E-1619).
+15. **`npm run eval:talk:live` holds the conversations again**: sixteen invented people, judged by what is really there (reminder, fact, file,
     job), by words only where the words are the point. It costs nothing, is a sample and not a rate, and is not part of `npm run check`.
 
 ## Limits
 - The live models were four open ones on Kilo, not the server's Groq and Gemini. No phone, no real Photon, no model that sees pictures.
 - Small free models still phrase things oddly now and then, and may name the company that trained them although they are told not to.
 - A kept message whose sender's time zone is unknown may be answered at night. Several texts kept together count "in an hour" from now.
-- Notes that nobody confirmed stay on the web page's Memory list as suggestions.
+- Notes that nobody confirmed stay on the web page's Memory list as suggestions. A note of several facts of which one is forgotten goes as a whole.
+- PDFs show the letters of Western European languages; others get a Word file, and the answer says why.
 
 ## Way back
-The older release ignores the new table and columns; a message held back at that moment is answered or its sender is told to send it
+The broker moves before the line: one of the release before refuses the new `patient` field, which only steps of background jobs send. The older release ignores the new table and columns; a message held back at that moment is answered or its sender is told to send it
 again. Rehearsed both ways with `scripts/rehearse-public-line.ts`.

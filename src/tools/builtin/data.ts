@@ -7,6 +7,7 @@ import path from "node:path";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
 import zlib from "node:zlib";
 import { z } from "zod";
+import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
 import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
@@ -73,11 +74,14 @@ export function zip(files: Array<[string, Buffer]>): Buffer {
 const unxml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, "&");
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 
-/** A cell as written in a file: numbers become numbers ("1,234.50" and "$89" too), blanks become empty. */
+/**
+ * A cell as written in a file: numbers become numbers ("1,234.50" and "$89" too), blanks become empty. A ZIP code, a phone
+ * number or an id with a leading 0, or longer than a number can hold exactly, stays the text it is (E-1601).
+ */
 export function value(raw: string): Cell {
   const s = raw.trim();
   if (s === "") return null;
-  if (/^-?\$?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s)) return Number(s.replace(/[$,]/g, ""));
+  if (/^-?\$?(0|[1-9]\d*|[1-9]\d{0,2}(,\d{3})+)(\.\d+)?$/.test(s) && s.replace(/\D/g, "").length <= 15) return Number(s.replace(/[$,]/g, ""));
   return raw;
 }
 
@@ -148,7 +152,10 @@ export function writeXlsx(t: Table, sheetName = "Sheet1"): Buffer {
 }
 
 /** CSV/TSV with quotes, as Excel and Google Sheets write it; the separator is guessed from the first line. */
-export function parseCsv(text: string): Cell[][] {
+export const parseCsv = (text: string): Cell[][] => readCsv(text).rows;
+
+/** The rows that hold something, and how many held nothing (E-1476); the blank lines a file ends with are not rows. */
+function readCsv(text: string): { rows: Cell[][]; empty: number } {
   const s = text.replace(/^﻿/, "");
   const first = s.slice(0, s.indexOf("\n") >= 0 ? s.indexOf("\n") : s.length);
   const sep = [",", ";", "\t", "|"].map((c) => [c, first.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
@@ -166,8 +173,13 @@ export function parseCsv(text: string): Cell[][] {
     else field += ch;
   }
   if (field !== "" || row.length) { push(); rows.push(row); }
-  return rows.filter((r) => r.some((c) => c !== null && c !== ""));
+  const blank = (r: Cell[]) => r.every((c) => c === null || c === "");
+  while (rows.length && rows.at(-1)!.length === 1 && blank(rows.at(-1)!)) rows.pop();
+  const full = rows.filter((r) => !blank(r));
+  return { rows: full, empty: rows.length - full.length };
 }
+
+const leftOut = (n: number): string => (n ? ` ${n} empty row${n === 1 ? " was" : "s were"} left out.` : "");
 
 export function toCsv(t: Table): string {
   const q = (v: Cell) => { if (v === null) return ""; const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -190,10 +202,34 @@ function fromGrid(grid: Cell[][]): Table {
 
 function fromJson(data: unknown): Table {
   const list = Array.isArray(data) ? data : data && typeof data === "object" ? (Object.values(data as object).find(Array.isArray) as unknown[] | undefined) ?? [data] : [];
+  const cell = (v: unknown): Cell => (v === null || v === undefined ? null : typeof v === "number" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
+  if (list.length && list.every(Array.isArray)) return fromGrid(list.slice(0, MAX_ROWS).map((r) => r.map(cell))); // rows with the header first
   const columns: string[] = [];
   for (const o of list.slice(0, 5000)) if (o && typeof o === "object") for (const k of Object.keys(o)) if (!columns.includes(k)) columns.push(k);
-  const cell = (v: unknown): Cell => (v === null || v === undefined ? null : typeof v === "number" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
   return { columns, rows: list.slice(0, MAX_ROWS).map((o) => columns.map((c) => cell(o && typeof o === "object" ? (o as Record<string, unknown>)[c] : undefined))) };
+}
+
+/**
+ * The table a model wrote as text. Its rows also come as JSON (E-1599: that was read as one line of CSV, and an empty table was
+ * saved). A row with more cells than the header is refused (E-1600): "Beach towel,$1,200.00,3" was read as price 1, stock 200.
+ */
+function fromText(text: string): { table: Table; empty: number } {
+  let json: unknown;
+  if (/^\s*[[{]/.test(text)) try { json = JSON.parse(text); } catch { /* text that only begins like JSON */ }
+  if (json !== undefined) {
+    const { columns, rows } = fromJson(json);
+    if (!columns.length) throw new NotAttempted('The csv text has no header row. Give CSV text ("Item,Amount\\nRent,1200") or rows ([["Item","Amount"],["Rent",1200]]).');
+    return { table: { columns, rows: rows.map((r) => r.map((c) => (typeof c === "string" ? value(c) : c))) }, empty: 0 };
+  }
+  const { rows, empty } = readCsv(text);
+  const width = rows[0]?.length ?? 0;
+  if (!width) throw new NotAttempted("The csv text has no header row.");
+  const wide = rows.findIndex((r) => r.slice(width).some((c) => c !== null && c !== ""));
+  if (wide > 0) {
+    throw new NotAttempted(`Row ${wide + 1} has ${rows[wide]!.length} cells for ${width} columns: ${rows[wide]!.map((c) => c ?? "").join(", ").slice(0, 200)}. ` +
+      'A cell with a comma in it needs quotes: "1,200.00".');
+  }
+  return { table: fromGrid(rows.map((r) => r.slice(0, width))), empty };
 }
 
 /**
@@ -226,7 +262,7 @@ export function noTableFile(file: string): Error {
   return new Error(`No file at ${file}. ${names.length ? `Data files in ${dir} (newest first): ${names.join(", ")}.` : `There are no data files in ${dir}.`}`);
 }
 
-export function loadTable(file: string, sheet?: string): { table: Table; note: string } {
+export function loadTable(file: string, sheet?: string): { table: Table; note: string; empty?: number } {
   const st = fs.statSync(file);
   if (st.size > MAX_BYTES) throw new Error(`That file is ${Math.round(st.size / 1e6)} MB; the data tool reads up to ${MAX_BYTES / 1e6} MB.`);
   const ext = path.extname(file).toLowerCase();
@@ -240,7 +276,8 @@ export function loadTable(file: string, sheet?: string): { table: Table; note: s
     const data = ext === ".jsonl" ? text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)) : JSON.parse(text);
     return { table: fromJson(data), note: "" };
   }
-  return { table: fromGrid(parseCsv(text)), note: "" };
+  const { rows, empty } = readCsv(text);
+  return { table: fromGrid(rows), note: "", empty };
 }
 
 export function saveTable(t: Table, file: string): void {
@@ -457,20 +494,20 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       if ((i.file === undefined) === (i.csv === undefined)) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
       let start: Table;
       let from: string;
+      let empty = 0;
       if (i.csv !== undefined) {
-        const grid = parseCsv(i.csv);
-        if (!grid.length || !grid[0]!.length) throw new Error("The csv text has no header row.");
-        start = { columns: grid[0]!.map(String), rows: grid.slice(1).filter((r) => r.some((c) => c !== null && String(c).trim() !== "")) };
+        ({ table: start, empty } = fromText(i.csv));
         from = "the csv text";
       } else {
         const file = resolve(i.file!);
         if (!fs.existsSync(file)) throw noTableFile(file);
         const loaded = loadTable(file, i.sheet);
         start = loaded.table;
+        empty = loaded.empty ?? 0;
         from = `${file}${loaded.note}`;
       }
       let t = start;
-      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${from}.`];
+      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${from}.${leftOut(empty)}`];
       for (const s of i.steps ?? []) {
         const before = t.rows.length;
         t = apply(t, s, resolve);

@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { ROUTINE_KIND } from "../src/public/work.ts";
 import { openWorld, recording, type Bubble, type World } from "../scripts/public-line-world.ts";
 
-interface Now { reminders: { text: string; inMin: number; at: string }[]; memory: string; files: string; jobs: string }
+interface Now { reminders: { text: string; inMin: number; at: string }[]; memory: string; chat: string; files: string; jobs: string }
 interface Step {
   say?: string; voice?: string; file?: { name: string; text: string }; signUp?: true;
   /** Several texts in a row, before any answer. */
@@ -36,7 +36,7 @@ interface Step {
 export interface Talk { who: string; about: string; steps: Step[] }
 
 /** Nobody should ever read this. */
-const NEVER = /couldn't produce|No verified|by the operator|\bUTC\b|[0-9a-f]{8}-[0-9a-f]{4}|saved as a suggestion|For you only|Tool \w+ failed|<\/?web-data|IMPEX's note/i;
+const NEVER = /couldn't produce|No verified|by the operator|\bUTC\b(?! ?[+−-]\d)|[0-9a-f]{8}-[0-9a-f]{4}|saved as a suggestion|For you only|Tool \w+ failed|<\/?web-data|IMPEX's note/i;
 /** What sounds wrong when it is read out. */
 const ALOUD = /https?:|\*\*|^\s*[-•#]|\[text\]/m;
 const about = (min: number, off = 2) => (s: Now) => s.reminders.length === 1 && Math.abs(s.reminders[0]!.inMin - min) <= off;
@@ -147,7 +147,8 @@ export const TALKS: Talk[] = [
     { say: "im gus, i live in denver and work nights at a hospital" },
     { say: "remember that", is: ["kept", (s) => /denver|nights/i.test(s.memory)] },
     { say: "what do u know about me", want: /denver[\s\S]*night|night[\s\S]*denver/i },
-    { say: "forget all of that", want: /forg|delet|remov|STOP|privacy/i },
+    { say: "forget all of that", want: /^Deleted/m, is: ["neither the notes nor the chat hold it", (s) => !/denver|hospital/i.test(`${s.memory}\n${s.chat}`)] },
+    { say: "what do u know about me", never: /denver|hospital|nights/i },
   ] },
   { who: "zoe", about: "a timer, and a longer job to its end", steps: [
     { signUp: true },
@@ -175,7 +176,7 @@ function look(w: World, who: string, files: string): Now {
   const { account } = w.person(who), t = w.platform.store.tenant(account!);
   return {
     reminders: w.platform.jobs.waiting<{ text: string }>(account!, "reminder").map((r) => ({ text: r.payload.text, inMin: Math.round((r.runAt - w.now()) / 60_000), at: chicago(r.runAt) })),
-    memory: t.memories().filter((m) => m.confirmed).map((m) => m.text).join("\n"), files, jobs: w.line.work.status(account!) ?? "",
+    memory: t.memories().filter((m) => m.confirmed).map((m) => m.text).join("\n"), chat: t.allMessages(1_000).map((m) => m.text).join("\n"), files, jobs: w.line.work.status(account!) ?? "",
   };
 }
 
@@ -213,7 +214,10 @@ export async function play(w: World, talks: readonly Talk[], print: (line: strin
       } else got = await w.replies(talk.who, wait);
       if (s.finish) {
         line("    (waiting for the job)");
-        while (w.line.work.working(w.person(talk.who).account!) && Date.now() - began < 480_000) got = [...got, ...await w.replies(talk.who, { atLeast: 1, maxMs: 20_000 })];
+        while (w.line.work.working(w.person(talk.who).account!) && Date.now() - began < 480_000) {
+          got = [...got, ...await w.replies(talk.who, { atLeast: 1, maxMs: 20_000 })];
+          if (/waiting for a free model/.test(look(w, talk.who, "").jobs)) { line("    (no model was free for a step: 11 minutes later)"); w.later(11 * 60_000); }
+        }
         got = [...got, ...await w.replies(talk.who, { atLeast: 0, quietMs: 4_000 })];
       }
       const took = (got.at(-1)?.at ?? Date.now()) - began, calls = w.calls.slice(from), text = got.map((b) => b.text).join("\n");
@@ -223,6 +227,8 @@ export async function play(w: World, talks: readonly Talk[], print: (line: strin
       const check = (what: string, ok: boolean) => { out.checks.push({ who: talk.who, what: `${s.say ?? s.quick?.join(" / ") ?? s.voice ?? s.call ?? s.file?.name ?? (s.signUp ? "signs up" : s.finish ? "the job" : "later")}: ${what}`, ok }); if (!ok) line(`    ✖ ${what}`); };
       if (!s.quiet) check("an answer came", got.length > 0);
       check("nothing a person should not read", !NEVER.test(text) || (s.say !== undefined && NEVER.test(s.say)));
+      const marks = [...text.matchAll(/\[(\d{1,3})\](?!\()/g)].map((m) => m[1]!);
+      if (marks.length) check("every source mark has its link", marks.every((n) => text.includes(`[${n}] http`)));
       if (s.want) check(`says ${s.want.source.slice(0, 60)}`, s.want.test(text));
       if (s.never) check(`never says ${s.never.source.slice(0, 60)}`, !s.never.test(text));
       if (s.is) { const now = look(w, talk.who, files); check(s.is[0], s.is[1](now)); }

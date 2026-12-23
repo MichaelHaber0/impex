@@ -186,7 +186,7 @@ test("E-1610: a timer or an alarm without a connected iPhone is a text in this c
   });
   await s.pair(alice);
   const offered = () => s.asked.at(-1)!.tools!.map((x) => x.name);
-  const said = await s.say(alice, "set a timer for 5 min");
+  const said = await s.say(alice, "i need a timer, like 5 min"); // a plain "set a timer for 5 min" needs no model (E-1616)
   assert.ok(offered().includes("set_reminder") && offered().includes("iphone_setup"));
   assert.deepEqual(offered().filter((n) => n === "iphone_do" || n === "iphone_send_text"), [], "nothing that cannot work");
   assert.match(s.asked.at(-1)!.system, /timer, an alarm or to be woken[^.]*set_reminder/);
@@ -268,6 +268,17 @@ test("a longer job runs beside the chat, step by step with the earlier results, 
   assert.match((await s.say(alice, "status"))[0]!, /Nothing is running/);
 });
 
+test("E-1613: a long step hands on the list of its sources, and a long result reaches the person whole", async (t) => {
+  const long = (of: string, n: number) => Array.from({ length: n }, (_, i) => `${of} ${i + 1} is priced fairly.`).join(" ");
+  const s = await setup(t, jobScript({ onStep: (n) => ({ text: n === 1 ? `${long("Supplier", 150)} Best is A [1].\n\n[1] https://one.example/a\n[2] https://two.example/b` : n === 3 ? `${long("Offer", 180)} That was the last word.` : "compared" }) }));
+  await s.pair(alice);
+  await s.say(alice, "write me a report on suppliers");
+  await until(() => s.texts(alice).some((x) => /the last word/.test(x)), "the whole result", 6000);
+  const second = s.asked.find((r) => r.messages.some((m) => /Do step 2 now/.test(m.text)))!, earlier = second.messages.find((m) => /Supplier 1 is/.test(m.text))!.text;
+  assert.match(earlier, /…\n\[1\] https:\/\/one\.example\/a\n\[2\] https:\/\/two\.example\/b\n/);
+  assert.ok(earlier.length < 5_000, `${earlier.length} characters for the next step`);
+});
+
 test("\"stop\" ends a running job at once; another person's jobs go on and are not listed", async (t) => {
   const s = await setup(t, jobScript({ onStep: async (n) => { if (n === 1) await new Promise((r) => setTimeout(r, 400)); return undefined; } }));
   const a = await s.pair(alice), b = await s.pair(bob);
@@ -296,24 +307,109 @@ test("a restart goes on with the step it was at and repeats no finished step and
   assert.equal(second.texts(alice).filter((x) => x.startsWith("Done: ")).length, 1);
 });
 
+/** A step waits for a model: the clock moves past the wait, as often as it takes. */
+const patiently = async (s: S, account: string, ok: () => boolean, stepMs: number, tries = 12) => {
+  for (let i = 0; i < tries && !ok(); i++) {
+    await until(() => ok() || /waiting for a free model/.test(s.line.work.status(account) ?? ""), `try ${i + 1}`, 8000);
+    s.clock.ahead += stepMs;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(ok(), s.texts(account).join("\n"));
+};
+
 test("a job whose step keeps failing says so with what it has, and never claims a file it did not make", async (t) => {
   const s = await setup(t, jobScript({ onStep: (n) => n === 2 ? { text: "" } : undefined }));
   const a = await s.pair(alice);
   await s.say(alice, "write me a report on suppliers as a Word file");
-  // The free models keep failing on step 2: the clock moves past each wait only once the try is over.
-  for (let tries = 1; tries <= 6; tries++) {
-    await until(() => s.asked.filter((r) => r.messages.some((m) => /Do step 2 now/.test(m.text))).length > 0 && /waiting for a free model/.test(s.line.work.status(a) ?? "waiting for a free model"), `try ${tries}`);
-    await new Promise((r) => setTimeout(r, 60));
-    s.clock.ahead += 11 * 60_000;
-  }
-  await until(() => s.texts(alice).some((x) => /couldn't finish/.test(x)), "the honest end", 8000);
+  await patiently(s, a, () => s.texts(alice).some((x) => /couldn't finish/.test(x)), 31 * 60_000);
   assert.match(s.texts(alice).at(-1)!, /couldn't finish “A report on suppliers”: 1 of 3 steps are done.*result of step 1/s);
 
   const u = await setup(t, jobScript({ onStep: (n) => n === 3 ? { text: "Here is the report in words." } : undefined }));
   await u.pair(alice);
-  await u.say(alice, "write me a report on suppliers as a Word file");
+  await u.say(alice, "write me a report on suppliers as an Excel file");
   await until(() => u.texts(alice).some((x) => x.startsWith("Done: ")), "the result");
-  assert.match(u.texts(alice).at(-1)!, /I did not get a file made/);
+  assert.match(u.texts(alice).at(-1)!, /I did not get a spreadsheet made/, "words without a table are no spreadsheet");
+  assert.equal(u.sent.filter((m) => m.type === "attachment").length, 0);
+});
+
+const REPORT = "# Suppliers compared\n\n| Supplier | Price |\n|---|---|\n| Acme | $12 |\n| Bolt | $15 |\n\nAcme is the cheapest [1].\n\n[1] https://one.example/acme";
+
+test("E-1617: a job that was asked for a file sends one also when no model made it, from its result or from the last finished step", async (t) => {
+  const file = (s: S, starts: string) => { const u = s.uploads.at(-1)!.bytes, at = u.indexOf(starts); return at < 0 ? Buffer.alloc(0) : u.subarray(at); };
+  // The last step answers with the report in words: that is the file.
+  const words = await setup(t, jobScript({ onStep: (n) => n === 3 ? { text: REPORT.replace("\n\n[1]", `\n\n${Array.from({ length: 60 }, (_, i) => `Order ${i + 1} arrived in ${i % 4 + 1} days.`).join(" ")}\n\n[1]`) } : undefined }));
+  await words.pair(alice);
+  await words.say(alice, "write me a report on suppliers as a pdf");
+  await until(() => words.sent.some((m) => m.type === "attachment"), "the PDF");
+  assert.match(file(words, "%PDF-").toString("latin1"), /one\.example\/acme/, "a PDF with the link of its source");
+  const told = words.texts(alice).at(-1)!;
+  assert.match(told, /^Done: A report on suppliers\n\n/);
+  assert.ok(told.length < 1_300 && !/did not get|\|/.test(told), `the text is short, the rest is in the file: ${told.length}`);
+
+  // It only talks about a file it never made: the step before it holds the report.
+  const claims = await setup(t, jobScript({ onStep: (n) => n === 2 ? { text: REPORT } : n === 3 ? { text: "I put everything into the spreadsheet for you." } : undefined }));
+  await claims.pair(alice);
+  await claims.say(alice, "write me a report on suppliers as an excel sheet");
+  await until(() => claims.sent.some((m) => m.type === "attachment"), "the spreadsheet");
+  const read = await documentText({ kind: "file", name: "a.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes: file(claims, "PK") });
+  assert.match((read as { text: string }).text, /Acme[\s\S]*Bolt/);
+
+  // The last step fails for good: what the others found still arrives as the file that was asked for.
+  const stuck = await setup(t, jobScript({ onStep: (n) => n === 2 ? { text: REPORT } : n === 3 ? { text: "" } : undefined }));
+  const a = await stuck.pair(alice);
+  await stuck.say(alice, "write me a report on suppliers as a pdf");
+  await patiently(stuck, a, () => stuck.texts(alice).some((x) => /couldn't finish/.test(x)), 31 * 60_000);
+  await until(() => stuck.sent.some((m) => m.type === "attachment"), "what there is");
+  assert.match(stuck.texts(alice).at(-1)!, /couldn't finish “A report on suppliers”: 2 of 3 steps are done.*What I have is in the PDF/s);
+  assert.ok(file(stuck, "%PDF-").length > 500);
+});
+
+test("E-1617: a step no model answered is tried again after a minute, not ten, and a model may take longer than in the chat", async (t) => {
+  let fails = 1;
+  const s = await setup(t, jobScript({ onStep: (n) => n === 1 && fails-- > 0 ? { text: "" } : undefined }));
+  const a = await s.pair(alice);
+  await s.say(alice, "write me a report on suppliers as a Word file");
+  await patiently(s, a, () => s.texts(alice).some((x) => x.startsWith("Done: ")), 90_000, 2);
+  await until(() => s.texts(alice).some((x) => x.startsWith("Done: ")), "the result");
+  const step = s.asked.find((r) => r.messages.some((m) => /Do step 1 now/.test(m.text)))!, chat = s.asked.find((r) => r.messages.some((m) => /report on suppliers/.test(m.text)) && !r.messages.some((m) => /Do step/.test(m.text)))!;
+  assert.deepEqual([step.patient, chat.patient], [true, undefined]);
+});
+
+test("E-1618: two models in one message start the same job once; a second, different job still starts", async (t) => {
+  let n = 0;
+  const s = await setup(t, async (r) => {
+    if (r.messages.some((m) => /Do step|Do it now/.test(m.text))) return new Promise(() => {});
+    return n++ === 0 ? { tools: [["start_job", { goal: "Research the 3 best budget robot vacuums and send a PDF", steps: ["Find them", "Write the PDF"] }]] }
+      : n === 2 ? { tools: [["start_job", { goal: "Research the best 3 budget robot vacuums, compare them and create a PDF report", steps: ["Search the web", "Compare", "Make the PDF"] }]] }
+      : n === 3 ? { tools: [["start_job", { goal: "Plan a weekend in Rome", steps: ["Find hotels", "Write the plan"] }]] } : { text: "Both are running." };
+  });
+  const a = await s.pair(alice);
+  await s.say(alice, "research the 3 best budget robot vacuums and send me a pdf, and plan a weekend in rome");
+  assert.equal(s.line.work.status(a)!.split("\n").length, 2, s.line.work.status(a));
+  assert.match(s.line.work.status(a)!, /vacuums[\s\S]*Rome/);
+  assert.match(s.asked.find((r) => r.messages.filter((m) => m.role === "tool").length === 2)!.messages.at(-1)!.text, /already running/i);
+});
+
+test("E-1619: only the step that is to make the file can make one, and progress texts are cut in the words", async (t) => {
+  let go = () => {};
+  const gate = new Promise<void>((r) => { go = r; });
+  const long = "Compare the top three across price, suction power, battery life, navigation, mapping and app support, and pick a winner";
+  const s = await setup(t, async (r, last) => {
+    if (r.messages.at(-1)!.role === "tool") return { text: "Done with it." };
+    const step = r.messages.map((m) => /Do step (\d) now/.exec(m.text)?.[1]).find(Boolean);
+    if (step === "1") await gate;
+    if (step) return { text: `result ${step}` };
+    return /vacuums/.test(last) ? { tools: [["start_job", { goal: "Compare vacuums in a Word file", steps: ["Find three vacuums", long, "Write the Word file"] }]] } : { text: "ok" };
+  });
+  await s.pair(alice);
+  await s.say(alice, "compare vacuums in a word file");
+  s.clock.ahead += 50_000;
+  go();
+  await until(() => s.sent.some((m) => m.type === "attachment"), "the file");
+  const offered = (n: number) => s.asked.find((r) => r.messages.some((m) => new RegExp(`Do step ${n} now`).test(m.text)))!.tools!.map((x) => x.name).includes("make_document");
+  assert.deepEqual([offered(1), offered(2), offered(3)], [false, false, true]);
+  const progress = s.texts(alice).filter((x) => / done: /.test(x)).join("\n");
+  assert.ok(progress && !/…\./.test(progress) && !/\bna…|\bapp s…/.test(progress), progress);
 });
 
 test("a due reminder does not wait for a job's long step", async (t) => {

@@ -12,12 +12,15 @@ import { abilityRegistry, Budget, declare } from "../../src/public/abilities.ts"
 import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
+import { documentText } from "../../src/public/media.ts";
 import { parsePlan } from "../../src/public/research.ts";
-import { safeName } from "../../src/public/files.ts";
+import { webTools, WebTurn } from "../../src/public/web.ts";
+import { fileFrom, fileWish, safeName } from "../../src/public/files.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
 
 searchTiming.gapMs = 0;
 searchTiming.retryDelayMs = 0;
+searchTiming.restMs = 0;
 
 type Script = (req: AdapterRequest, n: number) => { text?: string; calls?: Omit<ToolCall, "id">[] };
 const answer = (r: { text?: string; calls?: Omit<ToolCall, "id">[] }, n: number): AdapterResult => ({
@@ -84,6 +87,7 @@ test("research a question on the web and return a Word report: planner sees only
   assert.match(r.reply, /made the report/);
   // The planner call carried the question only: no saved context, no memory, no tools.
   const plan = s.requests.find(isPlanner)!;
+  assert.equal(plan.maxTokens, 1_000, "a model that thinks first needs room for it (E-1620)");
   assert.equal(plan.messages.length, 1);
   assert.doesNotMatch(JSON.stringify(plan), /Zanzibarflour|Saved context/);
   // Two distinct queries (the duplicate dropped), two distinct sites read in all.
@@ -239,4 +243,85 @@ test("the system prompt no longer tells the model it cannot browse", async () =>
   await s.platform.chat.turn(a.id, a.conv, "hi");
   assert.doesNotMatch(s.requests[0]!.system, /cannot[^.]*browse/i);
   assert.ok(s.requests[0]!.tools!.some((t) => t.name === "research"));
+});
+
+test("E-1613: a source mark in an answer or a document comes with its link, and one that stands for nothing goes", async () => {
+  const s = setup((req) => {
+    if (isPlanner(req)) return { text: "bakeries lisbon\nbakeries lisbon prices" }; // the second search finds nothing new to read
+    const said = req.messages.findLast((m) => m.role === "user")!.text, n = req.messages.filter((m) => m.role === "tool").length;
+    if (n === 0) return { calls: [{ name: "research", input: { question: "bakeries in Lisbon" } }] };
+    if (n === 1) return { calls: [{ name: "web_search", input: { query: "bakeries open late" } }] };
+    if (n === 2 && /report/.test(said)) return { calls: [{ name: "make_document", input: { filename: "Bakeries", markdown: "# Bakeries\n\nOne is cheap [1]. Late ones exist [3]." } }] };
+    return { text: /linked/.test(said) ? "One is cheap [1] (https://one.example/bakeries%20lisbon)." : "One is cheap [1]. Two is good [1, 2], one is open late[3], and a third is far [9]." };
+  });
+  const a = s.make("a@example.test"), b = s.make("b@example.test"), one = "https://one.example/bakeries%20lisbon", two = "https://two.example/bakeries%20lisbon", late = "https://one.example/bakeries%20open%20late";
+  const r = await s.platform.chat.turn(a.id, a.conv, "find bakeries in Lisbon");
+  assert.equal(r.reply, `One is cheap [1]. Two is good [1, 2], one is open late[3], and a third is far.\n\n[1] ${one}\n[2] ${two}\n[3] ${late}`);
+  assert.equal((await s.platform.chat.turn(a.id, a.conv, "find linked bakeries in Lisbon")).reply, `One is cheap [1] (${one}).`, "a link that is there is not repeated");
+  const report = await s.platform.chat.turn(b.id, b.conv, "write a report on bakeries in Lisbon");
+  const doc = await documentText({ kind: "file", name: "Bakeries.docx", mime: report.files![0]!.mime, bytes: report.files![0]!.bytes });
+  assert.match((doc as { text: string }).text, /One is cheap \[1\][\s\S]*Sources[\s\S]*\[1\] https:\/\/one\.example\/bakeries%20lisbon[\s\S]*\[3\] https:\/\/one\.example\/bakeries%20open%20late/);
+  const plain = await s.platform.chat.turn(a.id, a.conv, "find bakeries in Lisbon", { voice: true });
+  assert.equal(plain.reply, "One is cheap. Two is good, one is open late, and a third is far.", "nothing to read aloud");
+});
+
+test("E-1614: who asks for a PDF gets a PDF; a text its letters cannot show comes as a Word file, and IMPEX knows why", async () => {
+  const results: string[] = [];
+  const s = setup((req) => {
+    const tool = lastTool(req);
+    if (tool) { results.push(tool.text); return { text: "Here it is." }; }
+    const russian = /русск/.test(req.messages.findLast((m) => m.role === "user")!.text);
+    return { calls: [{ name: "make_document", input: { filename: "Packing list.pdf", format: "pdf", markdown: russian ? "# Список\n\nПаспорт" : "# Packing list\n\n- passport" } }] };
+  });
+  const a = s.make("a@example.test");
+  const pdf = (await s.platform.chat.turn(a.id, a.conv, "make me a packing list as a pdf")).files![0]!;
+  assert.deepEqual([pdf.name, pdf.mime, pdf.bytes.subarray(0, 5).toString()], ["Packing list.pdf", "application/pdf", "%PDF-"]);
+  const word = (await s.platform.chat.turn(a.id, a.conv, "список на русском, pdf")).files![0]!;
+  assert.deepEqual([word.name, word.bytes.subarray(0, 2).toString()], ["Packing list.docx", "PK"]);
+  assert.match(results.at(-1)!, /^Made Packing list\.docx .*Word file.*PDF/s);
+});
+
+test("E-1617: which words ask for a file, and what it is called", () => {
+  for (const [words, kind] of [
+    ["compare them and send me a pdf", "pdf"], ["put it in a spreadsheet", "xlsx"], ["as an excel sheet pls", "xlsx"], ["write the report as a Word file", "docx"], ["give it to me as a document", "docx"], ["a PDF comparison report", "pdf"],
+    ["summarize the pdf i sent and look up the rules", undefined], ["what does my pdf say about pets", undefined], ["find the best excel course", undefined], ["compare 3 pdf readers for mac", undefined], ["word on the street", undefined],
+  ] as const) assert.equal(fileWish(words), kind, words);
+  assert.equal(safeName("Research the 3 best budget robot vacuums (affordable models), compare their key specs", "pdf"), "Research the 3 best budget robot vacuums affordable models.pdf");
+  assert.equal(fileFrom("# Robot vacuums compared\n\ntext", "pdf", "the job")!.name, "Robot vacuums compared.pdf");
+  assert.equal(fileFrom("text", "docx", "The job")!.name, "The job.docx");
+  assert.equal(fileFrom("no table here", "xlsx", "The job"), undefined);
+});
+
+test("E-1613: Wikipedia's own footnote marks are not taken for this answer's sources", async () => {
+  const url = "https://en.wikipedia.org/wiki/Lisbon", turn = new WebTurn(`what does ${url} say`, "");
+  const page = '<html><body><p>Lisbon<sup><a href="#n1">[1]</a></sup> has 575,739 people.<sup>[2]</sup><sup>[citation needed]</sup></p></body></html>';
+  const { read } = webTools(turn, web({ [url]: page }).fetchStub);
+  const out = await read.run({ url }, { signal: AbortSignal.timeout(5_000), now: Date.now } as never) as { text: string };
+  assert.match(out.text, /\n\[1\] https:\/\/en\.wikipedia\.org\/wiki\/Lisbon\n[\s\S]*Lisbon has 575,739 people\.\s/);
+  assert.doesNotMatch(out.text, /\[2\]|citation needed/);
+});
+
+test("E-1613: the steps of a longer job go on with the numbers of the earlier ones", () => {
+  const turn = new WebTurn("bakeries", "");
+  turn.goOnFrom("One is cheap [1].\n\n[1] https://one.example/a\n[4] https://four.example/");
+  assert.equal(turn.number("https://five.example/"), 5);
+  assert.equal(turn.number("https://one.example/a"), 1);
+  assert.equal(turn.linked("Cheap [1], new [5]."), "Cheap [1], new [5].\n\n[1] https://one.example/a\n[5] https://five.example/");
+  assert.equal(new WebTurn("x", "").linked("see [1] and arr[2]"), "see [1] and arr[2]", "nothing was read: the marks are the person's own or code");
+});
+
+test("E-1460: when the engines refuse, a public user gets Wikipedia's articles, and the search that learns from what it is asked is never used", async () => {
+  const hosts: string[] = [];
+  const refusing = (async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    hosts.push(url.hostname);
+    if (url.hostname === "en.wikipedia.org") return Response.json({ query: { search: [{ title: "Eiffel Tower", snippet: "The <span>Eiffel</span> <span>Tower</span> was built from 1887 to 1889." }] } });
+    return new Response("", { status: 202 });
+  }) as typeof fetch;
+  const turn = new WebTurn("When was the Eiffel Tower built?", "");
+  const out = await webTools(turn, refusing).search.run({ query: "Eiffel Tower built" }, { signal: new AbortController().signal, now: Date.now, fetch: refusing });
+  const r = typeof out === "string" ? { text: out } : out;
+  assert.match(r.text, /only Wikipedia articles[\s\S]*<\/web-data/);
+  assert.ok(turn.vouched.has("https://en.wikipedia.org/wiki/Eiffel_Tower"), "it may be opened");
+  assert.deepEqual([...new Set(hosts)], ["html.duckduckgo.com", "www.bing.com", "en.wikipedia.org"]);
 });

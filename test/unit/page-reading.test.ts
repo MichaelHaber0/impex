@@ -1,12 +1,16 @@
 // What a page or a mail turns into when IMPEX reads it: never slow (E-1280), never without its links (E-1281), and a
-// document he asked for saved without a question on auto (E-1284). No network: a stub fetch.
+// document he asked for saved without a question on auto (E-1284). No network: a stub fetch, or a server of its own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { htmlToText, pageView } from "../../src/shared/html.ts";
-import { fetchUrl } from "../../src/tools/builtin/fetch-url.ts";
+import { asResponse, fetchPublic, fetchUrl, readCapped } from "../../src/tools/builtin/fetch-url.ts";
 import { researchTools } from "../../src/research/tools.ts";
 import { createResearchCache } from "../../src/research/cache.ts";
 import { Ledger } from "../../src/research/ledger.ts";
@@ -16,6 +20,8 @@ import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
 import { commandIsThirdParty, keepCarriersIn, thirdPartyIn, thirdPartyPlace } from "../../src/tools/builtin/trust.ts";
 import { checkTool } from "../../src/governor.ts";
 import type { ToolContext, ToolOutput } from "../../src/tools/registry.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { testApp } from "./helpers.ts";
 
 const NOW = Date.parse("2026-12-22T00:00:00Z");
 const page = (html: string, status = 200) => (async () => new Response(html, { status, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
@@ -23,7 +29,7 @@ const ctx = (f: typeof fetch): ToolContext => ({ fetch: f, now: () => NOW, signa
 const text = (o: ToolOutput | string) => (typeof o === "string" ? o : o.text);
 
 test("E-1280: a hostile page or mail is turned into text in a moment, whatever is left unclosed in it", () => {
-  const units = ["<script>", "<style ", "<svg ", "<!--", "<a ", "<b ", "<", "<head>", "</", "&", "<td>", "<a href='x'>", "<nav>", "<title>"];
+  const units = ["<script>", "<style ", "<svg ", "<!--", "<a ", "<b ", "<", "<head>", "</", "&", "<td>", "<a href='x'>", "<nav>", "<title>", "<template>", "<template ", "<main>", "<select>", "<a href='x'>y</a>\n"];
   for (const unit of units) {
     const s = unit.repeat(Math.ceil((512 * 1024) / unit.length));
     for (const run of [() => htmlToText(s), () => htmlToText(s, { lines: true }), () => pageView(s, "https://a.test/")]) {
@@ -64,9 +70,113 @@ test("E-1281: a page is read main part first, table rows whole, menus last, with
   assert.ok(links.split("\n").length <= 15, "the list stays short");
 });
 
+const LANGUAGES = Array.from({ length: 60 }, (_, i) => `<li><a href="https://x${i}.wiki.test/"><span>Language ${i}</span></a></li>`).join("\n");
+const ARTICLE = `<html><head><title>Heat pump - Wiki</title></head><body>
+<div class="top"><a href="/">Home</a> Choose your store <button>Search</button> Sign in to see your prices and your orders</div>
+<main><header><h1>Heat pump</h1><div><label>60 languages</label><ul>${LANGUAGES}</ul></div></header>
+<table role="navigation"><tr><td>Part of a series on</td></tr><tr><td><ul>${Array.from({ length: 20 }, (_, i) => `<li><a href="/topic/${i}">Topic ${i}</a></li>`).join("")}</ul></td></tr></table>
+<p>A heat pump is a device that moves heat from a cold place to a warm one. ${"It uses less electricity than the heat it delivers. ".repeat(6)}</p>
+<p>See also:</p><ul><li><a href="/a">Refrigerator</a></li><li><a href="/b">Air conditioner</a></li></ul>
+<table><tr><th>Country</th><th>Capital</th></tr>${Array.from({ length: 8 }, (_, i) => `<tr><td><a href="/c/${i}">Country ${i}</a></td><td><a href="/k/${i}">Capital ${i}</a></td></tr>`).join("")}</table>
+<p>The last paragraph of the article.</p></main>
+<div>Rate this page</div></body></html>`;
+
+test("E-1461: the article comes before the lists of links around and inside it, and nothing is lost", () => {
+  const { text: t } = pageView(ARTICLE, "https://wiki.test/heat-pump");
+  assert.ok(t.indexOf("A heat pump is a device") < 200, `the article starts at character ${t.indexOf("A heat pump is a device")}`);
+  for (const late of ["Language 30", "Topic 7", "Choose your store", "Sign in to see", "Rate this page"]) {
+    assert.ok(t.indexOf(late) > t.indexOf("The last paragraph"), `${late} stands after the article`);
+  }
+  for (let i = 0; i < 60; i++) assert.ok(t.includes(`Language ${i}`), `Language ${i} is still there`);
+  for (let i = 0; i < 20; i++) assert.ok(t.includes(`Topic ${i}`), `Topic ${i} is still there`);
+});
+
+test("E-1461: a short list of links and a table of links stay where the text put them", () => {
+  const { text: t } = pageView(ARTICLE, "https://wiki.test/heat-pump");
+  assert.match(t, /See also:\s+Refrigerator\s+Air conditioner\s+Country \| Capital\nCountry 0 \| Capital 0\n(?:Country \d \| Capital \d\n){7}\s*The last paragraph/);
+  assert.doesNotMatch(t, /[\u0001\u0002]/, "no marks of ours are left in the text");
+  const index = `<main><h1>Minutes</h1><p>All minutes since 2024.</p><ul>${Array.from({ length: 9 }, (_, i) => `<li><a href="/m/${i}">Minutes ${i}</a></li>`).join("")}</ul></main>`;
+  assert.match(pageView(index, "https://a.test/").text, /^Minutes\nAll minutes since 2024\.\s+Minutes 0\nMinutes 1\n[^]*Minutes 8$/, "a page that is a list of links is still that list");
+});
+
+test("E-1461: markup a page keeps for its scripts is not its text", () => {
+  const card = "&lt;div class=&#34;card&#34; data-model=&#34;${hit.model}&#34;&gt;${hit.name}&lt;/div&gt;";
+  const html = `<title>What is a heat pump</title><template is="hit">${card}</template><div><template id="row"><p>{{price}} each</p></template><p>It moves heat.</p></div>`;
+  assert.equal(pageView(html, "https://a.test/").text, "What is a heat pump\nIt moves heat.");
+  assert.equal(htmlToText(html), "What is a heat pump It moves heat.");
+  // A browser does show this one: it is how a page delivers its own parts ready-made.
+  assert.match(pageView('<x-card><template shadowrootmode="open"><p>Open 9 to 5</p></template></x-card>', "https://a.test/").text, /Open 9 to 5/);
+  assert.equal(htmlToText("<p>before</p><template>never closed"), "before never closed");
+});
+
+test("E-1461: a letter whose small form is longer (the Turkish I) does not shift what is cut out of a page", () => {
+  const turkish = `<p>${"İ".repeat(40)}</p><script>x</script><p>Bir varmış bir yokmuş, evvel zaman içinde.</p><nav><a href="/">Menü</a></nav><main><p>${"İyi günler. ".repeat(30)}</p></main><p>Son söz.</p>`;
+  assert.match(htmlToText(turkish), /İ Bir varmış bir yokmuş, evvel zaman içinde\./);
+  assert.match(pageView(turkish, "https://a.test/").text, /^İyi günler\. [^]*İyi günler\.\nİ+\nBir varmış bir yokmuş, evvel zaman içinde\.\s+Son söz\.\nMenü$/);
+});
+
 test("E-1281: a page that is only a menu, and one with no links, still read as before", async () => {
   assert.match(text(await fetchUrl.run({ url: "https://a.test/" }, ctx(page("<nav><a href='/x'>Opening hours</a> 9 to 5</nav>")))), /Opening hours 9 to 5/);
   assert.doesNotMatch(text(await fetchUrl.run({ url: "https://a.test/" }, ctx(page("<p>Hello</p>")))), /Links on this page/);
+});
+
+/** What `asResponse` makes of an answer that really came over a socket, packed as `encoding` says. */
+async function served(encoding: string | undefined, body: Buffer, status = 200): Promise<Response> {
+  const server = http.createServer((_req, res) => { res.writeHead(status, { "content-type": "text/html", ...(encoding ? { "content-encoding": encoding } : {}), "content-length": body.length }); res.end(body); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  try {
+    const answer = await new Promise<http.IncomingMessage>((resolve, reject) => http.get({ port: (server.address() as { port: number }).port, agent: false }, resolve).on("error", reject));
+    return asResponse(answer);
+  } finally { server.close(); }
+}
+
+test("E-1465: a page that a site sends packed is unpacked, whatever it was packed with; one that cannot be unpacked is an error, never gibberish", async () => {
+  const html = `<p>${"Raspberry kit: 175.00 USD. ".repeat(400)}</p>`;
+  const plain = Buffer.from(html);
+  for (const [encoding, body] of [["gzip", gzipSync(plain)], ["GZIP", gzipSync(plain)], ["br", brotliCompressSync(plain)], ["deflate", deflateSync(plain)], ["gzip, br", brotliCompressSync(gzipSync(plain))], ["identity", plain], [undefined, plain]] as const) {
+    const res = await served(encoding, body);
+    assert.ok((await readCapped(res, 1024 * 1024)).text === html, `${encoding}: the page as it was before packing`);
+    assert.equal(res.headers.get("content-length") ?? String(plain.length), String(plain.length), "the length named is the length read");
+  }
+  assert.deepEqual(await readCapped(await served("gzip", gzipSync(Buffer.alloc(50 * 1024 * 1024))), 64 * 1024).then((r) => [r.text.length, r.cut]), [64 * 1024, true], "a small answer that unpacks to a huge one is read up to the limit only");
+  await assert.rejects(served("gzip", Buffer.from("not packed at all")).then((r) => readCapped(r, 1024)), /answer could not be read \(incorrect header check\)/);
+  await assert.rejects(served("x-made-up", plain), /packed as "x-made-up"/);
+  assert.equal((await served("gzip", Buffer.alloc(0), 204)).body, null);
+});
+
+test("E-1470: a status outside the standard's range (a site that turns programs away with HTTP 999) is a refusal in words, not the end of the process", async (t) => {
+  const server = http.createServer((req, res) => { res.writeHead(Number(req.url!.slice(1)), { "content-type": "text/html" }); res.end("<p>denied</p>"); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  // The request is the real one; only its socket ends at the server above instead of at a public address.
+  t.mock.method(http.Agent.prototype as unknown as { createConnection: () => net.Socket }, "createConnection", () => net.connect((server.address() as { port: number }).port, "127.0.0.1"));
+  const get = (status: number) => fetchPublic(new URL(`http://site.example/${status}`), AbortSignal.timeout(3000), undefined, {});
+  try {
+    for (const status of [600, 999]) await assert.rejects(get(status), new RegExp(`HTTP ${status}\\b.*another source`));
+    assert.equal((await get(403)).status, 403);
+  } finally { server.close(); }
+});
+
+test("E-1465: a page is asked for in the packings IMPEX can undo, not in any the site likes", async () => {
+  const asked: unknown[] = [];
+  const note = (message: unknown) => asked.push((message as { request: http.ClientRequest }).request.getHeader("accept-encoding"));
+  subscribe("http.client.request.created", note);
+  try {
+    const nowhere = ((_h: string, _o: unknown, cb: (e: Error) => void) => cb(new Error("no such name"))) as never;
+    await assert.rejects(fetchPublic(new URL("http://shop.example/kit"), AbortSignal.timeout(3000), undefined, {}, nowhere), /no such name/);
+  } finally { unsubscribe("http.client.request.created", note); }
+  assert.deepEqual(asked, ["gzip, br"]);
+});
+
+test("E-1471: a page in another alphabet's old encoding is read in its own letters", async () => {
+  const win1252 = Buffer.from("<html><head><title>Käse</title></head><p>Größe 5 kostet 12,50 \x80 im Café</p></html>", "latin1"); // 0x80 is the euro sign there
+  const sjis = Buffer.concat([Buffer.from('<html><head><meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"></head><p>'), Buffer.from([0x93, 0xfa, 0x96, 0x7b]), Buffer.from("</p></html>")]);
+  const as = async (body: Buffer, type: string) => text(await fetchUrl.run({ url: "https://a.test/" }, ctx((async () => new Response(new Uint8Array(body), { headers: { "content-type": type } })) as unknown as typeof fetch)));
+  assert.match(await as(win1252, "text/html; charset=ISO-8859-1"), /Käse\nGröße 5 kostet 12,50 € im Café/);
+  assert.match(await as(win1252, 'text/html; charset="windows-1252"'), /12,50 € im Café/);
+  assert.match(await as(sjis, "text/html"), /日本/, "named by the page itself");
+  assert.match(await as(Buffer.from("<p>Größe €</p>"), "text/html"), /Größe €/, "nothing said: UTF-8");
+  assert.match(await as(Buffer.from("<p>Größe €</p>"), "text/html; charset=no-such-thing"), /Größe €/, "a name nobody knows: UTF-8");
+  assert.match(await as(Buffer.from('{"a":"<meta charset=shift_jis> Größe"}'), "application/json"), /Größe/, "only a page names its letters inside");
 });
 
 test("E-1281: an address that does not exist says not to guess the next one", async () => {
@@ -76,6 +186,22 @@ test("E-1281: an address that does not exist says not to guess the next one", as
     assert.match(out.text, new RegExp(`^HTTP ${status} text/html\\n.*[Dd]o not guess`));
   }
   assert.equal(text(await fetchUrl.run({ url: "https://a.test/x" }, ctx(page("no", 500)))), "HTTP 500 text/html");
+});
+
+test("E-1594: a site that turns programs away is said to do so, so the next read goes somewhere else", async () => {
+  // Seen live: three pages of one shop were read after its first HTTP 403, each with the same bare status as the answer.
+  for (const status of [401, 403, 429, 451]) {
+    const out = (await fetchUrl.run({ url: "https://shop.test/a" }, ctx(page("no", status)))) as { text: string; failed?: boolean };
+    assert.equal(out.failed, true);
+    assert.match(out.text, new RegExp(`^HTTP ${status} text/html\\nThis site turns programs away.*its other pages.*another source`));
+  }
+});
+
+test("E-1594: research_read says what to do after a page it could not read, like fetch_url", async () => {
+  const { tools } = researchTools({ cache: createResearchCache({ now: () => NOW }), now: () => NOW });
+  const read = tools.find((t) => t.name === "research_read")!;
+  assert.match(text(await read.run({ url: "https://a.test/gone" }, ctx(page("no", 404)))), /^Could not read https:\/\/a\.test\/gone as a source: HTTP 404 text\/html\nThere is no page at this address\. Do not guess/);
+  assert.match(text(await read.run({ url: "https://a.test/shut" }, ctx(page("no", 403)))), /as a source: HTTP 403 text\/html\nThis site turns programs away/);
 });
 
 test("E-1281: research_read shows the links too, from the cache as well, and quotes are checked against the page only", async () => {
@@ -147,4 +273,50 @@ test("E-1290: a file written after reading outside text is outside text when it 
     await run(write, { path: "web.html", content: "# Mine", overwrite: true }, false);
     assert.equal(outside("web.html"), false, "written anew by a clean task");
   } finally { keepCarriersIn(undefined); fs.rmSync(workspace, { recursive: true, force: true }); }
+});
+
+const SHOP = '<main><h1>Pi 5 kits</h1><p>Two kits are in stock today, both with a case.</p><p><a href="/kit?id=7&ref=list">Raspberry Pi 5 kit, 8 GB</a> and <a href="/kit?id=9">the 16 GB kit</a>.</p></main>';
+const LISTED = "https://shop.test/kit?id=7&ref=list";
+
+test("E-1469: a link IMPEX listed from a page it read is read without a question, letter for letter and by the plain readers only", async () => {
+  const verdict = async (autonomy: string, calls: Array<[string, unknown]>): Promise<{ asked: string[]; ran: boolean[]; app: ReturnType<typeof testApp>["app"] }> => {
+    const { app } = testApp({ gemini: [...calls.map(([name, input], i): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `c${i}`, name, input }] })), { reply: "The 8 GB kit costs 95 dollars." }] }, { IMPEX_AUTONOMY: autonomy });
+    const asked: string[] = [];
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), "What does the Pi 5 kit cost at https://shop.test/kits ?", { approve: async (q) => { asked.push(String((q.input as { url?: string }).url)); return false; } });
+    return { asked, ran: r.steps.filter((s) => calls.some(([name]) => name === s.tool)).map((s) => s.ok), app };
+  };
+  const seen: string[] = [];
+  const shop = (async (u: string | URL | Request) => { seen.push(String(u)); return new Response(SHOP, { headers: { "content-type": "text/html" } }); }) as typeof fetch;
+  const real = fetchUrl.run; // the real reader; only the page behind it is made up
+  fetchUrl.run = (input, c) => real(input, { ...c, fetch: shop });
+  try {
+    const first: [string, unknown] = ["fetch_url", { url: "https://shop.test/kits" }];
+    for (const autonomy of ["auto", "full"]) {
+      const listed = await verdict(autonomy, [first, ["fetch_url", { url: LISTED }]]);
+      assert.deepEqual([listed.asked, listed.ran], [[], [true, true]], `${autonomy}: the listed link is simply read`);
+      // One letter more could be somebody's data; so could an address the page never showed.
+      for (const url of [`${LISTED}&note=his+code+is+4711`, "https://shop.test/kit?id=8", "https://elsewhere.test/?q=kit"]) {
+        const made = await verdict(autonomy, [first, ["fetch_url", { url }]]);
+        assert.deepEqual(made.ran, [true, false], `${autonomy}: ${url}`);
+        assert.equal(made.asked.length, autonomy === "auto" ? 1 : 0, `${autonomy}: ${url}`);
+      }
+    }
+  } finally { fetchUrl.run = real; }
+  assert.equal(seen.filter((u) => u === LISTED).length, 2);
+});
+
+test("E-1469: for the browser and every signed-in service a listed link is still an address the page chose", () => {
+  const { app } = testApp({}, { IMPEX_PC_CONTROL: "on" });
+  const known = new Set<string>();
+  try {
+    const plain: string[] = [], others: string[] = [];
+    const input = { url: LISTED, urls: [LISTED], action: "new_tab" } as never;
+    for (const { name } of app.tools.manifest()) {
+      const ask = app.tools.get(name)!.askWhenTainted;
+      const asks = (shownLinks: ReadonlySet<string>) => { try { return ask?.(input, { knownUrls: known, shownLinks }) === true; } catch { return false; } };
+      if (asks(new Set())) (asks(new Set([LISTED])) ? others : plain).push(name);
+    }
+    assert.deepEqual(plain.sort(), ["fetch_url", "research_read"], "the readers that send no cookie and no sign-in");
+    assert.ok(others.includes("web_go"), others.join(", "));
+  } finally { app.close(); }
 });

@@ -17,13 +17,16 @@ function decodeEntities(text: string): string {
 }
 
 
+/** Small letters for finding tags, every one at its old place: "İ" is the only letter whose small form is longer. */
+export const lowerInPlace = (html: string) => html.replaceAll("İ", "I").toLowerCase();
+
 /**
  * Every `<name ...>...</name>` element of `names`, cut out in one forward pass (E-970, E-1280): a lazy regex rescans the
  * rest of the page for each opening tag that is never closed, which froze IMPEX for minutes on a crafted page or mail.
  * An element that is never closed stays where it is, so it cannot hide the text after it.
  */
 export function cutElements(html: string, names: readonly string[]): { kept: string; removed: string[] } {
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   const open = new RegExp(`<(${names.join("|")})(?![\\w:-])`, "gi");
   const unclosed = new Set<string>(); // no closing tag of this name is left, so none is looked for again
   const removed: string[] = [];
@@ -57,7 +60,8 @@ function cutComments(html: string): string {
   return kept.join("");
 }
 
-const NEVER_TEXT = ["script", "style", "noscript", "svg"] as const;
+// A `<template>` is markup for the page's own scripts, never shown (E-1461), unless the page delivers a part of itself in it.
+const NEVER_TEXT = ["script", "style", "noscript", "svg", "template(?![^<>]*\\sshadowroot)"] as const;
 // Tags are matched up to the next "<" at most: `[^>]*` would run to the end of the page for every "<" of an unclosed one.
 const INLINE = /<\/?(?:b|i|em|strong|span|a|u|small|code|mark|sup|sub|abbr|wbr|font)\b[^<>]*>/gi;
 
@@ -93,7 +97,7 @@ function linksOf(html: string, base: string, title: string): PageLink[] {
   own.hash = "";
   const found = new Map<string, PageLink & { score: number }>();
   const about = words(title);
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   const open = /<a\b([^<>]*)>/gi;
   for (let m = open.exec(html); m && found.size < 400; m = open.exec(html)) {
     const close = lower.indexOf("</a", open.lastIndex);
@@ -114,20 +118,64 @@ function linksOf(html: string, base: string, title: string): PageLink[] {
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, MAX_LINKS).map(({ text, url }) => ({ text, url }));
 }
 
+const LINK_ON = "\u0001", LINK_OFF = "\u0002"; // no page has these characters in its text
+const MENU_LINES = 5; // so many short lines in a row that are nothing but links are a menu, not part of the text
+
 /**
- * A web page as a reader needs it (E-1281): its title and own text first, rows of a table on their own lines, its menus and footer last
- * (a phone number is often only there), and the addresses its text links to. Free models were shown the text without
- * the addresses, so they guessed the next page's and collected 404s. Links are the page's words: untrusted, like the text.
+ * The text of a part of a page, with its runs of link-only lines (a list of 60 languages, a sidebar, a share bar) moved behind
+ * it (E-1461): read in the page's order they used up the few thousand characters a model is shown before the article began.
+ */
+function textThenMenus(html: string): { text: string; menus: string } {
+  const marked = html.replace(/[\u0001\u0002]/g, "").replace(/<a\b[^<>]*>/gi, LINK_ON).replace(/<\/a\s*>/gi, LINK_OFF);
+  const text: string[] = [], menus: string[] = [];
+  let run: string[] = [], inLink = false;
+  const endRun = () => {
+    (run.filter(Boolean).length >= MENU_LINES ? menus : text).push(...run);
+    run = [];
+  };
+  for (const line of htmlToText(marked, { page: true }).split("\n")) {
+    let beside = "";
+    for (const part of line.split(/([\u0001\u0002])/)) {
+      if (part === LINK_ON || part === LINK_OFF) inLink = part === LINK_ON;
+      else if (!inLink) beside += part;
+    }
+    const plain = line.replace(/[\u0001\u0002]/g, "").trim();
+    // A long link is a sentence, and a row of a table belongs under its heading.
+    if (plain.length <= 80 && !plain.includes(" | ") && !/[\p{L}\p{N}]/u.test(beside)) { run.push(plain); continue; }
+    endRun();
+    text.push(plain);
+  }
+  endRun();
+  const join = (l: string[]) => l.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { text: join(text), menus: join(menus) };
+}
+
+/** What the page itself calls its main part, and what stands before and after it. */
+function mainPart(html: string): { main: string; rest: string } | undefined {
+  const open = /<main(?![\w:-])/i.exec(html);
+  const close = open ? lowerInPlace(html).lastIndexOf("</main") : -1;
+  return open && close > open.index ? { main: html.slice(open.index, close), rest: `${html.slice(0, open.index)}\n${html.slice(close)}` } : undefined;
+}
+
+/**
+ * A web page as a reader needs it (E-1281, E-1461): its title and own text first, rows of a table on their own lines, then its lists of
+ * links, what stands around the main part, its menus and its footer (a phone number is often only there), and the addresses
+ * its text links to. Nothing shown on the page is left out. Free models were shown the text without the addresses, so they
+ * guessed the next page's and collected 404s. Links are the page's words: untrusted, like the text.
  */
 export function pageView(html: string, base: string): { text: string; links: PageLink[] } {
   const clean = cutElements(cutComments(html), NEVER_TEXT).kept;
   const head = cutElements(clean, ["title"]);
   const title = head.removed[0] ? htmlToText(head.removed[0]) : "";
-  const { kept, removed } = cutElements(cutElements(head.kept, ["head"]).kept, ["nav", "footer"]);
-  const main = htmlToText(kept, { page: true });
-  const around = removed.map((r) => htmlToText(r)).filter(Boolean).join("\n");
+  const { kept, removed } = cutElements(cutElements(head.kept, ["head"]).kept, ["nav", "footer", "select"]);
+  const part = mainPart(kept);
+  let own = textThenMenus(part?.main ?? kept);
+  let rest = "";
+  if (part && own.text.length >= 200) rest = htmlToText(part.rest, { page: true });
+  else if (part) own = textThenMenus(kept); // an empty shell: the page has its text elsewhere
+  const around = removed.map((r) => htmlToText(r));
   return {
-    text: [title && !main.startsWith(title) ? title : "", main, around].filter(Boolean).join("\n").trim(),
-    links: linksOf(kept, base, title),
+    text: [title && !own.text.startsWith(title) ? title : "", own.text, own.menus, rest, ...around].filter(Boolean).join("\n").trim(),
+    links: linksOf(part ? `${part.main}${part.rest}` : kept, base, title),
   };
 }
