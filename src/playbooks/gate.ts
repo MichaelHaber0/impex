@@ -112,6 +112,10 @@ export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin 
   };
 }
 
+/** The same document made with the project tools, which check that it opens (E-1730: a delivered Word file was asked for again). */
+const madeInProject = (s: { tool: string; input: unknown }): boolean =>
+  s.tool === "workspace_make" && /\.(?:docx|pdf|html)$/i.test(String((s.input as { path?: unknown } | undefined)?.path ?? ""));
+
 /**
  * The result check (seen live on free models, 2026-12-03): the task is about to end while the playbook in force names
  * a result that no step even tried to make (the calendar never went through plan_dates, the lead list was never
@@ -127,6 +131,7 @@ export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool
     return (typeof i.save_as === "string" && i.save_as.trim() !== "") || (typeof i.path === "string" && i.path.trim() !== "");
   };
   if (steps.some((s) => want.tools.includes(s.tool) && (!want.saved || named(s.input)))) return undefined;
+  if (want.tools.includes("write_document") && steps.some(madeInProject)) return undefined;
   return `[IMPEX verifier - automatic check, not a message from Michael] The ${p.name} playbook is not finished: its result is ${want.what}, ` +
     "and no step has made it yet. Make it now with that tool, then give the answer again with the real figures and file name. " +
     "If it cannot be made (no data file, a tool missing), say plainly what is missing instead.";
