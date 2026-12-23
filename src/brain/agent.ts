@@ -1474,9 +1474,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         let verdict: Verdict = review ? { decision: "ask", reason: review }
           : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
-        // needs his own yes, never in a task that read outside text. The use is counted before it runs.
-        if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
-          const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps });
+        // needs his own yes; in a task that read outside text only a repair's own edits (the gate decides). The use is counted before it runs.
+        if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing) {
+          const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps }, tainted);
           if (standingId) {
             const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, standing: true, knownAddresses: addressesNow(), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
             if (again.decision === "allow") {

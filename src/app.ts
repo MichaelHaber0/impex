@@ -1106,7 +1106,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     roots: [path.join(config.dataDir, "workspaces", "owner"), overrides.workspaceOutputs ?? path.resolve("workspace", "outputs")],
     workspaceRoot: path.join(config.dataDir, "workspaces", "owner"),
     goals: {
-      create: (g) => goals.add({ title: g.title, objective: g.objective, ...(g.ask ? { ask: g.ask } : {}), maxRounds: g.maxRounds }),
+      create: (g) => goals.add(g),
       status: (id) => goals.get(id)?.status,
       find: (marker) => goals.list().find((g) => g.title.includes(marker))?.id,
       needs: (id) => goals.get(id)?.needs,

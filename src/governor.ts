@@ -148,9 +148,10 @@ export function checkTool(
     let consented = false;
     try { consented = tool.preAuthorized?.() === true; } catch { consented = false; }
     if (consented) return { decision: "allow" };
-    // A standing authorization (ADR-0244) covers this call: the caller already matched mission, scope, limits and end time.
-    if (ctx.standing === true && risk !== "read_only") return { decision: "allow" };
   }
+  // A standing authorization (ADR-0244) covers this call: the caller already matched mission, scope, limits, end time and, after
+  // outside text, that it is a repair's edit inside its product's folder (src/authz/gate.ts).
+  if (ctx.standing === true && risk !== "read_only") return { decision: "allow" };
   // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.
   if (full && ctx.tainted) {
     const knownUrls = ctx.knownUrls ?? new Set<string>();
