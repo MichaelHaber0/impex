@@ -21,8 +21,8 @@ const stored = z.object({ name: z.string().regex(fileName), content: z.string() 
 const input = z.object({
   name: z.string().regex(fileName).describe("Download filename, including its extension."),
   format,
-  content: z.string().max(MAX_BYTES).optional().describe("File content: text, Markdown, JSON or CSV text."),
-  rows: z.array(z.array(z.string().max(8192)).min(1).max(100)).min(1).max(1000).optional().describe("For csv, instead of content: the rows, header first."),
+  content: z.string().max(MAX_BYTES).optional().describe("The file's text (also CSV text)."),
+  rows: z.array(z.array(z.string().max(8192)).min(1).max(100)).min(1).max(1000).optional().describe("For csv, instead of content: rows, header first."),
 }).strict();
 
 function directory(dataDir: string) {
