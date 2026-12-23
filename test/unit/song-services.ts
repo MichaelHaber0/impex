@@ -25,6 +25,8 @@ export interface FakeSong {
   texts: number;
   /** False: the music searches do not find it, only the library knows it. */
   searchable?: boolean;
+  /** How much it is played, as Deezer counts it. */
+  plays?: number;
 }
 export interface Services { fetch: typeof fetch; asked: string[]; songs: FakeSong[] }
 
@@ -39,7 +41,7 @@ export function musicServices(o: { songs: FakeSong[]; down?: string[] }): Servic
     if (o.down?.includes(url.hostname)) return json({ error: "refused" }, 403);
     const found = o.songs.filter((s) => s.searchable !== false);
     if (url.hostname === "itunes.apple.com") return json({ results: found.map((s) => ({ trackName: s.title, artistName: s.artist, releaseDate: `${s.year}-01-01T00:00:00Z` })) });
-    if (url.hostname === "api.deezer.com") return json({ data: found.map((s) => ({ title: s.title, artist: { name: s.artist } })) });
+    if (url.hostname === "api.deezer.com") return json({ data: found.map((s) => ({ title: s.title, artist: { name: s.artist }, rank: s.plays ?? 0 })) });
     if (url.hostname === "lrclib.net") {
       const title = letters(url.searchParams.get("track_name") ?? ""), artist = letters(url.searchParams.get("artist_name") ?? "");
       return json(o.songs.filter((s) => letters(s.title).includes(title) && (!artist || letters(s.artist).includes(artist))).flatMap((s) => Array.from({ length: s.texts }, () => ({ trackName: s.title, artistName: s.artist, plainLyrics: s.words }))));

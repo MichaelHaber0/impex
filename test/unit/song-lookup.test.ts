@@ -1,7 +1,7 @@
 // find_song (ADR-0378) against stand-ins for its three services. Every song text here is in the public domain; the singers are made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linkIn, NO_SONG, songCall, SongDesk, songTool, withoutLink } from "../../src/tools/builtin/song.ts";
+import { linkIn, NO_SONG, plainTitle, songCall, SongDesk, songTool, withoutLink } from "../../src/tools/builtin/song.ts";
 import { createToolRegistry, type ToolOutput } from "../../src/tools/registry.ts";
 import { BALL_GAME, DAISY, musicServices, VALLEY, type Services } from "./song-services.ts";
 
@@ -47,6 +47,47 @@ test("a cover the search puts first does not get the credit, and a song everybod
   assert.match((await run(songTool(new SongDesk()), everybody, { words: "down in the valley the valley so low", want: "next" })).answer!, /^That's “Down in the Valley”\. It goes on: “Hang your head over, hear the wind blow”/);
 });
 
+test("who gets the credit: every text counts, then who is played most, and never a made-up name like Various Artists", async () => {
+  const which = async (services: Services, words: string) => (await run(songTool(new SongDesk()), services, { words, want: "which" })).answer!;
+  const own = (i: number) => `${BALL_GAME}\n${"La la la ".repeat(i + 1)}`; // the same song with an ending of its own
+  // Twelve singers with a text each and one with three of them, first in the list: nobody's song in particular. Counting only
+  // the first eight different texts gave it to that one (live, 2026-12-23).
+  const everybody = musicServices({ songs: [
+    { title: "Take Me Out to the Ball Game", artist: "Loud Cover Band", year: 2004, words: own(0), texts: 3, plays: 50_000 },
+    ...Array.from({ length: 12 }, (_, i) => ({ title: "Take Me Out to the Ball Game", artist: `Singer ${"ABCDEFGHIJKL"[i]}`, year: 1990 + i, words: own(i + 1), texts: 1, plays: 100_000 - i })),
+  ] });
+  assert.match(await which(everybody, "take me out to the ball game take me out with the crowd"), /^That's “Take Me Out to the Ball Game”\. The line is/);
+  // The version from a film has more texts, but everybody plays the other one.
+  const film = { title: "Daisy Bell", artist: "Film Cast", year: 2019, words: DAISY, texts: 7, plays: 90_000 };
+  const known = { title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 3, plays: 800_000 };
+  assert.match(await which(musicServices({ songs: [film, known] }), "daisy daisy give me your answer do"), /^That's “Daisy Bell” by The Bicycles\./);
+  // More played, but another song of that name: its text does not have the words.
+  const other = { title: "Daisy Bell", artist: "Somebody Else", year: 2020, words: "Ring the bell for Daisy\nShe is out tonight", texts: 2, plays: 990_000 };
+  assert.match(await which(musicServices({ songs: [other, film, known] }), "daisy daisy give me your answer do"), /^That's “Daisy Bell” by The Bicycles\./);
+  const sampler = musicServices({ songs: [{ title: "Down in the Valley", artist: "Various Artists", year: 1990, words: VALLEY, texts: 4 }, { title: "Down in the Valley", artist: "The Hills", year: 1980, words: VALLEY, texts: 2, searchable: false }] });
+  assert.match(await which(sampler, "down in the valley the valley so low"), /^That's “Down in the Valley” by The Hills\./);
+});
+
+test("a version of a song is that song: its title is told without the version, and \"no\" never offers another version", async () => {
+  for (const [t, plain] of [
+    ["Take Me Out to the Ball Game (Summer Version)", "Take Me Out to the Ball Game"], ["Daisy Bell (Remastered)", "Daisy Bell"], ["Daisy Bell (Pudding Mix)", "Daisy Bell"], ["Daisy Bell (Radio Edit)", "Daisy Bell"],
+    ["Daisy Bell - 2024 Remaster", "Daisy Bell"], ["Daisy Bell (feat. Somebody) [Live at Home]", "Daisy Bell"],
+    // Part of the title, not a version.
+    ["(I Can't Get No) Satisfaction", "(I Can't Get No) Satisfaction"], ["Don't You (Forget About Me)", "Don't You (Forget About Me)"], ["Alive", "Alive"],
+  ]) assert.equal(plainTitle(t!), plain);
+  const services = musicServices({ songs: [
+    { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 },
+    { title: "Take Me Out to the Ball Game (Summer Version)", artist: "Nursery Channel", year: 2021, words: BALL_GAME, texts: 2 },
+    { title: "The Ball Game Song", artist: "Kids Again", year: 2022, words: BALL_GAME, texts: 2 },
+  ] });
+  const tool = songTool(new SongDesk());
+  assert.match((await run(tool, services, { words: "take me out with the crowd buy me some peanuts", want: "next" })).answer!, /“Take Me Out to the Ball Game” by The Bleachers\./);
+  assert.match((await run(tool, services, { then: "other_song" })).answer!, /^I found no other song with those words: they are in “Take Me Out to the Ball Game” by The Bleachers\./);
+  // With another song that has the words, it is that one.
+  services.songs.push({ title: "Crowd Song", artist: "Sampler", year: 2015, words: "Yeah we are here\nTake me out with the crowd\nBuy me some peanuts\nTurn it up and sing it loud", texts: 3 });
+  assert.match((await run(tool, services, { then: "other_song" })).answer!, /^Then it's “Crowd Song” by Sampler\. It goes on: “Turn it up and sing it loud”/);
+});
+
 test("continue, no and a guess stay on the song of this conversation", async () => {
   const services = musicServices({ songs: [
     { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 },
@@ -57,7 +98,7 @@ test("continue, no and a guess stay on the song of this conversation", async () 
   const asked = services.asked.length;
   assert.equal((await run(tool, services, { then: "next_line" })).answer, "Next: “I don't care if I never get back”");
   assert.match((await run(tool, services, { then: "other_song" })).answer!, /^Then it's “Crowd Song” by Sampler\. It goes on: “Turn it up and sing it loud”/);
-  assert.equal(services.asked.length, asked, "both were known already");
+  assert.ok(services.asked.slice(asked).every((u) => !u.includes("itunes")), "both were known already: only whose song the other one is was looked up");
   const last = await run(tool, services, { then: "other_song" });
   assert.match(last.answer!, /^I found no other song with those words.*tell me who sings it or one more line\.$/s);
   // Another conversation has no song yet.
