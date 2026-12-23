@@ -15,7 +15,8 @@ import { searchTiming } from "../../src/tools/builtin/web-search.ts";
 searchTiming.gapMs = 0;
 searchTiming.retryDelayMs = 0;
 
-type Step = { text?: string; tools?: [string, object][] };
+/** `cut`: the model ran out of room for its answer. */
+type Step = { text?: string; tools?: [string, object][]; cut?: boolean };
 /** `can`: is this tool offered now? `n`: the model calls so far, this one included. */
 type Script = (o: { req: AdapterRequest; can: (tool: string) => boolean; last: string; n: number }) => Step;
 
@@ -34,7 +35,7 @@ function chat(t: TestContext, script: Script, models = ["a", "b", "c"]) {
     providers: () => ({ async complete(req: AdapterRequest) {
       asked.push(structuredClone({ ...req, signal: undefined }) as unknown as AdapterRequest);
       const r = script({ req, can: (tool) => Boolean(req.tools?.some((x) => x.name === tool)), last: req.messages.at(-1)!.text, n: asked.length });
-      return { text: r.text ?? "", toolCalls: (r.tools ?? []).map(([name, input], i) => ({ id: `c${asked.length}_${i}`, name, input })), model: req.model.id, stopReason: "end", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null };
+      return { text: r.text ?? "", toolCalls: (r.tools ?? []).map(([name, input], i) => ({ id: `c${asked.length}_${i}`, name, input })), model: req.model.id, stopReason: r.cut ? "max_tokens" : "end", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null };
     } }) as never,
   });
   const account = accounts.createPasswordAccount("omar@example.com", "hash", now())!;
@@ -502,4 +503,54 @@ test("E-1457: on a call the first model has 12 seconds, then another is asked; i
   waits.length = 0;
   await s.say("and in a text?");
   assert.equal(waits[0], 45_000);
+});
+
+// ---- E-1621: a long answer arrives with its end ----
+
+/** `n` sentences that differ, in paragraphs of five. */
+const essay = (n: number, from = 1) => Array.from({ length: n }, (_, i) => `Reason ${from + i} is that teenager number ${(from + i) * 7} sleeps ${from + i} minutes less than one without a phone.${(from + i) % 5 ? " " : "\n\n"}`).join("").trim();
+
+test("E-1621: an essay of nine thousand characters arrives whole", async (t) => {
+  // Seen live on 2026-12-23: a model wrote the essay to its end, and the person got two thirds of it and "…".
+  const whole = essay(105);
+  assert.ok(whole.length > 8_900 && whole.length < 9_500);
+  const s = chat(t, () => ({ text: whole }));
+  assert.equal((await s.say("write me a 1200 word essay about phones and sleep")).reply, whole);
+  await s.say("make the second paragraph shorter");
+  assert.ok(s.asked.at(-1)!.messages.some((m) => m.text === whole), "to change it the model gets all of it");
+  await s.say("thanks");
+  assert.ok(s.asked.at(-1)!.messages.some((m) => m.text.startsWith(essay(20)) && m.text.length <= 6_000), "after that a part of it is enough");
+});
+
+test("E-1621: an answer that runs out of room is written to its end, without a seam", async (t) => {
+  const all = essay(30);
+  const s = chat(t, ({ n }) => n === 1 ? { text: `${essay(20)}\n\nReason 21 is that teen`, cut: true } : { text: essay(10, 21) });
+  const r = await s.say("write me a long essay about phones and sleep");
+  assert.equal(r.reply, all);
+  assert.equal(s.history().at(-1), all);
+  const [mine, order] = s.asked[1]!.messages.slice(-2);
+  assert.deepEqual([mine!.role, mine!.text.trim()], ["assistant", essay(20)], "half a sentence is not carried on");
+  assert.match(order!.text, /ran out of room.*Go on/);
+  // In the middle of a paragraph, and the tools of the turn are still there.
+  const inLine = chat(t, ({ n }) => n === 1 ? { text: "One. Two is here. Three is", cut: true } : { text: "Three is there." });
+  assert.equal((await inLine.say("count in words")).reply, "One. Two is here. Three is there.");
+  // Some models write their last sentence once more before they go on.
+  const twice = chat(t, ({ n }) => n === 1 ? { text: "The first one is red. The second one is blue. The thi", cut: true } : { text: "The second one is blue. The third one is green." });
+  assert.equal((await twice.say("name the colors of the balls")).reply, "The first one is red. The second one is blue. The third one is green.");
+});
+
+test("E-1621: when nobody can go on, the answer ends with a full sentence and says how to get the rest", async (t) => {
+  const s = chat(t, ({ n }) => { if (n > 1) throw new ProviderFailure("limit", { provider: "groq", status: 429 } as never); return { text: `${essay(20)}\n\nReason 21 is that teen`, cut: true }; });
+  assert.equal((await s.say("write me a long essay about phones and sleep")).reply, `${essay(20)}\n\nThat's as far as I got in one go. Text “go on” and I'll write the rest.`);
+  // A model that never comes to an end, or starts again from the top.
+  const endless = chat(t, ({ n }) => ({ text: `${essay(20, 1 + 20 * (n - 1))} And`, cut: true }));
+  const r = await endless.say("write me a long essay about phones and sleep");
+  assert.equal(endless.asked.length, 3);
+  assert.equal(r.reply, `${essay(20)} ${essay(20, 21)} ${essay(20, 41)}\n\nThat's as far as I got in one go. Text “go on” and I'll write the rest.`);
+  const again = chat(t, () => ({ text: `${essay(20)} And`, cut: true }));
+  assert.equal((await again.say("write me a long essay about phones and sleep")).reply, `${essay(20)}\n\nThat's as far as I got in one go. Text “go on” and I'll write the rest.`);
+  // Spoken: no second part, the last full sentence is the end.
+  const call = chat(t, () => ({ text: "It closes at six. On Sunday it", cut: true }));
+  assert.equal((await call.platform.chat.turn(call.account, call.conversation, "when does it close", { voice: "line" })).reply, "It closes at six.");
+  assert.equal(call.asked.length, 1);
 });

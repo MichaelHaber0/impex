@@ -73,6 +73,26 @@ export function goesInCircles(reply: string, asked: string): boolean {
   return false;
 }
 
+/** An answer goes out whole up to here (the line sends a long one as a file besides); of an older one the next message sees less. */
+export const REPLY_CHARS = 24_000, TALK_CHARS = 6_000;
+/** An answer longer than a model may write at once is gone on with, so often and as long as the person has not waited longer (E-1621). */
+export const GO_ONS = 2, GO_ON_MS = 60_000;
+export const GO_ON = "[IMPEX's note, not the user's words: you ran out of room for one reply. Go on right after your last sentence and write it to its end. Repeat nothing and do not mention this note.]";
+export const THE_REST = "That's as far as I got in one go. Text “go on” and I'll write the rest.";
+
+/** What a model wrote before it ran out of room, up to the last full sentence or line, with the space that follows it. */
+export function fullSentences(text: string): string {
+  const whole = /^[\s\S]*(?:[.!?](?<!(?:^|\n)\s*\d{1,3}\.)["”’)\]*_]*(?:\s+|$)|\n)/.exec(text)?.[0] ?? "";
+  return !whole || /\s$/.test(whole) ? whole : `${whole} `;
+}
+
+/** What the next part adds: without what it says again of the end, and nothing when it starts all over. */
+export function added(before: string, next: string): string {
+  const end = before.trimEnd();
+  for (let n = Math.min(end.length, next.length, 2_000); n > 10; n--) if (end.endsWith(next.slice(0, n))) return next.slice(n).trimStart();
+  return end && end.includes(next.slice(0, 40)) ? "" : next;
+}
+
 /** A long text cut to size: in its words, seen by the "…", and not in the list of sources at its end (E-1613). */
 export function shortened(text: string, max: number): string {
   if (text.length <= max) return text;
