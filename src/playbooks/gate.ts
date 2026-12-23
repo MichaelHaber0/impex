@@ -172,8 +172,12 @@ export function overwriteHold(call: ActionCall, origin: TaskOrigin | undefined):
   if (!playbookInForce(words, call.earlier)) return undefined;
   if (/\b(overwrite|replace (it|the (file|original))|in place|same file|save over)\b/i.test(words)) return undefined;
   const norm = (f: string) => f.trim().replace(/\\/g, "/").replace(/^(\.\/|\/?workspace\/)/i, "").toLowerCase();
-  const inputs = [i.file, ...(call.earlier ?? []).map((s) => (s.input as { file?: unknown } | undefined)?.file)].filter((f): f is string => typeof f === "string");
-  if (!inputs.some((f) => norm(f) === norm(target))) return undefined;
+  const same = (f: unknown) => typeof f === "string" && norm(f) === norm(target);
+  const steps = [...(call.earlier ?? []), { ok: false, input: i }].map((s) => ({ ok: s.ok, input: (s.input ?? {}) as { file?: unknown; save_as?: unknown; path?: unknown } }));
+  const read = steps.findIndex((s) => same(s.input.file));
+  if (read < 0) return undefined;
+  // A file this task wrote before it first read it is IMPEX's own result, read back to check it (E-1475).
+  if (steps.slice(0, read).some((s) => s.ok && (same(s.input.save_as) || same(s.input.path)))) return undefined;
   return {
     rule: "playbook: keep his file",
     text: `Held, not run: ${target} is Michael's own file and his words did not ask to replace it. Save the result next to it under a new name ` +
