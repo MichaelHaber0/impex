@@ -20,7 +20,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, notRemembered, REMEMBER_NUDGE, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -1198,6 +1198,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
+          : opts.tools.get("remember") && notRemembered(objective, record.steps) ? REMEMBER_NUDGE // E-1608
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);

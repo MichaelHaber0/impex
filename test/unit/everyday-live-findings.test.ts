@@ -13,6 +13,8 @@ import { createRegistry } from "../../src/models/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
+import { createMemoryStore } from "../../src/memory/store.ts";
+import { memoryTools } from "../../src/memory/tools.ts";
 import { createArtifactTool, readArtifact } from "../../src/tools/builtin/artifacts.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 import { wrongWeekday } from "../../src/brain/verifier.ts";
@@ -190,4 +192,41 @@ test("E-1607: a dictated mail that went out is a done task though the look into 
   ]);
   assert.deepEqual([r.record.status, r.record.incomplete], ["done", undefined]);
   assert.deepEqual(r.notices, []);
+});
+
+// ---------------------------------------------------------------- E-1608: "remember that my accountant is ..." was kept as a phone book entry that did not say who she is
+
+test("E-1608: what he asks IMPEX to remember goes into its memory, not only into the contacts or nowhere", async () => {
+  const ASKED = "Remember that my accountant is Dana Fox and her phone number is 555-0142.";
+  let kept: string[] = [];
+  const toolsOf = (dir: string) => {
+    const store = createMemoryStore(path.join(dir, "memory.json"));
+    const contact: Tool<any> = { name: "contact_save", description: "Save a contact.", risk: "reversible", input: z.object({ name: z.string(), phones: z.array(z.string()) }).strict(), run: async (i: { name: string }) => `Added: ${i.name}` };
+    const remember = memoryTools(store).find((t) => t.name === "remember")!;
+    return [contact, { ...remember, run: async (i: any, c: any) => { const said = await remember.run(i, c); kept = store.list().map((m) => m.text); return said; } }];
+  };
+  const contact = uses("a", "contact_save", { name: "Dana Fox", phones: ["555-0142"] });
+  const note = uses("b", "remember", { text: "Michael's accountant is Dana Fox, phone 555-0142." });
+  const sentBack = (r: Awaited<ReturnType<typeof job>>["r"]) => r.messages.filter((m) => m.role === "user" && m.internal).map((m) => m.text);
+  // Live 2026-12-23: a contact without the word "accountant", and before that a plain "Got it" from smaller models.
+  for (const first of [[contact, { reply: "Saved Dana Fox to your contacts." }], [{ reply: "Got it!" }]]) {
+    kept = [];
+    const { r } = await job(ASKED, toolsOf, [...first, note, { reply: "Dana Fox, your accountant: 555-0142. I will remember that." }]);
+    assert.deepEqual(kept, ["Michael's accountant is Dana Fox, phone 555-0142."]);
+    assert.equal(sentBack(r).length, 1);
+    assert.match(sentBack(r)[0]!, /automatic check, not a message from Michael[\s\S]*`remember`/);
+    assert.doesNotMatch(sentBack(r)[0]!, /Dana|Got it/); // never the model's own words in a turn that speaks for IMPEX
+    assert.deepEqual([r.record.status, r.text], ["done", "Dana Fox, your accountant: 555-0142. I will remember that."]);
+  }
+  assert.equal(sentBack((await job("My accountant is Dana Fox, please remember that.", toolsOf, [{ reply: "Got it!" }, note, { reply: "Kept." }])).r).length, 1);
+  // Once only, and not at all when it was kept, when he means something else, or when it must not be kept.
+  const stubborn = await job(ASKED, toolsOf, [contact, { reply: "Saved Dana Fox to your contacts." }, { reply: "OK" }]);
+  assert.deepEqual([stubborn.r.text, stubborn.calls.length], ["Saved Dana Fox to your contacts.", 3]);
+  const quiet = async (request: string, replies: FakeStep[], tools = toolsOf) => assert.deepEqual(sentBack((await job(request, tools, replies)).r), [], request);
+  await quiet(ASKED, [note, { reply: "Noted." }]);
+  await quiet(ASKED, [{ reply: "This setup has no memory." }], () => []);
+  await quiet("Do you remember that my accountant is Dana Fox?", [{ reply: "Yes, Dana Fox." }]);
+  await quiet("Remember that trip to Rome?", [{ reply: "You went in May." }]);
+  await quiet("Remember to call the dentist tomorrow.", [{ reply: "What time?" }]);
+  await quiet("Remember that my wifi password is hunter2-blue.", [{ reply: "I do not keep passwords." }]);
 });

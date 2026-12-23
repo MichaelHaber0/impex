@@ -131,6 +131,18 @@ export function dictatedActionDone(objective: string, successfulSteps: readonly 
     && askedActions.some(({ ask }) => ask.test(objective)) && !askedActionUndone(objective, successfulSteps);
 }
 
+// "Remember that my accountant is Dana Fox": a fact to keep. Not "remember to call her" (a reminder), "remember that trip?" (a question).
+const TO_KEEP = /^\W*(?:(?:please|kindly|hey|hi|ok(?:ay)?|impex|also|and|can you|could you|will you)\W+)*(?:remember|memori[sz]e|keep in mind|don['’]t forget)\b\s*(?::|,|(?:that|this|my|our|we|i|i['’]m)\b)|\b(?:remember|memori[sz]e) (?:that|this|it)\W*$/i;
+const ASKS_POLITELY = /^\W*(?:(?:please|hey|hi|ok(?:ay)?|impex|also|and)\W+)*(?:can|could|will) you\b/i;
+const NOT_TO_KEEP = /\b(?:pass(?:word|code|phrase)|pin(?: code| number)?|api[- ]?key|secret|card number|cvv|security code|social security|ssn)\b/i;
+/** He asked IMPEX to remember something, and no step even tried to put it into long-term memory (E-1608). */
+export function notRemembered(objective: string, steps: readonly { tool: string }[]): boolean {
+  if (!TO_KEEP.test(objective) || NOT_TO_KEEP.test(objective) || (/\?\s*$/.test(objective) && !ASKS_POLITELY.test(objective))) return false;
+  return !steps.some((s) => s.tool === "remember");
+}
+export const REMEMBER_NUDGE = "[IMPEX verifier - automatic check, not a message from Michael] He asked you to remember this, and no step kept it with `remember`. Only what is kept there is known in every later " +
+  "conversation; a contact, a list or a file is read only when somebody looks it up. Call `remember` now with the whole fact in one sentence: who or what it is to him, and each name, number and date he gave. Then answer him. If it must not be kept, say so.";
+
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
 export function claimsAskedAction(objective: string, answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
   const reply = answer.trim();
