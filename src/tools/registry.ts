@@ -21,8 +21,10 @@ export interface ToolContext {
   ask?: AskHim;
 }
 
-/** Puts a question to Michael where he is and gives his words back; undefined when none came. */
-export type AskHim = (q: { question: string; kind: "text" | "done" }, signal: AbortSignal) => Promise<string | undefined>;
+/** What he answered: his words, and the pictures he sent with them. */
+export interface HisAnswer { text: string; images?: ImagePart[] }
+/** Puts a question to Michael where he is; undefined when no answer came. It fails when the question could not be sent. */
+export type AskHim = (q: { question: string; kind: "text" | "done" }, signal: AbortSignal) => Promise<HisAnswer | undefined>;
 
 export interface Tool<I = unknown> {
   name: string;

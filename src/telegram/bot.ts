@@ -230,7 +230,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   const voiceTalk = new Map<number, number>(); // chat -> when Michael last spoke
   const summaryTimer = setInterval(() => {
     for (const [chat, at] of voiceTalk) {
-      if (Date.now() - at < 180_000) continue;
+      if (Date.now() - at < 180_000 || hub.busy(chat)) continue; // this text is IMPEX's own: never the answer to a question that waits (E-1410)
       voiceTalk.delete(chat);
       hub.onMessage(chat, "Michael has finished talking with you by voice notes. Write him a short summary of that voice conversation: what he asked, what you did and the results, decisions, anything still open, and every link or address that came up.");
     }

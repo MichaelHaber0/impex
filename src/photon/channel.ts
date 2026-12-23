@@ -14,7 +14,8 @@ import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./rec
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
-import { createAggregator, replyContextLine } from "./aggregate.ts";
+import { createAggregator } from "./aggregate.ts";
+import { replyContextLine, VOICE_NOTE_PREFIX } from "../shared/bare-words.ts";
 import { inspectAttachment } from "./attachments.ts";
 import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
@@ -28,7 +29,6 @@ import { splitCallReply, VOICE_NOTE_HINT } from "../call/words.ts";
 import { speakWhole } from "../voice/speak-long.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
-const VOICE_NOTE_PREFIX = "I sent this voice note. Its transcription is: ";
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const mediaTypes: Record<string, string> = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",

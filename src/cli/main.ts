@@ -122,7 +122,7 @@ export async function repl(
           io.out(`  ? ${question}`);
           signal.addEventListener("abort", () => resolve(undefined), { once: true });
           rl.once("close", () => resolve(undefined));
-          rl.question(kind === "done" ? "    Press Enter when you did it: " : "    > ", { signal }, (said) => resolve(said.trim() || (kind === "done" ? "done" : undefined)));
+          rl.question(kind === "done" ? "    Press Enter when you did it: " : "    > ", { signal }, (said) => { const text = said.trim() || (kind === "done" ? "done" : ""); resolve(text ? { text } : undefined); });
         });
       const next = await processLine(app, state, line, io, ac.signal, approve, ask);
       inFlight = null;

@@ -8,7 +8,8 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { currentTaskOrigin } from "../brain/initiative.ts";
-import type { Tool } from "../tools/registry.ts";
+import { bareWords, unwrapped } from "../shared/bare-words.ts";
+import type { HisAnswer, Tool, ToolOutput } from "../tools/registry.ts";
 
 export interface Prompt { id: string; question: string; kind: "text" | "done"; placeholder?: string; at: string }
 
@@ -16,8 +17,11 @@ export interface Prompt { id: string; question: string; kind: "text" | "done"; p
 export const NOBODY = Symbol("nobody can answer");
 
 export interface Prompts {
-  /** Shows the question and waits. undefined: he did not answer in time, or the task was stopped. `here`: the chat the task runs in asks him too. */
-  ask(p: { question: string; kind: "text" | "done"; placeholder?: string }, signal: AbortSignal, here?: (signal: AbortSignal) => Promise<string | undefined>): Promise<string | typeof NOBODY | undefined>;
+  /**
+   * Shows the question and waits. undefined: he did not answer in time, or the task was stopped. `here`: the chat the task runs in
+   * asks him too, and says itself when the time is over (he may have asked for a moment).
+   */
+  ask(p: { question: string; kind: "text" | "done"; placeholder?: string }, signal: AbortSignal, here?: (signal: AbortSignal) => Promise<HisAnswer | undefined>): Promise<HisAnswer | typeof NOBODY | undefined>;
   open(): Prompt[];
   answer(id: string, text: string): boolean;
 }
@@ -30,13 +34,13 @@ export interface PromptsOptions {
 }
 
 export function createPrompts(o: PromptsOptions): Prompts {
-  const pending = new Map<string, { p: Prompt; resolve: (t: string | undefined) => void }>();
+  const pending = new Map<string, { p: Prompt; resolve: (a: HisAnswer | undefined) => void }>();
   return {
     ask(q, signal, here) {
       const p: Prompt = { id: `p_${randomBytes(4).toString("hex")}`, question: q.question, kind: q.kind, ...(q.placeholder ? { placeholder: q.placeholder } : {}), at: new Date().toISOString() };
       return new Promise((resolve) => {
         const over = new AbortController(); // answered in one place: the other stops asking
-        const done = (t: string | typeof NOBODY | undefined) => {
+        const done = (t: HisAnswer | typeof NOBODY | undefined) => {
           if (!pending.delete(p.id)) return;
           clearTimeout(timer);
           signal.removeEventListener("abort", stop);
@@ -44,25 +48,45 @@ export function createPrompts(o: PromptsOptions): Prompts {
           resolve(t);
         };
         const stop = () => done(undefined);
-        const timer = setTimeout(stop, o.waitMs ?? 15 * 60_000);
+        let timer: ReturnType<typeof setTimeout> | undefined;
         pending.set(p.id, { p, resolve: done });
         if (signal.aborted) return stop();
         signal.addEventListener("abort", stop, { once: true });
-        if (here) here(AbortSignal.any([signal, over.signal])).then(done, () => done(NOBODY));
-        else o.reach(p).then((seen) => { if (!seen) done(NOBODY); }, () => done(NOBODY));
+        const elsewhere = () => {
+          timer = setTimeout(stop, o.waitMs ?? 15 * 60_000);
+          o.reach(p).then((seen) => { if (!seen) done(NOBODY); }, () => done(NOBODY));
+        };
+        if (here) here(AbortSignal.any([signal, over.signal])).then(done, elsewhere); // the chat could not send it: the window or another channel may
+        else elsewhere();
       });
     },
     open: () => [...pending.values()].map((x) => x.p),
     answer(id, text) {
       const x = pending.get(id);
       if (!x) return false;
-      x.resolve(text);
+      x.resolve({ text });
       return true;
     },
   };
 }
 
-const NOT_DONE = /^\W*(?:no\b|not\b|can'?t|cannot|could ?n[o']t|didn'?t|don'?t|won'?t|later|skip|michael (?:could not|chose not))/i;
+// Only words that say so mean that he did it: "can't", "it says wrong password" and "what do you mean?" all came back as
+// "Michael did it" (E-1410). What is neither a yes nor a no is passed on as he wrote it.
+const NOT_DONE = /^\W*(?:no|nope|nah|not|can(?:['’]?t|not)|could ?n(?:o|['’])?t|did ?n(?:o|['’])?t|do ?n(?:o|['’])?t|does ?n(?:o|['’])?t|won['’]?t|(?:i|we) (?:can(?:['’]?t|not| not)|could ?n['’]?t|did ?n['’]?t|do ?n['’]?t|won['’]?t)|unable|later|skip|nein|לא|michael (?:could not|chose not))(?![\p{L}\p{N}])/iu;
+const DID = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|all|now|it['’]?s|i['’]?m|i am|i have|i['’]?ve|just)[\s,.!]+)*(?:done|did(?: it| that)?|i did(?: it| that)?|finished|completed?|ready|all set|set|signed in|signed[- ]?on|logged in|logged[- ]?on|in(?: now)?|yes|yep|yeah|yup|ok(?:ay)?|sure|כן|בוצע|עשיתי|סיימתי|התחברתי|מוכן|מוכנה)(?![\p{L}\p{N}])/iu;
+const TROUBLE = /\?|\b(?:not|no|never|but|however|except|wrong|errors?|fail(?:s|ed|ing)?|problems?|stuck|locked|blocked|expired|unable|which|where|what|how|why|try(?:ing)?|tried|almost|nearly|before|later|soon|will|when|until|wait)\b|n['’]t\b|לא|שגיאה/iu;
+/** Whether his answer says that he did what he was asked to do. */
+const didIt = (said: string): "yes" | "no" | "unclear" => {
+  const words = said.trim();
+  if (NOT_DONE.test(words)) return "no";
+  return /^[\s]*(?:👍|✅|👌|☑️|✔️)/u.test(words) || (DID.test(words) && !TROUBLE.test(words)) ? "yes" : "unclear";
+};
+
+/** His answer without the wrapping of the channel; what an inline reply is about stays when it is not this question. */
+function ownAnswer(text: string, question: string): string {
+  const { words, replyTo } = unwrapped(text), start = question.trim().slice(0, 40);
+  return replyTo.every((q) => q.trim().startsWith(start)) ? words.trim() : text.trim();
+}
 
 export function promptTool(prompts: Prompts): Tool<any> {
   const input = z.object({
@@ -94,13 +118,18 @@ export function promptTool(prompts: Prompts): Tool<any> {
       if (task && silent.has(task)) return nobody(i.kind, "he did not answer the question before this one");
       const answer = await prompts.ask(i, ctx.signal, ctx.ask && ((signal) => ctx.ask!({ question: i.question, kind: i.kind }, signal)));
       if (answer === NOBODY) return nobody(i.kind, "the IMPEX window is closed and no message about it got through to him");
-      if (answer === undefined) {
+      const refused = answer && /^\(Michael chose not to answer now\)$/.test(answer.text);
+      if (answer === undefined || refused) {
         if (task) silent.add(task);
-        return "Michael did not answer in time (or the task was stopped). Do not ask again in this task: go on without it, and say in your final answer what you assumed or still need.";
+        return `${refused ? "Michael chose not to answer now." : "Michael did not answer in time (or the task was stopped)."} Do not ask again in this task: go on without it, and say in your final answer what you assumed or still need.`;
       }
-      if (i.kind === "text") return `Michael answered: ${answer}`;
-      if (NOT_DONE.test(answer)) return `Michael did not do it: ${answer}. Go on without it, and say in your final answer what is still open.`;
-      return `Michael did it${answer && answer.trim().toLowerCase() !== "done" ? `, and said: ${answer}` : ""}.`;
+      const give = (text: string): string | ToolOutput => (answer.images?.length ? { text, images: answer.images } : text);
+      if (i.kind === "text") return give(`Michael answered: ${ownAnswer(answer.text, i.question)}`);
+      const said = bareWords(answer.text).trim(), did = didIt(said);
+      const full = (s: string): string => (/[.!?\u2026]$/.test(s) ? s : `${s}.`);
+      if (did === "no") return `Michael did not do it: ${full(said)} Go on without it, and say in your final answer what is still open.`;
+      if (did === "yes") return full(`Michael did it${said.toLowerCase() !== "done" ? `, and said: ${said}` : ""}`);
+      return give(`Michael wrote: ${said}\nThat does not say that he did it. If he asks something or needs help, answer it by asking once more, with what he needs to know; else look whether it is done now, and if not go on without it and say in your final answer what is still open.`);
     },
   };
 }

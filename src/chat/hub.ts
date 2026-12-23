@@ -9,6 +9,8 @@ import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { approvalQuestion, isYes } from "../shared/approval.ts";
+import { answerOf, duringQuestion, filesNote } from "./questions.ts";
+import type { HisAnswer } from "../tools/registry.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
@@ -132,6 +134,8 @@ export interface ChatHub<K extends string | number> {
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
 const QUESTION_TIMEOUT_MS = 15 * 60_000;
+/** A yes this soon after his last answer was written before he could read a question shown in between. */
+const READ_MS = 3_000;
 
 /** The finished answer to a message whose work began at `at`, as the conversation holds it; undefined when it was not finished. */
 function answered(messages: ChatMessage[], at: string): string | undefined {
@@ -219,8 +223,10 @@ interface ChatState {
   /** Stops the task now running (/stop). */
   abort: AbortController | undefined;
   waiter: ((text: string) => void) | undefined;
-  /** Ends the wait without an answer of his (a control word came): a "no" to an approval, no answer to a question. */
-  decline?: (() => void) | undefined;
+  /** What a task of this chat asked him (E-1410): his next message answers it, unless it is a command. */
+  question?: { text: string; answer(a: HisAnswer): void; end(): void; longer(): void } | undefined;
+  /** When his last answer to an approval or a question came. */
+  answeredAt?: number;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -309,40 +315,43 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     return s;
   };
 
-  /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). */
-  const sendChat = async (chat: K, text: string, answers?: number) => {
+  /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). False: some of it did not go out. */
+  const post = async (chat: K, text: string, answers?: number): Promise<boolean> => {
     text = takeReaction(text).text;
-    if (!text) return;
+    if (!text) return true;
     if (opts.sendText) {
-      try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) }); }
-      return;
+      try { await opts.sendText(chat, text, answers); return true; } catch (e) { logErr("send_failed", e); opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) }); }
+      return false;
     }
+    let whole = true;
     for (const part of splitMessage(text, opts.maxLength)) {
       try {
         await opts.sendOne(chat, part);
       } catch (e) {
+        whole = false;
         logErr("send_failed", e);
         opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) });
       }
     }
+    return whole;
   };
+  const sendChat = async (chat: K, text: string, answers?: number): Promise<void> => { await post(chat, text, answers); };
   const sendError = (e: unknown) => app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200);
 
   /** The next message from this chat that arrives AFTER now. Queued messages are never answers. */
-  function nextReply(state: ChatState, timeoutMs: number, signal: AbortSignal = opts.signal, declined = "no"): Promise<string> {
+  function nextReply(state: ChatState, timeoutMs: number, signal: AbortSignal = opts.signal): Promise<string> {
     if (signal.aborted) return Promise.resolve("");
     return new Promise((resolve) => {
       const done = (t: string) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
-        state.waiter = state.decline = undefined;
+        state.waiter = undefined;
         resolve(t);
       };
       const onAbort = () => done("");
       const timer = setTimeout(() => done(""), timeoutMs);
       signal.addEventListener("abort", onAbort, { once: true });
       state.waiter = done;
-      state.decline = () => done(declined);
     });
   }
 
@@ -352,8 +361,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const answer = state.approvals.then(async () => {
       if (signal.aborted) return false;
       state.call?.say("I need a yes or no from you for that. I texted you the question.", "command");
+      const before = state.answeredAt ?? -Infinity;
       await sendChat(chat, approvalQuestion(req));
-      const said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      let said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      for (let told = false; isYes(said) && Date.now() - before < READ_MS; told = true) {
+        if (!told) await sendChat(chat, "That yes came before you could read this question. If it is meant for it, reply yes once more, else no: yes or no?");
+        said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      }
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : isYes(said) ? "yes" : "no" });
       return isYes(said);
     });
@@ -361,14 +375,28 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     return answer;
   }
 
-  /** A question of the task that runs in this chat (E-1410): asked here, and his next message is the answer. */
-  function askHere(chat: K, q: { question: string; kind: "text" | "done" }, signal: AbortSignal): Promise<string | undefined> {
+  /** A question of the task that runs in this chat (E-1410): asked here, and what he writes next answers it, unless it is a command. */
+  function askHere(chat: K, q: { question: string; kind: "text" | "done" }, signal: AbortSignal): Promise<HisAnswer | undefined> {
     const state = stateOf(chat);
     const answer = state.approvals.then(async () => {
       if (signal.aborted) return undefined;
       state.call?.say("I need something from you for that. I texted you the question.", "command");
-      await sendChat(chat, q.kind === "done" ? `${q.question}\n\nReply "done" here when you did it.` : q.question);
-      return (await nextReply(state, QUESTION_TIMEOUT_MS, signal, "")) || undefined;
+      if (!(await post(chat, q.kind === "done" ? `${q.question}\n\nReply "done" here when you did it.` : q.question))) throw new Error("The question could not be sent.");
+      if (signal.aborted) return undefined;
+      return new Promise<HisAnswer | undefined>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = (a?: HisAnswer) => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", end);
+          state.question = undefined;
+          resolve(a);
+        };
+        const end = () => done();
+        const longer = () => { clearTimeout(timer); timer = setTimeout(end, QUESTION_TIMEOUT_MS); };
+        longer();
+        signal.addEventListener("abort", end, { once: true });
+        state.question = { text: q.question, answer: done, end, longer };
+      });
     });
     state.approvals = answer.catch(() => {});
     return answer;
@@ -493,7 +521,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const onAbort = () => rejectAbort(new Error(timedOut ? "Chat task timed out." : "Chat task stopped."));
     taskSignal.addEventListener("abort", onAbort, { once: true });
     if (taskSignal.aborted) onAbort();
-    const files = attachments?.files?.length ? `\n\n(Michael sent ${attachments.files.length === 1 ? "a file" : "files"}, saved at: ${attachments.files.join(", ")})` : "";
+    const files = attachments?.files?.length ? `\n\n${filesNote(attachments.files)}` : "";
     // A short reply ("continue", "fix it", "show me") is tied to the mission of the IMPEX notification it most likely answers,
     // from the history every channel shares, so it works whichever channel the notification came on (ADR-0240).
     const followNote = item.side || item.resume ? undefined : app.notifier.followUp(text);
@@ -600,7 +628,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (o.barge && bareStop) { tell("Okay."); return "command"; }
       const ops = plainOpsCommand(words);
       if (ops === "/unhalt") { tell("For safety I only lift the emergency stop by text. Text me: all clear."); return "command"; }
-      if (state.waiter && !bareStop && !ops) { tell("I texted you a question first. Answer it there and I'll go on."); return "asking"; }
+      if ((state.waiter || state.question) && !bareStop && !ops) { tell("I texted you a question first. Answer it there and I'll go on."); return "asking"; }
       if (ops || (running && (bareStop || STATUS_WORDS.test(words) || PAUSE_WORDS.test(words) || CHANGE_PLAN.test(words))) || (!running && state.paused.length > 0 && RESUME_WORDS.test(words))) {
         // Work he typed answers in the chat when it stops: the caller hears it too.
         if (bareStop && running && !state.spoken) tell("Stopped.");
@@ -621,10 +649,11 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     onMessage: (chat, text, attachments, messageId) => receive(chat, text, attachments, messageId),
     busy(chat) {
       const state = chats.get(chat);
-      return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
+      return Boolean(state && (state.running || state.side.size > 0 || state.waiter || state.question));
     },
     asking(chat) {
-      return Boolean(chats.get(chat)?.waiter);
+      const state = chats.get(chat);
+      return Boolean(state?.waiter || state?.question);
     },
     async idle() {
       for (;;) {
@@ -650,15 +679,29 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       };
       if (controlled !== undefined) {
         seen("control");
-        state.decline?.(); // a switch is never an answer to a question: that question is declined
+        if (state.waiter) state.waiter("no"); // a switch is never an answer to a question: that question is declined
+        state.question?.end();
         void Promise.resolve(controlled).then((answer) => send(chat, answer)).catch((e) => logErr("control_failed", e));
         return;
       }
+      const meant = state.question && !attachments && !spoken ? duringQuestion(word) : undefined;
+      if (meant === "later") {
+        seen("answer");
+        state.question!.longer();
+        void send(chat, "Take your time. I'm waiting for your answer.");
+        return;
+      }
+      if (meant === "shows") {
+        seen("command");
+        void process(chat, { text: word }).catch((e) => logErr("task_failed", e));
+        return;
+      }
+      if (meant === "leaves") state.question!.end(); // the command itself runs when the task is over
       if ((running || word.startsWith("/")) && !attachments) {
         if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
           seen("command");
           const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)}; ${j.progress.line()})`);
-          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}${spoken ? "" : "\nSend pause to hold it, or stop to cancel."}` : "Nothing is running.");
+          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.question ? `\nI'm waiting for your answer: ${state.question.text}` : ""}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}${spoken ? "" : "\nSend pause to hold it, or stop to cancel."}` : "Nothing is running.");
           return;
         }
         if (!state.waiter && PAUSE_WORDS.test(word) && (running || word.startsWith("/"))) {
@@ -673,7 +716,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           void send(chat, `Paused: ${held.map((h) => `"${brief(h)}"`).join(", ")}. Say continue and I'll pick it up again.`);
           return;
         }
-        const change = !state.waiter && running ? CHANGE_PLAN.exec(word) : null;
+        const change = !state.waiter && !state.question && running ? CHANGE_PLAN.exec(word) : null;
         if (change) {
           seen("command", state.inbox.length);
           forget(state.inbox.map((i) => i.entry));
@@ -729,7 +772,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
         app.halt.halt(opsText.slice(opsWord.length), "chat");
         app.logger.warn("halt_on", { by: "chat" });
-        for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); c.decline?.(); }
+        for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); if (c.waiter) c.waiter("no"); c.question?.end(); }
         app.processes?.stopAll("Michael's emergency stop");
         void send(chat, "Emergency stop ON. Nothing that changes anything runs now, and what was running is ended. Reading and answering still work. /unhalt lifts it, /ops shows where things stand.");
         return;
@@ -739,7 +782,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         state.paused = [];
         forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
-        state.decline?.();
+        if (state.waiter) state.waiter("no");
+        state.question?.end();
         const any = Boolean(state.abort) || state.side.size > 0;
         if (state.abort) state.abort.abort();
         for (const c of state.side) c.abort();
@@ -753,11 +797,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         else if (!any) void send(chat, "Nothing is running.");
         return;
       }
-      if (!attachments && !state.waiter && opts.callInvite && asksForCall(word)) {
+      if (!attachments && !state.waiter && !state.question && opts.callInvite && asksForCall(word)) {
         const invite = opts.callInvite();
         if (invite) { seen("command"); void send(chat, invite); return; }
       }
-      if (state.waiter && !attachments) { seen("answer"); return state.waiter(text); } // answer to the approval question just asked
+      if (state.waiter && !attachments) { seen("answer"); state.answeredAt = Date.now(); return state.waiter(text); } // answer to the approval question just asked
+      if (state.question && !meant && (word || attachments)) { seen("answer"); state.answeredAt = Date.now(); return state.question.answer(answerOf(text, attachments)); }
       enqueue(chat, { text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
   }
 
