@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import { commandIsThirdParty, keepingScratch } from "./trust.ts";
-import { childEnv } from "./pc.ts";
+import { childEnv, needFolder } from "./pc.ts";
 import { CODE_GROUP } from "./code.ts";
 
 const KEEP_BYTES = 64 * 1024;
@@ -108,6 +108,7 @@ export function createProcessManager(o: ProcessManagerOptions = {}): ProcessMana
       if (running(owner).length >= perOwner) throw new Error(`This conversation is already running ${perOwner} background process${perOwner === 1 ? "" : "es"}: stop one first (process_list, process_stop).`);
       if (running().length >= total) throw new Error(`IMPEX is already running ${total} background processes: stop one first.`);
       const dir = path.resolve(cwd ?? ".");
+      needFolder(dir);
       const argv = shellArgv(command, platform);
       const plan = fencedPlan(argv.file, argv.args); // on a fenced server the kernel keeps it from IMPEX's rules and keys
       const child = spawn(plan.file, plan.args, { cwd: dir, env: childEnv(), windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"] });

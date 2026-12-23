@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, filesWritten, HIDDEN, hiddenCheck, isCheckStep, NARROWED, onlyLooks, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -51,6 +51,32 @@ const FAMILY: Record<string, string> = {
 // A command that was not allowed is not made good by another tool's command: that one is said (E-1549).
 const familyOf = (s: StepRecord) => (s.denied && COMMAND_TOOLS.has(s.tool) ? s.tool : FAMILY[s.tool] ?? s.tool);
 
+/** What a shell says when a command of a line failed though the line ended well. */
+const SHELL_ERROR = /No such file or directory|Permission denied|Is a directory|Read-only file system|\bcannot |not found|same file|CommandNotFound|PathNotFound|DirectoryNotFound|Cannot find path|Access to the path/i;
+/** A later command wrote the very file that a file tool failed to change (E-1588). */
+function writtenByCommand(failed: StepRecord, later: readonly StepRecord[]): boolean {
+  const file = pathOf(failed);
+  if (failed.denied || !file || !/^(?:code|file)-change$/.test(FAMILY[failed.tool] ?? "")) return false;
+  return later.some((x) => {
+    const { command, cwd } = inputOf(x);
+    if (!x.ok || !COMMAND_TOOLS.has(x.tool) || typeof command !== "string" || SHELL_ERROR.test(x.output)) return false;
+    // A bare name in a folder nobody knows is not this file: the same name, or two paths of which one ends as the other.
+    return filesWritten(command, typeof cwd === "string" ? cwd : undefined).map((f) => norm(f).replace(/^~\//, ""))
+      .some((f) => f === norm(file) || (f.includes("/") && norm(file).includes("/") && samePath(f, file)));
+  });
+}
+/** A command that only reads, or a sandbox run that was meant as one ("find"): no action, whatever became of it (E-1642). */
+function wasALook(s: StepRecord): boolean {
+  const i = inputOf(s), args = Array.isArray(i.args) ? i.args : [];
+  const command = COMMAND_TOOLS.has(s.tool) ? i.command : s.tool === "workspace_run" && s.rejected ? [i.entry, ...args.map((a) => `'${String(a).replaceAll("'", "")}'`)].join(" ") : undefined;
+  return !s.denied && s.approved !== false && typeof command === "string" && onlyLooks(command);
+}
+/** An edit whose old and new text are the same asks for no change. */
+const changesNothing = (s: StepRecord): boolean => {
+  const i = inputOf(s);
+  return /^(?:edit_code|edit_file)$/.test(s.tool) && typeof i.old_text === "string" && i.old_text === i.new_text;
+};
+
 // Who or what an action acts on, as against where its result is put (a path, a file name, a title). A call refused for
 // its input did nothing, and its placement may be the very thing that was wrong ("slides" with no extension), so a
 // corrected call may put the result elsewhere; it must still act on whoever the refused call named (E-96).
@@ -92,7 +118,7 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
 export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
-    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
+    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps) || wasALook(s)) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).
@@ -110,7 +136,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
       const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x) === familyOf(s);
-      if (later.some((x) => sameKind(x) && sameTarget(x, s))) return;
+      if (later.some((x) => sameKind(x) && sameTarget(x, s)) || writtenByCommand(s, later) || (!s.denied && changesNothing(s))) return;
       if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal

@@ -6,7 +6,7 @@
 //               part or angle, every finding is checked by an adversarial verifier, and the verified findings are
 //               synthesised before IMPEX implements (src/brain/ultracode.ts).
 import path from "node:path";
-import { commandsOnly } from "../shared/command-text.ts";
+import { commandsOnly, lettersAway, splitCommand } from "../shared/command-text.ts";
 import type { StepRecord, TaskLimits } from "./agent.ts";
 import { testCounts, type TestCount } from "./test-output.ts";
 
@@ -91,6 +91,90 @@ function commandsOf(line: string): Part[] {
 
 /** The commands of a line, each without what runs it unchanged; text in quotes is blanked out. */
 export const commandParts = (line: string): string[] => commandsOf(line).map((p) => p.words);
+
+/** The words of a command and where its output goes: `>`, `>>`, `2>`, `&>` stand alone, quotes stay on the words. */
+const TOKENS = /(?:(?<!\S)\d+|&)?(?:>>|>\||>&|<<<|<<|<&|<>|>|<)|(?:"[^"]*"|'[^']*'|[^\s"'<>])+/g;
+/** Its words without quotes, the files its output goes to (`into`), and those that only its errors go to. */
+function wordsOf(raw: string): { words: string[]; into: string[]; errors: string[] } {
+  const tokens = (raw.match(TOKENS) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/s, "$2"));
+  const words: string[] = [], into: string[] = [], errors: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (!/^(?:\d+|&)?[<>]/.test(t)) { words.push(t); continue; }
+    const to = tokens[++i] ?? "";
+    if (/^(?:1|&)?(?:>>?|>\|)$/.test(t)) into.push(to); else if (/^\d+(?:>>?|>\|)$/.test(t)) errors.push(to);
+  }
+  return { words, into, errors };
+}
+const IN_PLACE = /^(?:sed|perl)\s(?:.*\s)?(?:-[EnrsuzplawW0]*i(?:[.'"]\S*|e)?|--in-place(?:=\S*)?)\s/s;
+/** Brackets, `if`s and loops: what in them ran is not plain to see. */
+const GROUPED = /(?:^|[\s;&|])\{\s|(?<!\$)\(|(?:^|[;&|\n])\s*(?:if|for|foreach|while|until|case|select|switch|function)\s/i;
+/** Programs that say so when they fail, so that a step's output shows whether what comes after `&&` ran. */
+const SPEAKS = /^(?:cd|pushd|mkdir|cat|cp|mv|rm|touch|chmod|sed|tee|echo|printf|ls|pwd|true|:|set|export|Set-Location|New-Item)(?=\s|$)/i;
+
+/**
+ * The files that a command which ended well has written, by its own words: `> file`, `| tee file`, `sed -i ... file`,
+ * `cp a file`, `Set-Content file` (E-1588). After a `cd` they are named in that folder. What may not have run (behind `||`,
+ * or behind a test and `&&`) is left out, and so is what a script writes.
+ */
+export function filesWritten(command: string, cwd?: string): string[] {
+  const cmds = commandsOf(command), out: string[] = [], on = new Set<string>();
+  if (GROUPED.test(hideQuoted(commandsOnly(command, process.platform === "win32")))) return out;
+  const known = (w: string | undefined): w is string => Boolean(w) && !/[$*?`]/.test(w!);
+  const full = (p: string) => /^(?:[\\/~]|[A-Za-z]:)/.test(p);
+  let dir = cwd, ran = true;
+  cmds.forEach(({ words: plain, raw }, k) => {
+    setOptions(plain, on);
+    const before = cmds[k - 1]?.then ?? ";";
+    ran = before === "&&" ? ran && (SPEAKS.test(cmds[k - 1]!.raw) || failureShows(cmds, k - 1, on)) : before === "||" ? false : before.startsWith("|") ? ran : true;
+    const add = (file: string | undefined) => { if (ran && known(file)) out.push(dir === undefined || full(file) ? file : path.join(dir, file)); };
+    const { words, into } = wordsOf(raw);
+    into.forEach(add);
+    const [program = "", ...rest] = words;
+    const named = rest.filter((w) => !w.startsWith("-"));
+    const given = (flag: RegExp) => { const at = rest.findIndex((w) => flag.test(w)); return at < 0 ? undefined : rest[at + 1]; };
+    if (/^(?:cd|pushd|popd|Set-Location|Push-Location|Pop-Location)$/i.test(program)) {
+      const to = /^pop/i.test(program) || !ran ? undefined : named[0];
+      dir = !known(to) ? "\0" : full(to) || dir === undefined ? to : path.join(dir, to);
+    } else if (program === "tee" || IN_PLACE.test(`${words.join(" ")} `)) named.forEach(add);
+    else if (/^(?:cp|mv|copy|move|Copy-Item|Move-Item)$/i.test(program)) {
+      const to = given(/^(?:-t|--target-directory|-Destination)$/i) ?? (named.length > 1 ? named.at(-1) : undefined);
+      add(to);
+      for (const from of named) if (to !== undefined && from !== to) add(`${to.replace(/[\\/]+$/, "")}/${from.split(/[\\/]/).pop()}`); // `to` may be a folder
+    } else if (/^(?:Set-Content|Add-Content|Out-File|sc|ac)$/i.test(program)) add(given(/^-(?:Literal|File)?Path$/i) ?? named[0]);
+  });
+  return out;
+}
+
+/** Programs that only read, and what makes one of them do more (undefined: nothing). */
+const LOOKS = new Map<string, ((rest: string[]) => boolean) | undefined>([
+  ...("ls dir cat type head tail wc grep egrep fgrep findstr pwd cut tr nl tac rev diff cmp comm stat du df basename dirname realpath readlink which where whoami uname test [ jq "
+    + "get-childitem gci get-content gc select-string sls test-path get-item gi get-location gl resolve-path measure-object select-object sort-object format-list format-table fl ft out-string").split(" ").map((n) => [n, undefined] as const),
+  ["find", (r) => r.some((w) => /^-(?:exec|ok|delete|fprint|fls)/.test(w))],
+  ["rg", (r) => r.some((w) => w.startsWith("--pre"))],
+  ["sort", (r) => r.some((w) => /^(?:-[A-Za-z]*o|--(?:output|compress))/.test(w))],
+  ["uniq", (r) => r.filter((w) => w === "-" || !w.startsWith("-")).length > 1], // the second file is written
+  ["date", (r) => r.some((w) => !w.startsWith("+"))],
+  ["sed", (r) => r[0] !== "-n" || !/^\d+(?:,(?:\d+|\$))?p$/.test(r[1] ?? "") || r.slice(2).some((w) => w.startsWith("-"))],
+]);
+const BESIDE = new Set(["cd", "pushd", "popd", "set-location", "echo", "printf", "true", "false", "write-output", "write-host"]);
+const NOWHERE = /^(?:\/dev\/null|\$null|nul)$/i;
+
+/** A command that only reads: when it fails, nothing is left undone, as with a reading tool (E-1642). */
+export function onlyLooks(command: string): boolean {
+  const { command: plain, texts, runs, quoted } = splitCommand(command, process.platform === "win32");
+  if (texts.length || runs.length || quoted.length || GROUPED.test(hideQuoted(lettersAway(plain)))) return false;
+  let looks = false;
+  for (const { raw } of commandsOf(command)) {
+    if (!raw) continue;
+    const { words, into, errors } = wordsOf(raw), name = (words[0] ?? "").toLowerCase();
+    if (![...into, ...errors].every((f) => NOWHERE.test(f))) return false;
+    if (BESIDE.has(name)) continue;
+    if (!LOOKS.has(name) || LOOKS.get(name)?.(words.slice(1))) return false;
+    looks = true;
+  }
+  return looks;
+}
 
 /** What a "set" command turns on or off: "set -e", "set -euo pipefail", "set +o pipefail", "set -o errexit". */
 function setOptions(words: string, on: Set<string>): void {

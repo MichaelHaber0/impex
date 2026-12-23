@@ -12,6 +12,7 @@ import { z } from "zod";
 import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolOutput } from "../registry.ts";
+import { NotAttempted } from "../outcome.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
@@ -45,6 +46,13 @@ export interface PcOptions {
 
 const MAX_CAPTURE = 200_000;
 
+/** Node names the program when the folder to run in is missing ("spawn bash ENOENT"), and a model then looks for bash (E-1640). */
+export function needFolder(dir: string): void {
+  let there = true;
+  try { there = fs.statSync(dir).isDirectory(); } catch (e) { there = !/^(?:ENOENT|ENOTDIR)$/.test((e as NodeJS.ErrnoException).code ?? ""); }
+  if (!there) throw new NotAttempted(`No such folder: ${dir}. Nothing was run. Name a folder that exists, or leave cwd out.`);
+}
+
 /** Run a program without a shell, capturing its output. Rejects on timeout or cancellation. */
 export function runProcess(
   file: string,
@@ -52,6 +60,7 @@ export function runProcess(
   { signal, timeoutMs, cwd, env }: { signal: AbortSignal; timeoutMs: number; cwd?: string; env?: Record<string, string> },
 ): Promise<PcExecResult> {
   return new Promise((resolve, reject) => {
+    if (cwd) needFolder(cwd);
     const windows = process.platform === "win32";
     // Its own process group off Windows, so a timeout can kill everything it started, not only the shell.
     const plan = fencedPlan(file, args); // on a fenced server the kernel keeps it from IMPEX's rules and keys (ADR-0091)

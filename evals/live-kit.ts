@@ -58,16 +58,24 @@ export function installMeter(): void {
 // ------------------------------------------------------------------ the home folder, the workspace and fixtures
 
 export interface Home { repo: string; home: string; ws: string; fixtures: Record<string, string | Buffer> }
-let current: Home | undefined;
+/** `around`: the folder that IMPEX's folder and its data lie in, as "Desktop" is on the PC. */
+let current: (Home & { around: string; temp: string; env: Record<string, string | undefined> }) | undefined;
+const TEMP_VARS = ["TMPDIR", "TMP", "TEMP"]; // os.tmpdir() reads them on every call, and programs get them
 
-/** A fresh folder to run in (IMPEX's workspace is `./workspace`), with the fixtures written into the workspace. */
+/**
+ * A fresh folder to run in (IMPEX's workspace is `./workspace`), with the fixtures written into the workspace. Programs
+ * get a temporary folder of their own beside it, as on a real computer: when IMPEX's folder lay in the one that programs
+ * use, a look into the folder above it was a look at outside text, and every later step of the job asked (E-1589).
+ */
 export function setupHome(prefix: string, fixtures: Record<string, string | Buffer>): Home {
   const repo = process.cwd();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
-  process.chdir(home);
+  const around = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`)), temp = fs.mkdtempSync(path.join(os.tmpdir(), "impex-live-temp-"));
+  const home = path.join(around, "impex");
   const ws = path.join(home, "workspace");
   fs.mkdirSync(ws, { recursive: true });
-  current = { repo, home, ws, fixtures };
+  process.chdir(home);
+  current = { repo, home, ws, fixtures, around, temp, env: Object.fromEntries(TEMP_VARS.map((k) => [k, process.env[k]])) };
+  for (const k of TEMP_VARS) process.env[k] = temp;
   resetWorkspace();
   return current;
 }
@@ -78,9 +86,9 @@ function resetWorkspace(): void {
 }
 export function leaveHome(): void {
   if (!current) return;
+  for (const [k, v] of Object.entries(current.env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   process.chdir(os.tmpdir());
-  fs.rmSync(current.home, { recursive: true, force: true });
-  for (const r of rigs) fs.rmSync(r.dataDir, { recursive: true, force: true });
+  for (const dir of [current.around, current.temp, ...rigs.map((r) => r.dataDir)]) fs.rmSync(dir, { recursive: true, force: true });
   current = undefined;
 }
 
@@ -157,7 +165,7 @@ let jobRigs: Rigged[] = [];
 /** IMPEX as `npm run app` builds it, on a fresh data folder: no key at all, so the router uses the keyless endpoints
  * (OVHcloud, LLM7, Pollinations, Kilo Gateway) plus any free model key already in the environment. */
 export async function rig(o: RigOptions = {}): Promise<App> {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-live-data-"));
+  const dataDir = fs.mkdtempSync(path.join(current?.around ?? os.tmpdir(), "impex-live-data-"));
   fs.writeFileSync(path.join(dataDir, "none.json"), JSON.stringify({ servers: {} }));
   // Only model keys pass through (none are needed); no mail, Telegram or business credentials ever reach this app.
   const keys = o.adapters ? {} : Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v && /^(GROQ|GEMINI|CEREBRAS|MISTRAL|OPENROUTER|LLM7)_API_KEY$/.test(k))) as Record<string, string>;
@@ -169,7 +177,7 @@ export async function rig(o: RigOptions = {}): Promise<App> {
   const app = createApp(config, { extraTools: o.tools ?? [], ...(o.adapters ? { adapters: o.adapters } : {}), ...(o.gmail ? { gmail: o.gmail } : {}) });
   // In real use IMPEX's folder and its data are its own places. Here both lie in the system's temporary folder, where text
   // counts as someone else's, so a run asked for permission about its own files (E-1549).
-  setOwnPlaces([path.resolve(import.meta.dirname, ".."), current?.home ?? process.cwd(), dataDir]);
+  setOwnPlaces([path.resolve(import.meta.dirname, ".."), current?.around ?? process.cwd(), dataDir]);
   // Nobody watches an evaluation, so an ask_michael pop-up gets what it gets when Michael is away: no answer. Without
   // this it waits its full 15 minutes and the job runs out of time; it is still counted as a question (onStep).
   app.prompts.ask = async () => undefined;

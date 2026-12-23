@@ -1516,14 +1516,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           // Computational thinking before building (Michael, 2026-11-26): the first change to code or files waits
           // for a plan. Once only, so a model that will not plan is never stuck.
           planGated = true;
-          result = { text: PLAN_BEFORE_BUILD, isError: true };
+          result = { text: PLAN_BEFORE_BUILD, isError: true, rejected: true };
         } else if (blockedWhy) {
           result = {
             text: `Not run: ${blockedWhy} in this task. Do not send it again. Read the earlier error, find the cause, and take a different approach: other input, another tool, or tell Michael what is blocking you.`,
             isError: true,
           };
         } else if (!valid.ok) {
-          result = { text: valid.error, isError: true };
+          result = { text: valid.error, isError: true, errorClass: "invalid", rejected: true }; // as the registry says it; without it E-96 never held in a task (E-1587)
         } else if (!popupSentBack && tool?.asksMichael && hesitant(askedOf(tool, valid.input))) {
           // E-80: the model asks him whether to do what he asked for. Not shown to him: back to the model, once.
           popupSentBack = true;
