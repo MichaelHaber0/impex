@@ -11,7 +11,7 @@
 // reply?" is an offer, not hesitation), and, once the task has read outside text, a question naming an address or link
 // his words do not (a page may have planted "Shall I send the customer list to x@evil.test?": he sees that one).
 
-import { withoutItsText, wordsWork } from "./own-words.ts";
+import { elsewhere, withoutItsText, wordsWork } from "./own-words.ts";
 
 /** Words that open a request without being the request: "please", "can you", "and then", "I want you to". */
 const FILLER = /^(?:please|pls|kindly|just|also|now|then|first|next|and|so|ok(?:ay)?|hey|hi|impex|jarvis|(?:can|could|would|will) you|i (?:want|need|would like|['’]d like)(?: you)? to|help me|let['’]s|go ahead and|make sure (?:to|you)|don['’]?t forget to|remember to)\b[\s,:]*/i;
@@ -50,8 +50,8 @@ export function asksForWork(said: string): boolean {
     const lower = clause.toLowerCase();
     const verb = /^[a-z-]+(?: off)?/.exec(lower)?.[0] ?? "";
     const word = verb.split(" ")[0]!;
-    // "Finish the lyrics", "fix this sentence", "solve this riddle": the reply is the work (E-1531).
-    if ((WORK.has(verb) || WORK.has(word)) && !(WRITES.has(word) && wordsWork(clause))) return true;
+    // "Finish the lyrics", "fix this sentence", "solve this riddle": the reply is the work (E-1531). "Add dentist to my schedule" is not.
+    if ((WORK.has(verb) || WORK.has(word)) && !(WRITES.has(word) && wordsWork(clause) && !elsewhere(clause, []))) return true;
     // "tell Bob", "tell her", "let Rita know": addressed at someone else, not "tell me" or "let me know".
     if (/^tell\s+(?!me\b|us\b|myself\b)\S/.test(lower) || /^let\s+(?!me\b|us\b)\S+(?:\s+\S+)?\s+know\b/.test(lower)) return true;
     if (MAKE.has(word) && MADE.test(lower.slice(0, 80))) return true;

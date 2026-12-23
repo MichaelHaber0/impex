@@ -26,7 +26,7 @@ import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
-import { asksAboutPast, withoutWordClaims } from "./own-words.ts";
+import { asksAboutPast, lookedUp, onlySaysWritten, standsIn, withoutWordClaims, wordsAlone, type Exchange } from "./own-words.ts";
 import { nearlySame } from "./initiative.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -491,6 +491,8 @@ const SOURCE_EVIDENCE = "This request needs successfully retrieved source eviden
 const FILE_EVIDENCE = "The answer names a download without a matching artifact receipt.";
 /** The sentence says itself that it is about an earlier time: "I already sent that", "I sent it at 5:02". */
 const SAYS_EARLIER = /\b(?:already|earlier|before|previous(?:ly)?|last time|yesterday|(?:this|last) (?:morning|afternoon|evening|night|week|month)|ago|at \d{1,2}[:.]\d\d)\b/i;
+/** A time of day in a claim: the talk's record does not say when something was sent. */
+const CLOCK_TIME = /\b(?:at |around |about )?\d{1,2}(?::\d\d)?\s*(?:[ap]\.?m\b\.?)|\b(?:at |around |about )?\d{1,2}:\d\d\b/gi;
 const NOTHING_GIVEN = "The answer only says it is done: what was asked for is not in it.";
 const GIVE_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your reply only says it is done. Michael sees nothing but this reply. " +
@@ -590,12 +592,13 @@ function changedInLastTurn(turn: ChatMessage[], tools: ToolRegistry): boolean {
   }));
 }
 
-/** What each earlier request of a talk did: his words and the calls that succeeded for them. */
-function earlierActions(history: readonly ChatMessage[], tools: ToolRegistry): Array<{ said: string; did: ActionReceipt[] }> {
+/** What each earlier request of a talk came to: his words, the reply, and the calls that succeeded for them. */
+function earlierRequests(history: readonly ChatMessage[], tools: ToolRegistry): Array<Exchange & { did: ActionReceipt[] }> {
   const ok = new Set(history.flatMap((m) => (m.role === "tool" && !m.isError ? [m.toolCallId] : [])));
-  const out: Array<{ said: string; did: ActionReceipt[] }> = [];
+  const out: Array<Exchange & { did: ActionReceipt[] }> = [];
   for (const m of history) {
-    if (m.role === "user" && !m.internal) out.push({ said: withoutSteer(m.text), did: [] });
+    if (m.role === "user" && !m.internal) out.push({ said: withoutSteer(m.text), reply: "", did: [] });
+    if (m.role === "assistant" && !m.internal && m.text.trim() && out.length) out.at(-1)!.reply = m.text;
     for (const c of m.toolCalls ?? []) {
       if (!ok.has(c.id) || !out.length) continue;
       const valid = tools.validate(c);
@@ -982,19 +985,34 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // E-1531: "I've fixed it: ..." about a sentence he gave is no action, and "yes, I sent it" to "did you email Dan?" is about an
   // earlier request, whose own record backs it. A new request is never answered with the receipt of an older one.
   const aboutPast = asksAboutPast(objective);
-  let before: Array<{ said: string; did: ActionReceipt[] }> | undefined;
+  let before: ReturnType<typeof earlierRequests> | undefined;
+  const talk = () => before ??= earlierRequests(history, opts.tools);
   const hisWords = [...asked, ...(needsTalk(objective) ? [askedBefore(history.filter((m) => m.role === "user" && !m.internal).slice(-20).map((m) => withoutSteer(m.text)))] : [])];
+  const claimsOne = (text: string) => CLAIMS_ACTION.test(text) || missingActionEvidence(text, []) || claimsUnrelatedAction(text, []);
+  /** What this task looked up that can show what was done before. */
+  const found = () => {
+    const calls = new Map(newMessages.flatMap((m) => (m.toolCalls ?? []).map((c) => [c.id, c.name] as const)));
+    return lookedUp(newMessages.filter((m) => m.role === "tool" && !m.isError).map((m) => {
+      const tool = calls.get(m.toolCallId ?? "") ?? "";
+      return { tool, about: opts.tools.get(tool)?.description ?? "", text: m.text };
+    }));
+  };
   const newClaims = (answer: string): string => {
-    const text = withoutWordClaims(answer, hisWords);
-    if (!CLAIMS_ACTION.test(text) && !missingActionEvidence(text, []) && !claimsUnrelatedAction(text, [])) return text;
-    if (aboutPast && record.steps.some((s) => s.ok) && !/\bif (?:not|you (?:haven|didn))/i.test(objective)) return ""; // looked up in this task
-    before ??= earlierActions(history, opts.tools);
-    const did = before.filter((e) => aboutPast || nearlySame(e.said, objective)).flatMap((e) => e.did);
-    if (!did.some((d) => d.changes !== false)) return text;
-    return text.split(/(?<=[.!?])\s+|\n+/).filter((s) => !(aboutPast || SAYS_EARLIER.test(s)) || missingActionEvidence(s, did) || claimsUnrelatedAction(s, did)).join("\n");
+    const text = withoutWordClaims(answer, hisWords, talk());
+    if (!claimsOne(text)) return text;
+    const earlier = talk().filter((e) => (aboutPast || nearlySame(e.said, objective)) && e.did.some((d) => d.changes !== false));
+    const seen = aboutPast ? found() : undefined;
+    if (!earlier.length && !seen) return text;
+    const did = earlier.flatMap((e) => e.did.filter((d) => aboutPast ? d.changes !== false : true));
+    return text.split(/(?<=[.!?])\s+|\n+/).filter((s) => {
+      if (!claimsOne(s)) return true;
+      if (seen && standsIn(s, objective, seen.text, seen.about)) return false;
+      if (!(aboutPast || SAYS_EARLIER.test(s)) || !did.length || missingActionEvidence(s, did) || claimsUnrelatedAction(s, did)) return true;
+      return aboutPast && !earlier.some((e) => standsIn(s.replace(CLOCK_TIME, " "), objective, `${e.said}\n${JSON.stringify(e.did.map((d) => d.input))}`, e.did.map((d) => `${d.tool} ${opts.tools.get(d.tool)?.description ?? ""}`).join("\n")));
+    }).join("\n");
   };
   const evidenceProblem = (text: string) => {
-    if (!changed && artifacts.size === 0 && nothingGiven(objective, text) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
+    if (!changed && artifacts.size === 0 && (nothingGiven(objective, text) || onlySaysWritten(text, hisWords, talk())) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     const claims = newClaims(text);
     if ((!changed && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts) || claimsUnrelatedAction(claims, actionReceipts) || asked.some((o) => claimsAskedAction(o, claims, actionReceipts))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
@@ -1024,6 +1042,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const told = (problem: string): string => {
     if (problem === ACTION_EVIDENCE) {
       const account = recordAccount(record.steps), did = account.filter((line) => line.endsWith(": done"));
+      const seen = aboutPast ? found() : undefined;
+      if (seen && !account.length) return standsIn("", objective, seen.text, seen.about) ? "I looked it up, but what I found does not match what I was about to say, so I can't confirm it." : "I looked it up, and nothing I found shows that it was done.";
       return aboutPast && !account.length ? "I have no record of that: nothing in this conversation shows that it was done."
         : did.length ? `I can't confirm everything I was about to say. What was done:\n${did.join("\n")}`
         : `That is not done: nothing was sent, saved or changed for this.${opts.unattended || account.length ? "" : " Say \"try again\" and I'll do it."}`;
@@ -1037,10 +1057,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (problem === FILE_EVIDENCE) return "I was about to name a download that was never made. There is no file yet.";
     return `I couldn't verify my answer, so I won't give it as fact. ${problem}`;
   };
+  /** What he reads instead of `answer`. "I've fixed the typo in your LinkedIn post: ...", with nothing done there: the words, and that they are only here. */
+  const instead = (problem: string, answer: string): string => {
+    const words = problem === ACTION_EVIDENCE && !changed ? wordsAlone(answer, hisWords) : "";
+    return words && !evidenceProblem(words) ? `${words}\n\nThat is only written here: nothing outside this chat was changed.` : told(problem);
+  };
   const checked = (said: string) => {
     const text = unopenedOut(said);
     const problem = evidenceProblem(text);
-    return problem ? told(problem) : text;
+    return problem ? instead(problem, text) : text;
   };
   const withDownloads = (text: string) => {
     const missing = [...artifacts].filter(([path]) => !text.includes(path)).map(([path, name]) => `[${name}](${path})`);
@@ -1487,7 +1512,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (led?.small) opts.logger.info("small_model_answer", { taskId: record.id, model: smallModel, acted: led.small === "acted" });
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
         const deliverables = deliverablesOf();
-        const said = withDownloads(problem ? told(problem) : led!.text) + note + deliverableNote(deliverables);
+        const said = withDownloads(problem ? instead(problem, proposed) : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
         if (keep) newMessages.push(problem || note || answer !== wrote || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
