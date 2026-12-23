@@ -72,7 +72,7 @@ test("nothing private goes into the file: the phone asks for it, and the reply s
     { do: "message", to: "Sarah Miller", text: "Back in {eta}. Call me at +1 555 010 9999" },
     { do: "email", to: "sam@example.com", title: "Late", text: "Back in {eta}" },
   ]);
-  const file = whole(p);
+  const file = whole(p).replace(/[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}/g, ""); // a random id may hold "555" by chance
   for (const secret of ["Baker", "Sarah", "Miller", "555", "9999", "sam@", "example.com"]) assert.ok(!file.includes(secret), secret);
   assert.deepEqual(p.asks.length, 4);
   assert.match(p.asks.join("\n"), /with 221B Baker Street/);
@@ -210,13 +210,58 @@ test("the reply tells the person how to add it, what to answer and how it starts
 });
 
 test("a place in a list is counted from 1, as the phone does, however it was written", () => {
-  const cases = [["results[0].name", "results.1.name"], ["results.0.name", "results.1.name"], ["results.1.name", "results.1.name"], ["$.results[1].name", "results.2.name"], ["[0].q", "1.q"], ["0.meanings.0.definitions.1.definition", "1.meanings.1.definitions.2.definition"], ["rates['EUR']", "rates.EUR"], ["rates.EUR", "rates.EUR"]] as const;
+  const cases = [["results[0].name", "results.1.name"], ["results.0.name", "results.1.name"], ["results.1.name", "results.1.name"], ["$.results[1].name", "results.2.name"], ["rates['EUR']", "rates.EUR"], ["rates.EUR", "rates.EUR"]] as const;
   for (const [written, apple] of cases) {
     const url = "https://api.example.com/x";
     assert.equal(params(plan([{ do: "get_data", url, value: written, save_as: "x" }, { do: "show", text: "{x}" }]), "getvalueforkey").WFDictionaryKey, apple);
-    const later = plan([{ do: "get_data", url, save_as: "data" }, { do: "show", text: `It is {data${written.startsWith("[") ? "" : "."}${written}}` }]);
+    const later = plan([{ do: "get_data", url, save_as: "data" }, { do: "show", text: `It is {data.${written}}` }]);
     assert.ok(whole(later).includes(`"DictionaryKey":"${apple}"`), `${written}: ${whole(later)}`);
   }
+});
+
+test("an answer that is itself a list is opened with Get Item from List, as real shortcuts do", () => {
+  const steps = (value: string | undefined, text: string) => plan([{ do: "get_data", url: "https://api.example.com/x", ...(value ? { value } : {}), save_as: "x" }, { do: "show", text }]);
+  const cases: [string | undefined, string, string][] = [["[0].q", "{x}", "q"], ["1.q", "{x}", "q"], [undefined, "{x[0].q}", "q"], [undefined, "{x.0.q}", "q"], ["0.meanings.0.definitions.1", "{x.definition}", "meanings.1.definitions.2.definition"], [undefined, "{x.1.meanings.1.definition}", "meanings.1.definition"]];
+  for (const [value, text, key] of cases) {
+    const p = steps(value, text);
+    assert.deepEqual(p.actions.map((a) => a.WFWorkflowActionIdentifier.split(".").at(-1)), ["comment", "downloadurl", "getitemfromlist", "showresult"], `${value} ${text}`);
+    assert.ok(whole(p).includes(`"DictionaryKey":"${key}"`), whole(p));
+  }
+  assert.deepEqual([params(steps("[2].q", "{x}"), "getitemfromlist").WFItemSpecifier, params(steps("[2].q", "{x}"), "getitemfromlist").WFItemIndex], ["Item At Index", "3"]);
+  // Two entries of one answer: it is loaded once.
+  const both = plan([{ do: "get_data", url: "https://api.example.com/x", save_as: "x" }, { do: "show", text: "{x.1.q} and {x.2.q}" }]);
+  assert.deepEqual(both.actions.map((a) => a.WFWorkflowActionIdentifier.split(".").at(-1)), ["comment", "downloadurl", "getitemfromlist", "getitemfromlist", "showresult"]);
+  assert.match(describePrompt(both), /Take the first item of X and call it X 1\.\nTake item 2 of X and call it X 2\.\nShow "\[X 1's q\] and \[X 2's q\]"/);
+  // The whole list in a loop needs no picking.
+  assert.doesNotMatch(whole(plan([{ do: "get_data", url: "https://api.example.com/x", save_as: "x" }, { do: "for_each", value: "{x}" }, { do: "speak", text: "{item.q}" }, { do: "end" }])), /getitemfromlist/);
+});
+
+test("words in an address are encoded, a number, a shared link in the path and a whole link are not", () => {
+  const asked = (url: string, more: object = {}) => ids(plan([{ do: "ask", question: "Which word?", save_as: "word", ...more }, { do: "open_link", url }]));
+  assert.deepEqual(asked("https://example.com/search?q={word}&lang=en"), ["ask", "urlencode", "openurl"]);
+  assert.deepEqual(asked("https://example.com/{word}/{word}"), ["ask", "urlencode", "openurl"]); // once is enough
+  assert.deepEqual(asked("https://example.com/?n={word}", { type: "number" }), ["ask", "openurl"]);
+  assert.deepEqual(asked("{word}", { type: "link" }), ["ask", "openurl"]);
+  const shared = (url: string) => ids(plan([{ do: "open_link", url }], { start: "share link" }));
+  assert.deepEqual([shared("https://web.archive.org/save/{input}"), shared("https://example.com/?u={input}")], [["openurl"], ["urlencode", "openurl"]]);
+  const data = plan([{ do: "ask", question: "Which word?", save_as: "word" }, { do: "get_data", url: "https://example.com/{word}", value: "text", save_as: "text" }, { do: "page_text", url: "https://example.com/{word}", save_as: "page" }, { do: "show", text: "{text} {page}" }]);
+  assert.deepEqual(ids(data), ["ask", "urlencode", "downloadurl", "getvalueforkey", "getwebpagecontents", "showresult"]);
+  const uuid = params(data, "urlencode").UUID;
+  for (const id of ["downloadurl", "getwebpagecontents"]) assert.ok(JSON.stringify(params(data, id)).includes(`"OutputUUID":"${uuid}"`), id);
+});
+
+test("the part of loaded data may be called like its result, or like a value from before", () => {
+  for (const before of [[], [{ do: "ask", question: "Which one?", save_as: "fact" }, { do: "copy", value: "fact" }]]) {
+    const p = plan([...before, { do: "get_data", url: "https://example.com/x", value: "fact", save_as: before.length ? "answer" : "fact" }, { do: "show", text: before.length ? "{answer}" : "{fact}" }]);
+    assert.equal(params(p, "getvalueforkey").WFDictionaryKey, "fact");
+  }
+  // A step cannot use what it only makes itself.
+  assert.equal(params(plan([{ do: "text", text: "Hi", save_as: "a" }, { do: "set", value: "b", save_as: "b" }, { do: "show", text: "{a} {b}" }]), "setvariable").WFVariableName, "B");
+});
+
+test("a date has the parts that web addresses ask for", () => {
+  const p = plan([{ do: "get_data", url: "https://example.com/{now.month_number}/{now.day}?d={now.iso_date}", value: "text", save_as: "event" }, { do: "show", text: "{event}" }]);
+  for (const f of ["\"WFDateFormat\":\"M\"", "\"WFDateFormat\":\"d\"", "\"WFDateFormat\":\"yyyy-MM-dd\""]) assert.ok(whole(p).includes(f), f);
 });
 
 test("a mistake is answered with how that step is written, and an unknown step with all there are", () => {

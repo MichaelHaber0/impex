@@ -89,6 +89,7 @@ const DATE_PARTS: Record<string, { show: Keyed; pattern?: string; sort: Sort }> 
   time: { show: AS.time, sort: "text" }, date: { show: AS.day, sort: "text" }, short_date: { show: shown("Short", "None"), sort: "text" }, weekday: { show: pattern("EEEE"), pattern: "EEEE", sort: "text" },
   hour: { show: pattern("H"), pattern: "H", sort: "number" }, minute: { show: pattern("m"), pattern: "m", sort: "number" }, day: { show: pattern("d"), pattern: "d", sort: "number" },
   month: { show: pattern("MMMM"), pattern: "MMMM", sort: "text" }, year: { show: pattern("yyyy"), pattern: "yyyy", sort: "number" },
+  month_number: { show: pattern("M"), pattern: "M", sort: "number" }, iso_date: { show: pattern("yyyy-MM-dd"), pattern: "yyyy-MM-dd", sort: "text" },
 };
 const OTHER_WORDS: Record<string, string> = {
   temp: "temperature", chance_of_rain: "rain_chance", precipitation: "rain_chance", precipitation_chance: "rain_chance", conditions: "condition", description: "condition", summary: "title", location: "place", name: "title", start_time: "start", end_time: "end",
@@ -152,7 +153,7 @@ export class Build {
 
   private save(name: string, source: Source) {
     const key = nameKey(name);
-    this.forget();
+    this.forget(key);
     if (this.variables.has(key)) {
       this.add(`${A}setvariable`, { WFInput: attached(source.token), WFVariableName: label(name) });
       this.sources.set(key, { ...source, token: { Type: "Variable", VariableName: label(name) } });
@@ -163,7 +164,7 @@ export class Build {
   remember(s: Step, more = false) {
     const before = this.sourceOf(s.value);
     const input = more && !onlyRef(s.value) ? attached(this.out({}, `${A}gettext`, { WFTextActionText: this.text(s.value) }, "Text", "text").token) : this.whole(s.value);
-    this.forget();
+    this.forget(nameKey(s.save_as!));
     this.add(A + (more ? "appendvariable" : "setvariable"), { WFInput: input, WFVariableName: label(s.save_as!) });
     this.sources.set(nameKey(s.save_as!), { ...(before ?? { sort: isNumber(s.value) ? "number" : "text" }), token: { Type: "Variable", VariableName: label(s.save_as!) }, ...(more ? { many: true } : {}) });
   }
@@ -232,14 +233,23 @@ export class Build {
     this.shaped.at(-1)!.set(key, made);
     return tokenOf(made);
   }
-  /** A name has a new value, so what was made of the old one is stale. */
-  private forget() { this.shaped = this.shaped.map(() => new Map()); }
+  /** The name has a new value, so what was made of its old one is stale. */
+  private forget(name: string) { for (const made of this.shaped) for (const k of made.keys()) if (k.startsWith(`${name}.`)) made.delete(k); }
 
   /** Words for people, with values in them. Plain words stay plain. */
   text(value: string | undefined): Plist { return refs(value).length ? this.compose(value!, true) : value ?? ""; }
   /** The same for settings that take a value: a date alone stays a date, a photo a photo. Always in the form that can hold one. */
   token(value: string | undefined): Keyed { return this.compose(value ?? "", false); }
-  private compose(value: string, forPeople: boolean): Keyed {
+  /** A web address. Words in it are encoded first, or a space or an "&" somebody types would cut it short. */
+  address(value: string | undefined): Plist { return refs(value).length ? this.compose(value!, false, true) : value ?? ""; }
+  private encoded(r: Ref, before: string): Keyed | undefined {
+    const name = `{${r.name}${r.detail ? `.${r.detail}` : ""}}`;
+    const sort = this.sortOf(name);
+    // A link in the path ("web.archive.org/save/{link}") stays as it is; after a "?" it would end at its own "&".
+    if (!before || !(sort === "text" || (["any", "data", "link"].includes(sort ?? "") && before.includes("?")))) return undefined;
+    return this.shape({ ...r, detail: `${r.detail ?? ""} encoded` }, () => attached(this.out({}, `${A}urlencode`, { WFInput: this.token(name) }, "URL Encoded Text", "text").token));
+  }
+  private compose(value: string, forPeople: boolean, inAddress = false): Keyed {
     const whole = !!onlyRef(value);
     const input = whole ? value.trim() : value;
     let out = "";
@@ -248,7 +258,8 @@ export class Build {
     for (const r of refs(input)) {
       out += input.slice(from, r.at);
       from = r.at + r.length;
-      const { token, sign }: { token: Keyed; sign?: string } = whole && !forPeople ? { token: this.point(r) } : this.pointInText(r, input.slice(0, r.at), input.slice(from));
+      const encoded = inAddress ? this.encoded(r, input.slice(0, r.at)) : undefined;
+      const { token, sign }: { token: Keyed; sign?: string } = encoded ? { token: encoded } : whole && !forPeople ? { token: this.point(r) } : this.pointInText(r, input.slice(0, r.at), input.slice(from));
       at[`{${out.length}, 1}`] = token;
       out += PLACEHOLDER + (sign ?? "");
     }

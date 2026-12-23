@@ -74,6 +74,8 @@ export const DRAFTS: Draft[] = [
     { do: "math", value: "{euros} * {rate}", save_as: "dollars" },
     { do: "show", text: "€{euros} is ${dollars}" },
   ]),
+  D("Look Up a Word", "Tells you what a word means.", [{ do: "ask", question: "Which word?", save_as: "word" }, { do: "get_data", url: "https://api.dictionaryapi.dev/api/v2/entries/en/{word}", value: "[0].meanings[0].definitions[0].definition", save_as: "meaning" }, { do: "show", title: "{word}", text: "{meaning}" }]),
+  D("On This Day", "Tells you something that happened on this day.", [{ do: "get_data", url: "https://en.wikipedia.org/api/rest_v1/feed/onthisday/events/{now.month_number}/{now.day}", value: "events", save_as: "events" }, { do: "pick_item", value: "{events}", at: "random", save_as: "one" }, { do: "show", text: "{one.year}: {one.text}" }]),
   D("Page in Short", "Sums up the page you share in three points.", [{ do: "page_text", url: "{input}", save_as: "page" }, { do: "ai", text: "Sum this up in three short points: {page}", save_as: "points" }, { do: "show", text: "{points}" }], { when: "share", what: "link" }),
   D("Bedtime Mode", "Gets the phone ready for the night.", [
     { do: "brightness", amount: "20%" }, { do: "volume", amount: "10" }, { do: "dark_mode", on: "on" }, { do: "flashlight", on: "off" }, { do: "low_power", on: "on" }, { do: "bluetooth", on: "off" }, { do: "do_not_disturb", on: "on" },

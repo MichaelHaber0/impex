@@ -4,7 +4,7 @@
 // such evidence does not belong in this list, because a wrong setting fails silently on the phone.
 import type { Plist } from "./plist.ts";
 import { appId } from "./apps.ts";
-import { AS, label, type Build } from "./build.ts";
+import { AS, label, refs, type Build } from "./build.ts";
 
 /** What a value is; decides which details it has and how it is compared. */
 export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "photo" | "file" | "link" | "contact" | "data" | "any";
@@ -367,7 +367,7 @@ export const KINDS: Record<string, Kind> = {
   open_link: {
     group: "Apps", needs: ["url"], acts: true, present: true,
     say: (s, w) => `Open ${w.v(s.url)}`,
-    make: (s, b) => b.add(`${A}openurl`, { WFInput: b.isRef(s.url) ? b.whole(s.url) : b.text(s.url) }),
+    make: (s, b) => b.add(`${A}openurl`, { WFInput: b.isRef(s.url) ? b.whole(s.url) : b.address(s.url) }),
   },
   search_web: {
     group: "Apps", needs: ["text"], acts: true, present: true,
@@ -377,14 +377,15 @@ export const KINDS: Record<string, Kind> = {
   page_text: {
     group: "Apps", needs: ["url"], gives: "text", sends: true,
     say: (s, w) => `Read the web page ${w.v(s.url)}${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}getwebpagecontents`, { WFInput: b.token(s.url) }, "Contents of Web Page", "text"),
+    make: (s, b) => b.out(s, `${A}getwebpagecontents`, { WFInput: refs(s.url).length ? b.address(s.url) : b.token(s.url) }, "Contents of Web Page", "text"),
   },
   get_data: {
     group: "Apps", needs: ["url"], may: ["value"], hint: { url: "a web address that answers JSON, one you know works", value: "which part, like rates.EUR, or results.1.name for the first of a list" }, gives: "data", sends: true,
     say: (s, w) => `Get the data at ${w.v(s.url)}${s.value ? ` and take ${w.q(s.value)} from it` : ""}${w.keep(s)}`,
     make: (s, b) => {
-      if (!s.value) return b.out(s, `${A}downloadurl`, { WFURL: b.text(s.url) }, "Contents of URL", "data");
-      const from = b.out({}, `${A}downloadurl`, { WFURL: b.text(s.url) }, "Contents of URL", "data");
+      const url = b.address(s.url);
+      if (!s.value) return b.out(s, `${A}downloadurl`, { WFURL: url }, "Contents of URL", "data");
+      const from = b.out({}, `${A}downloadurl`, { WFURL: url }, "Contents of URL", "data");
       return b.out(s, `${A}getvalueforkey`, { WFInput: b.attach(from.token), WFDictionaryKey: b.text(s.value) }, "Dictionary Value", "any");
     },
   },

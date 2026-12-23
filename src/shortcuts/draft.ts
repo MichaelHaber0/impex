@@ -2,7 +2,7 @@
 // whatever can only be meant one way is understood: another name for a step or a field, steps nested in steps, "{{bill}}" for
 // {bill}, a forgotten "end". The rest is reported with the step's number and what it takes.
 import { suggest } from "../tools/registry.ts";
-import { nameKey, onlyRef, refs } from "./build.ts";
+import { nameKey, onlyRef, refs, type Ref } from "./build.ts";
 import { FIELDS, KINDS, voice, type Field, type Step } from "./steps.ts";
 
 /** One step, its number in what the model wrote, and whether something is wrong with it. */
@@ -370,7 +370,7 @@ function wholeCondition(step: Step) {
 function tidyRefs(all: Line[]) {
   const saved = new Set(all.flatMap(({ step }) => (step.save_as ? [nameKey(step.save_as.replace(/[{}$[\]]/g, ""))] : [])));
   const known = (name: string) => saved.has(nameKey(name.split(".")[0]!));
-  const written = new Set(all.map(({ step }) => step.save_as ?? "")); // "Spanish" is a language, "spanish" may be the name of a value
+  const written = new Set<string>(); // names given so far, as written: "Spanish" is a language, "spanish" may be the name of a value
   // A model that writes ${x} where money cannot stand writes it everywhere.
   const template = all.some(({ step: s }) => s.do !== "math" && [s.value, s.at, s.until, s.to, s.amount, s.url, s.than].some((v) => /^\$\{[^{}]+\}$/.test(v?.trim() ?? "")));
   const tidy = (v: string) => v.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, "{$1}").replace(/\$\{/g, template ? "{" : "${").replace(/[[<]\s*(\p{L}[\p{L}\p{N}_. -]*)\s*[\]>]/gu, (m, name: string) => (known(name) ? `{${name}}` : m));
@@ -381,11 +381,12 @@ function tidyRefs(all: Line[]) {
       const v = f === "options" || f === "save_as" ? undefined : step[f];
       if (v === undefined) continue;
       let t = tidy(v);
-      const bare = /^\p{L}[\p{L}\p{N}_ -]*(?:\.[\p{L}\p{N}_]+)?$/u.test(t) && written.has(t.split(".")[0]!);
+      const bare = /^\p{L}[\p{L}\p{N}_ -]*(?:[.[][\p{L}\p{N}_.$'"[\]-]+)?$/u.test(t) && written.has(t.split(/[.[]/)[0]!) && !(step.do === "get_data" && f === "value"); // there it is a part of the answer
       if (bare && ["value", "amount", "until", "at", "than", "to", "url"].includes(f) && step.do !== "case" && !KINDS[step.do]!.one?.[f as Field]?.includes(t) && !(f === "to" && voice(t))) t = `{${t}}`;
       if (step.do === "math" && f === "value") t = t.replace(/[$€£¥]/g, "").replace(/\{[^{}]*\}|\p{L}[\p{L}\p{N}_]*/gu, (m) => (!m.startsWith("{") && known(m) ? `{${m}}` : m));
       (step as Record<string, unknown>)[f] = t;
     }
+    if (step.save_as) written.add(step.save_as);
   }
 }
 
@@ -424,5 +425,15 @@ export function closeBlocks(all: Line[], problems: Problems): Line[] {
   return out;
 }
 
+/** Points some of a step's values somewhere else: "x" becomes "{x}" where "{old}" stood. */
+export function renameRefs(step: Step, to: (r: Ref) => string | undefined) {
+  const change = (text: string) => {
+    let out = "";
+    let from = 0;
+    for (const r of refs(text)) { const name = to(r); if (name !== undefined) { out += `${text.slice(from, r.at)}{${name}}`; from = r.at + r.length; } }
+    return out + text.slice(from);
+  };
+  for (const f of FIELDS) if (f === "options") { if (step.options) step.options = step.options.map(change); } else if (f !== "save_as" && step[f] !== undefined) step[f] = change(step[f]!);
+}
 /** Every value a step points at. */
 export const refsOf = (s: Step) => FIELDS.flatMap((f) => (f === "options" ? (s.options ?? []).flatMap((o) => refs(o)) : f === "save_as" ? [] : refs(s[f])));

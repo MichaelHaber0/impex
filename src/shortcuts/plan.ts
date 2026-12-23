@@ -9,7 +9,7 @@ import { Build, SPECIAL, dataPath, isNumber, label, measure, nameKey, onlyRef, p
 import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
-import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, sameUnit, sameValue, type Line } from "./draft.ts";
+import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, sameUnit, sameValue, type Line } from "./draft.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -56,6 +56,7 @@ export function readPlan(draft: Draft): Plan {
   if (runsByItself(start)) byItself(lines, changes, limits);
   lines = closeBlocks(lines, problems);
   showResult(lines, runsByItself(start), fresh, changes);
+  entries(lines, fresh);
   if (!lines.some((l) => l.step.do === "other")) results(lines, problems);
   const answers = hidePrivate(lines, fresh, problems);
   if (lines.length > MAX_STEPS) problems.add(`${lines.length} steps are too many: at most ${MAX_STEPS}. One shortcut does one job`);
@@ -280,6 +281,35 @@ function showResult(lines: Line[], auto: boolean, fresh: Fresh, changes: Set<str
   last.save_as ??= fresh(RESULT[last.do] ?? "result");
   lines.splice(i + 1, 0, { step: PICTURES.has(last.do) ? { do: "preview", value: `{${last.save_as}}` } : { do: auto ? "notify" : "show", text: `{${last.save_as}}` }, n: lines[i]!.n });
   changes.add(`added a last step that shows ${label(last.save_as)}`);
+}
+/** An answer that is itself a list has no key to begin with: its entry is taken out first, as real shortcuts do it. */
+function entries(lines: Line[], fresh: Fresh) {
+  const split = (path = "") => /^(\d+)(?:\.(.+))?$/.exec(path) ?? [];
+  for (let i = 0; i < lines.length; i++) {
+    const { step, n } = lines[i]!;
+    if (step.do !== "get_data" || !step.save_as) continue;
+    const own = step.save_as;
+    const again = lines.findIndex((l, j) => j > i && nameKey(l.step.save_as ?? "") === nameKey(own));
+    const later = lines.slice(i + 1, again < 0 ? undefined : again + 1);
+    const rename = (to: (detail?: string) => string | undefined) => { for (const l of later) renameRefs(l.step, (r) => (r.name === nameKey(own) ? to(r.detail) : undefined)); };
+    const take = (nth: string, name: string) => lines.splice(i + 1, 0, { step: { do: "pick_item", value: `{${step.save_as}}`, at: nth === "1" ? "first" : nth, save_as: name }, n });
+    const [, nth, rest] = split(step.value);
+    if (nth) {
+      delete step.value;
+      step.save_as = fresh(`${own} list`);
+      take(nth, own);
+      if (rest) rename((detail) => [own, rest, ...(detail ? [detail] : [])].join("."));
+      continue;
+    }
+    const names = new Map<string, string>();
+    rename((detail) => {
+      const [, at, more] = split(detail);
+      if (!at) return undefined;
+      if (!names.has(at)) names.set(at, fresh(`${own} ${at}`));
+      return [names.get(at)!, ...(more ? [more] : [])].join(".");
+    });
+    for (const [at, name] of [...names].reverse()) take(at, name);
+  }
 }
 /** Whatever is worked out is used, and something comes of it. */
 function results(lines: Line[], problems: Problems) {
