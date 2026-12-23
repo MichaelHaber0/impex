@@ -8,12 +8,18 @@ export interface Case {
   ask: string;
   /** Has to be in what the model is shown. Absent: nothing earlier belongs here, so nothing may be shown. */
   want?: RegExp;
-  /** Must not be the only or the last word on it: an older statement that was corrected since. */
-  over?: RegExp;
   /** What they wrote just before, oldest first. */
   before?: readonly string[];
 }
 export interface Person { talk: readonly Line[]; cases: readonly Case[] }
+
+/** The moment everything here is asked: a Tuesday, 9:00 in New York. */
+export const ASKED = Date.parse("2026-12-22T14:00:00Z"), ZONE = "America/New_York";
+/** When a line was said. */
+export function saidAt([days, time]: Line): number {
+  const [h, m] = time.split(":").map(Number), d = new Date(ASKED - days * 86_400_000);
+  return d.setUTCHours(h! + 5, m!, 0, 0);
+}
 
 export const FIRST: Person = {
   talk: [

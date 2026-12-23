@@ -19,7 +19,7 @@ import { CARRY_ON, jobPrompt } from "../../src/scheduler/runner.ts";
 import type { Job } from "../../src/scheduler/store.ts";
 import { AFTER_VOICE_NOTES } from "../../src/telegram/bot.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
-import { FIRST } from "../../evals/recall-cases.ts";
+import { FIRST, saidAt } from "../../evals/recall-cases.ts";
 
 const NOW = Date.parse("2026-12-22T14:00:00Z"); // a Tuesday, 9:00 in New York
 const ZONE = "America/New_York";
@@ -254,9 +254,8 @@ test("what another part of the prompt already shows is not said twice", () => {
 
 test("the made-up chats come up from saved conversations as they do in memory", () => {
   const r = rig();
-  const at = (days: number, time: string) => { const [h, m] = time.split(":").map(Number); const d = new Date(NOW - days * DAY); d.setUTCHours(h! + 5, m!, 0, 0); return NOW - d.getTime(); };
   const chats = Map.groupBy(FIRST.talk, ([, , chat]) => chat);
-  for (const [chat, lines] of chats) r.save(chat, lines.flatMap(([days, time, , said, answer]) => both(said, answer, at(days, time))));
+  for (const [chat, lines] of chats) r.save(chat, lines.flatMap((l) => both(l[3], l[4], NOW - saidAt(l))));
   const missed: string[] = [], noise: string[] = [];
   for (const [i, c] of FIRST.cases.entries()) {
     if (c.before) r.save(`here${i}`, c.before.flatMap((b, n) => both(b, "Okay.", (9 - n) * MIN)));

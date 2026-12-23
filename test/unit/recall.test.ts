@@ -6,7 +6,7 @@ import { notesFor } from "../../src/shared/notes.ts";
 import { near, stem, wordsOf } from "../../src/shared/words.ts";
 import { pastSpan } from "../../src/shared/past-time.ts";
 import { leadOf, rank, readAsk, talkLine, type Talk } from "../../src/shared/recall.ts";
-import { FIRST, SECOND, type Person } from "../../evals/recall-cases.ts";
+import { FIRST, saidAt, SECOND, type Person } from "../../evals/recall-cases.ts";
 
 const NOW = Date.parse("2026-12-22T14:00:00Z"); // a Tuesday, 9:00 in New York
 const ZONE = "America/New_York";
@@ -120,6 +120,13 @@ test("a follow-up without a topic of its own is looked up with what was said jus
   assert.deepEqual(recall(list, "thanks", { before: ["I need new running shoes"] }), []);
 });
 
+test("a message that stands on its own does not go on with what was said just before", () => {
+  const list = talks([[66, "my sister Noa is getting married in June, the wedding is in Lisbon", "How lovely!"]]);
+  const up = (ask: string) => recall(list, ask, { before: ["lets plan the trip to my sisters wedding"] }).length;
+  for (const ask of ["whats 18% of 240", "12 x 4.5", "what time is it in tokyo", "what are you up to", "who are you", "what can you do", "whats the meaning of life", "summarize this: the committee met on tuesday and approved the plan for the new library", "make this shorter: we would like to thank everyone who came"]) assert.equal(up(ask), 0, ask);
+  for (const ask of ["ok", "yes do it", "and which month was it?", "what about hotels there", "how far is that from the airport", "what day is it"]) assert.equal(up(ask), 1, ask);
+});
+
 test("both the older and the newer statement are shown, the newer one last", () => {
   const list = talks([[50, "my flight to Denver is on the 14th at 7:40", "Have a good trip!"], [48, "the denver flight got moved, now its the 15th at 9:10", "Okay."]]);
   assert.deepEqual(recall(list, "when do i fly to denver"), [list[0]!.said, list[1]!.said]);
@@ -176,8 +183,7 @@ test("a line shows the day, his words and the part that fits, and the answer onl
 // ---- the made-up chats ---------------------------------------------------------------------------------------------------
 
 export function score(p: Person): { found: number; asked: number; extra: number; plain: number; missed: string[]; noise: string[] } {
-  const at = (days: number, time: string) => { const [h, m] = time.split(":").map(Number); const d = new Date(NOW - days * DAY); d.setUTCHours(h! + 5, m!, 0, 0); return d.getTime(); };
-  const list: Talk[] = p.talk.map(([d, t, , said, answer], i) => ({ id: `t${i}`, at: at(d, t), said, answer }));
+  const list: Talk[] = p.talk.map((l, i) => ({ id: `t${i}`, at: saidAt(l), said: l[3], answer: l[4] }));
   const r = { found: 0, asked: 0, extra: 0, plain: 0, missed: [] as string[], noise: [] as string[] };
   for (const c of p.cases) {
     const a = readAsk(c.ask, { now: NOW, zone: ZONE, ...(c.before ? { before: c.before } : {}) });

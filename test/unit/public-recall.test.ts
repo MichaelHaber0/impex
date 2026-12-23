@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import type { DatabaseSync } from "node:sqlite";
-import { FIRST, SECOND, type Person } from "../../evals/recall-cases.ts";
+import { FIRST, saidAt, SECOND, type Person } from "../../evals/recall-cases.ts";
 import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { createPlatform } from "../../src/public/platform.ts";
@@ -99,12 +99,11 @@ test("the index holds no word of theirs, only marks made with the account's own 
 /** The made-up chats as talk in memory and as rows of the sealed store, under the same ids. */
 function filled(p: Person) {
   const r = rig(), chats = new Map<string, string>(), last = new Map<string, Talk>(), talks: Talk[] = [];
-  const when = (days: number, time: string) => { const [h, m] = time.split(":").map(Number), d = new Date(NOW - days * DAY); d.setUTCHours(h! + 5, m!, 0, 0); return d; };
-  for (const [days, time, name, said, answer] of [...p.talk].sort((a, b) => when(a[0], a[1]).getTime() - when(b[0], b[1]).getTime())) {
-    const d = when(days, time);
+  for (const l of [...p.talk].sort((a, b) => saidAt(a) - saidAt(b))) {
+    const [, , name, said, answer] = l, at = saidAt(l);
     if (!chats.has(name)) chats.set(name, r.A.createConversation(name, NOW - 200 * DAY).id);
-    const lead = leadOf(said, last.get(name)), id = r.both(r.A, said, answer, NOW - d.getTime(), chats.get(name)!);
-    const talk: Talk = { id: String(id), at: d.getTime(), said, answer, ...(lead ? { lead } : {}) };
+    const lead = leadOf(said, last.get(name)), id = r.both(r.A, said, answer, NOW - at, chats.get(name)!);
+    const talk: Talk = { id: String(id), at, said, answer, ...(lead ? { lead } : {}) };
     last.set(name, talk);
     talks.push(talk);
   }

@@ -109,10 +109,13 @@ const GENERAL = /\bhow (?:do|can|could|should|would|to|does|long|many|much|often
 const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
 const GIVEN_TEXT = /^(?:summari[sz]e|translate|rewrite|rephrase|paraphrase|proofread|correct|shorten|improve|edit|fix|check|explain|read|what does|make this|turn this)\b/i;
 const DETERMINER = /^(?:my|our|the|that|this|those|these|his|her|their)$/i;
+/** Whole in itself, so it goes on with nothing: a sum, the time somewhere, who IMPEX is and what it can do. */
+const STANDS_ALONE = /\d\s*(?:%|percent\b|[-+*x×÷/]|plus\b|minus\b|times\b|divided by\b)\s*(?:of\s+)?\d|\btime is it in\b|\bmeaning of life\b|^(?:who|what) (?:are|can|do) (?:you|u)\b(?: (?:up to|do|doing|called|for))?\W*$/i;
 
+const opened = (text: string): string => text.normalize("NFKC").replace(/[’`]/g, "'").replace(/[“”«»„]/g, "\"").trim().replace(LEAD_IN, "");
 /** The message without the text it is about ("summarize this: ...", quoted lines, a long paste). */
 function request(text: string): string {
-  let t = text.normalize("NFKC").replace(/[’`]/g, "'").replace(/[“”«»„]/g, "\"").trim().replace(LEAD_IN, "");
+  let t = opened(text);
   if (GIVEN_TEXT.test(t)) t = t.replace(/[:\n][\s\S]*$/, " ").replace(/"[^"]*"|(?<![\p{L}\p{N}])'[^'\n]{2,}'(?![\p{L}\p{N}])/gu, " ");
   return t.length > 900 ? `${t.slice(0, 450)}\n${t.slice(-450)}` : t;
 }
@@ -136,7 +139,9 @@ const WEAK = 0.25, NEAR = 0.7, SLIP = 0.6, BORROWED = 0.5;
 /** It has no subject of its own and goes on with what they wrote before: "and for six people?", "how much did we say". */
 export function readsOnFrom(text: string, before: readonly string[]): boolean {
   if (!before.length) return false;
-  const t = request(text), strong = wordsOf(t).filter((w) => !w.weak).length;
+  const whole = opened(text), t = request(text);
+  if (STANDS_ALONE.test(whole) || GIVEN_TEXT.test(whole) && t.trim().length + 20 < whole.length) return false; // the text it is about is right there
+  const strong = wordsOf(t).filter((w) => !w.weak).length;
   return !strong || needsTalk(t) || strong < 2 && /^(?:and|or|but|what about|how about)\b|\b(?:it|that|this|there|them|he|him|she|they)\b/i.test(text);
 }
 
