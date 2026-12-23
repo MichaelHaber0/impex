@@ -16,7 +16,7 @@ import { assertPhotonSendBody, photonRequestAllowed } from "../photon/capabiliti
 import { inspectAttachment } from "../photon/attachments.ts";
 import { createPhotonDelivery } from "../photon/delivery.ts";
 import { createPhotonSignals } from "../photon/signals.ts";
-import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
+import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { photonWebhook } from "../photon/webhook.ts";
 import type { BackgroundChoice } from "../photon/background.ts";
 import type { CallLine } from "../call/desk.ts";
@@ -181,19 +181,13 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const { replyTo, ...sent } = content;
     const body = { spaceId: route.space, senderId: route.line, content: sent, ...(replyTo ? { parentMessageId: replyTo } : {}) };
     try { assertPhotonSendBody(body); } catch (e) { throw Object.assign(e as Error, { refused: true }); }
-    const response = await api.sendMessage({ path: { id: o.projectId }, headers: { idempotencyKey }, body });
-    const failure = (response as { failure?: { code?: unknown } }).failure;
-    return { status: String(response.status), ...(typeof response.id === "string" ? { id: response.id } : {}),
-      ...(typeof failure?.code === "string" ? { failureCode: failure.code } : {}) };
+    return photonResult(await api.sendMessage({ path: { id: o.projectId }, headers: { idempotencyKey }, body }));
   }
   const delivery = createPhotonDelivery({
     outbox, submit,
     uploadText: () => Promise.reject(new Error("Files are not sent on the public line.")), // long replies go as text
-    async lookup(_chat, messageId) {
-      const message = await api.getMessage({ path: { id: o.projectId, messageId } });
-      return { status: String(message?.status ?? "unknown") };
-    },
-    warn: (event) => log(event),
+    lookup: async (_chat, messageId) => photonResult(await api.getMessage({ path: { id: o.projectId, messageId } })),
+    warn: (event, data) => log(event, data),
     ordered: {},
   });
 

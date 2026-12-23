@@ -999,13 +999,16 @@
     "units": [
      "test/unit/photon-channel.test.ts",
      "test/unit/photon-delivery.test.ts",
+     "test/unit/photon-confirmation.test.ts",
      "test/unit/photon-channel-os.test.ts"
     ]
    },
    "issues": [
-    "E-626"
+    "E-626",
+    "E-1305",
+    "E-1637"
    ],
-   "gaps": "Live device verification is open: no real two-way iMessage round trip is recorded."
+   "gaps": "Live in daily use on the owner's and the public line; read marks and a reminder were seen on a phone on 2026-12-23. Between 2026-12-10 and 12-23 Photon never confirmed 21 of 139 texts on the owner's line; whether they arrived is unknown, and what IMPEX does about it (ADR-0383) is mocked only."
   },
   {
    "id": "iphone-shortcuts",
