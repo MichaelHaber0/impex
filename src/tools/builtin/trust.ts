@@ -15,10 +15,13 @@ import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
 import { carriedIn, filledIn, handedOn, ranInText, splitCommand, unfilled, type CarriedText, type SplitCommand } from "../../shared/command-text.ts";
 import { BLOCK, commandParts, noteValues, redirected, sayings, withoutRedirects, WORD_BRACES, type Part, type Step, type Values } from "../../shared/command-parts.ts";
-import { FETCHES, NETWORK_CODE, programsStarted, recipes, talksToNetwork, unknownLibraries, VALUE } from "./code-reach.ts";
+import { FETCHES, fetchesInCode, NETWORK_CODE, programsStarted, recipes, talksToNetwork, unknownLibraries, VALUE } from "./code-reach.ts";
+import { NewFiles } from "./new-files.ts";
 import { besideOthers, markScratch, nobodyElses, ownScratch, watchScratch, type NamedFile } from "./scratch.ts";
 
 const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
+/** Where mail, chats and browsers keep what others wrote. */
+const MAIL_AND_CHATS = /\/library\/(?:messages|mail)(?:\/|$)|^\/var\/(?:spool\/)?mail(?:\/|$)|\/(?:\.?thunderbird|\.mozilla|\.config\/(?:google-chrome|chromium)|appdata\/(?:local|roaming)\/(?:google|mozilla|microsoft\/(?:edge|outlook)))(?:\/|$)/i;
 /** Another name for the folder a program works in, or for `/`: what lies behind it is not looked up. */
 const PROC = /^\/proc\/[^/]+\/(?:cwd|root)\/./;
 const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
@@ -89,8 +92,18 @@ function landing(p: string): "others" | "temp" | undefined {
   if (CLONES.test(s) || PROC.test(s) || (carriers.size > 0 && carriers.has(carrierKey(p)))) return "others";
   const rest = insideOwnPlace(s);
   if (rest !== undefined) return LANDS_HERE.test(rest) ? "others" : undefined;
-  return LANDS_HERE.test(s) ? "others" : inSystemTemp(s) ? "temp" : undefined;
+  return LANDS_HERE.test(s) || MAIL_AND_CHATS.test(s) ? "others" : inSystemTemp(s) ? "temp" : undefined;
 }
+
+const HOME_NAME = /^(?:~|\$HOME|\$\{HOME\}|\$env:(?:USERPROFILE|HOME)|%USERPROFILE%)(?=[\\/]|$)/i;
+/** The home folder, or one above it: Downloads lies in it, though nobody names it. */
+function holdsDownloads(folder: string): boolean {
+  const s = slashed(folder.replace(HOME_NAME, () => os.homedir())).toLowerCase();
+  return s === "/" || /^[a-z]:\/?$/.test(s) || `${slashed(os.homedir()).toLowerCase()}/`.startsWith(`${s}/`);
+}
+const atHome = (word: string, cwd: string): boolean => holdsDownloads(HOME_NAME.test(word) ? word : path.resolve(cwd, word));
+/** `~/*` with more behind it: the folder that such a pattern goes through. */
+const PATTERN_THROUGH = /^((?:[~$%]|[A-Za-z]:|[\\/]\w)[^*?[]*)[\\/][^\\/]*[*?[][^\\/]*[\\/]./;
 
 /** A path where text written by others lands: downloads, dependencies, cloned repositories, the system's temporary folders, attachments. */
 export function thirdPartyPath(p: string): boolean {
@@ -175,6 +188,8 @@ function namesThirdPartyPath(given: string): boolean {
     const option = OPTION.exec(m[0])?.[0].length ?? 0;
     const w = tempNamed(m[0].slice(option));
     if (!/[\\/]/.test(w) || isUrl(w)) continue;
+    const through = PATTERN_THROUGH.exec(w);
+    if (through && holdsDownloads(through[1]!)) return true;
     const where = landing(w);
     if (where === undefined) continue;
     const named = where === "temp" ? (option ? undefined : fileNamed(command, m.index, m.index + m[0].length)) ?? globFolder(w) : undefined;
@@ -220,12 +235,12 @@ function awaited(text: string, i: number, j: number): boolean {
 
 const MAX_NAMED = 100;
 
-/** The files in a temporary folder that a command names. */
-function scratchNamedIn(command: string, powershell: boolean): NamedFile[] {
+/** The files in a temporary folder that a command names, or the scripts of earlier steps that it runs. */
+function scratchNamedIn(command: string, powershell: boolean, scripts: readonly string[]): NamedFile[] {
   let { command: line, texts } = splitCommand(command, powershell);
   if (texts.some((t) => !t.closed)) [line, texts] = [command, []];
   const out = new Map<string, NamedFile>();
-  for (const [n, text] of [joinTempName(line), ...texts.map((t) => t.body)].entries()) {
+  for (const [n, text] of [joinTempName(line), ...texts.map((t) => t.body), ...scripts].entries()) {
     for (const m of text.matchAll(PATH_WORD)) {
       const end = m.index + m[0].length;
       const named = landing(tempNamed(m[0])) === "temp" ? fileNamed(text, m.index, end) : undefined;
@@ -245,7 +260,7 @@ function scratchNamedIn(command: string, powershell: boolean): NamedFile[] {
  */
 export async function keepingScratch<T>(command: string, cwd: string | undefined, ctx: { tainted?: boolean }, run: () => Promise<T>, o: TrustOptions = {}): Promise<T> {
   const tainted = Boolean(ctx.tainted);
-  const watch = watchScratch(scratchNamedIn(command, (o.platform ?? process.platform) === "win32"));
+  const watch = watchScratch(scratchNamedIn(command, (o.platform ?? process.platform) === "win32", judgeCommand(command, cwd, o, true).read));
   try {
     return await run();
   } finally {
@@ -281,7 +296,7 @@ const LOCAL = new Set([
   "which", "where", "whoami", "hostname", "date", "printenv", "true", "false", "test", "[", "[[", "sleep", "read", "set",
   "export", "unset", "source", "exit", "clear", "cls", "ver", "attrib", "icacls", "fc", "clip", "tar", "zip", "unzip", "gzip",
   "gunzip", "7z", "jq", "yq", "column", "nl", "seq", "md5sum", "sha256sum", "sha1sum", "certutil", "base64", "iconv", "dos2unix",
-  "mktemp", "tac", "rev", "paste", "fold", "od", "xxd", "hexdump", "strings", "expr", "bc", "shasum", "cksum", "truncate", ":", "umask", "ulimit", "shift", "shopt",
+  "mktemp", "tac", "rev", "paste", "fold", "od", "xxd", "hexdump", "expr", "bc", "shasum", "cksum", "truncate", ":", "umask", "ulimit", "shift", "shopt",
   "uuidgen", "yes", "tput", "split", "join", "jobs", "disown", "history", "hash",
   // processes and the machine itself
   "ps", "kill", "pkill", "killall", "top", "htop", "free", "uptime", "uname", "id", "groups", "nproc", "lscpu", "lsblk",
@@ -326,6 +341,8 @@ const PM_LOCAL: Record<string, Set<string>> = {
 };
 // What follows a package manager's own name when it runs one of the package's scripts (`yarn build`, `bun dev`).
 const RUNS_SCRIPTS = new Set(["npm", "pnpm", "yarn", "bun"]);
+/** An option of a package manager whose value is a word of its own: `npm run --prefix web build`. */
+const PM_VALUE = /^(?:--(?:prefix|dir|cwd|loglevel|workspace|filter|reporter|script-shell)|-[CwF])$/;
 const PY_MODULES = new Set(["pytest", "unittest", "venv", "py_compile", "compileall", "json.tool", "mypy", "black", "ruff", "flake8", "pylint", "isort", "doctest", "timeit", "cprofile", "pdb", "tabnanny", "pydoc", "pyright", "coverage", "this", "platform", "sysconfig", "site"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "fish", "powershell", "pwsh", "cmd"]);
 const INTERPRETERS = new Set(["node", "nodejs", "tsx", "ts-node", "python", "python3", "py", "ruby", "perl", "php", "lua", "rscript"]);
@@ -499,6 +516,8 @@ interface Known {
   temps: Set<string>;
   /** It names a temporary folder, or makes one with mktemp. */
   namesTemp: boolean;
+  /** The folders of the scripts and packages it runs: what those name may lie there. */
+  near: Set<string>;
 }
 
 interface Ctx {
@@ -611,6 +630,16 @@ const names = (s: string): Set<string> => new Set(s.split(" "));
 const HANDLES = names("= : true false test [ [[ exit return break continue shift set shopt umask export unset local declare typeset readonly let trap for foreach case esac fi done in if switch function param timeout cd chdir pushd popd pwd ls dir tree mkdir md rmdir rd rm del unlink touch cp copy mv move ln chmod chown cat type tee echo printf head tail wc nl tac rev cut tr uniq sort comm diff cmp grep egrep fgrep rg paste join fold column seq yes od xxd hexdump strings base64 md5sum sha1sum sha256sum shasum cksum truncate split basename dirname realpath readlink stat file du df date whoami hostname uname id uptime free nproc which where hash jobs wait sleep kill pkill killall ps clear history tput mktemp jq yq tsc "
   + "set-content sc add-content ac out-file get-content gc get-childitem gci new-item ni remove-item ri copy-item cpi move-item mi rename-item rni test-path set-location sl get-location gl push-location pop-location resolve-path rvpa split-path join-path write-output write write-host write-error write-warning write-verbose out-null out-host out-string select-string sls select-object select sort-object measure-object measure where-object ? format-table ft format-list fl get-filehash get-date get-item gi get-command gcm convertto-json convertfrom-json compare-object start-sleep get-process gps");
 const GIT_HANDLES = names("add commit status init diff log show rm mv branch checkout switch restore tag stash rev-parse ls-files blame reset apply reflog shortlog describe check-ignore --version");
+/** Programs that read code and run none of it, unless a text of the line is their own configuration. */
+const READS_CODE = names("eslint prettier biome stylelint ruff black flake8 pylint isort mypy pyright tsc rustfmt gofmt gcc g++ cc clang clang++ javac rustc");
+const CONFIGURES = /(?:^|[\\/])\.?(?:eslint|prettier|biome|stylelint|ruff|flake8|pylint|mypy|pyproject|setup|tsconfig)[\w.-]*$/i;
+/** Programs that run the tests of a project or pack its code. */
+const TESTS_OR_PACKS = names("jest vitest mocha ava c8 nyc jasmine karma pytest vite webpack rollup esbuild parcel next nuxt astro svelte-kit tsup tsdx babel swc");
+/** The program that `npx x` or `python3 -m x` runs, else the program itself. */
+const reallyRan = ({ program, args }: Ran): string => (/^(?:npx|pnpx|bunx)$/.test(program) ? programName(args.find((a) => !a.startsWith("-")) ?? "") : /^(?:python3?|py)$/.test(program) && args[0] === "-m" ? (args[1] ?? "").toLowerCase() : program);
+const readsCode = (r: Ran): boolean => READS_CODE.has(reallyRan(r)) && !r.fills;
+const testsOrPacks = (r: Ran): boolean => TESTS_OR_PACKS.has(reallyRan(r)) || (/^node(?:js)?$/.test(r.program) && r.args.includes("--test")) || (/^py/.test(r.program) && /^(?:unittest|doctest|coverage)$/.test(reallyRan(r)));
+
 /** What a program prints that no text can decide. */
 const SAYS_LITTLE = names("mktemp pwd get-location gl date get-date dirname basename split-path join-path whoami hostname uname id nproc which where command get-command wc seq uuidgen");
 
@@ -626,7 +655,6 @@ function onlyHandles(r: Ran): boolean {
   if (/^node(?:js)?$/.test(program)) return /^(?:-c|--check|-v|--version)$/.test(first);
   if (/^(?:python3?|py)$/.test(program)) return /^(?:-V|--version)$/.test(first) || (first === "-m" && /^(?:py_compile|compileall|json\.tool)$/.test(args[1] ?? ""));
   if (RUNS_SCRIPTS.has(program)) return /^(?:init|pkg|-v|--version|run|run-script|test|t|tst|start)$/.test(first); // what a script runs is judged by itself
-  if (program === "npx") return first === "tsc";
   if (program === "find") return !args.some((a) => /^-(?:exec|execdir|ok|okdir|files0-from)$/.test(a));
   if (program === "sed") return !args.some((a) => /^(?:-[a-zA-Z]*f|--file)/.test(a));
   if (program === "awk") return !args.some((a) => /^(?:-f|--file)|getline/.test(a));
@@ -672,11 +700,15 @@ function isOwnModule(module: string, file: string | undefined, ctx: Ctx): boolea
   }));
 }
 
-/** JavaScript or Python that the line carries: judged as strictly as a command, by all that it names (E-1644). */
-function codeReaches(given: string, ctx: Ctx, file?: string): boolean {
+/**
+ * JavaScript or Python that the line carries: judged as strictly as a command, by all that it names (E-1644). In a file that an
+ * earlier step wrote (E-1646) an address alone brings nothing, and code that is only tested or packed is not asked about its
+ * network calls and libraries, as it never was.
+ */
+function codeReaches(given: string, ctx: Ctx, file?: string, from: "line" | "step" | "tests" = "line"): boolean {
   const code = LEFT_ALONE.reduce((c, out) => c.replace(out, " "), given);
-  return talksToNetwork(code) || namesThirdPartyPath(code) || OTHERS_FOLDER.test(code) || codeLeadsOut(code, file, ctx.known)
-    || unknownLibraries(code, (m) => isOwnModule(m, file, ctx)).length > 0 || startsOthers(code, ctx);
+  return (from === "line" ? talksToNetwork(code) : from === "step" && fetchesInCode(code)) || namesThirdPartyPath(code) || OTHERS_FOLDER.test(code) || codeLeadsOut(code, file, ctx.known)
+    || (from !== "tests" && unknownLibraries(code, (m) => isOwnModule(m, file, ctx)).length > 0) || startsOthers(code, ctx);
 }
 /** The programs that such code starts, each judged as a command. A script of theirs that is not there says nothing. */
 const startsOthers = (code: string, ctx: Ctx): boolean =>
@@ -696,10 +728,10 @@ function textReaches(t: Text, outer: Ctx): boolean {
     const shell = shellOf(at, t.body);
     if (shell) return judgeAnew(t.body, shell, ctx);
     if (MAKEFILE.test(at)) return ctx.known.ran.some((r) => MAKES.test(r.program)) && recipes(t.body).some((c) => judgeAnew(c, "bash", ctx));
-    if (OTHER_LANGUAGE.test(at)) return true;
-    if (!DATA.test(at) && !DOCUMENT.test(at)) return codeReaches(t.body, ctx, file);
+    if (OTHER_LANGUAGE.test(at) && !t.disk) return true;
+    if (!OTHER_LANGUAGE.test(at) && !DATA.test(at) && !DOCUMENT.test(at)) return codeReaches(t.body, ctx, file, !t.disk ? "line" : ctx.known.ran.every((r) => onlyHandles(r) || readsCode(r) || testsOrPacks(r) || MAKES.test(r.program)) ? "tests" : "step");
     const data = LEFT_ALONE.reduce((c, out) => c.replace(out, " "), t.body);
-    return talksToNetwork(data) || namesThirdPartyPath(data) || leadsOut(data, ctx.known);
+    return (OTHER_LANGUAGE.test(at) ? STARTS.test(data) || OTHERS_FOLDER.test(data) || NETWORK_CODE.test(data) : !t.disk && talksToNetwork(data)) || namesThirdPartyPath(data) || leadsOut(data, ctx.known);
   });
 }
 
@@ -716,6 +748,7 @@ function scriptIsThirdParty(word: string, ctx: Ctx, by?: Shell): boolean {
       if (!shell) return NETWORK_CODE.test(text);
       // Comments run nothing: `#` ones go in `judge`, where the text of a file the script writes is told from its commands.
       const code = shell === "cmd" ? text.split(/\r?\n/).filter((l) => !/^\s*(?:::|rem\b|@echo\s+off\b)/i.test(l)).join("\n") : text;
+      ctx.known.near.add(path.dirname(file));
       return NETWORK_CODE.test(shell === "cmd" ? code : handedOn(splitCommand(code, shell === "powershell").command)) || judgeAnew(code, shell, ctx, path.dirname(file));
     });
   });
@@ -748,6 +781,7 @@ function runsPackageScript(name: string, ctx: Ctx): boolean {
   const found = packageScripts(name, ctx);
   if (!found?.commands.length) return false; // no such script: the package manager only prints an error
   if (found.commands.some((c) => c.startsWith("\u0000")) || ctx.depth >= MAX_DEPTH || (found.dir !== ctx.cwd && thirdPartyPath(found.dir))) return true;
+  ctx.known.near.add(found.dir);
   return found.commands.some((c) => judge(c, { ...ctx, values: new Map(), cwd: found.dir, depth: ctx.depth + 1 }));
 }
 
@@ -767,7 +801,7 @@ function interpreterIsThirdParty(program: string, args: string[], ctx: Ctx, raw:
     if (node && /^(?:-c|--check)$/.test(a)) return false; // it reads the file and runs nothing
     if (inline.test(a) && !(node && a === "-r")) {
       const code = handedOn(args.slice(i + 1).join(" "));
-      return NETWORK_CODE.test(code) || (known ? startsOthers(unquote(handedOn(args[i + 1] ?? "")), ctx) : STARTS.test(code)) || ownTexts(args, ctx).some((t) => codeReaches(t.body, ctx));
+      return NETWORK_CODE.test(code) || OTHERS_FOLDER.test(code) || (known ? startsOthers(unquote(handedOn(args[i + 1] ?? "")), ctx) : STARTS.test(code)) || ownTexts(args, ctx).some((t) => codeReaches(t.body, ctx));
     }
     if (py && a === "-m") return !PY_MODULES.has(unquote(args[i + 1] ?? "").toLowerCase());
     if (a === "--test") return false; // node's test runner over the project
@@ -900,7 +934,7 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
     const target = args.find((a) => !unquote(a).startsWith("-"));
     if (!target) return false;
     const values = said(target, ctx);
-    const to = tempNamed(values?.length === 1 ? values[0]! : unquote(target));
+    const to = tempNamed(values?.length === 1 ? values[0]! : unquote(target)).replace(HOME_NAME, () => os.homedir());
     if (ctx.known.namesTemp && /[$`\u0002]/.test(to)) ctx.known.temps.add(UNKNOWN);
     ctx.maybe = [...ctx.maybe, ctx.cwd];
     ctx.sure = true;
@@ -928,8 +962,10 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
     if (program === "go" && args.some((a) => /@/.test(unquote(a)))) return true; // `go run pkg@version` downloads
     if (RUNS_SCRIPTS.has(program)) {
       if (/^(?:run|run-script|rum|urn)$/.test(sub)) {
-        const name = unquote(args[args.indexOf(args.find((a) => unquote(a) === sub)!) + 1] ?? "");
-        return name ? runsPackageScript(name, ctx) : false;
+        const rest = args.slice(args.findIndex((a) => unquote(a) === sub) + 1).map(unquote);
+        const at = rest.findIndex((a, i) => !a.startsWith("-") && !PM_VALUE.test(rest[i - 1] ?? ""));
+        const from = rest.findIndex((a) => /^(?:--prefix|--dir|--cwd|-C)$/.test(a));
+        return at >= 0 && runsPackageScript(rest[at]!, from < 0 ? ctx : { ...ctx, cwd: path.resolve(ctx.cwd, rest[from + 1] ?? "") });
       }
       if (/^(?:test|t|tst|start|stop|restart)$/.test(sub)) return runsPackageScript(sub === "t" || sub === "tst" ? "test" : sub, ctx);
       if (pm.has(sub)) return false;
@@ -951,6 +987,7 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
   if (program === "awk") return awkIsThirdParty(args, ctx);
   if (program === "sed") return sedIsThirdParty(args, ctx);
   if (MAKES.test(program)) return makeIsThirdParty(args, ctx, raw);
+  if (/^(?:[ef]?grep|rg)$/.test(program) && searchesHome(program, args, ctx)) return true;
   if (program === "sqlite3") return sqliteIsThirdParty(args, raw, ctx);
   if (program === "openssl") return !/^(?:rand|dgst|enc|genrsa|genpkey|rsa|pkey|req|x509|passwd|version|sha\d+|md5|prime|verify|ec|ecparam)$/.test(unquote(args[0] ?? ""));
   if (program === "start-job") return args.some((a) => /^-(?!s|n)/i.test(unquote(a))); // a block is judged by itself; `-FilePath` is a script
@@ -959,10 +996,27 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
   return !LOCAL.has(program);
 }
 
+/** A search through all of the home folder shows what lies in Downloads, too. */
+function searchesHome(program: string, args: string[], ctx: Ctx): boolean {
+  const given = args.map(unquote);
+  if (program !== "rg" && !given.some((a) => /^-(?!-)\w*[rR]|^--(?:dereference-)?recursive$/.test(a))) return false;
+  const places = args.filter((_, i) => !given[i]!.startsWith("-")).slice(given.some((a) => /^(?:-\w*[ef]|--(?:regexp|file|files)\b.*)$/.test(a)) ? 0 : 1);
+  return (places.length ? places.flatMap((a) => said(a, ctx) ?? [unquote(a)]) : [ctx.cwd]).some((a) => atHome(a, ctx.cwd));
+}
+/** What a walk through the home folder finds goes on to a program that shows it: `find ~ -name '*.csv' | xargs cat`. */
+function showsFound(command: string, known: Known): boolean {
+  if (!/\|\s*(?:xargs|while|get-content|gc|select-string|sls|foreach(?:-object)?|%|copy-item)\b|\b(?:cat|head|tail|less|more|[ef]?grep|sed|awk|for)\b[^;&|]*(?:\$\(|`)\s*find\b/i.test(command)) return false;
+  const walks = known.ran.filter((r) => r.program === "find" || (/^(?:get-childitem|gci|ls|dir)$/.test(r.program) && r.args.some((a) => /^-(?:r(?:ec\w*)?|\w*R\w*)$/i.test(a))));
+  return walks.some((r) => { const places = r.args.filter((a) => /^[~$%./\\]|^[A-Za-z]:/.test(a)); return (places.length ? places : ["."]).some((a) => [...known.dirs].some((d) => atHome(a, d))); });
+}
+
 /** What its own commands can run or load: `.shell docker ...`, `.import '|docker ...'`, `load_extension(...)`. */
 const SQLITE_RUNS = /(?:^|[\s"'])(?:\.(?:shell|system|load|import|output|once|excel|open|read)\b|-init\b)|\b(?:load_extension|readfile|writefile|edit)\s*\(/i;
-/** Judged by the SQL it is given; one that comes from a pipe or a file is not known. */
+/** Judged by the SQL it is given, and by where the database lies: one outside the project is another program's. SQL that comes from a pipe or a file is not known. */
 function sqliteIsThirdParty(args: string[], raw: string[], ctx: Ctx): boolean {
+  const [start] = ctx.known.dirs;
+  const away = args.flatMap((a) => said(a, ctx) ?? [unquote(a)]).filter((a) => /^[~$%]/.test(a) || (/^(?:[A-Za-z]:)?[\\/]|\.\.[\\/]/.test(a) && !path.resolve(ctx.cwd, a).startsWith(start! + path.sep)));
+  if (away.some((a) => { const f = path.resolve(ctx.cwd, tempNamed(a)); return insideOwnPlace(slashed(f)) === undefined && !ownScratch(f); })) return true;
   const input = inputOf(raw, ctx);
   const texts = Array.isArray(input) ? input.map((t) => t.body) : [];
   return SQLITE_RUNS.test([...args.map(unquote), ...texts].join("\n")) || (texts.length === 0 && args.filter((a) => !a.startsWith("-")).length < 2);
@@ -1015,7 +1069,7 @@ function findIsThirdParty(args: string[], ctx: Ctx): boolean {
     if (!/^-(?:exec|execdir|ok|okdir)$/.test(unquote(args[k]!))) continue;
     const words: string[] = [];
     for (k++; k < args.length && !/^(?:\\?;|\+)$/.test(unquote(args[k]!)); k++) words.push(args[k]!.replaceAll("{}", VALUE));
-    if (!words.length || runsNext(words, ctx)) return true;
+    if (!words.length || runsNext(words, ctx) || atHome(unquote(args[0]!), ctx.cwd)) return true;
   }
   return false;
 }
@@ -1182,17 +1236,56 @@ function judge(command: string, outer: Ctx): boolean {
  * Whether a shell command's output is third-party text: it fetches from the network, runs a program or script that
  * may, or works in or on a place where others' text lands. Unknown programs count as third-party (allow-list, E-03).
  */
-export function commandIsThirdParty(command: string, cwd?: string, o: TrustOptions = {}): boolean {
+export const commandIsThirdParty = (command: string, cwd?: string, o: TrustOptions = {}): boolean => judgeCommand(command, cwd, o, false).outside;
+
+/** `read`: the texts of new files that its programs get. `all` of them, also behind one that brings outside text. */
+function judgeCommand(command: string, cwd: string | undefined, o: TrustOptions, all: boolean): { outside: boolean; read: string[] } {
   const dir = path.resolve(cwd ?? process.cwd());
-  if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return true;
-  const known: Known = { ran: [], texts: [], written: new Map(), dirs: new Set([dir]), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false };
+  if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return { outside: true, read: [] };
+  const known: Known = { ran: [], texts: [], written: new Map(), dirs: new Set([dir]), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false, near: new Set() };
   const ctx: Ctx = {
     cwd: dir, maybe: [], sure: false, depth: 0, within: 0, o, read: o.read ?? readSmall, shell: (o.platform ?? process.platform) === "win32" ? "powershell" : "bash",
     texts: [], runs: [], values: new Map(), fed: undefined, gives: "unknown", later: [], known,
   };
-  if (judge(command, ctx)) return true;
+  if (judge(command, ctx) || showsFound(command, known)) return { outside: true, read: [] };
   // The texts it carries are its own words. But a program that it runs may read or run them: `cat > a.js <<EOF ... EOF; node a.js`.
-  if (known.ran.every(onlyHandles)) return false;
-  for (let i = 0; i < known.texts.length; i++) if (textReaches(known.texts[i]!, ctx)) return true; // a script among them may bring more
-  return false;
+  const configured = known.texts.some((t) => t.to.some((f) => CONFIGURES.test(f)));
+  const uses = (r: Ran): boolean => !onlyHandles(r) && (configured || !readsCode(r));
+  if (!known.ran.some(uses)) return { outside: false, read: [] };
+  const found = new NewFiles();
+  let outside = false;
+  addNewFiles(command, known, 0, ctx.read, uses, found);
+  for (let i = 0, ran = known.ran.length; i < known.texts.length; i++) {
+    const t = known.texts[i]!; // a script among them may bring more
+    if (textReaches(t, ctx)) { outside = true; if (!all) break; }
+    addTexts(found.named(t.body, [...t.to.map((f) => path.dirname(f)), ...known.dirs, ...known.near], false), known, ctx.read);
+    if (i === known.texts.length - 1 && known.ran.length > ran) { addNewFiles("", known, ran, ctx.read, uses, found); ran = known.ran.length; }
+  }
+  return { outside, read: known.texts.filter((t) => t.disk).map((t) => t.body) };
+}
+
+const MAX_NEW = 200;
+/** Files that an earlier step wrote, with what is in them now. One that this line writes itself is judged by what it writes. */
+function addTexts(files: readonly string[], known: Known, read: (f: string) => string | undefined): void {
+  for (const file of files) {
+    if (known.texts.length >= MAX_NEW || known.texts.some((t) => t.disk && t.to[0] === file)) continue;
+    const body = known.written.get(file) ?? read(file);
+    if (body === undefined || known.texts.some((t) => t.body === body && t.to.includes(file))) continue;
+    known.texts.push({ body, literal: true, closed: true, to: [file], depth: 0, disk: true });
+  }
+}
+
+/** What goes from one command to another, also in a variable: then a file may be meant that only the first of them names. */
+const HANDS_OVER = /[|<`]|\$[\w({]|\b(?:for|foreach|while|until|xargs)\b/i;
+/** The new files that the programs from the one at `from` on are given (E-1646). */
+function addNewFiles(command: string, known: Known, from: number, read: (f: string) => string | undefined, uses: (r: Ran) => boolean, found: NewFiles): void {
+  const dirs = [...known.dirs, ...known.near];
+  const ran = known.ran.slice(from).filter(uses);
+  if (HANDS_OVER.test(command)) addTexts(found.named(command, dirs, true), known, read);
+  for (const r of ran) {
+    const files = found.named(r.args.join(" "), dirs, true);
+    if (MAKES.test(r.program)) files.push(...found.named("GNUmakefile makefile Makefile", dirs, true));
+    if (testsOrPacks(r) && !files.length) files.push(...dirs.flatMap((d) => found.tests(d)));
+    addTexts(files, known, read);
+  }
 }

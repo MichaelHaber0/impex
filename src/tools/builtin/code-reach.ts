@@ -36,6 +36,11 @@ export function talksToNetwork(text: string): boolean {
   return FETCHES.test(t) || NETWORK_CODE.test(t);
 }
 
+/** A page that asks its own server (`fetch("/api/items")`); a program that says so gets nothing. */
+const OWN_ADDRESS = /\bfetch\s*\(\s*(["'`])\/(?!\/)/g;
+/** Code that asks the network, not code that only names an address, as a page or a mail does. */
+export const fetchesInCode = (code: string): boolean => NETWORK_CODE.test(code.replace(OWN_ADDRESS, "_"));
+
 // ------------------------------------------------------------------ libraries
 
 const names = (s: string): Set<string> => new Set(s.split(" "));

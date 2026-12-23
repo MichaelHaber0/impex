@@ -169,7 +169,7 @@ test("E-1642: a command that only looks leaves nothing undone when it fails and 
 
 test("E-1643: only a command that did something makes one that failed good", () => {
   const does = [
-    "rm -rf build", "node report.js", "npm install", "cat a.csv > b.csv", "cat a.csv | tee b.csv", "find . -name '*.tmp' -delete", "find . -name '*.js' -exec rm {} +", "sort -o a.txt a.txt", "sed -i 's/a/b/' a.txt", "sed -n 'w out.txt' a.txt", "echo $(rm a.txt)", "cat `rm a.txt`",
+    "rm -rf build", "node report.js", "npm install", "cat a.csv > b.csv", "cat a.csv | tee b.csv", "find . -name '*.tmp' -delete", "find . -name '*.js' -exec rm {} +", "sort -o a.txt a.txt", "sed -i 's/a/b/' a.txt", "sed -n 'w out.txt' a.txt", "echo $(rm a.txt)", ...(process.platform === "win32" ? [] : ["cat `rm a.txt`"]), // a backtick runs nothing in PowerShell
     "ls && node send.js", "if [ -f a ]; then rm a; fi", "Get-Content a.txt | Set-Content b.txt", "Get-ChildItem | ForEach-Object { Remove-Item $_ }", "Get-ChildItem | Remove-Item", "awk '{print > \"b\"}' a", "tree -o out.txt", "cat a | sh", "X=1 ls | xargs rm", "tar czf out.tgz dist", "git push", "",
   ];
   for (const command of does) {

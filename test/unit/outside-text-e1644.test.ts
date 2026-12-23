@@ -123,3 +123,23 @@ test("E-1644: PowerShell's own ways to start a program", () => {
   for (const c of ["docker ps", '& "docker" ps', "& 'docker' ps", "$c = 'docker'; & $c ps", "$b = { docker ps }; & $b", "1 | ForEach-Object { docker ps }", "if ($true) { docker ps }", "$x = docker ps; $x", "Write-Output (docker ps)", 'Write-Output "$(docker ps)"', "& (Get-Command docker) ps", ". ./x.ps1; docker ps", "Invoke-Expression 'docker ps'", "Start-Process docker", "try { docker ps } finally { 'end' }", "gc $env:TEMP\\mail.txt"]) assert.equal(third(c), true, c);
   for (const c of ["Get-ChildItem | Select-Object -First 3", "$r = Get-Content a.txt; $r.Length", "& 'node' a.js", "$n = 'node'; & $n a.js", "$b = { Get-Date }; & $b", 'Write-Output "docker ps"', "'docker ps' | Set-Content note.md", "(Get-Content a.txt) -replace 'docker', 'x'", "@{ docker = 1 }.docker", "[Math]::Max(1, 2)"]) assert.equal(third(c), false, c);
 });
+
+test("E-1644: Downloads lies in the home folder, also where nobody names it; mail and chats are others' words", () => {
+  const dir = path.join(root, "judged");
+  fs.mkdirSync(dir, { recursive: true });
+  setOwnPlaces([dir]);
+  const outside = (c: string, platform: NodeJS.Platform = "linux"): boolean => commandIsThirdParty(c, dir, { platform });
+  const home = [
+    "grep -rn invoice ~", "grep -R invoice $HOME/", "rg invoice ~", "cd ~ && grep -rn invoice .", "cat ~/*/statement.csv", "find ~ -name 'statement*' -exec cat {} \\;", "find ~ -name '*.csv' | xargs cat", "cat $(find ~ -name '*.csv')", "for f in $(find ~ -name '*.csv'); do cat $f; done",
+    `python3 -c "import pathlib; print((pathlib.Path.home()/'Downloads'/'a.txt').read_text())"`, 'sqlite3 ~/Library/Messages/chat.db "select text from message"', 'sqlite3 -separator , ~/Library/Messages/chat.db "select 1"', "strings ~/Library/Messages/chat.db", "cat ~/Library/Mail/V10/a.emlx", "tail /var/mail/root",
+  ];
+  assert.deepEqual(home.filter((c) => !outside(c)), []);
+  assert.deepEqual(["Get-ChildItem $HOME -Recurse -Filter *.csv | Select-String x", "gci ~ -r | gc", "cat ~\\*\\a.csv", "cd ~; gci -Recurse | Get-Content", 'Get-Content "$env:APPDATA\\Thunderbird\\Profiles\\a\\Mail\\Inbox"'].filter((c) => !outside(c, "win32")), []);
+  // A look for names alone, a search in the project, and words that only look like such a pattern.
+  const own = [
+    "ls ~", "find ~ -maxdepth 2 -name package.json", "x=$(find ~ -maxdepth 3 -name package.json | head -1); echo $x", "grep -rn TODO", "grep -rn / src", "rg TODO src", "find . -name '*.js' | xargs grep -n x", "cat src/*/index.ts", 'node -e "console.log(\'a/b\'.replace(/.*\\//, \'\'))"',
+    'sqlite3 app.db "select * from t"', 'sqlite3 -header -csv data/app.db "select a / b from t"',
+  ];
+  assert.deepEqual(own.filter((c) => outside(c)), []);
+  assert.deepEqual(["Get-ChildItem -Recurse -Filter *.ts | Select-String x", "Get-ChildItem ~", "Get-ChildItem $env:USERPROFILE -Recurse -Filter package.json"].filter((c) => outside(c, "win32")), []);
+});
