@@ -54,8 +54,8 @@ export interface PublicIMessageOptions {
    *  "iPhone done ...", ADR-0345), which must reach a turn that is waiting for it and is never a request itself. */
   take?: (account: string, text: string) => boolean;
   /** For a turn that returns `again` (E-1443): whether a message of this account, sent at `since`, may be asked now
-   *  (undefined), or when to look again. Nothing is sent to a model. */
-  ready?: (account: string, since: number) => number | undefined;
+   *  (undefined), or when to look again. `vision`: by a model that sees pictures. Nothing is sent to a model. */
+  ready?: (account: string, since: number, vision: boolean) => number | undefined;
   /** Optional: IMPEX's contact card (a .vcf) is sent once into each new chat after the first answer, so the person can
    *  add IMPEX to Contacts from the chat. With `welcome` set (the default of `defaultContactCard()`) the whole welcome
    *  sequence (welcome text, poster, card, instructions) is sent first instead, before the first answer.
@@ -95,7 +95,7 @@ export interface TurnFile { name: string; mime: string; bytes: Buffer }
  * what is only for reading. `again`: no free model could answer (`limited` says why), nothing was done, and `reply` says so:
  * the message is kept and asked again then (E-1443).
  */
-export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string }; again?: number; limited?: string; urgent?: boolean }
+export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string }; again?: number; vision?: boolean; limited?: string; urgent?: boolean }
 /**
  * What a turn gets besides the person's own words. `quoted` holds IMPEX's earlier messages this one is an inline reply
  * to, as context lines: they are NOT the person's words and must never authorize an action, name a recipient or count
@@ -397,7 +397,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           return;
         }
       }
-      if (!spoken && inbox.held(chat) && o.ready && o.ready(account, now()) === undefined) {
+      if (!spoken && inbox.held(chat) && o.ready && o.ready(account, now(), inbox.needsVision(chat)) === undefined) {
         // A model is free again: what was kept and this are read as one, in the order they were written.
         inbox.wake(chat);
         run.kept = {};
@@ -414,7 +414,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       if (control.signal.aborted) { answered = true; note({ t: "stopped" }); return; }
       if (overdue.signal.aborted) throw new Error("The turn took too long.");
       if (result.again !== undefined) {
-        run.kept = { until: result.again, failed: result.limited === "no-answer" };
+        run.kept = { until: result.again, failed: result.limited === "no-answer", ...(result.vision ? { vision: true } : {}) };
         answered = true;
         note({ t: "task", status: "waiting", ms: Math.round(now() - began) });
         // Said when there is something new to say it about, not at every try.
@@ -670,7 +670,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       recover();
       for (const { chat, since } of inbox.due(WAKES)) {
         const account = routeOf(chat)?.account;
-        inbox.wake(chat, account ? o.ready?.(account, since) : undefined);
+        inbox.wake(chat, account ? o.ready?.(account, since, inbox.needsVision(chat)) : undefined);
       }
       await Promise.all(inbox.chats().map(pick));
     } catch { if (!stop.signal.aborted) log("public_imessage_inbox_unavailable"); }

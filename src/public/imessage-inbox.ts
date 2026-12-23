@@ -10,8 +10,8 @@ import type { Waited } from "./limits.ts";
 
 /** `waited`: it was held before. */
 export interface InboxRow { id: number; work: PhotonWork; waited?: Waited }
-/** A message that stays in the inbox after its turn: held `until` then, or (absent) as it was. `failed`: every model failed on it. */
-export interface Kept { until?: number; failed?: boolean }
+/** A message that stays in the inbox after its turn: held `until` then, or (absent) as it was. `failed`: every model failed on it. `vision`: only a model that sees pictures can answer it. */
+export interface Kept { until?: number; failed?: boolean; vision?: boolean }
 
 const PRUNE_EVERY_MS = 10 * 60_000;
 
@@ -23,6 +23,7 @@ export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now
   if (!columns.includes("tries")) db.exec("ALTER TABLE photon_inbox ADD COLUMN tries INTEGER NOT NULL DEFAULT 0");
   // Held until then (0: it was, and may be answered now), and how often every model failed on it.
   if (!columns.includes("held_until")) db.exec("ALTER TABLE photon_inbox ADD COLUMN held_until INTEGER; ALTER TABLE photon_inbox ADD COLUMN fails INTEGER NOT NULL DEFAULT 0");
+  if (!columns.includes("vision")) db.exec("ALTER TABLE photon_inbox ADD COLUMN vision INTEGER NOT NULL DEFAULT 0");
   const OPEN = "claimed_at IS NULL AND COALESCE(held_until, 0) = 0", HELD = "claimed_at IS NULL AND held_until > 0";
   let pruned = -Infinity;
 
@@ -70,13 +71,15 @@ export function createPublicInbox(db: DatabaseSync, now: () => number = Date.now
     },
     /** These messages are settled (answered, refused or dropped). Call it inside the transaction that writes the answer, where there is one. */
     done(chat: string, ids: readonly number[]): void { each("DELETE FROM photon_inbox WHERE id = ? AND chat = ?", ids, chat); },
-    /** These messages stay: nobody could answer them, or they are to be read together with the ones held before them. */
+    /** These messages stay: nobody could answer them, or they are to be read together with the ones held before them. Their files were read and the process lives, so that is no try against them (E-1781). */
     keep(chat: string, ids: readonly number[], k: Kept): void {
-      const s = db.prepare("UPDATE photon_inbox SET claimed_at = NULL, held_until = COALESCE(?, held_until), fails = fails + ? WHERE id = ? AND chat = ?");
-      for (const id of ids) s.run(k.until === undefined ? null : Math.ceil(k.until), k.failed ? 1 : 0, id, chat);
+      const s = db.prepare("UPDATE photon_inbox SET claimed_at = NULL, tries = 0, held_until = COALESCE(?, held_until), fails = fails + ?, vision = MAX(vision, ?) WHERE id = ? AND chat = ?");
+      for (const id of ids) s.run(k.until === undefined ? null : Math.ceil(k.until), k.failed ? 1 : 0, k.vision ? 1 : 0, id, chat);
     },
     /** How many messages are held, of one chat or in all. */
     held(chat?: string): number { return Number(db.prepare(`SELECT COUNT(*) n FROM photon_inbox WHERE ${HELD} AND chat = COALESCE(?, chat)`).get(chat ?? null)!.n); },
+    /** Whether one of a chat's held messages waits for a model that sees pictures. */
+    needsVision(chat: string): boolean { return db.prepare(`SELECT 1 FROM photon_inbox WHERE ${HELD} AND chat = ? AND vision = 1`).get(chat) !== undefined; },
     /** Chats whose held messages are to be looked at now, the longest waiting first, with the time of their oldest one. */
     due(limit: number): { chat: string; since: number }[] {
       return db.prepare(`SELECT chat, MIN(received_at) since FROM photon_inbox WHERE ${HELD} GROUP BY chat HAVING MIN(held_until) <= ? ORDER BY since LIMIT ?`).all(now(), limit)

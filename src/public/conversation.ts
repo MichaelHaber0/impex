@@ -144,7 +144,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** `again`: nobody could answer and the caller keeps the message (`keep`): ask again then. `urgent`: the reply must be sent in any case. */
-export interface TurnResult { reply: string; limited?: string; again?: number; retryAt?: number; urgent?: boolean; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
+export interface TurnResult { reply: string; limited?: string; again?: number; vision?: boolean; retryAt?: number; urgent?: boolean; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
 
 export class PlatformChat {
   private readonly store: TenantStore;
@@ -357,11 +357,12 @@ export class PlatformChat {
   /**
    * For a message kept since `since` (E-1443): undefined when it is to be asked now, else when to look again. After an hour's
    * wait nobody is texted at night, on their own clock when that is known. When its day is over, the turn itself says so.
+   * `vision`: it has a picture, so a free model that cannot see one is no reason to ask (E-1781).
    */
-  notBefore(account: string, since: number): number | undefined {
+  notBefore(account: string, since: number, vision = false): number | undefined {
     const now = this.now(), zone = this.state?.zone(account);
     if (now - since >= KEPT_MS) return undefined;
-    const no = this.closed(account, this.store.tenant(account).isPrivate());
+    const no = this.closed(account, this.store.tenant(account).isPrivate(), vision);
     if (no) return askAgain(no.reason, { now, retryAt: no.retryAt });
     return zone && now - since > 3_600_000 ? untilMorning(now, zone) : undefined;
   }
@@ -424,12 +425,12 @@ export class PlatformChat {
       };
       /** Nobody could answer, and nothing was done: the person reads why, and what happens to the message. */
       const refuse = (reason: Refusal, retryAt?: number): TurnResult => {
-        const at = this.now();
+        const at = this.now(), vision = canSee && Boolean(o.attachments?.some((a) => a.kind === "image"));
         const again = o.keep ? askAgain(reason, { now: at, retryAt, waited: o.waited }) : undefined;
-        const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined });
+        const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined, vision });
         if (again === undefined) store("assistant", why); else if (mine !== undefined) t.dropMessage(mine);
         const help = o.waited && !o.waited.joined && again !== undefined ? "" : helpLine(text); // not again at every try
-        return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again }), ...(bg && retryAt !== undefined ? { retryAt } : {}) };
+        return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again, ...(vision ? { vision } : {}) }), ...(bg && retryAt !== undefined ? { retryAt } : {}) };
       };
       const canSee = this.gate.eligible(privateRequest).some((c) => c.vision && c.tools);
       // Writing down a voice note and looking at a picture use up the person's daily allowance: not for a message nobody can

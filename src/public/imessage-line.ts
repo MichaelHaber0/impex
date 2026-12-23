@@ -118,7 +118,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
         // A text nobody can answer now is kept and asked again (E-1443); on a call the person hears it at once instead.
         ...(input?.spoken ? {} : { keep: true }), ...(input?.waited ? { waited: input.waited } : {}) }));
     },
-    ready: (account, since) => platform.chat.notBefore(account, since),
+    ready: (account, since, vision) => platform.chat.notBefore(account, since, vision),
     intercept: async (account, text, _signal, on) => {
       const x = await abilities.intercept(account, text, on), conversation = x.reply && imessage.conversation(account);
       if (conversation) platform.store.tenant(account).addExchange(conversation, text, x.reply!.replace(/https:\/\/\S+\/call#\S+/g, "[a link that opens the call]"), o.now?.());

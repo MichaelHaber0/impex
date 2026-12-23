@@ -24,7 +24,7 @@ export type Script = (req: AdapterRequest, last: string) => Step | Promise<Step>
 export const wav = (mark = "") => { const pcm = Buffer.alloc(16_000 * 2); pcm.write(mark, 0, "utf8"); const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); return Buffer.concat([h, pcm]); };
 export const until = async (ok: () => boolean, what: string, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${what}`); };
 
-export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions } = {}) {
+export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[] } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "impex-parity-"));
   const key = o.key ?? randomBytes(32);
   const clock = { ahead: 0 };
@@ -37,7 +37,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     accounts, dataDir: dir, memoryLimit: 1e12, now,
     ...(o.web ? { webFetch: o.web } : {}),
     policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }, { provider: "cloudflare", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
-    candidates: [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
+    candidates: o.candidates ?? [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
     speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => (speech.heard++, audio.subarray(44, 60)).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",
       ...(o.speak === false ? {} : { synthesize: async (text: string) => { spokenTexts.push(text); if (speech.broken) throw new Error("no voice"); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } }) },
     providers: () => ({ async complete(req: AdapterRequest) {
@@ -49,13 +49,14 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   const secret = randomBytes(32);
   const sent: { to: string; type: string; text: string; parentMessageId?: string }[] = [];
   const uploads: { type: string; bytes: Buffer }[] = [];
-  const files = new Map<string, { name: string; type: string; bytes: Buffer }>();
+  const files = new Map<string, { name: string; type: string; bytes: Buffer }>(), downloads: string[] = [];
   let assignments = 0, ids = 0;
   const request = (async (resource: Request | string | URL, init?: RequestInit) => {
     const req = resource instanceof Request ? resource : new Request(resource, init), url = new URL(req.url);
     if (url.pathname.endsWith("/platforms/imessage/assignments") && req.method === "POST") return Response.json({ id: `pho_asg_${++assignments}`, projectId, platform: "imessage", handle: (await req.json() as { handle: string }).handle, assignedPhoneNumber: lineNumber }, { status: 201 });
     if (/\/assignments\//.test(url.pathname)) return Response.json({ id: url.pathname.split("/").at(-1), projectId, platform: "imessage", handle: alice, assignedPhoneNumber: lineNumber, releasedAt: new Date().toISOString() });
     const att = /\/attachments\/([\w-]+)(\/content)?$/.exec(url.pathname), f = att && files.get(att[1]!);
+    if (f && att[2]) downloads.push(att[1]!);
     if (f) return att[2] ? new Response(new Uint8Array(f.bytes), { headers: { "content-type": f.type } }) : Response.json({ id: att[1], filename: f.name, contentType: f.type, sizeBytes: f.bytes.length });
     if (url.pathname.endsWith("/attachments")) { uploads.push({ type: req.headers.get("content-type") ?? "", bytes: Buffer.from(await req.arrayBuffer()) }); return Response.json({ id: `pho_att_up${uploads.length}` }, { status: 201 }); }
     if (url.pathname.endsWith("/messages")) {
@@ -101,6 +102,6 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     return String(accounts.attach((db) => db.prepare("SELECT account FROM imessage_lines WHERE state = 'active' ORDER BY updated DESC, rowid DESC LIMIT 1").get()!.account));
   };
   const say = async (phone: string, words: string) => { const before = texts(phone).length; await text(phone, words); await until(() => { void line.imessageOs.kick(); return texts(phone).length > before; }, `an answer to: ${words}`); await settle(); return texts(phone).slice(before); };
-  return { dir, key, line, platform, accounts, asked, sent, log, uploads, files, spokenTexts, speech, send, text, texts, first, settle, pair, say, base, port, close, clock };
+  return { dir, key, line, platform, accounts, asked, sent, log, uploads, files, downloads, spokenTexts, speech, send, text, texts, first, settle, pair, say, base, port, close, clock };
 }
 export type S = Awaited<ReturnType<typeof setup>>;
