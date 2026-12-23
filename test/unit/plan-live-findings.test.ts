@@ -172,3 +172,13 @@ test("E-1474: a step whose product is the model's own words is backed by what wa
   const sent = claim([step("Translate the note and email it to Dana", "done", "translated and sent"), steps[1]!], [looked, wrote]);
   assert.match(sent.ok ? "" : sent.error, /^Step 1 cannot be marked done/);
 });
+
+test("E-1474: a plan asked for in the middle of a task is asked to hold what is already done", async () => {
+  const look = (id: string, show: number) => uses(id, "data_table", { file: "products.csv", show });
+  const { r } = await tableJob([look("a", 1), look("b", 2), look("c", 3), look("d", 4),
+    uses("e", "update_plan", { steps: [step("Read products.csv", "done", "4 rows x 4 columns"), step("Say what is in it", "done", "in the answer")] }), { reply: "Four products, one of them twice." }]);
+  const asked = r.messages.filter((m) => m.internal && m.role === "user").map((m) => m.text);
+  assert.equal(asked.length, 1, asked.join("\n"));
+  assert.match(asked[0]!, /update_plan .*already done.* with what its result showed.* steps left/);
+  assert.deepEqual(r.record.plan?.steps.map((s) => s.status), ["done", "done"]);
+});

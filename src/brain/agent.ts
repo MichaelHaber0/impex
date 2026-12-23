@@ -449,7 +449,7 @@ const PLAN_AFTER = 4; // tool steps allowed before a plan is asked for
 const progressText = (n: number) =>
   `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls since your last plan update. ` +
   "Call update_plan now with what you have learned, mark done steps with evidence, and take the next concrete action. Give your answer only when the plan's steps are done or you are blocked.";
-const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first with the steps left, then continue.";
+const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first: what is already done as done with what its result showed, then the steps left. Then continue.";
 
 function badArgs(input: unknown): string | undefined {
   if (input === undefined || input === null || isPlainObject(input)) return undefined;
