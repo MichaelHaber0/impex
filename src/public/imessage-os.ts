@@ -95,7 +95,7 @@ export interface TurnFile { name: string; mime: string; bytes: Buffer }
  * what is only for reading. `again`: no free model could answer (`limited` says why), nothing was done, and `reply` says so:
  * the message is kept and asked again then (E-1443).
  */
-export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string }; again?: number; limited?: string }
+export interface TurnAnswer { reply: string; files?: TurnFile[]; voice?: { note: TurnFile; words: string }; again?: number; limited?: string; urgent?: boolean }
 /**
  * What a turn gets besides the person's own words. `quoted` holds IMPEX's earlier messages this one is an inline reply
  * to, as context lines: they are NOT the person's words and must never authorize an action, name a recipient or count
@@ -141,7 +141,7 @@ const FLOOD_NOTE_MS = 10 * 60_000;
 const KEPT_NOTE_MS = 10 * 60_000, WAKES = 4;
 /** A turn that is still using its tools after this long says once what it is doing. */
 const PROGRESS_MS = 25_000;
-const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", read_page: "Still reading for this.", make_document: "I'm writing the document now." };
+const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", read_page: "Still reading up on this.", make_document: "I'm writing the document now." };
 const BUSY = "I'm still on your last message; I'll answer this one next. Send stop to cancel.";
 const NOTHING_RUNS = "Nothing is running. To disconnect IMPEX and delete your data here, text STOP in capitals.";
 const NO_ANSWER = "I couldn't answer that just now. Send it again in a minute.";
@@ -418,7 +418,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         answered = true;
         note({ t: "task", status: "waiting", ms: Math.round(now() - began) });
         // Said when there is something new to say it about, not at every try.
-        if (joined && now() - (keptNoted.get(chat) ?? -Infinity) >= KEPT_NOTE_MS) { keptNoted.set(chat, now()); await say(result.reply); }
+        if (result.urgent || (joined && now() - (keptNoted.get(chat) ?? -Infinity) >= KEPT_NOTE_MS)) { keptNoted.set(chat, now()); await say(result.reply); }
         return;
       }
       const turnMs = Math.round(now() - began);

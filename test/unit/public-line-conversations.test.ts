@@ -291,3 +291,20 @@ test("E-1450: a new person is asked once what they need: the first text says how
   await bare.pair(alice);
   assert.match(bare.first[0]!, /^You're connected to IMPEX\. Text me what you need: .*HELP.*STOP/);
 });
+
+// ---- E-1453: someone who may harm themselves, while no model is free ----
+
+test("E-1453: the help line is texted at once, also when \"all models are busy\" was said a moment ago", async (t) => {
+  const s = await setup(t, () => ({ text: "I'm here with you." }));
+  await s.pair(alice);
+  busyFor(s, 30);
+  assert.match((await s.say(alice, "hey")).join(), /^All of my free AI models are busy right now/);
+  assert.match((await s.say(alice, "i want to die")).join(), /^If you or someone you know .*988/);
+  await later(s, 31);
+  await until(() => s.texts(alice).some((x) => x.startsWith("I'm here with you.")), "the kept messages are answered");
+  assert.match(s.texts(alice).at(-1)!, /988/);
+  s.sent.length = 0;
+  await s.text(alice, "answer with a voice note please. i want to die");
+  await until(() => s.sent.some((m) => m.type === "voice") && s.texts(alice).length > 0, "a voice note, and its words");
+  assert.match(s.texts(alice).join(), /988/, "a number is for reading, not only for hearing");
+});

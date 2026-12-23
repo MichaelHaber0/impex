@@ -10,6 +10,7 @@ import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
 import type { Control } from "./control.ts";
 import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type SubmitResult } from "./feedback.ts";
 import { fileTools, TurnFiles, type TurnFile } from "./files.ts";
+import { helpLine, namesHelpLine } from "./help-line.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
 import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
@@ -86,7 +87,7 @@ const MAIL_SYSTEM = " The user has a private IMPEX mailbox: email_address, email
   + "Never invent a recipient: use only an address the user wrote, the sender being answered, or someone the user has emailed before; otherwise ask. Say plainly whether something was sent: it is sent only when email_send reports the provider accepted it.";
 const FEEDBACK_HINT = " The user's message may be a wish for something IMPEX cannot do yet: if so, call submit_feedback once with the wish in one plain sentence and say it was passed to Michael. If it is a task you can do now, just do it.";
 
-const NO_VISION = "I can't look at pictures right now: no free model that can see is available.";
+const NO_VISION = "I can't look at pictures right now. Tell me in words what it shows and I'll help.";
 /** The user is on the call page (ADR-0176): the answer is read aloud, so it is short plain speech. */
 const CALL_STYLE = "This is a live voice call and your answer will be read aloud. Reply in one to three short, warm, plain spoken sentences. No lists, markdown, links, emoji or file names. If the answer is long, give the gist and say you'll put the details in the chat.";
 const TEXT_PART = "Anything the user must read or tap (a link, an address, a list) goes at the very end, after a line that says only [text]: that part is texted to them, not spoken.";
@@ -131,8 +132,8 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** `again`: nobody could answer and the caller keeps the message (`keep`): ask again then. */
-export interface TurnResult { reply: string; limited?: string; again?: number; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
+/** `again`: nobody could answer and the caller keeps the message (`keep`): ask again then. `urgent`: the reply must be sent in any case. */
+export interface TurnResult { reply: string; limited?: string; again?: number; urgent?: boolean; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
 
 export class PlatformChat {
   private readonly store: TenantStore;
@@ -400,7 +401,8 @@ export class PlatformChat {
         const again = o.keep ? askAgain(reason, { now: at, retryAt, waited: o.waited }) : undefined;
         const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined });
         if (again === undefined) store("assistant", why); else if (mine !== undefined) t.dropMessage(mine);
-        return { reply: [why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again }) };
+        const help = o.waited && !o.waited.joined && again !== undefined ? "" : helpLine(text); // not again at every try
+        return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again }) };
       };
       const canSee = this.gate.eligible(privateRequest).some((c) => c.vision && c.tools);
       // Writing down a voice note and looking at a picture use up the person's daily allowance: not for a message nobody can
@@ -654,6 +656,8 @@ export class PlatformChat {
       if (previews.length) reply = [reply, ...previews].filter(Boolean).join("\n\n");
       if (this.phones && !bg) for (const c of unbackedClaims(reply, did)) reply = `${reply}\n\n${c}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
+      const help = bg ? "" : helpLine(text);
+      if (help && !namesHelpLine(reply)) reply = `${reply}\n\n${help}`;
       // The thanks is fixed text: said by the platform when it recorded the wish itself, or when the model passed one on and did not say so.
       const note = thanks();
       if (note && (wish.result && !/michael/i.test(reply))) reply = `${reply}\n\n${note}`;

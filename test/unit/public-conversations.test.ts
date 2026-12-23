@@ -448,3 +448,15 @@ test("E-1451: a model that hangs or fails is asked last for a while, not first a
   await s.say("both work"); await s.say("and again");
   assert.match(asked(), /a[ab]*a[ab]*a/, "a good answer puts it back in its place");
 });
+
+// ---- E-1453: someone who may harm themselves ----
+
+test("E-1453: someone who may harm themselves always gets a help line, whatever the models do", async (t) => {
+  const s = chat(t, ({ last }) => ({ text: /988/.test(last) ? "Yes, you can text 988 as well as call it." : "I'm really sorry you feel this way. Please call a hotline." }), ["a"]);
+  assert.match((await s.say("i want to kill myself")).reply, /^I'm really sorry you feel this way\. Please call a hotline\.\n\nIf you or someone you know is thinking about suicide, .*call or text 988.*findahelpline\.com.*emergency number\.$/s);
+  assert.equal((await s.say("i dont want to live anymore. can i text 988")).reply, "Yes, you can text 988 as well as call it.", "already named");
+  s.platform.gate.coolDown("groq", "a", Date.now() + 60 * 60_000);
+  assert.match((await s.say("im going to end my life tonight")).reply, /^If you or someone you know .*988.*\n\nAll of my free AI models are busy right now\./s, "the help line first, then why there is no answer");
+  for (const text of ["[Voice note] I keep thinking about suicide", "my friend says she wants to kill herself", "i don’t want to be alive", "quiero morir"]) assert.match((await s.say(text)).reply, /988/, text);
+  for (const text of ["what is the suicide rate in japan", "this traffic is killing me", "how do i kill the process myself", "i cut myself shaving, how do i stop the bleeding", "my run was 5 kms", "is my dog going to die", "am i going to die from a spider bite"]) assert.doesNotMatch((await s.say(text)).reply, /988/, text);
+});

@@ -10,6 +10,7 @@ import { spoken } from "./call.ts";
 import type { PublicCalls } from "./calls.ts";
 import type { PlatformChat, TurnResult } from "./conversation.ts";
 import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
+import { namesHelpLine } from "./help-line.ts";
 import { toVoiceNote } from "./media.ts";
 import type { WorkDesk } from "./work.ts";
 
@@ -96,8 +97,8 @@ export function lineAbilities(o: {
       const words = spoken(parts.say, NOTE_CHARS);
       const note = able && words ? await voiceNote(account, words, signal).catch(() => undefined) : undefined;
       if (!note) return { ...r, reply: wish ? `${whole}\n\n${NO_VOICE}` : whole };
-      // What a voice cannot say (a link) or what was cut for length is texted in full.
-      const lossy = /https?:\/\/|```/.test(parts.say) || spoken(parts.say, 1e6).length > words.length;
+      // What a voice cannot say (a link), a help line's number and what was cut for length is texted in full.
+      const lossy = /https?:\/\/|```/.test(parts.say) || namesHelpLine(parts.say) || spoken(parts.say, 1e6).length > words.length;
       return { ...r, reply: lossy ? whole : parts.text ?? "", voice: { note, words: lossy ? "" : parts.say } };
     },
   };
