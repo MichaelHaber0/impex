@@ -236,11 +236,14 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const stop = r.stopped ? ` Stopped: ${r.stopped === "disk" ? `the workspace went over its disk quota${r.rolledBack ? " (files put back as before the run)" : ""}` : r.stopped === "memory" ? "memory limit" : r.stopped === "timeout" ? "time limit" : r.stopped === "output" ? "too much output" : "cancelled"}.` : "";
       const verdict = i.kind === "test" ? testVerdict(r.stdout, ws.filesDir) : undefined;
       const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${verdict?.line ?? ""}${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
+      // Node's own words name a switch that nobody here can pass, and not the reason: the path is outside the project (E-1561).
+      const outside = /Use --allow-fs-(?:read|write) to manage permissions/.test(`${r.stdout}\n${r.stderr}`)
+        ? "The program asked for a file outside this workspace, which the sandbox never opens; no switch changes that. Give it a path relative to the workspace's own folder, where every program starts (for example data/test.json), not /tmp. os.tmpdir() is inside it too and is emptied after each run." : "";
       const evidence = `${verdict?.evidence ?? `exit ${r.exitCode}`} (${r.backend})`;
       if (i.kind === "test" && r.ok) ws.record("verified", `Tests pass: ${what}`, { evidence });
       else ws.record(r.ok ? "completed" : "failed", `${what}`, { evidence: `${evidence}${r.stopped ? `, stopped: ${r.stopped}` : ""}` });
       return {
-        text: [head, r.stdout && `stdout:\n${tail(r.stdout, 6000)}`, r.stderr && `stderr:\n${tail(r.stderr, 4000)}`].filter(Boolean).join("\n\n"),
+        text: [head, r.stdout && `stdout:\n${tail(r.stdout, 6000)}`, r.stderr && `stderr:\n${tail(r.stderr, 4000)}`, outside].filter(Boolean).join("\n\n"),
         failed: !r.ok,
       };
     },

@@ -99,6 +99,26 @@ test("E-1438: a run of many tests says first how many pass and which fail, whate
   assert.match(r.text.split("\n")[0]!, /^Ran tests \(all\) in the node-permission sandbox: exit 1 in [\d.]+ s\. 2 of 14 tests pass, 12 fail: case 3; case 4; .*case 10; and 4 more\./);
 });
 
+test("E-1561: a program that wants a file outside its project is told where it may read and write, not to pass a switch nobody can", async () => {
+  // Live, eight times in one goal: "Access to this API has been restricted. Use --allow-fs-write to manage permissions." for a path in /tmp.
+  const k = kit({ backends: [new NodePermissionBackend()] });
+  const ws = idIn((await k.call("workspace_open", { title: "Paths" })).text);
+  const outside = path.join(os.tmpdir(), `impex-outside-${process.pid}.csv`);
+  await k.call("workspace_write", { workspace: ws, path: "app/save.cjs", content: `const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const to = process.argv[2] === "tmpdir" ? path.join(os.tmpdir(), "x.csv") : process.argv[2];
+try { fs.writeFileSync(to, "a,b"); console.log("saved", fs.readFileSync(to, "utf8")); } catch (e) { console.log("ERROR:", e.message); }
+if (process.argv[3]) throw new Error("something else");` });
+  const run = async (...args: string[]) => (await k.call("workspace_run", { workspace: ws, kind: "node", entry: "app/save.cjs", args })).text;
+  const refused = await run(outside);
+  assert.match(refused, /outside this workspace[\s\S]*relative to the workspace's own folder[\s\S]*os\.tmpdir\(\)/); // caught by the program, exit 0: said all the same
+  assert.equal(fs.existsSync(outside), false);
+  // Both ways that it names work, and a run without a refused file says nothing about files.
+  for (const text of [await run("app/out.csv"), await run("tmpdir"), await run("app/out.csv", "fail")]) {
+    assert.match(text, /saved a,b/);
+    assert.doesNotMatch(text, /outside this workspace/);
+  }
+});
+
 test("Test D: Excel, Word, PowerPoint and PDF files are made and open as their applications expect", async () => {
   const k = kit();
   const ws = idIn((await k.call("workspace_open", { title: "Quarterly pack" })).text);
