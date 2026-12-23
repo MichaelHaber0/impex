@@ -199,7 +199,7 @@ export function misspelledRecipient(input: unknown, userText: string, said: read
   const instead = insteadOf(his, [[...userText.matchAll(FOR_WHOM)].flatMap((m) => [m[1]!, m[2] ?? ""]).join(" ")]);
   for (const { name, words } of names) {
     const word = instead(words);
-    if (word) return `Michael wrote "${word}", and this goes to ${name}. Is that who he means?`;
+    if (word) return `Michael wrote "${word}", and this goes to ${name}. Is that the right person?`;
   }
   return undefined;
 }

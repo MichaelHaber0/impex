@@ -10,7 +10,7 @@ import { formatError } from "../cli/commands.ts";
 import { plainFailure } from "../models/errors.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
-import { almostAnswers, answersWithMore, approvalQuestion, yesOrNo } from "../shared/approval.ts";
+import { almostAnswers, answersWithMore, approvalQuestion, asText, yesOrNo } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
@@ -740,7 +740,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         const verb = desk[1]!.toLowerCase();
         if (verb === "approvals") {
           void send(chat, pending.length
-            ? `Waiting for your answer:\n${pending.map((p, i) => `${i + 1}. ${p.tool}${p.context ? ` (${p.context})` : ""}: ${p.reason}`).join("\n")}\nReply /approve 1 or /deny 1 (or "all").`
+            ? `Waiting for your answer:\n\n${pending.map((p, i) => `${i + 1}. ${asText(p.say)}`).join("\n\n")}\n\nReply /approve 1 or /deny 1 (or "all").`
             : "Nothing is waiting for you.");
           return;
         }

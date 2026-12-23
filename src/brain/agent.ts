@@ -60,6 +60,10 @@ export interface ApprovalRequest {
   input: unknown;
   risk: Risk;
   reason: string;
+  /** What the tool says it does, for the words of the question. */
+  about?: string;
+  /** What this is for when he is not in the conversation that asks: a scheduled task, a goal. */
+  context?: string;
   /**
    * Set by whoever asked when the action was not approved and Michael did not say no either: nobody answered in time, or he
    * wrote something else, which then goes on as a message of its own (E-1526, E-1527).
@@ -1667,7 +1671,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
-            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason };
+            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description };
             approved = await opts.approve(question);
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
             if (!approved) unanswered = question.unanswered;

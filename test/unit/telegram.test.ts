@@ -76,7 +76,7 @@ test("consequential actions ask in the chat; 'yes' approves", async () => {
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "send mom a note" }], [{ chat: ME, text: "Yes" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
   assert.equal(sentNotes(), 1);
-  assert.match(sent[0]?.text ?? "", /IMPEX wants to run send_note.*"to":"mom".*Reply yes or no/s);
+  assert.match(sent[0]?.text ?? "", /^OK to use "send note"\?.*\nTo: mom\n\nReply yes or no\.$/s);
   assert.equal(sent.at(-1)?.text, "Sent.");
 });
 

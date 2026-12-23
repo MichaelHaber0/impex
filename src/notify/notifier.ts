@@ -172,6 +172,7 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     async ask(req, context) {
       const c = ordered().find((x) => x.ask);
       if (!c?.ask) { req.unanswered = "silence"; return false; }
+      req.context ??= context; // he is not in the conversation that asks: the question says what it is for
       try {
         return await c.ask(req, context);
       } catch (e) {

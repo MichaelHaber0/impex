@@ -512,7 +512,10 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       deliver: async (job, text) => {
         if (!reminderText(job) && (job.chatId !== undefined || process.env.IMPEX_SCHEDULE_TO_TELEGRAM === "on")) await send(job.chatId ?? defaultChat, text);
       },
-      approve: (job, req) => hub.askApproval(job.chatId ?? defaultChat, req),
+      approve: (job, req) => {
+        req.context ??= `the scheduled task "${job.objective.replace(/\s+/g, " ").slice(0, 60)}"`;
+        return hub.askApproval(job.chatId ?? defaultChat, req);
+      },
     })
       .catch((e) => logErr("schedule_run_failed", e))
       .finally(() => (scheduleRun = undefined));

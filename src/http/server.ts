@@ -937,7 +937,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const previous = locks.get(sessionId) ?? Promise.resolve();
         const run: Promise<Reply> = previous.catch(() => {}).then(() => {
           const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
-          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, approve: (r) => app.askMichael(r, "you asked by Siri") });
+          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, approve: (r) => app.askMichael(r, "what you asked by Siri") });
         });
         locks.set(sessionId, run);
         void run.catch(() => {}).finally(() => {

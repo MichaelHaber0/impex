@@ -3,6 +3,7 @@
 // here too, so the window shows every open question. Silence, or the asking task ending, declines.
 import { randomUUID } from "node:crypto";
 import type { ApprovalRequest } from "../brain/agent.ts";
+import { questionOf, type Question } from "../shared/approval.ts";
 
 export interface PendingApproval {
   id: string;
@@ -11,6 +12,10 @@ export interface PendingApproval {
   risk: string;
   reason: string;
   input: unknown;
+  /** The question in plain words, with everything the call carries (E-1536). */
+  say: Question;
+  /** What the tool says it does, for a server that asks him on. */
+  about?: string;
   /** What the question belongs to when it is not the conversation on screen, e.g. a goal's title. */
   context?: string;
   createdAt: string;
@@ -52,7 +57,8 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
       timer.unref?.();
       o.signal?.addEventListener("abort", onAbort, { once: true });
       const entry: PendingApproval = {
-        id, session, tool: req.tool, risk: req.risk, reason: req.reason, input: req.input,
+        id, session, tool: req.tool, risk: req.risk, reason: req.reason, input: req.input, say: questionOf(o.context ? { ...req, context: o.context } : req),
+        ...(req.about ? { about: req.about } : {}),
         ...(o.context ? { context: o.context } : {}),
         createdAt: new Date(now()).toISOString(),
       };

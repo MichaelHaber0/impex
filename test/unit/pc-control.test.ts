@@ -209,7 +209,7 @@ test("a question the PC asks goes to the phone, and the PC gets his answer", asy
   });
   const out = await tool.run({ task: "delete a.txt from my desktop" }, ctx());
   assert.match(text(out), /finished/);
-  assert.deepEqual(asked, [{ tool: "delete_file on your PC", ctx: "your PC" }], "only this job's question, once");
+  assert.deepEqual(asked, [{ tool: "delete_file on your PC", ctx: 'the job on your PC: "delete a.txt from my desktop"' }], "only this job's question, once");
   assert.deepEqual(pc.bodies["POST /v1/approvals"], [{ id: "ap1", approve: true }]);
   assert.deepEqual(control.recent(1)[0]!.approvals, { asked: 1, approved: 1 });
 });

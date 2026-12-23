@@ -1002,15 +1002,16 @@ form.addEventListener("drop", (e) => { e.preventDefault(); form.classList.remove
 // ---------------------------------------------------------------- approvals, proposals, inbox
 function approvalCard(p) {
   const card = el("div", "card ask");
-  card.appendChild(el("h4", "", "IMPEX wants to run " + p.tool));
-  card.appendChild(el("p", "why", (p.context ? "For " + p.context + ". " : "") + p.reason));
-  card.appendChild(el("pre", "", JSON.stringify(p.input, null, 2)));
+  card.appendChild(el("h4", "", p.say.head));
+  if (p.say.why) card.appendChild(el("p", "why", p.say.why));
+  if (p.say.details) card.appendChild(el("pre", "", p.say.details));
+  if (p.say.context) card.appendChild(el("p", "why", p.say.context));
   const row = el("div", "row");
   const answer = async (approve, extra, said) => {
     row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
     try { await api("/v1/approvals", { id: p.id, approve, ...extra }); } catch { /* already answered or timed out */ }
     S.cards.delete(p.id);
-    card.replaceChildren(el("div", "why", said + " " + p.tool));
+    card.replaceChildren(el("div", "why", said));
     setTimeout(() => card.remove(), 2600);
   };
   const add = (label, cls, fn) => {
@@ -1019,10 +1020,10 @@ function approvalCard(p) {
     b.onclick = fn;
     row.appendChild(b);
   };
-  add("Allow", "go", () => answer(true, {}, "Allowed"));
-  add("Always allow " + p.tool + " in this task", "", () => answer(true, { remember: true }, "Allowed for this task:"));
-  add("Allow everything in this task", "", () => answer(true, { all: true }, "Allowed everything in this task, starting with"));
-  add("Deny", "no", () => answer(false, {}, "Denied"));
+  add("Allow", "go", () => answer(true, {}, "Allowed."));
+  add("Always allow this kind of step in this task", "", () => answer(true, { remember: true }, "Allowed, and every step of this kind in this task."));
+  add("Allow everything in this task", "", () => answer(true, { all: true }, "Allowed, with everything else in this task."));
+  add("Deny", "no", () => answer(false, {}, "Denied."));
   card.appendChild(row);
   showHello(false);
   msgs.appendChild(card);

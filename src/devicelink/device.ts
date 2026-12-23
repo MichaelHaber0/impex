@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ApprovalRequest, Reply, Session } from "../orchestrator.ts";
-import { approvalQuestion } from "../shared/approval.ts";
+import { asText, questionOf } from "../shared/approval.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 
 /** What the installer's consent screen wrote (`device.json` in the app folder). */
@@ -113,8 +113,8 @@ export function askScript(title: string, question: string): string {
 
 /** Clips an approval to what fits a dialog; the request's own text is data shown to the person, never run. */
 export function approvalText(req: ApprovalRequest, name: string): string {
-  const q = approvalQuestion(req).replace(/\bMichael\b/g, name).replace(/Reply yes or no\.?/i, "").trim();
-  return `${q.length > 900 ? `${q.slice(0, 900)}…` : q}\n\nIMPEX asks because this was requested by iMessage. Allow it?`;
+  const q = asText(questionOf(req, 500));
+  return `${q.length > 900 ? `${q.slice(0, 900).toWellFormed()}… (there is more that does not fit here)` : q}\n\nIMPEX asks because this was requested by iMessage, ${name}. Allow it?`;
 }
 
 export interface DeviceRunnerOptions {

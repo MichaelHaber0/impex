@@ -41,6 +41,7 @@ import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
+import { whatFor } from "./shared/approval.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
@@ -800,7 +801,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
     if (notifier.canAsk()) return notifier.ask(req, context);
     // No phone channel can ask: the question waits in the chat window, and a notification says so.
-    void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
+    void notifier.deliver(`${whatFor(req)} This is for ${context}. Open the IMPEX window to answer.`, { title: "IMPEX needs your yes or no" });
     return approvals.ask("background", req, { context });
   };
   // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.

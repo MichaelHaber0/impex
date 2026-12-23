@@ -119,7 +119,7 @@ function answerApprovals(g: ReturnType<typeof setup>, text: string, over: Partia
     if (/Reply yes or no/.test(m.body)) g.inbox.unshift(mail({ id: `yes${++n}`, subject: "Re: Math", text: `${text}
 
 On Mon, 9 Nov 2026 at 09:00, IMPEX <${ME}> wrote:
-> IMPEX wants to run...`, ...over }));
+> OK to send this email...`, ...over }));
     return r;
   };
 }
@@ -130,8 +130,7 @@ test("over email, a consequential action asks in the thread; 'yes' runs it", asy
   answerApprovals(g, "Yes");
   assert.equal(await g.channel.pollOnce(), 1);
   const [ask, toBob, final] = g.calls.sent;
-  assert.match(ask?.body ?? "", /^IMPEX wants to run email_send \(consequential\):/);
-  assert.match(ask?.body ?? "", /Reply yes or no/);
+  assert.match(ask?.body ?? "", /^OK to send this email to bob@x\.com\?\n\nSubject: .*\n\nReply yes or no\.$/s);
   assert.equal(ask?.to, ME);
   assert.equal(ask?.replyTo?.threadId, "th1");
   assert.equal(toBob?.to, "bob@x.com");

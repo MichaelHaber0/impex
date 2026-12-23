@@ -30,12 +30,12 @@ test("two approvals in one chat are asked one at a time and each gets its own an
   const second = hub.askApproval(1, req("second_tool"));
   await tick();
   assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /first_tool/);
+  assert.match(sent[0]!, /first tool/);
   hub.onMessage(1, "yes");
   assert.equal(await first, true);
   await tick();
   assert.equal(sent.length, 2);
-  assert.match(sent[1]!, /second_tool/);
+  assert.match(sent[1]!, /second tool/);
   hub.onMessage(1, "no");
   assert.equal(await second, false);
 });
@@ -46,7 +46,7 @@ test("an approval that times out does not swallow the answer to the next one", a
   const second = hub.askApproval(1, req("second_tool"));
   assert.equal(await first, false); // silence
   await tick();
-  assert.match(sent[1]!, /second_tool/);
+  assert.match(sent[1]!, /second tool/);
   hub.onMessage(1, "yes");
   assert.equal(await second, true);
 });
