@@ -745,6 +745,70 @@ test("E-1463: a result that shows more than the call said stays private: an answ
   }
 });
 
+test("E-1477: a held read names the part of the request that still runs, so the mail he dictated goes out", async () => {
+  // Seen live: "Email Bob that our meeting moves" looked at the calendar and the mailbox first, was told to stop, and sent nothing.
+  for (const [words, steps, named] of [
+    [SAID, [toolCall("a", "email_search", { query: "to:bob@example.com" }), toolCall("b", "email_send", BOB)], true],
+    ["Which of my emails need an answer from me today?", [toolCall("a", "email_search", { query: "is:unread" })], false],
+  ] as const) {
+    const box = fakeGmail();
+    const gemini = new FakeProvider("gemini", [...steps, { reply: "That is what I could do." }]);
+    const { app } = testApp({}, { IMPEX_AUTONOMY: "auto" }, { gmail: box.gmail, adapters: [gemini] });
+    try {
+      const session = app.orchestrator.createSession();
+      await app.orchestrator.handle(session, words);
+      const held = session.messages.find((m) => m.role === "tool")!.text;
+      assert.match(held, /^Not run: No model that keeps your business data private/);
+      assert.equal(/email_send/.test(held), named, "sending is named only when he gave an address");
+      assert.match(held, /Do the rest of his request if it needs none of this data/);
+      assert.doesNotMatch(held, /and stop\b/);
+      assert.equal(box.calls.sent.length, named ? 1 : 0);
+    } finally {
+      app.close();
+    }
+  }
+});
+
+test("E-1477: somebody new he tells it about is saved, and a name nobody has is looked up, where no model keeps business data private; a contact that is there is not shown", async () => {
+  const gemini = new FakeProvider("gemini", [
+    toolCall("a", "contact_save", { name: "Dana Fox", phones: ["555-0142"], role: "accountant" }), { reply: "Saved." },
+    toolCall("b", "contact_find", { query: "Bob Stone" }), { reply: "I have nobody by that name." },
+    toolCall("c", "contact_save", { name: "Dana Fox", role: "lawyer" }), { reply: "I could not change it." },
+    toolCall("d", "contact_find", { query: "Dana" }), { reply: "I could not look." },
+  ]);
+  const { app } = testApp({}, { IMPEX_AUTONOMY: "auto" }, { adapters: [gemini] });
+  try {
+    const answers: Array<{ text: string; privateData?: boolean }> = [];
+    for (const words of ["Remember that my accountant is Dana Fox and her phone number is 555-0142.", "What is Bob Stone's number?", "Dana Fox is my lawyer now.", "What is Dana's number?"]) {
+      const session = app.orchestrator.createSession();
+      await app.orchestrator.handle(session, words);
+      answers.push(session.messages.find((m) => m.role === "tool")!);
+    }
+    assert.match(answers[0]!.text, /^Added:\n\[c_\w+\] Dana Fox \(person, accountant\)/);
+    assert.match(answers[1]!.text, /^No contact matches "Bob Stone"/);
+    for (const held of answers.slice(2)) assert.match(held.text, /^Not run: No model that keeps your business data private/);
+    assert.deepEqual(answers.map((a) => a.privateData === true), [false, false, false, false]);
+    assert.equal(gemini.calls.length, 8, "nothing private was shown, so the same model goes on");
+  } finally {
+    app.close();
+  }
+});
+
+test("E-1477: a contact that is shown keeps the task on models that do not train on it, a new one does not", async () => {
+  const { app, gemini, groq } = testApp({
+    gemini: [toolCall("a", "contact_save", { name: "Dana Fox", phones: ["555-0142"] }), toolCall("b", "contact_find", { query: "Dana Fox" })],
+    groq: [{ reply: "Dana Fox: 555-0142." }],
+  }, { IMPEX_AUTONOMY: "auto" });
+  try {
+    const session = app.orchestrator.createSession();
+    await app.orchestrator.handle(session, "Add Dana Fox, 555-0142, to my contacts and show me the entry.");
+    assert.deepEqual(session.messages.filter((m) => m.role === "tool").map((m) => m.privateData === true), [false, true]);
+    assert.deepEqual([gemini.calls.length, groq.calls.length], [2, 1]);
+  } finally {
+    app.close();
+  }
+});
+
 test("E-1463: a tool that cannot say whether a call is private counts as private", () => {
   const tool = { ...mailbox, privateFor: () => { throw new Error("no idea"); } } as Tool<Record<string, never>>;
   assert.equal(resultIsPrivate(tool, {}), true);

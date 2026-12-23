@@ -19,6 +19,7 @@ const output = z.object({
   artifact: z.object({ name: z.string(), path: z.string() }).optional().describe("A file the tool made."),
   images: z.array(z.object({ mediaType: z.string().regex(/^image\//), data: z.string() })).optional().describe("Pictures for the model to look at."),
   failed: z.boolean().optional().describe("The tool ran but what it was asked to do did not happen."),
+  private: z.boolean().optional().describe("Whether this very result shows private data; left out, the tool's own mark decides."),
 });
 
 /** The JSON Schema of a tool's structured output (a plain string is the same as `{ text }`). */
@@ -39,7 +40,7 @@ export const NO_OUTPUT = "(the tool returned no output)";
  * empty (a blank reads as a result to a model, and some providers refuse an empty tool message). Anything else throws
  * `MalformedOutput`, naming the tool and the first thing that is wrong.
  */
-export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; links?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean } {
+export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; links?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean; private?: boolean } {
   if (typeof value === "string") return { text: value === "" ? NO_OUTPUT : value };
   const parsed = output.safeParse(value);
   if (!parsed.success) {

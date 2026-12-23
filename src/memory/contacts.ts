@@ -51,6 +51,8 @@ export interface ContactStore {
   /** By id, email, or name (exact, then partial). */
   resolve(who: string): Contact | undefined;
   find(query: string, limit?: number): Contact[];
+  /** The contact `upsert` would change: one with an address of these, else one of this name and kind. */
+  match(input: Pick<ContactInput, "name" | "kind" | "emails">): Contact | undefined;
   upsert(input: ContactInput): { contact: Contact; created: boolean };
   note(id: string, text: string, contact?: { how: string; about: string }, outside?: boolean): Contact;
   link(a: string, b: string, relation: string): void;
@@ -104,10 +106,13 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       };
       return contacts.map((c) => [c, score(c)] as const).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1] || b[0].updatedAt.localeCompare(a[0].updatedAt)).slice(0, limit).map(([c]) => c);
     },
+    match(i) {
+      return (i.emails ?? []).map((e) => contacts.find((c) => c.emails.some((x) => low(x) === low(e)))).find(Boolean)
+        ?? contacts.find((c) => low(c.name) === low(i.name) && c.kind === (i.kind ?? "person"));
+    },
     upsert(i) {
       const kind = i.kind ?? "person";
-      const existing = (i.emails ?? []).map((e) => contacts.find((c) => c.emails.some((x) => low(x) === low(e)))).find(Boolean)
-        ?? contacts.find((c) => low(c.name) === low(i.name) && c.kind === kind);
+      const existing = store.match(i);
       const c: Contact = existing ?? { id: `c_${randomBytes(4).toString("hex")}`, name: i.name.trim(), kind, emails: [], phones: [], tags: [], notes: [], links: [], createdAt: stamp(), updatedAt: stamp() };
       c.name = i.name.trim() || c.name;
       const given = uniq(i.emails ?? []);
@@ -178,7 +183,8 @@ export function describeContact(c: Contact, all: Contact[]): string {
 }
 
 export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  // Who Michael deals with is his private data (S-02): every contact result keeps the task on providers that do not train on it.
+  // Who Michael deals with is his private data (S-02): a contact that is shown keeps the task on providers that do not train
+  // on it. Somebody new he dictates, or a name nobody has, shows nothing the call did not say (E-1477).
   const who = z.string().min(1).max(200).describe("An id like c_1a2b3c4d, an email, or a name.");
   const must = (w: string) => { const c = store.resolve(w); if (!c) throw new Error(`No contact matches "${w}". Use contact_find, or contact_save to add them.`); return c; };
 
@@ -198,13 +204,14 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     risk: "reversible",
     group: CONTACTS_GROUP,
     privateOutput: true,
+    privateFor: (i) => store.match(i) !== undefined,
     input: saveInput,
     async run(i, ctx) {
       // A mark from outside text goes only when his own words in this task give the address (review 2026-12-16).
       const origin = currentTaskOrigin();
       const confirmed = origin ? (i.emails ?? []).filter((e) => origin.said.some((t) => t.toLowerCase().includes(e.trim().toLowerCase()))) : undefined;
       const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}) });
-      return `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`;
+      return { text: `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`, private: !created };
     },
   };
 
@@ -215,11 +222,12 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     risk: "read_only",
     group: CONTACTS_GROUP,
     privateOutput: true,
+    privateFor: ({ query }) => store.find(query, 1).length > 0,
     input: findInput,
     async run({ query }) {
       const all = store.list();
       const hits = store.find(query, 8);
-      return hits.length ? hits.map((c) => describeContact(c, all)).join("\n\n") : `No contact matches "${query}" (${all.length} contacts saved).`;
+      return hits.length ? { text: hits.map((c) => describeContact(c, all)).join("\n\n"), private: true } : { text: `No contact matches "${query}" (${all.length} contacts saved).`, private: false };
     },
   };
 

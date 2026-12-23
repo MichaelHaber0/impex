@@ -1631,7 +1631,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Mail, contacts, customer records (S-02): this task's model calls from now on go only to providers that keep them private.
         // A result made while the task holds them is private too: a sub-agent's report can carry mail it read itself, and only
         // this message is saved in the conversation.
-        const privateResult = ran && (resultIsPrivate(tool, valid.ok ? valid.input : call.input) || taskHoldsPrivate());
+        const privateResult = ran && ((result.private ?? resultIsPrivate(tool, valid.ok ? valid.input : call.input)) || taskHoldsPrivate());
         if (privateResult) holdPrivate();
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         if (!result.isError) for (const u of result.links ?? []) shownLinks.add(u);

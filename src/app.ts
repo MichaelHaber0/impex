@@ -81,7 +81,7 @@ import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
-import { withPlaybookHolds } from "./playbooks/gate.ts";
+import { withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
 import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from "./models/private-routes.ts";
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
@@ -1072,7 +1072,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // them private can answer: it used to read them, hold them, and only then find no model to think with (E-610).
   const gate = withPrivateRouteHold(
     withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads),
-    { isPrivateTool: (name, input) => resultIsPrivate(tools.get(name), input), report: () => privateReport() },
+    {
+      isPrivateTool: (name, input) => resultIsPrivate(tools.get(name), input), report: () => privateReport(),
+      // A mail he dictates is not private (E-1463): only when his own words give an address, and only with a mailbox.
+      stillRuns: () => {
+        const origin = currentTaskOrigin();
+        return origin && tools.get("email_send") && /[^\s@<>"]@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/i.test(wordsOf(origin))
+          ? "A new mail to the address he wrote, with what he said, needs none of it: email_send sends it (email_draft for a draft)." : undefined;
+      },
+    },
   );
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
