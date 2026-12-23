@@ -147,6 +147,8 @@ export interface ToolOutput {
   /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
    *  stopped early). The text still goes to the model; the step is recorded as failed, not as a success (audit P1). */
   failed?: boolean;
+  /** The text shows lines of a file written after outside text was read, though the call itself names no such place (E-1518): taints the task. */
+  outside?: boolean;
 }
 
 export interface ToolResult {
@@ -162,6 +164,7 @@ export interface ToolResult {
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
+  outside?: boolean;
 }
 
 export interface ToolGroup {
@@ -582,7 +585,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.outside ? { outside: true } : {}) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

@@ -297,8 +297,18 @@ export function documentPlace(o: PlaceOptions, file: string): { ok: true; inWork
   return { ok: false, why: `Files are saved in ${where}, not ${file}. Save it there, then send, attach or publish it.` };
 }
 
-/** A document that does not exist yet, in IMPEX's own workspace (E-1284): the only file a tainted task saves on auto without asking. */
+/** What makes a folder a site or a program: a file added to it goes online, or runs, with the rest. */
+const PROJECT = ["index.html", ".git", "package.json", "pyproject.toml", "requirements.txt", "setup.py", "Cargo.toml", "go.mod", "CMakeLists.txt", "Makefile"];
+function inProject(workspace: string, file: string): boolean {
+  for (let d = path.dirname(path.resolve(file)); within(workspace, d) && !within(d, workspace); d = path.dirname(d)) if (PROJECT.some((f) => fs.existsSync(path.join(d, f)))) return true;
+  return false;
+}
+
+/**
+ * A document that does not exist yet, in IMPEX's own workspace (E-1284): the only file a tainted task saves on auto without
+ * asking. Not inside a finished site or a program there (E-1519): nobody would notice a page added to it before it is public.
+ */
 export function newInWorkspace(o: PlaceOptions, file: string): boolean {
   const place = documentPlace(o, file);
-  return place.ok && place.inWorkspace && !fs.existsSync(file);
+  return place.ok && place.inWorkspace && !fs.existsSync(file) && !inProject(o.workspace, file);
 }

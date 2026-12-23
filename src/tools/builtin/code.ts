@@ -7,7 +7,7 @@
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
-import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
+import { carriesOutsideText, commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
 import { isSafetyCode, runGuarded } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -405,6 +405,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const hitFiles: string[] = [];
       let hits = 0;
       let more = false;
+      let outside = false;
       outer: for (const f of files) {
         const text = readText(f.abs);
         if (text === undefined) continue;
@@ -420,6 +421,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
           hits++;
           inFile++;
           if (i.files_only) continue;
+          outside ||= inFile === 1 && carriesOutsideText(f.abs);
           for (let k = Math.max(0, n - ctx); k < n; k++) out.push(`${f.rel}-${k + 1}- ${lines[k]!.trimEnd().slice(0, 220)}`);
           out.push(`${f.rel}:${n + 1}: ${line.trim().slice(0, 220)}`);
           for (let k = n + 1; k <= Math.min(lines.length - 1, n + ctx); k++) out.push(`${f.rel}-${k + 1}- ${lines[k]!.trimEnd().slice(0, 220)}`);
@@ -430,7 +432,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if (hits === 0) return `No match for ${JSON.stringify(i.pattern)} in ${root} (${files.length} files searched${i.glob ? `, glob ${i.glob}` : ""}). Try a shorter pattern, ignore_case, or another folder.`;
       const head = `${hits}${more ? "+" : ""} match${hits === 1 ? "" : "es"} in ${hitFiles.length} file${hitFiles.length === 1 ? "" : "s"} under ${root}:`;
       const tail = [more ? `[More matches exist: narrow the pattern, add a glob, or raise max_results.]` : "", capped ? `[Only the first ${MAX_FILES} files were searched: give a narrower path.]` : ""].filter(Boolean);
-      return [head, ...(i.files_only ? hitFiles : out), ...tail].join("\n");
+      return { text: [head, ...(i.files_only ? hitFiles : out), ...tail].join("\n"), ...(outside ? { outside } : {}) };
     },
   };
 

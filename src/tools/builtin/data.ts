@@ -147,6 +147,11 @@ export function writeXlsx(t: Table, sheetName = "Sheet1"): Buffer {
   ]);
 }
 
+// A cell that a spreadsheet would run (`=...`, or `+`, `-`, `@` with a function or a program behind it) is saved as text, with an
+// apostrophe in front, which reading the file takes away again (E-1519). Numbers, phone numbers, @names and "- words" stay as they are.
+const isFormula = (s: string): boolean => /^\s*=/.test(s) || (/^\s*[+\-@]/.test(s) && /\||[a-z][\w.]{0,40}\s{0,3}\(/i.test(s));
+const fromCsvCell = (s: string): string => (s.startsWith("'") && isFormula(s.slice(1)) ? s.slice(1) : s);
+
 /** CSV/TSV with quotes, as Excel and Google Sheets write it; the separator is guessed from the first line. */
 export function parseCsv(text: string): Cell[][] {
   const s = text.replace(/^﻿/, "");
@@ -154,7 +159,7 @@ export function parseCsv(text: string): Cell[][] {
   const sep = [",", ";", "\t", "|"].map((c) => [c, first.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
   const rows: Cell[][] = [];
   let row: Cell[] = [], field = "", quoted = false, wasQuoted = false;
-  const push = () => { row.push(wasQuoted ? field : value(field)); field = ""; wasQuoted = false; };
+  const push = () => { const text = fromCsvCell(field); row.push(wasQuoted ? text : value(text)); field = ""; wasQuoted = false; };
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
     if (quoted) {
@@ -170,7 +175,7 @@ export function parseCsv(text: string): Cell[][] {
 }
 
 export function toCsv(t: Table): string {
-  const q = (v: Cell) => { if (v === null) return ""; const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const q = (v: Cell) => { if (v === null) return ""; const s = `${typeof v === "string" && isFormula(v) ? "'" : ""}${v}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [t.columns, ...t.rows].map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
 

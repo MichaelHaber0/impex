@@ -17,4 +17,17 @@ tell a model what to write, and a later task read the saved file as the owner's 
 
 ## Limits
 `write_file`, `edit_file` and shell redirection do not leave the mark (on `auto` they still ask after outside text); a copy
-made by a shell command loses it, and a wildcard (`cat *.html`) does not match a name. Mocked tests only.
+made by a shell command loses it. Mocked tests only.
+
+## Addendum (2026-12-23, security review: E-1518, E-1519)
+- The mark is seen where the call names no marked file: `code_search` over a folder counts as outside text when it prints a line of
+  one (`ToolOutput.outside`), and so does a command that reaches one by a wildcard or reads its folder whole (`grep -r`, `rg`,
+  `Get-ChildItem -Recurse | ...`). Lists of names, and searches that show only his own files, do not. A name alone does not count when
+  another file is there under it (`index.html` in another folder).
+- The files of a project (`workspace_write`, `_edit`, `_make`, `_run`, `site_build`) never asked and left no mark at all: they do now,
+  through a move, a restored checkpoint, `workspace_deliver` and a packaged site (its staged copy is marked as one folder). A clean task
+  that writes the file anew clears it.
+- A new document inside a finished site or a program (a folder below the workspace with `index.html`, `package.json`, ...) asks again:
+  it would go online, or run, with the rest.
+- A CSV cell that a spreadsheet would run is saved as text (an apostrophe, taken away when the file is read).
+- Left open: what a task writes about its work for the next one (a goal's notes, `workspace_progress`) carries no mark.

@@ -1622,7 +1622,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }
-        const untrusted = ran && tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)));
+        const untrusted = ran && (result.outside === true || (tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)))));
         if (untrusted) {
           tainted = true;
           record.tainted = true;

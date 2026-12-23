@@ -8,6 +8,7 @@ import { z } from "zod";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { storeArtifact } from "../tools/builtin/artifacts.ts";
+import { noteWritten } from "../tools/builtin/trust.ts";
 import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, MIME, readZip, validateFile } from "./artifacts.ts";
 import { CapabilityRegistry, explainNoChoice } from "./capabilities.ts";
 import { cleanRelative } from "./paths.ts";
@@ -149,8 +150,10 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, content: z.string().max(1_000_000), worker }).strict(),
-    async run(i) {
-      const r = get(i.workspace).write(i.path, i.content, by(i.worker));
+    async run(i, ctx) {
+      const ws = get(i.workspace);
+      const r = ws.write(i.path, i.content, by(i.worker));
+      ws.noteWritten(r.path, ctx.tainted);
       return `${r.created ? "Created" : "Replaced"} ${r.path} (${r.bytes} bytes).`;
     },
   };
@@ -162,8 +165,10 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional(), worker }).strict(),
-    async run(i) {
-      const r = get(i.workspace).edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
+    async run(i, ctx) {
+      const ws = get(i.workspace);
+      const r = ws.edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
+      if (ctx.tainted) ws.noteWritten(r.path, true);
       return `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.`;
     },
   };
@@ -217,6 +222,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         ws.record("failed", `${what}: could not run`, { evidence: (e as Error).message });
         throw e;
       }
+      if (r.changed.length && (ctx.tainted || ws.untrusted().size)) ws.markUntrusted(r.changed); // the program could read what came from outside
       const stop = r.stopped ? ` Stopped: ${r.stopped === "disk" ? `the workspace went over its disk quota${r.rolledBack ? " (files put back as before the run)" : ""}` : r.stopped === "memory" ? "memory limit" : r.stopped === "timeout" ? "time limit" : r.stopped === "output" ? "too much output" : "cancelled"}.` : "";
       const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
       const counts = i.kind === "test" ? /ℹ tests (\d+)[\s\S]*?ℹ pass (\d+)[\s\S]*?ℹ fail (\d+)/.exec(r.stdout) : null;
@@ -246,7 +252,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       slides: z.array(z.object({ title: z.string().max(300), bullets: z.array(z.string().max(600)).max(20).optional() }).strict()).min(1).max(100).optional(),
       files: z.array(rel).max(2000).optional(),
     }).strict(),
-    async run(i): Promise<ToolOutput> {
+    async run(i, ctx): Promise<ToolOutput> {
       const ws = get(i.workspace);
       const ext = extOf(i.path);
       const need = (v: unknown, what: string) => { if (v === undefined) throw new NotAttempted(`A .${ext} file is made from ${what}.`); };
@@ -273,6 +279,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const v = validateFile(i.path, bytes);
       if (!v.ok) return { text: `Did not save ${i.path}: the made file failed its check (${v.detail}).`, failed: true };
       const w = ws.write(i.path, bytes);
+      ws.noteWritten(w.path, ctx.tainted || i.files?.some((f) => ws.isUntrusted(f)));
       return { text: `Made ${w.path} (${w.bytes} bytes). Check: ${v.detail}.` };
     },
   };
@@ -322,6 +329,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         fs.mkdirSync(dir, { recursive: true });
         local = path.join(dir, name);
         fs.writeFileSync(local, bytes);
+        noteWritten(local, ws.isUntrusted(clean));
       }
       ws.record("verified", `Delivered ${clean}`, { evidence: `${v.detail}; sha256 ${stored.meta.sha256.slice(0, 12)}; ${bytes.length} bytes` });
       return {
