@@ -466,3 +466,58 @@ test("E-1578: a goal is not given up as long as each check leaves less open", as
   const stuck = await audited((doc) => [...first(doc), ...failing(2, 5), ...repaired(doc, list), ...failing(2, 2), ...repaired(doc, list), ...failing(2, 2), ...repaired(doc, list)], 4);
   assert.deepEqual([stuck.g.status, stuck.g.audits], ["blocked", 3], stuck.g.notes);
 });
+
+// ---------------------------------------------------------------- E-1702: a check may only speak about what is on the checklist
+
+/** The checklist of the live goal, and what a small model answered that had been sent the last 5,000 of the check's 56,000 characters. */
+const tracker = [
+  "store.js: add, list and delete expenses kept in a JSON file; amounts are whole cents, never floats; bad input is refused with a clear message (verified: add/list/delete round-trip, bad input refused; delete works for ids from hand-edited files)",
+  "report.js: totals per month and category, and a CSV export with correct quoting of commas, quotes and line breaks (verified: month/category totals and total; CSV round-trips via strict parser)",
+  "cli.js: the commands add, list, delete, report and export, and help text for each (verified: all commands work; help text present for each command)",
+  "Tests for each of the three modules that run with node --test and cover bad input, an empty file and a damaged JSON file (verified: node --test passes 49/49)",
+  "README.md: how to start it, every command with an example and what it prints, and the file format",
+  "sample-data.json: 30 realistic expenses over three months",
+  "Every file is there, all tests pass when run, and every README example prints what the README says",
+];
+const invented = [
+  "Implement a working expense tracker that logs income and expenses, allows categorization, and generates summary reports",
+  "Support adding new expense entries with date, amount, category, and description",
+  "Support viewing existing expense entries in a list",
+  "Support editing or deleting expense entries",
+  "Generate summary reports (totals per category, month-over-month trends)",
+];
+
+test("E-1702: a line of a verdict counts for the item it names, however a small model writes it, and a claim that is on no list counts for none", () => {
+  const read = (name: string) => auditVerdict(`FAIL: ${name} - it is broken\nAUDIT: 1 failed of 7`, tracker)!;
+  for (const [name, n] of [
+    ["store.js", 1], ["README.md: how to start it, every command with an example and what it prints", 5], ["3. cli.js: the commands add, list, delete, report and export", 3], ["Item 4", 4], ["#6", 6], ["claim 2 (report.js)", 2],
+    ["Tests for each module run with node --test and cover bad input, an empty file and damaged JSON", 4], ["Every README example prints what the README says", 7], ["sample-data.json has 30 realistic expenses over three months", 6],
+  ] as const) assert.deepEqual(read(name), { failed: [{ item: tracker[n - 1], found: "it is broken" }], unnamed: 0, checked: 7 }, name);
+  for (const name of invented) assert.deepEqual(read(name), { failed: [], unnamed: 1, strange: [name], checked: 7 }, name);
+  assert.deepEqual(auditVerdict("FAIL: Pause menu - no key\nFAIL: 1. Pause menu - and nothing closes it\nAUDIT: 2 failed of 2", ["Pause menu", "Sound"]), { failed: [{ item: "Pause menu", found: "no key; and nothing closes it" }], unnamed: 0, checked: 2 }, "one item named twice is one item");
+  assert.deepEqual(auditVerdict("FAIL: Soundtrack for each level - none\nAUDIT: 1 failed of 2", ["Sound", "Pause menu"])!.failed, [], "another word that begins the same is another thing");
+  assert.deepEqual(auditVerdict("Failed: 2\nAUDIT: 2 failed of 7", tracker), { failed: [], unnamed: 2, checked: 7 }, "a count is no item number");
+});
+
+test("E-1702: what a check made up is no work for the goal; it is shown the list and asked again", async () => {
+  // Live: the goal added incomes, their sum and a trend to a finished expense tracker, and three of its 30 sample expenses became incomes.
+  const wrong = `${invented.map((i) => `FAIL: ${i} - none found`).join("\n")}\nAUDIT: 5 failed of 5`;
+  const k = atItsEnd([look(), done, look(), look(), look(), { reply: wrong }, { reply: "AUDIT: 0 failed of 2" }]);
+  fs.writeFileSync(k.doc, "## Acceptance\n- [x] Pause menu\n- [x] Sound\n");
+  let g = await k.round();
+  assert.deepEqual([g.status, g.rounds, g.audits ?? 0, g.auditMisses, g.unproven ?? []], ["active", 1, 0, 1, []], g.notes);
+  assert.match(g.notes, /could not run to its end yet \([^)]*5 claims that are not on the checklist/);
+  assert.equal(fs.readFileSync(k.doc, "utf8"), "## Acceptance\n- [x] Pause menu\n- [x] Sound\n");
+  g = await k.round();
+  const again = k.gemini.calls[6]!.messages.findLast((m) => m.role === "user")!.text;
+  assert.match(again, /goes on now[\s\S]*\n1\. Pause menu\n2\. Sound\n/, "the newest message is the one that no small window shortens, so the list is in it");
+  assert.match(again, /not on this list[^\n]*Support editing or deleting expense entries/);
+  assert.deepEqual([g.status, g.rounds, g.audits], ["done", 1, 1], g.notes);
+});
+
+test("E-1702: the first check gets the list too, and a later one may name an item that was settled or the project's own tests", async () => {
+  const three = await audited((doc) => [look(), done, ...audit("FAIL: Pause menu - no key handler reads P\nAUDIT: 1 failed of 3"), ...repaired(doc), ...audit("FAIL: Sound - silent since the repair\nFAIL: The project's own tests pass - 2 of 9 fail\nAUDIT: 2 failed of 1")], 2);
+  assert.match(three.prompts[0]!, /\n1\. Pause menu\n2\. Sound\n3\. High scores\n/);
+  assert.deepEqual(three.g.unproven!.map((u) => [u.item, u.found]), [["Sound", "silent since the repair"], ["The project's own tests pass", "2 of 9 fail"]], three.g.notes);
+  assert.equal(fs.readFileSync(three.doc, "utf8"), "## Acceptance\n- [x] Pause menu\n- [ ] Sound\n- [x] High scores\n");
+});

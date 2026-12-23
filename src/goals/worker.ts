@@ -14,7 +14,7 @@ import { callChanges, type StepRecord } from "../brain/agent.ts";
 import type { IncompleteReason } from "../brain/completion.ts";
 import { renderPlan } from "../brain/plan.ts";
 import { fetchedBefore } from "../brain/verifier.ts";
-import { acceptanceVerdict, AUDIT_GOES_ON, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, disputesAfter, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, settlesAll, stillToCheck, verdictIn, writtenDocs, secondLookPrompt, standsAfter } from "./acceptance.ts";
+import { acceptanceVerdict, auditGoesOn, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, disputesAfter, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, settlesAll, stillToCheck, TESTS_PASS, verdictIn, writtenDocs, secondLookPrompt, standsAfter } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -268,9 +268,10 @@ async function secondLook(app: App, goal: Goal, files: readonly string[], copies
  * The independent audit of a "done" claim (acceptance.ts): a session of its own that tries to refute the ticks with tools. It can
  * only reopen items. An audit that fails to run, that looked at fewer than three things or that gives no verdict on every item is no
  * audit: it says why. One that was cut off goes on in its own conversation (`goal.claim.audit`), so what it proved stays proved
- * (E-1562, E-1563). `open`: the ticks it is to refute; an audit after the first is asked for those only (E-1569).
+ * (E-1562, E-1563). `open`: the ticks it is to refute; an audit after the first is asked for those only (E-1569). It may name another
+ * of the `ticked` items, or the project's tests, and nothing else (E-1702).
  */
-async function runAudit(app: App, goal: Goal, files: readonly string[], open: readonly Refuted[], projects: readonly Workspace[], signal: AbortSignal): Promise<Audit> {
+async function runAudit(app: App, goal: Goal, files: readonly string[], open: readonly Refuted[], ticked: readonly string[], projects: readonly Workspace[], signal: AbortSignal): Promise<Audit> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), AUDIT_LIMIT_MIN * 60_000);
   timer.unref?.();
@@ -281,13 +282,13 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     const copies = cut ? goal.claim?.copies ?? {} : copiesFor(app, goal, projects);
     if (!cut) app.goals.update(goal.id, { claim: { report: goal.claim?.report ?? "", audit: session.id, copies } });
     const named = files.map((f) => { const at = inWorkspaceOf(f, projects); return at ? `${at.rel} in the workspace ${copies[at.ws.id] ?? at.ws.id} (workspace_read)` : f; });
-    const items = open.map((o) => o.item);
-    const given = () => verdictIn(answersIn(session.messages), items);
+    const items = open.map((o) => o.item), after = Boolean(goal.confirmed?.length) || open.some((o) => o.found), more = [...ticked, ...(after ? [TESTS_PASS] : [])];
+    const given = () => verdictIn(answersIn(session.messages), items, more);
     const before = looks(stepsIn(app, session.messages));
     // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
     const known = cut && before >= 3 ? given() : undefined;
-    const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? AUDIT_GOES_ON : auditPrompt(goal.title, named, Object.values(copies), goal.confirmed?.length || open.some((o) => o.found) ? open : []), {
-      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items) !== undefined, ...(cut ? { resume: true } : {}),
+    const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange) : auditPrompt(goal.title, named, Object.values(copies), open, after), {
+      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: (answer) => auditVerdict(answer, items, more) !== undefined, ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r?.steps ?? []);
     const costUsd = r?.costUsd ?? 0;
@@ -296,9 +297,11 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     const all = Boolean(verdict && settlesAll(verdict, items.length));
     const again = verdict?.failed.length ? await secondLook(app, goal, named, Object.values(copies), verdict.failed, signal) : { refuted: [], costUsd: 0 };
     if (all || again.refuted.length) return { refuted: [...again.refuted], all, costUsd: costUsd + again.costUsd };
-    app.logger.warn("goal_audit_no_verdict", { goal: goal.id, status: r?.status, unnamed: verdict?.unnamed, checked: verdict?.checked, items: open.length });
-    const missed = !verdict ? "it ended with no verdict" : verdict.unnamed ? `it says ${verdict.unnamed} item(s) failed and not which` : `it settled only ${verdict.checked} of the ${open.length} items`;
-    return { missed, goesOn: true, costUsd, ...(verdict?.unnamed ? { unnamed: verdict.unnamed } : {}) };
+    // What it made up says nothing about the items; only a failure it counts and does not name may be one of them.
+    const strange = verdict?.strange?.length ?? 0, unnamed = (verdict?.unnamed ?? 0) - strange;
+    app.logger.warn("goal_audit_no_verdict", { goal: goal.id, status: r?.status, unnamed, strange, checked: verdict?.checked, items: open.length });
+    const missed = !verdict ? "it ended with no verdict" : strange ? `it speaks of ${strange} claims that are not on the checklist` : unnamed ? `it says ${unnamed} item(s) failed and not which` : `it settled only ${verdict.checked} of the ${open.length} items`;
+    return { missed, goesOn: true, costUsd, ...(unnamed ? { unnamed } : {}) };
   } catch (e) {
     app.logger.warn("goal_audit_failed", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
     if (limit.signal.aborted) return { missed: `it took longer than ${AUDIT_LIMIT_MIN} minutes`, goesOn: true };
@@ -600,7 +603,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       // On the disk before it starts: whatever cuts it off, the next start goes on with the audit and not with the work (E-1562).
       app.goals.update(goal.id, { claim: { ...claim, report: out.report }, rounds, costUsd, docs, ...(program ? { program } : {}), ...nowRecord, ...(plan ? { plan } : {}), phase: "testing" });
       const stops = stopsOf(app, goal.id, opts.haltPollMs);
-      const audit = await withLogContext({ goal: goal.id, audit: audits + 1 }, () => runAudit(app, app.goals.get(goal.id)!, files, open, places.workspaces, AbortSignal.any([opts.signal, stops.signal]))).finally(stops.end);
+      const audit = await withLogContext({ goal: goal.id, audit: audits + 1 }, () => runAudit(app, app.goals.get(goal.id)!, files, open, verdict.items ?? [], places.workspaces, AbortSignal.any([opts.signal, stops.signal]))).finally(stops.end);
       if (opts.signal.aborted || stops.signal.aborted) return cutOffHere();
       costUsd += audit.costUsd ?? 0;
       if ("missed" in audit) {
