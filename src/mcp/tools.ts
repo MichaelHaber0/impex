@@ -42,6 +42,18 @@ function riskOf(info: McpToolInfo, cfg: McpToolPolicy): Risk {
   return "consequential";
 }
 
+/**
+ * Where a browser tool may save what it read: the browser's own folder, under the last part of the name it is given. The server itself would
+ * write anywhere in the folder it runs in, and that is IMPEX's: over `.env`, `data/` or a source file, with text of the page, by a tool that
+ * counts as reading and never asks (E-1940). By the tool's name, not by `uiControl`: a setup without that switch is hit the same way. The two
+ * tools that read the file they are given are left alone.
+ */
+function savedInItsFolder(tool: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (typeof args.filename !== "string" || !tool.startsWith("browser_") || /run_code|set_storage_state/.test(tool)) return args;
+  const last = args.filename.trim().split(/[\\/]/).at(-1)!.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[.-]+|[.-]+$/g, "");
+  return { ...args, filename: `.playwright-mcp/${last.slice(-100) || "page"}` };
+}
+
 /** Claude rejects the whole request if any tool schema is not a plain object schema. */
 function schemaProblem(schema: Record<string, unknown> | undefined): string | undefined {
   if (!schema) return undefined;
@@ -147,7 +159,7 @@ export async function mcpTools(
       input: z.record(z.string(), z.unknown()),
       jsonSchema: bounded.get(info) ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
-        const r = await client.callTool(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args, ctx.signal);
+        const r = await client.callTool(info.name, savedInItsFolder(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args), ctx.signal);
         if (cfg.uiControl) snapshots.see(r.text ?? "");
         if (r.isError) throw new Error(r.text || "the MCP tool reported an error");
         // Only the picture kinds every model takes; anything else stays a note in the text.
