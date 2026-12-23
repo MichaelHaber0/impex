@@ -155,6 +155,9 @@ export interface GoalRunOptions {
   now?: () => number;
 }
 
+/** What an audit counts as the request: it checks, so it does nothing he asked of the goal itself, and a title written after outside text is not his (ADR-0377). */
+const auditRequest = (goal: Goal): string => `Audit the acceptance checklists of ${goal.outside ? "this goal" : `"${goal.title}"`}`;
+
 /**
  * The independent audit of a "done" claim (acceptance.ts): a fresh session that tries to refute the ticks with tools. It can
  * only reopen items. An audit that fails to run, or that looked at fewer than three things, reopens nothing.
@@ -165,7 +168,7 @@ async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSign
   timer.unref?.();
   try {
     const session = app.orchestrator.createSession();
-    const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: goal.outside ? goal.ask ?? "" : `Audit the acceptance checklists of "${goal.title}"`, ...(goal.outside ? { outside: true } : {}) });
+    const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: auditRequest(goal), ...(goal.outside ? { outside: true } : {}) });
     const looked = (r.steps ?? []).filter((x) => x.ok && !x.denied).length;
     if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return undefined; }
     return parseAudit(r.text);
