@@ -100,8 +100,10 @@ export function thirdPartyPath(p: string): boolean {
 
 // The temporary folder by its variable: `$TMPDIR/x`, `${TMPDIR:-/tmp}/x`, `$env:TEMP\x`, `%TEMP%\x` (E-1547). `$tmp` is a script's own name.
 const TEMP_NAME = /^(?:\$TMPDIR|\$\{TMPDIR(?::?-[^}]*)?\})(?=[\\/]|$)/;
-const WINDOWS_TEMP_NAME = /^(?:\$env:TE?MP|\$\{env:TE?MP\}|%TE?MP%|(?:\$env:LOCALAPPDATA|\$\{env:LOCALAPPDATA\}|%LOCALAPPDATA%)[\\/]Temp)(?=[\\/]|$)/i;
-const tempNamed = (w: string): string => w.replace(TEMP_NAME, () => os.tmpdir()).replace(WINDOWS_TEMP_NAME, () => os.tmpdir());
+const WINDOWS_TEMP_NAME = /^(?:\$env:(?:TEMP|TMP)|\$\{env:TE?MP\}|%TE?MP%|(?:\$env:LOCALAPPDATA|\$\{env:LOCALAPPDATA\}|%LOCALAPPDATA%)[\\/]Temp)(?=[\\/]|$)/i;
+/** `%LOCALAPPDATA%\Temp` is it too, unless somebody moved TEMP. */
+const localTemp = (): string => (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Temp") : os.tmpdir());
+const tempNamed = (w: string): string => w.replace(TEMP_NAME, () => os.tmpdir()).replace(WINDOWS_TEMP_NAME, (name) => (/LOCAL/i.test(name) ? localTemp() : os.tmpdir()));
 /** An option that its value is glued to: `-Path:C:\x`, `-f/tmp/x`. */
 const OPTION = /^--?[A-Za-z][\w-]*:?(?=[\\/~$%]|[A-Za-z]:[\\/])/;
 /** `"$TMPDIR"/x` is `"$TMPDIR/x"`. */
@@ -157,7 +159,7 @@ const LEFT_OUT = [
   // `./node_modules/.bin/vitest` is `npx vitest`: judged by the program's name.
   /(?<=^|[\n;|&(])[ \t]*(?:\.[\\/])?node_modules[\\/]\.bin[\\/](?=[\w.-]+(?:[\s;|&)]|$))/g,
   // Its own name says nothing: `echo $env:TEMP`.
-  /(?<=^|[\n;])[ \t]*(?:(?:echo|Write-Output|Write-Host)[ \t]+)?(["']?)(?:\$env:TE?MP|\$\{env:TE?MP\}|\$\{?TMPDIR\}?|%TE?MP%)\1[ \t]*(?=$|[\n;])/gi,
+  /(?<=^|[\n;])[ \t]*(?:(?:echo|Write-Output|Write-Host)[ \t]+)?(["']?)(?:\$env:(?:TEMP|TMP)|\$\{env:TE?MP\}|\$\{?TMPDIR\}?|%TE?MP%)\1[ \t]*(?=$|[\n;])/gi,
   // Nor is what it only removes or makes (E-1547).
   new RegExp(String.raw`(?<=^|[\n;|&(])[ \t]*(?:(?:then|else|do|sudo)[ \t]+)*(?:rm|rmdir|unlink|mkdir|touch|Remove-Item)(?=[ \t])(?:[ \t]+(?!-[A-Za-uw-z]*v|--verbose|${ALL_OF_IT})${WORD}(?=[\s;|&()]|$))+`, "gi"),
 ];
@@ -816,6 +818,8 @@ function namedByVariable(word: string, args: string[], ctx: Ctx): boolean {
   return !last || runsNext([last, ...args], ctx);
 }
 
+/** `& { ... }`: its commands are judged by themselves. */
+const BLOCK_WORD = /^\{\u0002/;
 /** Whether one simple command can bring third-party text. */
 function partIsThirdParty(part: Part, ctx: Ctx): boolean {
   const ps = ctx.shell === "powershell";
@@ -826,7 +830,9 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
   let fills = Boolean(part.opens);
   for (const n of filledIn(raw)) {
     const from = ctx.known.ran.length;
-    if (ctx.within >= MAX_WITHIN || judgeLine(ctx.runs[n] ?? "", { ...ctx, fed: undefined, within: ctx.within + 1 })) return true;
+    const inner: Ctx = { ...ctx, fed: undefined, within: ctx.within + 1 };
+    if (ctx.within >= MAX_WITHIN || judgeLine(ctx.runs[n] ?? "", inner)) return true;
+    if (ps) { ctx.maybe = inner.maybe; ctx.cwd = inner.cwd; ctx.sure = false; } // bash gives it a shell of its own
     const ran = ctx.known.ran.slice(from);
     fills ||= !ran.length || ran.some((r) => !SAYS_LITTLE.has(r.program));
   }
@@ -840,12 +846,14 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
     if (first === undefined) { note("="); handOn("", [], raw, ctx); return false; }
     const w = unquote(first);
     const lower = w.toLowerCase();
+    if (ps && /^[A-Za-z_]\w*=./.test(w)) { words = [w.replace(/^\w+=/, ""), ...words.slice(1)]; continue; } // `@{a=docker}` runs it
     if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w) && !/^["']/.test(first)) { words = words.slice(1); continue; }
     if (/^\$[\w:.]+$/.test(w) && /^[+\-*/]?=$/.test(words[1] ?? "")) { words = words.slice(2); continue; }
     if (/^\$[\w:.]+[+\-*/]?=./.test(w)) { words = [w.replace(/^\$[\w:.]+[+\-*/]?=/, ""), ...words.slice(1)]; continue; }
-    if (ps && words[1] === "=") { words = words.slice(2); continue; } // `@{ name = value }`
+    if (ps && /^(?:=|in)$/i.test(words[1] ?? "")) { words = words.slice(2); continue; } // `@{ name = value }`, `foreach ($i in docker ps)`
     if (lower === "command" && /^-[vV]$/.test(words[1] ?? "")) return false; // it only tells where the program is
     if (lower === "env") { words = words.slice(1); while (words[0] !== undefined && filledIn([words[0]]).length) words = words.slice(1); continue; } // `env $(cat .env) node a.js`
+    if (ps && /^(?:return|exit|throw)$/.test(lower)) { words = words.slice(1); continue; } // `return docker ps` runs it
     if (KEYWORD_SKIP.has(lower) || WRAPPERS.has(lower) || lower === "&" || lower === "-wait") { called ||= ps && lower === "&"; words = words.slice(1); continue; }
     if (lower === "-filepath" || lower === "-argumentlist") { words = words.slice(1); continue; }
     if (bash && lower === "eval") return words.length > 1 && evalIsThirdParty(words.slice(1), ctx);
@@ -853,20 +861,20 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
       const body = words[1]?.replace(/\u0002\d+\u0002/g, VALUE);
       if (body !== undefined && words.length > 2 && !/^-/.test(body)) ctx.later.push(...(said(body, ctx) ?? [handedOn(unquote(body))]));
     }
-    if (KEYWORD_HEADER.has(lower)) { note(lower, words.slice(1)); return false; } // a loop or function header: what it runs is a command of its own
+    if (KEYWORD_HEADER.has(lower) || (ps && /^(?:filter|class|enum)$/.test(lower))) { note(lower, words.slice(1)); return false; } // a loop or function header: what it runs is a command of its own
     break;
   }
   const word = words[0]!;
   const args = words.slice(1);
   if (word === BLOCK || word === "") return false;
   if (bash ? /\$[^"'\s]/.test(word.replace(/'[^']*'/g, "")) : called && /^["']?\$(?!\()/.test(word)) return namedByVariable(word, args, ctx);
-  if (filledIn([word]).length) return bash || called; // bash runs what comes out, PowerShell shows it
+  if (filledIn([word]).length) return bash || (called && !BLOCK_WORD.test(word)); // bash runs what comes out, PowerShell shows it
   const first = bash ? (sayings(word, ctx.values)?.[0] ?? unquote(word)).replace(/^\\(?=\w)/, "") : unquote(word);
   if (!bash && !called) { // a value, not a command
     if (/^\$/.test(first) || /^-?\d/.test(first) || /^@/.test(first) || first === "") { ctx.gives = "unknown"; return false; }
     if (ps && (PS_OPERATOR.test(first) || /^(["']).*\1,$/.test(word))) return false; // `(Get-Content a) -replace "b"`, `Method("a", 1)`
-    if (/^\.[A-Za-z_]/.test(first) && !/[\\/]/.test(first)) return false; // a member of the value before it: `(Get-Content a).Length`
-    if (/^["']/.test(word) && !/[\\/]/.test(first)) { ctx.gives = words.length === 1 ? inputOf(raw, ctx) ?? [newText(`${first}\n`, ctx)] : "unknown"; return false; } // an argument inside parentheses, or PowerShell output
+    if ((/^\.[A-Za-z_]/.test(first) && !/[\\/]/.test(first)) || (ps && /^\[[-\d$]/.test(first))) return false; // a member of the value before it: `(Get-Content a).Length`, `$x.Split(",")[-1]`
+    if (/^["']/.test(word) && (ps || !/[\\/]/.test(first))) { ctx.gives = words.length === 1 ? inputOf(raw, ctx) ?? [newText(`${first}\n`, ctx)] : "unknown"; return false; } // an argument inside parentheses, or PowerShell output
     if (first === "{}") return false;
   }
   if (first === "") return false;
@@ -877,7 +885,7 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
   if (first === "." || program === "source") {
     const file = args[0];
     if (!file) return false;
-    if (filledIn([file]).length) return true; // `source <(...)`: what comes out runs
+    if (filledIn([file]).length) return bash || !BLOCK_WORD.test(file); // `source <(...)`: what comes out runs
     if (/^\/dev\/stdin$/.test(unquote(file))) return shellIsThirdParty("bash", [], ctx, raw);
     if (first !== "." && !filesNamed(file, ctx).some((f) => contentsOf(f, ctx).length)) { note("source"); return false; }
     return scriptIsThirdParty(file, ctx, ctx.shell);
@@ -1164,6 +1172,7 @@ function judge(command: string, outer: Ctx): boolean {
   const texts = split.texts.map((t): Text => ({ ...t, to: [], depth: outer.depth }));
   known.texts.push(...texts);
   const ctx: Ctx = { ...outer, texts, runs: split.runs, fed: undefined, gives: "unknown", later: [] };
+  if (ps) for (const r of split.runs) noteValues(commandParts(r, true), ctx.values, true); // a block sets names for the whole line
   if (split.texts.some((t) => !t.literal && ranInText(t.body, ps).some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 })))) return true;
   if (open && split.quoted.some((c) => judgeLine(c, { ...ctx }))) return true;
   return judgeLine(split.line, ctx) || ctx.later.some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 }));

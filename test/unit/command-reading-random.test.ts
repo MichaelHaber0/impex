@@ -113,11 +113,15 @@ test("E-1643: random test runs in a real bash: whenever IMPEX says that they pas
   fs.mkdirSync(bin);
   // "npm test -- 1" prints a line, leaves a note and ends with 1.
   fs.writeFileSync(path.join(bin, "npm"), '#!/bin/bash\necho "tests ran"\necho "warning" >&2\necho "$3" >> "$NOTE"\nexit "$3"\n', { mode: 0o755 });
+  // The login shell that IMPEX uses: `exit` runs ~/.bash_logout first, whose last pipeline must not be taken for the tests'.
+  fs.writeFileSync(path.join(dir, ".bash_profile"), `PATH="${bin}:$PATH"\n`);
+  fs.writeFileSync(path.join(dir, ".bash_logout"), "true | true\n");
   const rnd = chance(11), pick = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;
   const tests = () => `npm test -- ${pick([0, 0, 0, 0, 1, 2, 127])}`;
   const piped = () => `${tests()}${pick(["", "", " 2>&1", " > log"])}${pick(["", "", " | tail -3", " | tail -3", " | cat | tail -1", " | tee log", " | grep -q nothing", " |& tail -2", " | (exit 3)", " |\n tail -1", " | while read x; do echo $x; done"])}`;
   const talk = () => pick(["echo ok", "true", "cd .", "ls > /dev/null", "echo a | cat", "cat > f <<'EOF'\nnpm test -- 0 | tail -1\nEOF", "# npm test -- 0", "echo 'npm test -- 0 | cat'", "x=$(echo a | cat)", "set -o pipefail", "set -e", "false", "cd nowhere", "false | true", "exit 0", "exit 1",
-    "set +o pipefail", "set +e", "return 0", "exec true", "wait", ". ./f", "trap 'exit 0' EXIT", "PIPESTATUS=(0 0)", "set -u; echo $nope", "true &", "[ -d . ]", "[ -d no ]"]);
+    "cd nowhere || exit 0", "cd nowhere || exit", "cd . || exit 1", "if true; then exit 0; fi", "if false; then echo no; exit; fi", "cd nowhere || { echo no; exit 1; }", "cd . || { echo no; exit 1; }", "cd nowhere || { echo no; exit; }",
+    "exit $?", "case a in a) exit 0;; esac", "builtin exit 0", "(exit 0)", "false && exit", "set +o pipefail", "set +e", "return 0", "exec true", "wait", ". ./f", "trap 'exit 0' EXIT", "PIPESTATUS=(0 0)", "set -u; echo $nope", "true &", "[ -d . ]", "[ -d no ]"]);
   const wrapped = () => pick([() => `${piped()} &`, () => `! ${piped()}`, () => `CI=1 ${piped()}`, () => `(${piped()})`, () => `{ ${piped()}; }`, () => `(cd . && ${piped()}) | tail -2`, () => `if ${pick(["true", "false", tests()])}; then ${piped()}; fi`, () => `for i in ${pick(["1 2", ""])}; do ${piped()}; done`,
     () => `t() { ${piped()}; }${pick(["", "; t"])}`, () => `x=$(${piped()})`, () => `echo "$(${piped()})"`, () => `bash -c '${piped()}'`, () => `eval "${piped()}"`, () => `exec ${tests()}`, () => `while ${tests()}; do break; done`, () => `case a in ${pick(["a", "b"])}) ${piped()};; esac`, () => `time ${piped()}`,
     () => `[ -d no ] || ${piped()}`, () => `[ -d . ] || ${piped()}`, () => `timeout 5 ${piped()}`, () => `env A=1 ${piped()}`, () => `cat <(${piped()})`, () => `(${piped()}; echo a) | cat`, () => `{ ${piped()}; echo a; } | tail -2`, () => `${tests()} | ${tests()}`])();
@@ -126,7 +130,7 @@ test("E-1643: random test runs in a real bash: whenever IMPEX says that they pas
   let passed = 0, missed = 0, failed = 0;
   for (let k = 0; k < 320; k++) {
     const command = joined(), note = path.join(dir, `note-${k}`), asked = askExits(command, false);
-    const r = spawnSync("bash", ["-c", asked.script], { cwd: dir, encoding: "utf8", timeout: 5_000, input: "", env: { PATH: `${bin}:${process.env.PATH}`, NOTE: note } });
+    const r = spawnSync("bash", ["-lc", asked.script], { cwd: dir, encoding: "utf8", timeout: 5_000, input: "", env: { HOME: dir, PATH: `${bin}:${process.env.PATH}`, NOTE: note } });
     if (/&(?!&)/.test(command)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); // it runs beside the command
     const said = asked.read(r.stdout), ran = fs.existsSync(note) ? fs.readFileSync(note, "utf8").trim().split("\n") : [];
     const step: StepRecord = { tool: "shell", input: { command }, ok: r.status === 0, output: `exit code ${r.status}\n${said.stdout}`, latencyMs: 0, risk: "consequential", ...(said.exits ? { exits: said.exits } : {}) };
@@ -135,5 +139,5 @@ test("E-1643: random test runs in a real bash: whenever IMPEX says that they pas
     else if (really && verdict === undefined) missed++;
     if (verdict === false) { failed++; assert.ok(r.status !== 0 || ran.some((c) => c !== "0"), `said to have failed: ${JSON.stringify(command)}`); }
   }
-  assert.ok(passed > 20 && failed > 20, `both answers must be given: ${passed} passed, ${failed} failed, ${missed} passed unseen`);
+  assert.ok(passed > 12 && failed > 20, `both answers must be given: ${passed} passed, ${failed} failed, ${missed} passed unseen`);
 });

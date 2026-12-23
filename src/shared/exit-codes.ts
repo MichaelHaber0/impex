@@ -17,11 +17,17 @@ export interface Asked {
   read(stdout: string): { stdout: string; exits?: Exits };
 }
 
+/**
+ * An `exit` that may end a line well. In a login shell, which IMPEX uses, it first runs ~/.bash_logout (every user of Ubuntu
+ * has one), and the last pipeline is then one of that file. An `exit 1`, or an `exit` behind "||", ran only if the line failed.
+ */
+const ENDS_WELL = /(?:^|[;&(){\n]|\b(?:then|else|do|builtin|command)\s)\s*(?:exit|logout)\b(?!\s+[1-9])|\|\|\s*(?:exit|logout)\s+0/;
+
 /** Only for a line whose own exit code can hide how its test run ended; every other command runs as it was written. */
 export function askExits(command: string, powershell: boolean): Asked {
   const hides = powershell ? /[|;\n]/ : /\|/;
   // A backtick at the end would take PowerShell's next line, which is the question, into the command.
-  if (!TEST_COMMAND.test(command) || !hides.test(command) || (powershell && /`\s*$/.test(command))) return { script: command, read: (stdout) => ({ stdout }) };
+  if (!TEST_COMMAND.test(command) || !hides.test(command) || (powershell ? /`\s*$/ : ENDS_WELL).test(command)) return { script: command, read: (stdout) => ({ stdout }) };
   const mark = String(randomInt(10 ** 11, 10 ** 12));
   const script = powershell
     // The question must not change the answer: a last statement that failed still ends the script with code 1.

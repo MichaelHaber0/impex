@@ -30,7 +30,7 @@ test("E-1644: a command line is taken apart as bash does", () => {
     ["echo src/{a,b} ${x} {1..3} {}", ["echo src/{a,b} ${x} {1..3} {}"]],
     ["find . -exec a {} \\; ; b", ["find . -exec a {} \\;", "b"]],
   ] as const) assert.deepEqual(parts(command).map((p) => p.replace(/\s+/g, " ")).filter((p) => p !== "in"), expected, command);
-  assert.deepEqual(parts('& "docker" ps; $b = { a }; Get-Content (Join-Path a b)', true), ['& "docker" ps', "$b = {", "a", "Get-Content", "(", "Join-Path a b", ")"]);
+  assert.deepEqual(parts('& "docker" ps; $b = { a }; if (x) { y }; $z = & "w"', true), ['& "docker" ps', "$b = {", "a", "if", "(", "x", ")", "y", "$z =", '& "w"']);
 });
 
 test("E-1644: redirects are told from words", () => {

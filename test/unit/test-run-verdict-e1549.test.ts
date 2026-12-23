@@ -23,15 +23,19 @@ const run = (command: string, code: number, pipe?: number[], more: Partial<StepR
   step("run_command", `exit code ${code}`, { command }, { ok: code === 0, ...(pipe ? { exits: { pipe } } : {}), ...more });
 const passes = (...steps: StepRecord[]) => deepCodeGate([edited, ...steps]).ok;
 
-test("E-1643: the shell says how a piped test run ended, and nothing else of the command changes", { skip: windows && "bash" }, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e1643-"));
+test("E-1643: the shell says how a piped test run ended, and nothing else of the command changes", { skip: windows && "bash" }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e1643-")), home = process.env.HOME;
+  // `exit` in a login shell runs ~/.bash_logout, as every user of Ubuntu has one: what the answer says must not come from there.
+  fs.writeFileSync(path.join(dir, ".bash_logout"), "true | true | true\n");
+  process.env.HOME = dir;
+  t.after(() => { if (home === undefined) delete process.env.HOME; else process.env.HOME = home; });
   // A stand-in for the test runner: "node --test N" prints two lines and ends with N.
   const node = 'node() { printf "one\\ntwo $2\\n"; return "${2:-0}"; }; ';
   const go = (command: string) => hostExec()(command, { signal: new AbortController().signal, timeoutMs: 20_000, cwd: dir });
   for (const [command, pipe] of [
     ["node --test 1 | tail -1", [1, 0]], ["node --test 0 2>&1 | tail -1", [0, 0]], ["node --test 3 | cat | tail -1; ", [3, 0, 0]], ["node --test 1 | tail -1 # tail", [1, 0]],
     ["cd . && node --test 1 | tail -1\n", [1, 0]], ["cat > t.txt <<'EOF'\na | b\nEOF\nnode --test 1 | tail -1", [1, 0]], ["(cd . && node --test 1) | tail -1", [1, 0]],
-    ["node --test 1 | tail -1; echo done", [0]], ["node --test 1 | grep nothing", [1, 1]], ["set -e; node --test 1 | tail -1; false; echo no", [1]], ["node --test 1 | tail -1; exit 4", [1, 0]],
+    ["node --test 1 | tail -1; echo done", [0]], ["node --test 1 | grep nothing", [1, 1]], ["set -e; node --test 1 | tail -1; false; echo no", [1]], ["cd nowhere || exit; node --test 1 | tail -1", [0, 0, 0]], ["cd . || exit 1; node --test 1 | tail -1", [1, 0]],
     ["node --test 1 | tail -1; printf end", [0]], ["set -o pipefail; node --test 5 | tail -1", [5, 0]], ["exec 1>/dev/null; node --test 1 | tail -1", undefined], ["trap 'echo mine' EXIT; node --test 1 | tail -1", undefined],
     ["node --test 1 | tail -1 | (exit 9", undefined], ["IFS=,; node --test 1 | tail -1", [1, 0]], ["node --test 1 | tail -1 \\", [1, 1]],
   ] as Array<[string, number[] | undefined]>) {
@@ -41,8 +45,8 @@ test("E-1643: the shell says how a piped test run ended, and nothing else of the
     assert.equal(said.stderr.replace(/line \d+/g, ""), plain.stderr.replace(/line \d+/g, ""), command);
     assert.deepEqual(read.exits, pipe && { pipe }, command);
   }
-  // Every other command runs as it was written.
-  for (const command of ["npm test", "npm test && echo ok", "cat a | tail -1", "ls"]) assert.equal(askExits(command, false).script, command);
+  // Every other command runs as it was written, and one that an `exit` may end well: the answer would be about ~/.bash_logout.
+  for (const command of ["npm test", "npm test && echo ok", "cat a | tail -1", "ls", "npm test | tail -3; exit 0", "npm test | tail -3\nexit", "npm test | tail; exit ${PIPESTATUS[0]}", "if ls; then exit; fi; npm test | tail", "cd /w || exit 0; npm test | tail"]) assert.equal(askExits(command, false).script, command);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -88,6 +92,12 @@ test("E-1643: a test run behind a pipe counts by its own exit code", () => {
     ["npm test 2>&1 | tail -20", [0, 0], true], ["npm test 2>&1 | tail -20", [1, 0], false], ["npm test 2>&1 | tee log.txt | tail -5;", [0, 0, 0], true],
     ["cd /w/invoice && node --test 2>&1 | tail -10", [0, 0], true], ["(cd web && npx jest) | tail -9", [0, 0], true], ["cat in.txt | npm test | tail", [0, 1, 0], false],
     ["cd /w || exit 1; npm test | tail -3", [0, 0], true], ["npx tsc --noEmit | head -20", [2, 0], false], ["npm test && echo ok", undefined, true],
+    ["cd /w || { echo no; exit 1; }; npm test | tail -3", [0, 0], true], ["cd /w || { echo no; exit 1; }; npm test", undefined, true], ["cd /w || exit; npm test", undefined, !windows], ["npm test; exit 1 | cat; exit $?", undefined, false],
+    // A `set -e` that may not have run, or was taken back, stops nothing.
+    ["cd web && set -e; npm test; echo done", undefined, false], ["set -e; [ -f a ] && set +e; npm test; echo done", undefined, false], ["set -e; if ls; then set +e; fi; npm test; echo done", undefined, false], ["cd web && set -o pipefail && npm test | tail -3", [0, 0], true],
+    // An exit with 0 before the tests: they may never have run.
+    ["cd /w || exit 0; npm test", undefined, false], ["if [ ! -d web ]; then exit 0; fi; npm test", undefined, false], ["if [ ! -d web ]; then echo none; exit; fi\nnpm test", undefined, false], ["case $1 in a) exit 0;; esac; npm test", undefined, false],
+    ["builtin exit 0; npm test", undefined, false], ["cd /w || { echo no; exit; }; npm test | tail -3", [0, 0], false], ["cd /w || exit 0; npm test | tail -3", [0, 0], false], ["cd /w || { npm test; }", undefined, false], ["npm test || exit 256", undefined, false],
     // Nothing shows it: the shell was not asked, another program ran last, the reader failed, the pipe broke, it may never have run.
     ["npm test | tail -20", undefined, false], ["npm test | tail -20; echo done", [0], false], ["npm test | tail -20 && echo done", [0], false], ["npm test || true", [0], false], ["npm test | tial -20", [0, 127], false],
     ["ls | wc -l && exit 0; npm test | tail -3", [0, 0], false], ["ls | wc -l || npm test | tail -3", [0, 0], false], [". ./env.sh; npm test | tail -3", [0, 0], false], ["npm test | tail -3 &", [0, 0], false],
@@ -97,6 +107,11 @@ test("E-1643: a test run behind a pipe counts by its own exit code", () => {
   for (const code of [141, 7, 120]) assert.match(deepCodeGate([edited, run("npm test | head -5", 0, [code, 0])]).why!, /which hides whether it passed/);
   assert.equal(passes(run("npm test | tail -9; npx tsc --noEmit", 2, [2])), false);
   assert.equal(passes(run("npm test", 1)), false);
+  // The line failed and its last pipeline did not: it was left before that one, and ~/.bash_logout has the last word.
+  assert.equal(passes(run("cd /w || exit 1; npm test | tail -3", 1, [0, 0])), false);
+  // PowerShell: `$?` is true or false there, so `exit $?` ends with 0 after a failure, and `set -e` is only an error message.
+  for (const command of ["npm test; exit $?", 'npm test; exit "$?"', "set -e; npm test; echo done"]) assert.equal(passes(run(command, 0)), !windows, command);
+  for (const command of ["npm test; exit $LASTEXITCODE", "npm test"]) assert.equal(passes(run(command, 0)), true, command);
 });
 
 test("E-1643: PowerShell tells the code of its last program, which is the tests' only when no other program is in the line", () => {

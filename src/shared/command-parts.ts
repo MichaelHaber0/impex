@@ -12,7 +12,7 @@ export interface Part {
   and?: true;
   /** No command: the values of an array, or the pattern of a `case`. */
   value?: true;
-  /** A bracket follows that is an argument of it: `Get-Content (Join-Path a b)`. */
+  /** A bracket follows it in PowerShell: `if (...)`, `$x.Add(...)`. */
   opens?: true;
 }
 /** `(` and `)`: in bash what is between them runs in a shell of its own. */
@@ -20,6 +20,8 @@ export type Step = Part | "(" | ")";
 
 /** `${name}`, `src/{a,b}` and `{1..3}` are a part of their word (E-1581). */
 export const WORD_BRACES = /^(?:\$\{[^\s{}]*\}|\{(?:[^\s{}'"`$();|&<>]|\{[^\s{}'"`$();|&<>]*\})*(?:,|\.\.)(?:[^\s{}'"`$();|&<>]|\{[^\s{}'"`$();|&<>]*\})*\})/;
+/** What an argument holds in brackets in PowerShell: `(Get-Date)`, `{ $_.Name }`, `@{ a = 1 }`. */
+const GIVEN = /^@?[({]\u0002\d+\u0003[)}]?/;
 const BEFORE_TEST = /^(?:if|elif|while|until|then|else|do|time|!)$/;
 const ASSIGNS = /^([A-Za-z_]\w*)(\[[^\]]*\])?(\+?)=([\s\S]*)$/;
 
@@ -55,7 +57,8 @@ export function commandParts(line: string, powershell = false, tests = !powershe
     const c = line[k]!;
     const next = line[k + 1];
     if (test && word === "]]" && /[\s;|&()<>]/.test(c)) { endWord(); test = false; }
-    const braces = (c === "{" || (c === "$" && next === "{")) && !quote ? WORD_BRACES.exec(line.slice(k, k + 500))?.[0] : undefined;
+    const braces = quote ? undefined : c === "{" || (c === "$" && next === "{") ? WORD_BRACES.exec(line.slice(k, k + 500))?.[0] : undefined;
+    const given = powershell && !quote && /[@({]/.test(c) ? GIVEN.exec(line.slice(k, k + 20))?.[0] : undefined;
     if (quote) {
       word += c;
       if (c === quote) quote = undefined;
@@ -65,9 +68,9 @@ export function commandParts(line: string, powershell = false, tests = !powershe
     } else if (c === "{" && next === "}") {
       word += "{}";
       k++;
-    } else if (braces) {
-      word += braces;
-      k += braces.length - 1;
+    } else if (given ?? braces) {
+      word += given ?? braces;
+      k += (given ?? braces)!.length - 1;
     } else if (c === "\\" && next === ";") {
       word += "\\;";
       k++;
@@ -78,7 +81,7 @@ export function commandParts(line: string, powershell = false, tests = !powershe
       word = "[[";
       test = true;
       k++;
-    } else if (c === "&" && (next === ">" || /[<>]$/.test(word))) {
+    } else if (c === "&" && (powershell ? /^[1-6*]?>$/.test(word) && /[12]/.test(next ?? "") : next === ">" || /[<>]$/.test(word))) {
       if (next === ">") endWord(); // `&> file`
       word += c; // `2>&1`
     } else if (/[<>]/.test(c) && !powershell) {
@@ -91,13 +94,13 @@ export function commandParts(line: string, powershell = false, tests = !powershe
       fed = closed ? "group" : "pipe";
       closed = false;
       if (next === "&") k++;
-    } else if (c === "&" && powershell && next !== "&" && !word && !words.length) {
+    } else if (c === "&" && powershell && next !== "&") {
+      if (word || words.length) separate(); // `$x = & "program"`, `throw & "program"`
       words.push("&"); // calls what follows
     } else if (c === "(" && !word && (words.length ? !powershell && words.at(-1) === "in" && words.includes("case") : pattern)) {
       continue; // `case $x in (a) ...`
     } else if (c === "(") {
       if (!powershell && ASSIGNS.exec(word)?.[4] === "") { word += "("; endPart(); open.push("values"); continue; }
-      if (powershell && !word && words.length === 1 && /^[&.]$/.test(words[0]!)) words.push("$("); // `& (Get-Command x) y`
       endPart(powershell);
       open.push("(");
       out.push("(");
@@ -117,7 +120,7 @@ export function commandParts(line: string, powershell = false, tests = !powershe
       endPart(powershell && c === "{");
       closed = c === "}";
     } else if (/[;|&\n\r`]/.test(c)) {
-      if (/[\n\r]/.test(c) && (fed || and) && !words.length && !word) continue; // it goes on in the next line
+      if (/[\n\r]/.test(c) && (((fed || and) && !words.length && !word) || (powershell && (word || words.at(-1))?.endsWith(",")))) { endWord(); continue; } // it goes on in the next line
       separate();
       and = c === "&" && next === "&";
       pattern ||= c === ";" && next === ";" && open.at(-1) === "case";
