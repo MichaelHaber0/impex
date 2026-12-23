@@ -12,7 +12,7 @@ import { createChatHub } from "../../src/chat/hub.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { createCourier } from "../../src/notify/courier.ts";
 import { createAggregator, type BatchMeta } from "../../src/photon/aggregate.ts";
-import { quotedFrom, quotedNote, quotesMessage, repliesTo, replyContextLine } from "../../src/shared/quoted.ts";
+import { answersQuestion, quotedFrom, quotedNote, quotesMessage, repliesTo, replyContextLine } from "../../src/shared/quoted.ts";
 import { runTelegramBot, type TelegramApi, type TgUpdate } from "../../src/telegram/bot.ts";
 import { testApp } from "./helpers.ts";
 import { setup } from "./photon-kit.ts";
@@ -167,6 +167,34 @@ test("E-930: a request that starts beside a running one, and one that is paused 
   assert.match(notes, /Here is the logo for the bakery/);
 });
 
+test("E-1480 (review of PR 207): 'yes' to an earlier question never allows the new one, however alike they begin", async (t) => {
+  const mail = (id: string, body: string) => step(id, "email_draft", { to: "bob@example.com", subject: "Our offer", body });
+  const long = "Thank you for showing us round. ".repeat(12);
+  for (const [old, now, unclear] of [
+    ["We can do the garden for 1,900 dollars.", "We can do the garden for 2,900 dollars.", false],
+    [`${long}1,900 dollars.`, `${long}2,900 dollars.`, true], // the phone's note of what was sent ends after 300 letters: nothing tells these two apart
+  ] as const) {
+    const c = chat(t, [mail("a", old), { reply: "Not drafted." }, mail("b", now), ...(unclear ? [] : [{ reply: "Which offer?" }]), { reply: "Drafted." }]);
+    const drafts: string[] = [];
+    c.app.tools.add([{ ...mailer([]), run: async (i: { body: string }) => (drafts.push(i.body), "Draft saved.") }] as never);
+    const hub = c.open();
+    const questions = () => c.sent.filter((m) => /Reply yes or no\.$/.test(m)).map((m) => ({ said: m.replace(/\s+/g, " ").slice(0, 300) }));
+    const until = async (done: () => boolean) => { for (let i = 0; i < 250 && !done(); i++) await tick(); assert.ok(done(), c.sent.join(" | ")); };
+    hub.onMessage(1, "Draft our offer for the garden to bob@example.com");
+    await until(() => questions().length === 1);
+    hub.onMessage(1, "no");
+    await hub.idle();
+    hub.onMessage(1, "Draft bob@example.com the offer again with the right price");
+    await until(() => questions().length === 2);
+    hub.onMessage(1, "yes", undefined, 4, [questions()[0]!]);
+    await until(() => c.sent.some((m) => (unclear ? /^Two of my questions start with the same words/ : /Which offer/).test(m)));
+    assert.deepEqual(drafts, [], "the yes was for the other question");
+    hub.onMessage(1, "yes", undefined, 5, unclear ? undefined : [questions()[1]!]);
+    await hub.idle();
+    assert.deepEqual(drafts, [now]);
+  }
+});
+
 test("E-930: a bare 'yes' answers the message he replied to, not the last task", async (t) => {
   const c = chat(t, [
     { reply: "The report is ready. Shall I send it to the accountant?" },
@@ -237,6 +265,8 @@ test("E-930: reading what a quote was cut from", () => {
   assert.ok(!quotesMessage("Done.", "The work is done and saved."), "a word somewhere inside is not the message");
   assert.ok(quotesMessage("Done.", "Done!"));
   assert.ok(!quotedFrom("...", "Anything"));
+  assert.equal(answersQuestion(["Send it to Bob? Reply"], "Send it to Bob?\nReply yes or no.", ["Send it to Bob?\nReply yes or no."]), "yes", "asked twice in the same words: the same thing is allowed");
+  assert.equal(answersQuestion(["Something else"], "Send it to Bob?", []), "no");
   assert.equal(quotedNote([]), undefined);
   assert.match(quotedNote([{ reaction: "❤️" }]) ?? "", /reacted ❤️ to: one of the messages in this chat/);
   assert.ok((quotedNote([{ said: "x".repeat(9000) }]) ?? "").length < 2300);

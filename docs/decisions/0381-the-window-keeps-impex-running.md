@@ -1,7 +1,8 @@
 # ADR-0381: The window keeps IMPEX running, and every end leaves a line
 
 Status: accepted (2026-12-22). Builds on ADR-0029 (self-restart), ADR-0065 (self-heal), ADR-0106 (executive controller) and E-362
-(start with Windows). Issues E-1550..E-1559, E-1710..E-1729 and E-1740..E-1742; the later ones come from an independent review of this change.
+(start with Windows). Issues E-1550..E-1559, E-1710..E-1729, E-1740..E-1744, E-1765 and E-1766; the later ones come from an independent
+review of this change.
 
 ## Context
 On 2026-12-22 the owner's PC was without IMPEX twice.
@@ -45,9 +46,10 @@ that it starts with Windows although its shortcut had been switched off in Task 
    - "Restart IMPEX" in the tray also works on one that hangs or that may not restart itself: the window ends it and starts it
      at once, however often a start has failed before.
    - An IMPEX that the window or the restart helper started never opens or raises a window itself.
-   - Port and sign-in code are read from `.env` each time (`address.cjs`), as IMPEX's next start reads them. After a change the window finds
-     the new port and signs its page in again. The window and the restart helper no longer get the values that IMPEX had read from the old
-     `.env`: those would count more than the file.
+   - Port and sign-in code are read from `.env` each time (`address.cjs`), as IMPEX's next start reads them, by a small reader of its own:
+     the parser of Electron's older Node ends the whole window at a quoted last line without a line end, and misreads what follows a line
+     that is no setting. After a change the window finds the new port and signs its page in again. The window and the restart helper no
+     longer get the values that IMPEX had read from the old `.env`: those would count more than the file.
 5. **What a start prints is kept**: `impex-output.log` in the window app's own folder (`%APPDATA%\IMPEX`). At a start it is cut to its last
    128 KB when it has more than 256. Not in `data/`: that folder may be moved while IMPEX starts.
 6. **Switched off is said (E-1555).** The Startup folder and Task Manager's flag are read together. The status page's button (or
@@ -58,13 +60,14 @@ A Windows service was rejected: it needs administrator rights, and a service has
 ## Checked with the real window (Electron 33.4.11) and a real IMPEX
 `npm run check:window` (`scripts/window-check.ts`) does this to a copy of the checkout. The job `window` in `.github/workflows/windows.yml`
 runs it on Windows for every pull request that touches these parts, with the clock on US Eastern. The code before this decision fails at
-the first line, in the owner's words: the window says "IMPEX hasn't connected yet" and nothing is logged.
+the first line, in the owner's words: the window says "IMPEX hasn't connected yet" and nothing is logged. Its `.env` always begins with a line
+that is no setting and ends in quotes without a line end.
 
 | What is done to it | What has to happen | Linux container | Windows runner |
 |-|-|-|-|
 | Its lock holds a number that another program has now | up, that program left alone | 2 s | 3 s |
 | Killed (`taskkill /F`) | back | 4 s | 3 s |
-| A link in the app that only begins like IMPEX's address (`http://127.0.0.1:7700@elsewhere/`) | opened in the browser, not in IMPEX's window | yes | yes |
+| A link that only begins like IMPEX's address (`http://127.0.0.1:7700@elsewhere/`), in the app and in the console it opens | opened in the browser, not in a window of IMPEX | yes | yes |
 | A wrong setting in `.env` | the reason on the page after a click on the icon, one notification at the third failure | 1 s, none possible there | 2 s, shown |
 | Its port taken, right after an update, by a program that takes calls and never answers; two failed starts | the update stays, up after the port is free | 62 s | 61 s |
 | "Restart IMPEX" in the tray | one helper, no second copy | 3 s | 11 s |

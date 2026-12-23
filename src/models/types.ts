@@ -50,6 +50,8 @@ export interface ChatMessage {
   privateData?: boolean;
   continuation?: boolean; // user: this turn carries on the preceding task
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
+  /** user: IMPEX wrote this message to start a run nobody watches (a goal's session with its notes): the request in it, which alone is his (E-1497). */
+  request?: string;
   /** A compaction summary: the email addresses the summarized part could trace, carried on whole (E-256, ADR-0280). */
   addresses?: string[];
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */

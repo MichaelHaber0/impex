@@ -18,6 +18,10 @@ export interface ToolContext {
   talk?: string;
   /** The task has read outside text before this call (E-131: what a contact gets then is marked as from outside). */
   tainted?: boolean;
+  /** An email address the model read off a picture, or out of words that only sound like one: nobody has confirmed it yet (E-1487). */
+  isGuess?(address: string): boolean;
+  /** A phone number that stands neither in his words nor in anything the task read (E-1205). */
+  isGuessedNumber?(number: string): boolean;
 }
 
 export interface Tool<I = unknown> {
@@ -102,6 +106,8 @@ export interface Tool<I = unknown> {
    * goal). An email address in it must be traceable now (E-907, ADR-0280): later nobody can tell that a model made it up.
    */
   keepsText?: boolean;
+  /** An address under a recipient key that is only a guess (`ToolContext.isGuess`) is kept with a mark, so saving it is no question (E-1487). */
+  marksGuesses?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**

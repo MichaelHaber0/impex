@@ -367,12 +367,14 @@ const STEP_THEN_TO = new Set([...STEP_TO_WHOM, "forward", "share", "write", "rep
  * Does this step of a plan go to somebody else (E-983): "Email Bob the report", "Send the summary to the client", "Reply to
  * Dana's mail"? The model writes the title, so a name counts only when it is written as one ("Bob"; not "Email validation" nor
  * "Contact Form Handler"). `self` are the names Michael goes by: a step that goes to him, to "the user" or to "them" is the answer.
+ * A draft goes to nobody, and "Write the reply to the landlord" makes a text: only "Write to Dana" goes to somebody.
  */
 export function stepGoesToSomeone(title: string, self: readonly string[]): boolean {
+  if (/\bdraft/i.test(title)) return false;
   const ws = tokens(title.replace(/['’]s\b/g, " ,").replace(/\b(?:him|her|them|the owner)\b/gi, "me"));
   const at = ws.findIndex((w) => !BOUNDARY.test(w) && !/^\d+$/.test(w) && !STARTS.has(w));
   const verb = ws[at] ?? "";
-  if (!STEP_THEN_TO.has(verb)) return false;
+  if (!STEP_THEN_TO.has(verb) || (verb === "write" && ws[at + (ws[at + 1] === "back" ? 2 : 1)] !== "to")) return false;
   const words = title.match(/[A-Za-z']+/g) ?? [];
   const cased = words.length <= 2 || words.some((w) => /^[a-z]/.test(w)); // a title with every word in capitals says nothing about names
   const isName = (n: string) => cased && !self.includes(n) && new RegExp(`\\b${n[0]!.toUpperCase()}${n.slice(1)}\\b`).test(title);

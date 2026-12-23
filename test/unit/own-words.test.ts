@@ -144,7 +144,7 @@ test("a list written in this talk is changed in the reply, and he has to see it"
   const back = await talk([pack, ["add sunscreen to the packing list", [{ reply: "I've added sunscreen to the packing list." }, { reply: "- shirts\n- swimwear\n- hat\n- sunscreen" }]]]);
   assert.deepEqual([back.last.text, back.last.calls, back.last.status], ["- shirts\n- swimwear\n- hat\n- sunscreen", 2, "done"], "sent back once for the list itself");
   const never = await talk([["fix this sentence: him and me goes to the store", twice("I've fixed the sentence.")]]);
-  assert.match(never.last.text, /^I said it was done, but what you asked for is not in my answer\./);
+  assert.match(never.last.text, /^I've fixed the sentence\.\n\nThat is all I wrote: what you asked for is not in my answer\./, "his model's words stay, beside what is missing (E-1493)");
   assert.equal(never.last.status, "incomplete");
 });
 

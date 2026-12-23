@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { parseEnv } from "node:util";
+import { parseSettings } from "../config/env-file.ts";
 import { isEntryPoint } from "../shared/entry.ts";
 import { disableImpexAutostart, enableImpexAutostart, impexShortcut, runShell, shortcutScript as shortcutScriptFor, type Shortcut } from "../setup/autostart.ts";
 
@@ -24,7 +24,7 @@ function updateEnv(): string[] {
   const buf = fs.existsSync(envFile) ? fs.readFileSync(envFile) : Buffer.alloc(0);
   const utf16 = (buf[0] === 0xff && buf[1] === 0xfe) || (buf.length > 1 && buf[1] === 0x00);
   const text = utf16 ? buf.toString("utf16le") : buf.toString("utf8");
-  const lines = missingSettings(parseEnv(text.replace(/^﻿/, "")), () => randomBytes(24).toString("base64url"));
+  const lines = missingSettings(parseSettings(text.replace(/^﻿/, "")), () => randomBytes(24).toString("base64url"));
   if (lines.length) {
     const addition = `${text.length && !text.endsWith("\n") ? "\r\n" : ""}${lines.join("\r\n")}\r\n`;
     fs.appendFileSync(envFile, utf16 ? Buffer.from(addition, "utf16le") : addition);

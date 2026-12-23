@@ -24,7 +24,7 @@ import { asksStatus, changesPlan, letsGo, saysPause, saysResume, saysStop } from
 import { asksMore, needsTalk } from "../shared/common-sense.ts";
 import { withoutSteer } from "../brain/steer.ts";
 import { saysPrivate } from "../models/private-data.ts";
-import { quotedFrom, quotedOf, repliedTo, type Quoted } from "../shared/quoted.ts";
+import { answersQuestion, quotedOf, repliedTo, type Quoted } from "../shared/quoted.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -232,6 +232,8 @@ interface ChatState {
   waiter: { done: (said: "yes" | "no" | "other") => void; tool: string; item?: Item | undefined; again?: boolean } | undefined;
   /** That question as it was sent, so an inline reply to another message is not taken for its answer. */
   question?: string | undefined;
+  /** The questions before it: a "yes" sent as an inline reply to one of these allows nothing now. */
+  asked: string[];
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -318,7 +320,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), beside: [], paused: [], resuming: new Map() }));
+    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], asked: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), beside: [], paused: [], resuming: new Map() }));
     return s;
   };
 
@@ -369,6 +371,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       state.question = question;
       const said = await nextReply(state, req.tool, item, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
       state.question = undefined;
+      state.asked = [...state.asked, question].slice(-20);
       if (said === "" || said === "other") req.unanswered = said || "silence";
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : said === "yes" ? "yes" : "no" });
       return said === "yes"; // only a clear yes approves
@@ -802,8 +805,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       // A yes or no sent as an inline reply to another of IMPEX's messages is not the answer to this question: a "yes" to that
       // one must never allow this one.
-      const elsewhere = state.question !== undefined && answers.length > 0 && !answers.some((q) => quotedFrom(q, state.question!));
-      const asked = attachments || elsewhere ? undefined : state.waiter;
+      const fits = state.question !== undefined && answers.length > 0 ? answersQuestion(answers, state.question, state.asked) : "yes";
+      const asked = attachments || fits !== "yes" ? undefined : state.waiter;
       // "Don't" and "never mind" decline what was asked, and everything else goes on. "Stop" and "cancel" still end it all.
       if (asked && letsGo(word)) { seen("answer"); return asked.done("no"); }
       if (saysStop(word) && (running || state.paused.length > 0 || word.startsWith("/")) && !attachments) {
@@ -824,6 +827,11 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         });
         if (waiting.length || held.length) void send(chat, `Stopped. I won't go on with ${[...held, ...waiting].join(", ")}.`);
         else if (!any) void send(chat, "Nothing is running.");
+        return;
+      }
+      if (state.waiter && !attachments && fits === "unclear" && (yesOrNo(word, state.waiter.tool) || almostAnswers(word))) {
+        seen("command");
+        void send(chat, "Two of my questions start with the same words, so I can't tell which one you mean. To answer the newest one, send yes or no without replying to a message.");
         return;
       }
       if (!attachments && !state.waiter && opts.callInvite && asksForCall(word)) {

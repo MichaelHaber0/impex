@@ -11,9 +11,12 @@ export function sameNumber(a: string, b: string): boolean {
   return x.length >= 7 && (x === y || (x.length === 10 && y === `1${x}`) || (y.length === 10 && x === `1${y}`));
 }
 
+/** Everything in this text that is long enough to be a phone number. */
+export const numbersIn = (text: string): string[] => text.match(/\+?\d[\d\s().-]{5,}\d/g) ?? [];
+
 /** The phone number `to` is, when one of these texts holds it; undefined when it is no number or nobody wrote it. */
 export function writtenNumber(to: string, said: readonly string[]): string | undefined {
   const plain = to.trim();
   if (!isNumber(plain)) return undefined;
-  return said.some((t) => (t.match(/\+?\d[\d\s().-]{5,}\d/g) ?? []).some((other) => sameNumber(other, plain))) ? plain : undefined;
+  return said.some((t) => numbersIn(t).some((other) => sameNumber(other, plain))) ? plain : undefined;
 }

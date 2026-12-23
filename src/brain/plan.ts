@@ -199,6 +199,8 @@ export interface PlanEvidence {
    */
   okChanges?: number;
   changeOpenedAt?: ReadonlyMap<string, number>;
+  /** His words keep this task's sends back ("don't send it", "only a draft"): "Reply to the landlord" is then a text to write (E-983). */
+  sendsHeld?: boolean;
 }
 
 /** A step whose result is the answer itself ("Summarize", "Report back"): the reply is its evidence, not a tool. */
@@ -216,9 +218,9 @@ const PUTS_ELSEWHERE = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?
 /** The names a step may use for the person the answer goes to: "Tell Michael the result" is done by the reply. */
 const selves = () => ["michael", "impex", "user", ...own("Michael").toLowerCase().split(/\s+/)];
 /** It sends or changes something: by its first words, or because it goes to somebody else ("Email Bob the report", E-983). */
-const isChanging = (title: string) => CHANGING_STEP.test(title) || stepGoesToSomeone(title, selves());
+const isChanging = (title: string, sendsHeld = false) => CHANGING_STEP.test(title) || (!sendsHeld && stepGoesToSomeone(title, selves()));
 /** The reply is its result. Not when the title goes to somebody else or puts the text somewhere ("Publish the report"). */
-const isAnswer = (title: string) => ANSWER_STEP.test(title) && !stepGoesToSomeone(title, selves()) && !PUTS_ELSEWHERE.test(title);
+const isAnswer = (title: string, sendsHeld = false) => ANSWER_STEP.test(title) && (sendsHeld || !stepGoesToSomeone(title, selves())) && !PUTS_ELSEWHERE.test(title);
 
 /**
  * Which steps newly marked done have no tool result of their own behind them (1-based numbers).
@@ -229,7 +231,7 @@ const isAnswer = (title: string) => ANSWER_STEP.test(title) && !stepGoesToSomeon
 export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefined, evidence: PlanEvidence): number[] {
   const before = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s.status]));
   const claims = steps.flatMap((s, i) => {
-    if (s.status !== "done" || before.get(s.title.toLowerCase()) === "done" || isAnswer(s.title)) return [];
+    if (s.status !== "done" || before.get(s.title.toLowerCase()) === "done" || isAnswer(s.title, evidence.sendsHeld)) return [];
     // A step that was open needs a successful tool step since it opened; one first written as done records work
     // already done in this task, so at least one tool step must have succeeded.
     return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
@@ -239,7 +241,7 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
   // E-194: a step that sends or changes something also needs a successful tool step that changes something since it opened;
   // one such result backs one step.
   if (evidence.okChanges !== undefined) {
-    const changing = claims.filter((c) => isChanging(steps[c.number - 1]!.title))
+    const changing = claims.filter((c) => isChanging(steps[c.number - 1]!.title, evidence.sendsHeld))
       .map((c) => ({ number: c.number, opened: evidence.changeOpenedAt?.get(steps[c.number - 1]!.title.toLowerCase()) ?? 0 }))
       .sort((a, b) => b.opened - a.opened || a.number - b.number);
     changing.forEach((c, rank) => { if (evidence.okChanges! - c.opened < rank + 1) unbacked.add(c.number); });
@@ -273,7 +275,7 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
   // A step the model already marked done spent a result of its own (unbackedDone held it to that), so it is not available to back
   // another: [A done, B pending] with one successful result leaves B open (E-128 tests; found when pending steps became closable).
-  const claimed = plan.steps.filter((s) => s.status === "done" && !isAnswer(s.title)).length;
+  const claimed = plan.steps.filter((s) => s.status === "done" && !isAnswer(s.title, evidence.sendsHeld)).length;
   const backed = new Set<number>();
   plan.steps.map((s, i) => [s, i] as const).filter(([s]) => worked(s))
     .map(([s, i]) => ({ i, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }))
