@@ -126,11 +126,21 @@ const AGENT_SEARCH_URL = "https://mcp.parallel.ai/mcp";
 const PASSAGES_CHARS = 3000;
 const PASSAGE_CHARS = 500;
 
-/** An email address, or a number long enough to be somebody's phone, card or account: not for a service that learns from it. */
+const A_YEAR = "(?:1\\d|20)\\d\\d";
+const A_DATE = new RegExp(`\\b(?:${A_YEAR}([-./])\\d\\d?\\1\\d\\d?|\\d\\d?([-./])\\d\\d?\\2${A_YEAR})\\b`, "g");
+const A_PRICE = /[$€£¥₪]\s?\d[\d.,]*|\d[\d.,]*\s?(?:[$€£¥₪]|(?:usd|eur|gbp|ils|nis|dollars?|euros?|pounds?|shekels?)\b)/gi;
+/**
+ * An email address, or a number that can be somebody's phone, card, account or ID: not for a service that learns from it. From
+ * seven digits on, whatever stands between them (E-1776: a social security number went out); years, dates, prices and round
+ * numbers are none.
+ */
 function namesSomeone(query: string): boolean {
-  const numbers = query.replace(/\b\d{4}-\d\d-\d\d\b/g, "|").match(/\d[\d\s().-]*\d/g) ?? []; // dates apart
-  return /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(query) ||
-    numbers.some((n) => n.replace(/\D/g, "").length >= 10 && !n.split(/\D+/).every((part) => /^(?:19|20)\d\d$/.test(part)));
+  const text = query.normalize("NFKC");
+  const numbers = text.replace(A_DATE, "|").replace(A_PRICE, "|").match(/\d[\d\s()./\u2010-\u2015-]*\d/g) ?? [];
+  return /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(text) || numbers.some((n) => {
+    const digits = n.replace(/\D/g, "");
+    return digits.length >= 7 && !/^\d{1,4}0{4,}$/.test(digits) && !n.split(/\D+/).every((part) => new RegExp(`^${A_YEAR}$`).test(part));
+  });
 }
 
 /** Its answer: JSON, or one server-sent event that holds it. A refusal inside the answer is a refusal. */

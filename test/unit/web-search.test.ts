@@ -260,14 +260,23 @@ test("E-1460: a task that holds private data never sends its questions to the ag
   assert.ok(!(await (async () => { const plain = network({ "www.bing.com": new Response(bingPage(ABOUT_IT)) }); await webSearch.run({ query: HEAT_PUMP }, on(plain)); return plain.hosts(); })()).includes(AGENT_HOST), "nor does the search every other part of IMPEX uses");
 });
 
+/** Whether this question reaches the agent search, on a network where nothing else answers. */
+const goesTo = async (query: string) => {
+  const net = network({ [AGENT_HOST]: () => new Response(agentAnswer(AGENT_RESULTS)) });
+  await createWebSearch({ agentSearch: true }).run({ query }, on(net)).catch(() => undefined); // where nothing else answers, search is down
+  return net.hosts().includes(AGENT_HOST);
+};
+
 test("E-1460: a question with somebody's address or number in it stays away from the agent search; years and amounts do not", async () => {
-  const goesTo = async (query: string) => {
-    const net = network({ [AGENT_HOST]: () => new Response(agentAnswer(AGENT_RESULTS)) });
-    await createWebSearch({ agentSearch: true }).run({ query }, on(net)).catch(() => undefined); // where nothing else answers, search is down
-    return net.hosts().includes(AGENT_HOST);
-  };
   for (const q of ["who is jane.doe@example.com", "whose number is +1 (415) 555-0100", "call 020 7946 0958 back", "is 4111 1111 1111 1111 a valid card"]) assert.equal(await goesTo(q), false, q);
   for (const q of ["best laptops 2025 2026", "inflation 2023 2024 2025 2026", "news 2026-12-22", "flat for 1 200 000 euro", "raspberry pi 5 8gb @ 80 dollars", "RFC 9110 section 15.5.2"]) assert.equal(await goesTo(q), true, q);
+});
+
+test("E-1776: so does a shorter number of somebody's, whatever stands between its digits; dates, years, prices and round numbers do not", async () => {
+  for (const q of ["is 078-05-1120 a valid social security number", "which bank has routing number 021000021", "Chase account 483920175 wire transfer format", "who called me from 555-0134 in Teaneck", "quien llama desde 612 345 678", "who is 03-9012345 Tel Aviv",
+    "sort code 20-00-00 account 55779911", "passport 531234567 renewal status", "wem gehört 0711/1234567", "who called from 555–0134", "whose number is 555.0134", "is ５５５０１３４ a real number", "he paid $50, call 201 555 0134", "call 201 555 0134 about the 300 euros"]) assert.equal(await goesTo(q), false, q);
+  for (const q of ["US civil war 1861-1865 causes", "world cup winners 2014 2018 2022 2026", "events on 12/23/2026 in New York", "Feiertage 24.12.2026 bis 26.12.2026", "weather 2026-12-24", "house for $1,250,000 or 1.250.000 € in Berlin", "how to invest 1000000 dollars",
+    "how many seconds are 1 000 000", "population of a city with 1500000 people", "Raspberry Pi 5 8GB price", "zip code 07666 weather", "python 3.13.1 release notes"]) assert.equal(await goesTo(q), true, q);
 });
 
 test("E-1460: when the agent search refuses or breaks, the next source is asked", async () => {
