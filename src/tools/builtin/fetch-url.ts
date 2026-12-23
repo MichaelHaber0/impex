@@ -63,7 +63,7 @@ export function egressProxy(env: NodeJS.ProcessEnv = process.env): string | unde
 }
 
 // Validate the addresses used by the socket, with no second resolution between validation and connection.
-export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string }, env: NodeJS.ProcessEnv = process.env, resolver: typeof lookup = lookup): Promise<Response> {
+export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string | Uint8Array }, env: NodeJS.ProcessEnv = process.env, resolver: typeof lookup = lookup): Promise<Response> {
   if (!/^https?:$/.test(target.protocol) || target.username || target.password || isBlockedHost(target.hostname)) {
     return Promise.reject(new Error("Public HTTP requires an allowed destination without URL credentials."));
   }

@@ -1,0 +1,422 @@
+// Reads the steps a model wrote for a shortcut (ADR-0384). Small free models know what they want but not our exact words, so
+// whatever can only be meant one way is understood: another name for a step or a field, steps nested in steps, "{{bill}}" for
+// {bill}, a forgotten "end". The rest is reported with the step's number and what it takes.
+import { suggest } from "../tools/registry.ts";
+import { nameKey, onlyRef, refs } from "./build.ts";
+import { FIELDS, KINDS, voice, type Field, type Step } from "./steps.ts";
+
+/** One step, its number in what the model wrote, and whether something is wrong with it. */
+export interface Line { step: Step; n: number; bad?: true }
+export class Problems {
+  readonly list: string[] = [];
+  add(text: string) { if (!this.list.includes(text)) this.list.push(text); }
+  at(line: Line, text: string) { line.bad = true; this.add(`step ${line.n} (${line.step.do}): ${text}`); }
+}
+
+type Loose = Record<string, unknown>;
+const isLoose = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
+export const wordKey = (s: string): string => s.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "");
+/** Lines of "words: meanings": each word on the left can mean what stands on the right, the likeliest first. */
+const table = (text: string) => new Map(text.trim().split("\n").flatMap((line) => {
+  const [left, right] = line.trim().split(/:\s+/) as [string, string];
+  return left.split(" ").map((w) => [w, right.split(" ")] as const);
+}));
+
+// ---- Other words for a step ----
+const STEPS = table(`
+  ask_for_input input prompt question ask_user ask_for_text ask_for_number get_input: ask
+  choose_from_list select pick select_from_list pick_one: choose
+  choose_from_menu show_menu: menu
+  option menu_item menu_option: case
+  show_result display show_text result output print show_message: show
+  show_alert popup show_popup confirm: alert
+  notification show_notification send_notification push_notification: notify
+  say speak_text read_aloud read_out tts text_to_speech: speak
+  dictate_text voice_input listen: dictate
+  compose make_text write_text get_text: text
+  make_list create_list: list
+  calculate calculation compute formula sum calculate_expression: math
+  round_number: round
+  random_number: random
+  replace_text: replace
+  split_text: split
+  combine_text join_text combine: join
+  get_item get_item_from_list first_item random_item item_from_list: pick_item
+  get_links extract find_in_text get_urls: find
+  translate_text: translate
+  adjust_date date_add add_to_date: add_time
+  get_time_between_dates days_between days_until countdown time_until: time_between
+  set_variable set_value assign let: set
+  add_to_variable append append_to_list add_to_list: add_to
+  current_location get_location get_current_location: location
+  get_travel_time eta: travel_time
+  get_directions navigate show_directions open_directions: directions
+  find_places nearby maps_search: search_maps
+  get_weather current_weather get_current_weather: weather
+  get_forecast weather_forecast get_weather_forecast: forecast
+  set_alarm create_alarm add_alarm: alarm
+  start_timer set_timer: timer
+  add_reminder create_reminder new_reminder remind: reminder
+  add_event create_event calendar_event add_calendar_event new_event: event
+  get_events upcoming_events calendar_events get_calendar_events get_upcoming_events: events
+  get_reminders upcoming_reminders get_upcoming_reminders: reminders
+  create_note add_note make_note new_note: note
+  append_to_file log_to_file append_file add_line: log
+  log_water health log_to_health log_health_sample: log_health
+  send_message text_message sms send_text send_sms imessage: message
+  select_contact select_contacts choose_contact get_contact pick_person: pick_contact
+  phone_call call_contact dial: call
+  send_email mail compose_email write_email: email
+  share_sheet show_share_sheet: share
+  copy_to_clipboard set_clipboard clipboard: copy
+  launch launch_app open: open_app
+  open_url open_website open_web_page url: open_link
+  web_search google: search_web
+  get_web_page read_web_page get_contents_of_web_page read_page: page_text
+  get_contents_of_url fetch http_request api api_request get_url: get_data
+  apple_intelligence use_model ask_ai ask_model generate_text summarize use_ai: ai
+  set_volume: volume
+  set_brightness: brightness
+  torch set_flashlight: flashlight
+  dnd focus set_focus set_dnd silence: do_not_disturb
+  appearance set_appearance: dark_mode
+  low_power_mode set_low_power_mode: low_power
+  airplane_mode set_airplane_mode: airplane
+  wi_fi set_wifi set_wi_fi: wifi
+  set_bluetooth: bluetooth
+  cellular_data cellular set_cellular_data: mobile_data
+  play_music media play_pause pause_music play_playlist: music
+  battery_level get_battery_level get_battery: battery
+  sound beep: play_sound
+  lock_screen: lock
+  delay pause sleep: wait
+  camera capture_photo take_picture: take_photo
+  select_photo select_photos choose_photo get_photo pick_photos: pick_photo
+  latest_photo get_last_photo get_latest_photo latest_photos last_photos: last_photo
+  take_screenshot: screenshot
+  save_to_photos save_image save_photos: save_photo
+  resize_image resize: resize_photo
+  convert_image: convert_photo
+  combine_images stitch: combine_photos
+  remove_bg: remove_background
+  extract_text extract_text_from_image ocr text_from_image: photo_text
+  create_pdf pdf convert_to_pdf: make_pdf
+  get_text_from_pdf: pdf_text
+  record_audio record_voice: record
+  generate_qr_code make_qr_code qr generate_qr create_qr_code: qr_code
+  scan_qr_code scan scan_barcode scan_qr: scan_code
+  select_file choose_file get_file: pick_file
+  set_name rename_file: rename
+  save save_to_files: save_file
+  quick_look view show_image show_photo: preview
+  when condition: if
+  otherwise: else
+  loop repeat_times: repeat
+  repeat_with_each foreach for each repeat_each: for_each
+  end_if endif end_repeat end_menu end_for end_for_each end_loop done fi: end
+  exit stop_shortcut quit: stop
+  import_question ask_once: setup
+  custom unknown: other`);
+const TURNS = /^(?:turn|switch|set)_(on|off)_(?:the_)?(.+)$|^(enable|disable|toggle)_(?:the_)?(.+)$|^(?:turn|switch)_(?:the_)?(.+)_(on|off)$/;
+
+/** The step a word means, with "on" or "off" when the word says that too ("turn_on_flashlight"). */
+function stepFor(word: string): { do: string; on?: string } | undefined {
+  const k = wordKey(word);
+  const known = (x: string) => (Object.hasOwn(KINDS, x) ? x : STEPS.get(x)?.[0]);
+  const own = known(k);
+  if (own) return { do: own };
+  const m = TURNS.exec(k);
+  const thing = m && known((m[2] ?? m[4] ?? m[5])!);
+  const way = m && (m[1] ?? m[6] ?? { enable: "on", disable: "off", toggle: "toggle" }[m[3]!]);
+  return thing && way && KINDS[thing]!.may?.includes("on") ? { do: thing, on: way } : undefined;
+}
+
+// ---- Other words for a field: it goes to the first of these the step takes and does not have yet ----
+const OTHER_FIELD = table(`
+  prompt query_text ask: question text
+  message body content msg notification words instructions sentence line entry: text value question
+  text: value question title
+  subject heading: title
+  name filename file_name new_name label: title app save_as to
+  title: question text save_as
+  file folder: title value
+  playlist song album: title
+  input source expression formula variable photo image picture data left first: value text options url
+  value: text amount url to than app question until options
+  options choices cases values menu items: options value text url
+  list: options value to text
+  kind input_type category transport travel_mode what of: type unit value
+  type: to unit
+  mode format: type to on
+  condition operator op sign comparison compare test: is
+  compare_to target against equals threshold compare_with value2 second right: than to
+  recipient recipients contact person who destination place location address city target_language language phone into: to text
+  number count times quantity size width level percent percentage limit decimals precision: amount value to
+  duration length: amount until value
+  when date day due due_date time alert_time: at until value amount
+  start start_time start_date position index which: at value
+  at: until value
+  in: at until value text
+  end end_time end_date finish until_date: until
+  from: value at
+  to: until than with type value amount
+  by: amount with type
+  for: amount until text to
+  units measure: unit
+  state enabled action status turn: on
+  on: at
+  link website web_address page site href endpoint: url value text
+  url: value text
+  application app_name: app
+  app: value
+  search old pattern look_for: find text
+  query q: text find question
+  replacement new replace_with separator delimiter: with
+  default default_value default_answer placeholder suggestion: value
+  key path field json_path get: value
+  saveas as store_as variable_name var output result save output_name result_name assign_to id out returns: save_as
+  variable: save_as value text
+  description notes note: text`) as Map<string, Field[]>;
+/** Said about a step, not part of it. */
+const REMARKS = new Set(["step", "comment", "reason", "explanation", "why", "uuid", "icon", "color", "purpose", "description", "note", "notes", "id", "label", "order", "voice", "rate", "pitch", "speed", "sound", "style", "subtitle"]);
+const LENGTHS = ["seconds", "minutes", "hours", "days", "weeks", "months", "years"];
+
+// ---- Other words for a value ----
+const SAME = Object.fromEntries(Object.entries({
+  is: `
+    = == === equals equal equal_to eq is_equal_to same same_as is_exactly: is
+    != ≠ <> !== not isnt is_not_equal_to not_equal not_equals not_equal_to neq ne: is_not
+    > greater greater_than more_than more above gt after is_greater_than is_more_than higher_than bigger_than exceeds is_over: over
+    < less less_than below lower_than lt before fewer_than is_less_than smaller_than is_under: under
+    >= ≥ gte ge greater_or_equal greater_than_or_equal greater_than_or_equal_to is_greater_than_or_equal_to is_at_least: at_least
+    <= ≤ lte le less_or_equal less_than_or_equal less_than_or_equal_to is_less_than_or_equal_to is_at_most: at_most
+    includes has contain in include: contains
+    does_not_contain doesnt_contain excludes not_in not_contain: not_contains
+    begins_with starts start_with begins: starts_with
+    ends end_with: ends_with
+    exists has_any_value not_empty is_not_empty is_set any has_a_value isnt_empty: has_value
+    is_empty no_value has_no_value does_not_have_any_value blank missing null is_blank none: empty`,
+  on: `
+    true yes enable enabled activate start 1 turn_on resume: on play
+    false no disable disabled deactivate 0 turn_off stop: off pause
+    on: play
+    off: pause
+    switch flip opposite play_pause invert: toggle`,
+  unit: `
+    minute min mins m: minutes
+    hour hr hrs h: hours
+    second sec secs s: seconds
+    day d: days
+    week w: weeks
+    month: months
+    year y yr yrs: years`,
+  type: `
+    numeric integer decimal currency amount float int money: number
+    string str: text
+    url web_address: link links
+    datetime date_and_time: date_time
+    urls websites link: links
+    phones phone phone_number: phone_numbers
+    email email_addresses email_address: emails
+    car drive by_car: driving
+    walk foot on_foot: walking
+    bus train public_transport public_transit: transit
+    day days: daily
+    hour hours: hourly
+    calorie energy dietary_calories kcal: calories
+    carbs: carbohydrates
+    fibre: fiber
+    total_fat: fat`,
+  to: `
+    uppercase caps all_caps upper_case: upper
+    lowercase lower_case: lower
+    title_case capitalize capitalized capitals capitalise: title
+    jpg: jpeg
+    horizontal horizontally side: side_by_side
+    vertical vertically stack: stacked`,
+  at: "current currently right_now: now",
+}).map(([f, t]) => [f, table(t)])) as Partial<Record<Field, Map<string, string[]>>>;
+
+/** The allowed value a word means, for a field with a fixed list. */
+export function sameValue(field: Field, allowed: readonly string[], written: string): string | undefined {
+  const w = written.trim().toLowerCase();
+  const k = wordKey(written);
+  return [k, ...(SAME[field]?.get(w) ?? []), ...(SAME[field]?.get(k) ?? []), k.replace(/s$/, ""), `${k}s`].find((x) => x && allowed.includes(x));
+}
+export const sameUnit = (word: string, allowed: readonly string[]): string | undefined => sameValue("unit", allowed, word);
+
+const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : Array.isArray(v) ? v.map(str).join(", ") : isLoose(v) ? str(v.value ?? v.text ?? v.name ?? v.title ?? "") : "");
+const optionName = (o: unknown): string => (isLoose(o) ? str(o.title ?? o.name ?? o.option ?? o.label ?? o.value ?? o.text ?? o.case ?? Object.keys(o)[0]) : str(o)).trim();
+export const EXAMPLE = '{"do":"ask","question":"How much is the bill?","type":"number","save_as":"bill"}';
+
+/** Every step in a row, under its own name, with its fields under theirs. */
+export function readSteps(raw: unknown, problems: Problems): Line[] {
+  const out: Line[] = [];
+  let count = 0;
+  const push = (step: Step, n: number) => { out.push({ step, n }); };
+
+  const list = (steps: unknown) => {
+    const all = Array.isArray(steps) ? steps : isLoose(steps) ? (Object.keys(steps).every((k) => /^\d+$/.test(k)) ? Object.values(steps) : [steps]) : [];
+    for (const s of all) one(s);
+  };
+  const one = (item: unknown): void => {
+    if (Array.isArray(item)) return list(item);
+    const n = ++count;
+    if (typeof item === "string") {
+      const bare = stepFor(item);
+      if (bare && !KINDS[bare.do]!.needs?.length) return push({ do: bare.do }, n);
+      return problems.add(`step ${n} is a sentence; write it as fields, like ${EXAMPLE}`);
+    }
+    if (!isLoose(item)) return problems.add(`step ${n} is empty`);
+    let fields: Loose = { ...item };
+    // {"ask": {"question": ...}} says the same as {"do": "ask", "question": ...}
+    const [only, inner] = Object.entries(item)[0] ?? [];
+    if (only && Object.keys(item).length === 1 && only !== "do" && stepFor(only)) {
+      const first = KINDS[stepFor(only)!.do]!.needs?.[0];
+      fields = { do: only, ...(isLoose(inner) ? inner : first && inner !== null ? { [first]: inner } : {}) };
+    }
+    const word = ["do", "action", "step", "kind", "type", "name", "command"].find((k) => typeof fields[k] === "string" && stepFor(fields[k] as string));
+    if (!word) {
+      const said = str(fields.do ?? fields.action ?? fields.step ?? fields.type);
+      const near = suggest(wordKey(said), Object.keys(KINDS));
+      return problems.add(said ? `step ${n}: there is no step "${said.slice(0, 40)}"${near.length ? `; did you mean ${near.join(" or ")}?` : ""}` : `step ${n} has no "do"; write it like ${EXAMPLE}`);
+    }
+    const kind = stepFor(fields[word] as string)!;
+    delete fields[word];
+    for (const k of ["params", "parameters", "args", "arguments", "fields"]) if (isLoose(fields[k])) { fields = { ...fields, ...(fields[k] as Loose) }; delete fields[k]; }
+    /** Steps written inside this one, under any of these names. */
+    const nested = (...names: string[]) => {
+      const at = names.find((k) => Array.isArray(fields[k]) && ((fields[k] as unknown[]).some(isLoose) || !(fields[k] as unknown[]).length));
+      const steps = at && fields[at];
+      if (at) delete fields[at];
+      return steps;
+    };
+    if (kind.do === "menu") return menu(fields, n);
+    const inside = ["if", "repeat", "for_each"].includes(kind.do) ? nested("then", "steps", "body", "do", "actions", "true") : undefined;
+    const other = kind.do === "if" ? nested("else", "otherwise", "false") : undefined;
+    push(ownFields(kind, fields, n), n);
+    if (inside) list(inside);
+    if (other) { push({ do: "else" }, n); list(other); }
+    if (inside || other) push({ do: "end" }, n);
+  };
+  /** A menu may hold its cases: a list of {title, steps}, or the steps by title. */
+  const menu = (fields: Loose, n: number) => {
+    const holds = (o: unknown) => isLoose(o) && ["steps", "then", "actions", "do"].some((k) => Array.isArray(o[k]));
+    const at = ["cases", "options", "choices", "items"].find((k) => isLoose(fields[k]) || (Array.isArray(fields[k]) && (fields[k] as unknown[]).some(holds)));
+    const from = at && fields[at];
+    const cases = isLoose(from) ? Object.entries(from).map(([title, steps]) => ({ title, steps })) : Array.isArray(from) ? from.map((o) => ({ title: optionName(o), steps: isLoose(o) ? o.steps ?? o.then ?? o.actions ?? o.do : [] })) : [];
+    if (at) { delete fields[at]; fields.options = cases.map((c) => c.title); }
+    push(ownFields({ do: "menu" }, fields, n), n);
+    for (const c of cases) { push({ do: "case", value: c.title }, n); list(c.steps); }
+    if (cases.length) push({ do: "end" }, n);
+  };
+  const ownFields = (kind: { do: string; on?: string }, raw: Loose, n: number): Step => {
+    const k = KINDS[kind.do]!;
+    const takes = [...(k.needs ?? []), ...(k.may ?? []), ...(k.gives ? ["save_as" as const] : [])];
+    const step: Step = { do: kind.do, ...(kind.on ? { on: kind.on } : {}) };
+    const put = (f: Field, v: unknown) => {
+      if (f === "options") step.options = (Array.isArray(v) ? v.map(optionName) : str(v).split(/\s*[,|\n]\s*/)).filter(Boolean);
+      else step[f] = str(v).trim();
+    };
+    const given = Object.entries(raw).filter(([, v]) => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length)).map(([name, v]) => [wordKey(name), v] as const);
+    // Its own names first, so another word never takes a place that was written out.
+    const later = given.filter(([f, v]) => {
+      if (!takes.includes(f as Field) || (f === "options" && typeof v === "string" && onlyRef(v))) return true;
+      put(f as Field, v);
+      return false;
+    });
+    const free = (f: Field) => takes.includes(f) && step[f] === undefined;
+    const extra: string[] = [];
+    for (const [f, v] of later) {
+      if (LENGTHS.includes(f) && free("amount")) { put("amount", v); if (free("unit")) step.unit = f; continue; }
+      if (/multiple|many/.test(f) && free("amount")) { if (v === true || v === "true") step.amount = "many"; continue; }
+      if (kind.do === "random" && /^(?:min|max|minimum|maximum|from|to|low|high)/.test(f)) { const [a = "1", b = "10"] = (step.value ?? "").split("-"); step.value = /^(?:max|to|high)/.test(f) ? `${a}-${str(v)}` : `${str(v)}-${b}`; continue; }
+      const place = (OTHER_FIELD.get(f) ?? []).find((x) => free(x) && (x !== "options" || Array.isArray(v) || (typeof v === "string" && !onlyRef(v) && /[,|\n]/.test(v))));
+      if (place) put(place, v);
+      else if (!REMARKS.has(f)) extra.push(f);
+    }
+    // One word nobody knows and one field missing: that is what it means.
+    const missing = (k.needs ?? []).filter((f) => free(f) && f !== "options");
+    if (missing.length === 1 && extra.length === 1) { put(missing[0]!, later.find(([f]) => f === extra[0])![1]); extra.pop(); }
+    else if (missing.length === 1 && missing[0] === "title" && step.text && kind.do !== "log") { step.title = step.text; delete step.text; } // a reminder's words, called its text
+    for (const f of extra) problems.add(`step ${n} (${kind.do}): it has no "${f}"; it takes ${takes.length ? takes.join(", ") : "nothing"}`);
+    if (kind.do === "if") wholeCondition(step);
+    return step;
+  };
+  list(raw);
+  tidyRefs(out);
+  return out;
+}
+
+const SIGNS = "<=|>=|!=|==|=|≤|≥|≠|<|>|(?:is )?(?:not equal to|equal to|not|greater than or equal to|less than or equal to|greater than|more than|less than|at least|at most|over|under|above|below)|is|equals|contains|does not contain|starts with|ends with";
+const CONDITION = new RegExp(`^(\\{+[^{}]+\\}+|[\\p{L}][\\p{L}\\p{N}_.]*)\\s*(${SIGNS})\\s+?(.+)$|^(\\{+[^{}]+\\}+|[\\p{L}][\\p{L}\\p{N}_.]*)\\s*(<=|>=|!=|==|=|<|>)\\s*(.+)$`, "iu");
+/** {"do":"if","value":"{battery} < 20"}: the whole condition in one field. */
+function wholeCondition(step: Step) {
+  const said = [step.value, step.is, step.than].filter(Boolean);
+  const m = said.length === 1 && CONDITION.exec(said[0]!);
+  if (!m) return;
+  step.value = m[1] ?? m[4]!;
+  step.is = (m[2] ?? m[5]!).toLowerCase();
+  step.than = (m[3] ?? m[6]!).replace(/^["'“]|["'”]$/g, "");
+}
+
+/** "{{bill}}", "[bill]", "${bill}" and, where only a value fits, plain "bill" all mean {bill}. A dollar in a sentence stays money. */
+function tidyRefs(all: Line[]) {
+  const saved = new Set(all.flatMap(({ step }) => (step.save_as ? [nameKey(step.save_as.replace(/[{}$[\]]/g, ""))] : [])));
+  const known = (name: string) => saved.has(nameKey(name.split(".")[0]!));
+  const written = new Set(all.map(({ step }) => step.save_as ?? "")); // "Spanish" is a language, "spanish" may be the name of a value
+  // A model that writes ${x} where money cannot stand writes it everywhere.
+  const template = all.some(({ step: s }) => s.do !== "math" && [s.value, s.at, s.until, s.to, s.amount, s.url, s.than].some((v) => /^\$\{[^{}]+\}$/.test(v?.trim() ?? "")));
+  const tidy = (v: string) => v.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, "{$1}").replace(/\$\{/g, template ? "{" : "${").replace(/[[<]\s*(\p{L}[\p{L}\p{N}_. -]*)\s*[\]>]/gu, (m, name: string) => (known(name) ? `{${name}}` : m));
+  for (const { step } of all) {
+    if (step.save_as) step.save_as = step.save_as.replace(/[{}$[\]]/g, "").trim();
+    if (step.options) step.options = step.options.map(tidy);
+    for (const f of FIELDS) {
+      const v = f === "options" || f === "save_as" ? undefined : step[f];
+      if (v === undefined) continue;
+      let t = tidy(v);
+      const bare = /^\p{L}[\p{L}\p{N}_ -]*(?:\.[\p{L}\p{N}_]+)?$/u.test(t) && written.has(t.split(".")[0]!);
+      if (bare && ["value", "amount", "until", "at", "than", "to", "url"].includes(f) && step.do !== "case" && !KINDS[step.do]!.one?.[f as Field]?.includes(t) && !(f === "to" && voice(t))) t = `{${t}}`;
+      if (step.do === "math" && f === "value") t = t.replace(/[$€£¥]/g, "").replace(/\{[^{}]*\}|\p{L}[\p{L}\p{N}_]*/gu, (m) => (!m.startsWith("{") && known(m) ? `{${m}}` : m));
+      (step as Record<string, unknown>)[f] = t;
+    }
+  }
+}
+
+// ---- Blocks ----
+export const OPENS = new Set(["if", "menu", "repeat", "for_each"]);
+
+/** Every block closed, every case inside its menu and one for each option. */
+export function closeBlocks(all: Line[], problems: Problems): Line[] {
+  const out: Line[] = [];
+  const open: { at: Line; cases: Set<string> }[] = [];
+  const close = (n: number) => {
+    const { at, cases } = open.pop()!;
+    const missing = at.step.do === "menu" ? (at.step.options ?? []).filter((o) => !cases.has(nameKey(o))) : [];
+    if (missing.length) problems.at(at, cases.size ? `there is no case for ${missing.map((m) => `"${m}"`).join(", ")}` : `after it comes one {"do":"case","value":"${missing[0]}"} per option, each followed by its steps, and {"do":"end"} at the end. To only pick a value use choose`);
+    out.push({ step: { do: "end" }, n });
+  };
+  for (const line of all) {
+    const { step, n } = line;
+    if (step.do === "end") { if (open.length) close(n); continue; }
+    if (step.do === "case" || step.do === "else") {
+      const wants = step.do === "case" ? "menu" : "if";
+      if (!open.some((b) => b.at.step.do === wants)) { problems.at(line, `it belongs inside ${wants === "menu" ? "a menu" : "an if"}`); continue; }
+      while (open.at(-1)!.at.step.do !== wants) close(n);
+      const { at, cases } = open.at(-1)!;
+      if (step.do === "case") {
+        const option = at.step.options?.find((o) => nameKey(o) === nameKey(step.value ?? ""));
+        if (!option) { problems.at(line, `"${step.value}" is not one of the menu's options: ${(at.step.options ?? []).join(", ")}`); continue; }
+        step.value = option;
+        cases.add(nameKey(option));
+      }
+    }
+    out.push(line);
+    if (OPENS.has(step.do)) open.push({ at: line, cases: new Set() });
+  }
+  while (open.length) close(out.at(-1)!.n);
+  return out;
+}
+
+/** Every value a step points at. */
+export const refsOf = (s: Step) => FIELDS.flatMap((f) => (f === "options" ? (s.options ?? []).flatMap((o) => refs(o)) : f === "save_as" ? [] : refs(s[f])));

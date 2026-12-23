@@ -1,0 +1,85 @@
+// What makes a shortcut's name and description good (ADR-0384). The name is what someone says to Siri and reads on a button;
+// the description is the one line that tells a friend whether they want it. Both are checked against what the shortcut
+// really does, so a description never promises something no step delivers.
+import { isAppName } from "./apps.ts";
+import { runsByItself, type Start } from "./starts.ts";
+
+/** Short things Siri answers itself, so a shortcut with that name would never run by voice. */
+const SIRI_OWN = new Set(["weather", "timer", "set timer", "set a timer", "alarm", "set alarm", "set an alarm", "stop", "cancel", "help", "play music", "pause music", "next song", "call", "message", "text", "send message", "send a message", "reminder", "remind me", "add reminder", "calendar", "my calendar", "directions", "home", "take a photo", "take photo", "flashlight", "turn on flashlight", "battery", "volume", "brightness", "low power mode", "do not disturb", "dark mode", "airplane mode", "bluetooth", "wifi", "translate", "calculator", "news", "notes", "time", "date"]);
+const SMALL = new Set(["a", "an", "the", "to", "of", "for", "in", "on", "at", "and", "or", "by", "from", "with"]);
+
+/** The name made ready to say and to show, or what is wrong with it. */
+export function shortcutName(raw: unknown): { name: string } | { problem: string } {
+  const text = String(raw ?? "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/&/g, " and ").replace(/[^\p{L}\p{N}' -]+/gu, " ");
+  const words = text.split(/[\s-]+/).map((w) => w.replace(/^'+|'+$/g, "")).filter((w) => w && !/^(?:shortcuts?|automation)$/i.test(w));
+  if (words.length > 2 && /^(?:my|the|a|an)$/i.test(words[0]!)) words.shift();
+  const shouted = words.every((w) => w === w.toUpperCase());
+  const name = words.map((w, i) => (i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : !shouted && /^[A-Z0-9]{2,4}$/.test(w) ? w : w[0]!.toUpperCase() + (shouted ? w.slice(1).toLowerCase() : w.slice(1)))).join(" ");
+  if (name.length < 2) return { problem: "name: give it a short name that says what it does, like \"Split the Bill\"" };
+  if (name.length > 30 || words.length > 5) return { problem: `name "${name}" is too long to say or to fit under an icon: at most 5 words and 30 letters` };
+  if (/^(?:new|test|untitled|example|sample|demo|untitled \d+)$/i.test(name)) return { problem: `name "${name}" does not say what it does` };
+  if (isAppName(name)) return { problem: `name "${name}" is an app: Siri would open the app instead. Say what the shortcut does` };
+  if (SIRI_OWN.has(name.toLowerCase())) return { problem: `name "${name}" is something Siri does itself, so the shortcut would not run by voice. Make it more specific` };
+  return { name };
+}
+
+/** Words in a description that promise something, and the steps that keep the promise. */
+const PROMISES: [says: RegExp, by: readonly string[], what: string][] = [
+  [/^(?:texts|messages|emails|mails)\b|\bsends\b/i, ["message", "email", "share", "call"], "sends something"],
+  [/^calls\b/i, ["call"], "calls someone"],
+  [/\breminds\b/i, ["reminder", "notify", "alarm", "alert", "speak", "timer", "event", "show"], "reminds"],
+  [/\btranslates\b/i, ["translate", "ai"], "translates"],
+  [/\b(?:saves(?! (?:you )?time)|logs|records)\b/i, ["log", "note", "save_photo", "save_file", "log_health", "reminder", "event", "record", "copy"], "saves something"],
+  [/\b(?:calculates|works out|adds up|converts)\b/i, ["math", "count", "time_between", "travel_time", "get_data", "round", "convert_photo", "make_pdf", "ai"], "works something out"],
+  [/\b(?:speaks|(?:reads|says) (?:it |them |this |that )?(?:out loud|aloud))\b/i, ["speak"], "speaks"],
+  [/\b(?:weather|forecast)\b/i, ["weather", "forecast", "get_data", "page_text", "ai", "open_app", "open_link"], "tells the weather"],
+  [/\bcopies\b/i, ["copy"], "copies something"],
+  [/\bopens\b/i, ["open_app", "open_link", "directions", "search_maps", "search_web", "share", "preview"], "opens something"],
+];
+
+/** The description made ready, or what is wrong with it. `used`: the kinds of steps in the shortcut. */
+export function shortcutDescription(raw: unknown, name: string, used: ReadonlySet<string>, start: Start): { description: string } | { problem: string } {
+  let d = String(raw ?? "").replace(/\s+/g, " ").trim().replace(/^["“]+|["”]+$/g, "");
+  // "This shortcut lets you split a bill" says less than "Split a bill", in more words.
+  d = d.replace(/^(?:this|the|a|an|your)\s+(?:iphone\s+|siri\s+|simple\s+|handy\s+|quick\s+)*(?:shortcut|automation)\s*(?:that|which|to|for|will|is|helps you(?: to)?|lets you|allows you to|can be used to|quickly|automatically)*\s*/i, "");
+  const first = /^[\s\S]*?[.!?](?=\s|$)/.exec(d)?.[0] ?? d;
+  d = (first.length >= 20 ? first : d).trim().replace(/[!.]*$/, "");
+  if (!d || d.toLowerCase() === name.toLowerCase()) return { problem: "description: say in one sentence what the person gets, like \"Works out the tip and what each person pays\"" };
+  d = `${d[0]!.toUpperCase()}${d.slice(1)}.`;
+  if (d.length > 140) return { problem: `description has ${d.length} characters: one sentence of at most 140 that says what the person gets` };
+  if (d.split(" ").length < 4 || /\b(?:does (?:stuff|things|something)|is (?:useful|helpful|handy)|makes (?:your )?life easier|useful shortcut|and more)\b/i.test(d)) return { problem: `description "${d}" does not say what the person gets` };
+  if (/\b(?:automatically|by itself|every (?:day|morning|evening|night|week(?:day|end)?|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i.test(d) && !runsByItself(start)) return { problem: "description says it runs by itself, but start is by hand: set start, or say what it does when it is tapped" };
+  for (const [says, by, what] of PROMISES) if (says.test(d) && !used.has("other") && !by.some((k) => used.has(k))) return { problem: `description says it ${what}, but no step does` };
+  return { description: d };
+}
+
+/** The icon: a picture and a colour that fit what it does. Numbers as Apple stores them, seen in shared shortcuts. */
+const LOOKS: [words: RegExp, kinds: readonly string[], glyph: number, color: number][] = [
+  [/\b(?:water|drink|hydrat)/i, ["log_health"], 59866, 1440408063],
+  [/\b(?:tip|bill|split|money|price|cost|budget|expense|spend|currency|pay)/i, [], 59395, 4292093695],
+  [/\b(?:weather|rain|umbrella|forecast|temperature)\b/i, ["weather", "forecast"], 62002, 463140863],
+  [/\b(?:morning|wake|sunrise|briefing)\b/i, [], 59845, 4271458815],
+  [/\b(?:night|sleep|bed|bedtime|evening)\b/i, ["bedtime"], 59782, 946986751],
+  [/\b(?:qr|barcode|scan)\b/i, ["qr_code", "scan_code"], 59819, 2846468607],
+  [/\b(?:translat|language)/i, ["translate"], 59403, 2071128575],
+  [/\b(?:drive|driving|car|commute|parking|parked)\b/i, [], 59452, 431817727],
+  [/\b(?:music|song|playlist)\b/i, ["music"], 59790, 3980825855],
+  [/\bbattery\b/i, ["battery"], 59489, 4292093695],
+  [/\b(?:timer|alarm|focus|pomodoro)\b/i, ["timer", "alarm"], 59649, 4251333119],
+  [/\b(?:photo|picture|image|screenshot|collage)/i, ["pick_photo", "last_photo", "resize_photo", "combine_photos", "remove_background", "convert_photo", "save_photo"], 61460, 3679049983],
+  [/\bcamera\b/i, ["take_photo"], 59682, 2846468607],
+  [/\b(?:calendar|meeting|schedule|event)/i, ["event", "events"], 59681, 4282601983],
+  [/\b(?:call|dial|phone)\b/i, ["call"], 59498, 4292093695],
+  [/\b(?:record|dictat|voice)/i, ["record", "dictate"], 59780, 4282601983],
+  [/\b(?:message|text|eta)\b/i, ["message"], 59414, 4292093695],
+  [/\b(?:map|direction|near|location|home)\b/i, ["directions", "travel_time", "search_maps", "location"], 59769, 463140863],
+  [/\b(?:light|flashlight)\b/i, ["flashlight"], 59763, 4274264319],
+  [/\b(?:clipboard|copy)\b/i, ["copy"], 59711, 3031607807],
+  [/\b(?:wi-?fi|network)\b/i, ["wifi"], 59867, 463140863],
+  [/\b(?:save|download|pdf|file)\b/i, ["save_file", "make_pdf"], 59693, 431817727],
+];
+/** By the name first, then the description, then the steps. */
+export function lookFor(name: string, description: string, used: ReadonlySet<string>): { glyph: number; color: number } {
+  const found = LOOKS.find(([w]) => w.test(name)) ?? LOOKS.find(([w]) => w.test(description)) ?? LOOKS.find(([, k]) => k.some((x) => used.has(x)));
+  return found ? { glyph: found[2], color: found[3] } : { glyph: 59511, color: 463140863 };
+}
