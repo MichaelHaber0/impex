@@ -184,6 +184,7 @@ function forAll(r: Failed, service: string): string | undefined {
 
 // --- The run ---------------------------------------------------------------------------------------------------------
 
+export interface StressProgress { done: number; total: number; services: Array<{ service: string; done: number; total: number }> }
 export interface StressOptions {
   models: StressModel[];
   call: StressCall;
@@ -193,7 +194,7 @@ export interface StressOptions {
   /** After this long no further model is asked. */
   budgetMs?: number;
   signal?: AbortSignal;
-  onProgress?: (p: { done: number; total: number }) => void;
+  onProgress?: (p: StressProgress) => void;
 }
 
 export async function runStress(o: StressOptions): Promise<StressReport> {
@@ -285,9 +286,9 @@ export async function runStress(o: StressOptions): Promise<StressReport> {
   }));
   const lanes = new Map<string, number[]>();
   plan.forEach((t, i) => { if (!t.skip) lanes.set(t.provider, [...(lanes.get(t.provider) ?? []), i]); });
-  const total = plan.filter((t) => !t.skip).length;
-  let done = 0;
-  await Promise.all([...lanes.values()].map(async (lane) => {
+  const services = [...lanes.values()].map((lane) => ({ service: plan[lane[0]!]!.service, done: 0, total: lane.length }));
+  const tell = () => o.onProgress?.({ done: services.reduce((n, s) => n + s.done, 0), total: services.reduce((n, s) => n + s.total, 0), services: services.map((s) => ({ ...s })) });
+  await Promise.all([...lanes.values()].map(async (lane, l) => {
     let ends: string | undefined;
     for (const [nth, i] of lane.entries()) {
       const t = plan[i]!;
@@ -302,7 +303,8 @@ export async function runStress(o: StressOptions): Promise<StressReport> {
         results[i] = tested.result;
         ends = tested.ends;
       }
-      o.onProgress?.({ done: ++done, total });
+      services[l]!.done++;
+      tell();
     }
   }));
   return { at, ms: now() - at, calls, results, ...(stopped() ? { stopped: true as const } : {}) };
