@@ -7,6 +7,7 @@ import path from "node:path";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
 import zlib from "node:zlib";
 import { z } from "zod";
+import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
 import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
@@ -73,11 +74,14 @@ export function zip(files: Array<[string, Buffer]>): Buffer {
 const unxml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, "&");
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 
-/** A cell as written in a file: numbers become numbers ("1,234.50" and "$89" too), blanks become empty. */
+/**
+ * A cell as written in a file: numbers become numbers ("1,234.50" and "$89" too), blanks become empty. A ZIP code, a phone
+ * number or an id with a leading 0, or longer than a number can hold exactly, stays the text it is (E-1601).
+ */
 export function value(raw: string): Cell {
   const s = raw.trim();
   if (s === "") return null;
-  if (/^-?\$?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s)) return Number(s.replace(/[$,]/g, ""));
+  if (/^-?\$?(0|[1-9]\d*|[1-9]\d{0,2}(,\d{3})+)(\.\d+)?$/.test(s) && s.replace(/\D/g, "").length <= 15) return Number(s.replace(/[$,]/g, ""));
   return raw;
 }
 
@@ -198,10 +202,34 @@ function fromGrid(grid: Cell[][]): Table {
 
 function fromJson(data: unknown): Table {
   const list = Array.isArray(data) ? data : data && typeof data === "object" ? (Object.values(data as object).find(Array.isArray) as unknown[] | undefined) ?? [data] : [];
+  const cell = (v: unknown): Cell => (v === null || v === undefined ? null : typeof v === "number" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
+  if (list.length && list.every(Array.isArray)) return fromGrid(list.slice(0, MAX_ROWS).map((r) => r.map(cell))); // rows with the header first
   const columns: string[] = [];
   for (const o of list.slice(0, 5000)) if (o && typeof o === "object") for (const k of Object.keys(o)) if (!columns.includes(k)) columns.push(k);
-  const cell = (v: unknown): Cell => (v === null || v === undefined ? null : typeof v === "number" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
   return { columns, rows: list.slice(0, MAX_ROWS).map((o) => columns.map((c) => cell(o && typeof o === "object" ? (o as Record<string, unknown>)[c] : undefined))) };
+}
+
+/**
+ * The table a model wrote as text. Its rows also come as JSON (E-1599: that was read as one line of CSV, and an empty table was
+ * saved). A row with more cells than the header is refused (E-1600): "Beach towel,$1,200.00,3" was read as price 1, stock 200.
+ */
+function fromText(text: string): { table: Table; empty: number } {
+  let json: unknown;
+  if (/^\s*[[{]/.test(text)) try { json = JSON.parse(text); } catch { /* text that only begins like JSON */ }
+  if (json !== undefined) {
+    const { columns, rows } = fromJson(json);
+    if (!columns.length) throw new NotAttempted('The csv text has no header row. Give CSV text ("Item,Amount\\nRent,1200") or rows ([["Item","Amount"],["Rent",1200]]).');
+    return { table: { columns, rows: rows.map((r) => r.map((c) => (typeof c === "string" ? value(c) : c))) }, empty: 0 };
+  }
+  const { rows, empty } = readCsv(text);
+  const width = rows[0]?.length ?? 0;
+  if (!width) throw new NotAttempted("The csv text has no header row.");
+  const wide = rows.findIndex((r) => r.slice(width).some((c) => c !== null && c !== ""));
+  if (wide > 0) {
+    throw new NotAttempted(`Row ${wide + 1} has ${rows[wide]!.length} cells for ${width} columns: ${rows[wide]!.map((c) => c ?? "").join(", ").slice(0, 200)}. ` +
+      'A cell with a comma in it needs quotes: "1,200.00".');
+  }
+  return { table: fromGrid(rows.map((r) => r.slice(0, width))), empty };
 }
 
 /**
@@ -468,11 +496,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       let from: string;
       let empty = 0;
       if (i.csv !== undefined) {
-        const read = readCsv(i.csv);
-        const grid = read.rows;
-        if (!grid.length || !grid[0]!.length) throw new Error("The csv text has no header row.");
-        start = { columns: grid[0]!.map(String), rows: grid.slice(1).filter((r) => r.some((c) => c !== null && String(c).trim() !== "")) };
-        empty = read.empty + grid.length - 1 - start.rows.length;
+        ({ table: start, empty } = fromText(i.csv));
         from = "the csv text";
       } else {
         const file = resolve(i.file!);

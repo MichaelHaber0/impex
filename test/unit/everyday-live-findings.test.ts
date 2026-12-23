@@ -13,7 +13,7 @@ import { createRegistry } from "../../src/models/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
-import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
+import { createArtifactTool, readArtifact } from "../../src/tools/builtin/artifacts.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 
 /** One job in the real loop with a scripted model. */
@@ -76,4 +76,21 @@ test("E-1592: after many web reads the model is told once to answer from what it
 test("E-1592: a task that reads a few pages is told nothing", async () => {
   const { r } = await job("Which of the big shops sells the Aurora 5 headphones for the least?", () => [search], [...searches(1, 11), { reply: "The first shop has it for 196 dollars." }]);
   assert.deepEqual(notesIn(r), []);
+});
+
+// ---------------------------------------------------------------- E-1596: a table given to the file tool as CSV text
+
+test("E-1596: a CSV file can be given as CSV text, with the same care as rows", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-csv-text-"));
+  const tool = createArtifactTool(dir), ctx = { signal: new AbortController().signal } as never;
+  const make = async (input: object) => {
+    const out = await tool.run({ name: "budget.csv", format: "csv", ...input } as never, ctx) as { artifact: { path: string } };
+    return readArtifact(dir, out.artifact.path.split("/").at(-1)!)!.bytes.toString("utf8");
+  };
+  const rows = [["Item", "Amount"], ["Rent, flat 2", "1200"], ["=1+1", "3"]];
+  assert.equal(await make({ content: 'Item,Amount\n"Rent, flat 2",1200\n=1+1,3\n' }), await make({ rows }));
+  await assert.rejects(make({ content: "Item,Amount\nBeach towel,$1,200.00\n" }), /consistent column count/);
+  await assert.rejects(make({ content: 'Item,Amount\n"Rent,1200\n' }), /never closed/);
+  await assert.rejects(make({ content: "Item,Amount\nRent,1200\n", rows }), /not both/);
+  await assert.rejects(make({ content: "  \n" }), /rows/);
 });
