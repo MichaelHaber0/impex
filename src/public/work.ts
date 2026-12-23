@@ -220,11 +220,12 @@ export class WorkDesk {
     if (signal.aborted || this.closed) return; // cancelled, or the lease was lost
     if (r.limited) {
       const midnight = (Math.floor(this.now() / DAY) + 1) * DAY + 5 * 60_000;
-      const wait = r.limited === "user-limit" ? midnight - this.now() : r.limited === "busy" ? 60_000 : 10 * 60_000;
+      const tomorrow = r.limited === "user-limit" || r.limited === "pool-limit"; // both start again at 00:00 UTC (E-1505)
+      const wait = tomorrow ? midnight - this.now() : r.limited === "busy" ? 60_000 : 10 * 60_000;
       this.o.jobs.fail(job, r.limited, wait);
       if (!b.waits) {
         this.save({ ...row, body: { ...b, waits: true } });
-        if (r.limited === "user-limit" && !b.quiet) await this.tell(row, `Today's free allowance is used up, so I go on with “${brief(b.goal)}” after midnight UTC. ${b.done.length} of ${total} steps are done.`, "allowance");
+        if (tomorrow && !b.quiet) await this.tell(row, `Today's free allowance is used up, so I go on with “${brief(b.goal)}” after midnight UTC. ${b.done.length} of ${total} steps are done.`, "allowance");
       }
       await this.sweep();
       return;

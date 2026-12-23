@@ -46,10 +46,11 @@ export interface Candidate {
 
 /**
  * "ok" and "provider" feed the circuit breaker; "caller" (an abort, a request the provider refused as invalid) does not.
- * "rested" is one model's own rate limit (a 429 that is not the provider's pool): it is charged like "provider" but the
- * model rests on its own (coolDown) and its siblings stay in play, so it never opens the provider's breaker (E-214).
- * "unsent": the broker turned the call away before it asked the provider (all its places were taken): nothing was used,
- * so the user's allowance and the provider's pool both come back whole (E-1160).
+ * "rested" is one model's own rate limit (a 429 that is not the provider's pool): the provider counted a request but made no
+ * token, so a request is all it costs the pool (E-1503). The model rests on its own (coolDown) and its siblings stay in play, so
+ * it never opens the provider's breaker (E-214).
+ * "unsent": the broker turned the call away before it asked the provider (all its places were taken, the model is resting), or
+ * the call was never made ("caller" with 0 tokens): nothing was used, so the user's allowance and the pool come back whole (E-1160).
  */
 export type Outcome = "ok" | "provider" | "caller" | "rested" | "unsent";
 
@@ -102,6 +103,8 @@ export function complexity(text: string): "simple" | "complex" {
 }
 
 const SAFETY = 0.9;
+/** A day's pool is first come, first served up to OPEN_PART of it. The rest is for people who have had less than SHARE of it: one busy person must not leave the others without an answer (E-1504). */
+const OPEN_PART = 0.75, SHARE = 0.1;
 
 export class ModelGate {
   private readonly accounts: Pick<Accounts, "take" | "refund" | "used" | "charge">;
@@ -187,18 +190,24 @@ export class ModelGate {
     if (!unlimited && ((req.countsRequest !== false && this.accounts.used(requestKey.key, DAY, now) >= this.user.requestsPerDay) || this.accounts.used(tokenKey.key, DAY, now) + tokens > this.user.tokensPerDay)) {
       return { ok: false, reason: "user-limit", message: "You have used today's free AI allowance. It resets at 00:00 UTC.", retryAt: tomorrow };
     }
+    let shared = false;
     for (const c of usable) {
       const p = this.policies.get(c.provider)!;
       const pool = [
-        { key: `pool:${c.provider}:requests`, max: Math.floor(p.pool.requestsPerDay * SAFETY), window: DAY },
+        { key: `pool:${c.provider}:requests`, max: Math.floor(p.pool.requestsPerDay * SAFETY), window: DAY, units: 1 },
         { key: `pool:${c.provider}:tokens`, max: Math.floor(p.pool.tokensPerDay * SAFETY), window: DAY, units: tokens },
       ];
       // The model's own allowance, when the file gives one: taken in the same all-or-nothing step.
       const own = c.pool ? [
-        { key: `pool:${c.provider}/${c.model}:requests`, max: Math.floor(c.pool.requestsPerDay * SAFETY), window: DAY },
+        { key: `pool:${c.provider}/${c.model}:requests`, max: Math.floor(c.pool.requestsPerDay * SAFETY), window: DAY, units: 1 },
         { key: `pool:${c.provider}/${c.model}:tokens`, max: Math.floor(c.pool.tokensPerDay * SAFETY), window: DAY, units: tokens },
       ] : [];
-      if (!this.accounts.take([...userLimits, ...pool, ...own], now)) continue; // all or nothing: two requests cannot both take the last unit
+      // What this account's calls cost the pool, also those that failed and that its own allowance got back.
+      const part = unlimited ? [] : pool.map((k) => ({ ...k, key: `${k.key}:${req.account}`, max: this.accounts.used(k.key, DAY, now) + k.units > k.max * OPEN_PART ? Math.max(k.units, Math.floor(k.max * SHARE)) : k.max }));
+      if (!this.accounts.take([...userLimits, ...pool, ...own, ...part], now)) { // all or nothing: two requests cannot both take the last unit
+        shared ||= part.some((k) => this.accounts.used(k.key, DAY, now) + k.units > k.max);
+        continue;
+      }
       let settled = false;
       const day = Math.floor(now / DAY);
       const served = this.served.get(`${c.provider}/${c.model}`);
@@ -209,29 +218,21 @@ export class ModelGate {
           if (settled) return;
           settled = true;
           if (outcome === "ok" || outcome === "provider") this.record(c.provider, outcome === "ok");
+          const taken = [...pool, ...own, ...part], tokenKeys = [pool[1]!, ...own.slice(1), ...part.slice(1)];
+          const giveBack = (keys: readonly { key: string; units?: number }[]) => this.accounts.refund(keys.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);
+          if (outcome === "unsent" || (outcome === "caller" && used <= 0)) { giveBack([...userLimits, ...taken]); return; }
+          if (outcome === "rested") { giveBack([...userLimits, ...tokenKeys]); return; }
           // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
           // three failed turns); the provider pool stays charged, because the call may still have used it.
-          const giveBack = () => this.accounts.refund(userLimits.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);
-          if (outcome === "unsent") {
-            giveBack();
-            this.accounts.refund([...pool, ...own].map((k) => ({ key: k.key, window: DAY, units: ("units" in k ? k.units : undefined) ?? 1 })), now);
-            return;
-          }
-          // Nothing was asked of the provider (a call skipped before it went out): the user's allowance comes back whole.
-          if (outcome === "caller" && Math.max(0, used) === 0) { giveBack(); return; }
-          if (outcome === "provider" || outcome === "rested") {
-            giveBack();
-            const poolDiff = Math.ceil(Math.max(0, used)) - tokens;
-            if (poolDiff > 0) this.accounts.charge([pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: poolDiff })), now);
-            return;
-          }
+          if (outcome === "provider") giveBack(userLimits);
           const diff = Math.ceil(Math.max(0, used)) - tokens;
-          const keys = [...userLimits.filter((k) => k === tokenKey), pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: Math.abs(diff) }));
-          if (diff < 0) this.accounts.refund(keys, now);
+          const keys = [...(outcome === "provider" ? [] : userLimits.filter((k) => k === tokenKey)), ...tokenKeys].map((k) => ({ key: k.key, window: DAY, units: Math.abs(diff) }));
+          if (diff < 0 && outcome !== "provider") this.accounts.refund(keys, now);
           else if (diff > 0) this.accounts.charge(keys, now); // what was used beyond the reservation still counts
         },
       };
     }
+    if (shared) return { ok: false, reason: "pool-limit", message: "You have had your part of today's free AI; what is left is kept for the others. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
     return { ok: false, reason: "pool-limit", message: "IMPEX's free AI capacity for today is used up. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
   }
 

@@ -71,7 +71,7 @@ test("user allowance: refused with a reset time, never charged when refused", ()
 
 test("concurrent reservations never exceed a pool", async () => {
   const g = gate({ policies: [allowed("p1", 11)], candidates: [free("p1", "a")], user: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } });
-  const results = await Promise.all(Array.from({ length: 50 }, (_, i) => Promise.resolve().then(() => g.choose(ask("hi", `u${i % 7}`)))));
+  const results = await Promise.all(Array.from({ length: 50 }, (_, i) => Promise.resolve().then(() => g.choose(ask("hi", `u${i}`))))); // fifty people: a few would be stopped at their part of it (E-1504)
   assert.equal(results.filter((r) => r.ok).length, 9);
   assert.ok(results.filter((r) => !r.ok).every((r) => !r.ok && r.reason === "pool-limit"));
 });

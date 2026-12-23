@@ -371,6 +371,7 @@ export function modelBroker(o: ModelBrokerOptions) {
       const f = e instanceof ProviderFailure ? e : undefined;
       if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
       if (f?.status === 429) {
+        o.pool.adjust(req.provider, -reserved, t, candidate.pool ? req.model : undefined); // turned away: a request, no token (E-1503)
         // A per-day quota (Google's quotaId says PerDay) answers with a retry delay of seconds: the model rests an hour at least.
         const daily = /per.?day|daily/i.test(f.message);
         cooldown.set(`${req.provider}/${req.model}`, t + Math.min(DAY, Math.max(daily ? 3_600_000 : 15_000, f.retryAfterMs ?? 60_000)));

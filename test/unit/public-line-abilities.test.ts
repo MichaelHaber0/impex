@@ -388,6 +388,20 @@ test("a job whose step keeps failing says so with what it has, and never claims 
   assert.match(u.texts(alice).at(-1)!, /I did not get a file made/);
 });
 
+test("E-1505: when the day's free AI is used up a job waits for the next day and says so once, instead of giving up after an hour", async (t) => {
+  const DAY = 86_400_000;
+  const s: S = await setup(t, jobScript({ onStep: (n) => { if (n === 1) s.accounts.charge([{ key: "pool:groq:tokens", window: DAY, units: 1e9 }], Date.now() + s.clock.ahead); return undefined; } }));
+  s.clock.ahead = DAY - Date.now() % DAY + 8 * 3_600_000; // eight in the morning, UTC
+  const a = await s.pair(alice);
+  await s.say(alice, "write me a report on suppliers as a Word file");
+  await until(() => /waiting for a free model/.test(s.line.work.status(a) ?? ""), "the job to wait");
+  for (let i = 0; i < 8; i++) { s.clock.ahead += 11 * 60_000; await new Promise((r) => setTimeout(r, 60)); }
+  assert.ok(!s.texts(alice).some((x) => /couldn't finish/.test(x)), s.texts(alice).join("\n"));
+  assert.equal(s.texts(alice).filter((x) => /used up, so I go on with “A report on suppliers” after midnight UTC\. 1 of 3 steps are done/.test(x)).length, 1);
+  s.clock.ahead += 16 * 3_600_000;
+  await until(() => s.texts(alice).some((x) => x.startsWith("Done: ")), "the result on the next day");
+});
+
 test("a due reminder does not wait for a job's long step", async (t) => {
   const s = await setup(t, jobScript({ onStep: () => new Promise(() => {}) }));
   const a = await s.pair(alice);

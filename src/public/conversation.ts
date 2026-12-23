@@ -24,7 +24,7 @@ import { phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
 import { splitCallReply } from "../call/words.ts";
 import { publicFetch, webTools, WebTurn } from "./web.ts";
-import type { ModelGate } from "./model-gate.ts";
+import type { ModelGate, Outcome } from "./model-gate.ts";
 import { tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
@@ -97,6 +97,20 @@ const remember = z.object({
 }).strict();
 const search = z.object({ query: z.string().trim().min(1).max(200) }).strict();
 
+/**
+ * What a failed model call was, for the gate. `rest`: how long this model is left alone after a rate limit of its own, which must not
+ * count towards the provider's breaker (E-214): what the provider said, a minute when it said nothing. `crowded`: the broker had no
+ * place free at this provider (a few calls at once), which ends in seconds (E-1160). "busy" means the broker sent nothing (E-1503).
+ */
+function failure(e: unknown, stopped: boolean): { outcome: Outcome; rest?: number; crowded?: number } {
+  const { status, retryAfterMs: wait } = e as { status?: unknown; retryAfterMs?: unknown }, message = e instanceof Error ? e.message : "";
+  if (stopped || (typeof status === "number" && status >= 400 && status < 500 && status !== 429)) return { outcome: "caller" };
+  if (status !== 429 || /pool-limit/.test(message)) return { outcome: "provider" };
+  const unsent = /\bbusy\b/.test(message);
+  if (unsent && typeof wait === "number" && wait <= 5_000) return { outcome: "unsent", crowded: wait };
+  return { outcome: unsent ? "unsent" : "rested", rest: Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)) };
+}
+
 /** The quoted lines, for the model only: marked as context that is not the user's own words. */
 const quoteNote = (quoted: readonly string[] | undefined) => {
   const lines = [...new Set((quoted ?? []).map((q) => q.slice(0, 2000)))].slice(0, 3);
@@ -166,7 +180,12 @@ export class PlatformChat {
       });
       choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || 300, outcome: "ok" });
       return res.text;
-    } catch (e) { choice.settle({ tokens: 300, outcome: signal.aborted ? "caller" : "provider" }); throw e; }
+    } catch (e) {
+      const { outcome, rest } = failure(e, signal.aborted);
+      choice.settle({ tokens: 300, outcome });
+      if (rest) this.gate.coolDown(choice.candidate.provider, choice.candidate.model, this.now() + rest);
+      throw e;
+    }
   }
 
   private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly string[], background: boolean) {
@@ -479,34 +498,26 @@ export class PlatformChat {
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
-          // Charged as if the whole reservation was used: a failed call may still have cost the provider allowance.
-          const status = (e as { status?: unknown }).status;
-          const outcome = cancelled() || (typeof status === "number" && status >= 400 && status < 500 && status !== 429) ? "caller" : "provider";
-          // A model's own 429 rests that model only (below); it must not count towards the provider's breaker (E-214).
-          const ownLimit = outcome === "provider" && status === 429 && !/pool-limit/.test(e instanceof Error ? e.message : "");
-          // The broker had no place free at this provider (a few calls at once): nothing was sent and it frees up in seconds,
-          // so its models rest for that moment only, not the half minute of a real rate limit (E-1160).
-          const wait = (e as { retryAfterMs?: unknown }).retryAfterMs;
-          if (ownLimit && /\bbusy\b/.test(e instanceof Error ? e.message : "") && typeof wait === "number" && wait <= 5_000) {
-            choice.settle({ tokens: 0, outcome: "unsent" });
-            this.gate.crowded(choice.candidate.provider, this.now() + wait);
+          // Charged as if the whole reservation was used, but for a rate limit: a failed call may still have cost the provider allowance.
+          const { outcome, rest, crowded } = failure(e, cancelled());
+          const { provider, model: failed } = choice.candidate;
+          choice.settle({ tokens: estTokens, outcome });
+          if (crowded !== undefined) {
+            this.gate.crowded(provider, this.now() + crowded);
             if (spare-- > 0) round--;
             continue;
           }
-          choice.settle({ tokens: estTokens, outcome: ownLimit ? "rested" : outcome });
-          if (outcome === "provider") {
-            const { provider, model: failed } = choice.candidate;
+          if (rest !== undefined) {
+            // This model's own limit (or the provider's per-minute limit on it): it rests, and its siblings stay in play.
+            this.gate.coolDown(provider, failed, this.now() + rest);
+            failedProviders.add(`${provider}/${failed}`);
+            rested.add(`${provider}/${failed}`);
+            if (spare-- > 0) round--;
+          } else if (outcome === "provider") {
             if (/pool-limit/.test(e instanceof Error ? e.message : "")) {
               // The broker's own pool for this provider is used up for today: no turn of anyone's should try it again.
               failedProviders.add(provider);
               this.gate.exhausted(provider, (Math.floor(this.now() / 86_400_000) + 1) * 86_400_000);
-            } else if (status === 429) {
-              // This model's own limit (or the provider's per-minute limit on it): it rests for what the provider said, a
-              // minute when it said nothing, and its siblings stay in play.
-              this.gate.coolDown(provider, failed, this.now() + Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)));
-              failedProviders.add(`${provider}/${failed}`);
-              rested.add(`${provider}/${failed}`);
-              if (spare-- > 0) round--;
             } else {
               failedProviders.add(`${provider}/${failed}`);
               const n = (providerFails.get(provider) ?? 0) + 1;
@@ -516,7 +527,7 @@ export class PlatformChat {
           } else {
             // It refused this request (too long, a tool it cannot take, a model that is gone): asking it again would only be
             // refused again, and did use up all six rounds (E-1366). Its provider is healthy, so its siblings stay in play.
-            failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`);
+            failedProviders.add(`${provider}/${failed}`);
           }
           if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
           continue; // the next round may pick another provider
@@ -524,11 +535,12 @@ export class PlatformChat {
         choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, outcome: "ok" });
         answered = true;
         model = choice.candidate.model;
-        const calls: ToolCall[] = plainOnly ? [] : res.toolCalls ?? [];
+        // At most three a round. The rest is left out of the conversation too: a call without a result makes providers refuse the next request (E-1506).
+        const calls: ToolCall[] = plainOnly ? [] : (res.toolCalls ?? []).slice(0, 3);
         if (!calls.length) { reply = res.text.trim(); break; }
         usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
-        for (const call of calls.slice(0, 3)) {
+        for (const call of calls) {
           const slow = TOOL_MS[call.name] ?? 5_000;
           o.onStep?.(call.name);
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
