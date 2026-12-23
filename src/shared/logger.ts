@@ -80,7 +80,7 @@ export function redactPrompt(text: string): string {
  */
 export function redactCode(text: string, secrets: readonly string[]): string {
   const out = redact(text, secrets).replace(PRIVATE_KEY, "[REDACTED]").replace(ACCESS_KEY_ID, "[REDACTED]").replace(URL_USERINFO, "$1[REDACTED]@");
-  // "process.env.SHOP_KEY_2" is a path through names: generated-looking only if one of its parts is.
+  // A setting read in code ("settings.SHOP_KEY_2") is a path through names: generated-looking only if one of its parts is.
   return namedTokens(out, (value) => value.split(".").some(looksRandom));
 }
 // A key that names a credential (`apiKey`, `HF_TOKEN`, `password`): its string value is checked as `key=value`, the way
