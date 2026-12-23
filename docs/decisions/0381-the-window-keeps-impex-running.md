@@ -22,7 +22,7 @@ that it starts with Windows although its shortcut had been switched off in Task 
    read, a running process still counts: a refused start is better than two copies on one data folder. The lock, the data move, the task
    journal, the restart helper and the controller's watchdog all use it. The last two would have *ended* that other program.
    On Windows the question is .NET calls only, no PowerShell command: in a cut-down environment (no `PSModulePath`) the first command
-   searches for its module and used up the whole 20 s the question has (measured on a Windows runner; the same cause as E-53).
+   searches for its module and used up the whole 20 s the question has; now 0.3 s (both measured on a Windows runner; the cause of E-53).
 2. **Only the code's own faults count against the code.** "Runs already", a taken port, a full disk, no memory and an unreadable disk are
    not counted, because older code meets the same. New: an error nobody caught within the first minute is counted; before, a change that
    broke IMPEX seconds after it was up restarted for ever.
@@ -48,11 +48,11 @@ the first line, in the owner's words: the window says "IMPEX hasn't connected ye
 | What is done to it | What has to happen | Linux container | Windows runner |
 |-|-|-|-|
 | Its lock holds a number that another program has now | up, that program left alone | 2 s | 3 s |
-| Killed (`taskkill /F`) | back | 4 s | 4 s |
-| A wrong setting in `.env` | the reason on the page after a click on the icon, one notification at the third failure | 0 s, none possible there | 2 s, shown |
+| Killed (`taskkill /F`) | back | 4 s | 3 s |
+| A wrong setting in `.env` | the reason on the page after a click on the icon, one notification at the third failure | 0 s, none possible there | 1 s, shown |
 | Its port taken by another program right after an update, two failed starts | the update stays, up after the port is free | 62 s | 61 s |
-| Restarts itself | one helper, no second copy | 3 s | 11 s |
-| Killed right after that | back | 69 s | 70 s |
+| Restarts itself | one helper, no second copy | 3 s | 3 s |
+| Killed right after that | back | 69 s | 69 s |
 | Window quit, then killed | runs on without the window; after the kill it stays stopped | yes | yes |
 
 ## Limits
