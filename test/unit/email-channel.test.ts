@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { STEER_PREFIX } from "../../src/brain/steer.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { createEmailChannel, impexAddress, isAuthentic, senderAddress, stripQuoted } from "../../src/email/channel.ts";
+import { createEmailChannel, FORWARDED_MARKER, impexAddress, isAuthentic, senderAddress, stripQuoted } from "../../src/email/channel.ts";
 import type { Mail } from "../../src/email/gmail.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { fakeGmail } from "./fake-gmail.ts";
@@ -50,6 +50,11 @@ test("stripQuoted drops the quoted history of a reply", () => {
   assert.equal(stripQuoted("Top\n-----Original Message-----\nFrom: x"), "Top");
   assert.equal(stripQuoted("a\n> quoted\nb"), "a\nb");
   assert.equal(stripQuoted("plain text"), "plain text");
+  // Outlook writes the header of the mail it answers and no ">". Below it stands IMPEX's own mail, or somebody else's.
+  const outlook = (from: string) => `Yes\n\n________________________________\nFrom: ${from}\nSent: Monday, November 9, 2026 9:00 AM\nTo: Michael Haber <michael@gmail.com>\nSubject: Re: Math\n\nOK to send this email to bob@x.com?`;
+  assert.equal(stripQuoted(outlook("IMPEX <michael+impex@gmail.com>")), "Yes");
+  assert.equal(stripQuoted(outlook("Eve <eve@evil.test>")), `Yes\n\n${FORWARDED_MARKER}`);
+  assert.equal(stripQuoted("Book a flight\nFrom: Boston\nTo: New York\nSubject: work trip"), "Book a flight\nFrom: Boston\nTo: New York\nSubject: work trip", "his own words");
 });
 
 test("Michael's email gets an answer by reply, in the thread, from IMPEX, and is handled once", async () => {
@@ -163,6 +168,24 @@ test("E-1526: over email, a yes with a change sends nothing as it was, and the t
     assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME], said);
     assert.equal(g.gemini.calls[1]!.messages.at(-1)!.text, `${STEER_PREFIX}${said}`);
     assert.doesNotMatch(g.calls.sent[1]!.body, /declined/);
+  }
+});
+
+test("E-1526: over email, only a signature may stand under a yes; anything else there is something he says, and nothing is sent", async () => {
+  // Found by the review of PR 202: the first line alone counted unless the second began with one of a few listed words.
+  for (const said of ["Ok,\n\nLet me think about it first.", "Alright\nHold off until Monday", "Perfect!\nCould you send it tomorrow morning, not now?", "Sure\n\nActually no, it should go to Dana",
+    "Fine.\nTell him 20 minutes late", "Yes\nTell him 20 minutes late", "Yes\nTomorrow", "Yes\nbob2@x.com", "Yes\nWait", "Ok\nMichael will call him instead", "Yes\n\nBest\nask Dana first", "Sure?", "Ok?"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob, { reply: "Not sent yet." }]);
+    answerApprovals(g, said);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME], said);
+    assert.equal(g.gemini.calls[1]!.messages.at(-1)!.text, `${STEER_PREFIX}${said}`, "the task that asked reads all of it");
+  }
+  for (const yes of ["Yes\n\nBest,\nMichael", "Sure, go ahead.\n\nThanks!\nMichael Haber", "Ok\n-- \nMichael Haber\nHaber Lawn Care, open Monday to Friday", "Yes\nSent from Outlook for iOS", "Yes\nGo ahead\nM.H.", "Yep\n\nKind regards\nMichael\n\nGet Outlook for Android"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob], [{ reply: "Sent." }]);
+    answerApprovals(g, yes);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, "bob@x.com", ME], yes);
   }
 });
 

@@ -50,8 +50,9 @@ const MAX_PROCESSED = 1000;
 const SCAN_MAX = 200; // messages looked at per scan
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
 const APPROVAL_POLL_MS = 20_000;
-/** A line under a "yes" that changes what was asked, rather than a name or "Sent from my iPhone". */
-const CHANGES = /^(?:but|except|just|only|also|and|with|without|change|make|instead|add|remove|replace|use|say|however|wait|first|please|if|unless|not|don['’]?t)\b/i;
+/** What stands under a mail without being part of it: a closing word, and the line a phone or a mail program puts there. */
+const CLOSING = /^(?:(?:(?:kind|best|warm|kindest|warmest|many) )?(?:regards|wishes|thanks)|best|cheers|sincerely(?: yours)?|yours(?: truly| sincerely)?|thank you|thx|talk soon|love)$/;
+const MAILER = /^(?:sent (?:from|via|with|using) |get outlook for )/i;
 
 export function impexAddress(account: string): string {
   const at = account.lastIndexOf("@");
@@ -82,13 +83,37 @@ export const FORWARDED_MARKER = "[A forwarded message followed here. Its text is
 export function stripQuoted(text: string): string {
   const lines = text.split("\n");
   const wrote = /^On\b.{0,300}\bwrote:\s*$/;
+  // Outlook puts no ">" in front of a mail it answers or forwards, only its header: "From: Name <address>", "Sent: …", "To: …", "Subject: …".
+  const header = (i: number) => /^\*?From:\*?\s.{0,200}@/i.test((lines[i] ?? "").trim()) && lines.slice(i + 1, i + 6).some((l) => /^\*?Subject:/i.test(l.trim()));
   const forwarded = /^(?:-{2,}\s*Forwarded message\s*-{2,}|Begin forwarded message:?|-{5,}\s*Forwarded Message\s*-{5,})\s*$/i;
   const cut = lines.findIndex((l, i) =>
     wrote.test(l.trim()) || (/^On\b/.test(l.trim()) && wrote.test(`${l.trim()} ${(lines[i + 1] ?? "").trim()}`)) ||
-    /^-{2,}\s*Original Message\s*-{2,}$/i.test(l.trim()) || forwarded.test(l.trim()));
-  const forward = cut >= 0 && forwarded.test((lines[cut] ?? "").trim());
-  const kept = (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !/^\s*>/.test(l)).join("\n").trim();
+    /^-{2,}\s*Original Message\s*-{2,}$/i.test(l.trim()) || forwarded.test(l.trim()) || header(i));
+  // Under Outlook's header stands IMPEX's own mail, or somebody else's.
+  const forward = cut >= 0 && (forwarded.test((lines[cut] ?? "").trim()) || header(cut) && !/\+impex@/i.test(lines[cut] ?? ""));
+  const kept = (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !/^\s*>/.test(l)).join("\n").trim().replace(/\n\s*_{10,}$/, "").trimEnd();
   return forward ? [kept, FORWARDED_MARKER].filter(Boolean).join("\n\n") : kept;
+}
+
+/** Their own name under a mail: words of the name or the address it came from, or the initials. */
+function isTheirName(line: string, from: string): boolean {
+  const words = (s: string): string[] => s.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const said = words(line), called = from.includes("<") ? words(from.replace(/<[^>]*>/g, " ")) : [];
+  if (!said.length || said.length > 3 || /[?@:\d]/.test(line)) return false;
+  const address = senderAddress(from).split("@")[0]!.replace(/\+.*$/, ""), initials = called.map((w) => w[0]).join("");
+  return said.every((w) => called.includes(w) || w.length >= 3 && address.includes(w)) || said.join("") === initials || said.join("").length === 1 && initials.startsWith(said[0]!);
+}
+
+/**
+ * What somebody wrote in a mail, without the signature under it. Only what surely is one goes: everything under the standard
+ * "-- " line, and from the end a closing, their own name, "Sent from my …". Whatever else is there they said.
+ */
+export function withoutSignature(text: string, from: string): string {
+  const all = text.split("\n"), rule = all.findIndex((l) => l === "-- ");
+  const left = (rule > 0 ? all.slice(0, rule) : all).map((l) => l.trim()).filter(Boolean);
+  const signs = (l: string) => CLOSING.test(l.toLowerCase().replace(/[^\p{L} ]+/gu, "").trim()) || MAILER.test(l) || /^[-–—_]+$/.test(l) || isTheirName(l, from);
+  while (left.length > 1 && signs(left[left.length - 1]!)) left.pop();
+  return left.join("\n");
 }
 
 /** An answer whose send failed: kept and sent again on the next polls (bug B-14), never silently dropped. */
@@ -228,9 +253,8 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     const reply = got as Mail | undefined;
     if (!reply) { req.unanswered = "silence"; return false; }
     await opts.gmail.markRead(reply.id, opts.signal).catch((e: unknown) => app.logger.warn("email_mark_read_failed", { detail: why(e) }));
-    const own = stripQuoted(reply.text).trim(), lines = own.split("\n").map((l) => l.trim()).filter(Boolean);
-    // A yes on the first line counts with a signature under it, not with a change under it.
-    const said = yesOrNo(own, req.tool) ?? (CHANGES.test(lines[1] ?? "") ? undefined : yesOrNo(lines[0] ?? "", req.tool));
+    // A yes counts with a signature under it. Any other line there is something they say: "Ok" and "let me think about it first".
+    const own = stripQuoted(reply.text).trim(), said = yesOrNo(withoutSignature(own, reply.from), req.tool);
     if (said || !own) return said === "yes";
     req.unanswered = "other";
     if (more) more.push(own);
