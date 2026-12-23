@@ -800,6 +800,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   traceBase.add(opts.unattended ? opts.traceWords ?? "" : objective);
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
+  const shownLinks = new Set<string>(); // links listed from the pages this task read: for readers without cookies only (E-1469)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
@@ -1368,7 +1369,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (risk !== "read_only") return false;
         if (opts.directives?.check({ tool: call.name, input: valid.input, risk, earlier: record.steps })) return false;
-        return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
+        return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, shownLinks, userText, ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
       };
       if (calls.length > 1 && calls.every(readOnly)) {
         // Bounded (ADR-0125): at most MAX_PARALLEL at once; the rest start as earlier ones finish.
@@ -1462,13 +1463,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
         let verdict: Verdict = review ? { decision: "ask", reason: review }
-          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, shownLinks, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
           const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps });
           if (standingId) {
-            const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, standing: true, knownAddresses: addressesNow(), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
+            const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, shownLinks, userText, standing: true, knownAddresses: addressesNow(), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
             if (again.decision === "allow") {
               // A use that cannot be written down does not run on the strength of it.
               try { opts.standing.use(standingId, call.name); verdict = again; } catch { verdict = { decision: "ask", reason: `${call.name} is covered by a standing authorization, but its use could not be recorded, so it needs explicit approval.` }; }
@@ -1633,6 +1634,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const privateResult = ran && (resultIsPrivate(tool, valid.ok ? valid.input : call.input) || taskHoldsPrivate());
         if (privateResult) holdPrivate();
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
+        if (!result.isError) for (const u of result.links ?? []) shownLinks.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });

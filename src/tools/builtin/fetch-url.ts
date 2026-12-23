@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { pageView } from "../../shared/html.ts";
-import { mayCarryOut } from "./exfil.ts";
+import { plainReadMayCarryOut } from "./exfil.ts";
 import { lookup } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
@@ -202,8 +202,8 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
   untrustedOutput: true,
   alternatives: ["web_go"], // a site that refuses a plain request may open in the real browser
   serviceFor: ({ url }) => new URL(url).host, // one broken site never holds back the others (ADR-0094)
-  // After untrusted text was read, a URL with a query string could carry data out: ask first.
-  askWhenTainted: ({ url }, { knownUrls }) => mayCarryOut(withoutFragment(url), knownUrls),
+  // After untrusted text was read, a URL with a query string could carry data out: ask first, unless a page showed that link.
+  askWhenTainted: ({ url }, known) => plainReadMayCarryOut(withoutFragment(url), known),
   input,
   async run({ url, maxChars = 8_000, publishedAfter }, ctx) {
     let target: URL;
@@ -267,6 +267,6 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
       ...(lastModified && Number.isFinite(Date.parse(lastModified)) ? { lastModified: new Date(lastModified).toISOString() } : {}),
       ...(age && /^\d{1,9}$/.test(age) ? { ageSeconds: Number(age) } : {}),
     };
-    return { source, text: `${textOut}\n\nSource URL: ${source.url}\nRetrieved: ${source.retrievedAt}${source.publishedAt ? `\nPage-declared publication: ${source.publishedAt}` : ""}${source.lastModified ? `\nHTTP last modified: ${source.lastModified}` : ""}${source.ageSeconds !== undefined ? `\nHTTP cache age: ${source.ageSeconds} seconds` : ""}\nRetrieval and HTTP metadata do not establish when the underlying claim was published.${view.links.length ? `\n\n${LINKS_HEAD}\n${view.links.map((l) => `- ${l.text}: ${l.url}`).join("\n")}\n` : ""}` };
+    return { source, links: view.links.map((l) => l.url), text: `${textOut}\n\nSource URL: ${source.url}\nRetrieved: ${source.retrievedAt}${source.publishedAt ? `\nPage-declared publication: ${source.publishedAt}` : ""}${source.lastModified ? `\nHTTP last modified: ${source.lastModified}` : ""}${source.ageSeconds !== undefined ? `\nHTTP cache age: ${source.ageSeconds} seconds` : ""}\nRetrieval and HTTP metadata do not establish when the underlying claim was published.${view.links.length ? `\n\n${LINKS_HEAD}\n${view.links.map((l) => `- ${l.text}: ${l.url}`).join("\n")}\n` : ""}` };
   },
 };

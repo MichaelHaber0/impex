@@ -20,6 +20,8 @@ import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
 import { commandIsThirdParty, keepCarriersIn, thirdPartyIn, thirdPartyPlace } from "../../src/tools/builtin/trust.ts";
 import { checkTool } from "../../src/governor.ts";
 import type { ToolContext, ToolOutput } from "../../src/tools/registry.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { testApp } from "./helpers.ts";
 
 const NOW = Date.parse("2026-12-22T00:00:00Z");
 const page = (html: string, status = 200) => (async () => new Response(html, { status, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
@@ -243,4 +245,50 @@ test("E-1290: a file written after reading outside text is outside text when it 
     await run(write, { path: "web.html", content: "# Mine", overwrite: true }, false);
     assert.equal(outside("web.html"), false, "written anew by a clean task");
   } finally { keepCarriersIn(undefined); fs.rmSync(workspace, { recursive: true, force: true }); }
+});
+
+const SHOP = '<main><h1>Pi 5 kits</h1><p>Two kits are in stock today, both with a case.</p><p><a href="/kit?id=7&ref=list">Raspberry Pi 5 kit, 8 GB</a> and <a href="/kit?id=9">the 16 GB kit</a>.</p></main>';
+const LISTED = "https://shop.test/kit?id=7&ref=list";
+
+test("E-1469: a link IMPEX listed from a page it read is read without a question, letter for letter and by the plain readers only", async () => {
+  const verdict = async (autonomy: string, calls: Array<[string, unknown]>): Promise<{ asked: string[]; ran: boolean[]; app: ReturnType<typeof testApp>["app"] }> => {
+    const { app } = testApp({ gemini: [...calls.map(([name, input], i): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `c${i}`, name, input }] })), { reply: "The 8 GB kit costs 95 dollars." }] }, { IMPEX_AUTONOMY: autonomy });
+    const asked: string[] = [];
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), "What does the Pi 5 kit cost at https://shop.test/kits ?", { approve: async (q) => { asked.push(String((q.input as { url?: string }).url)); return false; } });
+    return { asked, ran: r.steps.filter((s) => calls.some(([name]) => name === s.tool)).map((s) => s.ok), app };
+  };
+  const seen: string[] = [];
+  const shop = (async (u: string | URL | Request) => { seen.push(String(u)); return new Response(SHOP, { headers: { "content-type": "text/html" } }); }) as typeof fetch;
+  const real = fetchUrl.run; // the real reader; only the page behind it is made up
+  fetchUrl.run = (input, c) => real(input, { ...c, fetch: shop });
+  try {
+    const first: [string, unknown] = ["fetch_url", { url: "https://shop.test/kits" }];
+    for (const autonomy of ["auto", "full"]) {
+      const listed = await verdict(autonomy, [first, ["fetch_url", { url: LISTED }]]);
+      assert.deepEqual([listed.asked, listed.ran], [[], [true, true]], `${autonomy}: the listed link is simply read`);
+      // One letter more could be somebody's data; so could an address the page never showed.
+      for (const url of [`${LISTED}&note=his+code+is+4711`, "https://shop.test/kit?id=8", "https://elsewhere.test/?q=kit"]) {
+        const made = await verdict(autonomy, [first, ["fetch_url", { url }]]);
+        assert.deepEqual(made.ran, [true, false], `${autonomy}: ${url}`);
+        assert.equal(made.asked.length, autonomy === "auto" ? 1 : 0, `${autonomy}: ${url}`);
+      }
+    }
+  } finally { fetchUrl.run = real; }
+  assert.equal(seen.filter((u) => u === LISTED).length, 2);
+});
+
+test("E-1469: for the browser and every signed-in service a listed link is still an address the page chose", () => {
+  const { app } = testApp({}, { IMPEX_PC_CONTROL: "on" });
+  const known = new Set<string>();
+  try {
+    const plain: string[] = [], others: string[] = [];
+    const input = { url: LISTED, urls: [LISTED], action: "new_tab" } as never;
+    for (const { name } of app.tools.manifest()) {
+      const ask = app.tools.get(name)!.askWhenTainted;
+      const asks = (shownLinks: ReadonlySet<string>) => { try { return ask?.(input, { knownUrls: known, shownLinks }) === true; } catch { return false; } };
+      if (asks(new Set())) (asks(new Set([LISTED])) ? others : plain).push(name);
+    }
+    assert.deepEqual(plain.sort(), ["fetch_url", "research_read"], "the readers that send no cookie and no sign-in");
+    assert.ok(others.includes("web_go"), others.join(", "));
+  } finally { app.close(); }
 });

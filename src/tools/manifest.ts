@@ -11,6 +11,7 @@ import type { Risk, Tool } from "./registry.ts";
 const output = z.object({
   text: z.string().describe("What the tool found or did, in words, for the model to read."),
   urls: z.array(z.string()).optional().describe("Links the tool vouches for (search-engine result URLs), never scraped from text."),
+  links: z.array(z.string()).optional().describe("Links of the page this result shows, chosen by the page."),
   source: z.object({
     url: z.string(), retrievedAt: z.string(),
     publishedAt: z.string().optional(), lastModified: z.string().optional(), ageSeconds: z.number().optional(),
@@ -38,7 +39,7 @@ export const NO_OUTPUT = "(the tool returned no output)";
  * empty (a blank reads as a result to a model, and some providers refuse an empty tool message). Anything else throws
  * `MalformedOutput`, naming the tool and the first thing that is wrong.
  */
-export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean } {
+export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; links?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean } {
   if (typeof value === "string") return { text: value === "" ? NO_OUTPUT : value };
   const parsed = output.safeParse(value);
   if (!parsed.success) {

@@ -106,8 +106,9 @@ export interface Tool<I = unknown> {
   /** A worked example of the input (JSON text), shown only after a call with invalid input, never in the always-sent spec (E-1031). */
   inputExample?: string;
   /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out).
-   *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed. */
-  askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string> }): boolean;
+   *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed.
+   *  `shownLinks`: links of pages read in this task, as listed; for readers without cookies or sign-in only (E-1469). */
+  askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string>; shownLinks?: ReadonlySet<string> }): boolean;
   /**
    * The tool operates the controls of a UI (browser clicks, key presses). Once the task has read untrusted text, a call is
    * still the user's own request when it carries nothing but what he said and names no sending or destroying control he did
@@ -152,6 +153,8 @@ export type Settled = "done" | "not_done" | { unknown: true; retryInMs?: number 
 export interface ToolOutput {
   text: string;
   urls?: string[];
+  /** Links of the page this result shows, as they are listed in it. The page chose them, so they are never `urls` (E-1469). */
+  links?: string[];
   source?: { url: string; retrievedAt: string; publishedAt?: string; lastModified?: string; ageSeconds?: number };
   artifact?: { name: string; path: string };
   /** Pictures for the model to look at (a screenshot). Dropped, with a note, for models that cannot see. */
@@ -171,6 +174,7 @@ export interface ToolResult {
   /** The call was refused for its input before it acted: its schema failed, or the tool threw `NotAttempted` (E-96). */
   rejected?: boolean;
   urls?: string[];
+  links?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
@@ -594,7 +598,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).
