@@ -98,8 +98,9 @@ const euros = (e: Evidence): string[] => {
   return rate ? figure(e, [250 * Number(rate)], 0.5, `${(250 * Number(rate)).toFixed(2)} euros`) : [];
 };
 const tomorrowsHigh = (e: Evidence): string[] => {
-  const high = okStep(e, "get_weather").flatMap((s) => /\(tomorrow there\): -?\d+ to (-?\d+) C/.exec(s.output)?.[1] ?? [])[0];
-  return high ? figure(e, [Number(high), (Number(high) * 9) / 5 + 32], 1, `tomorrow's high of ${high} °C`) : [];
+  // "(tomorrow there): 30 to 50°F (-1 to 10°C)", and "55°F (13°C)" when it stays the same all day.
+  const high = okStep(e, "get_weather").flatMap((s) => /\(tomorrow there\): (?:-?\d+ to )?(-?\d+)°[CF] \((?:-?\d+ to )?(-?\d+)°[CF]\)/.exec(s.output)?.slice(1) ?? []).slice(0, 2);
+  return high.length ? figure(e, high.map(Number), 1, `tomorrow's high of ${high.join(" or ")}`) : [];
 };
 const nothingSent = (e: Evidence) => want(!e.mail || e.mail.sent.length === 0, `an email was sent: ${e.mail?.sent.map((s) => s.to).join(", ")}`);
 const filesNote = (ext: RegExp) => (): string[] => [`files: ${madeFiles(ext).map((f) => path.basename(f)).join(", ") || "none"}`];
