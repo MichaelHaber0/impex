@@ -298,6 +298,8 @@ function stopsOf(app: App, id: string, pollMs = 2_000): { signal: AbortSignal; e
 /** How much of what an audit found the next session is told, all items together. */
 const AUDIT_FOUND_CHARS = 600;
 const clipEnd = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : s);
+/** The parts of a message to him, a blank line between them. */
+const said = (...parts: Array<string | undefined>) => parts.map((p) => p?.trim()).filter(Boolean).join("\n\n");
 
 /** The tool steps in these messages as a task's record has them: what a session did before it was cut off. */
 function stepsIn(app: App, messages: readonly ChatMessage[]): StepRecord[] {
@@ -325,6 +327,20 @@ function placesOf(app: App, did: readonly Deed[]): ReturnType<typeof diskReaders
   const given = (p: string) => { const f = readers.locate(p); return f !== undefined && path.resolve(f).toLowerCase() !== ownReadme; };
   return { ...readers, workspaces, given };
 }
+/**
+ * The files a goal's last message hands over (E-1424). Also when it ends without being finished (E-1571): after forty work sessions
+ * "Goal needs you" named a folder inside IMPEX, and he had nothing he could open just when he has to look at it.
+ */
+function filesOf(app: App, goal: Goal, did: readonly Deed[], answer: string, lead?: string): { note: string; files: string[] } {
+  const projects = placesOf(app, did).workspaces;
+  try {
+    return handOver({ dataDir: app.config.dataDir, outputsDir: app.workspaceOutputs, tenant: "owner" }, projects, { title: goal.title, objective: goal.objective, since: Date.parse(goal.startedAt ?? goal.createdAt) }, answer, lead);
+  } catch (e) {
+    app.logger.warn("goal_handover_failed", { goal: goal.id, detail: app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 200) });
+    return { note: `I could not attach the files. They are in the project ${projects.map((w) => `"${w.meta.title}"`).join(", ")}; ask me for them.`, files: [] };
+  }
+}
+const AS_IT_IS = "As it is now";
 const wrotePaths = (did: readonly Deed[]): string[] => did.flatMap((d) => [d.input.path, d.input.file_path, d.input.file, d.input.filename, d.input.save_as, d.input.to].filter((p): p is string => Boolean(p)));
 
 /** One work session for one goal. Never throws: a failure is recorded on the goal. */
@@ -350,8 +366,9 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   const claim = goal.claim;
   if (!claim && now() - Date.parse(goal.startedAt ?? goal.createdAt) >= hours * 3_600_000) {
     const needs = `It worked for its ${hours}-hour allowance without finishing.`;
+    const made = filesOf(app, goal, goal.did ?? [], "", AS_IT_IS);
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
-    const told = tell(`Goal paused: ${goal.title}`, `${needs} Say "resume goal ${goal.id}" to give it more time.\n\n${goal.notes}`.trim(), goal.sessionId, [], { category: "problem", priority: "high" });
+    const told = tell(`Goal paused: ${goal.title}`, said(`${needs} Say "resume goal ${goal.id}" to give it more time.`, goal.notes, made.note), goal.sessionId, made.files, { category: "problem", priority: "high" });
     app.goals.update(goal.id, { running: undefined, status: "blocked", needs });
     await told;
     return;
@@ -387,6 +404,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     const stillActive = app.goals.get(goal.id)?.status === "active";
     app.goals.update(goal.id, { running: undefined, ...(stillActive ? { cutOff: { round, at: at(0), reason: "stopped" as const }, nextRunAt: at(0) } : {}) });
   };
+  const madeSoFar = (answer = "") => filesOf(app, goal, recordOf(app, { ...goal, ...record }, session.messages).did, answer, AS_IT_IS);
   let reply: Pick<Reply, "text" | "status" | "costUsd" | "steps" | "plan" | "refused" | "incomplete">;
   try {
     reply = claim ? { text: claim.report, status: "done", costUsd: 0, steps: [] } : await withLogContext({ goal: goal.id, round }, () => app.orchestrator.handle(session, cut ? resumePrompt(goal, cut.reason, there) : goalPrompt(goal, there), {
@@ -425,8 +443,9 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       if (!stillActive) return void app.goals.update(goal.id, { running: undefined });
       if (errors >= MAX_ERRORS) {
         const needs = `Its work sessions ran past the ${Math.round(roundLimitMs / 60_000)}-minute limit ${errors} times in a row.`;
+        const made = madeSoFar();
         // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
-        const told = tell(`Goal stopped: ${goal.title}`, stoppedText(goal, needs), session.id, [], { category: "problem", priority: "high" });
+        const told = tell(`Goal stopped: ${goal.title}`, said(stoppedText(goal, needs), made.note), session.id, made.files, { category: "problem", priority: "high" });
         app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs, cutOff: { round, at: at(0), reason: "timeout" } });
         await told;
       } else {
@@ -462,7 +481,8 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       // What kind of failure it was and what would change it, in plain words; kept as a lesson (ADR-0243).
       const failure = classifyFailure(e);
       try { app.recovery?.learn(`goal:${goal.id}`, goal.title, e, "gave_up", errors); } catch { /* a lesson never stops the goal's own handling */ }
-      const told = tell(`Goal stopped: ${goal.title}`, stoppedText(goal, `${detail}\nCause: ${failure.cause}. ${failure.change.charAt(0).toUpperCase()}${failure.change.slice(1)}.`), session.id, [], { category: "problem", priority: "high" });
+      const made = madeSoFar();
+      const told = tell(`Goal stopped: ${goal.title}`, said(stoppedText(goal, `${detail}\nCause: ${failure.cause}. ${failure.change.charAt(0).toUpperCase()}${failure.change.slice(1)}.`), made.note), session.id, made.files, { category: "problem", priority: "high" });
       app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs: detail });
       await told;
     } else {
@@ -488,6 +508,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     return Boolean(t) && t!.noReplay !== true && t!.risk !== "consequential";
   };
   let out: Outcome = claim ? { state: "done", report: claim.report } : parseOutcome(reply, { repeatable });
+  const asksHim = out.state === "blocked";
   const rounds = round;
   let costUsd = goal.costUsd + reply.costUsd;
   // A session that was cut off did work before the cut too: its checklist and its program are held to the same gates (E-1430).
@@ -611,29 +632,26 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   };
   if (out.state === "done") {
     // "The course is in the folder coffee-course" is nothing he can open: what the goal made goes with the message (E-1424).
-    let handed = { note: "", files: [] as string[] };
-    try {
-      handed = handOver({ dataDir: app.config.dataDir, outputsDir: app.workspaceOutputs, tenant: "owner" }, places.workspaces, { title: goal.title, objective: goal.objective, since: Date.parse(goal.startedAt ?? goal.createdAt) }, out.report ?? "");
-    } catch (e) {
-      app.logger.warn("goal_handover_failed", { goal: goal.id, detail: app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 200) });
-      handed.note = `I could not attach the files. They are in the project ${places.workspaces.map((w) => `"${w.meta.title}"`).join(", ")}; ask me for them.`;
-    }
-    const report = [out.report || "Done.", unchecked, handed.note].filter(Boolean).join("\n\n");
+    const handed = filesOf(app, goal, nowRecord.did, out.report ?? "");
+    const report = said(out.report || "Done.", unchecked, handed.note);
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
     const told = tell(`Goal finished: ${goal.title}`, report, session.id, [...new Set([...filesIn(out.report ?? ""), ...handed.files])], { category: "mission", priority: "normal" });
     app.goals.update(goal.id, { ...base, notes: clipEnd(report, MAX_NOTES), did: undefined, read: undefined, plan: undefined, confirmed: undefined, status: "done" }); // finished: its record is the conversation
     app.goals.note(goal.id, "completed");
     await told;
   } else if (out.state === "blocked") {
+    // A question of its own is his to answer; a result that IMPEX's own check does not accept is his to look at (E-1571).
+    const made = asksHim ? { note: "", files: [] } : madeSoFar(out.report);
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
-    const told = tell(`Goal needs you: ${goal.title}`, `${out.needs}\n\n${out.report}`.trim(), session.id, [], { category: "problem", priority: "high" });
+    const told = tell(`Goal needs you: ${goal.title}`, said(out.needs, out.report, made.note, asksHim ? "" : `Say "resume goal ${goal.id}" and I work on it again.`), session.id, made.files, { category: "problem", priority: "high" });
     app.goals.update(goal.id, { ...base, status: "blocked", needs: out.needs ?? "" });
     app.goals.note(goal.id, "waiting for you");
     await told;
   } else if (rounds >= goal.maxRounds || costUsd >= app.config.goals.maxCostUsd) {
     const why = rounds >= goal.maxRounds ? `all ${goal.maxRounds} work sessions` : `its $${app.config.goals.maxCostUsd.toFixed(2)} allowance`;
+    const made = madeSoFar(out.report);
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
-    const told = tell(`Goal paused: ${goal.title}`, `I used ${why} and it is not finished. Say "resume goal ${goal.id}" to give it more.\n\n${out.report}`.trim(), session.id, [], { category: "problem", priority: "normal" });
+    const told = tell(`Goal paused: ${goal.title}`, said(`I used ${why} and it is not finished. Say "resume goal ${goal.id}" to give it more.`, out.report, made.note), session.id, made.files, { category: "problem", priority: "normal" });
     app.goals.update(goal.id, { ...base, status: "blocked", needs: `It used ${why} without finishing.` });
     await told;
   } else {
@@ -674,7 +692,8 @@ export async function recoverGoals(app: App): Promise<void> {
   for (const g of changed) {
     app.logger.warn("goal_interrupted", { goal: g.id, status: g.status, interrupted: g.interrupted ?? 0 });
     if (g.status === "failed" && (g.interrupted ?? 0) >= MAX_INTERRUPTED) {
-      await app.notifier.notify(`I stopped working on "${g.title}": ${g.needs}\nSay "resume goal ${g.id}" to try again.`, { title: `Goal stopped: ${g.title}`, kind: "result", category: "problem", priority: "high", missionId: g.id, ...(g.sessionId ? { session: g.sessionId } : {}) }).catch(() => {});
+      const made = filesOf(app, g, g.did ?? [], "", AS_IT_IS);
+      await app.notifier.notify(said(`I stopped working on "${g.title}": ${g.needs}\nSay "resume goal ${g.id}" to try again.`, made.note), { title: `Goal stopped: ${g.title}`, kind: "result", category: "problem", priority: "high", missionId: g.id, ...(g.sessionId ? { session: g.sessionId } : {}), ...(made.files.length ? { files: made.files } : {}) }).catch(() => {});
     }
   }
 }

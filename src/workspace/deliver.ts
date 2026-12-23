@@ -77,8 +77,11 @@ function madeIn(ws: Workspace, goal: { objective: string; since: number }): stri
   return all.filter((f) => (topOf(f) ? whole.has(topOf(f)) : !asked.length && changed.has(f)));
 }
 
-/** What a finished goal made and its answer does not hand over, handed over now: the line that says so, and the copies to attach. */
-export function handOver(o: HandOver, projects: readonly Workspace[], goal: { title: string; objective: string; since: number }, answer: string): { note: string; files: string[] } {
+/**
+ * What a goal made and its answer does not hand over, handed over now: the line that says so (`lead`), and the copies to attach.
+ * Also for a goal that ended without being finished (E-1571).
+ */
+export function handOver(o: HandOver, projects: readonly Workspace[], goal: { title: string; objective: string; since: number }, answer: string, lead = "Files"): { note: string; files: string[] } {
   const carried = carriedBy(o, answer);
   const links: string[] = [], files: string[] = [], tooLarge: string[] = [];
   const give = (h: Handed, what: string) => { links.push(`[${h.name}](${h.link}) (${what})`); if (h.saved) files.push(h.saved); };
@@ -105,7 +108,7 @@ export function handOver(o: HandOver, projects: readonly Workspace[], goal: { ti
     give(deliverFile(o, ws, `${tops.size === 1 && [...tops][0] ? [...tops][0] : slug(goal.title)}.zip`, zip, `zip of ${contents.length} files`), `${contents.length} files, ${sizeOf(zip.length)}`);
   }
   const note = [
-    links.length ? `Files: ${links.join(", ")}.` : "",
+    links.length ? `${lead}: ${links.join(", ")}.` : "",
     tooLarge.length ? `Too large to attach: the files of ${tooLarge.join(", ")}. They are in the project on the computer where I work.` : "",
   ].filter(Boolean).join("\n");
   return { note, files };
