@@ -14,11 +14,19 @@ export const LOOKUP_ROUNDS = 4, LOOKUP_MS = 60_000, CALL_LOOKUP_MS = 20_000;
 export const CALL_FIRST_MS = 12_000;
 export const NO_MORE_LOOKUPS = "There are no more look-ups for this message. Do what is left with what you have, then answer, and say what you could not find out.";
 
+/**
+ * A model may ask for several things at once: so many are done in one round, and of the slow and long ones fewer (E-1612:
+ * the fourth was left out without a word). Every call it is shown again has a result, which some models insist on; more
+ * than CALLS_KEPT is a model gone wild.
+ */
+export const AT_ONCE = 5, LOOKUPS_AT_ONCE = 3, CALLS_KEPT = 8;
+export const NOT_YET = "Not done yet: too many at once. Call it again if it is still needed.";
+
 /** One tool call of the turn and what it gave. */
 export interface Step { call: ToolCall; text: string; failed: boolean }
 
 /** Tools that change something for the person. The first line of their result is a sentence they can read as it is. */
-const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file"]);
+const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
 /** Ids in these tools' results are handles for the model; the person knows a reminder by its words. */
 const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "start_job", "schedule_job", "list_jobs"]);
 /** What a tool tells the model alone: taken out again when a small model repeats the result word for word. */

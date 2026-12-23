@@ -295,12 +295,7 @@ export class Tenant {
   }
 
   /** Takes back a message nobody could answer: it is asked again later, and is stored then (E-1443). */
-  dropMessage(id: number) {
-    this.tx(() => {
-      const r = this.db.prepare("DELETE FROM messages WHERE id = ? AND account = ? RETURNING bytes").get(id, this.account);
-      if (r) this.charge(-Number(r.bytes));
-    });
-  }
+  dropMessage(id: number) { this.erase([], [id]); }
 
   private readMessage(r: Record<string, unknown>): StoredMessage {
     const id = Number(r.id);
@@ -312,6 +307,39 @@ export class Tenant {
     const rows = this.db.prepare("SELECT * FROM messages WHERE conversation = ? AND account = ? AND id < ? ORDER BY id DESC LIMIT ?")
       .all(conversation, this.account, o.before ?? Number.MAX_SAFE_INTEGER, Math.min(o.limit ?? 50, 500));
     return rows.map((r) => this.readMessage(r)).reverse();
+  }
+
+  /** The account's newest messages of every conversation, in their order: to find what must be forgotten (forget.ts). */
+  allMessages(limit = 5_000): StoredMessage[] {
+    return this.db.prepare("SELECT * FROM messages WHERE account = ? ORDER BY id DESC LIMIT ?").all(this.account, limit).map((r) => this.readMessage(r)).reverse();
+  }
+
+  /** Every note in use, also suggestions and what is switched off or over. */
+  allMemories(): Memory[] {
+    return this.db.prepare("SELECT * FROM memories WHERE account = ? AND superseded_by IS NULL ORDER BY updated DESC").all(this.account).map((r) => this.readMemory(r));
+  }
+
+  /** Deletes notes, with the older wordings they took the place of, and messages. False: there was nothing of it. */
+  erase(memories: readonly string[], messages: readonly number[]): boolean {
+    return this.tx(() => {
+      const gone = [
+        ...memories.flatMap((id) => this.db.prepare(`WITH RECURSIVE old(id) AS (SELECT ? UNION SELECT m.id FROM memories m JOIN old ON m.superseded_by = old.id)
+          DELETE FROM memories WHERE account = ? AND id IN (SELECT id FROM old) RETURNING bytes`).all(id, this.account)),
+        ...messages.flatMap((id) => this.db.prepare("DELETE FROM messages WHERE id = ? AND account = ? RETURNING bytes").all(id, this.account)),
+      ];
+      this.charge(-gone.reduce((n, r) => n + Number(r.bytes), 0));
+      return gone.length > 0;
+    });
+  }
+
+  /** Deletes every message and kept document, and with `notes` every note; the conversations stay, empty. */
+  eraseAll(notes: boolean): { files: number } {
+    return this.tx(() => {
+      const gone = (table: "memories" | "messages" | "kept_files") => this.db.prepare(`DELETE FROM ${table} WHERE account = ? RETURNING bytes`).all(this.account);
+      const files = gone("kept_files"), rest = [...gone("messages"), ...(notes ? gone("memories") : [])];
+      this.charge(-[...files, ...rest].reduce((n, r) => n + Number(r.bytes), 0));
+      return { files: files.length };
+    });
   }
 
   // ---- Documents sent in a conversation (kept-files.ts) ----
@@ -422,15 +450,8 @@ export class Tenant {
     });
   }
 
-  forget(id: string): boolean {
-    return this.tx(() => {
-      const r = this.db.prepare("SELECT bytes FROM memories WHERE id = ? AND account = ?").get(id, this.account);
-      if (!r) return false;
-      this.db.prepare("DELETE FROM memories WHERE id = ? AND account = ?").run(id, this.account);
-      this.charge(-Number(r.bytes));
-      return true;
-    });
-  }
+  /** Deletes a note and its older wordings. */
+  forget(id: string): boolean { return this.erase([id], []); }
 
   /**
    * What to give the model for one request: the account's rules, instructions and preferences, then the memories and

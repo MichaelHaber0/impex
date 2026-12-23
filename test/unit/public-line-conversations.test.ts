@@ -340,3 +340,22 @@ test("E-1458: the ways people ask what IMPEX can do get the true list at once; a
   for (const ask of ["what can you do about my noisy neighbor", "what do you do when it rains", "what can i do with leftover rice"])
     assert.deepEqual(await s.say(alice, ask), ["from the model"], ask);
 });
+
+// ---- E-1612: several things asked for at once ----
+
+test("E-1612: four things asked for at once are all done, and a call that is not run is said to the model", async (t) => {
+  const s = await setup(t, (r, last) => {
+    if (r.messages.at(-1)!.role === "tool") return { text: "All noted." };
+    if (/^im gus/.test(last)) return { tools: [["remember", { text: "im gus" }], ["remember", { text: "i live in denver" }], ["remember", { text: "i work nights at a hospital" }], ["set_timezone", { zone: "America/Denver" }]] };
+    return { tools: Array.from({ length: 12 }, (_, i) => ["calculate", { expression: `${i}+1` }]) };
+  });
+  const a = await s.pair(alice);
+  await s.say(alice, "im gus. i live in denver. i work nights at a hospital");
+  assert.equal(s.platform.state.zone(a), "America/Denver", "the fourth one too");
+  assert.equal(s.platform.store.tenant(a).memories().length, 3);
+  await s.say(alice, "what are twelve sums");
+  const { messages } = s.asked.at(-1)!, asked = messages.findLast((m) => m.role === "assistant" && m.toolCalls?.length)!, results = messages.filter((m) => m.role === "tool");
+  assert.ok(asked.toolCalls!.length <= 8, "a model gone wild does not fill the next request");
+  assert.deepEqual(asked.toolCalls!.map((c) => c.id), results.map((m) => m.toolCallId), "every call has a result: some models refuse a request without");
+  assert.equal(results.filter((m) => /Not done yet/.test(m.text)).length, asked.toolCalls!.length - 5);
+});

@@ -99,7 +99,8 @@ const readInput = z.object({
   part: z.number().int().min(1).max(50).optional().describe("For a long file read from start to end: 2 is the next part."),
 }).strict();
 const forgetInput = z.object({ name: z.string().trim().min(1).max(120) }).strict();
-const ASKS_TO_DELETE = /\b(?:delete|forget|remove|erase|clear|trash|get rid|borra\w*|elimina\w*|olvida\w*|supprime\w*|oublie\w*|l[öo]sch\w*|vergiss)\b/i;
+/** The user's own words ask to have something deleted. */
+export const ASKS_TO_DELETE = /\b(?:delete|forget|remove|erase|clear|trash|get rid|borra\w*|elimina\w*|olvida\w*|supprime\w*|oublie\w*|l[öo]sch\w*|vergiss)\b/i;
 
 export function keptFileTools(o: { tenant: Tenant; conversation: string; web: WebTurn; userText: string }): { read: Tool<z.infer<typeof readInput>>; forget: Tool<z.infer<typeof forgetInput>> } {
   const files = () => o.tenant.files(o.conversation);

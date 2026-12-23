@@ -20,9 +20,9 @@ export interface Said { text: string; at: number }
 
 /** Words a model adds when it writes a fact down. */
 const ADDED = new Set("user users the has have had are was his her their they with and that this for from name named called wants likes prefers".split(" "));
-const SHORT: Record<string, string> = { bday: "birthday", combo: "combination", appt: "appointment", fav: "favorite", favourite: "favorite" };
+export const SHORT: Record<string, string> = { bday: "birthday", combo: "combination", appt: "appointment", fav: "favorite", favourite: "favorite" };
 /** The same word, also as "lives" and "live". */
-const like = (a: string, b: string) => a === b || (Math.min(a.length, b.length) > 2 && Math.abs(a.length - b.length) <= 3 && (a.startsWith(b) || b.startsWith(a)));
+export const like = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) > 2 && Math.abs(a.length - b.length) <= 3 && (a.startsWith(b) || b.startsWith(a)));
 const content = (t: string) => words(t).filter((w) => !/\d/.test(w)).map((w) => SHORT[w] ?? w);
 
 /** "can you remember that ...": the request, not the fact. */

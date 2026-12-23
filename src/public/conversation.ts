@@ -17,12 +17,13 @@ import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech,
 import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import { offerTools } from "./tool-offer.ts";
+import { DONE, forgetTool, onlyForgets, type Forgot } from "./forget.ts";
 import type { MailService } from "./mail/service.ts";
-import { reminderTools } from "./reminders.ts";
+import { REMINDER_KIND, reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
-import { CALL_FIRST_MS, CALL_LOOKUP_MS, CLOSING_MS, CLOSING_TRIES, closingRequest, goesInCircles, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, NO_MORE_LOOKUPS, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
+import { AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, goesInCircles, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, ROUNDS, whatWasDone, withoutHandles, type Step } from "./closing.ts";
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -73,7 +74,7 @@ const SYSTEM = "You are IMPEX, the user's personal assistant. Do the work, then 
  */
 const about = (site: string | undefined) => " About you, for when the user asks: you are IMPEX, an AI made by Michael Haber; you are not a person. IMPEX is free: no card and no paid plan, only a daily limit for each person. "
   + "Your answers are written by free AI models from several other companies, and which one changes: never say that you are one of them or that its maker made you. "
-  + `Messages are stored encrypted on IMPEX's server so you can remember the conversation, and are sent to the company whose model answers; some of these may keep them, so passwords, card numbers and other secrets do not belong here.${site ? ` Privacy page: ${site}/privacy.` : ""} `
+  + `Messages are stored encrypted on IMPEX's server so you can remember the conversation, and are sent to the company whose model answers; some of these may keep them, so passwords, card numbers and other secrets do not belong here. You delete from your side what they ask you to forget (forget_memory).${site ? ` Privacy page: ${site}/privacy.` : ""} `
   + "Never search the web about IMPEX or yourself; if you do not know something about IMPEX, say so.";
 const NO_PHONE = ".";
 /** Said only where the account's iPhone and background jobs exist: the iMessage line (ADR-0345). */
@@ -102,7 +103,7 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
 export const ALLOWANCES = { web_search: 40, read_page: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
-  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, read_file: 100, forget_file: 30 } as const;
+  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, read_file: 100, forget_file: 30, forget_memory: 20 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, read_file: 9_600 };
@@ -184,7 +185,7 @@ export class PlatformChat {
     } catch (e) { choice.settle({ tokens: 300, outcome: signal.aborted ? "caller" : "provider" }); throw e; }
   }
 
-  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], background: boolean, filesOf: string | undefined, sentAt: number | undefined, asks: string[]) {
+  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], background: boolean, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot) {
     const clock = this.now, state = this.state; // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
@@ -225,6 +226,11 @@ export class PlatformChat {
       declare({ tool: f.document, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_document }),
       declare({ tool: f.spreadsheet, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_spreadsheet }),
     ];
+    abilities.push(declare({ tool: forgetTool({
+      tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply],
+      zone: () => { const had = state?.zone(t.account) !== undefined; if (had) state!.set(t.account, "zone", null); return had; },
+      stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0; return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : [])]; },
+    }), permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.forget_memory }));
     if (filesOf) {
       const k = keptFileTools({ tenant: t, conversation: filesOf, web, userText });
       abilities.push(
@@ -477,6 +483,7 @@ export class PlatformChat {
       ];
       const MAX_OUT = 2000; // a report goes out as make_document's argument, so the reply allowance must fit one
       const saved: string[] = [], asks: string[] = []; // asks: saved only if the person says yes to it
+      const forgot: Forgot = { conversation, mine, lines: [] };
       const web = new WebTurn(bg ? bg.said : text, [...context, ...history.map((m) => m.text)].join("\n"));
       // A picture or a file can carry instructions too: from here the web rules apply (no planted memories or reminders).
       if (images.length || fileTexts.length) web.tainted = true;
@@ -489,7 +496,7 @@ export class PlatformChat {
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], Boolean(bg), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks);
+        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], Boolean(bg), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot);
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account);
       const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
@@ -623,7 +630,7 @@ export class PlatformChat {
         choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, outcome: "ok" });
         answered = true;
         model = choice.candidate.model;
-        const calls: ToolCall[] = plainOnly || closing ? [] : res.toolCalls ?? [];
+        const calls: ToolCall[] = plainOnly || closing ? [] : (res.toolCalls ?? []).slice(0, CALLS_KEPT);
         if (!calls.length) {
           reply = res.text.trim();
           if (goesInCircles(reply, text)) reply = "";
@@ -634,9 +641,13 @@ export class PlatformChat {
         }
         usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
-        if (calls.slice(0, 3).some((c) => LOOKUPS.has(c.name))) lookups++;
-        for (const call of calls.slice(0, 3)) {
-          if (looked && LOOKUPS.has(call.name)) { messages.push({ role: "tool", toolCallId: call.id, text: NO_MORE_LOOKUPS, isError: true }); continue; }
+        if (calls.some((c) => LOOKUPS.has(c.name))) lookups++;
+        let ran = 0, read = 0;
+        for (const call of calls) {
+          const look = LOOKUPS.has(call.name), not = look && looked ? NO_MORE_LOOKUPS : ran >= AT_ONCE || (look && read >= LOOKUPS_AT_ONCE) ? NOT_YET : undefined;
+          if (not) { messages.push({ role: "tool", toolCallId: call.id, text: not, isError: true }); continue; }
+          ran++;
+          if (look) read++;
           const slow = TOOL_MS[call.name] ?? 5_000;
           o.onStep?.(call.name);
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
@@ -645,8 +656,11 @@ export class PlatformChat {
           steps.push({ call, text: given, failed: out.isError });
           messages.push({ role: "tool", toolCallId: call.id, text: given, ...(out.isError ? { isError: true } : {}) });
         }
+        if (forgot.lines.length && onlyForgets(text)) break; // its own sentence is the whole answer
       }
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+      const forgets = forgot.lines.join("\n");
+      if (forgets && !reply && onlyForgets(text)) reply = forgets;
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };
       if (!reply) {
@@ -654,6 +668,9 @@ export class PlatformChat {
         if (done) reply = `${done}\n\nI couldn't finish the rest of your message. Send me what's missing and I'll do it.`;
       }
       reply = withoutHandles(reply, steps).slice(0, 6000);
+      // What was deleted is said in the tool's own words, and the stored chat keeps only that it happened (E-1611).
+      const told = forgets && forgot.says!(reply) ? whatWasDone(steps.filter((x) => x.call.name !== "forget_memory")) : reply;
+      if (forgets && !reply.includes(forgets)) reply = `${forgets}\n\n${reply}`;
       if (asks.length) {
         const notes = asks.map((id) => t.memory(id)!.text);
         if (!previews.length) this.state!.set(account, "ask", asks);
@@ -671,7 +688,7 @@ export class PlatformChat {
       if (note && (wish.result && !/michael/i.test(reply))) reply = `${reply}\n\n${note}`;
       // History keeps a note of each file, never its bytes.
       const kept = o.voice === "line" || o.voice === "note" ? Object.values(splitCallReply(reply)).join("\n") : reply;
-      store("assistant", files.files.length ? `${kept}\n[Sent ${files.files.map((f) => f.name).join(", ")}]` : kept);
+      store("assistant", forgets ? [DONE, told].filter(Boolean).join("\n") : files.files.length ? `${kept}\n[Sent ${files.files.map((f) => f.name).join(", ")}]` : kept);
       saved.unshift(...style.saved);
       return { reply, ...(model ? { model } : {}), ...(saved.length ? { memorySaved: saved } : {}), ...(files.files.length ? { files: files.files } : {}), ...(bg ? { urls: [...web.vouched].slice(-40) } : {}) };
     } finally { this.busy.delete(place); }

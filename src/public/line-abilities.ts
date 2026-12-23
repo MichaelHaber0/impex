@@ -30,7 +30,7 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• Research with sources, comparisons, plans, letters. Ask for a Word or Excel file and I'll send one.",
   "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time.",
   "• \"Every weekday at 8, send me the news about…\"",
-  "• Reminders, the weather, and things to remember for you.",
+  "• Reminders, the weather, and things to remember for you. \"Forget that\" deletes them.",
   "• Send me photos, voice notes, PDFs, Word and Excel files.",
   ...(can.calls ? ["• \"Call me\" to talk live."] : []),
   ...(can.voice ? ["• \"Answer with a voice note\" to hear me."] : []),
