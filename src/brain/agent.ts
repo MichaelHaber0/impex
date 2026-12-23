@@ -22,7 +22,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -437,6 +437,10 @@ const FINAL_REPORT =
 // Progress guard: long runs that only read (the same files again and again) without a plan.
 const CHECK_EVERY = 8; // tool steps between progress checks
 const ACTION_EVIDENCE = "The claimed action has no matching successful tool result.";
+const NOTHING_GIVEN = "The answer only says it is done: what was asked for is not in it.";
+const GIVE_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your reply only says it is done. Michael sees nothing but this reply. " +
+  "Give what he asked for in full now, or say plainly what is missing and why.";
 const REVIEW_RESEARCH = /\b(?:fact[- ]check|cross[- ]check|verify (?:whether|the (?:claim|facts?|sources?|reports?)))\b/i;
 const CURRENT_RELEASE = /\b(?:latest|newest) (?:stable |public |software )?(?:version|release)\b|\bcurrent (?:stable |public )?release\b/i;
 const LOCAL_VERSION = /\b(?:locally|installed|this (?:file|copy|checkout|branch|repository)|on (?:this|my) (?:machine|PC|computer))\b/i;
@@ -902,6 +906,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const explicitSourceReview = REVIEW_RESEARCH.test(objective);
   const needsCurrentSource = CURRENT_RELEASE.test(objective) && !LOCAL_VERSION.test(objective);
   const evidenceProblem = (text: string) => {
+    if (!changed && artifacts.size === 0 && nothingGiven(objective, text) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     if ((!changed && CLAIMS_ACTION.test(text)) || missingActionEvidence(text, actionReceipts) || claimsUnrelatedAction(text, actionReceipts) || [objective, ...(opts.askedFor && opts.askedFor !== objective ? [opts.askedFor] : [])].some((o) => claimsAskedAction(o, text, actionReceipts))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return "The numerical answer disagrees with the calculator result.";
     if (clockWeekday) {
@@ -1196,6 +1201,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
+          : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE

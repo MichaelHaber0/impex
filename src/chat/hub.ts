@@ -12,7 +12,7 @@ import { approvalQuestion, isYes } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
-import { plainOpsCommand } from "./plain-ops.ts";
+import { asksRestart, plainOpsCommand } from "./plain-ops.ts";
 import { createProgress, type Progress } from "./progress.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
@@ -431,10 +431,6 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       saveMap();
       return send(chat, `Continuing "${s.title || "(untitled)"}".`);
     }
-    if (cmd === "/reset" || cmd === "/restart") { // /reset is the word Michael uses; /restart keeps working
-      const started = app.restart("Restarted from chat.");
-      return send(chat, started ? "Restarting IMPEX. I'll be back in about 20 seconds." : "IMPEX cannot restart itself in this mode.");
-    }
     const id = item.side ? undefined : sessionOf[key];
     const existing = id ? app.sessions.load(id) : undefined;
     const session = existing ?? app.orchestrator.createSession(); // a side task gets a conversation of its own
@@ -711,6 +707,15 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         if (!chosen.length) { void send(chat, pending.length ? "Which one? Send /approvals for the list, then /approve 1." : "Nothing is waiting for you."); return; }
         const done = chosen.filter((p) => app.approvals.answer(p.id, verb === "approve")).length;
         void send(chat, `${verb === "approve" ? "Approved" : "Declined"} ${done} of ${chosen.length}.`);
+        return;
+      }
+      // At once, not behind the task that is running: a restart is asked for when something hangs (E-1492).
+      if (!attachments && !spoken && asksRestart(word)) {
+        seen("command");
+        const started = app.restart("Restarted from chat.");
+        void send(chat, !started ? "IMPEX cannot restart itself in this mode."
+          : running ? "Restarting IMPEX. What I'm working on gets up to a minute and a half to finish first."
+          : "Restarting IMPEX. I'll be back in about 20 seconds.");
         return;
       }
       // The emergency stop and the ops view, from Michael's own chat (ADR-0200): /halt [why] stops everything that changes

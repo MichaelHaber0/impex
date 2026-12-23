@@ -256,3 +256,38 @@ test("E-707 review: the follow-up note about a notification travels out of band:
   const lastUser = call.messages.filter((m) => m.role === "user").at(-1)!.text;
   assert.equal(lastUser.trim(), "Continue.", "the text code reads as his words is exactly his words");
 });
+
+test("E-1492: a restart asked for in chat happens at once, not when the running task is over", async () => {
+  const { app, dataDir } = testApp({});
+  const sent: string[] = [], restarts: string[] = [], asked: string[] = [];
+  let finish = () => {};
+  app.setRestarter(async (note) => { restarts.push(note); return "ok"; });
+  app.orchestrator.handle = (async (_session: unknown, text: string) => {
+    asked.push(text);
+    await new Promise<void>((r) => { finish = r; });
+    return { text: "Here is the report.", record: {}, notices: [] };
+  }) as never;
+  const queueFile = path.join(dataDir, "queue.json");
+  const hub = createChatHub<number>(app, { name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), queueFile, sendOne: async (_chat, text) => void sent.push(text) });
+  hub.onMessage(1, "Write a long report");
+  await tick();
+  hub.onMessage(1, "/restart");
+  await tick();
+  assert.deepEqual(restarts, ["Restarted from chat."], "while the report is still being written");
+  assert.match(sent.at(-1)!, /Restarting IMPEX\. What I'm working on gets up to a minute and a half to finish first/);
+  assert.doesNotMatch(fs.readFileSync(queueFile, "utf8"), /restart/i, "never kept: the next start would restart again");
+  finish();
+  await hub.idle();
+
+  for (const words of ["Please restart IMPEX now.", "restart yourself", "/reset"]) hub.onMessage(1, words);
+  await tick();
+  assert.equal(restarts.length, 4);
+  assert.match(sent.at(-1)!, /back in about 20 seconds/);
+  // Words that only mention it are an ordinary request.
+  hub.onMessage(1, "How do I restart IMPEX on the server?");
+  await tick();
+  assert.equal(restarts.length, 4);
+  assert.equal(asked.length, 2);
+  finish();
+  await hub.idle();
+});

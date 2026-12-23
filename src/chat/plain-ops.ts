@@ -4,6 +4,10 @@ const HALT = /^(?:emergency stop|halt|halt everything|stop everything(?: now)?|f
 const UNHALT = /^(?:lift the emergency stop|end the emergency stop|all clear|unhalt|resume everything|you can carry on now)\s*[!.]*$/i;
 const OPS = /^(?:ops|missions|my missions|what(?:'s| is) running|what do you have going(?: on)?|what are you up to|what is going on)\s*[?!.]*$/i;
 
+/** /reset (the word Michael uses), /restart, or "restart yourself" and nothing else. */
+const RESTART = /^(?:\/(?:reset|restart)|(?:please\s+)?restart\s+(?:impex|yourself)(?:\s+now)?)\s*[!.]*$/i;
+export const asksRestart = (text: string): boolean => RESTART.test(text.trim());
+
 /** "/halt", "/unhalt" or "/ops" for the plain words that mean them, else undefined. */
 export function plainOpsCommand(text: string): "/halt" | "/unhalt" | "/ops" | undefined {
   const t = text.trim();

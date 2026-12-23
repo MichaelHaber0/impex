@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { applyPlanUpdate, unbackedDone, type Plan } from "../../src/brain/plan.ts";
-import { claimsAskedAction, claimsUnrelatedAction, type ActionReceipt } from "../../src/brain/verifier.ts";
+import { claimsAskedAction, claimsUnrelatedAction, nothingGiven, type ActionReceipt } from "../../src/brain/verifier.ts";
 import { checkTool } from "../../src/governor.ts";
 import { googleCalendarTools } from "../../src/tools/builtin/extras.ts";
 import { compactHistory, SUMMARY_TAG } from "../../src/brain/compact.ts";
@@ -32,6 +32,27 @@ test("E-26: 'Done.' to a request for an email is a claim when no send succeeded"
   assert.equal(claimsAskedAction("Please email Dana that I am late", "Sent!", [ok("email_search", {}, false)]), true);
   assert.equal(claimsAskedAction("Remind me to call the bank tomorrow", "All set.", []), true);
   assert.equal(claimsAskedAction("Book a table for two", "Done.", []), true);
+});
+
+test("E-1493: 'Done.' to a request for words is sent back, and an answer that is only that is never passed off as the work", async () => {
+  const run = async (ask: string, replies: string[]) => {
+    const { app, gemini, groq } = testApp({ gemini: replies.map((reply) => ({ reply })), groq: [{ reply: "spare" }] });
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), ask, {});
+    await app.close();
+    return { text: r.text, calls: gemini.calls.length + groq.calls.length };
+  };
+  const poem = "Leaves let go, one by one.";
+  assert.deepEqual(await run("Write me a poem about autumn.", ["Done.", poem]), { text: poem, calls: 2 });
+  assert.deepEqual(await run("Make a packing list for a weekend in Rome", ["Your packing list is ready!", "Shoes, passport, umbrella."]), { text: "Shoes, passport, umbrella.", calls: 2 });
+  assert.match((await run("Write me a poem about autumn.", ["Done.", "All set!"])).text, /only says it is done: what was asked for is not in it/);
+  // Where "Done." can be the whole answer, or the answer holds the words, nothing changes.
+  assert.deepEqual(await run("Thanks, that is all for today", ["Done."]), { text: "Done.", calls: 1 });
+  assert.equal((await run("Write me a poem about autumn.", ["Done. Leaves let go, one by one, and the river keeps them all."])).calls, 1);
+  for (const [ask, said, sentBack] of [
+    ["What is the capital of France?", "Done.", true], ["Can you please draft a reply to my landlord", "I've drafted the reply to your landlord.", true],
+    ["Summarize this page", "It's done!", true], ["Turn the light off", "Done.", false], ["Explain photosynthesis", "It is how plants make sugar.", false],
+    ["Is the report finished?", "The report is finished and I sent it on Monday.", false], ["List my open tasks", "All your tasks are done: nothing is open.", false],
+  ] as const) assert.equal(nothingGiven(ask, said), sentBack, `${ask} / ${said}`);
 });
 
 test("E-26: a real send, an honest answer or an unrelated request is not flagged", () => {
