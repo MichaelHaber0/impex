@@ -26,6 +26,7 @@ const token = process.env.IMPEX_API_TOKEN?.trim();
 const base = `http://127.0.0.1:${port}`;
 
 function openWindow(): void {
+  if (process.env.IMPEX_NO_WINDOW) return; // started by the window itself or by the restart helper: it is open, or hidden on purpose
   openImpexWindow(port, token ?? ""); // the IMPEX desktop app (src/desktop), or a browser window without Electron
 }
 
@@ -53,7 +54,7 @@ if (!token) {
     dataDir: process.env.IMPEX_DATA_DIR ?? "./data",
     start: async (onRunning, onRefused, onCrash) => {
       const { runInterfaces } = await import("./boot.ts");
-      await runInterfaces(undefined, { onRefused, onCrash, onRunning: () => { onRunning(); if (!process.env.IMPEX_NO_WINDOW) openWindow(); } });
+      await runInterfaces(undefined, { onRefused, onCrash, onRunning: () => { onRunning(); openWindow(); } });
     },
   });
 }

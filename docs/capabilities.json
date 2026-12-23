@@ -1467,7 +1467,37 @@
     "E-1024",
     "E-1025"
    ],
-   "gaps": "Mocked: the run itself is tested against a stub IMPEX and recorded step lists; the node, owner-emails and doctor rows ran in a container. Never run on the PC. The PowerShell wrapper was never run. Not in the table: the phone, Groq's small-window form (PR 169), the server and public lines."
+   "gaps": "Run on the owner's PC on 2026-12-22 (docs/evals/live-verify-2026-12-22.md): setup rows, notification, research and the website row passed, each once, not all on the same commit; owner-emails failed (the setting is not set there) and groq-private failed (empty reply). The PowerShell wrapper was never run. Not in the table: the phone, Groq's small-window form (PR 169), the server and public lines."
+  },
+  {
+   "id": "pc-stays-up",
+   "area": "operations",
+   "name": "IMPEX on the owner's PC is started again by its window after a failed start or an end, and every end leaves a line in the log (ADR-0381)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/electron/keeper.cjs",
+    "src/desktop/electron/main.cjs",
+    "src/cli/last-words.ts",
+    "src/shared/running.ts",
+    "src/self/guard.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/desktop-keeper.test.ts",
+     "test/unit/start-and-end.test.ts",
+     "test/unit/relaunch.test.ts",
+     "test/unit/autostart.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1550",
+    "E-1551",
+    "E-1552",
+    "E-1553",
+    "E-1554",
+    "E-1555"
+   ],
+   "gaps": "Seen with the real window and real kills in a Linux container only; the notification, the output file and the tray were not tried on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off there."
   }
  ]
 }

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -184,6 +185,25 @@ test("E-1550, E-1552: the real entry point, refused by a running IMPEX: exit 1, 
     assert.match(String(line.detail), new RegExp(`already running \\(pid ${other.pid}\\)`));
     assert.equal(fs.existsSync(path.join(data, "self-heal", "boot.json")), false, "nothing was counted against the code");
   } finally { other.kill("SIGKILL"); }
+});
+
+test("E-1553: started by its own window while another start was quicker, IMPEX ends quietly and opens no window over what the owner does", { skip: process.platform === "win32" && "a shell script stands in for the browser" }, async () => {
+  const dir = tmp("impex-came-up-meanwhile-");
+  const opened = path.join(dir, "opened");
+  fs.writeFileSync(path.join(dir, "Google\\Chrome\\Application\\chrome.exe"), `#!/bin/sh\ntouch "${opened}"\n`, { mode: 0o755 });
+  const quicker = http.createServer((_req, res) => res.end("{}"));
+  await new Promise<void>((r) => quicker.listen(0, "127.0.0.1", () => r()));
+  const env = { IMPEX_API_PORT: String((quicker.address() as net.AddressInfo).port), LOCALAPPDATA: dir, IMPEX_DESKTOP_APP: "off" };
+  const looks = async (n: number) => { for (let i = 0; i < n && !fs.existsSync(opened); i++) await new Promise((r) => setTimeout(r, 50)); return fs.existsSync(opened); };
+  try {
+    const icon = await startApp(dir, { env: { ...env, IMPEX_NO_WINDOW: "" } });
+    assert.equal(await icon.exited, 0, icon.stderr());
+    assert.equal(await looks(100), true, "a click on the icon shows the running IMPEX");
+    fs.rmSync(opened);
+    const window = await startApp(dir, { env });
+    assert.equal(await window.exited, 0, window.stderr());
+    assert.equal(await looks(20), false);
+  } finally { quicker.close(); quicker.closeAllConnections(); }
 });
 
 test("E-1552: a start that fails for a wrong setting says so in the log", async () => {

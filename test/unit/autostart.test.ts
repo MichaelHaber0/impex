@@ -69,7 +69,7 @@ test("a second apply when the shortcut exists changes nothing", async () => {
   assert.equal(r.changed, false);
 });
 
-// The owner's PC, 2026-12-22: both shortcuts were there, switched off in Task Manager since 2026-12-03, and IMPEX said that it
+// The owner's PC, 2026-12-22: both shortcuts were there but switched off in Task Manager (IMPEX since 2026-12-03), and IMPEX said that it
 // starts with Windows. Nothing started it after a reboot.
 test("E-1555: a shortcut that is switched off in Task Manager does not start anything, and IMPEX says so", () => {
   const files = [OLLAMA, `${STARTUP}\\IMPEX.lnk`, `${STARTUP}\\Ollama.lnk`];

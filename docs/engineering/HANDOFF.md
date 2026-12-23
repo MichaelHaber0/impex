@@ -17,6 +17,21 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-23: IMPEX on the PC starts and stays up by itself (Claude Code, branch claude/project-thread-t0uwg2, draft PR; ADR-0381, E-1550..E-1555)
+- Why: on 2026-12-22 the owner's PC was without IMPEX twice, without a word. One cause is proven: Windows gave the killed IMPEX's process number to another program, so every start answered "already running"; two such refusals then made self-heal put the old code back over the update.
+- Changed: `src/shared/running.ts` (a number counts only with its start time: lock, data move, task journal, restart helper, watchdog), `src/self/guard.ts` (what counts against the code), `src/cli/last-words.ts` + `boot.ts` (a log line for every end), `src/desktop/electron/{keeper,main}.cjs` (starts IMPEX again, says why, one notification), `src/setup/{autostart,chores}.ts` + `doctor --fix` (switched off in Task Manager).
+- Verified: CHECKLINE Real Electron window and a real IMPEX in a Linux container: nine cases, table in the ADR.
+- Not verified: the owner's PC (notification, output file, tray). What ended IMPEX at 18:50Z is likely the remote session's shell, not proven.
+- Open: after the deploy, kill IMPEX once on the PC, see it come back, read `%APPDATA%\IMPEX\impex-output.log`. To stop IMPEX there, quit its window first. Free in the block: E-1556..E-1559, ADR 0382.
+
+## 2026-12-22: deploys #10 to #15, on the owner's word each time (Claude Code, deploy thread, branch claude/project-thread-t0uwg2)
+- Server, owner's agent only; way back `rollback.sh` in the named backup folder: #10 (12-21 21:17Z) c066d57 `pre-main-c066d57-20261221T211711Z`; #11 (04:45Z) c52ee8c `pre-main-c52ee8c-20261222T044430Z`, which also puts back `.env` and the Caddyfile; #12 (05:50Z) ae90e1d `pre-main-ae90e1d-20261222T054922Z`; #13 (06:35Z) 42dfe75 `pre-main-42dfe751-20261222T063520Z`; #14 (13:01Z) 5889026 `pre-main-58890260-20261222T130112Z`; #15 (23:09Z) 04699b3 `pre-main-04699b35-20261222T230928Z`.
+- PC: the same commits; way back `git reset --hard <the commit before>` and a start from the shortcut. Now 04699b3 since 23:23Z, before it 5889026.
+- Verified live after #15: server restarts 0, health 200 inside and outside, a plain question in 4.3 s, unsigned iMessage webhooks refused with 400 on both hosts, `IMPEX_SALES` off, 352 MB free; PC typecheck clean, health 200, a plain question in 1.4 s, website test PASS (793 s).
+- Went wrong: the PC's disk was full (two Windows boot-trace files, 147 GB, deleted on the owner's card), IMPEX gone at 18:50Z, window without IMPEX at 23:19Z (the entry above).
+- Not verified: a real call, a signed iMessage end to end, the "Read" mark, a long private question on the server, the phone's own notifications.
+- The public iMessage line and its broker stay on 5889026, the public website units on 0cbd3cd. What runs where: `STATUS.md`.
+
 ## 2026-12-22: why the PC's website test still failed with PR 192 (Claude Code, branch claude/project-thread-bbk8rp, draft PR; E-1299, E-1390..E-1392)
 - Why: main 58890260 on the PC: research PASS, website FAIL (18 checks, 52 minutes, the form never tested, the reply said "verified"). Pictures and credits worked.
 - Changed: `sitebuilder/flows.ts` (a missed name lists the real ones; tag selectors), `check-static.ts` (a ready flow for an untested form), `check.ts` + `tools.ts` (page measurements kept for unchanged files, memory only, one hour, only when clean), `brain/evidence.ts` ("verified" about a site whose last check failed is taken out), `scripts/live-verify.ts` (a timeout says so).
@@ -574,15 +589,3 @@ Format:
 - Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.
 - Verified (mocked, no browser model): `npm run check`; the new tests failed before. NOT verified: a live free-model run with the new rule (do one after the deploy).
 - Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-899, ADR 0275.
-
-## 2026-12-16: the owner is told which contact details are made up (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-898)
-- Why: the live run after PR 161 labelled the invented details sample on the page, but the reply to the owner never said so.
-- Changed: `src/brain/deliverables.ts` (sample contact details in `unchecked`, so they reach the final answer), `src/sitebuilder/spec.ts` (`exampleDomain`: sample emails on example domains), tests in `sitebuilder-gate` and `sitebuilder-contact-facts`.
-- Verified (mocked): `npm run check`. NOT verified: a live run with this change. Next free: E-899, ADR 0275.
-
-- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
-
-## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
-- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
-- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
-- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).

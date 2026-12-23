@@ -3,6 +3,18 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-16: the owner is told which contact details are made up (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-898)
+- Why: the live run after PR 161 labelled the invented details sample on the page, but the reply to the owner never said so.
+- Changed: `src/brain/deliverables.ts` (sample contact details in `unchecked`, so they reach the final answer), `src/sitebuilder/spec.ts` (`exampleDomain`: sample emails on example domains), tests in `sitebuilder-gate` and `sitebuilder-contact-facts`.
+- Verified (mocked): `npm run check`. NOT verified: a live run with this change. Next free: E-899, ADR 0275.
+
+- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-898 (this thread), ADR 0275.
+
+## 2026-12-16: review fixes for the sample contact rule (Claude Code, branch claude/project-thread-t0uwg2-fix, ADR-0274, E-899)
+- Why: the OpenCode review of PR 162 (merged) said sample contacts would fail `site_check` as placeholder text and the note was missed when no passing check existed; both confirmed by tests.
+- Changed: `src/sitebuilder/render.ts` (`mark`: data-impex-sample), `html.ts` (`textOf` dropSample), `check-static.ts` (placeholder scan skips marked values), `src/brain/deliverables.ts` (contact + sample notes before the early returns).
+- Verified (mocked): `npm run check`. NOT verified live. Next free: E-899 is used; this thread's block is closed (next free overall: E-980 per the 2026-12-16 plan).
+
 ## 2026-12-18: keyboard-trap false positive and intent by function (Claude Code, branch claude/project-thread-a3ik1d, ADR-0310, E-1050, E-1051)
 - Why: the owner asked for open P2 fixes outside PRs 163-178. Of the open P2 rows most sit in those PRs, need the owner or the PC (live runs, Photon billing, vault) or are by design; E-886 and E-492 were free and fixable in code.
 - Changed: `src/sitebuilder/audit-script.ts` + `runner.ts` (focus walk compares element numbers, E-886), `src/brain/deliverables.ts` (`SOMETHING_ASKED`, E-492); tests `test/unit/sitebuilder-keyboard-trap.test.ts` (real Chrome, red before for the repeated buttons) and `deliverables.test.ts`; ISSUES rows E-886/E-492; ADR-0310.

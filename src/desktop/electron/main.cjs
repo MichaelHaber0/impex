@@ -150,6 +150,7 @@ function createWindow(wake) {
   win.removeMenu();
   win.once("ready-to-show", () => { if (!process.argv.includes("--hidden")) win.show(); });
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  win.on("session-end", () => { quitting = true; keeper.stop(); }); // Windows is shutting down: IMPEX is not started again on the way
   // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith(BASE)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
