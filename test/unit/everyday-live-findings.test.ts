@@ -174,6 +174,16 @@ test("E-1603: a right weekday, a range, a pair of days and a date of a year the 
   ]) assert.equal(wrongWeekday(text, NOW), undefined, text);
 });
 
+test("E-1777: an old date is left alone: it may be counted in the calendar of its own time", () => {
+  for (const text of [
+    "The Battle of Hastings was fought on Saturday, 14 October 1066.", "The Great Fire of London began on Sunday, September 2, 1666.", "Columbus sighted land on Friday, October 12, 1492.",
+    "The October Revolution began on Wednesday, 25 October 1917.", "The battle was fought on Saturday, 14 October. The year was 1066.", "Caesar was killed on Wednesday, 15 March 44 BC.",
+  ]) assert.equal(wrongWeekday(text, NOW), undefined, text);
+  // Where every country counts the same way, and where a number is a price, it is checked as before.
+  assert.equal(wrongWeekday("President Kennedy was shot on Thursday, November 22, 1963.", NOW)?.is, "Friday");
+  assert.equal(wrongWeekday("The rent of $1200 is due on Friday, December 24.", NOW)?.is, "Thursday");
+});
+
 test("E-1603: an answer with a wrong weekday goes back once with the right one, and what stays wrong is said", async () => {
   const wrong = "Your six classes start on Friday, December 23, 2026 at 6 pm.";
   const right = "Your six classes start on Friday, December 11, 2026 at 6 pm.";

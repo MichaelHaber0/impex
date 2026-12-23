@@ -247,10 +247,14 @@ const DATED = "\u27e6(\\d*)-(\\d+)-(\\d+)\u27e7"; // a date found, in one form f
 const DAY_THEN_DATE = new RegExp(`(?<!${DAY_NAME}${TO})${DAY_NAME}${BESIDE}(?:the )?${DATED}`, "g");
 const DATE_THEN_DAY = new RegExp(`${DATED}(?:${BESIDE}|[ \\t]{1,3}(?:is|was|falls on|fell on|will be)[ \\t]{1,3}(?:on[ \\t]{1,3})?(?:an?[ \\t]{1,3})?)${DAY_NAME}(?!${TO}${DAY_NAME})(?!${BESIDE}(?:the )?${DATED})`, "g");
 
+/** From this year on every country counts its days in one calendar. */
+const SAME_EVERYWHERE = 1924;
+
 /**
  * The first weekday in an answer that is not its date's own ("Friday, December 23, 2026" is a Wednesday, E-1603). Only a
  * weekday written right beside its date counts, never one end of a range. A date without a year may be of any year the
- * answer names, else it is the one nearest to today. The words returned are the calendar's, none of the model's.
+ * answer names, else it is the one nearest to today. An older date is left alone (E-1777): "Saturday, 14 October 1066" is right in
+ * the calendar of its time, and Greece kept that one until 1923. The words returned are the calendar's, none of the model's.
  */
 export function wrongWeekday(answer: string, now: number): { date: string; is: string; not: string; yearNamed: boolean } | undefined {
   const at = (names: readonly string[], word: string) => names.findIndex((n) => n.slice(0, 3).toLowerCase() === word.slice(0, 3).toLowerCase());
@@ -259,7 +263,8 @@ export function wrongWeekday(answer: string, now: number): { date: string; is: s
     .replace(ISO_DATE, (_, y: string, m: string, d: string) => mark(y, Number(m), d))
     .replace(MONTH_FIRST, (_, m: string, d: string, y?: string) => mark(y, at(MONTHS, m) + 1, d))
     .replace(DAY_FIRST, (_, d: string, m: string, y?: string) => mark(y, at(MONTHS, m) + 1, d));
-  const named = [...answer.matchAll(/(?<!\d)(?:1[5-9]|2[01])\d\d(?!\d)/g)].map((m) => Number(m[0]));
+  if (/\b(?:BCE?|AD|CE)\b/.test(answer)) return undefined;
+  const named = [...answer.matchAll(/(?<![\d$€£])(?:1\d|2[01])\d\d(?!\d|\s?[$€£])/g)].map((m) => Number(m[0]));
   const pairs = [
     ...[...text.matchAll(DAY_THEN_DATE)].map((m) => ({ at: m.index, day: m[2]!, year: m[3]!, month: Number(m[4]), date: Number(m[5]) })),
     ...[...text.matchAll(DATE_THEN_DAY)].map((m) => ({ at: m.index, day: m[4]!, year: m[1]!, month: Number(m[2]), date: Number(m[3]) })),
@@ -271,7 +276,7 @@ export function wrongWeekday(answer: string, now: number): { date: string; is: s
     const years = (p.year ? [Number(p.year)] : [...named, nearest]).filter((y) => new Date(timeIn(y)).getUTCDate() === p.date && p.month >= 1 && p.month <= 12);
     const said = at(WEEKDAYS, p.day);
     const dayIn = (year: number) => new Date(timeIn(year)).getUTCDay();
-    if (!years.length || years.some((y) => dayIn(y) === said)) continue;
+    if (!years.length || years.some((y) => y < SAME_EVERYWHERE || dayIn(y) === said)) continue;
     return { date: `${MONTHS[p.month - 1]} ${p.date}, ${years[0]}`, is: WEEKDAYS[dayIn(years[0]!)]!, not: WEEKDAYS[said]!, yearNamed: p.year !== "" };
   }
   return undefined;
