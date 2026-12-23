@@ -125,7 +125,7 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
       if (fact && source === undefined) {
         const read = ledger.sources.slice(-8).map((s) => `${s.n} (${s.host})`).join(", ");
         const why = i.source === undefined ? "say which source it is from" : `there is no source [${i.source}]`;
-        return { text: read ? `Not filed: ${why}. Sources read: ${read}. Pass source (the number) and quote (words copied from that page); a page read with fetch_url is a source only after research_read.` : "Not filed: no source has been read yet. Read a page with research_read first.", failed: true };
+        return { text: read ? `Not filed: ${why}. Sources read: ${read}. Pass source (the number) and quote (words copied from that page); a page read with fetch_url is a source only after research_read.` : "Not filed: no source has been read yet. If one quick fact was asked for and you have read it on a page, answer now and give its address; for a report, read each page with research_read first.", failed: true };
       }
       const { claim: c, evaluation, again } = ledger.addClaim({
         claim: i.claim, ...(i.kind ? { kind: i.kind } : {}), ...(source ? { source } : {}), ...(i.quote ? { quote: i.quote } : {}),

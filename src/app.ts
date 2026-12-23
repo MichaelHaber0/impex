@@ -1215,7 +1215,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(OBSERVE_GROUP, OBSERVE_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
-  tools.describeGroup(RESEARCH_GROUP, "research with checked sources");
+  tools.describeGroup(RESEARCH_GROUP, "reports from several checked sources, not for one quick fact");
   tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs: reports, customers, spending, lead and campaign review, setup, stop");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
