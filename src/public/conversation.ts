@@ -19,7 +19,7 @@ import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import { offerTools } from "./tool-offer.ts";
 import { DONE, forgetTool, onlyForgets, type Forgot } from "./forget.ts";
 import type { MailService } from "./mail/service.ts";
-import { REMINDER_KIND, reminderTools } from "./reminders.ts";
+import { REMINDER_KIND, reminderTools, timerFor } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
@@ -463,6 +463,19 @@ export class PlatformChat {
         const reply = kept.map((m) => `Saved: “${m.text}”.`).join("\n");
         if (reply) { store("assistant", reply); return { reply, memorySaved: kept.map((m) => m.id) }; }
       }
+      // Nor for a plain timer, as long as no iPhone is there to ring one (E-1616).
+      const off = this.phones ? notConnected(this.phones.of(account)) : new Set<string>();
+      const timer = bg || images.length || fileTexts.length || !this.jobs || (this.phones && !off.has("iphone_do")) ? undefined : timerFor(text);
+      if (timer && this.budget.take(account, "set_reminder", ALLOWANCES.set_reminder)) {
+        const { minutes, what } = timer, sentAt = o.waited?.joined ? undefined : o.waited?.since;
+        try {
+          await reminderTools({ account, ...(sentAt === undefined ? {} : { sentAt }), jobs: this.jobs!, userText: text, tainted: () => false, now: this.now }).set
+            .run({ text: `Your ${minutes % 60 ? `${minutes}-minute` : `${minutes / 60}-hour`} timer${what ? ` for ${what}` : ""} is up.`, in_minutes: minutes }, { signal: AbortSignal.timeout(5_000), now: this.now, fetch: this.fetch });
+          const reply = `Timer set for ${span(minutes * 60_000)}. When it is up I text you here; it won't ring like an alarm.`;
+          store("assistant", reply);
+          return { reply };
+        } catch { /* its time is over, or the queue is full: the model says so */ }
+      }
       const style = bg ? { saved: [], now: [] } : learnStyle(t, text);
       // A text chat is one conversation for good: what was said before the last dozen messages is found by its words (E-1456).
       const r = t.recall(bg ? bg.said : text, { now: this.now(), seen: new Set([...history.map((m) => m.id), ...(mine === undefined ? [] : [mine])]) });
@@ -521,7 +534,6 @@ export class PlatformChat {
       const began = this.now();
       const talk = history.slice(history[0]?.text === START_WORDS ? 2 : 0).map((m) => m.text); // the welcome names what IMPEX can do, which is no topic yet
       const onCall = Boolean(o.voice) && o.voice !== "note";
-      const off = this.phones ? notConnected(this.phones.of(account)) : new Set<string>();
       let lookups = 0;
       let closing = false; // the rounds are used up: words only, from what the tools gave (E-1440)
       for (let round = 0; ; round++) {

@@ -186,7 +186,7 @@ test("E-1610: a timer or an alarm without a connected iPhone is a text in this c
   });
   await s.pair(alice);
   const offered = () => s.asked.at(-1)!.tools!.map((x) => x.name);
-  const said = await s.say(alice, "set a timer for 5 min");
+  const said = await s.say(alice, "i need a timer, like 5 min"); // a plain "set a timer for 5 min" needs no model (E-1616)
   assert.ok(offered().includes("set_reminder") && offered().includes("iphone_setup"));
   assert.deepEqual(offered().filter((n) => n === "iphone_do" || n === "iphone_send_text"), [], "nothing that cannot work");
   assert.match(s.asked.at(-1)!.system, /timer, an alarm or to be woken[^.]*set_reminder/);

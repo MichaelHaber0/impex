@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultContactCard } from "../../src/public/contact-card.ts";
+import { timerFor } from "../../src/public/reminders.ts";
 import { alice, origin, setup, until, wav } from "./public-line-helper.ts";
 
 // ---- E-1442: what IMPEX knows about itself ----
@@ -358,4 +359,30 @@ test("E-1612: four things asked for at once are all done, and a call that is not
   assert.ok(asked.toolCalls!.length <= 8, "a model gone wild does not fill the next request");
   assert.deepEqual(asked.toolCalls!.map((c) => c.id), results.map((m) => m.toolCallId), "every call has a result: some models refuse a request without");
   assert.equal(results.filter((m) => /Not done yet/.test(m.text)).length, asked.toolCalls!.length - 5);
+});
+
+test("E-1616: \"set a timer for 5 min\" needs no model and no city, so it is set at once, also when every model is at its limit", async (t) => {
+  const s = await setup(t, () => ({ text: "Which city are you in?" }));
+  const a = await s.pair(alice);
+  busyFor(s, 240);
+  assert.deepEqual(await s.say(alice, "set a timer for 5 min"), ["Timer set for 5 minutes. When it is up I text you here; it won't ring like an alarm."]);
+  assert.deepEqual(await s.say(alice, "Set a 20 minute timer for the pasta pls"), ["Timer set for 20 minutes. When it is up I text you here; it won't ring like an alarm."]);
+  const due = s.platform.jobs.waiting<{ text: string }>(a, "reminder").map((r) => [r.payload.text, Math.round((r.runAt - Date.now()) / 60_000)]);
+  assert.deepEqual(due, [["Your 5-minute timer is up.", 5], ["Your 20-minute timer for the pasta is up.", 20]]);
+  assert.equal(s.asked.length, 0);
+  // A connected iPhone has a real timer: that one is the model's to set there.
+  const at = new Date().toISOString();
+  s.platform.state.set(a, "iphone", { ...(s.platform.state.get(a, "iphone") as object ?? {}), key: "k".repeat(43), parts: { plan: { sentAt: at, worksSince: at } } });
+  s.clock.ahead += 241 * 60_000;
+  assert.match((await s.say(alice, "set a timer for 5 min")).join("\n"), /Which city/);
+});
+
+test("E-1616: which messages are nothing but a timer", () => {
+  for (const [text, minutes, what] of [
+    ["set a timer for 5 min", 5], ["Set a timer for five minutes.", 5], ["timer 10 minutes", 10], ["5 min timer", 5], ["start a 20 minute timer pls", 20], ["hey can u set a timer for half an hour", 30],
+    ["set timer 1 hour 30 minutes", 90], ["set a timer for an hour and a half", 90], ["timer for 1.5 hours", 90], ["set a 10-min timer for the pasta", 10, "the pasta"], ["set a 10-min timer for my nap please", 10, "my nap"], ["timer for 3 min for soft eggs", 3, "soft eggs"], ["set me a timer for twenty-five minutes please", 25],
+    ["[Voice note] Set a timer for two hours.", 120], ["10m timer thx", 10],
+  ] as const) assert.deepEqual(timerFor(text), { minutes, ...(what ? { what } : {}) }, text);
+  for (const text of ["set a timer for 5", "cancel the timer", "how long is left on my timer", "set a timer for 5 min and text my mom", "set a timer for 45 seconds", "set a timer for 7am", "what's a good timer app", "timer",
+    "set 2 timers for 5 and 10 min", "don't set a timer for 5 min", "set a timer for 0 minutes", "set a timer for 5 min every day", "remind me in 5 min to call mom", "set a 5 min timer for the pasta then tell me a joke"]) assert.equal(timerFor(text), undefined, text);
 });
