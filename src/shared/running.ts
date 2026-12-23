@@ -25,12 +25,27 @@ const linuxStarts: ReadStarts = (pids) => {
   return out;
 };
 
-/** Windows: asked through CIM, which also answers for programs of other accounts. About a second, and only for a number in use. */
+/** Windows' notation of a moment (WMI): local time and its distance from UTC in minutes, "20261222181905.123456-300". */
+export function wmiMoment(text: string): number | undefined {
+  const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\.(\d{3})\d{3}([+-]\d{3})$/.exec(text)?.slice(1).map(Number);
+  return m && Date.UTC(m[0]!, m[1]! - 1, m[2], m[3], m[4], m[5], m[6]) - m[7]! * 60_000;
+}
+
+/**
+ * Windows: asked through WMI, which also answers for programs of other accounts. About a second, and only for a number in
+ * use. .NET calls only, no PowerShell command (cmdlet): with a cut-down environment (no PSModulePath) the first cmdlet
+ * searches for its module, which took longer than the 20 s here (measured on a Windows runner; E-53 was the same).
+ */
 const windowsStarts: ReadStarts = (pids) => {
-  const filter = pids.map((p) => `ProcessId=${p}`).join(" or ");
-  const script = `Get-CimInstance Win32_Process -Filter "${filter}" | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }`;
+  const wanted = pids.map((p) => `ProcessId=${p}`).join(" or ");
+  const script = `foreach ($p in ([wmisearcher]'select ProcessId, CreationDate from Win32_Process where ${wanted}').Get()) { [Console]::Out.WriteLine("$($p.ProcessId) $($p.CreationDate)") }`;
   const text = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { encoding: "utf8", timeout: 20_000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
-  return new Map([...text.matchAll(/^(\d+) (\d+)\s*$/gm)].map((m) => [Number(m[1]), Number(m[2])]));
+  const out = new Map<number, number>();
+  for (const [, pid, moment] of text.matchAll(/^(\d+) (\S+)\s*$/gm)) {
+    const at = wmiMoment(moment!);
+    if (at !== undefined) out.set(Number(pid), at);
+  }
+  return out;
 };
 
 /**

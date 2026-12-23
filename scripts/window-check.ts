@@ -2,7 +2,7 @@
 // another program, killed, a wrong setting, its port taken, its own restart, the window quit. The unit tests cover the parts;
 // only this sees them together, and in .github/workflows/windows.yml on Windows, the system the owner uses.
 //
-//   npm run check:window [-- --electron=<the Electron program>]        on Linux: xvfb-run -a npm run check:window
+//   npm run check:window [-- --electron=<the Electron program> --only="<words of one step>"]        on Linux: xvfb-run -a npm run check:window
 //
 // It works on a copy of this checkout in a temporary folder with its own port, token, data and window profile, and asks no
 // model. On Windows it runs on a throwaway machine only (CI): it starts and kills programs and shows notifications.
@@ -53,6 +53,7 @@ const base = `http://127.0.0.1:${port}`;
 const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `IMPEX_API_TOKEN=${token}\nIMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_DISCOVER=off\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}`);
 const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 
+let theWindow: ChildProcess | undefined;
 function openWindow(first: boolean): ChildProcess {
   const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
   const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`] : []), `--user-data-dir=${profile}`, ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
@@ -71,6 +72,7 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
   const waiting = new Map<number, (m: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
   let id = 0;
+  letGo = () => { ws.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
   return (code) => new Promise((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
     ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
@@ -78,6 +80,7 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
 }
 
 let ask: (code: string) => Promise<unknown> = async () => undefined;
+let letGo = () => {};
 const healthy = async () => { try { return (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } };
 /** What is on the screen: "app", or the words of the waiting page. */
 async function screen(): Promise<string> {
@@ -118,7 +121,7 @@ const steps: Array<[string, () => Promise<string>]> = [
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     fs.mkdirSync(data, { recursive: true });
     fs.writeFileSync(path.join(data, "impex.lock"), JSON.stringify({ pid: other.pid, startedAt: new Date(Date.now() - 30_000).toISOString() }));
-    openWindow(true);
+    theWindow = openWindow(true);
     ask = await mainProcess();
     await ask(`globalThis.told = []; const show = electron.Notification.prototype.show;
       electron.Notification.prototype.show = function () { const n = { body: this.body, then: "nothing" }; told.push(n); this.on("show", () => { n.then = "shown"; }); this.on("failed", (_e, why) => { n.then = "failed: " + why; }); return show.call(this); };`);
@@ -167,9 +170,10 @@ const steps: Array<[string, () => Promise<string>]> = [
   }],
   ["killed right after its own restart", async () => `back after ${await back(130, kill())} s`],
   ["the window quits", async () => {
-    await ask("setTimeout(() => electron.app.quit(), 100);");
-    ask = async () => { throw new Error("the window is gone"); };
-    await sleep(8000);
+    await ask("setTimeout(() => electron.app.quit(), 500);");
+    letGo();
+    await until("the window's program is over", 30, () => theWindow!.exitCode !== null);
+    await sleep(5000);
     expect(await healthy(), "IMPEX ended with its window");
     const pid = kill();
     await sleep(75_000);
@@ -178,11 +182,12 @@ const steps: Array<[string, () => Promise<string>]> = [
   }],
 ];
 
+const only = argument("only"); // the first step opens the window, so it always runs
 let failed = false;
 try {
   copyCheckout();
   settings();
-  for (const [name, run] of steps) {
+  for (const [name, run] of steps.filter(([n], i) => i === 0 || !only || n.includes(only))) {
     const at = Date.now();
     try {
       console.log(`PASS  ${name}: ${await run()} (${Math.round((Date.now() - at) / 1000)} s)`);
@@ -195,7 +200,8 @@ try {
     }
   }
 } finally {
-  await ask("setTimeout(() => electron.app.exit(0), 50);").catch(() => {});
+  await ask("setTimeout(() => electron.app.exit(0), 500);").catch(() => {});
+  letGo();
   const pid = impex();
   if (pid && running(pid)) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   await sleep(1000);

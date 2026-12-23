@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { AlreadyRunning, takeLock } from "../../src/cli/boot.ts";
 import { createGuard, guarded, notTheCode, sourceStamp } from "../../src/self/guard.ts";
-import { processStartedAt, stillRunning } from "../../src/shared/running.ts";
+import { processStartedAt, stillRunning, wmiMoment } from "../../src/shared/running.ts";
 import { heldByRunningImpex } from "../../src/setup/data-folder.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -75,6 +75,13 @@ test("E-1551: a start time is also read where PowerShell is not told where its m
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, encoding: "utf8" });
   const [at, began, took] = JSON.parse(r.stdout) as [number | null, number, number];
   assert.ok(at !== null && Math.abs(at - began) < 5_000, `answer ${at} for a start at ${began}, after ${Math.round(took)} ms; ${r.stderr}`);
+});
+
+test("E-1551: Windows' notation of a moment is read with its distance from UTC", () => {
+  assert.equal(wmiMoment("20261222181905.123456-300"), Date.UTC(2026, 11, 22, 23, 19, 5, 123));
+  assert.equal(wmiMoment("20260701120000.000000+060"), Date.UTC(2026, 6, 1, 11));
+  assert.equal(wmiMoment("20261101013000.000000-240")! + 3_600_000, wmiMoment("20261101013000.000000-300"), "the hour that comes twice in autumn");
+  assert.equal(wmiMoment(""), undefined, "the system's own first processes have no start time");
 });
 
 test("E-1551: a process number that another program got since then is not the process that wrote it down", async () => {
