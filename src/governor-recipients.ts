@@ -13,6 +13,7 @@
 //    it to my phone" bind to his own addresses, and "email Bob" binds to the address saved for his contact Bob, not to
 //    one a mail supplied. Addresses that reached a contact while a task had read outside text do not count for that.
 import { isEmailAddress, mailboxAddress, splitAddresses } from "./shared/address.ts";
+import { insteadOf } from "./shared/typos.ts";
 import type { Risk } from "./tools/registry.ts";
 
 /** What IMPEX knows about people, for the guards: his own addresses and his saved contacts (src/app.ts builds it). */
@@ -25,6 +26,8 @@ export interface PeopleBook {
   contact(name: string): { name: string; emails: readonly string[] } | undefined;
   /** Every address in his saved contacts, lower case. */
   addresses(): readonly string[];
+  /** The names saved for an address. */
+  who(address: string): readonly string[];
 }
 
 /**
@@ -41,8 +44,11 @@ const RECIPIENT_KEYS = new Set([
 const keyOf = (k: string) => k.toLowerCase().replace(/[^a-z]/g, "");
 /** One full, plain ASCII address: what the check can compare exactly. */
 const STRICT = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}$/;
-/** A run of text around an "@": everything up to a space, a bracket, a quote or a list separator. */
-const AROUND_AT = /[^\s<>,;"'()[\]{}]*@[^\s<>,;"'()[\]{}]*/gu;
+/**
+ * A run of text up to a space, a bracket, a quote or a list separator; those with an "@" in them are read. Looking for the "@" in
+ * the pattern itself took 7 s for 100,000 characters without a space, such as a picture inside a page (E-1537).
+ */
+const RUN = /[^\s<>,;"'()[\]{}]+/gu;
 
 /** The token as an address: lower case, no "mailto:", no query, no closing punctuation. */
 const normal = (token: string) => token.toLowerCase().replace(/^mailto:/, "").replace(/[?#].*$/, "").replace(/[.!:]+$/, "");
@@ -53,7 +59,8 @@ const normal = (token: string) => token.toLowerCase().replace(/^mailto:/, "").re
  * "mark@bücher.test" altogether; a token is now taken whole, so a look-alike is never matched to a known address.
  */
 function atTokens(text: string): Array<{ value: string; exact: boolean }> {
-  return [...text.matchAll(AROUND_AT)].map((m) => normal(m[0])).filter((t) => t.includes("@")).map((t) => ({ value: t, exact: STRICT.test(t) }));
+  if (!text.includes("@")) return [];
+  return (text.match(RUN) ?? []).filter((t) => t.includes("@")).map(normal).filter((t) => t.includes("@")).map((t) => ({ value: t, exact: STRICT.test(t) }));
 }
 
 /** Every exact email address in a text, lower case ("write to bob@x.com." gives bob@x.com). Encoded "@" is read too. */
@@ -161,6 +168,42 @@ export function inventedRecipient(tool: { name: string; contained?: boolean }, i
   return `Refused: ${tool.name} was not run because ${missing.join(", ")} appears nowhere in Michael's words, in what this task read, in his contacts or among his own addresses, so it may be invented (E-256). Never guess an email address. ${candidates.length ? `Addresses this task does know: ${candidates.join(", ")}. Use one of them if it belongs to the person you mean; otherwise` : "Look the person up (contact_find, email_search) or"} say plainly whose address is missing. Nothing was drafted or sent.`;
 }
 
+/** More recipients than this and a call is a mailing. */
+const MANY = 100;
+/** Where the name of somebody a message is for stands: after "email", "text", "tell", "let", "to", "and" ... (one or two words). */
+const FOR_WHOM = /\b(?:e-?mail|mail|text|txt|sms|message|msg|dm|ping|whats?app|tell|tel|ask|answer|write|send|shoot|drop|give|let|invite|cc|bcc|copy|to|with|and)(?=\s+(\p{L}[\p{L}\p{M}'’-]*)(?:\s+(\p{L}[\p{L}\p{M}'’-]*))?)/giu;
+
+/**
+ * A message about to go to somebody whose name he spelled differently (E-1535, ADR-0379): "text jhon" and the call goes to John
+ * Smith. IMPEX may work out who he means, but who gets a message is not settled by that: he is asked once, at every autonomy
+ * level. Undefined: he wrote the name or the address, said yes to it, or named nobody near it ("text my wife").
+ * `said`: his earlier messages this one goes on from, and what he said yes to.
+ */
+export function misspelledRecipient(input: unknown, userText: string, said: readonly string[], people?: PeopleBook): string | undefined {
+  const his = [userText, ...said], wrote = his.join("\n").toLowerCase();
+  const names: { name: string; words: string }[] = [];
+  try {
+    const addresses = outgoingAddresses(input);
+    if (addresses.length > MANY) return undefined; // a mailing to a list is not one misspelled name
+    for (const a of addresses) {
+      if (wrote.includes(a)) continue;
+      const known = people?.who(a) ?? [];
+      names.push({ name: known[0] ? `${known[0]} <${a}>` : a, words: [...known, a.split("@")[0]!].join(" ") });
+    }
+    // A tool that takes the name itself: "to": "John Smith".
+    const to = input && typeof input === "object" ? (input as Record<string, unknown>).to : undefined;
+    const contact = typeof to === "string" && !to.includes("@") ? people?.contact(to) : undefined;
+    if (contact) names.push({ name: contact.name, words: contact.name });
+  } catch { return undefined; } // an unreadable contact book proves nothing
+  if (!names.length) return undefined;
+  const instead = insteadOf(his, [[...userText.matchAll(FOR_WHOM)].flatMap((m) => [m[1]!, m[2] ?? ""]).join(" ")]);
+  for (const { name, words } of names) {
+    const word = instead(words);
+    if (word) return `Michael wrote "${word}", and this goes to ${name}. Is that who he means?`;
+  }
+  return undefined;
+}
+
 /** The addresses his saved contact for this name holds, outside-text ones left out; empty: the name is not a known contact. */
 export function contactAddresses(people: PeopleBook | undefined, name: string): string[] {
   if (!people) return [];
@@ -201,5 +244,6 @@ export function peopleBook(o: {
       return c ? { name: c.name, emails: c.emails.map((e) => e.toLowerCase()) } : undefined;
     },
     addresses: () => [...new Set(o.contacts().flatMap((c) => c.emails.map((e) => e.toLowerCase())))],
+    who: (address) => o.contacts().filter((c) => c.emails.some((e) => e.toLowerCase() === address.toLowerCase())).map((c) => c.name),
   };
 }

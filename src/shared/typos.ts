@@ -94,6 +94,83 @@ export function says(text: string, words: RegExp): boolean {
   return read !== text && words.test(read);
 }
 
+// Names of people, lists and other saved things (E-1534). Looking something up may use a near name and says so; who gets a message
+// and what is deleted is decided by the name he wrote, or by his yes.
+
+/** A name's words in plain letters: case, accents and signs do not matter. */
+const wordsOf = (s: string): string[] => s.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/['’`´]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+/** One or many: "movie" and "movies", "party" and "parties". */
+const single = (w: string) => (w.length < 4 ? w : w.replace(/ies$/, "y").replace(/([^s])s$/, "$1"));
+
+/** A slip of the fingers rather than another word: neighbours swapped, a letter missing or added; in a long word also a wrong one. */
+function slipped(a: string, b: string): boolean {
+  if (single(a) === single(b) || swapped(a, b)) return true;
+  const short = Math.min(a.length, b.length);
+  return short >= 5 && a[0] === b[0] && slips(a, b, 2) <= (short >= 8 ? 2 : a.length === b.length ? 0 : 1);
+}
+
+/** The one of `names` that `said` is but for the spelling, or undefined: nothing near, or two that are. */
+export function nearest(said: string, names: readonly string[]): string | undefined {
+  const a = wordsOf(said), as = names.map((name) => ({ name, b: wordsOf(name) }));
+  const exact = as.find(({ b }) => b.join(" ") === a.join(" "));
+  if (exact || !a.length) return a.length ? exact!.name : undefined;
+  const near = as.filter(({ b }) => (b.length === a.length && a.every((w, i) => slipped(w, b[i]!))) || slipped(a.join(""), b.join("")) && a.join("").length >= 5);
+  return near.length === 1 ? near[0]!.name : undefined;
+}
+
+/** Roughly how a name sounds: Catherine and Kathryn, Stephen and Steven, Geoff and Jeff are one. */
+const sound = (w: string): string => {
+  const k = w.replace(/ph|v/g, "f").replace(/ck|q/g, "k").replace(/sh/g, "s").replace(/ch/g, "k").replace(/c(?=[eiy])/g, "s").replace(/c/g, "k").replace(/z/g, "s").replace(/^g(?=e)/, "j").replace(/x/g, "ks").replace(/(.)\1+/g, "$1");
+  return (/^[aeiou]/.test(k) ? "a" : "") + k.replace(/[aeiouyhw]/g, "");
+};
+/** How far a word is from a word of a name: 0 the same, 1 to 2 a slip or two, 2 the beginning or the sound of it; undefined: another word. */
+function off(w: string, n: string): number | undefined {
+  if (w === n) return 0;
+  const short = Math.min(w.length, n.length);
+  if (short < 3 || Math.max(w.length, n.length) > 40) return undefined; // no name is that long, and a text of one word would take long
+  const d = slips(w, n, 2);
+  if (d === 1 || (d === 2 && short >= 6)) return d;
+  if (n.startsWith(w) || (w.startsWith(n) && short >= 4)) return 2;
+  return sound(w).length >= 2 && sound(w) === sound(n) && w[0] !== undefined ? 2 : undefined;
+}
+/** Words that say nothing about which name it is. */
+const NO_NAME = new Set("the a an of for my your our his her him their them and mr mrs ms dr list from at with to me us you i im it its is are that this about when if so in on be by or but not no yes".split(" "));
+
+/** The names that `said` may have meant, the closest first: misspelled, misheard, or only the beginning of it. For "did you mean", never to pick one. */
+export function alike(said: string, names: readonly string[], max = 5): string[] {
+  const a = wordsOf(said).filter((w) => !NO_NAME.has(w));
+  if (!a.length) return [];
+  const rated = names.flatMap((name) => {
+    const b = wordsOf(name), whole = off(a.join(""), b.join(""));
+    let sum = 0;
+    for (const w of a) {
+      const least = Math.min(...b.map((n) => off(w, n) ?? Infinity));
+      if (least === Infinity) return whole === undefined ? [] : [{ name, sum: whole }];
+      sum += least;
+    }
+    return [{ name, sum }];
+  });
+  return rated.sort((x, y) => x.sum - y.sum).slice(0, max).map((r) => r.name);
+}
+
+/** Two words that stand together: "customer 25" is customer25, "bedbarn" is Bed Barn. */
+const pairs = (ws: readonly string[]) => ws.slice(1).map((w, i) => ws[i]! + w);
+
+/**
+ * The word he wrote where a name was probably meant, when no word of the name itself is in his words: taking it for that name is
+ * then a guess, not his word. `said`: his messages, and what he said yes to; `where`: the words that could be the name, when not all
+ * of them could. His words are read once for any number of names; past 200 words that could be one, the rest are not looked at.
+ */
+export function insteadOf(said: readonly string[], where: readonly string[] = said): (name: string) => string | undefined {
+  const wrote = said.map(wordsOf), all = new Set([...wrote.flat(), ...wrote.flatMap(pairs)]);
+  const his = [...new Set(where.flatMap(wordsOf))].filter((w) => !NO_NAME.has(w) && w.length <= 40).slice(0, 200);
+  return (name) => {
+    const of = wordsOf(name.slice(0, 300)).filter((w) => !NO_NAME.has(w));
+    if ([...of, ...pairs(of)].some((n) => all.has(n))) return undefined;
+    return his.find((w) => of.some((n) => { const d = off(w, n); return d !== undefined && d > 0; }));
+  };
+}
+
 // The words of a whole-message order to IMPEX itself ("stop", "wait a minute", "keep going", "status"), and words one slip from them.
 const ORDER_WORDS = "stop cancel pause hold wait continue proceed resume finish going ahead keep carry again retry status update progress everything emergency".split(" ");
 const NOT_ORDERS = new Set("cancer cancers chancel parse passe confine continual continuum finnish gong curry statue process prowess emergence".split(" "));

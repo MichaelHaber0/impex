@@ -10,7 +10,7 @@
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
 // - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
 import { refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
-import { inventedRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import { inventedRecipient, misspelledRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason: string };
@@ -105,6 +105,8 @@ export function checkTool(
   grants: ReadonlySet<string> = new Set(),
   ctx: {
     input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string; standing?: boolean;
+    /** What else counts as his words for whom he means: the message this one answers, and the offer he said yes to. */
+    said?: readonly string[];
     /** The addresses this task can trace (E-256): given, a recipient outside them is refused at every autonomy level. */
     knownAddresses?: KnownAddresses;
     /** His own addresses and saved contacts (E-131): "me" and a name he wrote bind to them. */
@@ -150,6 +152,11 @@ export function checkTool(
     if (consented) return { decision: "allow" };
     // A standing authorization (ADR-0244) covers this call: the caller already matched mission, scope, limits and end time.
     if (ctx.standing === true && risk !== "read_only") return { decision: "allow" };
+  }
+  // A name he spelled differently is IMPEX's guess, and who gets a message is not settled by a guess (E-1535): asked once.
+  if (risk === "consequential" && !tool.draftOnly && ctx.input !== undefined && ctx.userText !== undefined) {
+    const guess = misspelledRecipient(ctx.input, ctx.userText, ctx.said ?? [], ctx.people);
+    if (guess) return { decision: "ask", reason: guess };
   }
   // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.
   if (full && ctx.tainted) {

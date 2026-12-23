@@ -7,7 +7,9 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
+import { NotAttempted } from "../tools/outcome.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { alike, insteadOf } from "../shared/typos.ts";
 
 export interface Contact {
   id: string;
@@ -48,8 +50,10 @@ export interface ContactInput {
 
 export interface ContactStore {
   list(): Contact[];
-  /** By id, email, or name (exact, then partial). */
+  /** By id, email or name: the whole name, or words of it that only one contact has. A near name is none: see `find` and `alike`. */
   resolve(who: string): Contact | undefined;
+  /** Everybody whose name has all these words ("John": both Johns). */
+  named(who: string): Contact[];
   find(query: string, limit?: number): Contact[];
   upsert(input: ContactInput): { contact: Contact; created: boolean };
   note(id: string, text: string, contact?: { how: string; about: string }, outside?: boolean): Contact;
@@ -62,6 +66,7 @@ export const CONTACTS_DESCRIPTION = "people and companies Michael deals with: em
 
 const NOTES_MAX = 40;
 const low = (s: string) => s.trim().toLowerCase();
+const inWords = (s: string) => low(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** Each value once (case and spaces ignored), in the form first seen. */
 const uniq = (xs: string[]) => { const m = new Map<string, string>(); for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!m.has(low(x))) m.set(low(x), x); return [...m.values()]; };
 
@@ -88,17 +93,22 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       return contacts.find((c) => c.id === who.trim())
         ?? contacts.find((c) => c.emails.some((e) => low(e) === w))
         ?? contacts.find((c) => low(c.name) === w)
-        ?? (w.length >= 3 ? contacts.find((c) => low(c.name).includes(w)) : undefined);
+        ?? (store.named(who).length === 1 ? store.named(who)[0] : undefined);
+    },
+    named(who) {
+      const ws = inWords(who);
+      return ws.length ? contacts.filter((c) => { const n = inWords(c.name); return ws.every((w) => n.includes(w)); }) : [];
     },
     find(query, limit = 10) {
       const words = low(query).split(/\s+/).filter((x) => x.length > 1);
       const score = (c: Contact) => {
-        const name = low(c.name), hay = low([c.name, c.company ?? "", c.role ?? "", ...c.emails, ...c.phones, ...c.tags, ...c.notes.map((n) => n.text), c.lastContact?.about ?? ""].join(" "));
+        const name = low(c.name), of = inWords(c.name), hay = low([c.name, c.company ?? "", c.role ?? "", ...c.emails, ...c.phones, ...c.tags, ...c.notes.map((n) => n.text), c.lastContact?.about ?? ""].join(" ")), inHay = inWords(hay);
         let s = 0;
         for (const w of words) {
           if (c.emails.some((e) => low(e) === w)) s += 10;
-          if (name === w) s += 8; else if (name.includes(w)) s += 4;
-          if (hay.includes(w)) s += 1;
+          // A word of the name, or its beginning. Letters inside another name are nobody: "dan" is not Jordan (E-1534).
+          if (name === w) s += 8; else if (of.includes(w)) s += 4; else if (w.length >= 3 && of.some((n) => n.startsWith(w) && n.length > w.length + 1)) s += 2;
+          if (w.length >= 5 || /\d/.test(w) ? hay.includes(w) : inHay.includes(w)) s += 1;
         }
         return s;
       };
@@ -180,7 +190,19 @@ export function describeContact(c: Contact, all: Contact[]): string {
 export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   // Who Michael deals with is his private data (S-02): every contact result keeps the task on providers that do not train on it.
   const who = z.string().min(1).max(200).describe("An id like c_1a2b3c4d, an email, or a name.");
-  const must = (w: string) => { const c = store.resolve(w); if (!c) throw new Error(`No contact matches "${w}". Use contact_find, or contact_save to add them.`); return c; };
+  const label = (c: Contact) => `${c.name} [${c.id}]`;
+  /** The names there are, for one that is not among them: near ones, or all when they are few. */
+  const instead = (w: string): string => {
+    const all = store.list(), near = alike(w, all.map((c) => c.name)).map((n) => all.find((c) => c.name === n)!);
+    return near.length ? `Closest: ${near.map(label).join(", ")}.` : all.length && all.length <= 25 ? `Saved: ${all.map((c) => c.name).join(", ")}.` : "";
+  };
+  const must = (w: string) => {
+    const c = store.resolve(w);
+    if (c) return c;
+    const several = store.named(w);
+    if (several.length > 1) throw new NotAttempted(`"${w}" fits ${several.slice(0, 6).map(label).join(" and ")}. Ask him which one he means, or use the id if his words say it.`);
+    throw new NotAttempted(`No contact matches "${w}". ${instead(w) || "Use contact_find, or contact_save to add them."}`);
+  };
 
   const saveInput = z.object({
     name: z.string().min(1).max(150),
@@ -219,7 +241,10 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     async run({ query }) {
       const all = store.list();
       const hits = store.find(query, 8);
-      return hits.length ? hits.map((c) => describeContact(c, all)).join("\n\n") : `No contact matches "${query}" (${all.length} contacts saved).`;
+      if (hits.length) return hits.map((c) => describeContact(c, all)).join("\n\n");
+      const near = alike(query, all.map((c) => c.name), 3).map((n) => all.find((c) => c.name === n)!);
+      if (near.length) return `No contact is called "${query}". Closest: ${near.map(label).join(", ")}. He may have misspelled the name. If you go on with one of them, say which one; it is not sure to be them.\n${near.map((c) => describeContact(c, all)).join("\n\n")}`;
+      return `No contact matches "${query}". ${instead(query) || `${all.length} contacts are saved.`}`;
     },
   };
 
@@ -265,7 +290,10 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     privateOutput: true,
     input: forgetInput,
     async run({ who: w }) {
-      const c = must(w);
+      const c = must(w), origin = currentTaskOrigin();
+      // What is deleted is what he named, not what IMPEX took a name for (ADR-0379).
+      const wrote = origin && insteadOf(origin.said)([c.name, ...c.emails].join(" "));
+      if (wrote) throw new NotAttempted(`He wrote "${wrote}", and this contact is ${c.name}, so nothing was deleted. Ask him: "Do you mean ${c.name}?" After his yes, call this again.`);
       store.remove(c.id);
       return `Deleted ${c.name}.`;
     },

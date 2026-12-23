@@ -1606,13 +1606,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
         let verdict: Verdict = review ? { decision: "ask", reason: review }
-          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, said: currentTaskOrigin()?.said ?? [], ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
           const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps });
           if (standingId) {
-            const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, standing: true, knownAddresses: addressesNow(), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
+            const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, said: currentTaskOrigin()?.said ?? [], standing: true, knownAddresses: addressesNow(), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
             if (again.decision === "allow") {
               // A use that cannot be written down does not run on the strength of it.
               try { opts.standing.use(standingId, call.name); verdict = again; } catch { verdict = { decision: "ask", reason: `${call.name} is covered by a standing authorization, but its use could not be recorded, so it needs explicit approval.` }; }
