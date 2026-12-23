@@ -43,6 +43,15 @@ test("E-1598: round takes the number of places, as models write it", () => {
   for (const bad of ["round(1, 2, 3)", "round(1.5, 0.5)", "round(1.5, 400)"]) assert.throws(() => evaluate(bad), Error, bad);
 });
 
+test("E-1736: a mod b is understood as models write it, and a clock turned back past midnight comes out right", () => {
+  // Seen live: "(15 + 14) mod 24", for three in the afternoon in New York as Tokyo time, was refused: Unexpected "mod".
+  const cases: [string, number][] = [
+    ["(15 + 14) mod 24", 5], ["(3 - 14) mod 24", 13], ["mod(3 - 14, 24)", 13], ["2 * 7 mod 4", 2], ["-9 mod 24", 15], ["5.5 mod 2", 1.5], ["48 mod 24", 0], ["1 + 29 MOD 24", 6],
+  ];
+  for (const [src, want] of cases) assert.equal(evaluate(src), want, src);
+  for (const bad of ["5 mod", "mod 5", "5 mod 0", "5 mod mod 3"]) assert.throws(() => evaluate(bad), Error, bad);
+});
+
 test("get_weather: geocodes the place, then reports current conditions and the forecast from numbers only, today and tomorrow by name (E-1593)", async () => {
   const seen: string[] = [];
   const fetch = (async (u: string | URL | Request) => {
