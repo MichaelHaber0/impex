@@ -149,6 +149,12 @@ export class LoadWorld {
     this.port = await new Promise<number>((resolve) => this.child.on("message", (m: { type: string; port?: number }) => { if (m.type === "ready") resolve(m.port!); }));
   }
 
+  /** A request from someone's call page. */
+  post(path: string, body: string | Buffer, cookie: string, n: number): Promise<Response> {
+    const base = `http://127.0.0.1:${this.port}`;
+    return fetch(base + path, { method: "POST", headers: { origin: base, "x-impex-client-ip": `203.0.113.${n % 250}`, ...(cookie ? { cookie } : {}) }, body: body as string });
+  }
+
   get pid() { return this.child.pid!; }
 
   /** The kernel's kill: no clean-up, as when the memory limit is hit. */
@@ -293,7 +299,7 @@ export class LoadWorld {
   private async listen(raw: Buffer, res: ServerResponse) {
     const audio = Buffer.from((JSON.parse(raw.toString("latin1")) as { audio: string }).audio, "base64");
     // The large notes end with a byte the test chose; a converted five-minute note is over 1 MB.
-    const whole = audio.toString("latin1", 4, 8) === "ftyp" && (audio.at(-1) === 7 || (this.caf.length > 0 && audio.length > 1_000_000)) || (audio.toString("latin1", 0, 4) === "RIFF" && audio.length > 9_000_000);
+    const whole = audio.toString("latin1", 4, 8) === "ftyp" && (audio.at(-1) === 7 || (this.caf.length > 0 && audio.length > 1_000_000)) || (audio.toString("latin1", 0, 4) === "RIFF" && (audio.length > 9_000_000 || audio.at(-1) === 7));
     if (whole) this.heard++; else this.garbled++;
     await sleep(1000);
     res.writeHead(200, { "content-type": "application/json" });
@@ -474,6 +480,29 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
       for (const p of w.people) w.say(p, "about this recording");
       await w.settle(240_000);
       return await result("voicenotes", w, { voiceNoteMb: Math.round(w.caf.length / 104857.6) / 10, voiceNotesHeard: w.heard, voiceNotesDamaged: w.garbled });
+    } finally { await w.close(); }
+  },
+  /** Four people on a call each send 40 of the longest sentences a call page may send, all at once; the others text (E-1513). */
+  async callers(c) {
+    const w = await world({ users: Math.max(10, Math.min(c.users, 25)), modelMs: c.modelMs, verbose: c.verbose });
+    try {
+      const sentence = Buffer.alloc(800_044, 7);
+      sentence.write("RIFF", 0, "latin1"); sentence.writeUInt32LE(800_036, 4); sentence.write("WAVEfmt ", 8, "latin1"); sentence.writeUInt32LE(16, 16); sentence.writeUInt16LE(1, 20); sentence.writeUInt16LE(1, 22);
+      sentence.writeUInt32LE(16_000, 24); sentence.writeUInt32LE(32_000, 28); sentence.writeUInt16LE(2, 32); sentence.writeUInt16LE(16, 34); sentence.write("data", 36, "latin1"); sentence.writeUInt32LE(800_000, 40);
+      const [talking, calm] = [w.people.slice(0, 4), w.people.slice(4)];
+      const answers: Record<string, number> = {};
+      const calls = Promise.all(talking.map(async (p) => {
+        void w.hook(p, { type: "text", text: "call me" });
+        const link = () => p.bubbles.map((b) => /\/call#([a-f0-9]{64})/.exec(b.text)?.[1]).find(Boolean);
+        if (!await w.until(() => Boolean(link()), 20_000)) throw new Error("No link to call.");
+        const opened = await w.post("/call/open", JSON.stringify({ key: link() }), "", p.n);
+        const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0]!;
+        await Promise.all(Array.from({ length: 40 }, async () => { const r = await w.post("/call/turn", sentence, cookie, p.n).then((x) => String(x.status), () => "cut off"); answers[r] = (answers[r] ?? 0) + 1; }));
+      }));
+      await chatter(w, calm, Math.min(c.seconds, 40), c.rate * 2);
+      await calls;
+      await w.settle(90_000);
+      return await result("callers", w, { counted: `${calm.length} others`, lineEnded: w.died.length, sentences: answers }, calm);
     } finally { await w.close(); }
   },
   async faults(c) {

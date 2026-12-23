@@ -12,6 +12,7 @@ import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { PublicAssistant } from "../../src/public/assistant.ts";
 import { unbackedClaims } from "../../src/public/claims.ts";
+import { CALLS_AT_ONCE, createPublicCalls } from "../../src/public/calls.ts";
 import { createIMessageLine } from "../../src/public/imessage-line.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { publicServer } from "../../src/public/server.ts";
@@ -220,6 +221,20 @@ test("on a call, \"stop\" ends the answer being worked on; disconnecting ends th
   const at = Date.now();
   await s.close();
   assert.ok(Date.now() - at < 2000, "closed at once"); await until(() => a.ended(), "the page was told");
+});
+
+test("E-1514: no more calls at once than hearing is shared for, also when more links were given out before", async () => {
+  const chat = { callAbilities: () => ({ listen: true, speak: false }), listen: async () => ({ text: "hi" }), lineVoice: { speechEngine: () => undefined, speak: async () => { throw new Error("none"); } }, mayCallVoice: () => false, takeCallVoice: () => false };
+  const calls = createPublicCalls({ origin, chat, line: (account) => ({ chat: () => account, attachCall() {}, onSpoken: () => "task", async sendText() {} }) });
+  const keys = Array.from({ length: CALLS_AT_ONCE + 1 }, (_, i) => linkIn(calls.invite(`person ${i}`))!);
+  const cookies = keys.slice(0, -1).map((k) => calls.open(k)!);
+  assert.equal(cookies.filter(Boolean).length, CALLS_AT_ONCE);
+  assert.throws(() => calls.open(keys.at(-1)!), /busy/);
+  assert.equal(calls.open("0".repeat(64)), undefined, "a wrong key is not told whether the line is busy");
+  assert.equal(calls.active(), CALLS_AT_ONCE);
+  calls.session(cookies[0])!.hangUp();
+  assert.ok(calls.open(keys.at(-1)!), "the link was not used up");
+  calls.close();
 });
 
 test("calls: switched off says so, without speech-to-text says so, and the page does not exist when off", async (t) => {

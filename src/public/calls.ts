@@ -11,6 +11,7 @@ import type { PlatformChat } from "./conversation.ts";
 /** Calls at once: hearing is shared by the whole line (about 20 sentences a minute on the free plan). */
 export const CALLS_AT_ONCE = 4;
 const LINK_MS = 10 * 60_000;
+const BUSY = "All my call lines are busy. Try again in a few minutes, or text me.";
 
 export interface PublicCallsOptions {
   /** This service's own HTTPS origin: the page is served there. */
@@ -35,7 +36,7 @@ export function createPublicCalls(o: PublicCallsOptions) {
   const logger: Logger = { debug: () => {}, info: say, warn: say, error: say, redact: (t) => t };
   // One for the whole line: whether the voice is quick or broken is learned once, not on everybody's call. It costs this server
   // no memory (it is Cloudflare's), so it is tried again after half an hour.
-  const server = createServerVoice({ voice: o.chat.lineVoice, logger, now, restMs: 30 * 60_000 });
+  const server = createServerVoice({ voice: o.chat.lineVoice, logger, now, restMs: 30 * 60_000, shared: true });
   const live = () => [...desks.values()].filter((d) => d.desk.active()).length;
   const drop = (account: string) => { desks.get(account)?.desk.close(); desks.delete(account); };
 
@@ -63,7 +64,7 @@ export function createPublicCalls(o: PublicCallsOptions) {
       for (const [a, d] of desks) if (!d.desk.active() && d.until < now()) drop(a);
       const mine = desks.get(account);
       if (!o.chat.callAbilities(account).listen) return "I can't take calls right now: nothing here can write down speech. Text me or send a voice note.";
-      if (live() - (mine?.desk.active() ? 1 : 0) >= CALLS_AT_ONCE) return "All my call lines are busy. Try \"call me\" again in a few minutes, or text me.";
+      if (live() - (mine?.desk.active() ? 1 : 0) >= CALLS_AT_ONCE) return BUSY;
       const line = o.line(account);
       if (!line) return "I can't take a call in this chat.";
       let d = mine;
@@ -76,8 +77,9 @@ export function createPublicCalls(o: PublicCallsOptions) {
       return d.desk.invite();
     },
     open(key: string): string | undefined {
-      for (const { desk } of desks.values()) { const cookie = desk.open(key); if (cookie) return cookie; }
-      return undefined;
+      const desk = [...desks.values()].find((d) => d.desk.holds(key))?.desk;
+      if (desk && !desk.active() && live() >= CALLS_AT_ONCE) throw new VoiceError(BUSY, 429); // the link still works when somebody has hung up (E-1514)
+      return desk?.open(key);
     },
     session(key: string | undefined): ReturnType<CallHost["session"]> {
       for (const { desk, voice } of desks.values()) { const s = desk.session(key); if (s) return { ...s, voice }; }

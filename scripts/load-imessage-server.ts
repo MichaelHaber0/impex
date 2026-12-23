@@ -80,10 +80,10 @@ platform.control.update("load", { userRequestsPerDay: 1_000_000, userTokensPerDa
 const events = new Map<string, number>();
 const line = createIMessageLine({
   mode: "public", projectId: c.projectId, apiKey: "load-test-key-0123456789", webhookSecret: c.secret, capacity: c.seats, seatCeiling: c.seats,
-  accounts, platform, dbFile: join(c.dir, "imessage-os.sqlite"), cardUrl: "https://public.example", request, now,
+  accounts, platform, dbFile: join(c.dir, "imessage-os.sqlite"), cardUrl: "https://public.example", callOrigin: "https://public.example", request, now,
   log: (event) => { events.set(event, (events.get(event) ?? 0) + 1); if (c.verbose) console.error(event); },
 });
-const { server, drained } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin: "https://public.example", platform: platform.api, trustProxy: true, imessage: line.imessage, imessageOs: line.imessageOs, now, log: (m) => { events.set(m, (events.get(m) ?? 0) + 1); } });
+const { server, drained } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin: "https://public.example", platform: platform.api, trustProxy: true, imessage: line.imessage, imessageOs: line.imessageOs, ...(line.callRoutes ? { calls: line.callRoutes } : {}), now, log: (m) => { events.set(m, (events.get(m) ?? 0) + 1); } });
 const loop = monitorEventLoopDelay({ resolution: 10 });
 loop.enable();
 server.listen(c.port, "127.0.0.1", () => process.send?.({ type: "ready", port: (server.address() as { port: number }).port }));
