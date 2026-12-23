@@ -73,6 +73,38 @@ const FORMAT_EXTS: Array<[RegExp, string[]]> = [
   [/\b(?:powerpoint|pptx)\b/i, ["pptx"]],
 ];
 
+// The format he gives a thing decides which kind of file it is (E-1779): a price list is usually a spreadsheet, but "a price list, as a Word
+// file" is a document. Demanding the spreadsheet as well called every such finished job unfinished.
+const FORMAT = "(?:word|docx|pdfs?|excel|xlsx|csv|powerpoint|pptx)";
+const FORMATS = `(${FORMAT}(?:\\s*(?:,|/|&|\\+|and|or)\\s*(?:an?\\s+)?${FORMAT})*)\\b`;
+const ONE = "(?:(?:an?|one|its|their|own|separate|single|real|proper|editable|finished|microsoft|ms)\\s+)*";
+const IT = "(?:it|them|this|that|both|all|each|everything)";
+const SAVE_IT_AS = `(?:save|export|store|convert|turn|print|give|send|deliver|put|make|need|want)\\s+(?:me\\s+)?${IT}\\b[^.!?;\\n]{0,40}?\\b(?:as|in|into|to)\\s+${ONE}${FORMATS}`;
+/** Said right before the thing ("a PDF price list"), of it ("each as its own Word file", "(PDF)", "and export it to PDF"), or "in Word" unless that is what it is about. */
+const GIVEN_BEFORE = new RegExp(`\\b${FORMATS}\\s+$`, "i");
+const GIVEN = [new RegExp(`(?:\\bas\\s+${ONE}|\\(\\s*)${FORMATS}`, "i"), new RegExp(`\\b${SAVE_IT_AS}`, "i")];
+const GIVEN_IN = new RegExp(`\\bin\\s+${ONE}${FORMATS}`, "i");
+const TOPIC = /\b(?:about|on|how|why|what|regarding|explaining|covering|comparing)\b/i;
+/** Said in a sentence of its own: "Save it as a PDF", "I want them in Word". */
+const GIVEN_LATER = new RegExp(`[.!?;\\n]\\s*(?:(?:please|then|and|i)\\s+)*${SAVE_IT_AS}`, "i");
+/** The next thing he wants made: a format said behind it is that one's. */
+const NEXT_THING = new RegExp(`\\b${MAKE}\\b(?!\\s+${IT}\\b)`, "i");
+const SENTENCE_END = /(?<!\b(?:mrs?|ms|dr|prof|st|inc|ltd|co|no|jr|sr))[.!?;\n](?=\s|$)/i;
+/** Names of things that are usually one kind of file, and the words that say this kind and no other. */
+const USUALLY: Partial<Record<DeliverableKind, { name: RegExp; says: RegExp }>> = {
+  spreadsheet: { name: /\bprice ?lists?\b/i, says: /\b(?:spread ?sheets?|excel|xlsx|csv|workbook)\b/i },
+  presentation: { name: /\b(?:presentation|slide ?deck|slide ?show|slides|(?:pitch )?deck)\b/i, says: /\b(?:power ?point|pptx)\b/i },
+};
+const KIND_OF_FORMAT: ReadonlyArray<[RegExp, DeliverableKind]> = [[/\b(?:word|docx|pdfs?)\b/i, "document"], [/\b(?:excel|xlsx|csv)\b/i, "spreadsheet"], [/\b(?:powerpoint|pptx)\b/i, "presentation"]];
+/** The kinds of file to be made instead of the usual one, by the format he named for it; none when he left it open. */
+function kindsNamed(kind: DeliverableKind, text: string): DeliverableKind[] {
+  const usual = USUALLY[kind], at = usual && !usual.says.test(text) ? usual.name.exec(text) : null;
+  if (!at) return [];
+  const after = text.slice(at.index + at[0].length, at.index + at[0].length + 400).split(NEXT_THING)[0]!, same = after.split(SENTENCE_END)[0]!;
+  const said = [GIVEN_BEFORE.exec(text.slice(Math.max(0, at.index - 40), at.index)), ...GIVEN.map((is) => is.exec(same)), GIVEN_IN.exec(same.split(TOPIC)[0]!), GIVEN_LATER.exec(after)].find(Boolean)?.[1] ?? "";
+  return KIND_OF_FORMAT.filter(([is]) => is.test(said)).map(([, k]) => k);
+}
+
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {
   const text = objective.slice(0, 4000);
@@ -95,6 +127,13 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     out.push({ kind: "app", label: k.label, exts: k.exts, requiresFile: true, finished: k.finished });
   }
   // "a pdf of the spreadsheet": the file kind that is named last is the thing made; keep it simple: both kinds stay requested.
+  for (const d of [...out]) {
+    const named = kindsNamed(d.kind, text);
+    if (named.length) out.splice(out.indexOf(d), 1);
+    for (const k of KINDS) if (named.includes(k.kind) && !out.some((x) => x.kind === k.kind)) {
+      out.push({ kind: k.kind, label: k.label, exts: FORMAT_EXTS.filter(([re]) => re.test(text)).flatMap(([, e]) => e).filter((e) => k.exts.includes(e)), requiresFile: true, finished: k.finished });
+    }
+  }
   return out;
 }
 

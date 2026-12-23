@@ -14,6 +14,7 @@
 import { z } from "zod";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
 import type { ToolSpec } from "../models/types.ts";
+import { toReachSomeone } from "../governor-asked.ts";
 import { extractRequirements, type Requirement } from "./requirements.ts";
 
 export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "superseded";
@@ -335,7 +336,18 @@ const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|expla
  */
 const HANDS_OVER = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:deliver|hand(?:\s+over)?|give|provide|return)\s+(?:(michael|him|the\s+user|the\s+owner)\s+)?(?:(?:the|his|its|this|that)\s+)?(\S.*?)(?:\s+to\s+(michael|him|the\s+user|the\s+owner))?\s*[.!]?\s*$/i;
 const THE_FILE = /^(?:(?:finished|final|completed?|cleaned|new|updated|generated|created|saved|resulting|word|excel|powerpoint|pdf|csv|download|output)\s+)*(?:file|document|doc|spreadsheet|workbook|presentation|pdf|docx|xlsx|pptx|csv|download|link|path|result|output)s?$/i;
-const FOR_SOMEBODY = /(?:^|[.,;:!?\n]\s{0,3}|\b(?:and|then|to|please|also|you)\s{1,3})(?:give|hand|deliver|send|e-?mail|mail|post|text|forward|pass|bring|submit|return|share)\b(?!\s+(?:(?:it|them|this|that|the\s+\p{L}+)\s+(?:back\s+)?(?:(?:to|with)\s+)?)?(?:me|us)\b)/iu;
+/** Whether he asked for somebody else to get what is made. The same request is asked about for every step of every plan call. */
+let lastAsked = { text: "", somebody: false };
+function forSomebody({ asked }: PlanEvidence): boolean {
+  if (!asked) return false;
+  if (lastAsked.text !== asked) lastAsked = { text: asked, somebody: toReachSomeone(asked) };
+  return lastAsked.somebody;
+}
+/** A title that is about nothing but the file: the answer hands it over once there is one, and no other result ever does. */
+function onlyTheFile(title: string): boolean {
+  const thing = HANDS_OVER.exec(title)?.[2] ?? "";
+  return /^(?:it|them)$/i.test(thing) || (THE_FILE.test(thing) && !/\b(?:result|output)s?$/i.test(thing));
+}
 /** A file a result names; "bob@rent.test" and "9.12.2026" are none. */
 const MADE_FILE = /(?<![@\p{L}\p{N}_.-])[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}]{1,5}){0,8}\.(?=\d*\p{L})[\p{L}\p{N}]{1,5}(?![\p{L}\p{N}])/gu;
 function handsOver(title: string, evidence: PlanEvidence): boolean {
@@ -344,10 +356,25 @@ function handsOver(title: string, evidence: PlanEvidence): boolean {
   const files = evidence.shown?.filter((r) => r.changes).flatMap((r) => r.text.match(MADE_FILE) ?? []).map((f) => ` ${plain(f)} `);
   if (files ? !files.length : evidence.okChanges === 0) return false;
   const whom = (before ?? after)?.toLowerCase(), his = whom === "michael";
-  if (!his && evidence.asked && FOR_SOMEBODY.test(evidence.asked)) return false;
+  if (!his && forSomebody(evidence)) return false;
   return THE_FILE.test(thing) || (whom !== undefined && /^(?:it|them)$/i.test(thing)) || Boolean(files?.includes(` ${plain(thing)} `))
     || (his && !ACTION_TITLE.test(title) && Boolean(files?.some((f) => subjectOf(thing).some((w) => f.includes(` ${stem(w)}`)))));
 }
+
+/**
+ * A step that brings something to somebody else (E-1778): its title says whom ("Give the landlord the notice", "Email Bob the offer":
+ * "named"), or it hands the thing over and he asked for somebody to get it ("Deliver the document": "unnamed").
+ */
+function toSomebody(title: string, evidence: PlanEvidence): "named" | "unnamed" | undefined {
+  const others = forSomebody(evidence);
+  // "Give him the file": Michael, unless he spoke of somebody else.
+  if (toReachSomeone(title.replace(others ? /\b(?:michael|the\s+(?:user|owner))\b/gi : /\b(?:michael|him|her|them|the\s+(?:user|owner))\b/gi, "me"), true)) return "named";
+  const [, before, thing, after] = HANDS_OVER.exec(title) ?? [];
+  if (!others || !thing || /^michael$/i.test(before ?? after ?? "")) return undefined;
+  return /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:deliver|hand)\b/i.test(title) || THE_FILE.test(thing) || /^(?:it|them)$/i.test(thing) ? "unnamed" : undefined;
+}
+/** Tools whose result stays with IMPEX or in his own drafts: it shows that nobody else got anything. A tool that is not known here counts. */
+const STAYS_HERE = /^(?:create_artifact|data_table|generate_image|qr_code|download_file|speak|clipboard|open_app|focus_window|remember|forget|use_skill|email_(?:draft|compose|read|organize|settings)|set_timezone|site_(?!publish)[a-z]+|(?:write|edit|make|workspace|memory|project|list|contact|save|delete|rule|self)_[a-z_]+)$/;
 
 /**
  * A step that sends, posts or changes something outside the task: "Send the update", "Delete the old files". Narrow on purpose
@@ -375,36 +402,73 @@ function repeats(note: string, result: string): boolean {
 
 /** A step that makes something: another one of the same plan makes something else, unless it names this file. */
 const MAKING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:write|create|make|generate|build|prepare|produce|design|translate|draft|compose|outline|rewrite)\b/i;
+/** A step that works on what the plan already has, or puts something somewhere. */
+const WORKS_ON = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:add|put|insert|include|enter|place|log|clean|tidy|de-?dup\w*|sort|order|filter|merge|join|combine|split|group|format|style|highlight|convert|turn|rename|move|copy|fill|remove|delete|drop|replace|update|edit|revise|fix|correct|change|adjust|apply|save|store|export|import|parse|normali[sz]e|standardi[sz]e|total|finish|complete|finali[sz]e|polish|improve|shorten|expand|deliver|give|hand|provide|return|use|run|start|open|set|keep|ask|wait|repeat|continue)\b/i;
+/** Whether a step makes a thing of its own: it says so ("Write the menu"), or it only names it ("Menu for Bob", E-1774). */
+const makes = (title: string): boolean => MAKING_STEP.test(title) || !(WORKS_ON.test(title) || LOOKING_STEP.test(title) || ANSWER_STEP.test(title) || OWN_RESULT.test(title));
 /** Words of a title that do not say which thing it makes. */
 const NO_SUBJECT = new Set(("write create make generate build prepare produce draft compose translate outline rewrite rephrase reword brainstorm design save store export " +
   "file document doc docx word excel powerpoint pdf csv xlsx pptx spreadsheet workbook text page copy version final finished new one the and for from into onto under name named called using use workspace folder michael him user").split(" "));
-/** The words that do; what comes behind "with" is how, not what. */
-const subjectOf = (title: string): string[] => plain(title.replace(/\bwith\b.*$/is, "")).split(" ")
+/** The words that do, without the verb; what comes behind "with" is how, not what. */
+const subjectOf = (title: string): string[] => plain(bare(title).replace(/\bwith\b.*$/is, "")).split(" ")
   .map((w) => w.replace(/(?<=\p{L}{3})s$/u, "")).filter((w) => w.length >= 3 && !NO_SUBJECT.has(w) && !/^\d+$/.test(w));
+/** A title behind its verb; nothing for "Convert it to CSV": that is about whatever the plan made. */
+function bare(title: string): string {
+  const verb = (WORKS_ON.exec(title) ?? MAKING_STEP.exec(title) ?? LOOKING_STEP.exec(title))?.[0] ?? "";
+  const rest = title.slice(verb.length);
+  return verb && /^\s+(?:it|them|everything|(?:this|that|these|those|all)(?=\s*$|\s+(?:as|to|in|into|for|with|on|and|by|from)\b))\b/i.test(rest) ? "" : rest;
+}
+/** Where a step puts something: "Put the dentist in the calendar on Friday", "Add milk to the shopping list". */
+const PUTS = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:add|put|insert|enter|place|log|save|store|record|register)\b(?:.*\b(?:to|into|in|onto)\s+|.*?\bon\s+)(.+)$/i;
+const placeOf = (title: string): string[] => subjectOf((PUTS.exec(title)?.[1] ?? "").split(/\b(?:on|for|at|by|from|and|before|after|until)\b/i)[0]!);
 const stem = (w: string): string => w.slice(0, Math.max(4, Math.min(6, w.length - 2)));
-const textIn = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v) : v && typeof v === "object" ? Object.values(v).map(textIn).join(" ") : "");
+/** Everything a tool was given; of a field that holds more than words its name too: { chart: {...} } made a chart. */
+const textIn = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v)
+  : Array.isArray(v) ? v.map(textIn).join(" ") : isRecord(v) ? Object.entries(v).map(([k, x]) => (typeof x === "string" || typeof x === "number" ? String(x) : `${x ? k : ""} ${textIn(x)}`)).join(" ") : "");
+/** What a thing is called, of all a tool was given: short fields whole, of a long text its first line, its headings and the short lines that are no sentence. */
+const namesIn = (v: unknown): string => {
+  if (typeof v !== "string") return typeof v === "number" ? String(v) : v && typeof v === "object" ? Object.values(v).map(namesIn).join(" ") : "";
+  const html = [...v.matchAll(/<(?:h[1-6]|title|th)\b[^<>]{0,200}>([^<]{1,200})/gi)].map((m) => m[1]!);
+  return [...html, ...v.split("\n").map((l) => l.trim()).filter((l, i) => i === 0 || /^(?:#|\*\*)/.test(l) || (l.length <= 60 && !/[.!?,;:]$/.test(l))).map((l) => l.slice(0, 200))].join(" ");
+};
+/** The format a title says its file is made in: "Create the PDF", "Export the offer as a PDF"; not one it is read from ("the summary of the PDF"). */
+const FORMATS: ReadonlyArray<[RegExp, RegExp]> = [[/^pdf$/i, /^pdf$/i], [/^(?:word|docx)$/i, /^(?:docx?|odt|rtf)$/i], [/^(?:excel|xlsx)$/i, /^(?:xlsx?|ods)$/i], [/^csv$/i, /^csv$/i], [/^(?:powerpoint|pptx)$/i, /^(?:pptx?|odp)$/i]];
+const MADE_IN = /(?:\b(?:as|to|into)\s+(?:an?\s+|the\s+)?|\bin\s+|\(\s*|^\W*(?:\d+[.)]\s*)?(?:create|make|write|generate|build|prepare|produce|save|export)\s+(?:an?\s+|the\s+)?)(pdf|word|docx|excel|xlsx|csv|powerpoint|pptx)\b/gi;
 /** IMPEX's own sentences about a file it wrote: they are about every file. */
 const ABOUT_ANY_FILE = / Read back from the file:.*$|Give this path in your answer.*$/gm;
 
 /**
- * Whether a result is about a step: it names every file the title names; for a title without one, the thing that was made (the
- * tool, what it was given and what it answered, never the step's own note) holds a word of the title. Where the plan makes other
- * things too, that has to be a word that sets this one apart (E-1774: the note of an invoice nobody had written repeated the
- * result of the offer; "the letter to the neighbor" is not the letter to the landlord).
+ * How much a result is about a step, 0 for not at all: it names every file the title names; for a title without one, the thing
+ * that was made (the tool, what it was given and what it answered, never the step's own note) holds words of the title. Where the
+ * plan makes other things too, that has to be a word that sets this one apart (E-1774: the note of an invoice nobody had written
+ * repeated the result of the offer; "the letter to the neighbor" is not the letter to the landlord); where the title says in what
+ * the thing is put, that has to be it (E-1871: a letter that says "ready on Friday" is no entry in the calendar).
  */
-function isAbout(title: string, r: Shown, plan: readonly PlanStep[]): boolean {
+function aboutness(title: string, r: Shown, plan: readonly PlanStep[]): number {
   const made = ` ${plain(r.text.replace(ABOUT_ANY_FILE, ""))} `;
   const names = (t: string) => t.match(FILE_NAME)?.map((f) => made.includes(` ${plain(f)} `));
   const files = names(title);
-  if (files) return files.every(Boolean);
+  if (files) return files.every(Boolean) ? 1 : 0;
+  const formats = [...title.matchAll(MADE_IN)].map((m) => FORMATS.find(([says]) => says.test(m[1]!))![1]);
+  const endings = (r.text.match(MADE_FILE) ?? []).map((f) => f.slice(f.lastIndexOf(".") + 1));
+  if (endings.length && formats.some((is) => !endings.some((e) => is.test(e)))) return 0;
+  const has = (all: string) => (w: string) => all.includes(` ${stem(w)}`);
+  const called = `${made}${plain(`${r.tool ?? ""} ${namesIn(r.input)}`)} `;
+  if (!placeOf(title).every(has(called))) return 0;
   const words = subjectOf(title);
-  const others = MAKING_STEP.test(title) ? plan.filter((s) => s.title !== title && MAKING_STEP.test(s.title) && !names(s.title)?.includes(true)) : [];
+  const others = makes(title) ? plan.filter((s) => s.title !== title && makes(s.title) && !names(s.title)?.includes(true)) : [];
   const own = words.filter((w) => !others.some((s) => subjectOf(s.title).includes(w)));
   const language = /\btranslate\b.*\b(?:into|to)\s+(\p{L}+)/iu.exec(title)?.[1]?.toLowerCase();
-  const need = others.length && own.length ? own : words.filter((w) => w !== language);
-  const all = `${made}${plain(`${r.tool ?? ""} ${textIn(r.input)}`)} `;
-  return !need.length || need.some((w) => all.includes(` ${stem(w)}`));
+  // The thing before the person: a cover letter for Alice is not her offer. Two letters are told apart by whom they are for.
+  const thing = subjectOf(title.replace(/[\p{L}-]+['’]s\b/gu, " ").replace(/\b(?:for|to)\b.*$/is, " ")).filter((w) => own.includes(w));
+  const need = others.length && own.length ? (thing.length ? thing : own) : words.filter((w) => w !== language);
+  // Nothing says which of several things it is ("version 2", "the Word document" beside another one): one result is one of them.
+  if (!need.length) return WORDS_STEP.test(title) || others.every((s) => WORDS_STEP.test(s.title) || !MAKING_STEP.test(s.title)) ? 0.1 : 0;
+  // Beside other things only what the thing is called counts: an offer that says "the invoice follows" is no invoice.
+  const all = others.length ? called : `${called}${plain(textIn(r.input))} `;
+  return need.filter(has(all)).length / need.length;
 }
+const isAbout = (title: string, r: Shown, plan: readonly PlanStep[]): boolean => aboutness(title, r, plan) > 0;
 
 /**
  * The successful tool step a done step's note points at, by its place in `shown` (E-1474). One call can do several steps: a table
@@ -416,16 +480,65 @@ function pointedAt(step: PlanStep, opened: number, shown: readonly Shown[], plan
   const looking = LOOKING_STEP.test(step.title);
   const at = shown.findLastIndex((r, i) => {
     if (!looking && !(r.changes && i >= opened)) return false;
-    return repeats(step.note!, ` ${plain(r.text)} `) && (looking || isAbout(step.title, r, plan));
+    const files = looking ? [] : step.note!.match(MADE_FILE) ?? []; // "Wrote flyer.docx (2 KB)" is not about menu.docx (2 KB)
+    return repeats(step.note!, ` ${plain(r.text)} `) && (!files.length || files.some((f) => ` ${plain(r.text)} `.includes(` ${plain(f)} `))) && (looking || isAbout(step.title, r, plan));
   });
   return at < 0 ? undefined : at;
 }
+
+/** A step that checks earlier work: what it finds is its result, never the thing itself. */
+const CHECKS = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:(?:double-?)?check|verify|confirm|test|validate|review|proofread|inspect|ensure|make\s+sure)\b/i;
+/** A summary or a report that is written, not told: a file that holds it is its own. */
+const WRITTEN_ANSWER = /^\W*(?:\d+[.)]\s*)?(?:(?:the|an?|final|short)\s+)*(?:[\w-]+\s+)?(?:report|summary)\s+(?:for|of|on|about)\b/i;
+/** Whether what was made can be the result of a step with this title. */
+const owns = (title: string): boolean => !(LOOKING_STEP.test(title) || CHECKS.test(title) || (ANSWER_STEP.test(title) && !MAKING_STEP.test(title) && !WORKS_ON.test(title) && !WRITTEN_ANSWER.test(title)));
+
+/** A step that is to have a result of its own; `own`: only one that is about it will do; `any`: also one made for another step. */
+interface Want { number: number; opened: number; own?: boolean; any?: boolean; fits?: (r: Shown) => boolean }
+
+/**
+ * Whose result is it (E-1871)? Deals the results out, one to a step, and says which steps got one. The rounds choose in turn: from
+ * what is about them only, or from everything that came since they opened; who has one keeps one. What was made for one step is no
+ * sign of another that makes a thing of its own, or puts one somewhere: the file with the summary is not the milk on the list, and
+ * a menu that was written twice is no flyer.
+ */
+function deal(steps: readonly PlanStep[], shown: readonly Shown[], spent: ReadonlySet<number>, rounds: ReadonlyArray<{ who: readonly Want[]; about: boolean }>): Set<number> {
+  const scores = new Map<string, number>();
+  const score = (n: number, i: number): number => {
+    const at = `${n}:${i}`, title = steps[n - 1]!.title;
+    if (!scores.has(at)) scores.set(at, shown[i]!.changes && owns(title) ? aboutness(title, shown[i]!, steps) : 0);
+    return scores.get(at)!;
+  };
+  const thing = (i: number) => `${shown[i]!.tool ?? ""} ${(shown[i]!.text.match(MADE_FILE) ?? [i])[0]}`.toLowerCase();
+  const madeForAnother = (n: number, i: number): boolean => {
+    const { title } = steps[n - 1]!;
+    if (!shown[i]!.changes || !(makes(title) || placeOf(title).length || /^\W*(?:\d+[.)]\s*)?schedule\b/i.test(title))) return false;
+    return steps.some((_, k) => k !== n - 1 && score(k + 1, i) > 0 && !shown.some((_r, j) => thing(j) !== thing(i) && score(k + 1, j) > 0));
+  };
+  const since = (w: Want) => shown.flatMap((r, i) => (i >= w.opened && !spent.has(i) && (!w.fits || w.fits(r)) ? [i] : []));
+  const mine = (w: Want) => since(w).filter((i) => score(w.number, i) > 0).sort((x, y) => score(w.number, y) - score(w.number, x));
+  const all = (w: Want) => (w.own ? mine(w) : [...mine(w), ...since(w).filter((i) => !score(w.number, i) && (w.any || !madeForAnother(w.number, i)))]);
+  const holder = new Map<number, Want>();
+  const give = (w: Want, from: readonly number[], tried = new Set<number>()): boolean => from.some((i) => {
+    if (tried.has(i)) return false;
+    tried.add(i);
+    const now = holder.get(i);
+    if (now && !give(now, all(now), tried)) return false;
+    holder.set(i, w);
+    return true;
+  });
+  const got = new Set<number>();
+  for (const { who, about } of rounds) for (const w of who) if (!got.has(w.number) && give(w, about ? mine(w) : all(w))) got.add(w.number);
+  return got;
+}
+/** The record, one entry for each success; for a caller that only counts them they say nothing. */
+const resultsOf = (evidence: PlanEvidence): readonly Shown[] => evidence.shown ?? Array.from({ length: evidence.okSteps }, () => ({ text: "", changes: false }));
 
 /**
  * Which steps newly marked done have no tool result of their own behind them (1-based numbers).
  * A step needs a successful tool step since it opened, and one success backs one step: marking two steps done after a
  * single success leaves one of them without evidence (audit E-28), unless its note repeats what that result shows for it
- * (E-1474). The steps opened latest have the fewest successes to choose from, so they are matched first.
+ * (E-1474). What was made for a step that was finished before, or that needs no evidence, is that step's (E-1871).
  */
 export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefined, evidence: PlanEvidence): number[] {
   const before = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s.status]));
@@ -436,11 +549,14 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
     return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
   });
   claims.sort((a, b) => b.opened - a.opened || a.number - b.number);
-  const short = (those: typeof claims, spent: readonly number[] = []) =>
-    those.filter((c, rank) => evidence.okSteps - c.opened - spent.filter((at) => at >= c.opened).length < rank + 1).map((c) => c.number);
-  let missing = short(claims);
+  const shown = resultsOf(evidence);
+  const others: Want[] = steps.flatMap((s, i) => (s.status === "done" && !claims.some((c) => c.number === i + 1) ? [{ number: i + 1, opened: 0, own: true }] : []));
+  const without = (those: typeof claims, spent: ReadonlySet<number>) => {
+    const got = deal(steps, shown, spent, [{ who: those, about: true }, { who: others, about: true }, { who: those, about: false }]);
+    return those.filter((c) => !got.has(c.number)).map((c) => c.number);
+  };
+  let missing = without(claims, new Set());
   if (missing.length && evidence.shown) {
-    const { shown } = evidence;
     // A step whose product is the model's own words rests on the thing they went into, and so does the step that made that thing;
     // for any other step that result is used up (E-1774: a contract for Bob on the strength of the offer for Alice).
     const holds = (title: string, r: Shown | undefined) => r !== undefined && !OWN_RESULT.test(title) && isAbout(title, r, steps);
@@ -451,7 +567,7 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
     }));
     const rest = claims.filter((c) => !wordsIn.has(c.number))
       .map((c) => ({ ...c, at: pointedAt(steps[c.number - 1]!, c.opened, shown, steps) ?? [...wordsIn.values()].find((i) => i >= c.opened && holds(steps[c.number - 1]!.title, shown[i])) }));
-    missing = short(rest.filter((c) => c.at === undefined), [...new Set([...wordsIn.values(), ...rest.flatMap((c) => c.at ?? [])])]);
+    missing = without(rest.filter((c) => c.at === undefined), new Set([...wordsIn.values(), ...rest.flatMap((c) => c.at ?? [])]));
   }
   const unbacked = new Set(missing);
   // E-194: a step that sends or changes something also needs a successful tool step that changes something since it opened;
@@ -462,11 +578,35 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
       .sort((a, b) => b.opened - a.opened || a.number - b.number);
     changing.forEach((c, rank) => { if (evidence.okChanges! - c.opened < rank + 1) unbacked.add(c.number); });
   }
+  // E-1778: a step that brings something to somebody else needs a result that went out since it opened, not a file written here or a
+  // clock read beside it. One message backs one step that names who gets it.
+  if (evidence.shown) {
+    const went = evidence.shown.flatMap((r, i) => (r.changes && !STAYS_HERE.test(r.tool ?? "") ? [i] : []));
+    let named = 0;
+    for (const c of claims) { // the steps opened latest first
+      const to = toSomebody(steps[c.number - 1]!.title, evidence);
+      if (to && went.filter((i) => i >= c.opened).length < (to === "named" ? ++named : 1)) unbacked.add(c.number);
+    }
+  }
   return [...unbacked].sort((a, b) => a - b);
 }
 
 /** A title that names an action on someone or something outside the task: the model's own evidence is needed, never the runtime's. */
 const ACTION_TITLE = /\b(?:send|email|e-mail|mail|post|text|message|msg|dm|share|upload|publish|book|pay|order|buy|purchase|submit|forward|schedule|deploy|delete|remove|invite|tell|notify|call|ping|contact|reply|respond|report|cancel|charge|refund|transfer|invoice|whatsapp|slack|telegram|zendesk|ticket)\b/i;
+/** Action words that are also the name of something written, and actions on his own things with what shows them in a result. */
+const WRITTEN = new Set(["report", "invoice", "text", "post", "message", "email", "mail"]);
+const OWN_ACTIONS: ReadonlyArray<[string, RegExp]> = [["schedule", /calendar|schedul|remind/i], ["remove", /remov|delet|dropp|dedup|clear/i], ["delete", /remov|delet|dropp|dedup|clear/i]];
+/**
+ * What a result has to show for IMPEX to close an action step by itself (E-1870): nothing more than that it is about the step where
+ * the word only names what was made ("Make the invoice", "Dan's report"; not "Invoice Acme", "... and text him"); the action itself
+ * where it is one on his own calendar or files. Undefined for every other action: that needs the model's own evidence.
+ */
+function actionShown(title: string): ((r: Shown) => boolean) | undefined {
+  const ws = plain(title.replace(/^\W*(?:step\s+)?\d+\s*[.):]\s*/i, "").replace(/\be-mail/gi, "email")).split(" ");
+  const names = (w: string, i: number) => WRITTEN.has(w) && (i ? !/^(?:and|then|to|or|also|please|now|next|finally)$/.test(ws[i - 1]!) : /^(?:for|on|about|of)$/.test(ws[1] ?? ""));
+  const signs = ws.filter((w, i) => ACTION_TITLE.test(w) && !names(w, i)).map((w) => OWN_ACTIONS.find(([verb]) => verb === w)?.[1]);
+  return signs.every(Boolean) ? (r) => signs.every((is) => is!.test(`${r.tool ?? ""} ${r.text} ${textIn(r.input)}`)) : undefined;
+}
 /** An answer step ("Summarize the findings"): the reply is its result. Narrow on purpose: it must start with an answering verb and name no recipient. */
 const PURE_ANSWER = /^\W*(?:\d+[.)]\s*)?(?:summari[sz]e|summary|answer|explain|write[- ]?up|present|conclu(?:de|sion)|give (?:the |a )?(?:answer|summary)|provide (?:the |a )?(?:answer|summary)|final answer)\b/i;
 const RECIPIENT = /\b(?:to|via|through|into|for)\s+\S/i;
@@ -488,16 +628,26 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   // E-421: a step the model never advanced (still pending) is held to the same bar as one it started: the live budget-sheet job
   // did all its work and left steps 2 and 3 "pending". One result still backs one step, so a plan with more open steps than
   // successful results keeps the surplus open.
-  const worked = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && !ACTION_TITLE.test(s.title) && !answerStep(s);
+  const at = (i: number): Want => ({ number: i + 1, opened: evidence.openedAt.get(plan.steps[i]!.title.toLowerCase()) ?? 0 });
+  const latest = (a: Want, b: Want) => b.opened - a.opened || a.number - b.number;
+  const worked = plan.steps.flatMap((s, i): Want[] => {
+    if (!OPEN_STATUSES.has(s.status) || s.req?.length || answerStep(s) || onlyTheFile(s.title) || toSomebody(s.title, evidence)) return [];
+    if (!ACTION_TITLE.test(s.title)) return [at(i)];
+    const fits = actionShown(s.title);
+    return fits ? [{ ...at(i), own: true, fits }] : [];
+  }).sort(latest);
   // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
   // A step the model already marked done spent a result of its own (unbackedDone held it to that), so it is not available to back
   // another: [A done, B pending] with one successful result leaves B open (E-128 tests; found when pending steps became closable).
-  const claimed = plan.steps.filter((s) => s.status === "done" && !ANSWER_STEP.test(s.title) && !handsOver(s.title, evidence)).length;
-  const backed = new Set<number>();
-  plan.steps.map((s, i) => [s, i] as const).filter(([s]) => worked(s))
-    .map(([s, i]) => ({ i, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }))
-    .sort((a, b) => b.opened - a.opened || a.i - b.i)
-    .forEach((c, rank) => { if (evidence.okSteps - claimed - c.opened >= rank + 1) backed.add(c.i); });
+  const shown = resultsOf(evidence), spent = new Set<number>();
+  const done = plan.steps.flatMap((s, i): Want[] => {
+    if (s.status !== "done") return [];
+    const rests = pointedAt(s, at(i).opened, shown, plan.steps) ?? (WORDS_STEP.test(s.title) ? shown.findLastIndex((r) => r.changes && isAbout(s.title, r, plan.steps)) : -1);
+    if (rests >= 0) spent.add(rests);
+    return rests >= 0 ? [] : [{ ...at(i), ...(ANSWER_STEP.test(s.title) || handsOver(s.title, evidence) ? { own: true } : { any: true }) }];
+  }).sort(latest);
+  const got = deal(plan.steps, shown, spent, [{ who: done, about: true }, { who: done, about: false }, { who: worked, about: true }, { who: worked, about: false }]);
+  const backed = new Set(worked.filter((w) => got.has(w.number)).map((w) => w.number - 1));
   const candidates = plan.steps.flatMap((s, i) => (backed.has(i) || answerStep(s) ? [i] : []));
   let steps = plan.steps;
   const closed: number[] = [];
@@ -618,7 +768,7 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, reco
     if (unbacked.length) {
       return {
         ok: false,
-        error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result of its own since ${unbacked.length === 1 ? "it" : "they"} started shows it happened (one tool result backs one step; a step that sends, posts or changes something needs a tool that does that, a read does not count). ` +
+        error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result of its own since ${unbacked.length === 1 ? "it" : "they"} started shows it happened (one tool result backs one step; a step that sends, posts or changes something needs a tool that does that, a read does not count, and a file written here has reached nobody else). ` +
           "Do it with a tool first and mark it done with what the result showed, or mark it skipped or failed with the reason. " +
           "If one call did several steps, say in the note of each what its result shows for that step, in the result's own words. The plan was not changed.",
       };

@@ -197,3 +197,37 @@ test("E-492: a request that names no artifact but asks for one by what it does g
     "Is there something to convert pdf to word?",
   ]) assert.deepEqual(kinds(t), [], t);
 });
+
+// E-1779: "a price list, as a Word file" was finished in 128 of 1,500 made-up jobs and called unfinished in each of them,
+// because a price list is usually a spreadsheet. The format he names decides which kind of file a thing is.
+test("E-1779: the format he names decides the kind of file, not what such a thing usually is", () => {
+  const needs = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.kind}: ${d.exts[0]}`);
+  const made: Array<[string, string]> = [["Word", "docx"], ["PDF", "pdf"], ["Excel", "xlsx"], ["CSV", "csv"], ["PowerPoint", "pptx"]];
+  const says: Array<(thing: string, format: string) => string> = [
+    (t, f) => `Write a ${t} for Dan as a ${f} file.`, (t, f) => `Create a ${t} for the bakery, in ${f}.`, (t, f) => `Make me a ${f} ${t}.`,
+    (t, f) => `Please prepare a ${t} (${f}) for Friday.`, (t, f) => `Write a ${t} for Dan and a letter for Bob, each as its own ${f} file.`,
+    (t, f) => `I need a ${t} for the shop as ${f}.`, (t, f) => `Can you make a ${t} and save it as a ${f}?`, (t, f) => `Make a ${t} for the shop. Save it as a ${f} file, please.`,
+  ];
+  for (const thing of ["price list", "report", "invoice", "contract", "presentation", "slide deck", "newsletter"]) {
+    for (const [format, ext] of made) for (const say of says) {
+      const text = say(thing, format);
+      for (const d of requestedDeliverables(text).filter((x) => x.requiresFile)) assert.ok(d.exts.includes(ext), `${text} -> ${d.label} [${d.exts}]`);
+    }
+  }
+  const done = step("write_document", { path: "price-list-dan.docx", content: "# Price list for Dan\n\n" + "Five towels, $60, ready on Friday. ".repeat(12) }, "Wrote price-list-dan.docx (2 KB: 1 heading, 2 paras).");
+  assert.equal(deliverableNudge(deliverableStatus("Write a price list for Dan, as a Word file.", [done])), undefined);
+  assert.match(deliverableNudge(deliverableStatus("Write a price list for Dan, as a Word file.", [step("data_table", { save_as: "prices.xlsx" }, "Saved prices.xlsx")])) ?? "", /no tool made a document/);
+  // Without a format, or with one that belongs to something else, it stays what it was.
+  assert.deepEqual(needs("Make a price list for the bakery."), ["spreadsheet: xlsx"]);
+  assert.deepEqual(needs("Make a price list for the bakery as an Excel file."), ["spreadsheet: xlsx"]);
+  assert.deepEqual(needs("Make a price list and write a letter to Bob as a Word file."), ["spreadsheet: xlsx", "document: docx"]);
+  assert.deepEqual(needs("Create a presentation about our prices. The old one was sent as a PDF."), ["presentation: pptx"]);
+  assert.deepEqual(needs("Make a price list from the prices in the PDF."), ["spreadsheet: xlsx"]);
+  assert.deepEqual(needs("Create a price list as PDF and Excel."), ["spreadsheet: xlsx"]);
+  // What a thing is about is not its format.
+  assert.deepEqual(needs("Make a presentation on how to convert Word to PDF."), ["presentation: pptx"]);
+  assert.deepEqual(needs("Create a presentation about what is new in Excel."), ["presentation: pptx"]);
+  assert.deepEqual(needs("Create a presentation about our prices as a PDF."), ["document: pdf"]);
+  assert.deepEqual(needs("Make a price list and export it to PDF."), ["document: pdf"]);
+  assert.deepEqual(needs("Write a price list for Mrs. Lee and a menu for Dr. Dan, each as its own Word file."), ["document: docx"]);
+});

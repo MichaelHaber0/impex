@@ -386,3 +386,123 @@ test("E-1774: a whole task: one of two documents, or a notice nobody was given, 
   ]);
   assert.deepEqual([notice.status, notice.files], ["incomplete", ["notice.docx"]]);
 });
+
+// ---------------------------------------------------------------- the reviewer's second look (2026-12-23): E-1774 again, and E-1778
+
+const NOTICE = { ...madeFile("notice.docx", { path: "notice.docx", content: "# Notice\n\nI move out in 30 days." }), tool: "write_document" };
+const CLOCK = { text: "Local (America/New_York): Wednesday, 23 December 2026 at 13:51", changes: false, tool: "get_datetime", input: {} };
+const MAIL = { text: "Sent to landlord@rent.test.", changes: true, tool: "email_send", input: { to: "landlord@rent.test" } };
+const WRITE = "Write the notice as a Word file";
+/** The notice was written, `title` was the other step: whether the model may call it done, and whether IMPEX closes it by itself. */
+const other = (asked: string, title: string, shown: { text: string; changes: boolean }[]) => {
+  const open = applyPlanUpdate(undefined, { steps: [step(WRITE, "in_progress"), step(title, "pending")] });
+  assert.ok(open.ok);
+  const seen = { ...record([WRITE, title], shown, 0), asked };
+  return [applyPlanUpdate(open.plan, { steps: [step(WRITE, "done", wroteIt("notice.docx")), step(title, "done", "Done for landlord@rent.test")] }, seen).ok, closeFromEvidence(open.plan, seen).closed.includes(2)];
+};
+
+test("E-1774: however he says that somebody else is to have it, the answer does not hand it over", () => {
+  for (const asked of ["Write my 30-day notice as a Word file and get it to my landlord, landlord@rent.test, today.", "Write my 30-day notice as a Word file and make sure my landlord has it by tonight.", "My landlord has to receive my 30-day notice today. Write it as a Word file."]) {
+    assert.deepEqual(other(asked, "Deliver the document", [NOTICE]), [false, false], asked);
+  }
+  for (const asked of ["Write my 30-day notice as a Word file. I have to give it to my landlord on Friday.", "Write my 30-day notice as a Word file and make sure it has the date."]) assert.deepEqual(other(asked, "Deliver the document", [NOTICE]), [true, true], asked);
+});
+
+test("E-1778: what is to reach somebody else is done when something went out, not when any other call worked", () => {
+  const asked = "Write my 30-day notice as a Word file and get it to my landlord, landlord@rent.test.";
+  for (const title of ["Send the notice to the landlord", "Give the landlord the notice", "Get the notice to the landlord", "Email the landlord the notice", "Deliver the document", "Deliver the notice", "Hand it over"]) {
+    assert.deepEqual(other(asked, title, [NOTICE, CLOCK]), [false, false], title);
+    assert.deepEqual(other(asked, title, [NOTICE, { ...NOTICE, text: "Saved the draft.", tool: "email_draft" }]), [false, false], `${title}: a draft`);
+    assert.deepEqual(other(asked, title, [NOTICE, MAIL]), [true, false], `${title}: sent`);
+  }
+  // One message is one person's: two people need two.
+  const two = (shown: { text: string; changes: boolean }[]) => claim([step("Email Alice the offer", "done", "sent"), step("Email Bob the offer", "done", "sent")], shown, 0).ok;
+  assert.deepEqual([two([MAIL, CLOCK]), two([MAIL, MAIL])], [false, true]);
+  // Not about somebody else: any result of its own backs these, as before.
+  for (const title of ["Email validation", "Contact Form Handler", "Send Michael the file", "Get the data to compare", "Pass the table to Excel", "Give each section a heading", "Share the link with the user", "Provide recommendations", "Bring it to life", "Text the user"]) {
+    assert.equal(other("Write my 30-day notice as a Word file.", title, [NOTICE, CLOCK])[0], true, title);
+  }
+});
+
+test("E-1774: one file is one format, one version, and what it is called, not what it mentions", () => {
+  const offer = { ...OFFER, tool: "write_document" };
+  const pdf = { ...madeFile("offer.pdf", { path: "offer.pdf", markdown: "# Offer for Alice" }), tool: "write_document" };
+  const both = (first: string, second: string, shown: { text: string; changes: boolean }[], note = wroteIt("offer.docx")) => claim([step(first, "done", note), step(second, "done", `${second}: ${note}`)], shown, 0).ok;
+  for (const [first, second] of [["Create the Word document", "Create the PDF"], ["Write the offer as a Word file", "Export the offer as a PDF"], ["Write the offer (Word)", "Convert the Word file to PDF"], ["Write version 1", "Write version 2"], ["Make the first version", "Make the second version"]] as const) {
+    assert.equal(both(first, second, [offer]), false, second);
+    assert.equal(both(first, second, [offer, pdf]), true, `${second}: both made`);
+  }
+  const mentions = { ...madeFile("offer.docx", { path: "offer.docx", content: "# Offer for Alice\n\n5 towels, $60. The invoice follows after delivery." }), tool: "write_document" };
+  assert.equal(both("Write the offer for Alice", "Write the invoice for Alice", [mentions]), false);
+  const together = { ...madeFile("alice.docx", { path: "alice.docx", content: "Offer for Alice\n\n5 towels, $60.\n\nInvoice for Alice\n\nTo pay by Friday: $60." }), tool: "write_document" };
+  assert.equal(both("Write the offer for Alice", "Write the invoice for Alice", [together], wroteIt("alice.docx")), true, "a plain line of its own is a heading too");
+  assert.equal(both("Read the PDF", "Write the summary of the PDF as a Word file", [CLOCK, offer]), true, "the format it comes from is not the one it is made in");
+});
+
+// ---------------------------------------------------------------- E-1870: a step the model left open, although the record shows it
+
+test("E-1870: a step left open is closed when the record shows the very thing it names, also where that name can be a verb", () => {
+  const left = (title: string, shown: PlanEvidence["shown"], ...more: ReturnType<typeof step>[]) => {
+    const steps = [step(title, "pending"), ...more], n = shown!.length;
+    return closeFromEvidence({ steps: steps as never }, { okSteps: n, okChanges: shown!.filter((r) => r.changes).length, openedAt: new Map(steps.map((s) => [s.title.toLowerCase(), 0])), changeOpenedAt: new Map(), shown }).closed;
+  };
+  const file = (name: string, content: string) => ({ ...madeFile(name, { path: name, content }), tool: "write_document" });
+  const invoice = file("invoice-acme.docx", "# Invoice for Acme\n\nFive towels, $60."), report = file("report.docx", "# Report for Dan\n\nAll is well.");
+  const dentist = { text: "Added dentist, Friday 15:00", changes: true, tool: "google_calendar_add", input: { title: "dentist", when: "Friday 15:00" } };
+  const cleaned = { text: SAVED, changes: true, tool: "data_table", input: { file: "products.csv", steps: [{ op: "dedupe", by: ["SKU"] }], save_as: "products-clean.xlsx" } };
+  for (const [title, r] of [["Make the invoice", invoice], ["Create the invoice for Acme", invoice], ["Invoice for Acme", invoice], ["Draft Acme's invoice", invoice], ["Create the report for Dan", report], ["Write a report", report],
+    ["Finish the report", report], ["Schedule dentist", dentist], ["2. Schedule the dentist appointment", dentist], ["Remove duplicate rows", cleaned]] as const) assert.deepEqual(left(title, [r]), [1], title);
+  // Another thing was made, or nothing that shows the action itself.
+  for (const [title, r] of [["Make the invoice", report], ["Create the report for Dan", invoice], ["Schedule dentist", file("dentist.docx", "# Questions for the dentist")], ["Schedule lunch with Eva", dentist], ["Delete the old report", report],
+    ["Create and send the report", report], ["Write the report and text it", report], ["Publish the report", report], ["Post the invoice", invoice], ["Invoice Acme", invoice], ["Send the invoice to Acme", invoice], ["Create the ticket in Zendesk", file("ticket.docx", "# Ticket")]] as const) assert.deepEqual(left(title, [r]), [], title);
+  // A result is spent once, and a look at a thing makes none.
+  assert.deepEqual(left("Make the invoice", [invoice], step("Write the letter for Acme", "done")), []);
+  assert.deepEqual(left("Make the invoice", [{ ...invoice, changes: false }]), []);
+  assert.deepEqual(left("Schedule dentist", []), []);
+});
+
+// ---------------------------------------------------------------- E-1871: whose result is it (the reviewer's 3,000 random jobs with known truth)
+
+/** A finished tool step as the task records it. */
+const doc = (name: string, content: string) => ({ ...madeFile(name, { path: name, content }), tool: "write_document" });
+const entry = (title: string, when: string) => ({ text: `Added ${title}, ${when}`, changes: true, tool: "google_calendar_add", input: { title, when } });
+const item = (thing: string) => ({ text: `Added ${thing} to shopping`, changes: true, tool: "list_add", input: { list: "shopping", item: thing } });
+/** Every step was open from the start; `before` were already done; now the others are said to be done. */
+const nowDone = (shown: { text: string; changes: boolean }[], claims: ReturnType<typeof step>[], before: ReturnType<typeof step>[] = []) => {
+  const all = [...before, ...claims], seen = record(all.map((c) => c.title), shown, 0);
+  const r = applyPlanUpdate({ steps: [...before, ...claims.map((c) => step(c.title, "pending"))] as never }, { steps: all }, seen);
+  return r.ok ? "accepted" : /^Step ([\d, ]+) cannot be marked done/.exec(r.error)?.[1] ?? r.error;
+};
+const done = (title: string, note = "finished") => step(title, "done", note);
+
+test("E-1871: what was made for one step is not left over for another, whether that one needs evidence, was done before, or not", () => {
+  const summary = doc("summary-alice.docx", "# Summary for Alice\n\nAll towels are here."), letter = doc("letter-lee.docx", "# Letter for Mrs. Lee\n\nReady on Friday.");
+  // A summary needs no tool, but the file that holds it is the summary's.
+  assert.equal(nowDone([summary], [done("Put milk on the list"), done("Create the summary for Alice")]), "1");
+  assert.equal(nowDone([summary, letter], [done("Put milk on the list"), done("Create the summary for Alice"), done("Write the letter for Mrs. Lee")]), "1");
+  assert.equal(nowDone([summary, letter, item("milk")], [done("Put milk on the list"), done("Create the summary for Alice"), done("Write the letter for Mrs. Lee")]), "accepted");
+  // So is the file of a step that was finished some calls ago.
+  assert.equal(nowDone([letter], [done("Put milk on the list")], [done("Write the letter for Mrs. Lee", "written")]), "2");
+  assert.equal(nowDone([letter, item("milk")], [done("Put milk on the list")], [done("Write the letter for Mrs. Lee", "written")]), "accepted");
+  // One call that did both, or a second one for the same thing, is no reason to refuse.
+  assert.equal(nowDone([summary], [done("Save it as a Word file")], [done("Write the summary for Alice")]), "accepted");
+  assert.equal(nowDone([summary], [done("Write the summary for Alice"), done("Format the document")]), "accepted");
+  const list = { text: "Saved price-list.pdf (41 KB)", changes: true, tool: "download_file", input: { url: "https://shop.test/price-list.pdf" } }, csv = { text: "Saved 8 rows to price-list.csv", changes: true, tool: "data_table", input: { file: "price-list.pdf", save_as: "price-list.csv" } };
+  assert.equal(nowDone([list, csv], [done("Convert it to CSV")], [done("Download the price list")]), "accepted");
+  assert.equal(nowDone([list, csv], [done("Highlight the cheapest towel")], [done("Download the price list")]), "accepted", "a second result may be of a step whose title names nothing in it");
+  // Looking things up spends nothing: one page can answer two questions.
+  const page = { text: "Opening hours: 9 to 5. Phone 555-0100.", changes: false, tool: "fetch_url", input: { url: "https://shop.test" } };
+  assert.equal(nowDone([page], [done("Look up the phone number")], [done("Find the opening hours")]), "accepted");
+});
+
+test("E-1871: a note about another file, or a word in the text of a letter, does not back a step", () => {
+  const menu = doc("menu-acme.docx", "# For Acme\n\nFive towels, $60, ready on Friday."), service = entry("car service", "Friday 15:00");
+  const wrote = (name: string) => `Wrote ${name} (12 KB: 1 heading, 2 paras)`;
+  assert.equal(nowDone([menu, service], [done("Draft Acme's flyer", wrote("acme-flyer.docx")), done("Make the menu", wrote("menu-acme.docx")), done("Schedule dentist", "Added dentist, Tuesday 3 PM"), done("Put car service in the calendar on Friday", "Added car service, Friday 3 PM")]), "1, 3");
+  assert.equal(nowDone([menu], [done("Make the menu", wrote("menu-acme.docx")), done("Put car service in the calendar on Friday", wrote("menu-acme.docx"))]), "2");
+  assert.equal(nowDone([menu], [done("Make the menu", wrote("menu-acme.docx")), done("Include the price of the towels", wrote("menu-acme.docx"))]), "accepted", "what goes into the file is shown by its text");
+  // A title that only names its thing makes one, and her offer is not her cover letter.
+  const cover = doc("alice-cover-letter.docx", "# Cover letter\n\nDear Alice");
+  assert.equal(nowDone([cover], [done("cover letter for Alice", wrote("alice-cover-letter.docx")), done("flyer for Alice", wrote("alice-cover-letter.docx"))]), "2");
+  assert.equal(nowDone([cover], [done("Draft Alice's offer", wrote("alice-cover-letter.docx")), done("Make the cover letter", wrote("alice-cover-letter.docx"))]), "1");
+});
