@@ -33,6 +33,17 @@ test("contrast follows the WCAG formula and ensureContrast reaches the target", 
   assert.ok(contrast(readableOn("#2a6fdb"), "#2a6fdb") >= 4.5);
 });
 
+test("E-1408: a page's title is whole words, never cut with dots, and names the site once", () => {
+  const titles = (tagline: string, about = "About Northfield Coffee") => {
+    const spec = specSchema.parse({ name: "Northfield Coffee", tagline, pages: ["", "about", "shop"].map((slug) => ({ slug, title: slug === "about" ? about : slug === "shop" ? "Shop" : "Home", sections: [{ type: "text", body: "We roast every Monday." }] })) });
+    const { files } = renderSite(spec, { now: NOW });
+    return ["index.html", "about.html", "shop.html"].map((f) => /<title>([^<]*)<\/title>/.exec(files.get(f)!)![1]);
+  };
+  assert.deepEqual(titles("Roasted on Mondays"), ["Northfield Coffee: Roasted on Mondays", "About Northfield Coffee", "Shop | Northfield Coffee"]);
+  assert.equal(titles("Small-batch coffee roasted every Monday, packed the same day, and sent to cafes across the valley")[0], "Northfield Coffee: Small-batch coffee roasted every Monday");
+  assert.equal(titles("Small-batch coffee that is roasted every single Monday for cafes across the whole valley")[0], "Northfield Coffee");
+});
+
 test("every mood, with any brand colour and scheme, yields text pairs that meet WCAG AA in light and dark", () => {
   const brands = [undefined, "#ff0000", "#ffee00", "#00ff88", "#111111", "#ffffff", "#7a00ff", "#e0e0e0"];
   for (const mood of MOODS) for (const brand of brands) {

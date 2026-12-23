@@ -13,16 +13,17 @@ import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
 import { ownerFacts, type OwnerWords } from "./facts.ts";
 import { checkSite, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
-import { CREDITS_FILE, handWrittenCredits, parseCredits, sealProblems, siteImageTool } from "./images.ts";
+import { CREDITS_FILE, creditsOf, handWrittenCredits, sealProblems, siteImageTool, sniffImage } from "./images.ts";
 import { scanSite } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
+import { applyFixes, readFixes } from "./fix.ts";
 import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
 import { describePlan, planSite } from "./kinds.ts";
 import { renderSite } from "./render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
-import { readSpec } from "./spec-read.ts";
+import { readSpec, type Held, type Reading } from "./spec-read.ts";
 import { featuresOf, lostFeatures, pageFile, sectionFields, specProblems, unconnected, type Features, type Spec } from "./spec.ts";
 
 export const SITE_GROUP = "site";
@@ -33,7 +34,7 @@ export const SITE_PROMPT = `Website or app work: ask nothing the request already
 1. site_plan: what a complete one needs. Take the facts (name, offer, address, hours, prices, contact) from the request, and look on the web only for the owner's own business by its name; another company's name, people, story, prices or reviews never go on the site. Every contact detail says where it came from (contact.source: owner, research with sourceUrl, or sample). A fact you do not have is made up as an example in a section marked sample: true, which says so on the page.
 2. A few pictures where they help: site_image, in plain English words; use the paths it answers in the spec. None found is fine.
 3. site_build from a spec (words and facts; the design system, layout, accessibility and security headers are generated). Your own styles and code go in assets/custom.css and assets/main.js.
-4. site_check. It opens every page and fills in and sends every form by itself; add flows for other behaviour (click, type, expect). Fix the cause of its findings, build again, check again until it passes with no blocker and no major finding.
+4. site_check. It opens every page and fills in and sends every form by itself; add flows for other behaviour (click, type, expect). Fix the cause of its findings (site_build with fix alone: only the places that change) and check again until it passes with no blocker and no major finding.
 5. Say what the check measured and what it did not (the report says). A site tested only on its files, or with sample content left, is not finished: say so.
 6. site_package, then workspace_deliver. Never publish unasked: it needs the owner's own hosting account.`;
 
@@ -72,6 +73,8 @@ function factsOf(ws: Workspace, dir: string): z.infer<typeof factsSchema> {
   try { const r = factsSchema.safeParse(JSON.parse(ws.read(`${dir}/${FACTS_FILE}`).toString("utf8"))); if (r.success) return r.data; } catch { /* no build yet */ }
   return { unsaid: [] };
 }
+/** What a description says and the site does not have, or has in another way: the model must know, in a refusal too. */
+const differently = (read: Reading): string[] => (read.notes.length ? [`Read differently from what you sent:\n${read.notes.map((n) => `- ${n}`).join("\n")}`] : []);
 const dirIn = z.string().min(1).max(100).default("site").describe("The folder in the workspace that holds the site (default site).");
 const tail = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[...cut]` : s);
 
@@ -88,7 +91,7 @@ After publishing, set \`baseUrl\` in the site spec and rebuild so canonical link
 Before publishing, read every page once: the facts, prices and claims are yours to confirm, and any section marked "Sample content" must be replaced.
 `;
 
-const FIELDS_HEAD = "The fields of each section type (? = may be left out; every section also takes title?, id?, sample?: true|false; no other fields). The home page has slug \"\"; the page with slug \"about\" is linked as about.html:";
+const FIELDS_HEAD = "The fields of each section type (? = may be left out). Every section also takes title?, id?, sample?: true|false; all but hero and cta also intro? and actions?: [{ label, href }]. The home page has slug \"\"; the page with slug \"about\" is linked as about.html:";
 
 export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const mine: TenantWorkspaces = o.store.forTenant(o.tenant);
@@ -96,6 +99,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   const now = o.now ?? (() => new Date());
   o.registry?.add({ id: "site:test-browser", kind: "browser", cost: "free", does: "tests a built website or app in headless Chrome at four widths", status: () => { const a = SiteBrowser.available(); return { state: a.ok ? "available" : "unavailable", reason: a.reason }; } });
 
+  const titleOf = (site: string): string => `Site: ${site}`.slice(0, 80);
   const find = (wid: string | undefined, title: string): Workspace => {
     if (wid) {
       const ws = mine.get(wid);
@@ -127,6 +131,28 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     return ws;
   };
   const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir).split("/"));
+  // The description a conversation sent last and had refused (E-1406): the next call corrects it instead of sending all of it again.
+  const drafts = new Map<string, { value: unknown; workspace?: string | undefined }>();
+  const keep = (here: string, value: unknown, workspace?: string): boolean => {
+    drafts.delete(here);
+    if (JSON.stringify(value ?? null).length > 200_000) return false;
+    drafts.set(here, { value, workspace });
+    if (drafts.size > 30) drafts.delete(drafts.keys().next().value as string);
+    return true;
+  };
+  const refuse = (here: string, read: Reading, workspace: string | undefined, text: string, at?: string): ToolOutput => ({
+    text: [text, ...differently(read), ...(keep(here, read.value, workspace) ? [`What you sent is kept: do not send it again. Call site_build with the corrections only, no spec: "fix": [{ "at": "${(at || "pages.0.sections.0.title").replace(/\[(\d+)\]/g, ".$1")}", "value": ... }] (one entry for each place; without a value the place is removed).`] : [])].join("\n"),
+    failed: true,
+  });
+  /** The pictures a site folder holds, by their path or their name alone (E-1406). */
+  const pictureOf = (ws: Workspace, dir: string, src: string): Held | undefined => {
+    const files = ws.list(dir).map((f) => f.path.slice(dir.length + 1)).filter((f) => /\.(?:jpe?g|png|webp|gif|avif|svg)$/i.test(f) && !f.startsWith("."));
+    const want = src.trim().replace(/[?#].*$/, "").replace(/^(?:\.?\/)+/, ""), alike = files.filter((f) => path.posix.basename(f) === path.posix.basename(want));
+    const file = files.find((f) => f === want) ?? (alike.length === 1 ? alike[0] : undefined);
+    if (!file) return undefined;
+    const credit = creditsOf(ws, dir).find((c) => c.file === file), size = sniffImage(ws.read(`${dir}/${file}`));
+    return { src: file, alt: credit?.alt, width: size?.width, height: size?.height };
+  };
 
   // ---------------------------------------------------------------- plan
   const plan: Tool<{ request: string }> = {
@@ -139,24 +165,54 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   // ---------------------------------------------------------------- build
+  /** What a call describes: a whole spec, or corrections of the one it sent before or of the site it built. A text says why it describes nothing. */
+  const described = (i: { workspace?: string | undefined; spec?: unknown; fix?: unknown }, dir: string, here: string, sessionId: string | undefined): { given: unknown; workspace: string | undefined } | string => {
+    let given = i.spec, workspace = i.workspace;
+    // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
+    if (typeof given === "string") {
+      const read = given.trim() ? parseLooseJson(given) : { ok: true as const, value: undefined };
+      if (!read.ok) return `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`;
+      given = read.value;
+    }
+    const some = typeof given === "object" && given !== null && !Array.isArray(given) ? given as Record<string, unknown> : undefined;
+    // A description without any page can only mean the rest of the one at hand: its name, contact or design.
+    const partly = some !== undefined && !["pages", "views", "sections"].some((k) => some[k] !== undefined);
+    let base: unknown = given === null || partly ? undefined : given;
+    if (base === undefined) {
+      const draft = drafts.get(here), ours = draft && (!workspace || !draft.workspace || draft.workspace === workspace) ? draft : undefined;
+      if (ours) { base = ours.value; workspace ??= ours.workspace; }
+      else if (i.fix !== undefined || (partly && Object.keys(some).length > 0 && (workspace ?? lastBuilt.get(here)))) {
+        const ws = siteAt(workspace, dir, sessionId);
+        try { base = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")); } catch { return `There is no description of a site in ${dir}/ of workspace ${ws.id}: send spec, the whole one.`; }
+        workspace = ws.id;
+      } else if (!partly) return "Nothing was sent: send spec (the whole description), or fix to change the site built last.";
+      if (partly) base = { ...(base as object | undefined), ...some };
+    }
+    if (i.fix === undefined) return { given: base, workspace };
+    const fixes = readFixes(i.fix);
+    if (typeof fixes === "string") return fixes;
+    const done = applyFixes(base, fixes);
+    return "problems" in done ? `Nothing was changed:\n${done.problems.slice(0, 12).map((p) => `- ${p}`).join("\n")}` : { given: done.value, workspace };
+  };
   const live = new Map<string, Preview>();
   const timers = new Map<string, NodeJS.Timeout>();
-  const build: Tool<{ workspace?: string | undefined; dir: string; spec: unknown; removed?: string | undefined }> = {
+  const build: Tool<{ workspace?: string | undefined; dir: string; spec?: unknown; fix?: unknown; removed?: string | undefined }> = {
     name: "site_build",
-    description: "Generate a website or app into a workspace folder from a structured spec: pages made of sections (hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html), or kind \"app\" with views. It owns structure, accessibility, a tested design system (light and dark, AA contrast), security headers and responsive layout; you supply real words and facts. Rebuild with an edited spec any time: your assets/custom.css and assets/main.js are never overwritten. Errors list every problem in the spec at once. The spec is saved to .site/spec.json.",
+    description: "Generate a website or app into a workspace folder from a structured spec: pages made of sections (hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html), or kind \"app\" with views. It owns structure, accessibility, a tested design system (light and dark, AA contrast), security headers and responsive layout; you supply real words and facts. Errors list every problem in the spec at once. A refused spec and a built site are changed with fix alone, never by sending the whole spec again; your assets/custom.css and assets/main.js are never overwritten.",
     risk: "reversible",
     contained: true,
     group: SITE_GROUP,
-    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }.") , removed: z.string().max(300).optional().describe("Only when the owner asked to take a page or the form out: say so in a sentence. Otherwise a build that loses a page or a form the last build had is flagged and site_check fails it until it is back.")}).strict(),
+    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().optional().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }."), fix: z.unknown().optional().describe("Instead of spec: the changes to the spec just refused or to the site built last, everything else stays: [{ \"at\": \"pages.1.sections.0.title\", \"value\": \"New title\" }]. No value removes the place; \"pages.1.sections.+\" adds one at the end."), removed: z.string().max(300).optional().describe("Only when the owner asked to take a page or the form out: say so in a sentence. Otherwise a build that loses a page or a form the last build had is flagged and site_check fails it until it is back.")}).strict(),
     async run(i, ctx): Promise<string | ToolOutput> {
-      // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
-      let given: unknown = i.spec;
-      if (typeof given === "string") {
-        const read = parseLooseJson(given);
-        if (!read.ok) return { text: `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`, failed: true };
-        given = read.value;
-      }
-      const theirs = o.ownerWords?.(), read = readSpec(given, theirs ? `${theirs.said}\n${theirs.noted ?? ""}` : "");
+      const dir = siteDir(i.dir), here = `${ctx.sessionId ?? ""}\n${dir}`;
+      const sent = described(i, dir, here, ctx.sessionId);
+      if (typeof sent === "string") return { text: sent, failed: true };
+      const { given, workspace } = sent;
+      const theirs = o.ownerWords?.(), at = workspace ?? lastBuilt.get(here)?.id ?? pictured.get(here);
+      const read = readSpec(given, theirs ? `${theirs.said}\n${theirs.noted ?? ""}` : "", (src, site) => {
+        const id = at ?? mine.list().find((m) => m.title === titleOf(site))?.id, ws = id ? mine.get(id) : undefined;
+        return ws && pictureOf(ws, dir, src);
+      });
       if (!read.spec) {
         const lines = read.problems.slice(0, 12).map((e) => `- ${e.at || "(spec)"}: ${e.message}`);
         // The fields of the section types that were wrong (all of them when a type itself is unknown), so the next spec can be right.
@@ -169,24 +225,24 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         }
         const fields = wrong.size ? sectionFields(wrong) : [];
         const shown = wrong.size > fields.length ? sectionFields() : fields;
-        return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
+        return refuse(here, read, workspace, `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, read.problems.find((e) => e.at)?.at);
       }
       const spec: Spec = read.spec;
-      const dir = siteDir(i.dir);
-      const here = `${ctx.sessionId ?? ""}\n${dir}`;
-      const built = i.workspace ? undefined : lastBuilt.get(here);
+      const built = workspace ? undefined : lastBuilt.get(here);
       const prior = built && mine.get(built.id)?.meta.status === "active" ? built : undefined;
       if (prior && prior.name !== spec.name) {
-        return { text: `Nothing was written: this conversation already built "${prior.name}" in ${dir} of workspace ${prior.id}. To change that site, its name included, send workspace "${prior.id}" with the whole spec. For a different site, use another dir.`, failed: true };
+        keep(here, read.value);
+        return { text: `Nothing was written: this conversation already built "${prior.name}" in ${dir} of workspace ${prior.id}. What you sent is kept: to change that site, its name included, call site_build with workspace "${prior.id}" and nothing else. For a different site, send the spec with another dir.`, failed: true };
       }
       const waiting = pictured.get(here), pictures = waiting && mine.get(waiting)?.meta.status === "active" ? waiting : undefined;
-      const siteTitle = `Site: ${spec.name}`.slice(0, 80);
-      const ws = find(i.workspace ?? prior?.id ?? pictures, siteTitle);
-      let credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
+      const siteTitle = titleOf(spec.name);
+      const ws = find(workspace ?? prior?.id ?? pictures, siteTitle);
+      let credits = creditsOf(ws, dir);
       const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`), stock: new Set(credits.map((c) => c.file)) });
-      if (problems.length) return { text: `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, failed: true };
+      if (problems.length) return refuse(here, read, workspace, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, problems.find((p) => p.at)?.at);
       if (ws.meta.title === PICTURES_FIRST) ws.saveMeta({ title: siteTitle, objective: `Build and test: ${siteTitle}` });
       pictured.delete(here);
+      drafts.delete(here);
       lastBuilt.delete(here);
       lastBuilt.set(here, { id: ws.meta.id, name: spec.name });
       if (lastBuilt.size > 200) lastBuilt.delete(lastBuilt.keys().next().value as string);
@@ -212,7 +268,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const kept: string[] = [];
       for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else ws.write(`${dir}/${rel}`, content); }
       ws.write(`${dir}/.site/manifest.json`, JSON.stringify({ files: [...out.files.keys()] }));
-      ws.write(`${dir}/.site/spec.json`, JSON.stringify(spec, null, 2));
+      ws.write(`${dir}/.site/spec.json`, JSON.stringify(read.value, null, 2));
       if (theirs) ws.write(`${dir}/${FACTS_FILE}`, JSON.stringify({ ...(facts.named ? { named: spec.name } : {}), unsaid: facts.unsaid }));
       // What this build lost that the last one had (E-881): said now, kept in .site/dropped.json, and failed by site_check until it is back.
       const nowFeatures = featuresOf(spec);
@@ -242,9 +298,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(facts.example ? [`Example business: the owner named none, so every page says that "${spec.name}" is an example. Invent what it needs; take no name, people, story, prices or reviews from a real company's pages. Tell the owner that it needs their real facts.`] : []),
         ...(facts.unsaid.length ? [`Not from the owner: ${facts.unsaid.join("; ")}. Where you made them up, mark the section sample: true or take them out; where you read them on this business's own pages, ask the owner to confirm them.`] : []),
         ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address. Do not invent one; tell the owner.`] : []),
-        ...(read.notes.length ? [`Read differently from what you sent:\n${read.notes.map((n) => `- ${n}`).join("\n")}`] : []),
+        ...differently(read),
         ...out.notes,
-        spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (edit the spec and rebuild, or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,
+        spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (site_build with fix alone: only the places that change; or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,
       ];
       return lines.join("\n");
     },

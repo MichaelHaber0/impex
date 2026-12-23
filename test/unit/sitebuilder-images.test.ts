@@ -147,6 +147,27 @@ test("E-736: site_image skips NC, SVG and unlicensed results, saves the first fr
   assert.ok(ws.isUntrusted("site/assets/img/sourdough-bread.png") && ws.isUntrusted("site/assets/img/credits.json"), "files from the web are marked untrusted");
 });
 
+test("E-1406: a description may name a saved picture by its path or its name alone; one the folder does not hold is left out and named", async () => {
+  const k = kit(), s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  await k.call("site_image", { query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  const out = await k.call("site_build", { spec: { name: "Northfield Bakery", pages: [{ slug: "", title: "Home", sections: [
+    { type: "hero", title: "Bread every morning", image: "sourdough-bread.png" },
+    { type: "text", title: "How we bake", body: "Slowly.", image: { src: "/assets/img/sourdough-bread.png", alt: "Our daily loaf", width: 90, height: 90 } },
+    { type: "gallery", title: "Our oven", images: ["https://images.example.com/oven.jpg", { src: "images/oven.jpg", alt: "The oven", width: 800, height: 600 }] },
+    { type: "list", title: "Loaves", items: [{ name: "Rye", image: { url: "site/assets/img/sourdough-bread.png" } }, { name: "Spelt", image: "spelt.jpg" }] },
+  ] }] } });
+  assert.ok(!out.failed, out.text);
+  const wid = /w-[a-z0-9]{12}/.exec(out.text)![0], home = k.store.forTenant("owner").get(wid)!.read("site/index.html").toString();
+  const shown = [...home.matchAll(/<img[^>]*sourdough-bread\.png[^>]*>/g)].map((m) => m[0]);
+  assert.equal(shown.length, 3);
+  assert.match(shown[0]!, /alt="A rye sourdough loaf on a wooden board"/, "the words it was saved with");
+  assert.match(shown[1]!, /alt="Our daily loaf"/);
+  for (const img of shown) assert.match(img, /src="assets\/img\/sourdough-bread\.png"[^>]*width="1200" height="750"/, "the size of the file, whatever the description says");
+  assert.match(home, /Rye[^]*Spelt/);
+  assert.doesNotMatch(home, /oven\.jpg|spelt\.jpg|Our oven/);
+  for (const gone of [/pages\.0\.sections\.2\.images[^\n]*images\.example\.com\/oven\.jpg/, /images\/oven\.jpg/, /pages\.0\.sections\.3\.items\.1\.image[^\n]*spelt\.jpg/, /gallery "Our oven"[^\n]*left out/]) assert.match(out.text, gone);
+});
+
 test("E-736: a download that is not the picture it claims to be, or too heavy for a page, is skipped; with nothing usable the tool says why", async () => {
   const k = kit();
   const { wid, ws } = await siteWs(k);

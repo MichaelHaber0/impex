@@ -203,6 +203,7 @@ export async function run(w: World, text: string, answer: (q: ApprovalRequest) =
   // A task that does not return is stopped, and waited for, before the next run changes the working folder (E-103).
   const stop = new AbortController();
   const task = w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { signal: stop.signal, approve: async (q) => { approvals.push(q); return answer(q); } });
+  w.app.windowSeen(); // his window is open: a question nobody can see is not asked (E-1407)
   const popper = setInterval(() => { for (const p of w.app.prompts.open()) { shown.add(p.id); w.app.prompts.answer(p.id, "yes, go ahead"); } }, 5); // started once the task exists, so the finally below always stops it
   let done: { value: Reply } | undefined;
   try {

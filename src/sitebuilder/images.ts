@@ -65,7 +65,7 @@ export function creditSeal(c: Credit, bytes: Buffer): string {
 }
 const SEAL = "picture-seal";
 
-const creditsOf = (ws: Pick<Workspace, "exists" | "read">, dir: string): Credit[] => parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
+export const creditsOf = (ws: Pick<Workspace, "exists" | "read">, dir: string): Credit[] => parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
 function sealsOf(ws: Pick<Workspace, "progress">): Map<string, string> {
   const sealed = new Map<string, string>();
   for (const e of ws.progress()) { const m = e.by === "tool" ? new RegExp(`^${SEAL} (.+) ([0-9a-f]{32})$`).exec(e.evidence ?? "") : null; if (m) sealed.set(m[1]!, m[2]!); }
@@ -371,7 +371,7 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
         if (got.body.length > HEAVY_IMAGE_BYTES) { tried.push(`${c.title}: ${Math.round(got.body.length / 1024)} KB, too heavy for a page`); continue; }
         if (kind.width < 320 || kind.height < 120 || kind.width > 8000 || kind.height > 8000) { tried.push(`${c.title}: ${kind.width}x${kind.height} is not a usable size`); continue; }
         // Save: a free name under assets/img, the picture, and its credit.
-        const credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
+        const credits = creditsOf(ws, dir);
         const stem = i.name ?? slugify(i.query);
         let file = `assets/img/${stem}.${kind.ext}`;
         for (let n = 2; ws.exists(`${dir}/${file}`) || credits.some((x) => x.file === file); n++) file = `assets/img/${stem}-${n}.${kind.ext}`;

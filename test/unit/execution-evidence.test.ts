@@ -121,6 +121,13 @@ test("unsettled actions: failed, refused and unknown, unless a later success set
   assert.equal(evidenceNote(taskEvidence([step({ tool: "send", ok: true })])), "");
 });
 
+test("the same failure of the same tool is told once, however often it was tried (E-1409)", () => {
+  const steps = ["beans", "roaster", "cup"].map((query) => step({ tool: "site_image", risk: "reversible", input: { query }, ok: false, output: "Tool site_image failed: Wikimedia Commons is too busy" }));
+  steps.push(step({ tool: "site_image", risk: "reversible", input: { query: "oven" }, ok: false, output: "Tool site_image failed: no picture found" }));
+  const lines = evidenceNote(taskEvidence(steps)).split("\n").filter((l) => l.startsWith("- "));
+  assert.deepEqual(lines, ["- site_image failed: Wikimedia Commons is too busy", "- site_image failed: no picture found"]);
+});
+
 test("an earlier identical success does not settle a later failed action", () => {
   const successful = step({ tool: "add_sample", input: { name: "blue" } });
   const failed = { ...successful, ok: false, output: "Tool add_sample failed: capacity exceeded" };

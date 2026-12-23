@@ -21,6 +21,11 @@ export interface Reading {
   problems: SpecProblem[];
 }
 
+/** A picture of the site folder: the path a page uses, its real size, and the words it was saved with. */
+export interface Held { src: string; alt?: string | undefined; width?: number | undefined; height?: number | undefined }
+/** Finds a picture by the path or the name a description gives it, in the folder of the site with that name. */
+export type Pictures = (src: string, site: string) => Held | undefined;
+
 // ------------------------------------------------------------------ names
 
 const flat = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -304,6 +309,35 @@ function cleaned(html: string): { html: string; styles: number } {
   return { html: out, styles };
 }
 
+/** Completes every picture from the file it names. One the site folder does not hold cannot be shown: it is left out and named. */
+function pictures(pages: Obj[], look: (src: string) => Held | undefined, found: Found): void {
+  const fit = (o: Obj, field: string | number, at: string): void => {
+    const x = (o as Record<string | number, unknown>)[field];
+    if (!isObj(x) || !says(x.src)) return;
+    const held = look(x.src);
+    if (held) (o as Record<string | number, unknown>)[field] = { ...x, src: held.src, ...(x.alt === undefined && held.alt ? { alt: held.alt } : {}), ...(held.width && held.height ? { width: held.width, height: held.height } : {}) };
+    else { found.left.push(`${at} "${short(x.src, 80)}" (no such picture in the site folder; site_image saves one there)`); delete (o as Record<string | number, unknown>)[field]; }
+  };
+  pages.forEach((p, pi) => {
+    if (!Array.isArray(p.sections)) return;
+    const sections = p.sections as unknown[];
+    const empty = sections.filter((s, si): boolean => {
+      if (!isObj(s)) return false;
+      const at = `pages.${pi}.sections.${si}`;
+      fit(s, "image", `${at}.image`);
+      if (Array.isArray(s.items)) s.items.forEach((it, i) => { if (isObj(it)) fit(it, "image", `${at}.items.${i}.image`); });
+      if (s.type !== "gallery" || !Array.isArray(s.images) || !s.images.length) return false;
+      const images = s.images as unknown[];
+      images.forEach((_, i) => fit(images as unknown as Obj, i, `${at}.images.${i}`));
+      s.images = images.filter((x) => x !== undefined);
+      return !(s.images as unknown[]).length;
+    });
+    if (!empty.length || empty.length === sections.length) return;
+    p.sections = sections.filter((s) => !empty.includes(s));
+    for (const s of empty as Obj[]) found.changed.push(`pages.${pi}: the gallery ${says(s.title) ? `"${short(s.title)}" ` : ""}has no picture yet and is left out, so the sections after it move up by one.`);
+  });
+}
+
 const HOME = /^(?:|index|home|homepage|main|start)$/;
 const slugOf = (s: string): string => slugify(s.replace(/^https?:\/\/[^/]*/i, "").replace(/[?#].*$/, "").replace(/\.html?$/i, "").replace(/\/index$/i, ""));
 /** A page's title without the site's name, which the browser title and the header show already. */
@@ -428,7 +462,7 @@ function contact(o: Obj, left: string[]): void {
 }
 
 /** Everything a description says, in the schema's form. Never throws: what it cannot read stays as it is and the schema says so. */
-function inOurWords(given: unknown, found: Found): unknown {
+function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   const o = solid(given);
   if (!isObj(o)) return o;
   take(o, "name", "title sitename sitetitle businessname company", says);
@@ -457,6 +491,7 @@ function inOurWords(given: unknown, found: Found): unknown {
   if (!Array.isArray(o.pages)) return o;
   o.pages = o.pages.map((p, i) => page(p, `pages.${i}`, found, sample));
   const pages = (o.pages as unknown[]).filter(isObj);
+  if (look) pictures(pages, (src) => look(src, String(o.name ?? "")), found);
   slugs(pages, String(o.name ?? ""));
   for (const p of pages) links(p, pages, p);
   links([o.headerAction, o.footer], pages);
@@ -527,13 +562,14 @@ function factIn(v: unknown): { what: string; text: string } | undefined {
 
 /**
  * Reads a description. `said` is the owner's own request: contact details that stand in it are the owner's, whatever the model
- * wrote or forgot about their source.
+ * wrote or forgot about their source. `look` finds the pictures of the site folder.
  */
-export function readSpec(given: unknown, said = ""): Reading {
+export function readSpec(given: unknown, said = "", look?: Pictures): Reading {
   const found: Found = { left: [], changed: [], contact: {} };
-  const { value, parsed } = withoutUnknown(inOurWords(given, found), found.left);
+  const { value, parsed } = withoutUnknown(inOurWords(given, found, look), found.left);
   const left = found.left.length ? [`Not used: ${found.left.slice(0, 12).join("; ")}${found.left.length > 12 ? `; and ${found.left.length - 12} more` : ""}.`] : [];
   if (!parsed.success) return { value, notes: [...left, ...found.changed], problems: parsed.error.issues.map((e) => ({ at: e.path.join("."), message: e.message })) };
-  const facts = honest(parsed.data, said);
-  return { value: parsed.data, spec: parsed.data, notes: [...left, ...found.changed, ...facts], problems: [] };
+  // What is marked as an example here is decided again at every build: the description is kept without those marks (E-1406).
+  const spec = structuredClone(parsed.data), facts = honest(spec, said);
+  return { value: parsed.data, spec, notes: [...left, ...found.changed, ...facts], problems: [] };
 }

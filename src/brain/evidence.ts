@@ -419,7 +419,8 @@ const line = (u: Unsettled) =>
 /** The runtime's own account, added to the answer when the steps contradict a clean "done". Empty when they do not. */
 export function evidenceNote(e: Evidence): string {
   if (!e.unsettled.length && !e.unverifiedCode && !e.falseClaim) return "";
-  const lines = [...(e.falseClaim ? [`- ${e.falseClaim}`] : []), ...e.unsettled.map(line), ...(e.unverifiedCode && !(e.falseClaim && e.falseClaim.endsWith(`${e.unverifiedCode}.`)) ? [`- Not verified: ${e.unverifiedCode}.`] : [])];
+  // The same failure tried again with other words is one line for him (E-1409).
+  const lines = [...(e.falseClaim ? [`- ${e.falseClaim}`] : []), ...new Set(e.unsettled.map(line)), ...(e.unverifiedCode && !(e.falseClaim && e.falseClaim.endsWith(`${e.unverifiedCode}.`)) ? [`- Not verified: ${e.unverifiedCode}.`] : [])];
   const head = !e.ok ? "Not done, from IMPEX's own record of this task"
     : e.unsettled.every((u) => u.state === "replaced") ? "Changed along the way, from IMPEX's own record of this task" : "Not done, as Michael decided";
   return `\n\n${head}:\n${lines.join("\n")}`;
