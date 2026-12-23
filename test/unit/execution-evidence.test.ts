@@ -451,3 +451,21 @@ test("E-1294: a site whose script was edited and then passed the full browser ch
   assert.equal(unsettledActions([build, refused]).length, 1, "not checked after it: still said");
   assert.equal(unsettledActions([build, { ...refused, output: "The build failed halfway" }, check()]).length, 1, "only a refusal that wrote nothing");
 });
+
+test("E-888: a command that only waits or looks changed nothing, so a later look settles it; a real command or a refusal is still said", () => {
+  const slept = step({ tool: "run_command", input: { command: "Start-Sleep 180" }, ok: false, unknown: true, output: "Tool run_command failed: timed out after 60s" });
+  const looked = step({ tool: "read_file", input: { path: "out.txt" }, risk: "read_only" });
+  assert.equal(evidenceNote(taskEvidence([slept, looked])), "");
+  assert.equal(taskEvidence([slept, looked]).ok, true);
+  // A look by a command counts too, and so does a look that found nothing the first time.
+  assert.equal(evidenceNote(taskEvidence([slept, step({ tool: "run_command", input: { command: "Get-Content out.txt" } })])), "");
+  assert.equal(evidenceNote(taskEvidence([step({ tool: "run_command", input: { command: "ls reports" }, ok: false, output: "exit code 2" }), looked])), "");
+  // Nothing was looked at afterwards, or only something was sent: whether it waited long enough is not known.
+  assert.match(evidenceNote(taskEvidence([slept])), /run_command: outcome unknown/);
+  assert.match(evidenceNote(taskEvidence([looked, slept])), /run_command: outcome unknown/);
+  assert.match(evidenceNote(taskEvidence([slept, step({ tool: "email_send", input: { to: "dana@x.test" } })])), /run_command: outcome unknown/);
+  // A command that does something, or one that was not allowed to run, keeps its line.
+  const posted = step({ tool: "run_command", input: { command: "curl -X POST https://api.example.test/charge" }, ok: false, unknown: true, output: "timed out after 60s" });
+  assert.match(evidenceNote(taskEvidence([posted, looked])), /run_command: outcome unknown/);
+  assert.match(evidenceNote(taskEvidence([step({ tool: "run_command", input: { command: "cat .env" }, ok: false, denied: true, output: "Denied: secrets" }), looked])), /run_command was not run/);
+});

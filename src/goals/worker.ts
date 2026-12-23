@@ -17,6 +17,7 @@ import type { ErrorKind } from "../models/errors.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
 import type { Category, Priority } from "../notify/courier.ts";
+import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
 import { pause } from "../shared/sleep.ts";
@@ -117,14 +118,7 @@ export interface Outcome {
 /** `repeatable`: running this step again changes nothing (so an unknown outcome is settled by a later check). */
 export interface OutcomeOptions { repeatable?: (step: NonNullable<Reply["steps"]>[number]) => boolean }
 const unsettled = (steps: NonNullable<Reply["steps"]>, o: OutcomeOptions): boolean =>
-  steps.some((s, i) => s.unknown && !(o.repeatable?.(s) && steps.slice(i + 1).some((later) => later.ok && !later.denied && !later.unknown && later.risk !== "consequential")));
-
-/** A command that only waits or looks: running it twice is the same as once. Anything else (a POST, a write, a script) is not. */
-export function inertCommand(input: unknown): boolean {
-  const c = String((input as { command?: unknown } | null)?.command ?? "").trim();
-  if (!c || /[;&|<>`$()\n\r{}]/.test(c)) return false;
-  return /^(?:sleep|Start-Sleep|timeout|echo|pwd|ls|dir|cat|type|Get-Content|Get-ChildItem|git\s+(?:status|log|diff)|node\s+(?:--version|-v))(?:\s|$)/i.test(c);
-}
+  steps.some((s, i) => s.unknown && !(o.repeatable?.(s) && lookedAfter(steps, i)));
 
 export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan"> & { steps?: Reply["steps"] }, opts: OutcomeOptions = {}): Outcome {
   const marks = [...reply.text.matchAll(MARK)];

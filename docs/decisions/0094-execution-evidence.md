@@ -68,7 +68,9 @@ An independent review of the branch found five real defects. Each one now has a 
    - After the pause, one trial call goes through and the rest wait. A stopped trial gives its slot back.
 3. **Settling.** A failure is settled only by a later success of the very same call, or by a later success of the
    same kind of action on the same target (to, path, id, url and similar fields). A read never settles an action.
-   An unknown outcome is settled only by a later success of the identical call.
+   An unknown outcome is settled only by a later success of the identical call. One exception (E-888, 2026-12-23):
+   a command that only waits or looks (`src/shared/inert-command.ts`: a sleep, `ls`, `cat`, `git status`) leaves nothing behind,
+   so whatever was looked at after it settles it; a send or a payment after it does not. A goal uses the same rule.
 4. **False "incomplete".**
    - Only changes to source files need a passing check. A README or an HTML page does not.
    - `write_code` and `edit_code` on the same path settle each other.
