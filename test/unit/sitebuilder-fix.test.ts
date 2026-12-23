@@ -157,6 +157,19 @@ test("a section sent without its type, and a description sent without its pages,
   assert.match((await k.build({ spec: { name: "Hearth Coffee" } }, "s2")).text, /pages/);
 });
 
+test("an empty fix beside a whole description means nothing, and a new name without pages never renames the site at hand", async () => {
+  const k = kit();
+  for (const fix of [[], "", null, {}, "[]"]) assert.equal((await k.build({ spec: spec(), fix })).failed, false, JSON.stringify(fix));
+  const other = await k.build({ spec: { name: "Hearth Coffee", tagline: "Slow roasts" } });
+  assert.equal(other.failed, true);
+  assert.match(other.text, /pages/);
+  assert.match(k.page("index.html"), /Northfield Coffee/);
+  assert.doesNotMatch(k.page("index.html"), /Hearth/);
+  assert.equal((await k.build({ spec: { name: "Northfield Coffee", tagline: "Slow roasts" } })).failed, false, "the same name is the same site");
+  assert.match(k.page("index.html"), /Slow roasts/);
+  assert.match((await k.build({ fix: [] })).text, /"at": "pages\.0/, "a fix alone that holds nothing says how one looks");
+});
+
 test("reading a description that was already read changes nothing, so a fix never alters what it does not name", () => {
   const all = Object.entries(dialects).filter(([, f]) => typeof f === "function" && f.length === 0).map(([name, f]) => [name, (f as () => unknown)()] as const);
   assert.ok(all.length >= 2);

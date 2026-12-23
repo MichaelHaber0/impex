@@ -57,6 +57,23 @@ test("what a description says and the builder cannot use is named in the answer,
   assert.ok(text.length < 2_600, `the answer stays short: ${text.length}`);
 });
 
+test("the weakest description of the live runs is built at the first try, and each thing it lacks is told once", async () => {
+  // Sent by a free model on 2026-12-23 as one JSON string: no buttons' labels, items that are only words, a picture nobody saved.
+  const out = await kit().build(JSON.stringify({
+    name: "Coffee Roasters", tagline: "Small batch, specialty coffee", lang: "en", baseUrl: "https://example.com", design: { mood: "warm" },
+    contact: { email: "info@example.com", phone: "123-456-7890", address: "123 Main St, Anytown, USA 12345", hours: "Mon-Fri 9am-5pm", formEndpoint: "/contact", source: "owner" },
+    headerAction: { text: "Get in touch", url: "/contact" }, footer: { text: "Copyright 2024 Coffee Roasters" },
+    pages: [
+      { slug: "home", title: "Home", sections: [{ type: "hero", image: "coffee-hero.jpg", heading: "Specialty Coffee", text: "Small batch, artisanal coffee" }, { type: "list", items: [{ text: "Single-origin coffee" }, { text: "Blends" }] }] },
+      { slug: "contact", title: "Contact", sections: [{ type: "info", text: "Contact us at info@example.com or 123-456-7890" }, { type: "contact", formEndpoint: "/contact" }] },
+    ],
+  }));
+  assert.ok(!out.failed, out.text);
+  assert.match(out.page("index.html"), /<h1[^>]*>Specialty Coffee<\/h1>[^]*Single-origin coffee/);
+  assert.match(out.page("contact.html"), /<form[^]*not connected yet/);
+  for (const once of ["contact.formEndpoint \"/contact\"", "coffee-hero.jpg", "baseUrl \"https://example.com\""]) assert.equal(out.text.split(once).length, 2, once);
+});
+
 test("pages without a slug get the one their title and the site's own links say", async () => {
   const out = await kit().build(noSlugs());
   assert.ok(!out.failed, out.text);

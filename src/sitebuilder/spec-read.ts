@@ -567,7 +567,8 @@ function factIn(v: unknown): { what: string; text: string } | undefined {
 export function readSpec(given: unknown, said = "", look?: Pictures): Reading {
   const found: Found = { left: [], changed: [], contact: {} };
   const { value, parsed } = withoutUnknown(inOurWords(given, found, look), found.left);
-  const left = found.left.length ? [`Not used: ${found.left.slice(0, 12).join("; ")}${found.left.length > 12 ? `; and ${found.left.length - 12} more` : ""}.`] : [];
+  const gone = [...new Set(found.left)]; // contact details are read twice: alone, and with what the sections add
+  const left = gone.length ? [`Not used: ${gone.slice(0, 12).join("; ")}${gone.length > 12 ? `; and ${gone.length - 12} more` : ""}.`] : [];
   if (!parsed.success) return { value, notes: [...left, ...found.changed], problems: parsed.error.issues.map((e) => ({ at: e.path.join("."), message: e.message })) };
   // What is marked as an example here is decided again at every build: the description is kept without those marks (E-1406).
   const spec = structuredClone(parsed.data), facts = honest(spec, said);

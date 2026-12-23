@@ -134,8 +134,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // The description a conversation sent last and had refused (E-1406): the next call corrects it instead of sending all of it again.
   const drafts = new Map<string, { value: unknown; workspace?: string | undefined }>();
   const keep = (here: string, value: unknown, workspace?: string): boolean => {
+    // Without a page there is nothing to correct: a description that was cut off must not take the place of a whole one.
+    if (!value || !["pages", "views"].some((k) => Array.isArray((value as Record<string, unknown>)[k]))) return false;
     drafts.delete(here);
-    if (JSON.stringify(value ?? null).length > 200_000) return false;
+    if (JSON.stringify(value).length > 200_000) return false;
     drafts.set(here, { value, workspace });
     if (drafts.size > 30) drafts.delete(drafts.keys().next().value as string);
     return true;
@@ -167,30 +169,37 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // ---------------------------------------------------------------- build
   /** What a call describes: a whole spec, or corrections of the one it sent before or of the site it built. A text says why it describes nothing. */
   const described = (i: { workspace?: string | undefined; spec?: unknown; fix?: unknown }, dir: string, here: string, sessionId: string | undefined): { given: unknown; workspace: string | undefined } | string => {
-    let given = i.spec, workspace = i.workspace;
+    // Small models fill in every field they are shown: an empty one says nothing.
+    const blank = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" ? /^\s*(?:\[\s*\]|\{\s*\}|null)?\s*$/.test(v) : typeof v === "object" && !Object.keys(v).length);
+    let given = blank(i.spec) ? undefined : i.spec, workspace = i.workspace;
     // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
     if (typeof given === "string") {
-      const read = given.trim() ? parseLooseJson(given) : { ok: true as const, value: undefined };
+      const read = parseLooseJson(given);
       if (!read.ok) return `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`;
       given = read.value;
     }
     const some = typeof given === "object" && given !== null && !Array.isArray(given) ? given as Record<string, unknown> : undefined;
-    // A description without any page can only mean the rest of the one at hand: its name, contact or design.
+    // A description without any page can only mean the rest of the one at hand: its contact, its design, its tagline.
     const partly = some !== undefined && !["pages", "views", "sections"].some((k) => some[k] !== undefined);
-    let base: unknown = given === null || partly ? undefined : given;
+    const fixes = blank(i.fix) ? undefined : readFixes(i.fix);
+    if (typeof fixes === "string") return fixes;
+    if (given === undefined && i.fix !== undefined && !fixes) return String(readFixes([]));
+    let base: unknown = partly ? undefined : given;
     if (base === undefined) {
       const draft = drafts.get(here), ours = draft && (!workspace || !draft.workspace || draft.workspace === workspace) ? draft : undefined;
       if (ours) { base = ours.value; workspace ??= ours.workspace; }
-      else if (i.fix !== undefined || (partly && Object.keys(some).length > 0 && (workspace ?? lastBuilt.get(here)))) {
+      else if (fixes || (partly && (workspace ?? lastBuilt.get(here)))) {
         const ws = siteAt(workspace, dir, sessionId);
-        try { base = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")); } catch { return `There is no description of a site in ${dir}/ of workspace ${ws.id}: send spec, the whole one.`; }
+        let built: Record<string, unknown>;
+        try { built = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as Record<string, unknown>; } catch { return `There is no description of a site in ${dir}/ of workspace ${ws.id}: send spec, the whole one.`; }
+        // Another name and no page: another site, or a description that was cut off. This site must not be renamed by it (E-1286).
+        if (!fixes && some?.name !== undefined && some.name !== built.name) return { given, workspace };
+        base = built;
         workspace = ws.id;
       } else if (!partly) return "Nothing was sent: send spec (the whole description), or fix to change the site built last.";
       if (partly) base = { ...(base as object | undefined), ...some };
     }
-    if (i.fix === undefined) return { given: base, workspace };
-    const fixes = readFixes(i.fix);
-    if (typeof fixes === "string") return fixes;
+    if (!fixes) return { given: base, workspace };
     const done = applyFixes(base, fixes);
     return "problems" in done ? `Nothing was changed:\n${done.problems.slice(0, 12).map((p) => `- ${p}`).join("\n")}` : { given: done.value, workspace };
   };
