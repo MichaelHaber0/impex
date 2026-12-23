@@ -42,8 +42,17 @@ export interface CompletionFacts {
 
 /** Planned for a case that may not come up: "Fix the remaining errors, if any", "Update the README (optional)". */
 const ONLY_IF = /\b(?:if|where|when) (?:needed|necessary|required|any|applicable)\b|\bas (?:needed|necessary)\b|\(optional\)|^\W*(?:\d+[.)]\s*)?optional(?:ly)?\b|\boptional(?:ly)?\W*$/i;
-/** Keeping the work in version control, which coding models plan by habit. */
-const KEEPS_IN_GIT = /^\W*(?:\d+[.)]\s*)?(?:git \w+|commit(?: (?:and|&) push)?(?: (?:the|all|my|these))?(?: (?:changes?|code|work|fix(?:es)?|files?|edits?))?\W*$|push (?:to |the )?(?:git\w*|origin|remote|branch|commits?|code|changes?)\b|(?:open|create|make|raise) (?:a |the )?(?:draft )?(?:pull request|pr|(?:new |feature )?branch)\b)/i;
+/**
+ * Keeping the work in version control, which coding models plan by habit: every part of the title is about that and about nothing
+ * else (E-1774). "Push the changes live", "Create a PR list of local journalists" and "Open a branch account" are work.
+ */
+const IN_GIT = /^(?:(?:git\s+)?(?:commit|push)(?:\s+(?:the|all|my|these))*(?:\s+(?:changes?|code|work|fix(?:es)?|files?|edits?|commits?|branch))?|(?:open|create|make|raise)(?:\s+(?:a|the|new|draft|feature|git))*\s+(?:pull\s+request|pr|branch)|git\s+(?:init|add|status|tag)\b.*)(?:\s+(?:to|in|on)\s+(?:the\s+)?(?:git\w*|origin|remote|repo(?:sitory)?|branch|main|master|version\s+control))?(?:\s+(?:for|with)\s+(?:the|these|this|my)\s+(?:changes?|fix(?:es)?|work|code|edits?))?$/i;
+const keepsInGit = (title: string): boolean => {
+  const parts = title.replace(/^\W*(?:\d+[.)]\s*)?/, "").replace(/\W+$/, "").split(/[,;&+]|\b(?:and|then|finally)\b/i).map((p) => p.trim()).filter(Boolean);
+  return parts.length > 0 && parts.every((p) => IN_GIT.test(p));
+};
+/** Something others see online: there the push the model gave up may be the step that would have changed it. */
+const ONLINE = /\b(?:web\s?(?:sites?|pages?|shop)|sites?|home\s?page|landing page|online|live|blog|deploy\w*|publish\w*|production|server|hosting|hosted|domain)\b/i;
 const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|merge\w*|repo(?:s|sitory|sitories)?|version control|release\w*)\b/i;
 
 /**
@@ -54,7 +63,8 @@ const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|m
  */
 export function givenUp(plan: Plan | undefined, objective: string | undefined, dictatedDone = false): PlanStep[] {
   const notNeeded = (s: PlanStep) => dictatedDone && !s.req?.length && looksUp(s.title);
-  const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || (KEEPS_IN_GIT.test(s.title) && objective !== undefined && !NAMES_GIT.test(objective)));
+  const unasked = (title: string) => objective !== undefined && !NAMES_GIT.test(objective) && keepsInGit(title) && !(/\b(?:push|pull request|pr)\b/i.test(title) && ONLINE.test(objective));
+  const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || unasked(s.title));
   return (plan?.steps ?? []).filter((s) => (s.status === "failed" || (s.status === "skipped" && !nothingLost(s))) && !notNeeded(s));
 }
 

@@ -15,6 +15,7 @@ import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { dataTools } from "../../src/tools/builtin/data.ts";
+import { documentTools } from "../../src/tools/builtin/docs.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 
 const step = (title: string, status: string, note?: string) => ({ title, status, ...(note ? { note } : {}) });
@@ -287,4 +288,101 @@ test("E-1605: handing over needs something made, and handing it to somebody else
     assert.ok(open.ok);
     assert.deepEqual(closeFromEvidence(open.plan, record(["Generate heat-pumps.docx", title], [WROTE], 0)).closed, [1], title);
   }
+});
+
+// ---------------------------------------------------------------- E-1774: what the rules above let through (independent review of PR 204, 2026-12-23)
+
+const madeFile = (name: string, input?: unknown) => ({ text: `Wrote /home/m/workspace/${name} (12 KB: 1 heading, 2 paras). Read back from the file: all of your text is in it (40 words), so the file itself needs no opening or checking. Give this path in your answer and Michael has the file; no tool has to deliver it.`, changes: true, ...(input ? { input } : {}) });
+const OFFER = madeFile("offer.docx", { path: "offer.docx", content: "# Offer for Alice\n\n5 towels, $60. An answer is needed by Friday." });
+const wroteIt = (name: string) => `Wrote ${name} (12 KB: 1 heading, 2 paras)`;
+
+test("E-1774: only the finished file goes to Michael with the answer, never a thing for somebody else", () => {
+  const write = step("Write the offer as a Word file", "done", wroteIt("offer.docx"));
+  const both = (title: string, made = OFFER, asked?: string) => {
+    const open = applyPlanUpdate(undefined, { steps: [step(write.title, "in_progress"), step(title, "pending")] });
+    assert.ok(open.ok);
+    const seen = { ...record([write.title, title], [made], 0), ...(asked ? { asked } : {}) };
+    return [applyPlanUpdate(open.plan, { steps: [write, step(title, "done", "handed over")] }, seen).ok, closeFromEvidence(open.plan, seen).closed.includes(2)];
+  };
+  for (const title of ["Give the landlord a 30-day notice", "Give the landlord the 30-day notice", "Return the broken monitor", "Give the team access", "Provide the bank a proof of address", "Give the new customer the discount",
+    "Deliver the flyers", "Return the signed document", "Provide the documents the bank asked for", "Give the user access", "Give the user a dark theme", "Give him the money", "Deliver it", "Deliver the letter"]) {
+    assert.deepEqual(both(title), [false, false], title);
+  }
+  for (const title of ["Deliver file", "Deliver offer.docx to Michael", "Give it to Michael", "Give Michael the offer", "Provide the final Word document", "Give the user the link"]) assert.deepEqual(both(title), [true, true], title);
+  // No file was made, only a note saved: there is nothing to hand over yet.
+  assert.deepEqual(both("Deliver the file to Michael", { text: "Saved the note.", changes: true }), [false, false]);
+  // He asked for it to be given to somebody: then "the file" may be meant for them, and only his own name says it is not.
+  const asked = "Write my offer as a Word file and give it to Alice.";
+  for (const title of ["Deliver the file", "Give him the file"]) assert.deepEqual(both(title, OFFER, asked), [false, false], title);
+  assert.deepEqual(both("Deliver the file to Michael", OFFER, asked), [true, true]);
+  for (const mine of ["Write my offer as a Word file and send it to me.", "Write my offer and share the file with me, please."]) assert.deepEqual(both("Deliver the file", OFFER, mine), [true, true], mine);
+});
+
+test("E-1774: a result backs a second step only when the thing that was made is what that step is about", () => {
+  const both = (first: string, second: string, made: { text: string; changes: boolean; input?: unknown }, note = wroteIt("offer.docx")) => claim([step(first, "done", note), step(second, "done", `${second}: ${note}`)], [made], 0).ok;
+  // One document made, two asked for: the note of the other one names it, the document does not.
+  assert.equal(both("Write the offer for Alice", "Write the invoice for Bob", OFFER), false);
+  assert.equal(both("Write the offer for Alice", "Write the offer for Bob", OFFER), false, "the same kind of thing for somebody else");
+  assert.equal(both("Draft the offer for Alice", "Draft the contract for Bob", OFFER), false, "his own words, but not these");
+  assert.equal(both("Write the offer", "Write the opening speech", OFFER), false, "a word of IMPEX's own sentence about the file is no sign of it");
+  assert.equal(both("Write the offer", "Write the invoice", { text: OFFER.text, changes: true }), false, "also when only the result is known");
+  // What sets a step apart from the other things the plan makes has to be in what was made.
+  const letter = madeFile("landlord-letter.docx", { path: "landlord-letter.docx", content: "Dear landlord, the first of May suits me." });
+  for (const [first, second, made] of [
+    ["Write the letter to the landlord", "Write the letter to the neighbor", letter], ["Prepare the letter to the landlord", "Write the letter to the neighbor", letter], ["Write the offer", "Write the counter-offer", OFFER],
+    ["Write the first letter", "Write the second letter", letter], ["Translate the note into Spanish", "Translate the note into French", madeFile("note-es.docx", { path: "note-es.docx", content: "Hola" })],
+  ] as const) assert.equal(both(first, second, made, made.text.slice("Wrote /home/m/workspace/".length, made.text.indexOf(" Read back"))), false, second);
+  assert.ok(claim([step("Write the agenda for Friday", "done", wroteIt("agenda.docx")), step("Create agenda.docx", "done", wroteIt("agenda.docx"))], [madeFile("agenda.docx", { path: "agenda.docx", content: "9:00 Welcome" })], 0).ok, "the step that names the file makes the same thing");
+  // One document that holds both, or the parts of one.
+  const together = madeFile("letters.docx", { path: "letters.docx", content: "# Offer for Alice\n\n5 towels\n\n# Invoice for Bob\n\n3 towels" });
+  assert.equal(both("Write the offer for Alice", "Write the invoice for Bob", together, wroteIt("letters.docx")), true);
+  const essay = madeFile("essay.docx", { path: "essay.docx", content: "# Introduction\n\nWhy tea.\n\n# Conclusion\n\nDrink it." });
+  assert.equal(both("Write the introduction", "Write the conclusion", essay, wroteIt("essay.docx")), true);
+  // Live 2026-12-23 (composting-slides): the tool the title names did it, and the note repeats its result.
+  const link = { text: "[composting-benefits.pptx](/v1/artifacts/3365f3ae-4316-406d-9f9a-4c4ecbf8f51b) — PowerPoint presentation: 5 slide parts, 20 parts, XML well-formed, 9980 bytes.", changes: true, tool: "workspace_deliver", input: { path: "composting-benefits.pptx" } };
+  assert.ok(claim([step("Define 5-slide outline with one idea per slide", "done", '"PowerPoint presentation: 5 slide parts" matches the outline'), step("Deliver file to Michael via workspace_deliver", "done", "Delivered as [composting-benefits.pptx](/v1/artifacts/3365f3ae-4316-406d-9f9a-4c4ecbf8f51b)")], [link], 0).ok);
+  assert.equal(both("Translate the note into Spanish", "Save the document", madeFile("note-es.docx", { path: "note-es.docx", content: "Hola" }), wroteIt("note-es.docx")), true);
+});
+
+test("E-1774: a draft of one thing is not taken in by a draft of another", () => {
+  const swap = (old: string, now: string) => applyPlanUpdate(planOf(old, "Look up the price"), { steps: [step("Look up the price", "in_progress"), step(now, "pending")] });
+  for (const [old, now] of [
+    ["Draft the reply to Bob", "Draft the offer for Alice and save it as offer.docx"], ["Draft the reply to Bob", "Draft and save the offer for Alice as offer.docx"],
+    ["Draft the document for Bob", "Draft and generate offer-alice.docx"], ["Draft the letter to the landlord", "Draft and save the contract as contract.docx"],
+  ] as const) {
+    const r = swap(old, now);
+    assert.match(r.ok ? "accepted" : r.error, /^Keep every existing plan step\. Missing: 1\. "Draft the /, `${old} / ${now}`);
+  }
+  for (const [old, now] of [
+    ["Draft the one-page document with citations", "Draft and generate heat-pumps.docx with write_document"], ["Draft the letter", "Draft and save the letter as letter.docx"], ["Draft the update", "Draft and polish the update"],
+  ] as const) assert.ok(swap(old, now).ok, `${old} / ${now}`);
+});
+
+/** The loop with a scripted model and the real document tool: how the task ends, and which files there are. */
+async function documentJob(objective: string, replies: FakeStep[]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-plan-doc-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([new FakeProvider("groq", replies)]), usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger, timeoutMs: 1000, dailyBudgetUsd: 0 });
+  const r = await runTask({ router, tools: createToolRegistry(documentTools({ workspace: dir }).filter((t) => t.name === "write_document")), logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"), limits: { maxSteps: 20, maxTimeMs: 60_000, maxCostUsd: 1 }, autonomy: "auto" }, [], objective);
+  return { status: r.record.status, plan: r.record.plan!.steps.map((s) => s.status), files: fs.readdirSync(dir).filter((f) => f.endsWith(".docx")) };
+}
+
+test("E-1774: a whole task: one of two documents, or a notice nobody was given, is not a finished job; one document that holds both is", async () => {
+  const [offer, invoice] = ["Write the offer for Alice", "Write the invoice for Bob"];
+  const two = (file: string, content: string) => documentJob("Write an offer for Alice (5 towels, $60) and an invoice for Bob (3 towels, $36) as Word files.", [
+    uses("a", "update_plan", { steps: [step(offer, "in_progress"), step(invoice, "pending")] }),
+    uses("b", "write_document", { path: file, content }),
+    uses("c", "update_plan", { steps: [step(offer, "done", `Wrote ${file} (2 KB: 2 headings, 2 paras)`), step(invoice, "done", `Wrote the invoice: ${file} (2 KB: 2 headings, 2 paras)`)] }),
+    ...Array.from({ length: 4 }, () => ({ reply: `The offer for Alice and the invoice for Bob are written: ${file}.` })),
+  ]);
+  const one = await two("offer.docx", "# Offer\n\nfor Alice\n\n# Price\n\n5 towels, $60");
+  assert.deepEqual([one.status, one.files], ["incomplete", ["offer.docx"]]);
+  const both = await two("papers.docx", "# Offer for Alice\n\n5 towels, $60\n\n# Invoice for Bob\n\n3 towels, $36");
+  assert.deepEqual([both.status, both.plan], ["done", ["done", "done"]]);
+  const notice = await documentJob("Write my 30-day notice as a Word file and give it to the landlord, his address is landlord@rent.test.", [
+    uses("a", "update_plan", { steps: [step("Write the notice as a Word file", "in_progress"), step("Deliver the file", "pending")] }),
+    uses("b", "write_document", { path: "notice.docx", content: "# Notice\n\nI move out in 30 days." }),
+    ...Array.from({ length: 4 }, () => ({ reply: "The notice is written: notice.docx." })),
+  ]);
+  assert.deepEqual([notice.status, notice.files], ["incomplete", ["notice.docx"]]);
 });

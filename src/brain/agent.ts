@@ -748,9 +748,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // read does not back "Send the update"), and how many there were when each plan step first opened.
   const shown = continuedTask.flatMap((m) => (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS).flatMap((c) => {
     const answer = continuedTask.find((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError);
-    return answer ? [{ text: answer.text, changes: callChanges(opts.tools, c.name, c.input) }] : [];
+    return answer ? [{ text: answer.text, changes: callChanges(opts.tools, c.name, c.input), tool: c.name, input: c.input }] : [];
   }));
-  const planEvidence = () => ({ okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown });
+  const planEvidence = () => ({ okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown, asked: userText });
   const openedAt = new Map<string, number>();
   const changeOpenedAt = new Map<string, number>();
   const noteOpened = (p: Plan | undefined, at = shown.length, changesAt = shown.filter((s) => s.changes).length) => {
@@ -1074,7 +1074,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const result = await opts.tools.execute(call, toolCtx);
       const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0 };
       addStep(step);
-      if (step.ok) shown.push({ text: result.text, changes: false });
+      if (step.ok) shown.push({ text: result.text, changes: false, tool: call.name, input: call.input });
       opts.onStep?.(step);
       opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs });
       newMessages.push(
@@ -1609,7 +1609,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (step.ok && !priorAttempt) {
           const input = valid.ok ? valid.input : call.input;
           const changes = callChanges(opts.tools, call.name, input);
-          shown.push({ text: result.text, changes });
+          shown.push({ text: result.text, changes, tool: call.name, input });
           actionReceipts.push({ tool: call.name, input, changes });
         }
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);

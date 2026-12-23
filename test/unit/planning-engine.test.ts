@@ -199,6 +199,19 @@ test("E-1590: a skipped step that nothing called for is not work left undone", (
   assert.deepEqual(skipping("Fix the remaining errors, if any", { status: "failed" }), ["steps_failed_or_skipped"]);
 });
 
+test("E-1774: only a step that is all about version control may be skipped unasked, and a push may be the way online", () => {
+  const skipping = (title: string, objective = "Fix the total in invoice.py and run its tests.") =>
+    decideCompletion({ ...facts, objective, plan: { steps: [{ title: "Fix the total", status: "done", note: "3 tests pass" }, { title, status: "skipped", note: "no access" }] } }).reasons;
+  const open = ["steps_failed_or_skipped"];
+  for (const title of ["Push the changes live", "Push changes to the server", "Push the code to production", "Push the fix to the site", "Create a PR list of local journalists", "Create a PR plan", "Open a branch account at the bank", "Open the branch office",
+    "Commit and push the new prices to the shop", "git push and restart the server", "Create the files", "Make changes to the total"]) assert.deepEqual(skipping(title), open, title);
+  for (const title of ["Commit the changes to git", "git commit the fix", "2. Then commit all changes, push the branch and create a draft PR", "Open a pull request with the changes", "Create a new branch for the fix"]) assert.deepEqual(skipping(title), [], title);
+  // His website stays as it was when only the working copy is right; a commit alone never put anything online.
+  const site = "There is a typo on my website, it says 'welcom'. Fix it.";
+  for (const title of ["Commit and push", "Push the branch and open a pull request", "Push the changes"]) assert.deepEqual(skipping(title, site), open, title);
+  assert.deepEqual(skipping("Commit the changes", site), []);
+});
+
 test("E-1607: a look-up the model wanted first is not work left undone once the message or reminder he dictated is out", () => {
   const mail = "Email bob@example.test that our meeting moves to Thursday at 3pm.";
   const sent = [{ tool: "email_send", input: { to: "bob@example.test" }, changes: true }];
