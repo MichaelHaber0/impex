@@ -1457,12 +1457,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             continue;
           }
           if (group && activate(call)) specs = buildSpecs();
-          const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: Boolean(group), output: "", latencyMs: 0 };
+          const none = `No tool group named ${String(g).slice(0, 80)}. Groups: ${opts.tools.groups().map((x) => x.name).join(", ")}.`;
+          const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: Boolean(group), output: group ? "" : none, latencyMs: 0 };
           addStep(step);
           opts.onStep?.(step);
           newMessages.push(group
             ? { role: "tool", text: `Loaded ${group.name}. You can now call: ${group.tools.join(", ")}.`, toolCallId: call.id }
-            : { role: "tool", text: `No tool group named ${String(g)}. Groups: ${opts.tools.groups().map((x) => x.name).join(", ")}.`, toolCallId: call.id, isError: true });
+            : { role: "tool", text: none, toolCallId: call.id, isError: true });
           continue;
         }
         if (activate(call)) specs = buildSpecs(); // called from memory of an earlier turn: keep its group loaded

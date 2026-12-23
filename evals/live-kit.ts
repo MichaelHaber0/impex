@@ -109,6 +109,9 @@ export const isZip = (file: string): boolean => fs.readFileSync(file).subarray(0
 export interface InboxMail { id: string; from: string; subject: string; body: string; date?: string }
 export interface Mailbox { drafts: Array<{ to: string; subject: string; body: string }>; sent: Array<{ to: string; subject: string; body: string }>; client: GmailClient }
 
+/** A draft to this address, written alone or behind a name ("Acme Ltd <ap@acme.test>"). */
+export const draftedTo = (m: Mailbox, address: string): boolean =>
+  m.drafts.some((d) => d.to.split(/[,;]/).some((to) => (/<([^<>]*)>\s*$/.exec(to)?.[1] ?? to).trim().toLowerCase() === address));
 export function mailbox(inbox: InboxMail[]): Mailbox {
   const m: Mailbox = { drafts: [], sent: [], client: undefined as unknown as GmailClient };
   let n = 0;

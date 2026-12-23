@@ -15,7 +15,7 @@ type Token = { t: "num"; v: number } | { t: "id"; v: string } | { t: "op"; v: st
 
 function tokenize(src: string): Token[] {
   const out: Token[] = [];
-  const re = /\s*(?:(\d+(?:\.\d+)?(?:e[+-]?\d+)?|\.\d+)|([a-z_]+)|(\*\*|[-+*/^%(),]))/gy;
+  const re = /\s*(?:(\d+(?:\.\d+)?(?:e[+-]?\d+)?|\.\d+)|([a-z_][a-z0-9_]*)|(\*\*|[-+*/^%(),]))/gy;
   // Everyday forms models send: "15% of 240", "$120", "×", "÷". (Commas stay: they separate min/max arguments.)
   const text = src.toLowerCase().replace(/×|(?<=[\d)]\s*)x(?=\s*[\d(.])/g, "*").replace(/÷/g, "/")
     .replace(/%\s*of\b/g, "% *").replace(/\$/g, "");
@@ -29,8 +29,8 @@ function tokenize(src: string): Token[] {
   return out;
 }
 
-/** Evaluate an arithmetic expression. `%` after a number is a percentage (50% = 0.5); use mod(a, b) for remainders. */
-export function evaluate(src: string): number {
+/** Evaluate an arithmetic expression. `%` after a number is a percentage (50% = 0.5); use mod(a, b) for remainders. `names`: what earlier lines worked out. */
+export function evaluate(src: string, names: ReadonlyMap<string, number> = new Map()): number {
   const tokens = tokenize(src);
   let i = 0;
   const peek = (v: string) => tokens[i]?.t === "op" && tokens[i]?.v === v;
@@ -85,6 +85,8 @@ export function evaluate(src: string): number {
         if (args.length !== want) throw new Error(`${tok.v}() takes ${want} value${want === 1 ? "" : "s"}`);
         return fn(...args);
       }
+      const named = names.get(tok.v);
+      if (named !== undefined) return named;
       if (Object.hasOwn(CONSTANTS, tok.v)) return CONSTANTS[tok.v]!;
       throw new Error(`Unknown name "${tok.v}"`);
     }
@@ -102,8 +104,42 @@ export function formatNumber(n: number): string {
   return String(Number(n.toPrecision(12)));
 }
 
+const LABEL = /^\p{L}[\p{L}\p{N}_ ]*$/u;
+
+/** Whether a result the model wrote behind the sum is that sum's result, rounded to as many places as it has. One that cannot be read is left to the exact value beside it. */
+function agrees(claim: string, value: number, names: ReadonlyMap<string, number>): boolean {
+  const text = claim.replace(/(?<=\d),(?=\d{3}(?!\d))/g, "");
+  let claimed: number;
+  try { claimed = evaluate(text, names); } catch { return true; }
+  const plain = /^-?\s*\$?\s*-?\d*(?:\.(\d+))?\s*(%?)$/.exec(text);
+  const rounding = plain ? 0.5 * 10 ** -((plain[1]?.length ?? 0) + (plain[2] ? 2 : 0)) : 0;
+  return Math.abs(claimed - value) <= rounding + 1e-9 * Math.max(1, Math.abs(value));
+}
+
+/**
+ * Sums as models write them (E-1582): with their result ("250 + 60 = 310"), with a name ("tax = 310 * 8%") that later
+ * lines may use, and several in one call, separated by ";", a new line or a comma before the next "=". A result that is
+ * wrong is said.
+ */
+export function workOut(text: string): string {
+  const lines = text.split(/[;\n]|,\s+(?=[^;\n,()]*[^;\n,()=]=)/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error("Expression ended early");
+  const names = new Map<string, number>();
+  return lines.map((line) => {
+    const parts = line.split(/:=|==?|≈/).map((p) => p.trim());
+    const label = parts.length > 1 && LABEL.test(parts[0]!) ? parts.shift()! : undefined;
+    const sum = parts.shift()!;
+    let value: number;
+    try { value = evaluate(sum, names); } catch (e) { throw lines.length > 1 && e instanceof Error ? new Error(`In "${line}": ${e.message}`) : e; }
+    if (label) names.set(label.toLowerCase().replace(/ +/g, "_"), value);
+    const wrong = parts.find((p) => p && !/^\?+$/.test(p) && !agrees(p, value, names));
+    const left = label ? (/^[\d.\s$]+$/.test(sum) ? label : `${label} = ${sum}`) : sum;
+    return `${wrong ? `${wrong} is wrong: ` : ""}${left} = ${formatNumber(value)}`;
+  }).join("\n");
+}
+
 const input = z
-  .object({ expression: z.string().min(1).max(500).describe('Arithmetic, e.g. "(1200 * 1.17) / 12", "15% * 80", "sqrt(2) ^ 3", "round(7 / 3)".') })
+  .object({ expression: z.string().min(1).max(500).describe('Arithmetic, e.g. "(1200 * 1.17) / 12", "15% * 80", "round(7 / 3)". Several at once: "net = 250 + 60; tax = net * 8%".') })
   .strict();
 
 export const calculate: Tool<z.infer<typeof input>> = {
@@ -114,6 +150,6 @@ export const calculate: Tool<z.infer<typeof input>> = {
   risk: "read_only",
   input,
   async run({ expression }) {
-    return `${expression.trim()} = ${formatNumber(evaluate(expression))}`;
+    return workOut(expression);
   },
 };

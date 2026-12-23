@@ -71,6 +71,15 @@ test("runs tools until the model answers; returns new messages in order", async 
   assert.deepEqual(anthropic.calls[0]?.tools?.map((t) => t.name), ["lookup", "send_email", "update_plan"]);
 });
 
+test("E-1583: the record says why a group of tools could not be loaded, as the model was told", async () => {
+  const grouped = createToolRegistry([lookup, { ...sendEmail, group: "email" }]);
+  const { opts } = setup({ anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [call("t1", "load_tools", { group: "pc" })] }, { reply: "Done." }] }, { tools: grouped });
+  const r = await runTask(opts, history, "find x");
+  assert.equal(r.record.steps[0]!.ok, false);
+  assert.equal(r.record.steps[0]!.output, "No tool group named pc. Groups: email.");
+  assert.equal(r.messages.find((m) => m.role === "tool")!.text, r.record.steps[0]!.output);
+});
+
 test("without an approval channel, consequential tools are denied and the model is told why", async () => {
   const { opts, anthropic, steps } = setup({
     anthropic: [

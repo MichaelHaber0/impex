@@ -11,6 +11,8 @@ import { getWeather } from "../../src/tools/builtin/weather.ts";
 import { processLine, sessionMarkdown, statusReport, startupLine, type CliState } from "../../src/cli/commands.ts";
 import { serveMcp } from "../../src/mcp/server.ts";
 import { testApp } from "./helpers.ts";
+import type { StepRecord } from "../../src/brain/agent.ts";
+import { contradictsCalculator } from "../../src/brain/verifier.ts";
 import type { App } from "../../src/app.ts";
 
 const ctx = (fetch: typeof globalThis.fetch = (async () => new Response("{}")) as typeof globalThis.fetch) => ({ signal: new AbortController().signal, now: Date.now, fetch });
@@ -25,6 +27,34 @@ test("calculate: precedence, powers, percentages, functions and constants", asyn
   assert.equal(formatNumber(0.1 + 0.2), "0.3");
   assert.equal(await calculate.run({ expression: " (1200 * 1.17) / 12 " }, ctx()), "(1200 * 1.17) / 12 = 117");
   assert.equal(calculate.risk, "read_only");
+});
+
+test("E-1582: calculate takes sums the way models write them: with their result, with names, several in one call", async () => {
+  const out = async (expression: string) => String(await calculate.run({ expression }, ctx()));
+  // All six ways of the live run on the owner's PC (2026-12-23), each refused then with "Unexpected "= 310"".
+  assert.equal(await out("250 + 60 = 310"), "250 + 60 = 310");
+  assert.equal(await out("20 * 12.50 + 10 * 6 = 310; 310 * 0.08 = 24.80; 310 + 24.80 = 334.80"), "20 * 12.50 + 10 * 6 = 310\n310 * 0.08 = 24.8\n310 + 24.80 = 334.8");
+  assert.equal(await out("20*12.5 = 250; 10*6 = 60; subtotal = 310; tax = 310*0.08 = 24.80; total = 310+24.80 = 334.80"), "20*12.5 = 250\n10*6 = 60\nsubtotal = 310\ntax = 310*0.08 = 24.8\ntotal = 310+24.80 = 334.8");
+  assert.equal(await out("119.98+84.2+46.8+10+23.5 = 284.48"), "119.98+84.2+46.8+10+23.5 = 284.48");
+  // A result that is wrong is said, never repeated as if it were right; a rounded one is right and the exact one is given.
+  assert.equal(await out("250 + 60 = 300"), "300 is wrong: 250 + 60 = 310");
+  assert.equal(await out("tax = 310 * 8% = $25.80"), "$25.80 is wrong: tax = 310 * 8% = 24.8");
+  assert.equal(await out("100 / 3 = 33.33"), "100 / 3 = 33.3333333333");
+  assert.equal(await out("100 / 3 = 33.34"), "33.34 is wrong: 100 / 3 = 33.3333333333");
+  assert.equal(await out("2 + 2 = 1 + 3"), "2 + 2 = 4");
+  for (const open of ["250 + 60 =", "250 + 60 = ?"]) assert.equal(await out(open), "250 + 60 = 310", open);
+  // A name can be used in the lines after it.
+  assert.equal(await out("net = 20 * 12.5 + 10 * 6\ntax = net * 8%\ntotal = net + tax"), "net = 20 * 12.5 + 10 * 6 = 310\ntax = net * 8% = 24.8\ntotal = net + tax = 334.8");
+  assert.equal(await out("Sales tax = 310 * 0.08"), "Sales tax = 310 * 0.08 = 24.8");
+  // What cannot be worked out is still an error, and says where.
+  for (const [bad, why] of [["250 + 60; 5 * apples", /In "5 \* apples": Unknown name "apples"/], ["2 * x = 10", /Unknown name "x"/], ["total = ", /Expression ended early/], ["=", /Expression ended early/], [";", /Expression ended early/], ["net = 5; net() = 4", /Unexpected/]] as const) {
+    await assert.rejects(async () => out(bad), why, bad);
+  }
+  // The answer check reads the receipt: any of the results may be the one asked for, a different number is not.
+  const step = (output: string): StepRecord => ({ tool: "calculate", input: {}, ok: true, output, latencyMs: 1 });
+  const receipt = step(await out("net = 310; tax = net * 8%; total = net + tax"));
+  assert.deepEqual(["24.80", "334.8", "310", "335"].map((a) => contradictsCalculator(a, [receipt])), [false, false, false, true]);
+  assert.equal(contradictsCalculator("300", [step(await out("250 + 60 = 300"))]), true);
 });
 
 test("calculate: bad input is an error, never evaluated as code", () => {

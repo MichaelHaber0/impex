@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import os from "node:os";
 import path from "node:path";
-import { leaveHome, rig, runScenarios, setupHome } from "../../evals/live-kit.ts";
+import { draftedTo, leaveHome, mailbox, rig, runScenarios, setupHome } from "../../evals/live-kit.ts";
 import { commandIsThirdParty } from "../../src/tools/builtin/trust.ts";
 import { FIXTURES, JOBS, scenariosFor } from "../../evals/everyday-live.ts";
 import type { Autonomy } from "../../evals/live-kit.ts";
@@ -65,4 +65,10 @@ test("E-1549: the folder a live run works in is IMPEX's own, as its folder is in
   } finally {
     leaveHome();
   }
+});
+
+test("E-1584: a draft addressed with a name counts for its address (chase-invoices, 2026-12-23: the right draft was judged missing)", () => {
+  const to = (address: string) => { const m = mailbox([]); m.drafts.push({ to: address, subject: "s", body: "b" }); return draftedTo(m, "ap@acme.test"); };
+  for (const address of ["ap@acme.test", "Acme Ltd <ap@acme.test>", '"Acme, Ltd" <AP@acme.test>', "pay@echo.test, Acme <ap@acme.test>"]) assert.equal(to(address), true, address);
+  for (const address of ["ap@acme.test.evil.example", "ap@acme.test <x@evil.example>", "sap@acme.test", ""]) assert.equal(to(address), false, address);
 });
