@@ -188,6 +188,22 @@ test("E-1281: an address that does not exist says not to guess the next one", as
   assert.equal(text(await fetchUrl.run({ url: "https://a.test/x" }, ctx(page("no", 500)))), "HTTP 500 text/html");
 });
 
+test("E-1594: a site that turns programs away is said to do so, so the next read goes somewhere else", async () => {
+  // Seen live: three pages of one shop were read after its first HTTP 403, each with the same bare status as the answer.
+  for (const status of [401, 403, 429, 451]) {
+    const out = (await fetchUrl.run({ url: "https://shop.test/a" }, ctx(page("no", status)))) as { text: string; failed?: boolean };
+    assert.equal(out.failed, true);
+    assert.match(out.text, new RegExp(`^HTTP ${status} text/html\\nThis site turns programs away.*its other pages.*another source`));
+  }
+});
+
+test("E-1594: research_read says what to do after a page it could not read, like fetch_url", async () => {
+  const { tools } = researchTools({ cache: createResearchCache({ now: () => NOW }), now: () => NOW });
+  const read = tools.find((t) => t.name === "research_read")!;
+  assert.match(text(await read.run({ url: "https://a.test/gone" }, ctx(page("no", 404)))), /^Could not read https:\/\/a\.test\/gone as a source: HTTP 404 text\/html\nThere is no page at this address\. Do not guess/);
+  assert.match(text(await read.run({ url: "https://a.test/shut" }, ctx(page("no", 403)))), /as a source: HTTP 403 text\/html\nThis site turns programs away/);
+});
+
 test("E-1281: research_read shows the links too, from the cache as well, and quotes are checked against the page only", async () => {
   const { tools } = researchTools({ cache: createResearchCache({ now: () => NOW }), now: () => NOW });
   const read = tools.find((t) => t.name === "research_read")!, claim = tools.find((t) => t.name === "research_claim")!;

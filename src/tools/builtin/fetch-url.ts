@@ -203,6 +203,9 @@ export const withoutFragment = (url: string): string => url.replace(/#.*$/s, "")
 /** The line that starts the list of a page's links; everything from it on is not the page's own text. */
 export const LINKS_HEAD = "Links on this page (read one of these instead of guessing an address):";
 const NO_SUCH_PAGE = "There is no page at this address. Do not guess another one: read an address that a search result or a page you read shows, or search again.";
+/** A shop answered three pages in a row with a bare 403 and a fourth was asked for (E-1594). */
+const TURNED_AWAY = "This site turns programs away, most likely on its other pages too: read another source, or give what a search result says and call it that.";
+const NEXT_STEP = new Map([[404, NO_SUCH_PAGE], [410, NO_SUCH_PAGE], ...[401, 403, 429, 451].map((status) => [status, TURNED_AWAY] as const)]);
 
 export const fetchUrl: Tool<z.infer<typeof input>> = {
   name: "fetch_url",
@@ -245,7 +248,8 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
     const head = `HTTP ${res.status} ${type.split(";")[0]}`;
     if (!res.ok) {
       await res.body?.cancel();
-      return { text: res.status === 404 || res.status === 410 ? `${head}\n${NO_SUCH_PAGE}` : head, failed: true };
+      const next = NEXT_STEP.get(res.status);
+      return { text: next ? `${head}\n${next}` : head, failed: true };
     }
     if (!/^(text\/|application\/(json|xml|xhtml\+xml|rss\+xml|atom\+xml|javascript|ld\+json))|unknown/i.test(type)) {
       await res.body?.cancel();

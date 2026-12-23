@@ -78,7 +78,7 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
       if (!page) {
         const out = await fetchUrl.run({ url, maxChars: 20_000 }, ctx);
         const result: ToolOutput = typeof out === "string" ? { text: out } : out;
-        if (result.failed || !result.source) return { text: `Could not read ${url} as a source: ${result.text.split("\n")[0]}`, failed: true };
+        if (result.failed || !result.source) return { text: `Could not read ${url} as a source: ${result.text.trim().slice(0, 600)}`, failed: true };
         const at = result.text.lastIndexOf(`\n\n${LINKS_HEAD}\n`);
         page = {
           url, landed: result.source.url, text: pageBody(result.text), ...(at >= 0 ? { links: result.text.slice(at + 2).trimEnd() } : {}), fetchedAt: now(),
