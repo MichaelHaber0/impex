@@ -67,6 +67,8 @@ export interface Goal {
   audits?: number;
   /** What the last audit refuted. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
   unproven?: string[];
+  /** Audits in a row that could not run at all (no model was free, out of time): they say nothing about the work (E-1439). */
+  auditMisses?: number;
   /** E-374 (ADR-0285): the goal wrote program source; "exercised" once a test or a foreground run showed it working since. */
   program?: "unexercised" | "exercised";
   /** Times its "done" was refused because the program was never exercised (MAX_PROGRAM_REFUSALS, then blocked). */
@@ -205,7 +207,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.paused;
       // A fresh allowance is one of checks too: a goal that ended because they were used up would end the same way at once, whatever
       // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it.
-      if (!wasPausedOnly) for (const used of ["audits", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
+      if (!wasPausedOnly) for (const used of ["audits", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
       Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });
       goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();

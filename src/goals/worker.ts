@@ -203,6 +203,9 @@ export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan" | "in
   return { state: reply.status === "done" && !planOpen && reply.plan && ran ? "done" : "continue", report };
 }
 
+/** How often "done" waits for an audit that could not run: then the goal ends, and the message says nobody else checked it. */
+export const MAX_AUDIT_MISSES = 4;
+
 export interface GoalRunOptions {
   signal: AbortSignal;
   approve?: (goal: Goal, req: ApprovalRequest, sessionId: string) => Promise<boolean>;
@@ -215,26 +218,44 @@ export interface GoalRunOptions {
   now?: () => number;
 }
 
+/** What an independent audit came to: the ticks it refuted (none: it found nothing wrong), or why it says nothing (E-1439). */
+type Audit = { refuted: string[] } | { missed: string; tooLittle?: true; retryAfterMs?: number };
+const AUDIT_LIMIT_MIN = 30;
+
 /**
  * The independent audit of a "done" claim (acceptance.ts): a fresh session that tries to refute the ticks with tools. It can
- * only reopen items. An audit that fails to run, or that looked at fewer than three things, reopens nothing.
+ * only reopen items. An audit that fails to run, or that looked at fewer than three things, is no audit: it says why.
  */
-async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSignal): Promise<string[] | undefined> {
+async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSignal): Promise<Audit> {
   const limit = new AbortController();
-  const timer = setTimeout(() => limit.abort(), 30 * 60_000);
+  const timer = setTimeout(() => limit.abort(), AUDIT_LIMIT_MIN * 60_000);
   timer.unref?.();
   try {
     const session = app.orchestrator.createSession();
     const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"` });
     const looked = (r.steps ?? []).filter((x) => x.ok && !x.denied).length;
-    if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return undefined; }
-    return parseAudit(r.text);
+    if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return { missed: "it looked at too little to count", tooLittle: true }; }
+    return { refuted: parseAudit(r.text) };
   } catch (e) {
     app.logger.warn("goal_audit_failed", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
-    return undefined;
+    if (limit.signal.aborted) return { missed: `it took longer than ${AUDIT_LIMIT_MIN} minutes` };
+    if (passing(e)) return { missed: "no model was available for it", retryAfterMs: (e as ModelError).retryAfterMs ?? Infinity };
+    return { missed: "it ended with an error" };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Michael's emergency stop (ADR-0200), and a goal he cancels (E-820) or pauses (ADR-0241): work for the goal stops at once. The
+ * store tells us about the goal; the emergency stop is looked at every few seconds.
+ */
+function stopsOf(app: App, id: string, pollMs = 2_000): { signal: AbortSignal; end: () => void } {
+  const stopper = new AbortController();
+  const poll = setInterval(() => { if (app.halt?.refusal("background") || app.goals.get(id)?.status === "cancelled") stopper.abort(); }, pollMs);
+  poll.unref?.();
+  const unwatch = app.goals.watch(id, (g) => { if (g.status !== "active" || g.paused) stopper.abort(); });
+  return { signal: stopper.signal, end: () => { clearInterval(poll); unwatch(); } };
 }
 
 const clipEnd = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : s);
@@ -310,17 +331,17 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const roundLimitMs = opts.roundLimitMs ?? app.config.goals.sessionMs;
   const timer = setTimeout(() => limit.abort(), roundLimitMs);
   timer.unref?.();
-  // Michael's emergency stop (ADR-0200) and a cancelled goal (E-820): checked every few seconds while the session works;
-  // the stop cuts the session off and the goal carries it on once he resumes; a cancelled goal's session simply ends.
-  const stopper = new AbortController();
-  const haltPoll = setInterval(() => { if (app.halt?.refusal("background") || app.goals.get(goal.id)?.status === "cancelled") stopper.abort(); }, opts.haltPollMs ?? 2_000);
-  haltPoll.unref?.();
-  // Cancelled or paused by Michael while it works: the session stops at once (no polling: the store tells us), and what already
-  // ran stays in the conversation so a resume carries it on without repeating it (ADR-0241).
+  // His emergency stop cuts the session off and the goal carries it on once he resumes; a cancelled goal's session simply ends. What
+  // already ran stays in the conversation, so a resume carries it on without repeating it (ADR-0241).
+  const stops = stopsOf(app, goal.id, opts.haltPollMs);
   let phase: Phase = startPhase;
   let failedCheck = false;
-  const unwatch = app.goals.watch(goal.id, (g) => { if (g.status !== "active" || g.paused) stopper.abort(); });
-  const signal = AbortSignal.any([opts.signal, limit.signal, stopper.signal]);
+  const signal = AbortSignal.any([opts.signal, limit.signal, stops.signal]);
+  /** Shut down or stopped by him: carried on at the next start or once he resumes, at once (a clean stop is not a crash). */
+  const cutOffHere = () => {
+    const stillActive = app.goals.get(goal.id)?.status === "active";
+    app.goals.update(goal.id, { running: undefined, ...(stillActive ? { cutOff: { round, at: at(0), reason: "stopped" as const }, nextRunAt: at(0) } : {}) });
+  };
   let reply: Reply;
   try {
     reply = await withLogContext({ goal: goal.id, round }, () => app.orchestrator.handle(session, cut ? resumePrompt(goal, cut.reason, there) : goalPrompt(goal, there), {
@@ -342,15 +363,10 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   } catch (e) {
     name();
     const stillActive = app.goals.get(goal.id)?.status === "active";
-    // Shutting down: the goal carries this session on at the next start, at once (a clean stop is not a crash).
-    if (opts.signal.aborted) {
-      app.goals.update(goal.id, { running: undefined, ...(stillActive ? { cutOff: { round, at: at(0), reason: "stopped" as const }, nextRunAt: at(0) } : {}) });
-      return;
-    }
-    if (stopper.signal.aborted) {
+    if (opts.signal.aborted) return cutOffHere();
+    if (stops.signal.aborted) {
       app.logger.warn("goal_round_halted", { goal: goal.id, round });
-      app.goals.update(goal.id, { running: undefined, ...(stillActive ? { cutOff: { round, at: at(0), reason: "stopped" as const }, nextRunAt: at(0) } : {}) });
-      return;
+      return cutOffHere();
     }
     if (limit.signal.aborted) {
       // Ran too long: stopped here and carried on later, like a passing fault; a goal that always hangs stops. A session
@@ -411,8 +427,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     return;
   } finally {
     clearTimeout(timer);
-    clearInterval(haltPoll);
-    unwatch();
+    stops.end();
   }
   // The session finished: whatever was cut off before is settled.
   const settled = { running: undefined, cutOff: undefined, interrupted: 0, faultSince: undefined, modelWaits: undefined };
@@ -444,6 +459,14 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   } else if (out.why) refusal = `\n\nYour "GOAL: done" does not count yet: ${out.why}.`;
   let audits = app.goals.get(goal.id)?.audits ?? 0;
   let unproven = app.goals.get(goal.id)?.unproven;
+  // E-1439: audits in a row that could not run; whether "done" waits for one, for how long, and what he is told if it ends without.
+  let misses = app.goals.get(goal.id)?.auditMisses ?? 0;
+  let awaitsAudit = false, waitMs: number | undefined, unchecked = "";
+  const notProven = (list: string[]) => {
+    refusal = `\n\nNot verified: the independent audit refuted ${list.length} claim(s) and no audit has cleared them since: ${list.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}.`;
+    out = { ...out, state: "blocked", needs: `Work sessions finished, but ${list.length} claim(s) the independent audit refuted were ticked again without a passing audit (${list.slice(0, 4).map((t) => t.slice(0, 60)).join("; ")}). They are not proven.` };
+    app.logger.info("goal_done_unproven", { goal: goal.id, round, unproven: list.length });
+  };
   const nowRecord = recordOf(app, { ...goal, ...record }, session.messages);
   const places = placesOf(app, nowRecord.did);
   // E-374 (ADR-0285): a goal that wrote program source is not done until a test or a foreground run showed the program working
@@ -471,46 +494,62 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       refusal = `\n\nYour "GOAL: done" was refused. ${verdict.reason}`;
       app.logger.info("goal_done_refused", { goal: goal.id, round });
       out = { ...out, state: "continue" };
-    } else if (verdict.checklists?.length && (app.goals.get(goal.id)?.audits ?? 0) >= MAX_AUDITS && app.goals.get(goal.id)?.unproven?.length) {
+    } else if (verdict.checklists?.length && audits >= MAX_AUDITS) {
       // Run 4: two audits refuted the ticks, the author re-ticked them, the audits ran out and "done" went through with
       // boss fights, gamepad and lighting still missing from the source. No third judge: the outcome says so instead.
-      const list = app.goals.get(goal.id)!.unproven!;
-      unproven = list;
-      refusal = `\n\nNot verified: the independent audit refuted ${list.length} claim(s) and no audit has cleared them since: ${list.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}.`;
-      out = { ...out, state: "blocked", needs: `Work sessions finished, but ${list.length} claim(s) the independent audit refuted were ticked again without a passing audit (${list.slice(0, 4).map((t) => t.slice(0, 60)).join("; ")}). They are not proven.` };
-      app.logger.info("goal_done_unproven", { goal: goal.id, round, unproven: list.length });
-    } else if (verdict.checklists?.length && (app.goals.get(goal.id)?.audits ?? 0) < MAX_AUDITS) {
+      if (unproven?.length) notProven(unproven);
+    } else if (verdict.checklists?.length) {
       // Every box is ticked and the checklist covers the brief: now someone who did not do the work tries to refute the ticks.
       const files = verdict.checklists.map((f) => places.locate(f) ?? f);
-      audits += 1;
       const named = files.map((f) => { const at = inWorkspaceOf(f, places.workspaces); return at ? `${at.rel} in the workspace ${at.ws.id} (workspace_read)` : f; });
-      const failed = await runAudit(app, goal, named, opts.signal);
-      if (failed) unproven = failed; // an audit that proved nothing neither clears nor adds
-      if (failed?.length) {
-        for (const f of files) {
-          const text = places.read(f);
-          if (text === undefined) continue;
-          const r = reopen(text, failed);
-          const at = inWorkspaceOf(f, places.workspaces);
-          if (r.reopened) { try { if (at) at.ws.write(at.rel, r.text); else fs.writeFileSync(f, r.text); } catch { /* read-only: the notes still carry it */ } }
+      const stops = stopsOf(app, goal.id, opts.haltPollMs);
+      const audit = await runAudit(app, goal, named, AbortSignal.any([opts.signal, stops.signal])).finally(stops.end);
+      // Stopped while it ran: the session is not over before its check is, so it is carried on like any other that was cut off.
+      if (opts.signal.aborted || stops.signal.aborted) return cutOffHere();
+      if ("missed" in audit) {
+        // It says nothing about the work, so it is none of the two and clears nothing. Most often every free model has just reached
+        // its limit: "done" waits for a check that ran, a few times. One that looked at too little is only made again for a claim
+        // that an earlier one refuted.
+        misses += 1;
+        awaitsAudit = (!audit.tooLittle || Boolean(unproven?.length)) && misses < MAX_AUDIT_MISSES && rounds < goal.maxRounds;
+        app.logger.info("goal_audit_missed", { goal: goal.id, round, inRow: misses, waits: awaitsAudit });
+        if (awaitsAudit) {
+          if (audit.retryAfterMs !== undefined) waitMs = Math.min(Math.max(audit.retryAfterMs + 5_000, 60_000), errorWaitMs(misses));
+          refusal = `\n\nYour "GOAL: done" waits: the independent check of your ticks could not run (${audit.missed}). That is no fault of the work. Look at the finished files once more with a tool and say "GOAL: done" again; change nothing that is right.`;
+          out = { ...out, state: "continue" };
+        } else if (unproven?.length) notProven(unproven);
+        else unchecked = `Not checked independently: the final check could not be made (${audit.missed}), so only the work sessions themselves checked this.`;
+      } else {
+        const failed = audit.refuted;
+        audits += 1;
+        misses = 0;
+        unproven = failed;
+        if (failed.length) {
+          for (const f of files) {
+            const text = places.read(f);
+            if (text === undefined) continue;
+            const r = reopen(text, failed);
+            const at = inWorkspaceOf(f, places.workspaces);
+            if (r.reopened) { try { if (at) at.ws.write(at.rel, r.text); else fs.writeFileSync(f, r.text); } catch { /* read-only: the notes still carry it */ } }
+          }
+          refusal = `\n\nThe independent audit refuted ${failed.length} of your ticks and they were reopened: ${failed.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}${failed.length > 6 ? "; ..." : ""}. Fix each one for real, check it with a tool, tick it again.`;
+          app.logger.info("goal_done_audit_failed", { goal: goal.id, round, failed: failed.length });
+          out = { ...out, state: "continue" };
         }
-        refusal = `\n\nThe independent audit refuted ${failed.length} of your ticks and they were reopened: ${failed.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}${failed.length > 6 ? "; ..." : ""}. Fix each one for real, check it with a tool, tick it again.`;
-        app.logger.info("goal_done_audit_failed", { goal: goal.id, round, failed: failed.length });
-        out = { ...out, state: "continue" };
       }
     }
   }
   // The same "done" refused again and again while nothing changes: another session will not settle it (E-1427). It ends as
   // blocked, with the reason, instead of using up its sessions and the free models' allowance.
   const changedNow = steps.some((s) => s.ok && !s.denied && s.risk !== undefined && s.risk !== "read_only");
-  const refusals = refusal && out.state === "continue" ? (changedNow ? 1 : (goal.refusals ?? 0) + 1) : 0;
+  const refusals = awaitsAudit ? goal.refusals ?? 0 : refusal && out.state === "continue" ? (changedNow ? 1 : (goal.refusals ?? 0) + 1) : 0;
   if (refusals >= MAX_REFUSALS) {
     out = { ...out, state: "blocked", needs: `My last ${refusals} work sessions changed nothing, and my own check still does not accept the result: ${reply.refused ?? out.why ?? refusal.replace(/^\s*Your "GOAL: done" was refused\. /, "")}` };
     app.logger.info("goal_done_not_accepted", { goal: goal.id, round, refusals });
   }
   const plan = carriedRequirements(reply.plan) ?? goal.plan;
   const base = {
-    ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, ...(program ? { program } : {}), programRefusals, refusals,
+    ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, auditMisses: misses || undefined, ...(program ? { program } : {}), programRefusals, refusals,
     ...nowRecord, ...(plan ? { plan } : {}),
     notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES),
   };
@@ -523,7 +562,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       app.logger.warn("goal_handover_failed", { goal: goal.id, detail: app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 200) });
       handed.note = `I could not attach the files. They are in the project ${places.workspaces.map((w) => `"${w.meta.title}"`).join(", ")}; ask me for them.`;
     }
-    const report = [out.report || "Done.", handed.note].filter(Boolean).join("\n\n");
+    const report = [out.report || "Done.", unchecked, handed.note].filter(Boolean).join("\n\n");
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
     const told = tell(`Goal finished: ${goal.title}`, report, session.id, [...new Set([...filesIn(out.report ?? ""), ...handed.files])], { category: "mission", priority: "normal" });
     app.goals.update(goal.id, { ...base, notes: clipEnd(report, MAX_NOTES), did: undefined, read: undefined, plan: undefined, status: "done" }); // finished: its record is the conversation
@@ -547,7 +586,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const last = goal.pingedAt ?? goal.startedAt ?? goal.createdAt;
     const due = now() - Date.parse(last) >= app.config.goals.pingMs;
     const ping = due ? { pingedAt: new Date(now()).toISOString() } : {};
-    app.goals.update(goal.id, { ...base, ...ping, nextRunAt: at(opts.restMs ?? 20_000) });
+    app.goals.update(goal.id, { ...base, ...ping, nextRunAt: at(waitMs ?? opts.restMs ?? 20_000) });
     if (due) await tell(`Still on it: ${goal.title}`, goalPing(goal.title, rounds, goal.maxRounds, out.report), session.id, [], { category: "progress", priority: "low" });
   }
 }

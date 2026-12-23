@@ -72,7 +72,8 @@ test("with every box ticked the same 'GOAL: done' is accepted", async () => {
   const dir = tmp();
   const doc = path.join(dir, "design.md");
   fs.writeFileSync(doc, "## Acceptance\n- [x] soak test\n");
-  const { app } = testApp({ gemini: [calc, { reply: "Finished.\nGOAL: done" }] });
+  // Its audit is part of the script since E-1439: before, the script ran out there and an audit that failed counted as passed.
+  const { app } = testApp({ gemini: [calc, { reply: "Finished.\nGOAL: done" }, toolCall("1"), toolCall("2"), toolCall("3"), { reply: "AUDIT: 0 failed of 1" }] });
   const goal = app.goals.add({ title: "Ship it", objective: "Build a small program and ship it", maxRounds: 3 });
   app.goals.update(goal.id, { docs: [doc] });
   await runGoalRound(app, app.goals.get(goal.id)!, { signal, restMs: 0 });
