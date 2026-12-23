@@ -1,7 +1,8 @@
-// A headless Chrome for checking a site (ADR-0246): its own throwaway profile, no saved sign-ins, and a network that
-// resolves nothing except this computer (`--host-resolver-rules`): a page under test cannot reach the internet or the
-// local network, and what it tries to fetch from elsewhere is recorded as "external", not loaded. Started on demand,
-// closed when the check ends. IMPEX's keys are not in its environment.
+// A headless Chrome for checking a site (ADR-0246): its own throwaway profile, no saved sign-ins, and a network that ends
+// at the preview: a page under test cannot reach the internet, the local network or another program of this computer, and
+// what it tries to fetch from elsewhere is recorded as "external", not loaded. Three fences: the page's requests are
+// answered here (`Fetch.requestPaused`), names do not resolve, and everything but the preview's port goes to a proxy that
+// does not exist (E-1401). Started on demand, closed when the check ends. IMPEX's keys are not in its environment.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -75,6 +76,8 @@ const BOX_GUARD = `(() => { const later = window.setTimeout.bind(window); let n 
 
 /** How long a browser may take to send out the first request of a load, on top of the page's own time limit (E-1393). */
 const BROWSER_START_MS = 60_000;
+/** Port 1 of this computer, where no program listens. */
+const NOBODY = "127.0.0.1:1";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class SiteBrowser {
@@ -96,7 +99,11 @@ export class SiteBrowser {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-site-check-"));
     const args = [
       "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
-      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost", "--no-proxy-server",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost",
+      // A WebSocket, a worker, a prerendered page and WebRTC do not pass the page's request filter (E-1401): everything but the
+      // preview goes to a proxy that does not exist, and nothing goes around it.
+      `--proxy-server=${NOBODY}`, `--proxy-bypass-list=${["<-loopback>", ...(o.ports ?? []).flatMap((p) => [`127.0.0.1:${p}`, `localhost:${p}`])].join(";")}`,
+      "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", // the second is its name in older versions
       "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
       "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication", "--force-device-scale-factor=1",
       "--js-flags=--max-old-space-size=384", "--mute-audio", "--password-store=basic", "--hide-scrollbars",
@@ -296,7 +303,7 @@ export class PageSession {
         this.inflight.delete(p.requestId);
         const url = this.urls.get(p.requestId) ?? "";
         if (p.canceled || p.errorText === "net::ERR_ABORTED") break;
-        if (this.refused.has(url) || (/ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED/.test(String(p.errorText)) && !this.sameOrigin(url))) break; // another site: recorded as external
+        if (this.refused.has(url) || (/ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_PROXY_CONNECTION_FAILED/.test(String(p.errorText)) && !this.sameOrigin(url))) break; // another site: recorded as external
         if (/^https?:/i.test(url) && cap.failed.length < 40) cap.failed.push({ url: this.rel(url), why: String(p.errorText ?? "failed"), type: this.types.get(p.requestId) ?? "" });
         break;
       }
@@ -308,8 +315,14 @@ export class PageSession {
         break;
       }
       case "Log.entryAdded": {
-        const e = p.entry ?? {};
-        if (e.level === "error") { if (!/Failed to load resource.*ERR_NAME_NOT_RESOLVED/i.test(String(e.text)) && !(/Failed to load resource/i.test(String(e.text)) && this.refused.has(String(e.url)))) addUnique(cap.errors, `${e.source ?? "browser"}: ${e.text}${e.url ? ` (${this.rel(String(e.url))})` : ""}`); }
+        const e = p.entry ?? {}, live = /^WebSocket connection to '([^']{1,300})' failed: .*ERR_(?:PROXY_CONNECTION_FAILED|NAME_NOT_RESOLVED)/.exec(String(e.text))?.[1];
+        if (live && URL.canParse(live)) { // this browser's fence, not an error of the page
+          const { host } = new URL(live);
+          if (!cap.external.includes(host) && cap.external.length < 20) cap.external.push(host);
+          this.fence(live, "WebSocket");
+          break;
+        }
+        if (e.level === "error") { if (!/Failed to load resource.*ERR_(?:NAME_NOT_RESOLVED|PROXY_CONNECTION_FAILED)/i.test(String(e.text)) && !(/Failed to load resource/i.test(String(e.text)) && this.refused.has(String(e.url)))) addUnique(cap.errors, `${e.source ?? "browser"}: ${e.text}${e.url ? ` (${this.rel(String(e.url))})` : ""}`); }
         else if (e.level === "warning") addUnique(cap.warnings, `${e.source ?? "browser"}: ${e.text}`);
         break;
       }
