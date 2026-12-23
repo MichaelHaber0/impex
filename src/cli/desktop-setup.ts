@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import { isEntryPoint } from "../shared/entry.ts";
-import { disableImpexAutostart, impexShortcut, runShell, shortcutScript as shortcutScriptFor, type Shortcut } from "../setup/autostart.ts";
+import { disableImpexAutostart, enableImpexAutostart, impexShortcut, runShell, shortcutScript as shortcutScriptFor, type Shortcut } from "../setup/autostart.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const envFile = path.join(root, ".env");
@@ -46,7 +46,7 @@ if (isEntryPoint(import.meta.url)) {
     console.log(`Start menu: ${await ps(shortcutScript("Programs"))}`);
     // Already starting with Windows: the shortcut there now starts the desktop app too.
     if (!process.argv.includes("--no-autostart") && (await ps("Test-Path (Join-Path ([Environment]::GetFolderPath('Startup')) 'IMPEX.lnk')")) === "True" && !process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await ps(shortcutScript("Startup"))}`);
-    if (process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await ps(shortcutScript("Startup"))}`);
+    if (process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await enableImpexAutostart()}`);
     if (process.argv.includes("--no-autostart")) {
       await disableImpexAutostart();
       console.log("IMPEX no longer starts with Windows.");
