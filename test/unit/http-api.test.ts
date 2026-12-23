@@ -257,6 +257,7 @@ test("overview and manage: Michael's own changes from the window need no model a
   assert.equal(o.skills.length, 40);
   assert.ok(o.catalog.some((c: { id: string }) => c.id === "higgsfield"));
   assert.ok(o.groups.some((g: { name: string }) => g.name === "connections"));
+  assert.deepEqual(o.folders, { workspace: path.resolve("workspace"), data: path.resolve(app.config.dataDir) }); // E-1024
 
   // a preset schedule: switched on once, with its next run at the hour asked for
   const on = await post("/v1/manage", { kind: "schedule", action: "add", preset: "morning-briefing", hour: 7 });

@@ -333,6 +333,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       catalog: [{ ...GOOGLE_CONNECTOR, open: false }, ...CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open), keySetup: Boolean(c.keySetup), url: c.url }))],
       tools: app.customTools?.list() ?? [],
       groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
+      folders: { workspace: path.resolve("workspace"), data: path.resolve(app.config.dataDir) }, // where a goal's file and the notification history are (E-1024)
       tasks: app.recentTasks(25).map((t) => ({ id: t.id, session: t.sessionId, objective: t.objective.slice(0, 200), status: t.status, at: t.startedAt, steps: t.steps.length, costUsd: t.costUsd, unfinished: isUnfinished(t) })),
     };
   }

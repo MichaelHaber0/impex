@@ -159,8 +159,11 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
         // The goal works in its own sessions; wait until it is done, failed, cancelled or blocked (it then needs the owner), or the time is up.
         const deadline = Date.now() + limitMs;
         let goal: GoalView | undefined;
+        // The running IMPEX says where it keeps things: on a server it runs in a release folder, not in this one (E-1024).
+        let folders = { workspace: path.join(root, "workspace"), data: config.dataDir };
         while (Date.now() < deadline) {
-          const o = await fetch(`${base}/v1/overview`, { headers, signal: AbortSignal.timeout(30_000) }).then((r) => r.json()).catch(() => undefined) as { goals?: GoalView[] } | undefined;
+          const o = await fetch(`${base}/v1/overview`, { headers, signal: AbortSignal.timeout(30_000) }).then((r) => r.json()).catch(() => undefined) as { goals?: GoalView[]; folders?: Partial<typeof folders> } | undefined;
+          folders = { ...folders, ...(typeof o?.folders?.workspace === "string" ? { workspace: o.folders.workspace } : {}), ...(typeof o?.folders?.data === "string" ? { data: o.folders.data } : {}) };
           goal = o?.goals?.find((g) => g.id === id);
           if (goal && goal.status !== "active") break;
           await new Promise((r) => setTimeout(r, deps.pollMs ?? 10_000));
@@ -173,9 +176,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
         // The courier writes its history a moment after the goal ends.
         await new Promise((r) => setTimeout(r, deps.settleMs ?? 15_000));
         let entries: NoteEntry[] = [];
-        try { entries = (JSON.parse(fs.readFileSync(path.join(config.dataDir, "notify-history.json"), "utf8")) as { entries?: NoteEntry[] }).entries ?? []; } catch { /* no history: reported below */ }
-        const hit = findFile(file, [config.dataDir, root]);
-        return assessNotification(goal, entries, { found: Boolean(hit), ...(hit ? { where: path.relative(root, hit).startsWith("..") ? "outside the IMPEX folder" : path.relative(root, hit) } : {}) });
+        try { entries = (JSON.parse(fs.readFileSync(path.join(folders.data, "notify-history.json"), "utf8")) as { entries?: NoteEntry[] }).entries ?? []; } catch { /* no history: reported below */ }
+        const hit = findFile(file, [folders.data, folders.workspace, root]);
+        const within = (dir: string) => { const r = path.relative(dir, hit!); return r && !r.startsWith("..") && !path.isAbsolute(r) ? r : undefined; };
+        return assessNotification(goal, entries, { found: Boolean(hit), ...(hit ? { where: within(root) ?? within(path.dirname(folders.workspace)) ?? "outside the IMPEX folder" } : {}) });
       },
     },
   };
