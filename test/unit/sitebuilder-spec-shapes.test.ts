@@ -68,10 +68,10 @@ test("E-1403: the band at the top of a page is its hero, with its picture", () =
 });
 
 test("E-1403: details the owner has yet to give are examples, the owner's own are theirs whatever the source says", () => {
-  const phone = "+1 503 246 8812", source = (word: string | undefined, said = NAMED) => read([{ type: "text", body: "Hi." }], { contact: { phone, ...(word ? { source: word } : {}) } }, said).spec.contact!.source;
+  const phone = "+44 20 7946 0812", source = (word: string | undefined, said = NAMED) => read([{ type: "text", body: "Hi." }], { contact: { phone, ...(word ? { source: word } : {}) } }, said).spec.contact!.source;
   for (const w of ["not provided by the owner", "to be provided by the owner", "owner has not given it yet", "awaiting the owner", "unknown", "needs confirmation from the client", "the owner should replace it"]) assert.equal(source(w), "sample", w);
   for (const w of ["client", "provided by the owner", "given in the request", "user"]) assert.equal(source(w), "owner", w);
-  for (const w of ["sample", "made up", undefined, "research"]) assert.equal(source(w, `${NAMED} Phone (503) 246-8812.`), "owner", `the number stands in their words, marked ${w}`);
+  for (const w of ["sample", "made up", undefined, "research"]) assert.equal(source(w, `${NAMED} Phone (020) 7946-0812.`), "owner", `the number stands in their words, marked ${w}`);
 });
 
 test("E-1403: a section somebody marked as made up is shown as an example, whatever the mark is called", () => {
@@ -94,7 +94,7 @@ test("E-1403: a design in words is read for all it says, and a \"not\" is a not"
 });
 
 test("E-1403: valid parts keep their place", () => {
-  const main = { label: "Mail us", href: "mailto:info@casalumbre.test" }, more = { label: "Call", href: "tel:+15032468812" };
+  const main = { label: "Mail us", href: "mailto:info@casalumbre.test" }, more = { label: "Call", href: "tel:+44-20-7946-0812" };
   assert.deepEqual(one({ type: "cta", title: "Dinner?", actions: [more], action: main }).section, { type: "cta", title: "Dinner?", actions: [more], action: main });
   assert.deepEqual(one({ type: "text", title: "Fire", intro: "All of it over oak.", body: "Two friends opened it." }).section, { type: "text", title: "Fire", intro: "All of it over oak.", body: "Two friends opened it." });
 });
@@ -105,8 +105,8 @@ test("E-1403: nothing is lost without a word: a plan's highlight, a currency bes
   assert.deepEqual(one({ type: "pricing", plans: [{ name: "Team", price: "12", badge: "Most popular", features: ["a"] }] }).section.plans, [{ name: "Team", price: "12", featured: true, features: ["a"] }]);
   const prices = one({ type: "list", title: "Bread", items: [{ name: "Loaf", price: "from 15", currency: "EUR" }, { name: "Roll", price: "15-20", currency: "USD" }, { name: "Bun", price: "\u20ac3", currency: "EUR" }, { name: "Cake", price: "ab 30", currency: "NOK" }] }).section.items.map((i: Obj) => i.price);
   assert.deepEqual(prices, ["from \u20ac15", "$15-20", "\u20ac3", "ab 30 NOK"]);
-  const top = read([{ type: "contact", title: "Write" }], { email: "info@casalumbre.test", phone: "+1 503 246 8812", address: { street: "48 Alder Row", city: "Portland" }, openingHours: { Mon: "9-17" } }, `${NAMED} info@casalumbre.test, +1 503 246 8812, 48 Alder Row, Portland, Mon 9-17`).spec.contact;
-  assert.deepEqual(top, { email: "info@casalumbre.test", phone: "+1 503 246 8812", address: "48 Alder Row, Portland", hours: ["Mon: 9-17"], source: "owner" });
+  const top = read([{ type: "contact", title: "Write" }], { email: "info@casalumbre.test", phone: "+44 20 7946 0812", address: { street: "48 Alder Row", city: "Portland" }, openingHours: { Mon: "9-17" } }, `${NAMED} info@casalumbre.test, +44 20 7946 0812, 48 Alder Row, Portland, Mon 9-17`).spec.contact;
+  assert.deepEqual(top, { email: "info@casalumbre.test", phone: "+44 20 7946 0812", address: "48 Alder Row, Portland", hours: ["Mon: 9-17"], source: "owner" });
 });
 
 test("E-1403: a form is read the way form services and frameworks write it", () => {
@@ -170,17 +170,17 @@ test("E-1403: of contact details half given and half made up, the owner's own st
   const said = "A site for Casa Lumbre at 48 Alder Row, Portland. Write to info@casalumbre.test, we open Mon to Fri 9 to 5.";
   const contact = (c: Obj, words = said) => { const r = readSpec({ name: "Casa Lumbre", contact: c, pages: [{ slug: "", title: "Home", sections: [{ type: "contact", title: "Write to us" }] }] }, words); return { k: r.spec!.contact, notes: r.notes.join("\n"), sample: r.spec!.kind === "site" && r.spec!.pages[0]!.sections[0]!.sample === true }; };
   for (const source of [{ source: "sample" }, {}]) {
-    const r = contact({ email: "info@casalumbre.test", phone: "+1 503 246 8812", address: "48 Alder Row, Portland, OR 97204", hours: ["Mon-Fri 9-17", "Sat 10-14", "Sun closed"], ...source });
+    const r = contact({ email: "info@casalumbre.test", phone: "+44 20 7946 0812", address: "48 Alder Row, Portland, OR 97204", hours: ["Mon-Fri 9-17", "Sat 10-14", "Sun closed"], ...source });
     assert.deepEqual(r.k, { email: "info@casalumbre.test", address: "48 Alder Row, Portland, OR 97204", hours: ["Mon-Fri 9-17", "Sun closed"], source: "owner" });
-    assert.match(r.notes, /"\+1 503 246 8812".*"Sat 10-14".*left out/);
+    assert.match(r.notes, /"\+44 20 7946 0812".*"Sat 10-14".*left out/);
     assert.equal(r.sample, false, "the form reaches the owner");
   }
   // Nothing of theirs, or only their hours: an example stays an example, a real address without a source stays the model's to settle.
-  const sample = { email: "hello@example.com", phone: "+1 503 246 8812", hours: ["Mon-Fri 9-17"], source: "sample" };
+  const sample = { email: "hello@example.com", phone: "+44 20 7946 0812", hours: ["Mon-Fri 9-17"], source: "sample" };
   assert.deepEqual(contact(sample, "A site for a restaurant, open Mon to Fri 9 to 5").k, sample);
-  assert.deepEqual(contact({ email: "book@casalumbre.com", phone: "+1 503 246 8812" }, "A site for Casa Lumbre").k, { email: "book@casalumbre.com", phone: "+1 503 246 8812" });
+  assert.deepEqual(contact({ email: "book@casalumbre.com", phone: "+44 20 7946 0812" }, "A site for Casa Lumbre").k, { email: "book@casalumbre.com", phone: "+44 20 7946 0812" });
   // What the model says was read on a page, or came from the owner, keeps that source: the facts nobody gave are listed at the build.
-  assert.equal(contact({ email: "info@casalumbre.test", phone: "+1 503 246 8812", source: "owner" }).k!.phone, "+1 503 246 8812");
+  assert.equal(contact({ email: "info@casalumbre.test", phone: "+44 20 7946 0812", source: "owner" }).k!.phone, "+44 20 7946 0812");
 });
 
 test("E-1403: a run of blanks takes no time and no room, wherever it stands", () => {

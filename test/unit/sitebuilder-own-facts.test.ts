@@ -51,8 +51,8 @@ test("E-1414: a fact is listed wherever it stands: in any text, in the tagline, 
   assert.match(listed({ type: "hero", eyebrow: "Est. 2009", title: "Dinners" }), /2009/);
   assert.match(listed(body("In 2009, two friends opened a tiny grill on the corner.")), /2009/);
   assert.match(listed({ type: "hero", title: "Dinners", text: "Trusted by over 12,000 guests, with 25 years of experience and 4.9 stars from 830 reviews." }), /12,000 guests[^]*25 years[^]*4\.9 stars[^]*830 reviews/);
-  assert.match(listed({ type: "info", title: "Visit", groups: [{ label: "Address", lines: ["48 Alder Row, Portland, OR 97209"] }, { label: "Hours", lines: ["Tue-Sun 17:00-22:00"] }, { label: "Phone", lines: ["+1 503 246 8812"] }] }), /48 Alder Row, Portland, OR 97209[^]*Tue-Sun 17:00-22:00[^]*\+1 503 246 8812/);
-  assert.equal(listed(body("Call us on +1 503 246 8812 or write to lucia@lumbre-events.test for a table.")), "Home (+1 503 246 8812, lucia@lumbre-events.test)");
+  assert.match(listed({ type: "info", title: "Visit", groups: [{ label: "Address", lines: ["48 Alder Row, Portland, OR 97209"] }, { label: "Hours", lines: ["Tue-Sun 17:00-22:00"] }, { label: "Phone", lines: ["+44 20 7946 0812"] }] }), /48 Alder Row, Portland, OR 97209[^]*Tue-Sun 17:00-22:00[^]*\+44 20 7946 0812/);
+  assert.equal(listed(body("Call us on +44 20 7946 0812 or write to lucia@lumbre-events.test for a table.")), "Home (+44 20 7946 0812, lucia@lumbre-events.test)");
   assert.equal(listed(body("The kitchen seats 48 or more, and the terrace another 30 on warm evenings.")), "Home (kitchen seats 48, terrace another 30)", "the words beside a number that say what it counts");
   assert.match(listed({ type: "list", title: "Menu", items: [{ name: "Leeks", price: "9" }] }), /Leeks 9/);
   assert.match(listed({ type: "features", items: [{ title: "Licensed and insured", text: "Fully insured to 2 million." }, { title: "24/7", text: "Always open." }] }), /Licensed and insured[^]*2 million[^]*24\/7/);
@@ -78,7 +78,7 @@ test("E-1414: what the owner did say is not listed, in whatever way it is writte
   same("Open Mon to Fri 9 to 5, Saturday 10-2.", { type: "info", groups: [{ label: "Hours", lines: ["Mon-Fri 9-17", "Mon-Fri: 09 – 17", "Mon-Fri 9:00-17:00", "Saturday 10 until 14", "Sat 10-2"] }] });
   same("Open Mon to Fri 9 to 5, Saturday 10-2.", body("Come by: we are open Mon-Fri 9-17 and Saturday 10-14."));
   same("Open from 9 to 17.", { type: "info", groups: [{ label: "Hours", lines: ["Mon-Fri 09:00-17:00"] }] });
-  same("Call us at (503) 246-8812.", body("Call +1 503-246-8812 or 503.246.8812 today."));
+  same("Call us at (020) 7946-0812.", body("Call +44 20-7946-0812 or 020.7946.0812 today."));
   same("Phone 020 7946 1958", body("Call +44 20 7946 1958."));
   same("Phone +44 20 7946 1958", body("Call 020 7946 1958."));
   same("We had 5k guests last year.", body("More than 5,000 guests came last year."));
@@ -104,8 +104,8 @@ test("E-1414: the owner's own facts are never called made up", () => {
   assert.equal(given("123 Main St, Dayton, book@casalumbre.test", { email: "book@casalumbre.test", address: "123 Main St, Dayton", source: "owner" })?.address, "123 Main St, Dayton");
   assert.equal(given("call 415-555-0142, book@casalumbre.test", { email: "book@casalumbre.test", phone: "415-555-0142", source: "owner" })?.phone, "415-555-0142");
   given("phone 020 7946 1958", { phone: "+44 20 7946 1958", source: "owner" });
-  given("phone (503) 246-8812", { phone: "+1 503-246-8812", source: "owner" });
-  assert.equal(given("phone (503) 246-8812", { phone: "+1 503-246-8812" })?.source, "owner", "the source left out");
+  given("phone (020) 7946-0812", { phone: "+44 20-7946-0812", source: "owner" });
+  assert.equal(given("phone (020) 7946-0812", { phone: "+44 20-7946-0812" })?.source, "owner", "the source left out");
   // Nobody said them: still made up.
   const invented = read("Site for Casa Lumbre", site("Casa Lumbre", [{ type: "text", title: "About", body: "John Doe opened it at 123 Main St." }]));
   assert.equal(invented.spec.kind === "site" && invented.spec.pages[0]!.sections[0]!.sample, true);

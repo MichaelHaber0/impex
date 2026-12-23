@@ -32,7 +32,7 @@ const idOf = (t: string) => /w-[a-z0-9]{12}/.exec(t)![0];
 const hint = (t: string) => /"fix": \[\{ "at": "([^"]+)"/.exec(t)?.[1];
 interface Any { [k: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
 const site = (name = "Casa Lumbre", title = "Wood fired dinners", over: Any = {}): Any => ({
-  name, contact: { email: "book@casalumbre.test", phone: "+1 503 246 8812", address: "48 Alder Row", source: "owner" }, pages: [
+  name, contact: { email: "book@casalumbre.test", phone: "+44 20 7946 0812", address: "48 Alder Row", source: "owner" }, pages: [
     { slug: "", title: "Home", sections: [{ type: "hero", title, text: "Every night over oak.", actions: [{ label: "Reserve", href: "contact.html" }] }, { type: "text", title: "Our oven", body: `The story of ${name}.` }] },
     { slug: "contact", title: "Contact", sections: [{ type: "contact", title: "Book a table" }] },
   ], ...over,
@@ -48,10 +48,10 @@ test("a correction that names a site's workspace changes that site, never by a d
   // Another conversation, whose own new description is still waiting for a correction.
   const bad = site("Quill and Anchor", "Letterpress cards"); bad.pages[0].sections[0].actions[0].href = "nowhere.html";
   no(await k.build({ spec: bad }, "s2"));
-  ok(await k.build({ workspace: a, fix: [{ at: "contact.phone", value: "+1 503 246 9000" }] }, "s2"));
+  ok(await k.build({ workspace: a, fix: [{ at: "contact.phone", value: "+44 20 7946 0900" }] }, "s2"));
   assert.match(k.html("index.html", a), /Casa Lumbre/);
   assert.doesNotMatch(k.html("index.html", a), /Quill|Letterpress/);
-  assert.match(k.html("contact.html", a), /246 9000/);
+  assert.match(k.html("contact.html", a), /7946 0900/);
 });
 
 test("without a workspace a correction means the site that was built, not the description refused over its name", async () => {
@@ -97,7 +97,7 @@ test("the place a refusal names takes the answer word for word", async () => {
   k = kit(); out = no(await k.build({ spec: unsaid }));
   assert.equal(hint(out.text), "contact.source");
   ok(await k.build({ fix: [{ at: "contact.source", value: "owner" }] }));
-  assert.match(k.words("contact.html"), /book@casalumbre-dinners\.com.*503 246 8812.*48 Alder Row/);
+  assert.match(k.words("contact.html"), /book@casalumbre-dinners\.com.*20 7946 0812.*48 Alder Row/);
 
   k = kit(); out = no(await k.build({ spec: site(undefined, undefined, { headerAction: { label: "Reserve", href: "book.html" } }) }));
   assert.equal(hint(out.text), "headerAction.href");
@@ -124,7 +124,7 @@ test("no page says it is the home page: the first one is, and links to it by its
 test("an object changes the fields it names; one put at a text or a list never wipes what is there", async () => {
   const k = kit(); ok(await k.build({ spec: site() }));
   let out = ok(await k.build({ fix: [{ at: "contact", value: { hours: ["Tue-Sun 17:00-22:00"] } }] }));
-  assert.match(k.words("contact.html"), /book@casalumbre\.test.*503 246 8812.*48 Alder Row.*17:00/);
+  assert.match(k.words("contact.html"), /book@casalumbre\.test.*20 7946 0812.*48 Alder Row.*17:00/);
   out = ok(await k.build({ fix: [{ at: "pages.0.sections.0", value: { type: "hero", heading: "Dinner by the fire" } }] }));
   assert.match(k.words("index.html"), /^Dinner by the fire Every night over oak\. Reserve/);
   assert.match(out.text, /pages\.0\.sections\.0 keeps what you did not name: text, actions/);
@@ -178,8 +178,8 @@ test("the skeleton of a description says nothing: not beside a correction, and n
 
 test("a description of only some contact details or design choices keeps the others", async () => {
   const k = kit(); ok(await k.build({ spec: site(undefined, undefined, { design: { mood: "elegant", brand: "#7a2e1d", fonts: "serif", scheme: "dark" } }) }));
-  ok(await k.build({ spec: { contact: { telephone: "+1 503 246 9999", source: "owner" } } }));
-  assert.match(k.words("contact.html"), /book@casalumbre\.test.*503 246 9999.*48 Alder Row/);
+  ok(await k.build({ spec: { contact: { telephone: "+44 20 7946 0999", source: "owner" } } }));
+  assert.match(k.words("contact.html"), /book@casalumbre\.test.*20 7946 0999.*48 Alder Row/);
   ok(await k.build({ spec: { design: { primaryColor: "#1d4f7a" } } }));
   assert.deepEqual(JSON.parse(k.html(".site/spec.json")).design, { mood: "elegant", brand: "#1d4f7a", fonts: "serif", scheme: "dark" });
 });
