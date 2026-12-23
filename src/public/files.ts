@@ -18,7 +18,7 @@ export const MIME = {
 
 /** A safe file name: letters, digits, space, dot, dash, underscore; no path; the given extension. */
 export function safeName(raw: string, ext: keyof typeof MIME): string {
-  const base = raw.normalize("NFKC").replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\.+/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").replace(/\s+/g, " ").slice(0, 60).trim();
+  const base = raw.normalize("NFKC").replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\.+/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").replace(/\s+/g, " ").replace(/^(.{20,60}) .*$/u, (all, cut: string) => all.length > 60 ? cut : all).slice(0, 60).trim();
   return `${base || "IMPEX"}.${ext}`;
 }
 
@@ -33,6 +33,31 @@ export class TurnFiles {
     this.bytes += f.bytes.length;
     return `Made ${f.name} (${Math.max(1, Math.round(f.bytes.length / 1024))} KB). It goes to the user with your reply; do not paste its content again.`;
   }
+}
+
+export type FileKind = keyof typeof MIME;
+const FILE_WORD = /(?<!\b(?:this|that|these|those|my|your|attached|uploaded) (?:\w+ )?)\b(?:(pdf)|(spreadsheet|excel|xlsx)|word (?:doc\w*|file)|docx|as an? (?:file|document))s?\b(?! (?:(?:i|we) (?:just |have )?(?:sent|attached|uploaded|gave|shared)|(?:reader|editor|viewer|converter|app|software|tool|course|class|lesson|formula|function|skill|tip|tutorial|certificat|job)))/i;
+/** The kind of file these words ask for; a file the person sent, or "the best Excel course", is no wish. */
+export function fileWish(words: string): FileKind | undefined {
+  const m = FILE_WORD.exec(words);
+  return m ? (m[1] ? "pdf" : m[2] ? "xlsx" : "docx") : undefined;
+}
+
+function documentOf(markdown: string, pdf: boolean, filename: string, title?: string): TurnFile {
+  const ext = pdf && pdfHolds(markdown) ? "pdf" : "docx", name = safeName(filename, ext), blocks = parseMarkdown(markdown);
+  const heading = blocks.find((b) => b.kind === "heading") as { text?: string } | undefined, called = (title ?? heading?.text ?? name.replace(/\.\w+$/, "")).slice(0, 200);
+  return { name, mime: MIME[ext], bytes: ext === "pdf" ? toPdf(blocks, called) : toDocx(blocks, called) };
+}
+const sheetOf = (table: Table, filename: string): TurnFile => { const name = safeName(filename, "xlsx"); return { name, mime: MIME.xlsx, bytes: writeXlsx(table, name.replace(/\.xlsx$/, "").slice(0, 31)) }; };
+
+/** A finished text as the file that was asked for, made without a model (E-1617). A text without a table is no spreadsheet: undefined. */
+export function fileFrom(markdown: string, kind: FileKind, called: string): TurnFile | undefined {
+  const blocks = parseMarkdown(markdown), title = blocks.find((b) => b.kind === "heading")?.text.replace(/\*\*|`/g, "") ?? "", name = title.length > 3 ? title : called;
+  if (kind !== "xlsx") return documentOf(markdown, kind === "pdf", name);
+  const tables = blocks.flatMap((b) => b.kind === "table" && b.rows.length > 1 ? [b.rows] : []);
+  const [columns, ...rows] = tables.sort((a, b) => b.length - a.length)[0] ?? [];
+  const plain = (s: string) => s.replace(/\*\*|`/g, "").trim();
+  return columns && sheetOf({ columns: columns.map(plain), rows: rows.map((r) => columns.map((_, i) => { const c = plain(r[i] ?? ""); return c === "" ? null : /^-?\d{1,15}(?:\.\d+)?$/.test(c) ? Number(c) : c; })) }, name);
 }
 
 const docInput = z.object({
@@ -56,11 +81,8 @@ export function fileTools(out: TurnFiles, linked: (markdown: string) => string =
       description: "Make a document for the user, Word (.docx) or PDF: a report, plan, letter, proposal or summary. It is sent with your reply.",
       risk: "reversible", input: docInput,
       async run({ filename, markdown, title, format }) {
-        const text = linked(markdown), asked = format === "pdf" || (!format && /\.pdf$/i.test(filename)), pdf = asked && pdfHolds(text);
-        const blocks = parseMarkdown(text), ext = pdf ? "pdf" : "docx", name = safeName(filename, ext);
-        const heading = blocks.find((b) => b.kind === "heading") as { text?: string } | undefined, called = (title ?? heading?.text ?? name.replace(/\.\w+$/, "")).slice(0, 200);
-        const made = out.add({ name, mime: MIME[ext], bytes: pdf ? toPdf(blocks, called) : toDocx(blocks, called) });
-        return asked && !pdf ? `${made} Say that it is a Word file: a PDF from you can only show the letters of Western European languages.` : made;
+        const asked = format === "pdf" || (!format && /\.pdf$/i.test(filename)), file = documentOf(linked(markdown), asked, filename, title), made = out.add(file);
+        return asked && file.mime !== MIME.pdf ? `${made} Say that it is a Word file: a PDF from you can only show the letters of Western European languages.` : made;
       },
     },
     spreadsheet: {
@@ -68,9 +90,7 @@ export function fileTools(out: TurnFiles, linked: (markdown: string) => string =
       description: "Make an Excel spreadsheet (.xlsx) for the user from columns and rows: lists, comparisons, budgets, trackers. It is sent with your reply.",
       risk: "reversible", input: sheetInput,
       async run({ filename, columns, rows }) {
-        const table: Table = { columns, rows: rows.map((r) => columns.map((_, i) => r[i] ?? null)) as Table["rows"] };
-        const name = safeName(filename, "xlsx");
-        return out.add({ name, mime: MIME.xlsx, bytes: writeXlsx(table, name.replace(/\.xlsx$/, "").slice(0, 31)) });
+        return out.add(sheetOf({ columns, rows: rows.map((r) => columns.map((_, i) => r[i] ?? null)) as Table["rows"] }, filename));
       },
     },
   };

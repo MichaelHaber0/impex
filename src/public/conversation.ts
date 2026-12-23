@@ -98,7 +98,10 @@ const LINE_CALL_STYLE = `This is a live voice call the user opened from this cha
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
-const BACKGROUND_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather", "make_document", "make_spreadsheet"]);
+const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather"]);
+const BACKGROUND_TOOLS = new Set([...FINDING_TOOLS, "make_document", "make_spreadsheet"]);
+/** How long a model may take when nobody is waiting: a report of two thousand tokens took the free ones over 40 seconds (E-1617). */
+const PATIENT_MS = 110_000;
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
@@ -135,7 +138,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** `again`: nobody could answer and the caller keeps the message (`keep`): ask again then. `urgent`: the reply must be sent in any case. */
-export interface TurnResult { reply: string; limited?: string; again?: number; urgent?: boolean; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
+export interface TurnResult { reply: string; limited?: string; again?: number; retryAt?: number; urgent?: boolean; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
 
 export class PlatformChat {
   private readonly store: TenantStore;
@@ -185,7 +188,7 @@ export class PlatformChat {
     } catch (e) { choice.settle({ tokens: 300, outcome: signal.aborted ? "caller" : "provider" }); throw e; }
   }
 
-  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], background: boolean, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot) {
+  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot) {
     const clock = this.now, state = this.state; // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
@@ -290,7 +293,7 @@ export class PlatformChat {
       const fb = feedbackTool({ account: t.account, feedback: this.feedback, tainted: () => web.tainted, userText, inUsersWords, note: (r) => { wish.result ??= r; } });
       abilities.push(declare({ tool: fb, permissions: ["feedback.submit"], cost: "$0", perDay: ALLOWANCES.submit_feedback }));
     }
-    return abilityRegistry(t.account, background ? abilities.filter((a) => BACKGROUND_TOOLS.has(a.tool.name)) : abilities, this.budget);
+    return abilityRegistry(t.account, only ? abilities.filter((a) => only.has(a.tool.name)) : abilities, this.budget);
   }
 
   /** What the call page may do for this account now: write down speech, speak with the server's voice. */
@@ -368,13 +371,14 @@ export class PlatformChat {
    * `voice`: true on the web call page; "line" on a call from the iMessage line, "note" for an answer sent as a voice note.
    * `onStep`: told the name of each tool as it starts, for a word of progress in the chat.
    * `background`: a step of a longer job (work.ts). Nothing is read from or written to a conversation, only research and
-   * file tools exist, and `text` is IMPEX's own prompt: the user's words, which vouch for links, are `background.said`.
+   * file tools exist (without `background.files: false`), and `text` is IMPEX's own prompt: the user's words, which vouch for
+   * links, are `background.said`.
    * `read`: told when a voice note's bytes are no longer needed, so the caller can let go of them before the model answers.
    * `keep`: the caller keeps a message nobody could answer and asks again at the result's `again`; such a turn leaves nothing
    * behind. `waited`: this message was kept before (E-1443).
    */
   async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean | "line" | "note"; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void; onStep?: (tool: string) => void; keep?: boolean; waited?: Waited;
-    background?: { said: string; earlier: string; urls: readonly string[] } } = {}): Promise<TurnResult> {
+    background?: { said: string; earlier: string; urls: readonly string[]; files?: boolean } } = {}): Promise<TurnResult> {
     if (this.control.isSuspended(account)) return { reply: "This account is suspended. Contact support.", limited: "suspended" };
     const bg = o.background;
     const place = bg ? `${account}:work` : account; // a longer job goes on beside the chat
@@ -411,7 +415,7 @@ export class PlatformChat {
         const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined });
         if (again === undefined) store("assistant", why); else if (mine !== undefined) t.dropMessage(mine);
         const help = o.waited && !o.waited.joined && again !== undefined ? "" : helpLine(text); // not again at every try
-        return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again }) };
+        return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again }), ...(bg && retryAt !== undefined ? { retryAt } : {}) };
       };
       const canSee = this.gate.eligible(privateRequest).some((c) => c.vision && c.tools);
       // Writing down a voice note and looking at a picture use up the person's daily allowance: not for a message nobody can
@@ -509,7 +513,7 @@ export class PlatformChat {
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], Boolean(bg), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot);
+        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot);
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account);
       const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
@@ -589,9 +593,9 @@ export class PlatformChat {
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.${reopen ? NO_FILES_NOW : ""}`,
-          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly && !closing ? { tools: offered } : {}),
+          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly && !closing ? { tools: offered } : {}), ...(bg ? { patient: true as const } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
-          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : closing ? CLOSING_MS : onCall && !failed ? CALL_FIRST_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
+          signal: AbortSignal.any([AbortSignal.timeout(lastResort || bg ? PATIENT_MS : closing ? CLOSING_MS : onCall && !failed ? CALL_FIRST_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {

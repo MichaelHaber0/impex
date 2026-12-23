@@ -157,6 +157,8 @@ export interface AdapterRequest {
   effort?: Effort;
   /** The most this request should weigh for this model, from what the ledger learned about its allowance (ADR-0028). */
   budgetChars?: number;
+  /** Nobody is waiting for this answer (a step of a background job): the model broker lets the model take longer (E-1617). */
+  patient?: true;
 }
 
 export interface AdapterResult {

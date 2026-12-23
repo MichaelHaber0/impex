@@ -15,7 +15,7 @@ import { createPlatform } from "../../src/public/platform.ts";
 import { documentText } from "../../src/public/media.ts";
 import { parsePlan } from "../../src/public/research.ts";
 import { webTools, WebTurn } from "../../src/public/web.ts";
-import { safeName } from "../../src/public/files.ts";
+import { fileFrom, fileWish, safeName } from "../../src/public/files.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
 
 searchTiming.gapMs = 0;
@@ -277,6 +277,17 @@ test("E-1614: who asks for a PDF gets a PDF; a text its letters cannot show come
   const word = (await s.platform.chat.turn(a.id, a.conv, "список на русском, pdf")).files![0]!;
   assert.deepEqual([word.name, word.bytes.subarray(0, 2).toString()], ["Packing list.docx", "PK"]);
   assert.match(results.at(-1)!, /^Made Packing list\.docx .*Word file.*PDF/s);
+});
+
+test("E-1617: which words ask for a file, and what it is called", () => {
+  for (const [words, kind] of [
+    ["compare them and send me a pdf", "pdf"], ["put it in a spreadsheet", "xlsx"], ["as an excel sheet pls", "xlsx"], ["write the report as a Word file", "docx"], ["give it to me as a document", "docx"], ["a PDF comparison report", "pdf"],
+    ["summarize the pdf i sent and look up the rules", undefined], ["what does my pdf say about pets", undefined], ["find the best excel course", undefined], ["compare 3 pdf readers for mac", undefined], ["word on the street", undefined],
+  ] as const) assert.equal(fileWish(words), kind, words);
+  assert.equal(safeName("Research the 3 best budget robot vacuums (affordable models), compare their key specs", "pdf"), "Research the 3 best budget robot vacuums affordable models.pdf");
+  assert.equal(fileFrom("# Robot vacuums compared\n\ntext", "pdf", "the job")!.name, "Robot vacuums compared.pdf");
+  assert.equal(fileFrom("text", "docx", "The job")!.name, "The job.docx");
+  assert.equal(fileFrom("no table here", "xlsx", "The job"), undefined);
 });
 
 test("E-1613: Wikipedia's own footnote marks are not taken for this answer's sources", async () => {

@@ -24,7 +24,7 @@ const free = (provider: string, model: string): Candidate => ({ provider, model,
 const ok = (text = "hello"): AdapterResult => ({ text, model: "m", stopReason: "end", tokens: { input: 40, output: 10, cacheRead: 0, cacheWrite: 0 }, native: { secret: "raw provider answer" } });
 const ask = (o: Record<string, unknown> = {}) => ({ provider: "p1", model: "m", system: "be brief", messages: [{ role: "user", text: "hi" }], maxTokens: 200, ...o });
 
-function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; reply?: (req: AdapterRequest) => Promise<AdapterResult>; maxInFlight?: number } = {}) {
+function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; reply?: (req: AdapterRequest) => Promise<AdapterResult>; maxInFlight?: number; timeoutMs?: number } = {}) {
   let now = T0;
   const calls: AdapterRequest[] = [];
   const db = new DatabaseSync(":memory:");
@@ -32,7 +32,7 @@ function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; reply
   const transport = { complete: async (req: AdapterRequest) => { calls.push(req); return (o.reply ?? (async () => ok()))(req); } };
   const broker = modelBroker({
     policies: () => ({ policies: o.policies ?? [allowed("p1")], candidates: o.candidates ?? [free("p1", "m")] }),
-    transports: new Map([["p1", transport]]), pool, now: () => now, ...(o.maxInFlight ? { maxInFlight: o.maxInFlight } : {}),
+    transports: new Map([["p1", transport]]), pool, now: () => now, ...(o.maxInFlight ? { maxInFlight: o.maxInFlight } : {}), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
   });
   return { broker, calls, pool, tick: (ms: number) => { now += ms; } };
 }
@@ -123,6 +123,16 @@ test("calls in flight per provider are limited", async () => {
   release();
   assert.equal((await first).status, 200);
   assert.equal((await broker.complete(ask())).status, 200, "the slot is freed afterwards");
+});
+
+test("E-1617: a model may take longer over a step of a background job than while somebody waits", async () => {
+  const slow = (req: AdapterRequest) => new Promise<AdapterResult>((done, fail) => { const t = setTimeout(() => done(ok("the report")), 150); req.signal.addEventListener("abort", () => { clearTimeout(t); fail(new Error("cut off")); }); });
+  const { broker } = setup({ reply: slow, timeoutMs: 40 });
+  assert.equal((await broker.complete(ask())).status, 502);
+  const { model, ...job } = { ...ask(), model: { provider: "p1", id: "m" }, signal: AbortSignal.timeout(5_000), patient: true } as unknown as AdapterRequest;
+  const r = await broker.complete(toBrokerRequest({ ...job, model }));
+  assert.equal(r.status === 200 && r.body.text, "the report");
+  assert.ok(!("patient" in toBrokerRequest({ ...job, model, patient: undefined } as unknown as AdapterRequest)), "a broker of the release before gets nothing new in a chat");
 });
 
 test("transports exist only for keys given to the broker, with base URLs fixed in code and no keyless endpoints", async () => {

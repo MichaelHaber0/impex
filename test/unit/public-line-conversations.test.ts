@@ -250,6 +250,7 @@ test("E-1448: the first line of what was done can be read by the person as it is
   ];
   for (const [words, , , reads] of CASES) for (fails of words === "cancel the news job" ? [true] : [true, false]) {
     s.platform.gate.coolDown("groq", "m", 0);
+    s.line.work.stopJobs(a); // the same job is not started twice (E-1618)
     const got = (await s.say(alice, words)).filter((x) => !/Copy|Shortcuts/.test(x)).at(-1)!;
     assert.match(got, reads, words);
     assert.doesNotMatch(got, INNER, words);

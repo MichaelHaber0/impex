@@ -41,6 +41,8 @@ export const completionRequest = z.object({
   maxTokens: z.number().int().min(1).max(MAX_OUTPUT),
   // The public chat with every ability on (mail, feedback) sends about two dozen tools; free providers take 128.
   tools: z.array(z.object({ name: text(100), description: text(2000), inputSchema: z.record(z.string(), z.unknown()) }).strict()).max(48).optional(),
+  /** Nobody is waiting (a step of a background job): the model may take longer, a report is two thousand tokens (E-1617). */
+  patient: z.literal(true).optional(),
 }).strict();
 export type CompletionRequest = z.infer<typeof completionRequest>;
 
@@ -359,8 +361,8 @@ export function modelBroker(o: ModelBrokerOptions) {
         model: { provider: req.provider as ProviderId, id: req.model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "broker" },
         system: req.system, messages: req.messages as ChatMessage[], maxTokens: req.maxTokens,
         ...(req.tools?.length ? { tools: req.tools } : {}),
-        // Open endpoints (last resort) take 40 to 110 seconds a call (ADR-0175); the others keep the short limit.
-        signal: AbortSignal.timeout(policy.lastResort ? Math.max(o.timeoutMs ?? 25_000, 110_000) : o.timeoutMs ?? 25_000),
+        // Open endpoints (last resort) take 40 to 110 seconds a call (ADR-0175), and nobody waits for a job's step; the others keep the short limit.
+        signal: AbortSignal.timeout(policy.lastResort || req.patient ? Math.max(o.timeoutMs ?? 25_000, 110_000) : o.timeoutMs ?? 25_000),
       };
       const res = await transport.complete(adapterReq);
       const used = res.tokens.input + res.tokens.output + res.tokens.cacheRead;
