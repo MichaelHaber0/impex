@@ -116,6 +116,17 @@ test("E-1605, E-1606: a delivery of a file that is not there and a sandbox run o
   }
 });
 
+test("E-1606: a run the sandbox refused before it started is no failed check of the program that then ran", async () => {
+  // Live 2026-12-23, "write a program that prints the first 20 primes, run it": the first run named no file, the next two printed the sum.
+  const write = step({ tool: "workspace_write", input: { workspace: "w-s0cy7n01zxnv", path: "primes.js", content: "console.log(639)" }, output: "Created primes.js (17 bytes)." });
+  const nameless = rejected({ tool: "workspace_run", input: { kind: "node", workspace: "w-s0cy7n01zxnv" }, output: "Tool workspace_run failed: Say which file to run." });
+  const run = (ok: boolean) => step({ tool: "workspace_run", input: { kind: "node", entry: "primes.js", workspace: "w-s0cy7n01zxnv" }, ok, output: `Ran node primes.js in the sandbox: exit ${ok ? 0 : 1} in 0.1 s.` });
+  assert.deepEqual(taskEvidence([write, nameless, run(true)]), { ok: true, unsettled: [] });
+  // It proves nothing by itself, and a run that did start still counts.
+  assert.match(taskEvidence([write, nameless]).unverifiedCode ?? "", /no test or typecheck ran/);
+  assert.match(taskEvidence([write, nameless, run(false)]).unverifiedCode ?? "", /last code change failed/);
+});
+
 test("E-96: a schema failure and a tool's NotAttempted are classed invalid and marked rejected; other errors are not", async () => {
   const tool: Tool<{ path: string; mode?: string | undefined }> = {
     name: "maker", description: "x", risk: "reversible", input: z.object({ path: z.string(), mode: z.string().optional() }).strict(),
