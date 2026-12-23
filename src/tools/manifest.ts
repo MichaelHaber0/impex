@@ -18,7 +18,7 @@ const output = z.object({
   artifact: z.object({ name: z.string(), path: z.string() }).optional().describe("A file the tool made."),
   images: z.array(z.object({ mediaType: z.string().regex(/^image\//), data: z.string() })).optional().describe("Pictures for the model to look at."),
   failed: z.boolean().optional().describe("The tool ran but what it was asked to do did not happen."),
-  record: z.string().max(4000).optional().describe("What the tool states for the task's record, in lines of its own, where the start of the text does not hold it."),
+  record: z.string().optional().describe("What the tool states for the task's record, in lines of its own, where the start of the text does not hold it."),
 });
 
 /** The JSON Schema of a tool's structured output (a plain string is the same as `{ text }`). */

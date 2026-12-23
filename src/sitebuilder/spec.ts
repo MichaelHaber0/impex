@@ -3,6 +3,7 @@
 // spec is checked before anything is written: placeholder text, unknown links, bad addresses and pictures without alt
 // text come back as plain errors the model fixes, so they never reach a page.
 import { z } from "zod";
+import { ownersWords, type OwnersWords } from "./owner-words.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const slugRe = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -144,14 +145,15 @@ export type Spec = SiteSpec | AppSpec;
 
 // ------------------------------------------------------------------ checks that need the whole spec
 
-/** Text that is not finished, and (marked `fact`) a made-up fact, which may stand in a section that is shown as sample content. */
-const PLACEHOLDERS: Array<[RegExp, string, "fact"?]> = [
+/** Text that is not finished, and (marked `fact`) a made-up fact, which may stand in a section that is shown as sample content.
+ * A `reserved` one can be nobody's. */
+const PLACEHOLDERS: Array<[RegExp, string, ("fact" | "reserved")?]> = [
   [/\blorem ipsum\b|\bdolor sit amet\b/i, "Lorem ipsum"],
   [/\[(?:insert|your|company|client|name|address|phone|email|business)[^\]\n]{0,40}\]/i, "a bracketed field such as [Your name]"],
   [/\b(?:your|company|business) (?:name|text|tagline|logo|address) here\b|\binsert (?:text|content|image|logo|copy) here\b|\bplaceholder\b/i, "placeholder wording"],
   [/\b(?:123 main st|1234 main street|555-?(?:01\d\d|1234|0100))\b/i, "an invented address or phone number", "fact"],
   [/\b(?:john|jane) (?:doe|smith)\b/i, "an invented person (John Doe)", "fact"],
-  [/\bexample\.(?:com|org|net)\b/i, "an example.com address", "fact"],
+  [/\bexample\.(?:com|org|net)\b/i, "an example.com address", "reserved"],
   [/\b(?:xxx[- ]xxx|000[- ]0000|\(?555\)? ?555)/i, "an invented phone number", "fact"],
 ];
 /** A number that is an example, not a line: the reserved fictional 555-01xx range, a 555 exchange, a counted run of digits. */
@@ -169,17 +171,19 @@ const nobodysHost = (host: string): boolean => exampleHost(host) && !/\.test$/i.
 export const nobodysEmail = (email: string): boolean => /@/.test(email) && nobodysHost(email.slice(email.lastIndexOf("@") + 1));
 /** What markup shows or reads out: its text and the words of its alt, title, label and hint attributes. The names of attributes and classes are not on the page (E-1416). */
 const shown = (s: string): string => s.replace(/<!--[^]*?-->/g, " ").replace(/<[a-z/](?:"[^"]*"|'[^']*'|[^'"<>])*>/gi, (tag) => ` ${[...tag.matchAll(/\s(?:alt|title|aria-label|placeholder|value)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => m[1] ?? m[2]).join(" ")} `);
-/** Everything unfinished or made up in a text. A made-up fact counts in an address of the markup too (mailto:hello@example.com). */
-const unfinished = (s: string): Array<{ what: string; fact: boolean; words: string }> => {
-  const text = shown(s);
+/** Everything unfinished or made up in a text. A made-up fact counts in an address of the markup too (mailto:hello@example.com), but not
+ * in the hint of a field. What the owner said is no invention: a Jane Smith at 123 Main St exists (E-1414). */
+const unfinished = (s: string, owner?: OwnersWords): Array<{ what: string; fact: boolean; words: string }> => {
+  const text = shown(s), facts = s.replace(/\splaceholder\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ");
   return PLACEHOLDERS.flatMap(([re, what, fact]) => {
-    const from = fact ? s : text, m = re.exec(from);
+    const from = fact ? facts : text;
+    const m = [...from.matchAll(new RegExp(re, "gi"))].find(([words]) => fact !== "fact" || !(owner?.has(words) || owner?.phone(words)));
     return m ? [{ what, fact: fact !== undefined, words: from.slice(Math.max(0, m.index - 20), m.index + m[0].length + 30).replace(/\s+/g, " ").trim() }] : [];
   });
 };
 export const placeholderIn = (s: string): string | undefined => unfinished(s)[0]?.what;
 /** The made-up fact a text holds, when nothing else in it is unfinished. */
-export const inventedFact = (s: string): string | undefined => { const hits = unfinished(s); return hits.length && hits.every((h) => h.fact) ? hits[0]!.what : undefined; };
+export const inventedFact = (s: string, owner?: OwnersWords): string | undefined => { const hits = unfinished(s, owner); return hits.length && hits.every((h) => h.fact) ? hits[0]!.what : undefined; };
 
 /** Every string the spec shows a visitor, with where it is. */
 function* strings(v: unknown, at: string): Generator<[string, string]> {
@@ -219,7 +223,7 @@ export function htmlProblem(html: string): string | undefined {
   if (/[\s"'\/]on[a-z]+\s*=/i.test(html)) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
   if (/[\s"'\/]data-impex-/i.test(html)) return "may not use data-impex-* attributes (they mark what the builder generated).";
   if (/<\s*(?:iframe|object|embed|base|frame)\b|http-equiv/i.test(html)) return "may not hold iframe, object, embed, base or meta refresh elements.";
-  const attr = /([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  const attr = /(?<![^\s"'<>\/=])([^\s"'<>\/=]{1,100})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
   for (let m: RegExpExecArray | null; (m = attr.exec(html));) {
     const v = m[2] ?? m[3] ?? m[4] ?? "";
     if (/^(?:href|src|action|formaction|xlink:href|poster|data|srcdoc|background|cite|ping)$/i.test(m[1]!) && scriptUrl(v)) return `may not hold javascript: links (found in ${m[1]}, also when written with character references or spaces). Use a real address or a button with code in assets/main.js.`;
@@ -253,8 +257,8 @@ export const sectionId = (s: Section, i: number): string => s.id ?? `${s.type}-$
 export interface SpecProblem { at: string; message: string }
 
 /** Everything wrong with a parsed spec that the schema alone cannot say. Empty means it can be built. */
-export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => boolean; /** Pictures recorded as stock (assets/img/credits.json). */ stock?: Set<string> } = {}): SpecProblem[] {
-  const out: SpecProblem[] = [];
+export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => boolean; /** Pictures recorded as stock (assets/img/credits.json). */ stock?: Set<string>; /** What the owner is known to have said. */ said?: string } = {}): SpecProblem[] {
+  const out: SpecProblem[] = [], owner = o.said ? ownersWords(o.said) : undefined;
   const add = (at: string, message: string) => out.push({ at, message });
   const sampleAt = new Set<string>();
   if (spec.kind === "site") {
@@ -301,7 +305,7 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
     if (!k.source) add("contact.source", 'Say where the contact details come from: contact.source "owner" (the owner wrote them in the request), "research" (read on the business\'s own real page; add contact.sourceUrl) or "sample" (you made them up as an example: the site shows a Sample content notice and is not publish-ready). Never invent a phone number, address or hours and call them the owner\'s.');
     else if (k.source === "research" && !k.sourceUrl) add("contact.sourceUrl", 'contact.source "research" needs contact.sourceUrl: the page the details were read from.');
     if (k.source === "sample" && k.email && !exampleDomain(k.email)) add("contact.email", `A sample email must be on a reserved example domain (hello@example.com), not "${k.email}": a made-up address on a real domain can reach a real company.`);
-    if (k.source !== "sample" && k.phone && inventedPhone(k.phone)) add("contact.phone", `The phone number "${k.phone}" looks made up (an example or fictional number). Use the real one from the owner, or set contact.source to "sample".`);
+    if (k.source !== "sample" && k.phone && inventedPhone(k.phone) && !owner?.phone(k.phone)) add("contact.phone", `The phone number "${k.phone}" looks made up (an example or fictional number). Use the real one from the owner, or set contact.source to "sample".`);
   }
   // Pictures: they must exist, and say what they show.
   const images: Array<[string, { src: string; alt: string }]> = [];
@@ -323,7 +327,7 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
   for (const [at, s] of strings(spec, "")) {
     const inSample = [...sampleAt].some((p) => at.startsWith(p));
     if (inSample) continue;
-    const found = unfinished(s)[0];
+    const found = unfinished(s, owner).find((x) => !x.fact || !at.endsWith(".hint"));
     if (found) add(at, `${found.what} ("${found.words}"). Use the owner's real facts, or mark the section sample: true.`);
   }
   return out;

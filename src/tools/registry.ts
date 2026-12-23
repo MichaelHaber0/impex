@@ -164,7 +164,7 @@ export interface ToolOutput {
    *  stopped early). The text still goes to the model; the step is recorded as failed, not as a success (audit P1). */
   failed?: boolean;
   /** What the tool states for the task's record (`StepRecord.record`): the record keeps only the start of `text`, and what a judge of
-   *  the finished task must know may stand further down (E-1414). The tool's own words, never a page's or a file's; 4000 characters. */
+   *  the finished task must know may stand further down (E-1414). The tool's own words, never a page's or a file's, one fact a line; cut after MAX_RECORD_CHARS. */
   record?: string;
 }
 
@@ -224,6 +224,7 @@ export function inheritedLimits(parent: ToolRegistry): { guard?: ToolGuard; paid
 export type ToolGuard = (name: string, input: unknown, risk: Risk) => string | undefined;
 
 const MAX_OUTPUT_CHARS = 20_000;
+const MAX_RECORD_CHARS = 8_000;
 /** A backstop against a call that never returns (a hung page, a stuck server): a quarter of an hour. */
 export const DEFAULT_TOOL_TIMEOUT_MS = 15 * 60_000;
 /** A read-only call that failed with a temporary error is made again this many times, after these pauses. */
@@ -305,6 +306,8 @@ function truncate(text: string): string {
   if (text.length <= MAX_OUTPUT_CHARS) return text;
   return `${text.slice(0, MAX_OUTPUT_CHARS)}\n[truncated: ${text.length - MAX_OUTPUT_CHARS} more characters]`;
 }
+/** Every line of a record is read by itself: half a line would say something else. */
+const wholeLines = (record: string): string => (record.length <= MAX_RECORD_CHARS ? record : record.slice(0, Math.max(0, record.lastIndexOf("\n", MAX_RECORD_CHARS)) || MAX_RECORD_CHARS));
 
 /** A `pattern` longer than this is validation, not guidance: zod's date-time regex alone is about 290 characters in every model call. */
 const MAX_SPEC_PATTERN = 100;
@@ -602,7 +605,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.record ? { record: out.record } : {}) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.record ? { record: wholeLines(out.record) } : {}) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

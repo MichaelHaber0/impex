@@ -3,6 +3,7 @@
 // and every refusal cost the whole description again. So what has one clear meaning is put in the schema's form; what the
 // builder cannot use is left out and named; a made-up fact is shown as the sample content it is. Refused is only what the
 // model has to settle: unfinished text, unsafe markup, a link to nowhere, a fact with no source on a real address.
+import { ownersWords, type OwnersWords } from "./owner-words.ts";
 import { exampleEndpoint, exampleHost, inventedFact, inventedPhone, nobodysEmail, pageFile, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
 
 type Obj = Record<string, unknown>;
@@ -605,12 +606,11 @@ function withoutUnknown(value: unknown, left: string[]): { value: unknown; parse
 const EXAMPLE_EMAIL = "hello@example.com";
 /** Facts nobody vouches for are shown as examples (E-897, E-1403): a visible notice on the page, and never publish-ready. */
 function honest(spec: Spec, said: string): string[] {
-  const out: string[] = [], k = spec.contact;
+  const out: string[] = [], k = spec.contact, owner = said.trim() ? ownersWords(said) : undefined;
   if (k && (k.email || k.phone || k.address || k.hours?.length)) {
     const real = k.email !== undefined && !exampleHost(k.email.split("@").at(-1) ?? "");
-    const fake = [...(k.phone && (inventedPhone(k.phone) || inventedFact(k.phone)) ? ["phone" as const] : []), ...(k.address && inventedFact(k.address) ? ["address" as const] : [])];
-    const digits = (t: string) => t.replace(/\D/g, ""), squash = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}@.]+/gu, " ").trim();
-    const his = said !== "" && [k.email, k.address, ...(k.hours ?? [])].every((v) => v === undefined || squash(said).includes(squash(v))) && (k.phone === undefined || (digits(k.phone).length >= 7 && digits(said).includes(digits(k.phone))));
+    const fake = [...(k.phone && (inventedPhone(k.phone) || inventedFact(k.phone, owner)) && !owner?.phone(k.phone) ? ["phone" as const] : []), ...(k.address && inventedFact(k.address, owner) ? ["address" as const] : [])];
+    const his = owner !== undefined && (k.email === undefined || owner.email(k.email)) && (k.phone === undefined || owner.phone(k.phone)) && (k.address === undefined || owner.address(k.address)) && (k.hours ?? []).every(owner.hours);
     const vouched = k.source === "owner" || (k.source === "research" && k.sourceUrl !== undefined);
     if (k.source === "sample") { if (real) { out.push(`contact.email "${k.email}" was replaced by ${EXAMPLE_EMAIL}: an example address on a real domain can reach a real company.`); k.email = EXAMPLE_EMAIL; } }
     else if (vouched && (fake.length || (k.email !== undefined && nobodysEmail(k.email)))) {
@@ -622,17 +622,17 @@ function honest(spec: Spec, said: string): string[] {
   if (spec.kind === "site") spec.pages.forEach((p, pi) => p.sections.forEach((s, si) => {
     if (s.sample) return;
     if (unconnected(spec, s)) { s.sample = true; return; } // the answer names every such form by itself
-    const fact = factIn(s);
+    const fact = factIn(s, owner);
     if (!fact) return;
     s.sample = true;
     out.push(`pages.${pi}.sections.${si}: it holds ${fact.what} ("${short(fact.text, 50)}"), so the section is shown as sample content. Use the owner's real facts instead.`);
   }));
   return out;
 }
-function factIn(v: unknown): { what: string; text: string } | undefined {
-  if (typeof v === "string") { const what = inventedFact(v); return what ? { what, text: v } : undefined; }
+function factIn(v: unknown, owner?: OwnersWords): { what: string; text: string } | undefined {
+  if (typeof v === "string") { const what = inventedFact(v, owner); return what ? { what, text: v } : undefined; }
   if (!v || typeof v !== "object") return undefined;
-  for (const [k, x] of Object.entries(v)) { if (/^(?:type|href|src|id|layout|style)$/.test(k)) continue; const hit = factIn(x); if (hit) return hit; }
+  for (const [k, x] of Object.entries(v)) { if (/^(?:type|href|src|id|layout|style|hint)$/.test(k)) continue; const hit = factIn(x, owner); if (hit) return hit; }
   return undefined;
 }
 

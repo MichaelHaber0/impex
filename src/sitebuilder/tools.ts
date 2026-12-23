@@ -284,7 +284,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const siteTitle = titleOf(spec.name);
       const ws = find(workspace ?? prior?.id ?? pictures, siteTitle);
       let credits = creditsOf(ws, dir);
-      const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`), stock: new Set(credits.map((c) => c.file)) });
+      const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`), stock: new Set(credits.map((c) => c.file)), ...(theirs ? { said: `${theirs.said}\n${theirs.noted ?? ""}` } : {}) });
       if (problems.length) return refuse(here, sent, read, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, "rules", problems);
       // A workspace goes by the name of its site: under the old one another site of that name would be built over it (E-1418).
       let wasNamed: unknown;
@@ -353,7 +353,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(kept.length ? [`Kept your files: ${kept.join(", ")}.`] : []),
         ...(byHand.length ? [`Changed by hand since the last build and now written anew: ${byHand.slice(0, 8).join(", ")}. The changed ones are kept as ${byHand.slice(0, 8).map((f) => `${dir}/.site/edited/${f}`).join(", ")}: put what is still needed into the spec (an html section takes your own markup) or into assets/custom.css.`] : []),
         ...sent.notes,
-        ...(out.sample.length ? [`Sample content on: ${out.sample.join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
+        ...(out.sample.length ? [`Sample content on: ${[...out.sample.slice(0, 15), ...(out.sample.length > 15 ? [`${out.sample.length - 15} more places`] : [])].join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
         ...(facts.example ? [`Example business: the owner named none, so every page says that "${spec.name}" is an example. Invent what it needs; take no name, people, story, prices or reviews from a real company's pages. Tell the owner that it needs their real facts.`] : []),
         ...(facts.unsaid.length ? [`Not from the owner: ${facts.unsaid.join("; ")}. Where you made them up, mark the section sample: true or take them out; where you read them on this business's own pages, ask the owner to confirm them.`] : []),
         ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address. Do not invent one; tell the owner.`] : []),
