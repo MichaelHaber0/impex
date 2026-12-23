@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
-import { carriedIn, ranInText, splitCommand, type CarriedText, type SplitCommand } from "../../shared/command-text.ts";
+import { carriedIn, filledIn, handedOn, ranInText, splitCommand, unfilled, type CarriedText, type SplitCommand } from "../../shared/command-text.ts";
 import { markScratch, nobodyElses, ownScratch, watchScratch, type NamedFile } from "./scratch.ts";
 
 const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
@@ -100,7 +100,9 @@ const tempNamed = (w: string): string => w.replace(TEMP_NAME, () => os.tmpdir())
 /** `"$TMPDIR"/x` is `"$TMPDIR/x"`. */
 const joinTempName = (command: string): string => command.replace(/"(\$\{?TMPDIR[^"\s]*)"(?=\/)/g, "$1");
 
-const PATH_WORD = /[^\s"'`;|&<>()=,]+/g;
+/** An escaped quote (a letter of its own, see command-text.ts) ends a path like a plain one: `bash -c "cat \"/tmp/x\""`. */
+const PATH_WORD = /[^\s"'`;|&<>()=,\ue000-\ue07f]+/g;
+const QUOTE = /["'`\ue022\ue027\ue060]/;
 const isUrl = (w: string): boolean => /^[a-z][\w+.-]*:\/\//i.test(w);
 
 /** Whether `at` is inside a `quote` that opened before it. */
@@ -119,7 +121,7 @@ function fileNamed(text: string, i: number, j: number): string | undefined {
   if (!path.isAbsolute(name) || /[*?[\]{}$%:]/.test(name.replace(/^[A-Za-z]:/, "")) || (name.includes("\\") && process.platform !== "win32")) return undefined;
   const before = text[i - 1] ?? " ";
   const after = text[j] ?? " ";
-  if (!/["'`]/.test(before)) return /[\s;|&<>)]/.test(after) || (/["']/.test(after) && insideQuote(text, i, after)) ? name : undefined;
+  if (!QUOTE.test(before)) return /[\s;|&<>)]/.test(after) || (/["']/.test(after) && insideQuote(text, i, after)) ? name : undefined;
   // All of a string, and the string joined to nothing: not `a'/tmp/x'`, `'/tmp/a'"b"` or `'/tmp/a' + name`.
   const ends = (c: string) => /[\s([{,=:<>|&;)\]}]/.test(c) || (/["']/.test(c) && c !== before && insideQuote(text, i - 1, c));
   const joined = /^\s*(?:\+|%|\.\.?\s*["'$\w(])/.test(text.slice(j + 1, j + 40));
@@ -139,11 +141,15 @@ const WORD = "(?:\"(?:[^\"$`]|\\$(?!\\())*\"|'[^']*'|(?:[^\\s;|&()$`]|\\$(?!\\()
 const ALL_OF_IT = "(?:[^\\s;|&()]*[\\\\/\"'])?\\*(?:\\.\\*)?[\"']?(?=[\\s;|&()]|$)";
 const LEFT_OUT = [
   new RegExp(String.raw`(?<=\s)(?:-not|\\?!)\s+-i?(?:path|name|wholename|regex)\s+${WORD}`, "g"),
-  new RegExp(String.raw`(?<=\s)-i?(?:path|name|wholename)\s+${WORD}(?:\s+-o\s+-i?(?:path|name|wholename)\s+${WORD})*\s+(?:(?:_|\\?\))\s+)?-prune(?=\s|$)`, "g"),
+  new RegExp(String.raw`(?<=\s)-i?(?:path|name|wholename)\s+${WORD}(?:\s+-o\s+-i?(?:path|name|wholename)\s+${WORD})*\s+(?:(?:\ue029|\\?\))\s+)?-prune(?=\s|$)`, "g"),
   new RegExp(String.raw`(?<=\s)--(?:exclude|exclude-dir|ignore|ignore-dir)(?:=|\s+)${WORD}`, "g"),
   new RegExp(String.raw`(?<=\s)(?:-g|--i?glob)(?:=|\s*)(?:"![^"]*"|'![^']*'|![^\s;|&()]+)`, "g"),
   new RegExp(String.raw`\b[ef]?grep\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*v[A-Za-z]*\s+(?:-[A-Za-z]+\s+)*${WORD}`, "g"),
   new RegExp(String.raw`(?<=\s)-(?:Exclude|c?notmatch|c?notlike)\s+${WORD}(?:\s*,\s*${WORD})*`, "gi"),
+  // `./node_modules/.bin/vitest` is `npx vitest`: judged by the program's name.
+  /(?<=^|[\n;|&(])[ \t]*(?:\.[\\/])?node_modules[\\/]\.bin[\\/](?=[\w.-]+(?:[\s;|&)]|$))/g,
+  // Its own name says nothing: `echo $env:TEMP`.
+  /(?<=^|[\n;])[ \t]*(?:(?:echo|Write-Output|Write-Host)[ \t]+)?(["']?)(?:\$env:TE?MP|\$\{?TMPDIR\}?|%TE?MP%)\1[ \t]*(?=$|[\n;])/gi,
   // Nor is what it only removes or makes (E-1547).
   new RegExp(String.raw`(?<=^|[\n;|&(])[ \t]*(?:(?:then|else|do|sudo)[ \t]+)*(?:rm|rmdir|unlink|mkdir|touch|Remove-Item)(?=[ \t])(?:[ \t]+(?!-[A-Za-uw-z]*v|--verbose|${ALL_OF_IT})${WORD}(?=[\s;|&()]|$))+`, "gi"),
 ];
@@ -292,6 +298,7 @@ const LOCAL = new Set([
   "export", "unset", "source", "exit", "clear", "cls", "ver", "attrib", "icacls", "fc", "clip", "tar", "zip", "unzip", "gzip",
   "gunzip", "7z", "jq", "yq", "column", "nl", "seq", "md5sum", "sha256sum", "sha1sum", "certutil", "base64", "iconv", "dos2unix",
   "mktemp", "tac", "rev", "paste", "fold", "od", "xxd", "hexdump", "strings", "expr", "bc", "shasum", "cksum", "truncate", ":", "umask", "ulimit", "shift", "shopt",
+  "uuidgen", "yes", "tput", "split", "join", "jobs", "disown", "history", "hash",
   // processes and the machine itself
   "ps", "kill", "pkill", "killall", "top", "htop", "free", "uptime", "uname", "id", "groups", "nproc", "lscpu", "lsblk",
   "systemctl", "journalctl", "tasklist", "taskkill", "systeminfo", "ipconfig", "ifconfig", "ip", "ss", "netstat", "lsof",
@@ -315,13 +322,14 @@ const LOCAL = new Set([
   "convertto-json", "convertfrom-json", "convertto-csv", "convertfrom-csv", "import-csv", "export-csv", "get-acl",
   "get-psdrive", "get-volume", "get-ciminstance", "get-computerinfo", "start-sleep", "get-variable", "set-variable",
   "new-object", "get-random", "get-uptime", "clear-host", "get-hotfix", "get-netipaddress", "get-history", "get-alias",
+  "measure-command", "wait-job", "receive-job", "remove-job", "stop-job", "get-job", "get-nettcpconnection",
   "set-strictmode", "get-executionpolicy", "unblock-file", "get-itemchilditem", "out-gridview", "get-culture",
 ]);
 
 // Package managers and registries: what they print can come from a package's author (install scripts, notices, the
 // registry). Only the subcommands listed here keep a command local; any other subcommand is third-party.
 const PM_LOCAL: Record<string, Set<string>> = {
-  npm: new Set(["test", "t", "tst", "run", "run-script", "rum", "urn", "start", "stop", "restart", "ls", "list", "ll", "la", "version", "-v", "--version", "help", "prefix", "root", "config", "pack", "prune", "rebuild", "explain", "why"]),
+  npm: new Set(["test", "t", "tst", "run", "run-script", "rum", "urn", "start", "stop", "restart", "ls", "list", "ll", "la", "version", "-v", "--version", "help", "prefix", "root", "config", "pack", "prune", "rebuild", "explain", "why", "pkg"]),
   pnpm: new Set(["test", "t", "run", "start", "ls", "list", "why", "-v", "--version", "help", "exec", "root", "prune", "rebuild", "store"]),
   yarn: new Set(["test", "run", "start", "list", "why", "-v", "--version", "help", "exec", "bin", "workspaces", "workspace"]),
   bun: new Set(["test", "run", "--version", "-v", "pm", "build"]),
@@ -341,7 +349,9 @@ const WRAPPERS = new Set(["sudo", "time", "nohup", "exec", "command", "builtin",
 const SCRIPT_EXT = /\.(?:sh|bash|zsh|ps1|psm1|bat|cmd|py|js|mjs|cjs|ts|mts|cts|rb|pl|php)$/i;
 const SHELL_SCRIPT = /\.(?:sh|bash|zsh|ps1|psm1|bat|cmd)$/i;
 const KEYWORD_SKIP = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "-not", "elseif", "try", "finally", "begin", "process", "end", "time"]);
-const KEYWORD_HEADER = new Set(["for", "foreach", "case", "esac", "function", "param", "switch", "fi", "done", "in", "return", "break", "continue", "catch", "trap", "local", "declare", "typeset", "readonly", "let", "eval"]);
+const KEYWORD_HEADER = new Set(["for", "foreach", "case", "esac", "function", "param", "switch", "default", "fi", "done", "in", "return", "break", "continue", "catch", "trap", "local", "declare", "typeset", "readonly", "let", "eval"]);
+/** What follows a value in brackets is no command: `(Get-Content a.txt) -replace "a", "b"`. */
+const PS_OPERATOR = /^-(?:[ci]?(?:replace|split|eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin)|join|is|isnot|as|f|and|or|xor|not|band|bor|bxor|shl|shr)$/i;
 const MAX_DEPTH = 3;
 
 export interface TrustOptions {
@@ -447,7 +457,9 @@ export function thirdPartyPlace(p: string, o: TrustOptions = {}): boolean {
  * Splits a command line into the simple commands in it, each a list of words, quotes kept on the words. `{}` (the
  * placeholder of find and xargs) and `\;` (find's end) stay words of the command they belong to.
  */
-export function commandSegments(command: string): string[][] {
+const WORD_BRACES = /^(?:\$\{[^\s{}]*\}|\{(?:[^\s{}'"`$();|&<>]|\{[^\s{}'"`$();|&<>]*\})*(?:,|\.\.)(?:[^\s{}'"`$();|&<>]|\{[^\s{}'"`$();|&<>]*\})*\})/;
+/** `whole`: `${name}` and `src/{a,b}` stay a part of their word (E-1581). */
+export function commandSegments(command: string, whole = false): string[][] {
   const out: string[][] = [];
   let words: string[] = [];
   let word = "";
@@ -465,6 +477,10 @@ export function commandSegments(command: string): string[][] {
     } else if (c === "{" && command[k + 1] === "}") {
       word += "{}";
       k++;
+    } else if (whole && (c === "{" || (c === "$" && command[k + 1] === "{")) && WORD_BRACES.test(command.slice(k, k + 500))) {
+      const braces = WORD_BRACES.exec(command.slice(k, k + 500))![0];
+      word += braces;
+      k += braces.length - 1;
     } else if (c === "\\" && command[k + 1] === ";") {
       word += "\\;";
       k++;
@@ -475,11 +491,13 @@ export function commandSegments(command: string): string[][] {
   endSegment();
   return out;
 }
-const segments = commandSegments;
+const segments = (command: string): string[][] => commandSegments(command, true);
 
 const unquote = (w: string): string => w.replace(/^(["'])([\s\S]*)\1$/, "$2");
 const programName = (w: string): string => path.basename(unquote(w).replace(/\\/g, "/")).toLowerCase().replace(/\.(?:exe|com|cmd|bat)$/, "");
 const isRedirect = (w: string): boolean => /^\d?[<>]/.test(w);
+/** Without `2>file`, `> file`, `< file`. */
+const withoutRedirects = (words: string[]): string[] => words.filter((w, i) => !isRedirect(w) && !/^\d?(?:>>?|<|<>|>\|)$/.test(words[i - 1] ?? ""));
 
 type Shell = "bash" | "powershell" | "cmd";
 
@@ -492,6 +510,8 @@ interface Ctx {
   shell: Shell;
   /** The texts the command line carries (a here-document), in the order of their marks. */
   texts: CarriedText[];
+  /** What runs in its `$(...)`, in the order of their marks. */
+  runs: string[];
   /** Files the command line wrote such a text to: what is in them is known, also when it removes them at its end. */
   written: Map<string, string>;
   /** The temporary folders it has worked in, and `UNKNOWN` for one whose name cannot be told. */
@@ -501,7 +521,7 @@ interface Ctx {
 }
 
 /** The texts given to these words. */
-const ownTexts = (words: string[], ctx: Ctx): CarriedText[] => carriedIn(words).map((n) => ctx.texts[n]).filter((t) => t !== undefined);
+const ownTexts = (words: string[], ctx: Ctx): CarriedText[] => carriedIn(words.map((w) => unfilled(w, ctx.runs))).map((n) => ctx.texts[n]).filter((t) => t !== undefined);
 /** The texts a program that runs its input would run: those given to it, else every one of the line (a pipe may hand it on). */
 const fedTexts = (words: string[], ctx: Ctx): CarriedText[] => { const own = ownTexts(words, ctx); return own.length ? own : ctx.texts; };
 const runAsCommands = (texts: CarriedText[], ctx: Ctx, shell: Shell = ctx.shell): boolean =>
@@ -540,7 +560,7 @@ function scriptIsThirdParty(file: string, ctx: Ctx): boolean {
   const shell = /\.psm?1$/i.test(abs) ? "powershell" : /\.(?:bat|cmd)$/i.test(abs) ? "cmd" : "bash";
   // Comments run nothing: `#` ones go in `judge`, where the text of a file the script writes is told from its commands.
   const code = shell === "cmd" ? text.split(/\r?\n/).filter((l) => !/^\s*(?:::|rem\b|@echo\s+off\b)/i.test(l)).join("\n") : text;
-  if (NETWORK_CODE.test(shell === "cmd" ? code : splitCommand(code, shell === "powershell").command)) return true;
+  if (NETWORK_CODE.test(shell === "cmd" ? code : handedOn(splitCommand(code, shell === "powershell").command))) return true;
   return ctx.depth >= MAX_DEPTH || judge(code, { ...ctx, shell, cwd: path.dirname(abs), depth: ctx.depth + 1 });
 }
 
@@ -580,7 +600,8 @@ function interpreterIsThirdParty(program: string, args: string[], ctx: Ctx, raw:
   const py = /^(?:python3?|py)$/.test(program);
   for (let i = 0; i < args.length; i++) {
     const a = unquote(args[i]!);
-    if (/^(?:-e|--eval|-p|--print|-c|-r)$/.test(a) && !(program === "node" && a === "-r")) return NETWORK_CODE.test(args.slice(i + 1).join(" ")) || runAsCode(ownTexts(args, ctx), ctx);
+    if (/^node(?:js)?$/.test(program) && /^(?:-c|--check)$/.test(a)) return false; // it reads the file and runs nothing
+    if (/^(?:-e|--eval|-p|--print|-c|-r)$/.test(a) && !(program === "node" && a === "-r")) return NETWORK_CODE.test(handedOn(args.slice(i + 1).join(" "))) || runAsCode(ownTexts(args, ctx), ctx);
     if (py && a === "-m") return !PY_MODULES.has(unquote(args[i + 1] ?? "").toLowerCase());
     if (a === "--test") return false; // node's test runner over the project
     if (a === "-") return ctx.texts.length ? runAsCode(fedTexts(raw, ctx), ctx) : true; // code from stdin: unknown unless the line carries it
@@ -595,8 +616,11 @@ function interpreterIsThirdParty(program: string, args: string[], ctx: Ctx, raw:
 
 /** Whether one simple command can bring third-party text. */
 function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
+  const ps = ctx.shell === "powershell";
   if (climbsOut(raw.join(" "), ctx)) return true;
-  let words = raw.filter((w) => !isRedirect(w));
+  // What runs to fill in a part of its words, where the command itself runs.
+  if (filledIn(raw).some((n) => segments(ctx.runs[n] ?? "").some((s) => segmentIsThirdParty(s, { ...ctx })))) return true;
+  let words = withoutRedirects(raw);
   // Leading assignments (`X=1 npm test`, `$r = Get-Content a`), wrappers and keywords do not run anything themselves.
   for (;;) {
     const first = words[0];
@@ -606,6 +630,9 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
     if (/^[A-Za-z_][\w]*=/.test(w) && !w.startsWith("$")) { words = words.slice(1); continue; }
     if (/^\$[\w:.]+$/.test(w) && /^[+\-*/]?=$/.test(words[1] ?? "")) { words = words.slice(2); continue; }
     if (/^\$[\w:.]+[+\-*/]?=./.test(w)) { words = [w.replace(/^\$[\w:.]+[+\-*/]?=/, ""), ...words.slice(1)]; continue; }
+    if (ps && words[1] === "=") { words = words.slice(2); continue; } // `@{ name = value }`
+    if (lower === "command" && /^-[vV]$/.test(words[1] ?? "")) return false; // it only tells where the program is
+    if (lower === "env") { words = words.slice(1); while (words[0] !== undefined && filledIn([words[0]]).length) words = words.slice(1); continue; } // `env $(cat .env) node a.js`
     if (KEYWORD_SKIP.has(lower) || WRAPPERS.has(lower) || lower === "&" || lower === "-wait") { words = words.slice(1); continue; }
     if (lower === "-filepath" || lower === "-argumentlist") { words = words.slice(1); continue; }
     // A loop or function header: what it runs is its own segment. A text given to `eval` or to a whole loop may be run.
@@ -615,9 +642,11 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
   const first = unquote(words[0]!);
   const args = words.slice(1);
   if (/^\$/.test(first) || /^-?\d/.test(first) || /^@/.test(first) || first === "") return false; // a value or variable (PowerShell)
+  if (filledIn([first]).length) return !ps; // bash runs what comes out, PowerShell shows it
+  if (ps && (PS_OPERATOR.test(first) || /^(["']).*\1,$/.test(words[0]!))) return false; // `(Get-Content a) -replace "b"`, `Method("a", 1)`
   if (/^\.[A-Za-z_]/.test(first) && !/[\\/]/.test(first)) return false; // a member of the value before it: `(Get-Content a).Length`
   if (/^["']/.test(words[0]!) && !/[\\/]/.test(first)) return false; // a string value: an argument inside parentheses, or PowerShell output
-  if (/^\[/.test(first)) return !/^\[\[?$|^\[(?:System\.)?(?:IO\.|Math\]|DateTime|String\]|Convert\]|Text\.|Environment\]|Guid\]|int\]|string\]|bool\]|regex\]|char\]|array\]|TimeSpan\])/i.test(first);
+  if (/^\[/.test(first)) return !/^\[\[?$|^\[(?:System\.)?(?:IO\.|Math\]|DateTime|String\]|Convert\]|Text\.|Environment\]|Guid\]|int\]|string\]|bool\]|regex\]|char\]|array\]|TimeSpan\]|Console\]|pscustomobject\]|ordered\]|hashtable\]|void\]|double\]|float\]|decimal\]|long\]|byte\]|object\]|version\]|Collections\.|Globalization\.|Diagnostics\.Stopwatch\])/i.test(first);
   if (first === ".") return args[0] ? scriptIsThirdParty(args[0], ctx) : false; // dot-sourcing a script
   if (first === "\\;" || first === "+" || first === "{}") return false; // the end of find -exec, left on its own
   const program = programName(first);
@@ -638,7 +667,7 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
     const shell: Shell = /^(?:powershell|pwsh)$/.test(program) ? "powershell" : program === "cmd" ? "cmd" : "bash";
     for (let i = 0; i < args.length; i++) {
       const a = unquote(args[i]!).toLowerCase();
-      if (/^(?:-c|-command|--command|\/c|\/k|\/s)$/.test(a)) return ctx.depth >= MAX_DEPTH || judge(args.slice(i + 1).map(unquote).join(" "), { ...ctx, shell, depth: ctx.depth + 1 }) || runAsCommands(ownTexts(args, ctx), ctx, shell);
+      if (/^(?:-c|-command|--command|\/c|\/k|\/s)$/.test(a)) return ctx.depth >= MAX_DEPTH || judge(args.slice(i + 1).map((w) => handedOn(unfilled(unquote(w), ctx.runs))).join(" "), { ...ctx, shell, depth: ctx.depth + 1 }) || runAsCommands(ownTexts(args, ctx), ctx, shell);
       if (/^-(?:encodedcommand|enc|e|ec)$/.test(a)) return true; // encoded: cannot be judged
       if (/^-(?:file|f)$/.test(a)) return args[i + 1] ? scriptIsThirdParty(args[i + 1]!, ctx) : false;
       if (!a.startsWith("-") && !a.startsWith("/")) return scriptIsThirdParty(args[i]!, ctx);
@@ -657,6 +686,7 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
   if (program === "git") return gitIsThirdParty(args.map(unquote), ctx);
   const pm = PM_LOCAL[program];
   if (pm) {
+    if (program !== "bun" && args.some((a) => unquote(a) === "init") && args.every((a) => /^(?:init$|-)/.test(unquote(a)))) return false; // its own package.json; `npm init <name>` downloads
     const sub = unquote(args.find((a) => !/^--?(?:prefix|silent|s|q|quiet|loglevel|workspace|w|filter|cwd|dir|C)(?:=|$)/.test(unquote(a))) ?? "");
     if (!sub) return program === "yarn" || program === "bun" || program === "deno"; // bare `yarn`/`bun` installs
     if (program === "go" && args.some((a) => /@/.test(unquote(a)))) return true; // `go run pkg@version` downloads
@@ -685,9 +715,20 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
   if (program === "timeout") return /^\//.test(unquote(args[0] ?? "")) ? false : runsNext(skipOptions(args, TIMEOUT_VALUE_FLAGS).slice(1), ctx); // cmd's timeout /t 5 only waits
   if (program === "awk") return awkIsThirdParty(args, ctx);
   if (program === "sed") return sedIsThirdParty(args, ctx);
+  if (program === "sqlite3") return sqliteIsThirdParty(args, raw, ctx);
+  if (program === "openssl") return !/^(?:rand|dgst|enc|genrsa|genpkey|rsa|pkey|req|x509|passwd|version|sha\d+|md5|prime|verify|ec|ecparam)$/.test(unquote(args[0] ?? ""));
+  if (program === "start-job") return args.some((a) => /^-(?!s|n)/i.test(unquote(a))); // a block is judged by itself; `-FilePath` is a script
   if (program === "tar") return tarIsThirdParty(args);
   if (program === "zip") return args.some((a) => /^(?:-TT|--unzip-command)(?:=|$)/.test(unquote(a)));
   return !LOCAL.has(program);
+}
+
+/** What its own commands can run or load: `.shell docker ...`, `.import '|docker ...'`, `load_extension(...)`. */
+const SQLITE_RUNS = /(?:^|[\s"'])(?:\.(?:shell|system|load|import|output|once|excel|open|read)\b|-init\b)|\b(?:load_extension|readfile|writefile|edit)\s*\(/i;
+/** Judged by the SQL it is given; one that comes from a pipe or a file is not known. */
+function sqliteIsThirdParty(args: string[], raw: string[], ctx: Ctx): boolean {
+  const texts = ownTexts(raw, ctx).map((t) => t.body);
+  return SQLITE_RUNS.test([...args.map(unquote), ...texts].join("\n")) || (texts.length === 0 && args.filter((a) => !a.startsWith("-")).length < 2);
 }
 
 const XARGS_VALUE_FLAGS = new Set(["-I", "-i", "-L", "-l", "-n", "-P", "-d", "-E", "-e", "-s", "-a", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-lines", "--replace", "--eof", "--max-chars", "--process-slot-var"]);
@@ -844,15 +885,17 @@ function gitIsThirdParty(args: string[], ctx: Ctx): boolean {
 
 function judge(command: string, outer: Ctx): boolean {
   const ps = outer.shell === "powershell";
+  const asIs = (quoted: string[] = []): SplitCommand => ({ command, texts: [], quoted, line: command, runs: [] });
   // The text of a file being written is not a list of commands (E-1546). One that is never closed is judged as it stands.
-  let split: SplitCommand = outer.shell === "cmd" ? { command, texts: [], quoted: [] } : splitCommand(command, ps);
-  if (split.texts.some((t) => !t.closed)) split = { command, texts: [], quoted: split.quoted };
+  let split = outer.shell === "cmd" ? asIs() : splitCommand(command, ps);
+  const open = split.texts.some((t) => !t.closed);
+  if (open) split = asIs(split.quoted);
   if (fetchesRemote(split.command) || namesThirdPartyPath(split.command)) return true;
   const namesTemp = outer.namesTemp || /\bmktemp\b/.test(split.command) || [...split.command.matchAll(PATH_WORD)].some(([w]) => /[\\/]/.test(w) && landing(tempNamed(w)) === "temp");
-  const ctx: Ctx = { ...outer, texts: split.texts, namesTemp };
+  const ctx: Ctx = { ...outer, texts: split.texts, runs: split.runs, namesTemp };
   if (split.texts.some((t) => !t.literal && ranInText(t.body, ps).some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 })))) return true;
-  if (split.quoted.some((c) => segments(c).some((s) => segmentIsThirdParty(s, { ...ctx })))) return true;
-  return segments(split.command).some((s) => segmentIsThirdParty(s, ctx));
+  if (open && split.quoted.some((c) => segments(c).some((s) => segmentIsThirdParty(s, { ...ctx })))) return true;
+  return segments(split.line).some((s) => segmentIsThirdParty(s, ctx));
 }
 
 /**
@@ -864,6 +907,6 @@ export function commandIsThirdParty(command: string, cwd?: string, o: TrustOptio
   if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return true;
   return judge(command, {
     cwd: dir, depth: 0, o, read: o.read ?? readSmall, shell: (o.platform ?? process.platform) === "win32" ? "powershell" : "bash",
-    texts: [], written: new Map(), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false,
+    texts: [], runs: [], written: new Map(), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false,
   });
 }

@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
 import { realish } from "../../shared/realpath.ts";
-import { splitCommand } from "../../shared/command-text.ts";
+import { lettersAway, splitCommand } from "../../shared/command-text.ts";
 import { commandSegments } from "./trust.ts";
 
 /**
@@ -137,7 +137,7 @@ export function commandWritesProtected(command: string, cwd: string, o: Protecte
   // Read twice: as it is written, where every line of a text it carries counts as a command, and as the shell reads it,
   // where an escaped quote (`it\'s; rm ...`) or a command inside double quotes ("$(rm ...)") hides nothing (E-1548).
   const split = splitCommand(command, (o.platform ?? process.platform) === "win32");
-  for (const reading of new Set([command, split.command, ...split.quoted])) {
+  for (const reading of new Set([command, ...[split.command, ...split.quoted].map(lettersAway)])) {
     const refusal = segmentsWriteProtected(commandSegments(reading), cwd, o, o.selfRoot, depth);
     if (refusal) return refusal;
   }

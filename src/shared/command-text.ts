@@ -18,6 +18,10 @@ export interface SplitCommand {
   texts: CarriedText[];
   /** What runs inside double quotes (`"$(node a.js)"`), which a split into words takes for one word. */
   quoted: string[];
+  /** The command with a mark in place of each `$(...)`, backticks and `<(...)`: its output is a part of a word there (`filledIn` reads it). */
+  line: string;
+  /** What each of those runs, with the marks of those within it. */
+  runs: string[];
 }
 
 const MARK = "\u0001";
@@ -27,35 +31,56 @@ const OPENS = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n$`\\]+)"|(\\?)([A-Za-z_][\w.!%
 
 /** What means something to the shell unless it is escaped. `\;` is left as it is: it ends find's -exec. */
 const SPECIAL = /["'()|&{}<>#$`]/;
+// An escaped one is only a character. A letter of its own stands for it, so that no check takes it for a quote or a bracket.
+const LETTERS = /[\ue000-\ue07f]/g;
+const asLetter = (c: string): string => String.fromCharCode(0xe000 + c.charCodeAt(0));
+/** The text as the shell hands it on: `\"` is `"` for the program that gets it. */
+export const handedOn = (text: string): string => text.replace(LETTERS, (l) => String.fromCharCode(l.charCodeAt(0) - 0xe000));
+/** For a check that looks at words alone. */
+export const lettersAway = (text: string): string => text.replace(LETTERS, "_");
+
+const FILL = "\u0002";
+const FILLED = /\u0002(\d+)\u0002/g;
+/** The numbers of the commands whose output fills a part of these words. */
+export const filledIn = (words: readonly string[]): number[] => words.flatMap((w) => [...w.matchAll(FILLED)].map((m) => Number(m[1])));
+/** Such a word as it was written. */
+export const unfilled = (word: string, runs: readonly string[]): string => word.replace(FILLED, (_, n: string) => `$(${unfilled(runs[Number(n)] ?? "", runs)})`);
 
 /** The numbers of the texts marked in these words. */
 export const carriedIn = (words: readonly string[]): number[] => words.flatMap((w) => [...w.matchAll(MARKED)].map((m) => Number(m[1])));
 
 /** The command lines alone, for a check that asks only which commands run. */
-export const commandsOnly = (text: string, powershell = false): string => splitCommand(text, powershell).command.replace(MARKED, "");
+export const commandsOnly = (text: string, powershell = false): string => lettersAway(splitCommand(text, powershell).command.replace(MARKED, ""));
 
 /**
  * Splits a command line into its commands and the texts it carries. Quotes, comments, substitutions and arithmetic are
- * followed as the shell does, so that `echo "<<EOF"` or `# <<EOF` hides nothing that runs. An escaped quote or separator
- * becomes `_` and a continued line one line: the checks behind this one know only plain quotes and whole lines.
+ * followed as the shell does, so that `echo "<<EOF"` or `# <<EOF` hides nothing that runs. An escaped quote or bracket
+ * becomes a letter (`handedOn` gives it back) and a continued line one line: the checks behind this one know only plain quotes and whole lines.
  */
 export function splitCommand(given: string, powershell = false): SplitCommand {
-  const text = given.replaceAll(MARK, "");
+  const text = given.replaceAll(MARK, "").replaceAll(FILL, "").replace(LETTERS, "");
   const texts: CarriedText[] = [];
   const quoted: string[] = [];
   const escape = powershell ? "`" : "\\";
-  /** What `k` is in: nothing is the command line itself. `$(` and a backtick start one within, from `from` on in `out`. */
-  const inside: Array<{ by: '"' | "(" | "$(" | "`"; from: number }> = [];
+  /** What `k` is in: nothing is the command line itself. `$(` and a backtick start one within, from `from` on in `out` and from `at` on in `line`. */
+  const inside: Array<{ by: '"' | "(" | "$(" | "`"; from: number; at: number }> = [];
   const by = () => inside.at(-1)?.by;
   /** Texts opened on this line, which start on the next one: per command line, as one within reads its own. */
   const waiting: Array<Array<{ n: number; word: string; tabs: boolean }>> = [[]];
   let out = "";
-  const enter = (b: '"' | "(" | "$(" | "`") => { inside.push({ by: b, from: out.length }); if (b === "$(" || b === "`") waiting.push([]); };
-  const leave = () => {
+  let line = "";
+  const runs: string[] = [];
+  const put = (s: string) => { out += s; line += s; };
+  const enter = (b: '"' | "(" | "$(" | "`") => { inside.push({ by: b, from: out.length, at: line.length }); if (b === "$(" || b === "`") waiting.push([]); };
+  /** Leaves what `k` is in, with the character that closes it. */
+  const leave = (c: string) => {
     const was = inside.pop()!;
-    if (was.by !== "$(" && was.by !== "`") return;
+    if (was.by !== "$(" && was.by !== "`") return put(c);
     waiting.pop();
     if (by() === '"') quoted.push(out.slice(was.from));
+    out += c;
+    runs.push(line.slice(was.at));
+    line = `${line.slice(0, was.at - was.by.length)}${FILL}${runs.length - 1}${FILL}`;
   };
   let k = 0;
   let fresh = true; // a word starts here, where `#` opens a comment
@@ -72,37 +97,36 @@ export function splitCommand(given: string, powershell = false): SplitCommand {
     fresh = false;
     const sum = c === "$" || c === "(" ? arithmetic() : 0;
     if (sum) {
-      out += text.slice(k, k + sum);
+      put(text.slice(k, k + sum));
       k += sum;
     } else if (c === escape && k + 1 < text.length) {
       const goesOn = /^\r?\n/.exec(text.slice(k + 1, k + 3))?.[0];
-      out += goesOn ? " " : SPECIAL.test(text[k + 1]!) ? "_" : text.slice(k, k + 2);
+      put(goesOn ? " " : SPECIAL.test(text[k + 1]!) ? asLetter(text[k + 1]!) : text.slice(k, k + 2));
       k += 1 + (goesOn?.length ?? 1);
       fresh = goesOn !== undefined;
-    } else if (c === "$" && text[k + 1] === "(") {
-      out += "$(";
+    } else if (text[k + 1] === "(" && (c === "$" || (!powershell && by() !== '"' && (c === "<" || c === ">")))) {
+      put(`${c}(`); // `$(...)`, and `<(...)` in bash
       enter("$(");
       k += 2;
       fresh = true;
     } else if (by() === '"') {
-      if (c === '"') leave();
-      out += c;
+      if (c === '"') leave(c); else put(c);
       if (c === "`") { enter(c); fresh = true; }
       k++;
     } else if (c === "'") {
       const ansi = !powershell && text[k - 1] === "$"; // $'it\'s' knows backslashes, '...' does not
       let inner = "";
       for (k++; k < text.length && text[k] !== "'"; k++) {
-        if (ansi && text[k] === "\\" && k + 1 < text.length) inner += text[++k] === "'" ? "_" : `\\${text[k]}`;
+        if (ansi && text[k] === "\\" && k + 1 < text.length) inner += text[++k] === "'" ? asLetter("'") : `\\${text[k]}`;
         else inner += text[k];
       }
-      out += `'${inner}${k < text.length ? "'" : ""}`;
+      put(`'${inner}${k < text.length ? "'" : ""}`);
       k++;
     } else if (powershell && c === "@" && /^@["'][ \t]*\r?\n/.test(text.slice(k, k + 80)) && text.indexOf(`\n${text[k + 1]}@`, k) > 0) {
       const quote = text[k + 1]!;
       const start = lineEnd(k);
       const end = text.indexOf(`\n${quote}@`, start);
-      out += ` '<<${MARK}${texts.length}' `;
+      put(` '<<${MARK}${texts.length}' `);
       texts.push({ body: end === start ? "" : `${text.slice(start + 1, end).replace(/\r$/, "")}\n`, literal: quote === "'", closed: true });
       k = end + 3;
     } else if (c === "#" && wasFresh) {
@@ -114,17 +138,17 @@ export function splitCommand(given: string, powershell = false): SplitCommand {
       const m = text[k + 2] === "<" ? null : OPENS.exec(text.slice(k, k + 200)); // <<< gives one word
       if (m) {
         waiting.at(-1)!.push({ n: texts.length, word: m[2] ?? m[3] ?? m[5]!, tabs: m[1] === "-" });
-        out += ` <<${MARK}${texts.length} `;
+        put(` <<${MARK}${texts.length} `);
         texts.push({ body: "", literal: m[5] === undefined || m[4] !== "", closed: false });
         k += m[0].length;
       } else {
         const n = text[k + 2] === "<" ? 3 : 2;
-        out += text.slice(k, k + n);
+        put(text.slice(k, k + n));
         k += n;
       }
     } else {
-      if ((c === ")" && (by() === "(" || by() === "$(")) || (c === "`" && by() === "`")) { leave(); out += c; } else {
-        out += c;
+      if ((c === ")" && (by() === "(" || by() === "$(")) || (c === "`" && by() === "`")) leave(c); else {
+        put(c);
         if (c === '"' || c === "(" || c === "`") enter(c);
       }
       k++;
@@ -143,8 +167,8 @@ export function splitCommand(given: string, powershell = false): SplitCommand {
       waiting[waiting.length - 1] = [];
     }
   }
-  while (inside.length) leave(); // never closed: what is there is still looked at
-  return { command: out, texts, quoted };
+  while (inside.length) leave(""); // never closed: what is there is still looked at
+  return { command: out, texts, quoted, line, runs };
 }
 
 /** The commands that the shell runs while it reads a text that is not literal: `$(...)`, and in bash backticks. */
