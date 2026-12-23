@@ -147,7 +147,7 @@ import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
-import { localZone } from "./scheduler/time.ts";
+import { localIso, localZone } from "./scheduler/time.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
@@ -464,12 +464,13 @@ function openInBrowser(url: string): void {
   child.unref();
 }
 
-/** "Right now it is Wednesday, November 18, 2026, 3:52 PM (America/New_York)." in IMPEX's own time zone. */
+/** "Right now it is Wednesday, November 18, 2026, 3:52 PM (America/New_York)." in Michael's time zone, also on the UTC server (E-1737). */
 export function clockLine(t: number): string {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = localZone();
   const when = new Date(t).toLocaleString("en-US", { timeZone: zone, weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
   // The coming week spelled out, so a weekday is looked up, never counted (2026-11-18: "Tuesday" became a Wednesday).
-  const week = Array.from({ length: 8 }, (_, d) => new Date(t + d * 86_400_000).toLocaleDateString("en-CA", { timeZone: zone }) + " " + new Date(t + d * 86_400_000).toLocaleDateString("en-US", { timeZone: zone, weekday: "short" })).join(", ");
+  const today = Date.parse(`${localIso(t, zone).slice(0, 10)}T00:00:00Z`);
+  const week = Array.from({ length: 8 }, (_, d) => new Date(today + d * 86_400_000)).map((day) => `${day.toISOString().slice(0, 10)} ${day.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" })}`).join(", ");
   return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
 }
 
