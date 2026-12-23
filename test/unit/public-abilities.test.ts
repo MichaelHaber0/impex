@@ -87,6 +87,7 @@ test("research a question on the web and return a Word report: planner sees only
   assert.match(r.reply, /made the report/);
   // The planner call carried the question only: no saved context, no memory, no tools.
   const plan = s.requests.find(isPlanner)!;
+  assert.equal(plan.maxTokens, 1_000, "a model that thinks first needs room for it (E-1620)");
   assert.equal(plan.messages.length, 1);
   assert.doesNotMatch(JSON.stringify(plan), /Zanzibarflour|Saved context/);
   // Two distinct queries (the duplicate dropped), two distinct sites read in all.

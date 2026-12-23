@@ -102,6 +102,10 @@ const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_se
 const BACKGROUND_TOOLS = new Set([...FINDING_TOOLS, "make_document", "make_spreadsheet"]);
 /** How long a model may take when nobody is waiting: a report of two thousand tokens took the free ones over 40 seconds (E-1617). */
 const PATIENT_MS = 110_000;
+/** So long a message every model has failed on before is asked again that way: the person's next text waits behind it (E-1624). */
+const RETRY_PATIENT_MS = 120_000;
+/** A few short lines, and what a model thinks before it writes them: with 200 a free one thought and wrote nothing (E-1620). */
+const PLAN_OUT = 1_000;
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
@@ -180,8 +184,8 @@ export class PlatformChat {
     if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); throw new Error("No provider."); }
     try {
       const res = await adapter.complete({
-        model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: 200, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
-        system: PLAN_SYSTEM, messages: [{ role: "user", text: question }], maxTokens: 200, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+        model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: PLAN_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
+        system: PLAN_SYSTEM, messages: [{ role: "user", text: question }], maxTokens: PLAN_OUT, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
       choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || 300, outcome: "ok" });
       return res.text;
@@ -591,12 +595,13 @@ export class PlatformChat {
         const adapter = this.providers(choice.candidate.provider);
         if (!adapter) { choice.settle({ tokens: 0, outcome: "unsent" }); failedProviders.add(choice.candidate.provider); continue; } // not connected on this server
         const plainOnly = !closing && (lastResort || !toolsOn);
+        const patient = bg || (Boolean(o.waited?.times) && !o.waited!.joined && this.now() - began < RETRY_PATIENT_MS);
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.${reopen ? NO_FILES_NOW : ""}`,
-          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly && !closing ? { tools: offered } : {}), ...(bg ? { patient: true as const } : {}),
+          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly && !closing ? { tools: offered } : {}), ...(patient ? { patient: true as const } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
-          signal: AbortSignal.any([AbortSignal.timeout(lastResort || bg ? PATIENT_MS : closing ? CLOSING_MS : onCall && !failed ? CALL_FIRST_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
+          signal: AbortSignal.any([AbortSignal.timeout(lastResort || patient ? PATIENT_MS : closing ? CLOSING_MS : onCall && !failed ? CALL_FIRST_MS : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
@@ -654,7 +659,7 @@ export class PlatformChat {
           unfinished = Boolean(reply) && res.stopReason === "max_tokens";
           if (unfinished) {
             reply = fullSentences(reply) || (written ? "" : `${reply} `);
-            if (reply && !o.voice && goOns < GO_ONS && (bg || this.now() - began < GO_ON_MS)) {
+            if (reply && !o.voice && goOns < GO_ONS && (patient || this.now() - began < GO_ON_MS)) {
               goOns++;
               written += reply;
               messages.push({ role: "assistant", text: reply.trim() }, { role: "user", text: GO_ON });

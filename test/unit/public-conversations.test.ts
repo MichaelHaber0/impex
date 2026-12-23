@@ -554,3 +554,15 @@ test("E-1621: when nobody can go on, the answer ends with a full sentence and sa
   assert.equal((await call.platform.chat.turn(call.account, call.conversation, "when does it close", { voice: "line" })).reply, "It closes at six.");
   assert.equal(call.asked.length, 1);
 });
+
+test("E-1624: a message every model failed on is asked again with more time and room, for two minutes, unless newer words were joined to it", async (t) => {
+  // Seen live on 2026-12-23: a 2,500 word essay. One free model ran out of time, one thought until its room was used up, and
+  // the next try had the same limits, so it would have failed the same way until the message was given up.
+  const s = chat(t, ({ n }) => { if (n === 3) s.clock.ahead += 150_000; if (n > 2) throw new ProviderFailure("model broker: provider", { status: 502 }); return { text: "The essay." }; });
+  const turn = (waited: object) => s.platform.chat.turn(s.account, s.conversation, "write me a 2500 word essay about sleep", { keep: true, waited: { since: Date.now() - 60_000, ...waited } as never });
+  assert.equal((await turn({ times: 1 })).reply, "The essay.");
+  await turn({ times: 1, joined: true });
+  await turn({ times: 1 });
+  await turn({ times: 0 });
+  assert.deepEqual(s.asked.map((r) => r.patient ?? false), [true, false, true, false, false]);
+});
