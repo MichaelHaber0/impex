@@ -2,6 +2,7 @@
 // reach). Tests H (permission enforcement) and K (resource enforcement) at the process level.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
@@ -330,5 +331,36 @@ test("E-1573: the start folder is one of the project's own", async () => {
   if (process.platform !== "win32") {
     fs.symlinkSync(out, path.join(ws.filesDir, "link"));
     await assert.rejects(backend.run(ws, { kind: "node", cwd: "link", entry: "a/main.js" }, never), /Links are not followed/);
+  }
+});
+
+test("E-1708: when IMPEX is killed, a program it was running ends too, also one that never pauses", { timeout: 60_000 }, async () => {
+  const root = tmp(), src = (f: string) => JSON.stringify(new URL(`../../src/workspace/${f}`, import.meta.url).href);
+  const impex = spawn(process.execPath, ["--input-type=module", "-e", `
+import { NodePermissionBackend } from ${src("sandbox.ts")};
+import { WorkspaceStore } from ${src("store.ts")};
+const backend = new NodePermissionBackend({ cores: 1 }), store = new WorkspaceStore({ root: ${JSON.stringify(root)} });
+for (const [who, rest] of [["waits", "setInterval(() => {}, 1000);"], ["computes", "for (;;);"]]) {
+  const ws = store.forTenant(who).create({ title: who });
+  ws.write("p.mjs", "import fs from 'node:fs'; fs.writeFileSync('pid', String(process.pid)); " + rest);
+  console.log(JSON.stringify([who, ws.filesDir]));
+  void backend.run(ws, { kind: "node", entry: "p.mjs", limits: { timeoutMs: 4000 } }, new AbortController().signal);
+}`], { stdio: ["ignore", "pipe", "inherit"] });
+  let out = "";
+  impex.stdout.on("data", (d) => { out += d; });
+  const until = async (what: string, ms: number, ok: () => boolean) => {
+    for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 25))) if (Date.now() > end) assert.fail(`not in ${ms} ms: ${what}`);
+  };
+  const pids = () => out.split("\n").slice(0, -1).map((l) => JSON.parse(l) as [string, string])
+    .flatMap(([who, dir]) => { try { return [[who, Number(fs.readFileSync(path.join(dir, "pid"), "utf8"))] as const]; } catch { return []; } }).filter(([, pid]) => pid > 0);
+  const runs = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  await until("both programs started", 20_000, () => pids().length === 2);
+  const left = pids();
+  try {
+    assert.ok(left.every(([, pid]) => runs(pid)));
+    impex.kill("SIGKILL");
+    for (const [who, pid] of left) await until(`the program that ${who} ended`, 15_000, () => !runs(pid));
+  } finally {
+    for (const [, pid] of left) if (runs(pid)) process.kill(pid, "SIGKILL");
   }
 });

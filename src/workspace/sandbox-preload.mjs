@@ -89,10 +89,12 @@ process.on("exit", () => {
 // Named imports ("import { lookup } from 'node:dns'") are copies made when a module is first loaded: without this they stay open.
 syncBuiltinESMExports();
 
-// A memory ceiling for code that keeps the event loop free; the host also watches the process from outside.
-const limit = Number(process.env.IMPEX_SANDBOX_RSS_MB) * 1024 * 1024;
+// A memory ceiling for code that keeps the event loop free; the host also watches the process from outside. When the host was killed,
+// this process gets another parent: nobody waits for the result any more, and nobody would end it (E-1708).
+const limit = Number(process.env.IMPEX_SANDBOX_RSS_MB) * 1024 * 1024, host = process.platform === "win32" ? 0 : Number(process.env.IMPEX_SANDBOX_PARENT);
 if (limit > 0) {
   const timer = setInterval(() => {
+    if (host && process.ppid !== host) process.exit(1);
     if (process.memoryUsage.rss() > limit) {
       process.stderr.write(`\n[sandbox] memory limit of ${process.env.IMPEX_SANDBOX_RSS_MB} MB reached\n`);
       process.exit(137);

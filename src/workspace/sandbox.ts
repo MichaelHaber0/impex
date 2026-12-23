@@ -5,6 +5,7 @@
 // and kills the process on any breach. Honest limit: a sandbox inside Node, not an OS boundary; see the ADR.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cleanRelative, scanFiles } from "./paths.ts";
@@ -198,8 +199,10 @@ export class NodePermissionBackend implements SandboxBackend {
   private readonly pollMs: number;
   private readonly quotaBytes: (ws: Workspace) => number;
   private checked?: BackendStatus;
+  private readonly cores: number;
 
-  constructor(o: { limiter?: RunLimiter; memoryProbe?: MemoryProbe; pollMs?: number; node?: string; quotaBytes?: (ws: Workspace) => number; nodeVersion?: string; preload?: string } = {}) {
+  constructor(o: { limiter?: RunLimiter; memoryProbe?: MemoryProbe; pollMs?: number; node?: string; quotaBytes?: (ws: Workspace) => number; nodeVersion?: string; preload?: string; cores?: number } = {}) {
+    this.cores = o.cores ?? os.availableParallelism();
     this.node = o.node ?? process.execPath;
     this.preload = o.preload ?? PRELOAD;
     this.nodeVersion = o.nodeVersion ?? process.versions.node;
@@ -259,9 +262,10 @@ export class NodePermissionBackend implements SandboxBackend {
       fs.mkdirSync(tmp, { recursive: true });
       const started = Date.now();
       const cwd = path.join(filesDir, folder), named = (f: string) => path.relative(cwd, path.join(filesDir, f));
-      const child = spawn(this.node, sandboxArgs({ filesDir, memoryMb: limits.memoryMb, kind: req.kind, ...(entry ? { entry: named(entry) } : {}), ...(files ? { files: files.map(named) } : {}), args }), {
+      const [bin, argv] = this.command(limits, sandboxArgs({ filesDir, memoryMb: limits.memoryMb, kind: req.kind, ...(entry ? { entry: named(entry) } : {}), ...(files ? { files: files.map(named) } : {}), args }));
+      const child = spawn(bin, argv, {
         cwd,
-        env: { IMPEX_SANDBOX_RSS_MB: String(limits.memoryMb), TMP: tmp, TEMP: tmp, TMPDIR: tmp, NO_COLOR: "1", ...(process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+        env: { IMPEX_SANDBOX_RSS_MB: String(limits.memoryMb), IMPEX_SANDBOX_PARENT: String(process.pid), TMP: tmp, TEMP: tmp, TMPDIR: tmp, NO_COLOR: "1", ...(process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
@@ -300,6 +304,16 @@ export class NodePermissionBackend implements SandboxBackend {
       if (snapshot) fs.rmSync(snapshot, { recursive: true, force: true });
       release();
     }
+  }
+
+  /**
+   * IMPEX ends a program that goes on too long; a killed IMPEX ends nothing (E-1708). A program that waits then sees for itself that it is alone
+   * (the preload). One that never pauses sees nothing: the system ends it, after more processor time than this run can use while it is watched.
+   * The shell only sets that limit and becomes the program. On Windows a child process ends with IMPEX by itself.
+   */
+  private command(limits: RunLimits, args: string[]): [string, string[]] {
+    if (process.platform === "win32" || !fs.existsSync("/bin/sh")) return [this.node, args];
+    return ["/bin/sh", ["-c", `ulimit -t ${Math.ceil(limits.timeoutMs / 1000) * this.cores + 2} 2>/dev/null; exec "$0" "$@"`, this.node, ...args]];
   }
 
   private watch(child: ChildProcess, ws: Workspace, filesDir: string, limits: RunLimits, stdin: string | undefined, signal: AbortSignal):
