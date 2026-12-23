@@ -4,6 +4,7 @@
 // model is cut, to what the message is about. A tool the model was not offered cannot be called (the registry's own
 // run is untouched, but the model never sees its name).
 import type { ToolSpec } from "../models/types.ts";
+import { aboutSong } from "../shared/song-words.ts";
 import { says } from "../shared/typos.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
@@ -31,14 +32,14 @@ export function aboutMail(text: string, recent: readonly string[] = []): boolean
 
 /** Tools only a message about them needs (ADR-0345): every tool's description is paid for on every call, out of about 8,000 free tokens a minute. */
 const TIMES = /\b(?:remind(?:er)?s?|alarms?|every|daily|weekly|weekdays?|schedules?|calendar|events?|appointments?|tomorrow|tonight|o'?clock|noon|midnight|\d{1,2}(?::\d\d)? ?[ap]\.?m)\b/i;
-const TOPICS: { tools: readonly string[]; words: RegExp }[] = [
+const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boolean) }[] = [
   { tools: ["iphone_setup", "iphone_do", "iphone_send_text"],
     words: /\b(?:i ?phones?|my (?:phone|cell)|shortcuts?|alarms?|timers?|flash ?light|torch|brightness|volume|low power|battery|do not disturb|dnd|calendar|(?:apple |new )?notes? (?:on|in) my|where am i|open (?:the |this |my )?(?:link|page|site)|(?:text|message|sms) (?:\+?\(?\d|my \w+|him|her|them|someone)|from my (?:own )?(?:phone )?number)\b|\btext (?:to )?\+?\(?\d/i },
   { tools: ["start_job"],
     words: /\b(?:research|reports?|compar\w+|analy[sz]\w+|investigat\w+|competitors?|suppliers?|options|plan|proposal|in the background|long(?:er)? job|step by step|(?:every|all|each) of|deep dive|find (?:me )?(?:\d+|several|all|the best)|jobs?)\b/i },
   { tools: ["schedule_job", "list_jobs", "cancel_job"],
     words: /\b(?:every (?:single )?(?:day|morning|evening|night|week\w*|hour|mon|tues?|wednes|thurs?|fri|satur|sun)\w*|daily|weekly|each (?:day|morning|week|evening)|recurring|repeat(?:ing|edly)?|on a schedule|scheduled?|jobs?|in the background|what'?s running|cancel)\b/i },
-  { tools: ["find_song"], words: /\b(?:lyrics?|songs?|verses?|chorus|sings?|sang|sung|singer|tune|hook|(?:next|last|first|second) (?:line|verse|part)|(?:it|that|which|one|something) goes(?: like)?|shazam)\b/i },
+  { tools: ["find_song"], words: aboutSong },
   { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
 ];
 /** What makes room first when a message is about several of these at once. */
@@ -48,7 +49,8 @@ const FIRST_OUT = ["email_compose", "email_read", "email_search", "email_list", 
 function onTopic(text: string, recent: readonly string[], zoneKnown: boolean): Set<string> {
   const short = text.trim().length <= 60;
   const talk = short ? recent.slice(-2).join("\n") : "";
-  const on = new Set(TOPICS.filter((t) => says(text, t.words) || (talk !== "" && says(talk, t.words))).flatMap((t) => t.tools));
+  const about = (words: string, topic: (typeof TOPICS)[number]) => (typeof topic.words === "function" ? topic.words(words) : says(words, topic.words));
+  const on = new Set(TOPICS.filter((t) => about(text, t) || (short && recent.slice(-2).some((m) => about(m, t)))).flatMap((t) => t.tools));
   if (!zoneKnown && (says(text, TIMES) || (short && /\b(?:time zone|(?:which|what) city)\b/i.test(talk)))) on.add("set_timezone");
   return on;
 }

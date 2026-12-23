@@ -1,7 +1,7 @@
 // Reading a message about a song (ADR-0378) and a mistyped word (ADR-0379). Every song here is in the public domain.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fits, hear, letters, songAsk, songFollowUp, songLines } from "../../src/shared/song-words.ts";
+import { aboutSong, fits, hear, letters, songAsk, songFollowUp, songLines } from "../../src/shared/song-words.ts";
 import { meant, slips } from "../../src/shared/typos.ts";
 
 test("slips counts a missing, added or wrong letter and a swap of neighbours as one each", () => {
@@ -54,6 +54,13 @@ test("nothing is looked up for another kind of request, for work of their own, o
     ["what song won the grammy in 2024"], ["what song did queen sing at live aid"], ["what song is number one right now"], ["who sang the national anthem at the super bowl"], ["who sings daisy bell"],
     ["finish the lyrics and tell me who wrote it"], ["remind me to finish the song tomorrow"], ["finish the song", ["remind me at 5"]], ["finish the lyrics"], ["sing me a song"], ["lyrics"],
   ] as [string, string[]?][]) assert.equal(songAsk(text, earlier), undefined, text);
+});
+
+test("when the song tool is at hand: a message about a song, or a bare line that could be out of one", () => {
+  for (const t of ["who sings take me out to the ball game", "whats the next line", "lyrcs of amazing grace", "what's that song about a lonely boat", "take me out to the ball game, take me out with the crowd",
+    "ive been workin on the railroad all the live long day", "Swing low, sweet chariot,\ncoming for to carry me home"]) assert.equal(aboutSong(t), true, t);
+  for (const t of ["play the song on spotify", "write a song for my mom", "remind me to call dan about the car", "what is the capital of peru", "thanks", "email dan@example.com that the meeting moved to friday",
+    "my flight lands at 17:40 on friday", "good morning impex", "how do i get to the ball game"]) assert.equal(aboutSong(t), false, t);
 });
 
 test("a few words right after a song: the next line, or another song", () => {

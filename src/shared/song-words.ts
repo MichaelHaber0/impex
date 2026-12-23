@@ -1,7 +1,8 @@
 // Songs from the words people type (ADR-0378). Pure code for both lines: what a message about a song asks for, how well
 // half-remembered words fit a lyrics text, and which line comes next in it. The lookups are in tools/builtin/song.ts.
 // Nothing here makes up a word of a song: every line that is quoted comes out of a lyrics text that was looked up.
-import { meant } from "./typos.ts";
+import { isBanter } from "./small-talk.ts";
+import { meant, says } from "./typos.ts";
 
 // ------------------------------------------------------------------ what the message asks
 
@@ -31,6 +32,20 @@ const POINTS_AT_WORDS = ["this", "that", "it", "goes", "go", "going", "says", "s
 const AND_MORE = /\s(?:and|then|also)\s+(?:then\s+|also\s+)?(?:tell|send|text|e-?mail|explain|translate|give|show|write|who|what|when|why|how|save|add|make)\b/i;
 /** An earlier message that asked for something is not a line of a song. */
 const A_REQUEST = /^\s*(?:(?:please|pls|can|could|would|will|hey|impex|you|u)[\s,]+)*(?:remind|send|e-?mail|text|call|set|add|delete|remove|open|check|cancel|schedule|book|buy|order|make|create|write|draft|search|look|find|show|tell|give|list|what|who|whom|when|where|why|how|which|is|are|do|does|did|can|could|should|will|would|yes|no|ok|okay|thanks|thank|hi|hello|hey|stop|continue)\b/i;
+
+const SONG = /\b(?:lyrics?|songs?|verses?|chorus|sings?|sang|sung|singer|tune|hook|(?:next|last|first|second) (?:line|verse|part)|(?:it|that|which|one|something) goes(?: like)?|shazam)\b/i;
+/** A song to hear or to write, not one to find. */
+const TO_PLAY_OR_WRITE = /\b(?:play(?:s|ed|ing|lists?)?|spotify|volume|queue|pause|skip|download\w*|mp3|record\w*|upload\w*|writ(?:e|ing)|compose|make\s+up|rap|rhym\w+|rewrite|parody)\b/i;
+
+/**
+ * Whether the song tool should be at hand for a message: it is about a song, or it is a bare line that asks nothing and could be
+ * out of one. Nothing is looked up because of this: what people write about their day looks like that too, and stays here.
+ */
+export function aboutSong(text: string): boolean {
+  if (says(text, SONG)) return !TO_PLAY_OR_WRITE.test(text);
+  const t = text.trim(), words = t.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)?.length ?? 0;
+  return words >= 5 && words <= 60 && t.length <= 400 && !/[?@\d#]|https?:|www\./i.test(t) && !A_REQUEST.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
+}
 
 interface Token { word: string; from: number; to: number }
 /** The words of a text and where they stand; a mistyped command word is read as the word it was meant to be. */

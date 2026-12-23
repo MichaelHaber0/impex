@@ -70,3 +70,11 @@ test("the public assistant never sends a model more than 16 tools, even with mai
   assert.ok(requests.length >= 2 && requests.every((r) => (r.tools?.length ?? 0) <= MAX_OFFERED_TOOLS));
   assert.ok(requests.at(-1)!.tools!.some((t) => t.name === "email_read"));
 });
+
+test("the song tool goes with a message about a song, a bare line that could be out of one, and the short words after it (ADR-0378)", () => {
+  const all = [...NAMES, "find_song"].map(spec);
+  const offered = (text: string, recent: string[] = []) => offerTools(all, text, recent).some((s) => s.name === "find_song");
+  const line = "take me out to the ball game, take me out with the crowd";
+  for (const [text, recent] of [["who sings take me out to the ball game", []], [line, []], ["continue", [line, "A baseball classic!"]], ["whats next", [line, "A baseball classic!"]]] as const) assert.ok(offered(text, [...recent]), text);
+  for (const [text, recent] of [["what is the capital of peru", []], ["play a song on spotify", []], ["continue", ["what is the capital of peru", "Lima."]], ["what is the weather in boston right now and will it rain in the afternoon", [line, "A baseball classic!"]]] as const) assert.ok(!offered(text, [...recent]), text);
+});

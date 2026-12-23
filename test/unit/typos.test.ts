@@ -24,12 +24,17 @@ test("mistyped topic words are read as what they were meant to be; real words an
 });
 
 const groups = ["schedule", "lookup", "contacts", "data", "pc", "songs", "code"].map((name) => ({ name, description: "", tools: [] }));
+test("the song tool is at hand for a bare line of a song and for \"continue\" after it, not for a song to play or for code (ADR-0378)", () => {
+  const line = "take me out to the ball game, take me out with the crowd";
+  for (const text of [line, `${line}\nA baseball classic!`, "who sings amazing grace"]) assert.ok(groupsFor(text, groups).includes("songs"), text);
+  for (const text of ["play some songs", "fix the bug in songs.py that sorts the songs wrong", "remind me to call mom"]) assert.ok(!groupsFor(text, groups).includes("songs"), text);
+});
 test("a mistyped request loads the same tools as the right words", () => {
   for (const [typed, group] of [["remnid me to call mom", "schedule"], ["add milk to my grocreies", "schedule"], ["whats on my calender", "schedule"], ["transalte good morning to spansh", "lookup"], ["open spotfy", "pc"], ["add him to my contcats", "contacts"], ["make a spredsheet of my costs", "data"]] as const) {
     assert.ok(groupsFor(typed, groups).includes(group), `${typed} -> ${groupsFor(typed, groups)}`);
   }
   // Not more than it says: a name or another word that is only near one of ours.
-  for (const none of ["tell me about Emil Zola", "whether to go or stay", "write a poem about rain"]) assert.deepEqual(groupsFor(none, groups), [], none);
+  for (const none of ["tell me about Emil Zola", "whether to go or stay", "write a poem about rain"]) assert.deepEqual(groupsFor(none, groups).filter((g) => g !== "songs"), [], none); // any bare line may be out of a song
 });
 
 test("his own mistyped words still ask for the reminder, the list and the goal", () => {
