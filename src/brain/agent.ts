@@ -849,6 +849,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let hesitantAnswer: ChatMessage | undefined; // an answer that asked him about work he asked for, held back from him
   const succeeded = new Map<string, number>(); // "tool input" -> step number of its first success
   let sincePlan = 0; // tool steps since the last accepted plan update
+  let refusedPlan: string | undefined; // the plan update that was refused last, as it was sent
   let window = 0; // tool steps since the last progress check
   let windowChanged = false;
   // Reads in the window that brought something new: a call not made before whose answer is not one already seen.
@@ -1428,10 +1429,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
           const u = applyPlanUpdate(plan, call.input, planEvidence());
+          const sent = JSON.stringify(call.input), again = !u.ok && sent === refusedPlan; // E-1609: the same refused plan came three to five times in a row
+          refusedPlan = u.ok ? undefined : sent;
           if (u.ok) {
             for (const st of u.plan.steps) {
               const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;
-              if (st.status === "superseded" && was !== "superseded") replanWindows.push([openedIdx.get(st.title.toLowerCase()) ?? 0, record.steps.length]);
+              if (st.status === "superseded" && was !== "superseded" && !u.joined?.includes(st.title)) replanWindows.push([openedIdx.get(st.title.toLowerCase()) ?? 0, record.steps.length]);
             }
             noteOpenedIdx(u.plan);
             journalPlan(u.plan);
@@ -1446,7 +1449,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             checks = 0;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
-          newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
+          newMessages.push({ role: "tool", text: u.ok ? u.text : again ? `${u.error}\n[The same plan was just refused. Leave the plan as it is now and go on with the work: make the next tool call.]` : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
           continue;
         }
         if (call.name === LOAD_TOOLS && (call.input as { group?: unknown } | null)?.group === BASICS_GROUP && !opts.tools.groups().some((x) => x.name === BASICS_GROUP)) {

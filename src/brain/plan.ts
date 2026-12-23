@@ -112,6 +112,26 @@ function saysAll(sent: string, title: string): boolean {
   return at === own.length && long[0] === own[0] && own.length >= 3 && more <= Math.max(1, Math.floor(own.length / 4));
 }
 
+/** The same look-up with a figure of the model's own left out: "facts from source pages" for "facts from 2-3 source pages" (E-1609). */
+const sameLook = (sent: string, own: PlanStep): boolean => !own.req?.length && LOOKING_STEP.test(own.title) && titleWords(sent).join(" ") === titleWords(own.title).filter((w) => !/^\d+$/.test(w)).join(" ");
+
+/** The parts of a title that names several things to do, each in its words: "Draft and generate x.docx" is "draft" and "generate x docx". */
+const partsOf = (title: string): string[][] => title.split(/[,;&+]|\b(?:and|then)\b/i).map((part) => titleWords(part).filter(Boolean)).filter((words) => words.length > 0);
+/**
+ * Whether a new step takes in an old one that was left out when the plan was sent again (E-1609): one of its parts says all that
+ * the old title says, or, for a step whose product is the model's own words, a part begins with its verb. The old one is then
+ * recorded as replaced, so the new one has to be done; every other step that is left out is asked for by name.
+ */
+function takesIn(sent: string, own: PlanStep): boolean {
+  if (!OPEN_STATUSES.has(own.status) || own.req?.length) return false;
+  const parts = partsOf(sent), old = partsOf(own.title).flat();
+  if (parts.length < 2) return false;
+  return parts.some((part, k) => {
+    const from = parts.slice(k).flat();
+    return (plain(own.title).length >= 12 && old.every((w, i) => w === from[i])) || (WORDS_STEP.test(own.title) && part[0] === old[0]);
+  });
+}
+
 /**
  * Titles of the plan that a sent title means without repeating it to the letter (E-1462, E-1591: one title without its "any" was
  * refused five times in a row). Only when nothing else sent could mean the same step, and a finished step only when it is sent
@@ -121,7 +141,7 @@ function meantTitles(sent: ReadonlyArray<{ title: string; status: unknown }>, pr
   const exact = new Set(sent.map((s) => s.title.trim().toLowerCase()));
   const left = (previous?.steps ?? []).filter((s) => !exact.has(s.title.toLowerCase()));
   const pairs = sent.flatMap(({ title, status }) => {
-    const fits = left.filter((s) => (OPEN_STATUSES.has(s.status) || status === undefined || statusOf(status) === s.status) && saysAll(title, s.title));
+    const fits = left.filter((s) => (OPEN_STATUSES.has(s.status) || status === undefined || statusOf(status) === s.status) && (saysAll(title, s.title) || sameLook(title, s)));
     return fits.length === 1 ? [[title, fits[0]!.title] as const] : [];
   });
   return new Map(pairs.filter(([, own]) => pairs.filter(([, other]) => other === own).length === 1));
@@ -276,7 +296,8 @@ export function planLevel(plan: Plan | undefined): 1 | 2 | 3 {
   return plan.steps.some((s) => s.after?.length || s.status === "superseded") || plan.steps.length > 5 ? 3 : 2;
 }
 
-export type PlanUpdate = { ok: true; plan: Plan; text: string } | { ok: false; error: string };
+/** `joined`: the steps this update left out because a new one takes them in; that is no replan, so it excuses no failed action. */
+export type PlanUpdate = { ok: true; plan: Plan; text: string; joined?: string[] } | { ok: false; error: string };
 
 /**
  * What the task has actually done, for "done means verified" (audit P4): the number of successful tool steps so far,
@@ -457,16 +478,23 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, reco
   const titles = new Set(given.map((step) => step.title.toLowerCase()));
   if (titles.size !== given.length) return { ok: false, error: "Plan step titles must be unique." };
   const left = (previous?.steps ?? []).filter((step) => !titles.has(step.title.toLowerCase()));
+  let joined: string[] = [];
   if (left.length) {
     // Steps sent back without the others, none of them new and none referring to a number: the ones left out stay as they
     // are (E-1293). With a new or renamed step among them it is not clear which old one it means, so the answer names
     // what is missing: "keep every step" alone was sent back unchanged 13 times in one live task.
     const known = new Set(previous!.steps.map((step) => step.title.toLowerCase()));
-    if (given.some((s) => !known.has(s.title.toLowerCase()) || s.after || s.replacedBy)) {
-      const names = left.map((s) => `${numberOf(previous!, s.title)}. "${s.title}" (${s.status})`).join("; ");
+    const numbered = given.some((s) => s.after || s.replacedBy);
+    // Joined into a new step that is still to do: recorded as replaced by it, behind the others so that their numbers stay as sent (E-1609).
+    const heir = (old: PlanStep) => (numbered ? -1 : given.findIndex((s) => !known.has(s.title.toLowerCase()) && OPEN_STATUSES.has(s.status) && takesIn(s.title, old)));
+    const missing = left.filter((old) => heir(old) < 0);
+    if (!missing.length) {
+      joined = left.map((old) => old.title);
+      given = [...given, ...left.map((old) => ({ title: old.title, status: "superseded" as const, note: "joined with other work into one step", replacedBy: [heir(old) + 1] }))];
+    } else if (numbered || given.some((s) => !known.has(s.title.toLowerCase()))) {
+      const names = missing.map((s) => `${numberOf(previous!, s.title)}. "${s.title}" (${s.status})`).join("; ");
       return { ok: false, error: `Keep every existing plan step. Missing: ${names}. Send them too, with these exact titles; record a skipped or failed step with its reason. The plan was not changed.` };
-    }
-    given = previous!.steps.map((old) => given.find((s) => s.title.toLowerCase() === old.title.toLowerCase())
+    } else given = previous!.steps.map((old) => given.find((s) => s.title.toLowerCase() === old.title.toLowerCase())
       ?? { title: old.title, status: old.status, ...(old.check ? { check: old.check } : {}), ...(old.note ? { note: old.note } : {}), ...(old.replacedBy ? { replacedBy: old.replacedBy.map((t) => numberOf(previous!, t)) } : {}) });
   }
   const before = new Map((previous?.steps ?? []).map((s) => [key(s.title), s]));
@@ -558,5 +586,5 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, reco
   const done = steps.filter((s) => s.status === "done").length;
   const finished = steps.every((s) => !OPEN_STATUSES.has(s.status));
   const text = `Plan updated (${done}/${steps.length} done).\n${renderPlan(plan)}${finished ? "\nAll steps are finished; give your final answer." : ""}`;
-  return { ok: true, plan, text };
+  return { ok: true, plan, text, ...(joined.length ? { joined } : {}) };
 }

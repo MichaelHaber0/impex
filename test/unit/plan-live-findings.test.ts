@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import { runTask, type TaskOptions } from "../../src/brain/agent.ts";
-import { applyPlanUpdate, closeFromEvidence, type PlanEvidence } from "../../src/brain/plan.ts";
+import { applyPlanUpdate, closeFromEvidence, planFromObjective, type PlanEvidence } from "../../src/brain/plan.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import { createRegistry } from "../../src/models/registry.ts";
@@ -14,7 +15,7 @@ import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { dataTools } from "../../src/tools/builtin/data.ts";
-import { createToolRegistry } from "../../src/tools/registry.ts";
+import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 
 const step = (title: string, status: string, note?: string) => ({ title, status, ...(note ? { note } : {}) });
 
@@ -150,6 +151,83 @@ test("E-1591: other work under a similar title is not taken for the step", () =>
   ] as const) assert.match(String(titlesAfter(planOf(was, "Tell him"), step(sent, "done", "done"), step("Tell him", "pending"))), /^Keep every existing plan step\. Missing: 1\./, sent);
   // Two open steps that could be meant: neither is guessed.
   assert.match(String(titlesAfter(planOf("Read the notes of Dana", "Read any notes of Dana", "Tell him"), step("Read notes of Dana", "in_progress"), step("Tell him", "pending"))), /^Keep every existing plan step/);
+});
+
+// ---------------------------------------------------------------- E-1609: two open steps joined into one, sent three times and refused three times
+
+const SOURCES = step("Search for sources", "done", "three pages found"), HAND_OVER = step("Deliver the file to Michael", "pending");
+const heatPumps = () => {
+  const r = applyPlanUpdate(undefined, { steps: [SOURCES, step("Read and extract key facts from 2-3 source pages", "in_progress"), step("Draft the one-page document with citations", "pending"), step("Generate heat-pumps.docx with write_document", "pending"), HAND_OVER] });
+  assert.ok(r.ok);
+  return r.plan;
+};
+
+test("E-1609: open steps the model joined into a new one are replaced by it, and a look-up without its figure is the same look-up", () => {
+  const joined = "Draft and generate heat-pumps.docx with write_document";
+  const sent = [SOURCES, step("Read and extract key facts from source pages", "done", "how it works, what it costs"), step(joined, "in_progress"), HAND_OVER];
+  const first = applyPlanUpdate(heatPumps(), { steps: sent });
+  assert.ok(first.ok, first.ok ? "" : first.error);
+  assert.deepEqual(first.plan.steps.map((s) => `${s.title}: ${s.status}`), [
+    "Search for sources: done", "Read and extract key facts from 2-3 source pages: done", `${joined}: in_progress`, "Deliver the file to Michael: pending",
+    "Draft the one-page document with citations: superseded", "Generate heat-pumps.docx with write_document: superseded",
+  ]);
+  assert.deepEqual(first.plan.steps.slice(4).map((s) => s.replacedBy), [[joined], [joined]]);
+  assert.match(first.text, /5\. \[superseded\][^\n]*\(replaced by 3\)/);
+  // The model goes on with its shorter list; nothing it left out comes back or gets lost.
+  const next = applyPlanUpdate(first.plan, { steps: sent.map((s) => (s.title === joined ? step(joined, "done", "Wrote heat-pumps.docx") : s)) });
+  assert.ok(next.ok, next.ok ? "" : next.error);
+  assert.deepEqual(next.plan.steps.map((s) => s.status), ["done", "done", "done", "pending", "superseded", "superseded"]);
+});
+
+test("E-1609: a step that is not in the new one, was asked for, is finished, or is replaced by finished work is still asked for by name", () => {
+  const plan = planOf("Read the notes", "Send the invoice to Dana", "Draft the letter", "Save the letter as letter.docx");
+  const ask = (...steps: ReturnType<typeof step>[]) => String(titlesAfter(plan, step("Read the notes", "in_progress"), ...steps));
+  assert.match(ask(step("Draft and save the letter as letter.docx", "pending")), /^Keep every existing plan step\. Missing: 2\. "Send the invoice to Dana"/);
+  assert.doesNotMatch(ask(step("Draft and save the letter as letter.docx", "pending")), /[34]\. "/, "only what is really missing is named");
+  assert.match(ask(step("Send the invoice to Dana", "pending"), step("Draft and save the letter as letter.docx", "done", "Saved letter.docx")), /^Keep every existing plan step\. Missing: 3\./);
+  assert.match(ask(step("Do not send the invoice to Dana and draft and save the letter as letter.docx", "pending")), /Missing: 2\. "Send the invoice to Dana"/);
+  assert.match(ask(step("Send the invoice to Dana", "pending"), step("Save the letter as a draft", "pending")), /Missing: 3\. .*; 4\. /);
+  const asked = planFromObjective("Please do the following:\n- Draft the letter\n- Send the invoice to Dana")!;
+  assert.match(String(titlesAfter(asked, step(asked.steps[1]!.title, "pending"), step("Draft and save the letter", "in_progress"))), /Missing: 1\./);
+  const begun = applyPlanUpdate(plan, { steps: [step("Read the notes", "done", "two pages"), ...plan.steps.slice(1).map((s) => step(s.title, "pending"))] });
+  assert.ok(begun.ok);
+  assert.match(String(titlesAfter(begun.plan, step("Read the notes again and draft the letter", "in_progress"), step("Send the invoice to Dana", "pending"), step("Save the letter as letter.docx", "pending"))), /Missing: 1\. "Read the notes" \(done\)/);
+});
+
+test("E-1609: joining steps is no change of course: an action that failed meanwhile still counts", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-plan-join-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const uses = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
+  const post: Tool<{ channel: string }> = { name: "post_update", description: "Post.", risk: "reversible", input: z.object({ channel: z.string() }).strict(), run: async ({ channel }) => { if (channel === "#team") throw new Error("Channel #team is archived."); return `Posted to ${channel}.`; } };
+  const rest = "Post the update to #general";
+  const model = new FakeProvider("groq", [
+    uses("a", "update_plan", { steps: [step("Draft the update", "in_progress"), step(rest, "pending")] }),
+    uses("b", "post_update", { channel: "#team" }), uses("c", "post_update", { channel: "#general" }),
+    uses("d", "update_plan", { steps: [step("Draft and polish the update", "in_progress"), step(rest, "done", "Posted to #general.")] }),
+    uses("e", "post_update", { channel: "#news" }),
+    uses("f", "update_plan", { steps: [step("Draft and polish the update", "done", "it reads well"), step(rest, "done", "Posted to #general.")] }),
+    { reply: "The update is out." }, { reply: "The update is out." },
+  ]);
+  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([model]), usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger, timeoutMs: 1000, dailyBudgetUsd: 0 });
+  const r = await runTask({ router, tools: createToolRegistry([post]), logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"), limits: { maxSteps: 12, maxCostUsd: 1, maxTimeMs: 60_000 }, autonomy: "auto" }, [], "Put the update up in our channels.");
+  assert.deepEqual(r.record.plan!.steps.map((s) => s.status), ["done", "done", "superseded"]);
+  assert.deepEqual([r.record.status, r.record.incomplete], ["incomplete", ["evidence"]]);
+  assert.match(r.text, /post_update failed: Channel #team is archived/);
+});
+
+test("E-1609: a plan that is refused a second time without a change is told to go on with the work", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-plan-again-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const sends = (id: string, steps: unknown[]): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "update_plan", input: { steps } }] });
+  const first = [step("Read the notes", "in_progress"), step("Send the invoice to Dana", "pending")], other = [step("Write the summary", "in_progress")];
+  const model = new FakeProvider("groq", [sends("a", first), sends("b", other), sends("c", other), sends("d", [...other, step("Read the notes", "pending")]), { reply: "I could not do it." }]);
+  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([model]), usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger, timeoutMs: 1000, dailyBudgetUsd: 0 });
+  const r = await runTask({ router, tools: createToolRegistry([]), logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"), limits: { maxSteps: 12, maxCostUsd: 1, maxTimeMs: 60_000 } }, [], "Go through my notes and send the invoice to Dana.");
+  const said = r.messages.filter((m) => m.role === "tool").map((m) => m.text);
+  assert.match(said[1]!, /^Keep every existing plan step/);
+  assert.doesNotMatch(said[1]!, /go on with the work/i);
+  assert.match(said[2]!, /^Keep every existing plan step[\s\S]*same plan was just refused[\s\S]*go on with the work/i);
+  assert.doesNotMatch(said[3]!, /go on with the work/i, "another plan is judged afresh");
 });
 
 // ---------------------------------------------------------------- E-1474, the model's own words: a translation is in the document it wrote
