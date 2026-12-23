@@ -6,7 +6,7 @@ import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
-import { createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
+import { COUNT_SLACK, createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
 import { SLIM_BELOW, slimTools, tinyTools, toolsWithin } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
@@ -451,7 +451,7 @@ export function createRouter(opts: RouterOptions): Router {
     for (const h of [ledger.held(benchHoldKey(key(e))), isFree(e) ? ledger.held(accountHoldKey(e.provider)) : undefined]) {
       if (h && h.untilMs > own.until) own = { until: h.untilMs, hard: true };
     }
-    const wait = ledger.waitMs(key(e), tokens);
+    const wait = ledger.waitMs(key(e), tokens, COUNT_SLACK);
     return wait > 0 && now() + wait > own.until ? { until: now() + wait, hard: true } : own;
   };
 

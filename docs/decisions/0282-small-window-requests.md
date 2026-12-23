@@ -54,7 +54,12 @@ the request's fixed part.
 - In the test that plays Groq's free tier (`test/unit/small-window.test.ts`: the real GroqProvider and app, a stub `fetch`
   with a token bucket per model, 413 and 429 as Groq words them), a private mail job used two requests of about 3,300
   tokens and finished with no wait; on `main` the same job sent 6,500-token requests, and at 2.6 characters a token it was
-  refused and waited. A six-step job that uses up all three Groq models' minutes now waits for the window and finishes (about 45 s of waiting in the test; three of its nine calls were still refused with 429 before the wait, E-923).
+  refused and waited. A six-step job that uses up all three Groq models' minutes now waits for the window and finishes (28 s of waiting in the test, no call refused).
+- Why three of that job's nine calls used to be refused after a wait (E-923, settled 2026-12-23): IMPEX counts a request's
+  tokens from its characters and was 1.5 to 2.4 % short, and it waited for exactly that count. The router now waits until 5 %
+  more is there (`COUNT_SLACK`). A refusal that says the request weighed more than that corrects the count. Such a refusal used
+  to mark the model as one whose allowance comes back all at once, for good, so each later wait was the whole minute: that mark
+  now needs a request that was counted right, and lasts a day. Marks saved before this are dropped.
 - A small model sees fewer rules about method and voice; answers on Groq are plainer. The safety rules are unchanged.
 - The compact prompt is a second text to keep in step with `SYSTEM_PROMPT`: a rule added to one must be judged for the
   other (`prompt-size.test.ts` checks that the guarding rules are present).
