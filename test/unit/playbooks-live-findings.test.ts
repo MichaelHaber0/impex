@@ -153,3 +153,20 @@ test("E-47: '/workspace/...' in a data or document tool means IMPEX's workspace,
   await tool!.run({ path: "/workspace/quotes/acme.docx", content: "# Quote" }, { signal: new AbortController().signal } as never);
   assert.ok(fs.existsSync(path.join(dir, "quotes", "acme.docx")));
 });
+
+test("E-491: a playbook that writes a document does not ask for one when his words name a spreadsheet or slides for the same thing", () => {
+  const table = [{ tool: "data_table", ok: true, input: { csv: "Customer,Total\nDana,120", save_as: "dana-invoices.xlsx" } }];
+  for (const words of [
+    "Make me a spreadsheet of Dana's invoices", "create an Excel price list from my notes", "Prepare the quote for Dana as a spreadsheet",
+    "Make the invoice in Excel", "put together slides for the proposal to the hotel", "make me a csv with the weekly report on the business",
+  ]) {
+    assert.equal(playbookResultMissing(words, table), undefined, words);
+    assert.equal(playbookResultMissing(words, []), undefined, `${words}: a file nobody made is the deliverables check's business, in the right format`);
+  }
+  // The document is still what is asked for when the spreadsheet is only where the figures come from, or a second thing.
+  for (const words of [
+    "Write a quote for Dana", "Write a quote from the price list in Excel", "write a quote for Dana from the csv of invoices",
+    "Make a spreadsheet of Dana's invoices and a PDF quote for the garden job", "Write a business plan and make a spreadsheet with the forecast",
+    "Make the invoice as a PDF from the spreadsheet", "Write a proposal for the hotel. The numbers are attached as a spreadsheet",
+  ]) assert.match(playbookResultMissing(words, table) ?? "", /write_document/, words);
+});

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
-import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass, type HeldService } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
 import { MalformedOutput, checkToolOutput, manifestEntry, type ToolManifestEntry } from "./manifest.ts";
 import { own, ownIn } from "../shared/owner.ts";
@@ -186,6 +186,8 @@ export interface ToolRegistry {
   get(name: string): Tool | undefined;
   /** Every tool described by one record: schemas, permission, cost, timeout, retry, side effects, idempotency, availability (ADR-0210). */
   manifest(): ToolManifestEntry[];
+  /** The services left alone for now because they kept failing (E-469). */
+  leftAlone(): HeldService[];
   /** Check the call's input without running it (used before asking for approval); a paid call that may not bill fails it (E-85). */
   validate(call: ToolCall): { ok: true; input: unknown } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
@@ -532,6 +534,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
         registered,
       }));
     },
+    leftAlone: () => breaker.snapshot(),
     validate(call) {
       const p = parse(call);
       if (!p.ok) return { ok: false, error: p.error };

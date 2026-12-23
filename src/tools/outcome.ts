@@ -101,6 +101,20 @@ export interface Breaker {
   succeeded(key: string): void;
   /** The call ended without a verdict on the service (the task was stopped): a trial slot is given back. */
   abandoned(key: string): void;
+  /** What is left alone now, for the ops view (E-469). Reading it changes nothing and takes no trial call. */
+  snapshot(): HeldService[];
+}
+
+/** A service that failed BREAK_AFTER times in a row: held until `until`, then one trial call; listed until a call has worked. */
+export interface HeldService {
+  service: string;
+  fails: number;
+  /** Milliseconds since 1970: when one trial call may be made. */
+  until: number;
+  /** The trial call is under way. */
+  trying: boolean;
+  /** The service's own words at the last failure. */
+  last: string;
 }
 
 /** Whether a failure says something about the service (and counts toward the breaker), not only about one input. */
@@ -145,6 +159,8 @@ export function createBreaker(now: () => number = Date.now): Breaker {
       const s = state.get(key);
       if (s) s.trial = false;
     },
+    snapshot: () => [...state].filter(([, s]) => s.fails >= BREAK_AFTER)
+      .map(([service, s]) => ({ service, fails: s.fails, until: s.until, trying: s.trial, last: s.last })),
   };
 }
 
