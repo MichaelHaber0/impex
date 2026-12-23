@@ -159,9 +159,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Pages are read article first, menus behind it, packed pages unpacked, in the encoding they name (E-1461, E-1465, E-1471); a site's odd status
   is a refusal (E-1470). A link that a tool marked `listsLinks` (`fetch_url`, `research_read`) listed is read without a question, letter for letter (E-1469).
   A site that turns programs away is said to do so, with what to do instead (E-1594).
+  Of a long page `find` shows the parts that have the words, a section named by them first and whole (E-1739, `src/shared/passages.ts`).
 - Tables keep what they were given (E-1596, E-1599..E-1601): ZIP codes, phone numbers and long ids stay text, rows and csv text are both taken, a row
   with more cells than its header is refused with the line. Weather rows and the date tool name today, tomorrow and the weekday (E-1478, E-1593);
-  a currency rate is given in full, never rounded first (E-1733).
+  a currency rate is given in full, never rounded first (E-1733); the forecast has both units, first the one people read at the place (E-1770).
+- Every IMPEX program runs on the owner's clock (`IMPEX_TIMEZONE`, on a UTC server New York): "today", "until tomorrow", daily counts (E-1737).
 - The tools that make the file he asks for are loaded from the first step, whatever words he uses (`makerGroups`, E-1466).
 - Gmail search/read/draft/send (ADR-0009) over several accounts with an `account` argument, `email_accounts` and sends that
   never guess the account (ADR-0085, `src/email/accounts.ts`); `email_send` keeps a hash-only sent ledger

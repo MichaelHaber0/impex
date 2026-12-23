@@ -17,7 +17,8 @@ Date: 2026-12-22. Status: accepted (draft PR). Issues: E-95, E-1460. Builds on A
    is sent. It gets the question and a random number for the run, no name and no key.
 3. **Bing**, kept only if its page is about the question (`fitsQuestion`: a third of the results share two of its words).
 4. **Wikipedia's own search**, and the answer says that these are only Wikipedia articles.
-5. Nothing fits: the tool says that search is down, as before (E-1012).
+5. Nothing fits: the tool says that search is down, as before (E-1012). If the model knows for certain which official site has the answer, it may
+   read that site's home page and follow a link shown there (E-1738); addresses of single pages are still never guessed.
 A source that refuses (401, 402, 403, DuckDuckGo's 202) rests ten minutes. One that is only busy (429) rests as long as it says, or a minute, and
 never more than ten (E-1604: one such answer had closed the search that answers most questions for ten minutes). Addresses from Parallel pass the same check as every other result; its passages are outside
 text like all results, at most 500 characters each and 3,000 together.
@@ -28,7 +29,7 @@ text like all results, at most 500 characters each and 3,000 together.
 Unit tests with stub answers (`web-search.test.ts`, `public-abilities.test.ts`). Live from the container: 10 of 10 real questions got a page about
 the question, 1.2 to 2.0 s each. The rule of step 3, on the recorded pages of the live run: it threw away the 24 wrong ones and kept 11.
 **Not live:** the Wikipedia step (its API answered 429 to this shared address), Parallel from the server, and Parallel's limits, which it does
-not state: 19 of 19 questions were answered in the second live run, and in the third it answered 429 to the fifth question in 90 seconds.
+not state: 19 of 19 questions were answered in the second live run, and in the third it answered 429 to the fifth question in 90 seconds; later the same day it asked for a rest of 47 minutes (`retry-after: 2801`).
 
 ## Not used
 Seznam (its robots file forbids programs), Mwmbl (no key, but few pages on narrow questions; PR 205 adds it for both lines), Tavily (needs a key, and its terms use the questions as well), Brave and Google
