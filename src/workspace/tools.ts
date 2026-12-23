@@ -309,7 +309,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     async run(i): Promise<ToolOutput> {
       const ws = get(i.workspace);
       const clean = /^\s*(?:[/\\~]|[a-z]:)/i.test(i.path) ? "" : cleanRelative(i.path);
-      if (!clean || !ws.exists(clean)) throw new Error(`No file ${i.path.trim()} in this workspace. ${NOT_HERE}`);
+      if (!clean || !ws.exists(clean)) throw new NotAttempted(`No file ${i.path.trim()} in this workspace. ${NOT_HERE}`);
       const bytes = ws.read(clean);
       const v = validateFile(clean, bytes);
       if (!v.ok) {
