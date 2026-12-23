@@ -1,5 +1,5 @@
 // The real desktop window (Electron) with a real IMPEX behind it, step by step (ADR-0381): its old process number given to
-// another program, killed, a wrong setting, its port taken, its own restart, the window quit. The unit tests cover the parts;
+// another program, killed, a wrong setting, its port taken, and what the tray does: restart, open, quit. The unit tests cover the parts;
 // only this sees them together, and in .github/workflows/windows.yml on Windows, the system the owner uses.
 //
 //   npm run check:window [-- --electron=<the Electron program> --only="<words of one step>"]        on Linux: xvfb-run -a npm run check:window
@@ -54,9 +54,11 @@ const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `IMPE
 const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 
 let theWindow: ChildProcess | undefined;
+const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers its menus, for `tray`
 function openWindow(first: boolean): ChildProcess {
   const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
-  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`] : []), `--user-data-dir=${profile}`, ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
+  if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
+  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), `--user-data-dir=${profile}`, ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
   return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env, stdio: "ignore" });
 }
 
@@ -82,6 +84,8 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
 let ask: (code: string) => Promise<unknown> = async () => undefined;
 let letGo = () => {};
 const healthy = async () => { try { return (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } };
+/** Clicks an entry of the tray's menu. */
+const tray = (label: string) => ask(`const item = menus.flatMap((m) => m.items).find((i) => i.label.startsWith(${JSON.stringify(label)})); if (!item) throw new Error("no such entry in the tray"); item.click();`);
 /** What is on the screen: "app", or the words of the waiting page. */
 async function screen(): Promise<string> {
   const url = String(await ask('return electron.BrowserWindow.getAllWindows()[0]?.webContents.getURL() ?? "";'));
@@ -159,18 +163,35 @@ const steps: Array<[string, () => Promise<string>]> = [
     await new Promise((r) => holder.close(r));
     return `the update stayed, up ${await back(100)} s after the port was free`;
   }],
-  ["restarts itself", async () => {
+  ["\"Restart IMPEX\" in the tray", async () => {
     const [old, starts, refused] = [impex(), startedByWindow(), count("start_refused")];
-    const r = await fetch(`${base}/v1/restart`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" });
-    expect(r.ok, `the restart was not accepted: ${r.status} ${(await r.text()).slice(0, 200)}`);
+    await tray("Restart IMPEX");
     const s = await back(100, old);
     await until("the restart helper is done", 60, () => /restart over: up/.test(fs.readFileSync(path.join(data, "relaunch-last.log"), "utf8")));
     expect(startedByWindow() === starts && count("start_refused") === refused, "the window started a second one beside the restart");
     return `back after ${s} s, one helper, no second copy`;
   }],
-  ["killed right after its own restart", async () => `back after ${await back(130, kill())} s`],
-  ["the window quits", async () => {
-    await ask("setTimeout(() => electron.app.quit(), 500);");
+  ["killed right after that, with the window closed to the tray", async () => {
+    await ask("electron.BrowserWindow.getAllWindows()[0].close();");
+    const visible = () => ask("return electron.BrowserWindow.getAllWindows()[0]?.isVisible() ?? false;");
+    expect(!(await visible()), "the window did not close");
+    const s = await back(130, kill());
+    expect(!(await visible()), "the window came up by itself");
+    await tray("Open IMPEX");
+    await until("the window is open again", 10, async () => Boolean(await visible()));
+    return `back after ${s} s, the window stayed closed until "Open IMPEX"`;
+  }],
+  ...(WINDOWS ? [["\"Start with Windows\" in the tray", async () => {
+    const on = () => ask("return electron.app.getLoginItemSettings().launchItems.some((i) => i.enabled);");
+    expect(!(await on()), "it is on already");
+    await tray("Start with Windows");
+    expect(Boolean(await on()), "a click did not switch it on");
+    await tray("Start with Windows");
+    expect(!(await on()), "a second click did not switch it off");
+    return "on with a click, off with another";
+  }] as [string, () => Promise<string>]] : []),
+  ["\"Quit the app\" in the tray", async () => {
+    await ask(`setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);`);
     letGo();
     await until("the window's program is over", 30, () => theWindow!.exitCode !== null);
     await sleep(5000);
