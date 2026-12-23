@@ -208,13 +208,15 @@ test("a start at a time waits until it is known where the person is", async () =
   assert.match(JSON.stringify(readPlist(shortcutIn(home.given[0]!.bytes))), /WFTimeOfDayTrigger/);
 });
 
-test("a line that adds the lines to its reply by itself tells the model not to repeat them", async () => {
-  const cards: [string, string][] = [];
-  const { make } = line({ line: { card: (name, text) => { cards.push([name, text]); } } });
-  const r = await make(BILL);
-  assert.deepEqual(cards.map(([n]) => n), ["Split the Bill"]);
-  assert.match(cards[0]![1], /^Split the Bill: Works out/);
-  assert.match(r.text, /do not repeat/i);
+test("the lines for the person come as a card the chat adds itself, and the model is told not to repeat them", async () => {
+  const { make } = line();
+  const file = await make(BILL);
+  assert.equal(file.card?.name, "Split the Bill");
+  assert.match(file.card!.text, /^Split the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
+  assert.match(file.text, /do not repeat them/);
+  assert.ok(file.text.endsWith(file.card!.text), "the model knows what they say");
+  const words = (await make({ ...BILL, give: "words" })).card!.text;
+  assert.match(words, /^Split the Bill: .+\nOpen Shortcuts .+ paste this:\n```copy\nMake a shortcut named "Split the Bill"\.[^`]+\n```\nThat needs an iPhone 15 Pro/, "what they paste stands in a block of its own, right under the line that says so");
 });
 
 const SHARED = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef";

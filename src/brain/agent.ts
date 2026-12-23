@@ -20,6 +20,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
+import { asksForShortcut } from "../shortcuts/asked.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
@@ -708,7 +709,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Not for a run nobody is watching: a goal session has its own acceptance gate (ADR-0183), a scheduled task a fixed job.
   const finishedMeans = opts.continues || opts.unattended ? undefined : acceptanceNote(objective);
   if (finishedMeans) newMessages.push({ role: "user", internal: true, text: finishedMeans });
-  const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
+  const canMakeFiles = () => (asksForShortcut(objective) ? ["make_shortcut"] : ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"]).some((n) => opts.tools.get(n) !== undefined);
   const deliverablesOf = () => (opts.unattended ? [] : deliverableStatus(objective, record.steps, canMakeFiles()));
   let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer

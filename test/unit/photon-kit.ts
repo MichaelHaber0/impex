@@ -25,6 +25,7 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
   const sent: { content: { type: string; text?: string } }[] = [];
   const paths: string[] = [];
   const typingBodies: { content: { type: string; active?: boolean } }[] = [];
+  const uploads: { name: string; bytes: Buffer }[] = [];
   let n = 0;
   const fetchStub = async (resource: Request | string | URL) => {
     const request = new Request(resource);
@@ -36,7 +37,14 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
       return att[2] ? new Response(f.bytes, { headers: { "content-type": f.type } })
         : Response.json({ id: att[1], filename: f.name, contentType: f.type, sizeBytes: f.bytes.length });
     }
-    if (url.pathname.endsWith("/attachments")) return Response.json({ id: "pho_att_up" + ++n }, { status: 201 });
+    if (url.pathname.endsWith("/attachments")) {
+      // The library's own form of an upload: a part that describes the file, then the file (multipart/related).
+      const body = Buffer.from(await request.arrayBuffer());
+      const about = body.indexOf("\r\n\r\n") + 4, end = body.indexOf("\r\n", about), start = body.indexOf("\r\n\r\n", end) + 4;
+      const { filename, sizeBytes } = JSON.parse(body.toString("utf8", about, end)) as { filename: string; sizeBytes: number };
+      uploads.push({ name: filename, bytes: body.subarray(start, start + sizeBytes) });
+      return Response.json({ id: "pho_att_up" + ++n }, { status: 201 });
+    }
     if (url.pathname.endsWith("/messages")) {
       const body = await request.json() as { content: { type: string; text?: string; active?: boolean } };
       if (body.content.type === "typing") { typingBodies.push(body); return new Response(null, { status: 204 }); }
@@ -64,5 +72,5 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
   };
   ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies };
+  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, uploads };
 }

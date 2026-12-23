@@ -64,7 +64,8 @@ export function readyCard(plan: Plan, file: boolean): string {
     lines.push("Tap the file, then Add Shortcut. (If it opens as a file: Share, then Shortcuts.)");
     if (plan.asks.length === 1) lines.push(`While adding it, ${plan.asks[0]}.`);
     else if (plan.asks.length) lines.push(`While adding it: ${plan.asks.map((a, i) => `${i + 1}) ${a}`).join("; ")}.`);
-  } else lines.push('Open Shortcuts on your iPhone, tap +, choose "Describe a Shortcut" and paste this:', "", describePrompt(plan), "", "That needs an iPhone 15 Pro or newer with Apple Intelligence.");
+  // A block to copy: a chat sends it as a message of its own (src/shared/reply-files.ts).
+  } else lines.push('Open Shortcuts on your iPhone, tap +, choose "Describe a Shortcut" and paste this:', "```copy", describePrompt(plan), "```", "That needs an iPhone 15 Pro or newer with Apple Intelligence.");
   const hosts = hostsOf(plan.steps);
   if (hosts.length) lines.push(`It loads data from ${hosts.join(" and ")}. Your iPhone asks the first time: allow it.`);
   return [...lines, ...howToStart(plan.start, plan.name), ...plan.limits].join("\n");

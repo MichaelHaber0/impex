@@ -202,7 +202,7 @@ test("the reply tells the person how to add it, what to answer and how it starts
     'Start it with a tap, or say "Siri, on my way".',
   ].join("\n"));
   const words = readyCard(p, false);
-  assert.match(words, /choose "Describe a Shortcut" and paste this:\n\nMake a shortcut named "On My Way"\.\nAdd a text that I fill in myself/);
+  assert.match(words, /choose "Describe a Shortcut" and paste this:\n```copy\nMake a shortcut named "On My Way"\.\nAdd a text that I fill in myself/);
   assert.match(words, /iPhone 15 Pro or newer/);
   const daily = readyCard(readPlan(DRAFTS.find((d) => d.name === "Umbrella Check")!), true);
   assert.match(daily, /set to run every weekday at 7:00 AM/);

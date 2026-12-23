@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-291 settings in use, 19 retired. 132 are read once at start by `src/config/` (Loader: yes):
+292 settings in use, 19 retired. 133 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -203,6 +203,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MCP_CONFIG` | `./impex.mcp.json` | a file path | PC or server | yes | The MCP servers IMPEX may start (see impex.mcp.example.json). |
 | `IMPEX_LOG_LEVEL` | `info` | debug \| info \| warn \| error | PC or server | yes | How much goes to data/log.jsonl. |
 | `IMPEX_TIMEZONE` |  | an IANA zone, e.g. America/New_York | PC or server | no | Michael's time zone for schedules and dates; unset, the machine's (New York on a UTC server). |
+| `IMPEX_SHORTCUT_SIGNER` | `https://sign.shortcuty.app/api/v1/sign` | an https URL or off | PC or server | yes | The free service that signs the iPhone shortcuts IMPEX makes, since an iPhone takes no unsigned file (ADR-0384); it sees the shortcut, never phone numbers, addresses or keys. off: only the words for Apple's own builder. |
 | `IMPEX_CALENDAR_ICS` (secret) |  | your calendar's private iCal (https) address | PC or server | yes | Michael's calendar, read-only, through its private iCal address. |
 | `IMPEX_MEETING_ALERTS` | `off` | on \| off | PC or server | no | on: a heads-up before each calendar event (Michael turned these off on 2026-11-25). |
 | `IMPEX_MEETING_LEAD_MIN` | `15` | minutes | PC or server | no | How long before an event that heads-up comes. |

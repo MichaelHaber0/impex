@@ -2,6 +2,15 @@
 // reaches the iPhone under its own name. Photon, the signer and the model are pretended; no network and no phone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { scopeOf } from "../../src/authz/store.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { inspectAttachment } from "../../src/photon/attachments.ts";
+import { shortcutIn } from "../../src/shortcuts/file.ts";
+import { readPlist, writePlist } from "../../src/shortcuts/plist.ts";
+import { container, pretendSigner } from "../fixtures/shortcut-container.ts";
+import { testConfig } from "./helpers.ts";
+import { setup } from "./photon-kit.ts";
 import { aboutShortcuts, asksForShortcut } from "../../src/shortcuts/asked.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { deliverableNote, deliverableNudge, deliverableStatus, requestedDeliverables } from "../../src/brain/deliverables.ts";
@@ -85,4 +94,81 @@ test("a plan that was refused and then put right counts as done, also under a be
   const refused: StepRecord = { ...step("make_shortcut", { name: "Bill", steps: [] }, "Nothing was made yet.", false), rejected: true };
   assert.equal(taskEvidence([refused, made()]).ok, true);
   assert.equal(taskEvidence([refused]).ok, false);
+});
+
+// ---------------------------------------------------------------- the paired iMessage line, Photon and the signer pretended
+
+const BILL = {
+  name: "Split the Bill", description: "Works out the tip and what each person pays.",
+  steps: [
+    { do: "ask", question: "How much is the bill?", type: "number", save_as: "bill" },
+    { do: "ask", question: "How many people?", type: "number", value: "2", save_as: "people" },
+    { do: "math", value: "{bill} * 1.2 / {people}", save_as: "share" },
+    { do: "show", text: "Each person pays ${share}" },
+  ],
+};
+const call = (name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: name, name, input }] });
+const settle = async (channel: { kick(): Promise<unknown> | unknown; idle(): Promise<unknown> }) => { await channel.kick(); await channel.idle(); await new Promise((r) => setTimeout(r, 50)); };
+/** What went out for his request, without the note a fresh pairing sends first. */
+const replies = (sent: { content: { type: string; text?: string } }[]) => sent.map((s) => s.content).filter((c) => !c.text?.startsWith("Heads up: you can now control your PC"));
+const toolNames = (request: { tools?: { name: string }[] | undefined } | undefined) => (request?.tools ?? []).map((t) => t.name);
+
+test("asked for by iMessage: the signed file arrives under its own name, and one message says what it does and how to add it", async (t) => {
+  const signer = pretendSigner();
+  const { channel, ingest, sent, uploads, groq } = setup(t, [call("make_shortcut", BILL), "It works out the tip and each share."], signer.fetch as typeof fetch);
+  ingest({ type: "text", text: "Make me a shortcut that splits the bill." });
+  await settle(channel);
+  assert.ok(toolNames(groq.calls[0]).includes("make_shortcut"), "the tool is there at once");
+  assert.ok(!toolNames(groq.calls[0]).some((n) => n.startsWith("iphone_")), "the ones that act on his phone now are not");
+  assert.deepEqual(signer.calls.map((c) => new URL(c.url).hostname), ["sign.shortcuty.app"]);
+  const out = replies(sent);
+  assert.deepEqual(out.map((c) => c.type), ["text", "attachment"], "no question first: a file for him changes nothing");
+  assert.match(out[0]!.text!, /^It works out the tip and each share\.\n\nSplit the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
+  assert.doesNotMatch(out[0]!.text!, /v1\/artifacts|IMPEX's check/);
+  assert.deepEqual(uploads.map((u) => u.name), ["Split the Bill.shortcut"]);
+  assert.match(JSON.stringify(readPlist(shortcutIn(uploads[0]!.bytes))), /is\.workflow\.actions\.showresult/);
+});
+
+test("with signing switched off he gets the words for Apple's builder, and what he pastes is a message of its own", async (t) => {
+  const signer = pretendSigner();
+  const { channel, ingest, sent, uploads } = setup(t, [call("make_shortcut", BILL), "Here are the words for it."], signer.fetch as typeof fetch, {}, { IMPEX_SHORTCUT_SIGNER: "off" });
+  ingest({ type: "text", text: "Make me a shortcut that splits the bill." });
+  await settle(channel);
+  assert.deepEqual([signer.calls.length, uploads.length], [0, 0]);
+  const out = replies(sent).map((c) => c.text!);
+  assert.equal(out.length, 3);
+  assert.match(out[0]!, /^Here are the words for it\.\n\nSplit the Bill: .+\nOpen Shortcuts .+ paste this:$/);
+  assert.match(out[1]!, /^Make a shortcut named "Split the Bill"\.\nAsk "How much is the bill\?" \(a number\) and call it Bill\.\n/);
+  assert.match(out[2]!, /^That needs an iPhone 15 Pro/);
+});
+
+test("a shortcut somebody sent him is explained from the file, whatever the file is called", async (t) => {
+  const plist = writePlist({ WFWorkflowActions: [{ WFWorkflowActionIdentifier: "is.workflow.actions.sendmessage", WFWorkflowActionParameters: { WFSendMessageContent: "I'm home" } }] });
+  const file = { name: "Home Safe.shortcut", type: "application/octet-stream", bytes: container(plist) };
+  assert.deepEqual([inspectAttachment(file.bytes, file.name).kind, inspectAttachment(file.bytes, "x.bin").name], ["shortcut", "x.shortcut"]);
+  assert.equal(inspectAttachment(plist, "x").kind, "shortcut", "an unsigned one too");
+  assert.equal(inspectAttachment(writePlist({ a: 1 }), "x").kind, "unknown", "a settings file is no shortcut");
+  const { channel, ingest, sent, groq } = setup(t, [call("read_shortcut", { shortcut: "Home Safe.shortcut" }), "It texts \"I'm home\" to whoever you pick."], fetch, { att1: file });
+  ingest({ type: "attachment", attachmentId: "att1" });
+  ingest({ type: "text", text: "What does this do?" });
+  await settle(channel);
+  assert.match(groq.calls[0]!.messages.at(-1)!.text, /saved at: \S+-Home Safe\.shortcut/);
+  assert.ok(toolNames(groq.calls[0]).includes("read_shortcut"));
+  const answer = groq.calls[1]!.messages.findLast((m) => m.role === "tool")!;
+  assert.equal(answer.isError, undefined, answer.text);
+  assert.match(answer.text, /I'm home/);
+  assert.equal(sent.at(-1)!.content.text, "It texts \"I'm home\" to whoever you pick.");
+});
+
+test("the signing service is a setting: any https address or off, nothing else", () => {
+  assert.equal(testConfig().shortcutSigner, "https://sign.shortcuty.app/api/v1/sign");
+  assert.equal(testConfig({ IMPEX_SHORTCUT_SIGNER: "off" }).shortcutSigner, "off");
+  assert.equal(testConfig({ IMPEX_SHORTCUT_SIGNER: "https://sign.example/x" }).shortcutSigner, "https://sign.example/x");
+  assert.throws(() => testConfig({ IMPEX_SHORTCUT_SIGNER: "http://sign.example/x" }), /IMPEX_SHORTCUT_SIGNER/);
+});
+
+test("a standing authorization for making files covers a shortcut; the server's fence lets the services through", () => {
+  assert.equal(scopeOf({ tool: "make_shortcut", input: BILL, risk: "reversible" }), "create_artifacts");
+  const allowed = /^Environment=IMPEX_EGRESS_ALLOW=(.+)$/m.exec(fs.readFileSync("deploy/impex-egress.service", "utf8"))![1]!.split(",");
+  for (const host of ["sign.shortcuty.app", "www.icloud.com", "cvws.icloud-content.com"]) assert.ok(allowed.includes(host), host);
 });

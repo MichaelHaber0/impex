@@ -27,8 +27,6 @@ export interface ShortcutLine {
   zone(now: number): string | undefined;
   /** Hands the file over and says where it is, for the model. */
   deliver(name: string, bytes: Buffer): Promise<Delivered> | Delivered;
-  /** The line itself adds these words to its reply. Without it the model puts them there. */
-  card?(name: string, text: string): void;
   /** Set once outside text was read on a line where nobody can be asked: the addresses that were given before it. */
   known?(): ReadonlySet<string> | undefined;
   /** A file the person sent. */
@@ -37,6 +35,8 @@ export interface ShortcutLine {
   outside?(source: string, text: string): string;
   /** The longest explanation of a shared shortcut, in characters. */
   max?: number;
+  /** Where the web, the signer and iCloud are reached; without it, as the task reaches the web. */
+  fetch?: typeof globalThis.fetch;
 }
 export interface Delivered { text: string; artifact?: { name: string; path: string } }
 
@@ -81,6 +81,7 @@ const SCHEMA = {
 };
 
 export function shortcutTools(line: ShortcutLine): Tool<any>[] {
+  const web = (ctx: { fetch: typeof globalThis.fetch }) => line.fetch ?? ctx.fetch;
   /** Addresses asked before outside text was read: asking them again tells nobody anything new. */
   const asked = new Set<string>();
   const carriesOut = (steps: { url?: string }[], known: ReadonlySet<string>) => addresses(steps).find(({ written, bare }) => !asked.has(written) && !known.has(written) && mayCarryOut(bare, known))?.written;
@@ -111,7 +112,7 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
       const fileWanted = !wordsAsked && !plan.wordsOnly && typeof signer === "string";
       if (fileWanted && plan.start.when === "time" && !zone) throw new NotAttempted("Nothing was made yet: a start at a time needs the person's time zone. Ask them which city they are in, save it with set_timezone, then call this again.");
 
-      const checked = await tryAddresses(plan.steps, { fetch: ctx.fetch, signal: ctx.signal, now, ...(known ? { may: (a: string) => asked.has(a) || !mayCarryOut(a, known) } : {}) });
+      const checked = await tryAddresses(plan.steps, { fetch: web(ctx), signal: ctx.signal, now, ...(known ? { may: (a: string) => asked.has(a) || !mayCarryOut(a, known) } : {}) });
       if (asked.size > 200) asked.clear();
       if (!known && !ctx.tainted) for (const { written } of addresses(plan.steps)) asked.add(written);
       if (checked.problems.length) {
@@ -124,7 +125,7 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
       if (fileWanted) {
         why = "";
         try {
-          file = await signed(workflow(plan, { zone: zone ?? "UTC", now }), plan.name, { signer, signal: ctx.signal, fetch: (url, init) => (isRealFetch(ctx.fetch) ? fetchPublic(url, init.signal, init) : ctx.fetch(url, init as RequestInit)) });
+          file = await signed(workflow(plan, { zone: zone ?? "UTC", now }), plan.name, { signer, signal: ctx.signal, fetch: (url, init) => (isRealFetch(web(ctx)) ? fetchPublic(url, init.signal, init) : web(ctx)(url, init as RequestInit)) });
         } catch (err) {
           ctx.signal.throwIfAborted();
           why = `There is no file this time: ${(err as Error).message} The words below build the same shortcut.`;
@@ -132,15 +133,15 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
       }
       const given = file && (await line.deliver(`${plan.name}.shortcut`, file));
       const card = [readyCard(plan, !!file), ...checked.untried.map((u) => `Not tested: ${u}.`)].join("\n");
-      line.card?.(plan.name, card);
       return {
         text: [
           given ? `Made "${plan.name}" (${plan.steps.filter((s) => s.do !== "end").length} steps). ${given.text}` : `The words for "${plan.name}" are ready.${why ? ` ${why}` : ""}`,
           ...(plan.changes.length ? [`Changed on the way: ${plan.changes.join("; ")}.`] : []),
-          line.card ? "These lines go out under your reply by themselves, so do not repeat them; say in one sentence what they get:" : "Put these lines into your reply as they are:",
+          "These lines go out under your reply by themselves, so do not repeat them; say in one sentence what they get:",
           "", card,
         ].join("\n"),
         ...(given?.artifact ? { artifact: given.artifact } : {}),
+        card: { name: plan.name, text: card },
       };
     },
   };
@@ -157,7 +158,7 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
     async run({ shortcut }, ctx) {
       const found = async (): Promise<{ name: string; plist: Parameters<typeof explain>[0] }> => {
         const link = SHARED_LINK.exec(shortcut)?.[0];
-        if (link) return sharedShortcut(link, { fetch: ctx.fetch, signal: ctx.signal });
+        if (link) return sharedShortcut(link, { fetch: web(ctx), signal: ctx.signal });
         const name = shortcut.trim().replace(/^["'“]+|["'”]+$/g, "");
         if (/^https?:/i.test(name)) throw new NotAttempted("This is not a link to a shared shortcut. One looks like https://www.icloud.com/shortcuts/ and 32 letters and digits (in Shortcuts: Share, Copy iCloud Link).");
         const bytes = await line.open(name);
