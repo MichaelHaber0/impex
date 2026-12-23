@@ -30,4 +30,5 @@ made by a shell command loses it. Mocked tests only.
 - A new document inside a finished site or a program (a folder below the workspace with `index.html`, `package.json`, ...) asks again:
   it would go online, or run, with the rest.
 - A CSV cell that a spreadsheet would run is saved as text (an apostrophe, taken away when the file is read).
-- Left open: what a task writes about its work for the next one (a goal's notes, `workspace_progress`) carries no mark.
+- Not here: what a task writes about its work for the next one (a goal's notes, `workspace_progress`): E-1701, pull request 200. Work it
+  sets up for later (jobs, goals, the other machine): ADR-0377.

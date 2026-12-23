@@ -252,6 +252,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Scheduling, goals and long-running work
 - Scheduled tasks; watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
+- Whose words count (ADR-0377, `src/execution/handover.ts`; mocked only): what a watch saw, and a job, goal, workflow, helper or job for the
+  other machine set up after reading outside text, runs marked: only what Michael wrote himself counts as his words there.
 - Background goals (`src/goals/`). Durable goals (ADR-0104, `docs/decisions/0104-durable-goals.md`): a goal's work session is
   marked `running` in goals.json; one cut off by a crash, shutdown, watchdog or failure is carried on as a
   continuation of the same task (`HandleOptions.resume`), so the replay guard sees what it did; three deaths in a row stop the
@@ -400,6 +402,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `account-state.ts`, `claims.ts`): each account has its own call link and desk, its own iPhone code, jobs of up to 6 steps with progress texts, up to 3
   repeating jobs at its own clock time, voice notes once or always; Word, PowerPoint, Excel and PDF files are read (`media.ts` `documentText`).
   The owner's PC, mail, contacts and admin words are not there. `IMPEX_PUBLIC_CALLS=off` switches calls off. On the server since 2026-12-22 (7f00cdb2); tests are mocked, no real phone yet.
+  Security review 2026-12-23 (ADR-0375, 0376, E-1500..E-1517): strangers' files open with small limits, the last quarter of each free day is kept
+  for people who used little, about 90 spoken sentences or voice notes a day for all users together, HEIC pictures do not open (E-1694).
 - Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
   IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
   (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a
