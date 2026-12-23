@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
-import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
+import { afterRestartNote, earlierSteps, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { traceAddresses, type PeopleBook } from "../governor-recipients.ts";
@@ -17,7 +17,7 @@ import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, Tok
 import { redactValue, type Logger } from "../shared/logger.ts";
 import { type AskHim, isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { currentTaskOrigin } from "./initiative.ts";
-import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
+import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan, type PlanEvidence } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
@@ -25,7 +25,7 @@ import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForG
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, deepGate, evidenceNote, failingTools, recordFirst, taskEvidence } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, doneOtherwise, evidenceNote, failingTools, recordFirst, taskEvidence } from "./evidence.ts";
 import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
@@ -712,7 +712,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const finishedMeans = opts.continues || opts.unattended ? undefined : acceptanceNote(objective);
   if (finishedMeans) newMessages.push({ role: "user", internal: true, text: finishedMeans });
   const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
-  const deliverablesOf = () => (opts.unattended ? [] : deliverableStatus(objective, record.steps, canMakeFiles()));
+  const deliverablesOf = () => {
+    if (opts.unattended) return [];
+    const all = deliverableStatus(opts.askedFor ?? objective, wholeRecord(), canMakeFiles());
+    // "ok" after a finished answer: what that answer already said of the file is not said again. What is unfinished is.
+    return toldBefore && !record.steps.some((x) => x.risk && x.risk !== "read_only") ? all.filter((d) => d.problems.length || d.fixes.length) : all;
+  };
   let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
   let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
@@ -744,6 +749,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
+  // E-1419: a task that goes on (after a stop, or on his "continue") is judged with what it did before this run.
+  const earlier = earlierSteps(continuedTask, opts.tools);
+  const wholeRecord = () => (earlier.length ? [...earlier, ...record.steps] : record.steps);
+  const toldBefore = continuedTask.some((m) => m.role === "assistant" && !m.internal && !m.toolCalls?.length && m.text.trim() !== "");
   // "Done" means verified (audit P4): successful tool steps so far, and that count when each plan step first opened.
   let okSteps = continuedTask.reduce((n, m) => n + (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS
     && continuedTask.some((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError)).length, 0);
@@ -772,11 +781,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return Boolean(failed) && replanWindows.some(([from, to]) => i >= from && i < to)
       && record.steps.slice(i + 1).some((x) => x.ok && x.risk !== undefined && x.risk !== "read_only" && family(x.tool) === family(failed!.tool));
   };
+  const planEvidence = (): PlanEvidence => {
+    const steps = wholeRecord(), failing = failingTools(steps, (i) => i >= earlier.length && replanned(i - earlier.length));
+    return { okSteps, openedAt, okChanges, changeOpenedAt, failing, doneOtherwise: doneOtherwise(steps, failing) };
+  };
   // E-330 (ADR-0205): the runtime closes the plan steps its own record backs, but only for a task nothing else contradicts
   // (the caller has checked the answer and the evidence; an action left unsettled keeps the steps open). Returns what is still open.
   const closeStepsFromRecord = (open: number[]): number[] => {
     if (!open.length || !plan || unconfirmedActionNow()) return open;
-    const closure = closeFromEvidence(plan, { okSteps, openedAt, okChanges, changeOpenedAt });
+    const closure = closeFromEvidence(plan, planEvidence());
     if (!closure.closed.length) return open;
     plan = closure.plan;
     record.plan = plan;
@@ -925,14 +938,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
   // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
+  const judged = (answer?: string) => taskEvidence(record.steps, answer, replanned, earlier);
   const uiTail = () => (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
-  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + uiTail();
+  const ownNote = () => evidenceNote(judged()) + uiTail();
   // ADR-0285 on the other ways out (a limit, a failed verification call): an answer that passes the claim checks still goes
   // out with the record ahead of a contradicted "checks passed" and of a small model's words. Undefined when the answer
   // failed those checks (`checked` then replaces it whole).
   const smallOf = (x: ModelResponse | undefined) => (x && x.costUsd === 0 && isWeakModel(x.model) ? x.model : undefined);
   const ledBy = (said: string, by: ModelResponse | undefined, text = unopenedOut(said)) =>
-    evidenceProblem(text) ? undefined : recordFirst(text, taskEvidence(record.steps, text, replanned), record.steps, smallOf(by));
+    evidenceProblem(text) ? undefined : recordFirst(text, judged(text), record.steps, smallOf(by));
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
   const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
@@ -1302,7 +1316,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (proposed !== written) notices.push("An address the answer named was never opened in this task, so it was left out.");
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
         // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
-        const evidence = taskEvidence(record.steps, proposed, replanned);
+        const evidence = judged(proposed);
         // ADR-0285: where the record and the answer disagree, the record leads (E-325), and a small model's answer to a task
         // that used tools never stands alone (E-99). The model that wrote the words is the one whose answer is proposed.
         const writer = written === answer ? r : (draftBy ?? r);
@@ -1408,7 +1422,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
-          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt, okChanges, changeOpenedAt, failing: failingTools(record.steps, replanned) });
+          const u = applyPlanUpdate(plan, call.input, planEvidence());
           if (u.ok) {
             for (const st of u.plan.steps) {
               const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;
@@ -1683,7 +1697,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       let settled = false;
       if (checking === "my plan" && plan && left.length) {
         const problem = evidenceProblem(draft);
-        const evidence = taskEvidence(record.steps, draft, replanned);
+        const evidence = judged(draft);
         if (!problem && evidence.ok) left = closeStepsFromRecord(left);
         const deliverables = deliverablesOf();
         const asking = draft.trim().length < 600 && /\?\s*$/.test(draft.trim());

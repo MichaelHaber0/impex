@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { StepRecord } from "../../src/brain/agent.ts";
-import { failingTools } from "../../src/brain/evidence.ts";
+import { doneOtherwise, failingTools } from "../../src/brain/evidence.ts";
 import { applyPlanUpdate, type PlanEvidence } from "../../src/brain/plan.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
@@ -50,8 +50,62 @@ test("E-1392: a step finished earlier is not opened again, and a step that waits
   const chain = applyPlanUpdate(undefined, { steps: [step("Run site_check", "in_progress"), { ...step("Tell him the address", "pending"), after: [1] }] });
   assert.ok(chain.ok);
   const both = applyPlanUpdate(chain.plan, { steps: [step("Run site_check", "done", "clean"), step("Tell him the address", "done", "told")] }, { okSteps: 5, openedAt: new Map(), failing: new Map([["site_check", "Result: FAIL"]]) });
-  assert.equal(both.ok, false);
-  assert.match(!both.ok ? both.error : "", /Step 2 cannot be done yet: it waits for step 1/);
+  assert.ok(both.ok, "one held step does not refuse the update");
+  assert.deepEqual(both.plan.steps.map((s) => s.status), ["in_progress", "pending"]);
+  assert.match(both.text, /Step 2 stays open: it waits for step 1/);
+});
+
+test("E-1392: one held step does not cost the rest of the update, however long the chain that waits for it is", () => {
+  const all = ["Collect the texts", "Run site_check", "Write the summary for him", "Save the notes", "Write the offer"];
+  const after: Record<number, number[]> = { 2: [1], 3: [2], 4: [3] };
+  const first = applyPlanUpdate(undefined, { steps: all.map((t, i) => ({ ...step(t, i ? "pending" : "in_progress"), ...(after[i + 1] ? { after: after[i + 1] } : {}) })) });
+  assert.ok(first.ok);
+  const r = applyPlanUpdate(first.plan, { steps: all.map((t) => step(t, "done", "did it")) }, { okSteps: 9, openedAt: new Map(all.map((t) => [t.toLowerCase(), 0])), failing: new Map([["site_check", "Result: FAIL"]]) });
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.deepEqual(r.plan.steps.map((s) => s.status), ["done", "in_progress", "pending", "pending", "done"]);
+  assert.deepEqual(r.plan.steps.map((s) => s.note), ["did it", undefined, undefined, undefined, "did it"]);
+  assert.match(r.text, /Steps 3, 4 stay open: they wait for step 2/);
+  // A step that waits for one the model itself left open is its own mistake, and refused as before.
+  const wrong = applyPlanUpdate(first.plan, { steps: [step(all[0]!, "in_progress"), ...all.slice(1).map((t) => step(t, "done", "did it"))] }, { okSteps: 9, openedAt: new Map(), failing: new Map() });
+  assert.equal(wrong.ok, false);
+});
+
+/** Which of these steps stay open when they are all marked done while the tool's newest result is a failure. */
+const heldBack = (tool: string, titles: string[], doneOtherwise: string[] = []): string[] => titles.filter((t) => {
+  const first = applyPlanUpdate(undefined, { steps: [step(t, "in_progress")] });
+  assert.ok(first.ok);
+  const r = applyPlanUpdate(first.plan, { steps: [step(t, "done", "did it")] }, { okSteps: 9, openedAt: new Map([[t.toLowerCase(), 0]]), okChanges: 9, changeOpenedAt: new Map(), failing: new Map([[tool, "it failed"]]), doneOtherwise: new Set(doneOtherwise) });
+  assert.ok(r.ok, !r.ok ? `${t}: ${r.error}` : "");
+  return r.plan.steps[0]!.status !== "done";
+});
+
+test("E-1392: only a step about the failed tool's own work is held, not every step with the same verb", () => {
+  const other = ["Check the opening hours on the supplier's page", "Test the discount formula with the calculator", "Verify the owner's address in his notes", "Check the phone number", "Fact check", "Check for flights to Lisbon", "Check the competitor's website for prices", "Check the site's opening hours with his notes", "Verify that the prices are right", "Add stock images and verify assets/credits", "Create and check the workflow for invoices", "Build the checkout page", "Write a checklist for the shop", "Add the testimonials page"];
+  assert.deepEqual(heldBack("site_check", other), []);
+  const site = ["Check the site", "Test every page in a real browser", "Verify the website works on a phone", "Check on mobile and desktop", "Check it", "Final check", "Quality check", "Site checked", "The website is tested", "Build and check", "Check that everything works", "Check for errors", "Verify links and forms", "Test the contact form", "Preview and site_check with flows; fix all findings", "Check and fix issues"];
+  assert.deepEqual(heldBack("site_check", site), site);
+  assert.deepEqual(heldBack("site_build", ["List the building materials he sells", "Write the text about building permits", "Build a price list", "Read the delivery times"]), []);
+  const build = ["Build the site", "Build the Wholesale Inquiry page with a working form", "Create workspace and build the site (home, shop)", "Rebuild it", "Build", "Building the website", "Website built"];
+  assert.deepEqual(heldBack("site_build", build), build);
+  assert.deepEqual(heldBack("site_publish", ["Look up what the published price list says", "Publish the site"]), ["Publish the site"]);
+  assert.deepEqual(heldBack("workspace_deliver", ["Read the delivery times", "Deliver the answer", "Package and deliver", "Deliver the files"]), ["Package and deliver", "Deliver the files"]);
+  assert.deepEqual(heldBack("site_package", ["Compare package holidays", "Package zip; report", "Package and report results"]), ["Package zip; report", "Package and report results"]);
+});
+
+test("E-1392: work that another tool did afterwards closes the step that only names the work, not one that names the tool", () => {
+  assert.deepEqual(heldBack("site_build", ["Build the page", "Run site_build"], ["site_build"]), ["Run site_build"]);
+  const refused = rec("site_build", false, { spec: { name: "Oak" } }, "Tool site_build failed: this kind of page is not supported. Nothing was written.");
+  const byHand = rec("workspace_write", true, { workspace: WS, path: "site/index.html", content: "<!doctype html><title>Oak</title>" }, "Wrote site/index.html");
+  const packed = rec("site_package", false, { workspace: WS }, "Tool site_package failed: the last check of this site failed.");
+  const zip = rec("workspace_make", true, { workspace: WS, path: "site.zip", files: ["site/index.html"] }, "Made site.zip");
+  const given = rec("workspace_deliver", true, { workspace: WS, path: "site.zip" }, "Delivered.");
+  const otherwise = (...steps: StepRecord[]) => [...doneOtherwise(steps, failingTools(steps))];
+  assert.deepEqual(otherwise(refused, byHand), ["site_build"]);
+  assert.deepEqual(otherwise(byHand, refused), [], "a page written before the refusal is not what the step was about");
+  assert.deepEqual(otherwise(refused, rec("workspace_write", true, { workspace: WS, path: "notes.md", content: "x" }, "Wrote notes.md")), []);
+  assert.deepEqual(otherwise(packed, zip), ["site_package"]);
+  assert.deepEqual(otherwise(packed, given), ["site_package"]);
+  assert.deepEqual(otherwise(rec("site_check", false, {}, FAIL), byHand, zip, given), [], "nothing stands in for a check that passes");
 });
 
 const rec = (tool: string, ok: boolean, input: unknown, output: string): StepRecord => ({ tool, ok, input, output, latencyMs: 1, risk: "reversible" });
@@ -73,13 +127,27 @@ test("E-1392: which tools count as failing comes from the record alone", () => {
   assert.deepEqual(failing({ ...rec("fetch_url", false, { url: "https://a.test" }, "404"), risk: "read_only" }), [], "a page that could not be read is no unfinished work");
 });
 
+const printer = (): Array<Tool<any>> => [
+  { name: "press_print", description: "Prints the page.", risk: "reversible", input: z.object({}).strict(), async run() { throw new Error("the printer is out of paper"); } },
+  { name: "note_down", description: "Notes a line.", risk: "reversible", input: z.object({}).strict(), async run() { return "noted"; } },
+];
+const call = (id: string, name: string, input: unknown = {}): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
+const printPlan = (id: string, status: string, note?: string) => call(id, "update_plan", { steps: [step("Note it down", note ? "done" : "in_progress", note), step("Run press_print", status, note)] });
+
 test("E-1392: in a task, a step marked done after its tool failed is still open in the record", async () => {
-  const broken: Tool<any> = { name: "press_print", description: "Prints the page.", risk: "reversible", input: z.object({}).strict(), async run() { throw new Error("the printer is out of paper"); } };
-  const other: Tool<any> = { name: "note_down", description: "Notes a line.", risk: "reversible", input: z.object({}).strict(), async run() { return "noted"; } };
-  const call = (id: string, name: string, input: unknown = {}): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
-  const plan = (id: string, status: string, note?: string) => call(id, "update_plan", { steps: [step("Note it down", note ? "done" : "in_progress", note), step("Run press_print", status, note)] });
-  const t = testApp({ gemini: [plan("1", "pending"), call("2", "note_down"), call("3", "press_print"), plan("4", "done", "worked"), { reply: "Everything is printed." }, { reply: "Everything is printed." }], groq: [] }, {}, { extraTools: [broken, other] });
+  const t = testApp({ gemini: [printPlan("1", "pending"), call("2", "note_down"), call("3", "press_print"), printPlan("4", "done", "worked"), { reply: "Everything is printed." }, { reply: "Everything is printed." }], groq: [] }, {}, { extraTools: printer() });
   const r = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "Note it down, then print it.", { approve: async () => true });
   assert.deepEqual(r.plan!.steps.map((s) => s.status), ["done", "in_progress"]);
+  assert.notEqual(r.status, "done");
+});
+
+test("E-1392: a failure from before a stop still counts when the task goes on", async () => {
+  const stop = new AbortController();
+  const first = testApp({ gemini: [printPlan("1", "in_progress"), call("2", "press_print")], groq: [] }, {}, { extraTools: printer() });
+  const session = first.app.orchestrator.createSession();
+  await assert.rejects(first.app.orchestrator.handle(session, "Note it down, then print it.", { approve: async () => true, signal: stop.signal, onStep: (x) => { if (x.tool === "press_print") stop.abort(); } }));
+  const next = testApp({ gemini: [call("3", "note_down"), call("4", "note_down"), printPlan("5", "done", "worked"), { reply: "Everything is printed." }, { reply: "Everything is printed." }], groq: [] }, {}, { extraTools: printer() });
+  const r = await next.app.orchestrator.handle(session, "Continue", { approve: async () => true, resume: true });
+  assert.deepEqual(r.plan!.steps.map((s) => s.status), ["done", "in_progress"], "nothing printed since");
   assert.notEqual(r.status, "done");
 });

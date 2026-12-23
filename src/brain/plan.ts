@@ -14,6 +14,7 @@
 import { z } from "zod";
 import type { ToolSpec } from "../models/types.ts";
 import { extractRequirements, type Requirement } from "./requirements.ts";
+import { toolOfStep } from "./step-work.ts";
 
 export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "superseded";
 
@@ -199,12 +200,9 @@ export interface PlanEvidence {
   changeOpenedAt?: ReadonlyMap<string, number>;
   /** Tools whose newest result is a failure nothing settled, with the reason (E-1392, `failingTools`). */
   failing?: ReadonlyMap<string, string>;
+  /** Of those, the ones whose work another tool did since: a page written by hand, the files handed over another way (`doneOtherwise`). */
+  doneOtherwise?: ReadonlySet<string>;
 }
-
-/** What a step calls a tool whose newest result is the one that counts: "Package and deliver" is site_package and workspace_deliver. */
-const TOOL_VERBS: Readonly<Record<string, RegExp>> = { check: /\b(?:check|test|verif)/i, build: /\b(?:re)?buil[dt]/i, package: /\bpackag/i, deliver: /\bdeliver/i, publish: /\bpublish/i };
-const namedTool = (title: string, tools: ReadonlyMap<string, string>): string | undefined =>
-  [...tools.keys()].find((t) => new RegExp(`(?<!\\w)${t.replace(/[^\w]/g, "\\$&")}(?!\\w)`, "i").test(title) || TOOL_VERBS[t.split("_").at(-1)!]?.test(title));
 
 /** A step whose result is the answer itself ("Summarize", "Report back"): the reply is its evidence, not a tool. */
 const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|explain|tell|write[- ]?up|present|conclu(?:de|sion))\b/i;
@@ -265,7 +263,9 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   // E-421: a step the model never advanced (still pending) is held to the same bar as one it started: the live budget-sheet job
   // did all its work and left steps 2 and 3 "pending". One result still backs one step, so a plan with more open steps than
   // successful results keeps the surplus open.
-  const worked = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && !ACTION_TITLE.test(s.title) && !answerStep(s);
+  // Nor does it close a step about a tool whose newest result is a failure (E-1392).
+  const worked = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && !ACTION_TITLE.test(s.title) && !answerStep(s)
+    && !(evidence.failing?.size && toolOfStep(s.title, evidence.failing, evidence.doneOtherwise));
   // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
   // A step the model already marked done spent a result of its own (unbackedDone held it to that), so it is not available to back
   // another: [A done, B pending] with one successful result leaves B open (E-128 tests; found when pending steps became closable).
@@ -332,19 +332,31 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
       ...(replacedBy?.length ? { replacedBy } : {}),
     };
   });
-  // E-1392: a step that names a tool is not done while that tool's newest result is a failure. It stays open and the rest of the
-  // update counts: a refused update is often sent again unchanged by a small model.
-  const held: string[] = [];
-  for (const [i, s] of steps.entries()) {
-    const old = before.get(key(s.title));
-    const tool = s.status === "done" && old?.status !== "done" && evidence?.failing ? namedTool(s.title, evidence.failing) : undefined;
-    if (!tool) continue;
-    s.status = "in_progress";
-    if (old?.note) s.note = old.note;
+  // E-1392: a step about a tool's work is not done while that tool's newest result is a failure. It stays open, and so does what
+  // waits for it; the rest of the update counts: a refused update is often sent again unchanged by a small model.
+  const was = (s: PlanStep): PlanStepStatus => before.get(key(s.title))?.status ?? "pending";
+  const moves = steps.filter((s) => (s.status === "done" || s.status === "in_progress") && was(s) !== s.status);
+  const failed = new Map<PlanStep, string>();
+  for (const s of moves) {
+    const tool = s.status === "done" && evidence?.failing?.size ? toolOfStep(s.title, evidence.failing, evidence.doneOtherwise) : undefined;
+    if (tool) failed.set(s, tool);
+  }
+  const waits = new Set<PlanStep>();
+  const kept = (title: string) => [...failed.keys(), ...waits].some((h) => key(h.title) === key(title));
+  for (let n = -1; n !== waits.size;) {
+    n = waits.size;
+    for (const s of moves) if (s.after?.some(kept)) waits.add(s);
+  }
+  for (const s of new Set([...failed.keys(), ...waits])) {
+    s.status = waits.has(s) ? was(s) : "in_progress";
+    const note = before.get(key(s.title))?.note;
+    if (note) s.note = note;
     else delete s.note;
-    held.push(`Step ${i + 1} stays in progress: the newest result of ${tool} is a failure (${evidence!.failing!.get(tool)}). Settle that first, or mark the step failed or skipped with the reason.`);
   }
   const draft: Plan = { steps };
+  const numbers = (list: Iterable<PlanStep>) => [...list].map((s) => numberOf(draft, s.title)).sort((a, b) => a - b).join(", ");
+  const held = [...failed].filter(([s]) => !waits.has(s)).map(([s, tool]) => `Step ${numbers([s])} stays in progress: the newest result of ${tool} is a failure (${evidence!.failing!.get(tool)}). Settle that first, or mark the step failed or skipped with the reason.`);
+  if (waits.size) held.push(`${waits.size > 1 ? "Steps" : "Step"} ${numbers(waits)} ${waits.size > 1 ? "stay open: they wait" : "stays open: it waits"} for step ${numbers([...failed.keys()].filter((s) => !waits.has(s)))}.`);
   const bare = steps.findIndex((s) => s.status === "superseded" && !s.replacedBy?.length);
   if (bare >= 0) return { ok: false, error: `Invalid input for update_plan: steps.${bare}.replacedBy: a superseded step needs replacedBy: the numbers of the steps that replace it` };
   const n = (s: PlanStep) => numberOf(draft, s.title);

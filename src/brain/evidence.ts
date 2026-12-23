@@ -140,6 +140,30 @@ export function failingTools(steps: readonly StepRecord[], replanned?: (index: n
   return out;
 }
 
+/**
+ * The failing tools whose work something else did afterwards (E-1392): a page written by hand where the builder refused, files packed or
+ * handed over by another tool. A step that only names the work ("Build the page") is done then. Nothing stands in for a check.
+ */
+export function doneOtherwise(steps: readonly StepRecord[], failing: ReadonlyMap<string, string>): Set<string> {
+  const wrote = (s: StepRecord, ext: RegExp) => pathsWritten(s).some((p) => ext.test(p));
+  const made: Array<[tool: RegExp, by: (s: StepRecord) => boolean]> = [
+    [/^site_build$/, (s) => wrote(s, /\.html?$/i)],
+    [/^site_package$/, (s) => wrote(s, /\.zip$/i) || s.tool === "workspace_deliver"],
+    [/^(?:site|cloudflare_pages)_publish$|^workspace_deliver$/, (s) => s.risk === "consequential"],
+  ];
+  return new Set([...failing.keys()].filter((tool) => {
+    const by = made.find(([t]) => t.test(tool))?.[1];
+    return by && steps.slice(steps.findLastIndex((s) => s.tool === tool && !s.ok) + 1).some((s) => s.ok && !s.denied && s.tool !== tool && s.risk !== "read_only" && by(s));
+  }));
+}
+
+/** The files a step wrote, by its input and, for a program's run, by its own list of what changed. */
+function pathsWritten(s: StepRecord): string[] {
+  const i = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
+  const given = [i.path, i.file_path, i.file, i.filename, i.to].filter((v): v is string => typeof v === "string");
+  return s.tool === "workspace_run" ? (/\bChanged: ([^\n]*)/.exec(s.output)?.[1] ?? "").replace(/\.$/, "").split(", ") : given;
+}
+
 // Files whose change is code that a test or typecheck can prove. A README, a page of HTML or a config file is not
 // held to a check (review 2026-12-02: an edit to README.md alone left the task incomplete).
 const SOURCE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|cs|rb|php|swift|c|cc|cpp|h|hpp|scala|dart|lua|sh|ps1)$/i;
@@ -404,14 +428,14 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
 }
 
 /** The runtime's account of the task's steps; with the answer, also whether it claims checks passed against the record. */
-export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean): Evidence {
+export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean, earlier: readonly StepRecord[] = []): Evidence {
   const unsettled = unsettledActions(steps, replanned);
   const gate = codeGate(steps);
   // NARROWED first: the reason names the runs, and a filter may itself contain "failed" (review of PR 93).
   const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
     : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
-  const site = contradictedSite(steps, answer);
+  const site = contradictedSite(earlier.length ? [...earlier, ...steps] : steps, answer); // a site is as good as its last test, whichever run did it (E-1419)
   const falseClaim = site ?? contradictedClaim(steps, answer);
   // What Michael declined is said in the note but is his decision, not work left undone.
   const open = unsettled.filter((u) => u.state !== "declined" && u.state !== "replaced");

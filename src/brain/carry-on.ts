@@ -6,6 +6,7 @@
 // may have run, and says whether a new call is that same action again. Deterministic: no model decides it.
 import type { ChatMessage } from "../models/types.ts";
 import type { Risk, Settled, Tool, ToolContext, ToolRegistry } from "../tools/registry.ts";
+import type { StepRecord } from "./agent.ts";
 import { COMMAND_TOOLS, commandParts, TEST_COMMAND } from "./code-modes.ts";
 
 /** Started again after a restart without harm: what they started ended with IMPEX (a dev server, a watcher). */
@@ -69,6 +70,23 @@ export function priorActions(task: readonly ChatMessage[], tools: Pick<ToolRegis
     }
   });
   return [...out.values()];
+}
+
+/**
+ * What the task did before this run, as the judges of the record read it (E-1419): each call with its result, from the saved
+ * conversation. The results are whole: this copy is only judged, never written anywhere. A call without a tool of this setup
+ * (the plan, a tool group) is bookkeeping, no step.
+ */
+export function earlierSteps(task: readonly ChatMessage[], tools: Pick<ToolRegistry, "get" | "validate">): StepRecord[] {
+  return task.flatMap((m, i) => (m.toolCalls ?? []).flatMap((call): StepRecord[] => {
+    const result = task.slice(i + 1).find((r) => r.role === "tool" && r.toolCallId === call.id), tool = tools.get(call.name);
+    if (!result || !tool) return [];
+    const valid = tools.validate(call), input = valid.ok ? valid.input : call.input;
+    return [{
+      tool: call.name, input, ok: !result.isError, output: result.text, latencyMs: 0, risk: riskOf(tool, input),
+      ...(result.isError && result.actionAttempted ? { unknown: true } : {}), ...(result.isError && /^Denied\b/.test(result.text) ? { denied: true } : {}), ...(result.untrusted ? { untrusted: true } : {}),
+    }];
+  }));
 }
 
 const PEOPLE = /^(?:to|recipients?|payee|phone|phone_number)$/i;
