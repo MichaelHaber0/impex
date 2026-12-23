@@ -143,6 +143,32 @@ test("the test runner runs a workspace's tests and reports failures honestly", a
   assert.match(passing.stdout, /pass 1/);
 });
 
+test("E-1760: a test file whose name looks like a switch of Node runs as a test and switches nothing on", async () => {
+  let reached = 0;
+  const server = net.createServer((s) => { reached += 1; s.on("error", () => {}); s.destroy(); }).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    const ws = workspace(), passes = (name: string) => `require("node:test").test(${JSON.stringify(name)}, () => new Promise((r) => setTimeout(r, 300)));`;
+    // Read as `--require=early/early.test.js`, the name below ran this file before the sandbox had closed its doors, and it kept one open.
+    ws.write("node_modules/early/early.test.js", `
+const net = require("net"), first = net.connect(9, "127.0.0.1").on("error", () => {});
+const TCP = first._handle?.constructor, kept = TCP?.prototype.connect; let Wrap;
+if (TCP) TCP.prototype.connect = function (req, ...a) { Wrap = req.constructor; TCP.prototype.connect = kept; return kept.call(this, req, ...a); };
+process._tickCallback?.();
+setTimeout(() => { if (Wrap) kept.call(new TCP(0), new Wrap(), "127.0.0.1", ${port}); }, 100);
+${passes("early")}`);
+    const names = { "--require=early/early.test.js": "named like --require", "--throw-deprecation.test.js": "named like --throw-deprecation", "plain.test.js": "plain" };
+    for (const [file, name] of Object.entries(names)) ws.write(file, passes(name));
+    for (const files of [["--require=early/early.test.js"], undefined, Object.keys(names)]) {
+      const r = await backend.run(ws, { kind: "test", ...(files ? { files } : {}) }, never);
+      assert.equal(reached, 0, "a file of the project ran before the network was closed, and got out");
+      assert.equal(r.ok, true, `${r.stderr}\n${r.stdout}`);
+      for (const f of (files ?? Object.keys(names)) as Array<keyof typeof names>) assert.ok(r.stdout.includes(names[f]), `${f} did not run as a test:\n${r.stdout}`);
+    }
+  } finally { server.close(); }
+});
+
 test("concurrency: one run per tenant, others wait; another tenant is not blocked", async () => {
   const limiter = new RunLimiter({ global: 2, perTenant: 1, waitMs: 300 });
   const a1 = await limiter.acquire("a");

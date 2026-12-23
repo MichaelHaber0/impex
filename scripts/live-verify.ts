@@ -13,6 +13,7 @@
 //   live-research  acceptance test "research": cites the official schedule, no false contradiction
 //   live-site      acceptance test 1 "one-shot website": builds, checks in a browser, keeps the wholesale form
 //   live-notify    acceptance test 2 "proactive notification": a background goal ends and the owner is told the truth
+//   live-goal      a long goal (ADR-0363): ten linked files over several work sessions. Only when it is named, it can take two hours
 //
 // What it changes: the notification test starts ONE small background goal on the running IMPEX (it writes one text file in
 // IMPEX's workspace) and the owner's own channels get ONE notification. Nothing else is created, sent or paid; model calls
@@ -29,8 +30,9 @@ import {
   exitCode, fail, findFile, goalObjective, groqCheck, healthCheck, markdownTable, nodeCheck, ownerEmailsCheck, renderTable, scrub, skip,
   type Api, type ApiFacts, type DoctorRun, type GoalView, type NoteEntry, type Row, type Verdict,
 } from "./live-verify-lib.ts";
+import { assessCourse, COURSE_TITLE, courseObjective, foldersNamed, runLongGoal } from "./live-goal.ts";
 
-export const CHECK_IDS = ["node-version", "owner-emails", "doctor", "health", "api", "groq-private", "live-research", "live-site", "live-notify"] as const;
+export const CHECK_IDS = ["node-version", "owner-emails", "doctor", "health", "api", "groq-private", "live-research", "live-site", "live-notify", "live-goal"] as const;
 type Id = (typeof CHECK_IDS)[number];
 
 export interface Options { quick: boolean; only: Id[] | undefined; url: string | undefined; limitMin: number; report: boolean }
@@ -178,9 +180,20 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
         return assessNotification(goal, entries, { found: Boolean(hit), ...(hit ? { where: path.relative(root, hit).startsWith("..") ? "outside the IMPEX folder" : path.relative(root, hit) } : {}) });
       },
     },
+    "live-goal": {
+      name: "live: a long goal",
+      run: async () => {
+        const gate = live("live-goal"); if (gate) return gate;
+        if (shownBase(base) !== base) return skip("run it on the computer that runs IMPEX: the files are read from its disk");
+        if (!config) return fail("the settings could not be read, so the files cannot be found");
+        const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14), folder = `coffee-course-${stamp}`;
+        const done = await runLongGoal(api, { title: `${COURSE_TITLE} ${stamp}`, prompt: courseObjective(folder), limitMs: Math.max(limitMs, deps.limitMs ? 0 : 60 * 60_000), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}) });
+        return done.problem ? fail(done.problem) : assessCourse(done.goal, foldersNamed(folder, [...(done.roots ?? []), config.dataDir, path.join(root, "workspace")]));
+      },
+    },
   };
 
-  const wanted = opts.only ?? [...CHECK_IDS];
+  const wanted = opts.only ?? CHECK_IDS.filter((id) => id !== "live-goal"); // up to two hours of model calls: only when it is asked for
   // health and api come first whenever a live test is wanted (api alone for the Groq check), whatever --only says: they need those answers.
   const liveWanted = wanted.some((w) => w.startsWith("live-"));
   const order = CHECK_IDS.filter((id) => wanted.includes(id) || (liveWanted && id === "health") || ((liveWanted || wanted.includes("groq-private")) && id === "api"));

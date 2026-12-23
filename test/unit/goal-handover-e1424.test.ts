@@ -105,6 +105,17 @@ test("E-1424: files of an older project the goal did not touch stay out", async 
   assert.deepEqual(r.links.map((l) => l.name), ["tea.md"], r.end?.text);
 });
 
+test("E-1763: beside a folder it names, the files the request or the answer names are the result too", async () => {
+  // Tried out on the live goal before it ended: "notes/<tool>.md ..., data.csv, report.md, sources.md" would have handed him the notes alone.
+  const r = await finish("Compare two tools in your workspace: notes/<tool>.md for each of them, data.csv with one row for each, and report.md.", (ws) => [
+    open, plan, write(ws, "notes/wave.md"), write(ws, "notes/zoho.md"), write(ws, "data.csv", "tool\nwave\nzoho\n"), write(ws, "report.md"), write(ws, "in-short.md"), write(ws, "verify.mjs", "console.log('all there');\n"),
+    calls("workspace_run", () => ({ workspace: ws(), kind: "node", entry: "verify.mjs" })), planDone, { reply: "Both tools are compared; one page to read first is in-short.md.\nGOAL: done" },
+  ]);
+  assert.equal(r.goal.status, "done", r.goal.notes);
+  assert.deepEqual(r.links.map((l) => l.name), ["coffee-course.zip"], r.end?.text);
+  assert.deepEqual([...readZip(r.links[0]!.file!.bytes).keys()].sort(), ["data.csv", "in-short.md", "notes/wave.md", "notes/zoho.md", "report.md"], "without the script it checked itself with");
+});
+
 test("E-1424: a download link means nothing on a phone, so the text there names the file", () => {
   assert.equal(toPlainText("Files: [coffee-course.zip](/v1/artifacts/0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f) (4 files, 51 bytes)."), "Files: coffee-course.zip (4 files, 51 bytes).");
   assert.equal(toPlainText("See [the page](https://example.com/a)."), "See the page: https://example.com/a.");

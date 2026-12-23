@@ -307,10 +307,10 @@ test("E-1569: refuted again after a repair, it is repaired and checked once more
 // ---------------------------------------------------------------- E-1564: the check works in a copy
 
 /** The finished goal with its checklist and a file in a project; the check's calls name the project its prompt named. */
-function inProject(check: (project: () => string) => FakeStep[]) {
+function inProject(check: (project: () => string) => FakeStep[], env: Record<string, string> = {}) {
   let t = undefined as unknown as Kit;
   const named = () => /workspace (w-[a-z0-9]{12})/.exec(t.gemini.calls.flatMap((c) => c.messages).find((m) => m.role === "user" && m.text.startsWith("Independent audit"))!.text)![1]!;
-  t = testApp({ gemini: [look(), done, ...check(named)], groq: limits });
+  t = testApp({ gemini: [look(), done, ...check(named)], groq: limits }, env);
   const id = t.app.goals.add({ title: "The tracker", objective: "Build an expense tracker", maxRounds: 9 }).id;
   const ws = t.app.workspaces.create({ title: "Expense tracker" });
   ws.write("tracker/acceptance.md", "## Acceptance\n- [x] The export prints what the README says\n");
@@ -430,6 +430,42 @@ test("E-1755: a verdict that settles the whole list and refutes something is tak
   const cleared = probing(plan("in_progress"), { reply: "AUDIT: 0 failed of 1" }, plan("done"), { reply: "All of it done.\nAUDIT: 0 failed of 1" });
   assert.equal((await cleared.round()).status, "done", cleared.goal().notes);
   assert.ok(seen(cleared).some((t) => /Your plan still has unfinished steps/.test(t)));
+});
+
+test("E-1761: a check may write its plan anew, and is reminded of its verdict and not of its plan", async () => {
+  // Live: "Probe each of the 7 audit items" came back as "... the six audit items". Thirteen of the check's 44 calls went into plan updates
+  // that were refused, each time because IMPEX's own reminder had asked for one.
+  const steps = (...rest: Array<{ title: string; status: string; note?: string }>) => call("update_plan", () => ({ steps: [{ title: "Run the examples", status: "done", note: "ran them" }, ...rest] }));
+  const again = Array.from({ length: 16 }, () => (project: () => string) => call("workspace_read", () => ({ workspace: project(), path: "tracker/README.md" })));
+  const k = probing(
+    steps({ title: "Probe each of the 7 audit items with tool output", status: "pending" }),
+    steps({ title: "Probe each of the six audit items with tool output", status: "in_progress" }),
+    steps({ title: "Probe item 1", status: "pending" }, { title: "Probe item 1", status: "pending" }),
+    ...again, given, look(), given,
+  );
+  const g = await k.round();
+  assert.deepEqual([g.status, g.audits], ["active", 1], g.notes);
+  assert.match(g.notes, /prints 0 expenses, not 30/);
+  const check = k.gemini.calls.filter((c) => c.messages.some((m) => m.role === "user" && m.text.startsWith("Independent audit") && !/second look/.test(m.text))).at(-1)!.messages;
+  const refused = check.filter((m) => m.role === "tool" && m.isError && /plan/i.test(m.text)).map((m) => m.text);
+  assert.equal(refused.length, 1, `only the one with a title twice: ${refused.join(" | ")}`);
+  assert.match(refused[0]!, /titles must be unique[^\n]*A check needs no plan/);
+  const told = check.filter((m) => m.role === "user" && m.text.startsWith("[IMPEX progress check")).map((m) => m.text);
+  assert.ok(told.length > 0 && told.every((t) => /give your verdict now/.test(t) && !/update_plan/.test(t)), told.join("\n"));
+});
+
+test("E-1761: a check that reaches its limit is asked for its verdict in the form it was given, and that counts", async () => {
+  // Without a plan nobody asks for one, and at its limit it owes the verdict, not "a final report for Michael" in prose.
+  const read = (project: () => string, file: string) => call("workspace_read", () => ({ workspace: project(), path: `tracker/${file}` }));
+  const k = inProject((project) => [read(project, "acceptance.md"), read(project, "README.md"), read(project, "acceptance.md"), read(project, "README.md"),
+    { reply: "Every test passes now.\n\nFAIL: The export prints what the README says - it prints 0 expenses, not 30\nAUDIT: 1 failed of 1" },
+    look(), { reply: "FAIL: The export prints what the README says - it prints 0 expenses, not 30\nAUDIT: 1 failed of 1" }], { IMPEX_MAX_STEPS: "4", IMPEX_AUTO_CONTINUE: "0" });
+  const g = await k.round();
+  assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["active", 1, 0], g.notes);
+  assert.match(g.notes, /prints 0 expenses, not 30/);
+  const users = k.gemini.calls.flatMap((c) => c.messages).filter((m) => m.role === "user").map((m) => m.text);
+  assert.ok(users.some((t) => /limit for this check[^\n]*give your verdict now/.test(t)));
+  assert.ok(!users.some((t) => /final report for Michael/.test(t)));
 });
 
 test("E-1572: killed after the check gave its verdict: the next start takes it and does not ask for it again", async () => {
@@ -555,4 +591,50 @@ test("E-1702: the first check gets the list too, and a later one may name an ite
   assert.match(three.prompts[0]!, /\n1\. Pause menu\n2\. Sound\n3\. High scores\n/);
   assert.deepEqual(three.g.unproven!.map((u) => [u.item, u.found]), [["Sound", "silent since the repair"], ["The project's own tests pass", "2 of 9 fail"]], three.g.notes);
   assert.equal(fs.readFileSync(three.doc, "utf8"), "## Acceptance\n- [x] Pause menu\n- [ ] Sound\n- [x] High scores\n");
+});
+
+// ---------------------------------------------------------------- E-1764: words in quotation marks, looked up for the check
+
+test("E-1764: a check is told which quoted words the goal really read, also from before a summary, and so is the second look", async () => {
+  // Live: "Online 3.3% + 30¢" was on Square's page when the goal read it. Hours later the page gave the check only its menu, so two checks
+  // in a row refuted "with the exact words of the page", and nothing the goal could do would have proved it.
+  const page = (text: string, id: string) => [
+    { role: "assistant" as const, text: "", toolCalls: [{ id, name: "fetch_url", input: { url: "https://squareup.com/us/en/pricing" } }] },
+    { role: "tool" as const, text, toolCallId: id },
+  ];
+  const k = inProject((project) => [
+    call("workspace_read", () => ({ workspace: project(), path: "notes/square.md" })), look(), look(),
+    { reply: "FAIL: The export prints what the README says - the fee cannot be found\nAUDIT: 1 failed of 1" }, look(), { reply: "AUDIT: 0 failed of 1" },
+  ]);
+  k.ws.write("notes/square.md", "- \"Online 3.3% + 30¢\"\n- \"Free to use. Only pay when you process a payment.\"\n");
+  k.ws.write("notes/wave.md", "- \"Create unlimited estimates, invoices, bills\"\n");
+  k.ws.write("todo.md", "Say \"nothing that anybody ever read here\" twice.\n");
+  const session = k.app.orchestrator.createSession();
+  session.messages.push({ role: "user", text: "Read the pages." }, ...page("Create unlimited estimates, invoices, bills, and bookkeeping records", "p2"), { role: "assistant", text: "Read." });
+  k.app.sessions.save(session);
+  const archive = path.join(k.dataDir, "sessions", "archive");
+  fs.mkdirSync(archive, { recursive: true });
+  fs.writeFileSync(path.join(archive, `${session.id}-1798034875890.json`), JSON.stringify({ id: session.id, messages: page("Square\nOnline 3.3% + 30¢ per transaction", "p1") }));
+  k.app.goals.update(k.id, { sessionId: session.id, objective: "A note for each tool, each with the exact words of the page in quotes" });
+  const g = await k.round();
+  assert.equal(g.status, "done", g.notes);
+  const asked = k.gemini.calls.flatMap((c) => c.messages.filter((m) => m.role === "user").map((m) => m.text)), prompts = asked.filter((t) => t.startsWith("Independent audit"));
+  // Whoever repairs is told too, and before the check: only what is not there.
+  const work = asked.find((t) => t.startsWith("Background goal ["))!;
+  assert.match(work, /nothing this goal has read says, looked up by IMPEX: notes\/square\.md: 1 of 2 found, not found: "Free to use\. Only pay when you process a payment\."/);
+  assert.doesNotMatch(work, /wave\.md \(1\)/);
+  const [first, second] = [prompts.find((t) => !/second look/.test(t))!, prompts.find((t) => /second look/.test(t))!];
+  for (const t of [first, second]) {
+    assert.match(t, /IMPEX looked up[^\n]*\n/);
+    assert.match(t, /- found, all of them: notes\/wave\.md \(1\)/);
+    assert.match(t, /- notes\/square\.md: 1 of 2 found, not found: "Free to use\. Only pay when you process a payment\."/);
+    assert.match(t, /todo\.md: 0 of 1 found/);
+  }
+});
+
+test("E-1764: a goal that asks for nobody's exact words has nothing looked up", async () => {
+  const k = inProject((project) => [call("workspace_read", () => ({ workspace: project(), path: "tracker/README.md" })), look(), look(), { reply: "AUDIT: 0 failed of 1" }]);
+  k.ws.write("notes.md", "He said \"nothing that anybody ever read here\".\n");
+  await k.round();
+  assert.doesNotMatch(k.gemini.calls.flatMap((c) => c.messages).filter((m) => m.role === "user").map((m) => m.text).join("\n"), /looked up/);
 });

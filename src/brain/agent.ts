@@ -166,6 +166,8 @@ export interface TaskOptions {
   people?: PeopleBook;
   /** The whole conversation before this task, results not shortened: where the task's known addresses are read (E-256). */
   traceFrom?: ChatMessage[];
+  /** What that conversation held before its summaries replaced it (ADR-0017): looked up in, never sent to a model (E-1762). */
+  beforeSummary?: () => ChatMessage[];
   /**
    * An unattended run: the request it carries, in his words. Its objective is IMPEX's own text around them (a goal's notes, a
    * trigger's evidence), so what his words allow, ask for or make known is read from these alone (E-256, E-1425).
@@ -456,6 +458,10 @@ const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
 const CUT_OFF_REPORT =
   "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit again. Without calling tools, write your finished answer for Michael now, " +
   "short enough to fit: what you did and found (with specifics: names, files, numbers), what is left, and the next step. Do not continue the cut-off text and do not think aloud.";
+/** The same for a check (`TaskOptions.finding`): what it owes is its verdict, and only in that form does it count (E-1761). */
+const FINAL_VERDICT =
+  "[IMPEX - automatic note, not a message from Michael] You have reached your limit for this check. Without calling tools, give your verdict now, " +
+  "in exactly the form you were asked for. Count only the items you settled with a tool result.";
 /** Put in front of a reply that stopped at the length limit and could not be finished (E-124). */
 export const UNFINISHED = "(Unfinished draft: this reply was cut off at the length limit before it was complete.)\n\n";
 const FINAL_REPORT =
@@ -481,6 +487,11 @@ const PLAN_AFTER = 4; // tool steps allowed before a plan is asked for
 const progressText = (n: number) =>
   `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls since your last plan update. ` +
   "Call update_plan now with what you have learned, mark done steps with evidence, and take the next concrete action. Give your answer only when the plan's steps are done or you are blocked.";
+/** A check owes a verdict on every item it was given; its plan is its own (E-1761). */
+const verdictText = (n: number) =>
+  `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls, and the last ones brought little that is new. ` +
+  "If you have looked at every item you were given, give your verdict now, in the form you were asked for. If not, take one you have not looked at yet.";
+const NO_PLAN_NEEDED = " A check needs no plan: go on with the next item you were given, or give your verdict.";
 const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first with the steps left, then continue.";
 
 function badArgs(input: unknown): string | undefined {
@@ -837,8 +848,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   traceBase.add(words);
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   // Words a document gives as somebody's own, looked up in all this conversation has read, not in what still fits a model's request (E-1756).
+  let summarised: ChatMessage[] | undefined;
   const quotesNote = (input: unknown): string => unreadQuotes({
-    input, system: opts.system, fromWorld, messages: [...(opts.traceFrom ?? history), ...newMessages],
+    input, system: opts.system, tools: opts.tools, his: words,
+    messages: () => [...(summarised ??= opts.beforeSummary?.() ?? []), ...(opts.traceFrom ?? history), ...newMessages],
     request: [objective, ...continuedTask.flatMap((m) => (m.role === "user" ? [m.text] : []))].join("\n"),
   });
   // Safe to fetch even when tainted (and links Michael adds while it runs). A page an earlier session opened tells its site nothing new.
@@ -1069,12 +1082,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     : r.native;
   /** At a limit: one last call without tools, so Michael gets what was found instead of a stock line. */
   const finalReport = async (): Promise<string | undefined> => {
-    const note: ChatMessage = { role: "user", text: FINAL_REPORT, internal: true };
+    const note: ChatMessage = { role: "user", text: opts.finding ? FINAL_VERDICT : FINAL_REPORT, internal: true };
     try {
       const r = await ask([...keepRecentResults([...history, ...pairUp(newMessages)]), note], false);
       account(r);
       if (isEmpty(r) || r.stopReason === "refusal") return undefined;
-      const text = checked(r.text);
+      const text = opts.finding?.(r.text) ? r.text : checked(r.text); // a verdict is taken as it is (E-1572)
       newMessages.splice(0, newMessages.length, ...pairUp(newMessages), note, text === r.text
         ? { role: "assistant", text, native: { provider: r.provider, content: nativeOf(r, false) } }
         : { role: "assistant", text });
@@ -1469,7 +1482,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
-          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt, okChanges, changeOpenedAt });
+          const known = { okSteps, openedAt, okChanges, changeOpenedAt };
+          let u = applyPlanUpdate(plan, call.input, known);
+          // A check owes a verdict on each item it was given, not the steps it first thought of: it may write its plan anew. Live, 13 of
+          // its 44 calls were refused plan updates, each asked for by IMPEX's own reminder (E-1761).
+          if (!u.ok && opts.finding) u = applyPlanUpdate(undefined, call.input, known);
           if (u.ok) {
             for (const st of u.plan.steps) {
               const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;
@@ -1488,7 +1505,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             checks = 0;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
-          newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
+          newMessages.push({ role: "tool", text: u.ok ? u.text : u.error + (opts.finding ? NO_PLAN_NEEDED : ""), toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
           continue;
         }
         if (call.name === LOAD_TOOLS && (call.input as { group?: unknown } | null)?.group === BASICS_GROUP && !opts.tools.groups().some((x) => x.name === BASICS_GROUP)) {
@@ -1562,7 +1579,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             text: `Not run: you already ran this exact call ${actionRuns.get(signature)} times in a row with nothing else changed in between. Use the result you have, do the next step of the plan, or give your answer.`,
             isError: true,
           };
-        } else if (!plan && !planGated && BUILD_TOOLS.has(call.name)) {
+        } else if (!plan && !planGated && !opts.finding && BUILD_TOOLS.has(call.name)) {
           // Computational thinking before building (Michael, 2026-11-26): the first change to code or files waits
           // for a plan. Once only, so a model that will not plan is never stuck.
           planGated = true;
@@ -1724,13 +1741,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             opts.logger.warn("task_stalled", { taskId: record.id, steps: record.steps.length, checks });
           } else {
             checks += 1;
-            newMessages.push({ role: "user", text: progressText(sincePlan), internal: true });
+            newMessages.push({ role: "user", text: opts.finding ? verdictText(record.steps.length) : progressText(sincePlan), internal: true });
           }
-        }
+        } else if (opts.finding) checks = 0; // it learned something: a check is not asked for a plan update, which starts this count again
         window = 0;
         windowChanged = false;
         windowFresh = 0;
-      } else if (!plan && !askedForPlan && sincePlan >= PLAN_AFTER) {
+      } else if (!plan && !askedForPlan && !opts.finding && sincePlan >= PLAN_AFTER) {
         askedForPlan = true;
         newMessages.push({ role: "user", text: PLAN_FIRST, internal: true });
       }

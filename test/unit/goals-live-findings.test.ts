@@ -88,6 +88,38 @@ test("E-1422: a workspace_edit that found no match is settled by the whole file 
   assert.deepEqual(unsettledActions([refused, write("coffee-course/lesson-01.md")]), []);
 });
 
+// ---------------------------------------------------------------- E-1791: a change that was made before a restart is asked for again
+
+test("E-1791: an edit that is there already is no failure, and a call refused for its path is put right by the next one", async () => {
+  // Live: a goal was cut off after two edits and carried on. It asked for both again, once with the project's own id for a path. Four "failed"
+  // calls were left, so its "GOAL: done" did not count, and the final check waited for another session that had nothing to do.
+  const said = "- \"Not stated\": no numeric cap on the number of invoices is given on this page.";
+  const change = { find: "- No cap is given.", replace: said };
+  const k = goalKit((ws) => [
+    calls("load_tools", () => ({ group: "workspace" })), calls("workspace_open", () => ({ title: "Tools", objective: "Compare" })),
+    calls("workspace_write", () => ({ workspace: ws(), path: "notes/wave.md", content: "# Wave\n- No cap is given.\n- Free.\n" })),
+    calls("workspace_edit", () => ({ workspace: ws(), path: "notes/wave.md", ...change })),
+    calls("workspace_edit", () => ({ workspace: ws(), path: ws(), ...change })), calls("workspace_edit", () => ({ workspace: ws(), path: "notes/wave.md", ...change })),
+    { reply: "The note is right now: notes/wave.md says what the page does not state.\nGOAL: done" },
+  ], "Correct the note about Wave in notes/wave.md.");
+  const g = await k.round();
+  const results = k.gemini.calls.at(-1)!.messages.filter((m) => m.role === "tool").slice(-3).map((m) => [Boolean(m.isError), m.text.split("\n")[0]!]);
+  assert.deepEqual(results.map(([e]) => e), [false, true, false], JSON.stringify(results));
+  assert.match(String(results[2]![1]), /nothing to change in notes\/wave\.md: .*already/i);
+  assert.equal(g.status, "done", g.notes);
+  assert.equal(k.app.workspaces.get(k.ws())!.read("notes/wave.md").toString("utf8"), `# Wave\n${said}\n- Free.\n`);
+});
+
+test("E-1791: a text that is not there stays an error when the new one is not there either, or is too short to tell", () => {
+  const { app } = testApp({ gemini: [] });
+  const ws = app.workspaces.create({ title: "Tools" });
+  ws.write("a.md", "The fee is 3.3% for every card payment on the free plan.\n");
+  assert.throws(() => ws.edit("a.md", "The fee is 2.9%", "The fee is 3.1% for every card payment on the free plan."), /not found in a\.md/);
+  assert.throws(() => ws.edit("a.md", "The price", "The fee"), /not found in a\.md/, "two words prove nothing");
+  assert.throws(() => ws.edit("a.md", "A sentence to delete", ""), /not found in a\.md/);
+  assert.deepEqual(ws.edit("a.md", "The fee is 2.9% for every card.", "The fee is 3.3% for every card payment on the free plan."), { path: "a.md", replaced: 0 });
+});
+
 // ---------------------------------------------------------------- E-1423: a later session speaks for the whole goal
 
 const signal = new AbortController().signal;

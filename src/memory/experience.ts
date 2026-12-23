@@ -4,6 +4,7 @@
 // a later success there clears it.
 import type { TaskRecord } from "../brain/agent.ts";
 import { keywords } from "./insights.ts";
+import { OWN_TASK } from "../shared/own-task.ts";
 import { lastLines } from "../shared/tail.ts";
 
 interface Track {
@@ -30,8 +31,6 @@ interface Past {
 }
 
 const BOOKKEEPING = new Set(["update_plan", "load_tools", "use_skill", "get_datetime"]);
-// Requests IMPEX wrote for itself (scheduled runs, goal sessions, sub-agents) are model text: they never go back into a prompt.
-const OWN_WORDS = /^(Scheduled task|Background goal)\b/;
 const MAX_PAST = 300;
 
 /** Registrable-looking domain only (last two labels, DNS characters): no free text from the model. */
@@ -65,7 +64,8 @@ export function createExperience(tasksFile: string, isTool: (name: string) => bo
   let past: Past[] = [];
 
   function remember(record: TaskRecord): void {
-    if (record.status !== "done" || record.sessionId.startsWith("sub-") || OWN_WORDS.test(record.objective)) return;
+    // What IMPEX wrote for itself, for a sub-agent too, is model text: it never goes back into a prompt.
+    if (record.status !== "done" || record.sessionId.startsWith("sub-") || OWN_TASK.test(record.objective)) return;
     const used = record.steps.filter((s) => s.ok && !s.denied && !BOOKKEEPING.has(s.tool) && /^[\w-]{1,64}$/.test(s.tool) && isTool(s.tool));
     const words = keywords(record.objective);
     if (used.length < 2 || words.size < 3) return;

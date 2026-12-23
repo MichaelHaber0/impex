@@ -13,6 +13,7 @@ import type { App } from "../app.ts";
 import { callChanges, type StepRecord } from "../brain/agent.ts";
 import type { IncompleteReason } from "../brain/completion.ts";
 import { renderPlan } from "../brain/plan.ts";
+import { quotesOnRecord, type QuotesLooked } from "../brain/quotes.ts";
 import { fetchedBefore } from "../brain/verifier.ts";
 import { acceptanceVerdict, auditGoesOn, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, disputesAfter, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, settlesAll, stillToCheck, TESTS_PASS, verdictIn, writtenDocs, secondLookPrompt, standsAfter } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
@@ -22,8 +23,9 @@ import type { Attempt, ChatMessage } from "../models/types.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
 import type { Category, Priority } from "../notify/courier.ts";
 import { withLogContext } from "../shared/logger.ts";
+import { readSessionArchive, sessionArchiveDir } from "../sessionlog/archive.ts";
 import { filesIn } from "../shared/reply-files.ts";
-import { handOver } from "../workspace/deliver.ts";
+import { handOver, SCRATCH } from "../workspace/deliver.ts";
 import type { Workspace } from "../workspace/store.ts";
 import { pause } from "../shared/sleep.ts";
 import { nextPhase, type Phase } from "../missions/state.ts";
@@ -259,11 +261,28 @@ const verdictOf = (items: readonly string[], more?: readonly string[]) => (answe
   return v?.failed.length && settlesAll(v, items.length) ? "settled" : v !== undefined;
 };
 
+const MAX_UNREAD_CHARS = 1_500;
+const TEXT_DOC = /\.(?:md|markdown|txt)$/i;
+const MAX_DOC_BYTES = 200_000;
+/** What the goal's own record says about the words in quotation marks in its documents (E-1764), looked up also in what its conversation held before a summary. */
+function quotesFor(app: App, goal: Goal, projects: readonly Workspace[]): QuotesLooked {
+  try {
+    const session = goal.sessionId ? app.sessions.load(goal.sessionId) : undefined;
+    if (!session) return { missing: [] };
+    const docs = projects.flatMap((ws) => ws.list().filter((f) => TEXT_DOC.test(f.path) && !SCRATCH.test(f.path) && f.bytes <= MAX_DOC_BYTES).map((f) => ({ file: f.path, text: ws.read(f.path).toString("utf8") })));
+    const all = [...readSessionArchive(sessionArchiveDir(app.config.dataDir), session.id), ...session.messages];
+    return quotesOnRecord(docs, { request: goal.objective, his: requestOf(goal), messages: () => all, tools: app.tools });
+  } catch (e) {
+    app.logger.warn("goal_quotes", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    return { missing: [] };
+  }
+}
+
 /** What of an audit's refuted ticks stands after a second look, a session that has not seen the first (E-1578). One that could not be made, or that looked at nothing, takes nothing away. */
-async function secondLook(app: App, goal: Goal, files: readonly string[], copies: readonly string[], first: readonly Refuted[], signal: AbortSignal): Promise<{ refuted: readonly Refuted[]; costUsd: number }> {
+async function secondLook(app: App, goal: Goal, files: readonly string[], copies: readonly string[], first: readonly Refuted[], quotes: QuotesLooked, signal: AbortSignal): Promise<{ refuted: readonly Refuted[]; costUsd: number }> {
   try {
     const session = app.orchestrator.createSession(), items = first.map((r) => r.item);
-    const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first), {
+    const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first, quotes), {
       signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items),
     });
     const refuted = looks(r.steps ?? []) ? standsAfter(first, verdictIn(answersIn(session.messages), items)) : first;
@@ -294,11 +313,11 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     if (!cut) app.goals.update(goal.id, { claim: { report: goal.claim?.report ?? "", audit: session.id, copies } });
     const named = files.map((f) => { const at = inWorkspaceOf(f, projects); return at ? `${at.rel} in the workspace ${copies[at.ws.id] ?? at.ws.id} (workspace_read)` : f; });
     const items = open.map((o) => o.item), after = Boolean(goal.confirmed?.length) || open.some((o) => o.found), more = [...ticked, ...(after ? [TESTS_PASS] : [])];
-    const given = () => verdictIn(answersIn(session.messages), items, more);
+    const given = () => verdictIn(answersIn(session.messages), items, more), quotes = quotesFor(app, goal, projects);
     const before = looks(stepsIn(app, session.messages));
     // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
     const known = cut && before >= 3 ? given() : undefined;
-    const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange) : auditPrompt(goal.title, named, Object.values(copies), open, after), {
+    const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange, quotes) : auditPrompt(goal.title, named, Object.values(copies), open, after, quotes), {
       signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items, more), ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r?.steps ?? []);
@@ -306,7 +325,7 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return { missed: "it looked at too little to count", tooLittle: true, costUsd }; }
     const verdict = given();
     const all = Boolean(verdict && settlesAll(verdict, items.length));
-    const again = verdict?.failed.length ? await secondLook(app, goal, named, Object.values(copies), verdict.failed, signal) : { refuted: [], costUsd: 0 };
+    const again = verdict?.failed.length ? await secondLook(app, goal, named, Object.values(copies), verdict.failed, quotes, signal) : { refuted: [], costUsd: 0 };
     if (all || again.refuted.length) return { refuted: [...again.refuted], all, costUsd: costUsd + again.costUsd };
     // What it made up says nothing about the items; only a failure it counts and does not name may be one of them.
     const strange = verdict?.strange?.length ?? 0, unnamed = (verdict?.unnamed ?? 0) - strange;
@@ -405,7 +424,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   const hours = goal.maxHours ?? app.config.goals.maxHours;
   // Its work is done and only the independent audit is still to come: no work session, no allowance of work (E-1562).
   const claim = goal.claim;
-  if (!claim && now() - Date.parse(goal.startedAt ?? goal.createdAt) >= hours * 3_600_000) {
+  if (!claim && now() - Date.parse(goal.startedAt ?? goal.createdAt) - (goal.offMs ?? 0) >= hours * 3_600_000) {
     const needs = `It worked for its ${hours}-hour allowance without finishing.`;
     const made = filesOf(app, goal, goal.did ?? [], "", AS_IT_IS);
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
@@ -422,7 +441,9 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   app.logger.info("goal_round", { goal: goal.id, round, ...(claim ? { onlyAudit: 1 } : {}), ...(cut ? { carriedOn: cut.reason } : {}) });
   const before = cut ? stepsIn(app, session.messages.slice(Math.max(0, lastTaskStart(session.messages)))) : [];
   const record = recordOf(app, goal, session.messages);
-  const there = whatIsThere(record.did, (id) => app.workspaces.get(id));
+  // Whoever repairs them is told which quoted words it never read, not only whoever checks them at the end (E-1764).
+  const unread = claim ? [] : quotesFor(app, goal, placesOf(app, record.did).workspaces).missing;
+  const there = [whatIsThere(record.did, (id) => app.workspaces.get(id)), ...(unread.length ? [`- words in quotation marks that nothing this goal has read says, looked up by IMPEX: ${oneLine(unread.join(" | "), MAX_UNREAD_CHARS)}`] : [])].filter(Boolean).join("\n");
   // Its specification is what was there before it wrote anything of that name: looked for at every start, so a brief he adds later counts too.
   const specs = mergeDocs(goal.specs, briefFiles(goal.objective, wrotePaths(record.did), placesOf(app, record.did).given));
   // Marked before it starts: if IMPEX dies now, the next start knows this session was cut off (recoverRunning).
@@ -749,6 +770,9 @@ export async function runGoals(app: App, opts: GoalRunOptions & { everyMs?: numb
   await recoverGoals(app);
   const cap = Math.max(1, app.config.goals.concurrency ?? 1);
   const inFlight = new Map<string, Promise<void>>();
+  app.goals.beat();
+  const beat = setInterval(() => app.goals.beat(), 60_000);
+  beat.unref?.();
   while (!opts.signal.aborted) {
     // Halted by Michael: nothing starts; due goals wait where they are and go on after the resume (ADR-0200).
     if (!app.halt?.refusal("background")) {
@@ -767,5 +791,6 @@ export async function runGoals(app: App, opts: GoalRunOptions & { everyMs?: numb
     if (cap === 1 && inFlight.size) await Promise.allSettled([...inFlight.values()]);
     await Promise.race([sleep(opts.everyMs ?? 15_000), ...(cap > 1 ? [...inFlight.values()] : [])]);
   }
+  clearInterval(beat);
   await Promise.allSettled([...inFlight.values()]);
 }

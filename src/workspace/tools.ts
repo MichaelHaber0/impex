@@ -195,7 +195,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional(), worker }).strict(),
     async run(i) {
       const r = get(i.workspace).edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
-      return `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.`;
+      return r.replaced ? `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.` : `Nothing to change in ${r.path}: the text to replace is not there, and the new text is there already.`;
     },
   };
 

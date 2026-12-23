@@ -170,7 +170,8 @@ export function sandboxArgs(o: { filesDir: string; memoryMb: number; kind: "node
     "--disable-proto=throw",
     "--import", pathToFileURL(PRELOAD).href,
   ];
-  if (o.kind === "test") return [...base, "--test", "--test-isolation=none", "--test-reporter=spec", ...(o.files ?? [])];
+  // "--" before names the project chose: read as switches, "--require=x/y.test.js" ran a file before the preload closed the network (E-1760).
+  if (o.kind === "test") return [...base, "--test", "--test-isolation=none", "--test-reporter=spec", "--", ...(o.files ?? [])];
   return [...base, "--", o.entry!, ...(o.args ?? [])];
 }
 

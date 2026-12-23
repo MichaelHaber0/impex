@@ -36,6 +36,8 @@ Brief: "IMPEX Universal Workspace — Autonomous Digital Work Environment" (owne
      a `Resolver` could ask a server of its own, and the native objects behind a socket, a server and a resolver could be
      reached and used. The preload now locks every lookup function by name, the native prototypes too, and republishes the
      modules' exports. `status()` tries every door before the first run: one that opens closes the sandbox, not the check.
+     2026-12-23 (E-1760): the names of test files come after `--`. Without it a file named `--require=x/y.test.js` was a switch,
+     and what it names ran before the preload.
    - `process.kill` and `os.userInfo`/`networkInterfaces` are locked; the environment is empty (no keys inherited).
    - a program that tries to start another one is told so when it ends, also when its code hid the refusal (E-1438).
    - Resource controls: wall-clock deadline, V8 heap cap (`--max-old-space-size`), resident-memory watch from the host

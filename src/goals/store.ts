@@ -49,6 +49,8 @@ export interface Goal {
   /** ADR-0222: when the person was last sent a "still working" text for this goal. */
   pingedAt?: string;
   maxHours?: number;
+  /** Of these, the time IMPEX was off or its computer asleep: not counted (E-1792). */
+  offMs?: number;
   /** ADR-0182: when the current run of passing faults (an outage, free models at their limit) began; cleared by progress. */
   faultSince?: string;
   /**
@@ -127,6 +129,8 @@ export interface GoalStore {
    * happening), or stopped after MAX_INTERRUPTED in a row. Returns the goals it changed.
    */
   recoverRunning(): Goal[];
+  /** A sign of life, about once a minute while goals are worked on. A long gap since the last one, a restart included, is time a goal did not have (E-1792). */
+  beat(): void;
   /** Told when this goal is changed (event-driven: a running session stops at once when its goal is cancelled or paused). Returns the unsubscribe. */
   watch(id: string, fn: (g: Goal) => void): () => void;
   /** Told when any goal is added or changed (the proactive engine re-arms its deadline timer from this: no polling). Returns the unsubscribe. */
@@ -138,6 +142,8 @@ export interface GoalStore {
 }
 
 const KEEP_FINISHED = 30;
+/** Without a sign of life for so long, IMPEX was off or its computer asleep. */
+const OFF_MS = 5 * 60_000;
 
 export function createGoalStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): GoalStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -163,6 +169,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       warn?.(`goals.json could not be read (${e instanceof Error ? e.message : String(e)})${e instanceof SyntaxError ? `; it was moved to ${aside}` : ""}${restored ? `; ${goals.length} goal(s) were restored from the last good copy` : ""}.`);
     }
   }
+  // The file itself keeps the time of the last sign of life: every save and every beat sets it.
+  let alive = (() => { try { return Math.min(fs.statSync(file).mtimeMs, now()); } catch { return now(); } })();
   const stamp = () => new Date(now()).toISOString();
   const watchers = new Map<string, Set<(g: Goal) => void>>();
   const everyone = new Set<(g: Goal) => void>();
@@ -226,7 +234,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       if (!wasPausedOnly) for (const used of ["audits", "disputes", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
       // Something new from him is work again, also when only the last check was still to come (E-1562).
       if (goal.claim && (!wasPausedOnly || said?.trim())) { delete goal.claim; delete goal.cutOff; }
-      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });
+      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp(), offMs: undefined }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });
       goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();
       tell(goal);
@@ -266,6 +274,14 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       if (goals.length === before) return false;
       persist();
       return true;
+    },
+    beat() {
+      const t = now(), gap = t - alive;
+      alive = t;
+      const working = goals.filter((g) => g.status === "active");
+      if (gap > OFF_MS) for (const g of working) g.offMs = (g.offMs ?? 0) + gap;
+      if (gap > OFF_MS && working.length) persist();
+      if (working.length) try { fs.utimesSync(file, t / 1000, t / 1000); } catch { /* the next save sets it */ }
     },
     recoverRunning() {
       const changed: Goal[] = [];

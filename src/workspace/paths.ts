@@ -3,13 +3,15 @@
 // characters) and then on disk component by component with lstat, so a link or junction anywhere on the way is refused.
 import fs from "node:fs";
 import path from "node:path";
+import { NotAttempted } from "../tools/outcome.ts";
 
 const MAX_PATH = 400;
 const MAX_DEPTH = 24;
 const BAD_CHAR = /[\\<>:"|?*\p{Cc}\p{Cf}]/u;
 const DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?:\.|$)/iu;
 
-export class WorkspacePathError extends Error {}
+/** Always said before anything was done, so a call with the right path puts it right (E-1791). */
+export class WorkspacePathError extends NotAttempted {}
 
 /** A path written as a folder ("notes/"). `cleanRelative` drops the slash, so a write to it made a file that stood in the folder's place (E-1420). */
 export const namesFolder = (input: string): boolean => /[\\/]\s*$/.test(input);

@@ -251,6 +251,8 @@ export interface OrchestratorOptions {
   compactAboveChars?: number;
   /** Called with the full history just before it is replaced by a summary (e.g. to archive it). */
   onCompact?: (sessionId: string, replaced: ChatMessage[]) => void;
+  /** What a conversation held before its summaries replaced it: looked up in (E-1762), never sent to a model. */
+  beforeSummary?: (sessionId: string) => ChatMessage[];
   /** Tool groups to load before the first model call, worked out from Michael's words (ADR-0021). */
   preload?: (objective: string) => string[];
   /** More of the prompt for a task that will use these tool groups (e.g. how to work on code). */
@@ -494,7 +496,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.standing ? { standing: opts.standing } : {}),
           ...(opts.people ? { people: opts.people } : {}),
           // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
-          traceFrom: session.messages,
+          traceFrom: session.messages, ...(opts.beforeSummary ? { beforeSummary: () => opts.beforeSummary!(session.id) } : {}),
           ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
           ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read, ...(h.earlier.outside ? { outside: true } : {}) } } : {}),
           ...(h.interim ? { interim: h.interim } : {}),

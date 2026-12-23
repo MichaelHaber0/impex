@@ -55,6 +55,8 @@ const metaSchema = z.object({
 }).strict();
 export type WorkspaceMeta = z.infer<typeof metaSchema>;
 
+/** So many characters of a new text say that an edit was made. */
+const TELLS = 30;
 export class QuotaError extends Error {}
 export class ClaimError extends Error {}
 
@@ -211,12 +213,16 @@ export class Workspace {
     return { path: clean, bytes: data.length, created: !before };
   }
 
-  /** Replace exactly one occurrence of `find` (or every one with `all`). */
+  /** Replace exactly one occurrence of `find` (or every one with `all`). `replaced: 0`: it was done before, the new text is there already. */
   edit(rel: string, find: string, replace: string, o: { all?: boolean; worker?: string } = {}): { path: string; replaced: number } {
     if (!find) throw new Error("Say what text to replace.");
     const text = this.read(rel).toString("utf8");
     const count = text.split(find).length - 1;
-    if (count === 0) throw new Error(`The text to replace was not found in ${this.rel(rel)}.`);
+    if (count === 0) {
+      // Asked for again after a restart, when the conversation had lost sight of it (E-1791). A few words could be there by chance.
+      if (replace.trim().length >= TELLS && text.includes(replace)) return { path: this.rel(rel), replaced: 0 };
+      throw new Error(`The text to replace was not found in ${this.rel(rel)}.`);
+    }
     if (count > 1 && !o.all) throw new Error(`The text to replace occurs ${count} times in ${this.rel(rel)}; give more context or set all.`);
     const next = o.all ? text.split(find).join(replace) : text.replace(find, () => replace);
     this.write(rel, next, o.worker !== undefined ? { worker: o.worker } : {});

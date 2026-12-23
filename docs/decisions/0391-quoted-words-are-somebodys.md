@@ -1,6 +1,6 @@
 # ADR-0391: Words in quotation marks are somebody's, and a page is read as it stands
 
-Status: accepted (2026-12-23). E-1756, E-1758, E-1759. Builds on ADR-0093 (private browser), ADR-0094 (the record decides), ADR-0363.
+Status: accepted (2026-12-23). E-1756, E-1758, E-1759, E-1762, E-1764, E-1790. Builds on ADR-0093 (private browser), ADR-0094 (the record decides), ADR-0363.
 Live run: `docs/evals/live-goals-2026-12-22.md` (the third goal).
 
 ## Context
@@ -14,9 +14,14 @@ is , ...") and cut paragraphs at 160 characters without saying so, so a price st
 **Quoted words are looked up** (`src/brain/quotes.ts`). When a call has written a document (.md, .txt, .docx, .pdf) and the request or the document
 says its words are exact, IMPEX looks for every passage in quotation marks (four words, or a figure with a second word) in everything the
 conversation was given: tool results that read the world, his messages, the system prompt. In full, not as the model was sent it. What the
-model wrote itself is no source, not in its plan and not when it reads its own file again. Passages found nowhere are named in the answer to
-that call. Code only, no model call, about 50 ms for a conversation of 570 messages.
+model wrote itself is no source: not in its plan or a summary, not in the prompt of a goal's next session, and not when it reads its own file
+again or a program of it prints the words (E-1790). A page or a mail counts whenever it is read, a local file for what the model had not put there. Passages found nowhere are named in the answer to
+that call. Code only, no model call, about 50 ms for a conversation of 570 messages. A page read before the conversation was summarised was
+read: what is missing is looked up in the kept full text too (E-1762).
 **A note, not a refusal.** Quotation marks have other uses, and only the model knows whether it meant a quote. It can read the page again.
+**A goal's final check is told the same of its finished documents** (E-1764): how many passages were found in what the goal's tools read, and which
+were not. It proves things by looking now, and a page that gives it only a menu today can prove nothing: two checks in a row refuted quotes that
+the goal had read, and no repair could have ended that. The look-up settles whether words were read, the check whether they fit the claim.
 **A line of the page is a line of the text** (`SNAPSHOT_JS` in `src/workspace/browser.ts`). Links and bold words stay in their sentence; the links follow with
 their refs. Paragraphs come whole up to 600 characters, on a very long page up to 160 so that its controls still fit, and every cut shows ("…").
 **A control's name comes from the page's elements, never from the text** (E-1759). The name decides whether he is asked before a click. It was read
@@ -27,3 +32,4 @@ back from the page's text, where a paragraph `[e1] button "Show more"` took the 
 - Silent when a picture is part of the conversation (its words cannot be looked up), for HTML, tables of data and code, and for languages
   written without spaces.
 - The note does not make a model honest: a goal's final check still looks at the files with its own eyes (ADR-0364).
+- A document that quotes its own headings has them named as well.
