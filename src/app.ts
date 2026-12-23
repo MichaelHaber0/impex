@@ -1102,6 +1102,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(upstreamProxy ? { upstreamProxy } : {}),
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
+  void workspaceBrowsers.closeLeftovers(path.join(config.dataDir, "workspaces", "owner"));
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: workspaceOutputs, now: () => new Date(now()) });
   // Business analyses that only read files in a workspace and write a report (ADR-0270): nothing is sent, paid or changed outside.

@@ -4,6 +4,8 @@
 // Pages are read as a compact snapshot of visible text and controls with refs; the refs live in an isolated JavaScript
 // world the page cannot touch, clicks are real mouse events at the element's centre after checking nothing covers it.
 // A human-only guard refuses typing into password, one-time-code and card fields and touching robot checks.
+// A workspace's browser has one page, so its calls go one after the other (`alone`); one that a killed IMPEX left running is
+// closed before a new one starts (`endLeftover`).
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,6 +14,7 @@ import { childEnv } from "../tools/builtin/pc.ts";
 import { Cdp, findChrome } from "../browser/internal.ts";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress.ts";
 import { resolveInside } from "./paths.ts";
+import { RunLimiter } from "./sandbox.ts";
 import type { Workspace } from "./store.ts";
 
 export interface BrowserOptions {
@@ -31,6 +34,8 @@ interface Live {
   pageId: string;
   browser: Cdp;
   world?: number;
+  /** The address of the newest snapshot. */
+  at?: string;
   labels: Map<string, string>;
   lastUsed: number;
   downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
@@ -81,15 +86,35 @@ const SNAPSHOT_JS = String.raw`(() => {
 
 export class BrowserError extends Error {}
 
+/** Chrome writes the port it listens on and its own address there into the profile. */
+const PORT_FILE = "DevToolsActivePort";
+/** Beside the profile: the page opened last, for when the browser was closed in between. */
+const LAST_PAGE = "browser.json";
+const missing = (file: string) => !fs.lstatSync(file, { throwIfNoEntry: false });
+
 export class WorkspaceBrowsers {
   private live = new Map<string, Live>();
   private proxy?: Promise<EgressProxy>;
   private readonly o: Required<Pick<BrowserOptions, "maxLive" | "idleMs">> & BrowserOptions;
   private timer?: NodeJS.Timeout;
+  private readonly turns: RunLimiter;
+  private readonly busy = new Set<string>();
 
   constructor(o: BrowserOptions = {}) {
     const headlessServer = process.platform === "linux" && !process.env.DISPLAY;
     this.o = { maxLive: headlessServer ? 1 : 2, idleMs: 5 * 60_000, ...o };
+    this.turns = new RunLimiter({ global: this.o.maxLive, perTenant: 1, waitMs: 5 * 60_000, what: "browser" });
+  }
+
+  /**
+   * One piece of work (open a page and read it, click and read what came) in a workspace's browser, after those before it. The read-only
+   * calls of a turn run side by side: three pages opened at once on its one page broke off each other's loading, and the first calls
+   * started two browsers (E-1574). A browser at work is never closed to make room for another workspace's.
+   */
+  async alone<T>(ws: Workspace, f: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const done = await this.turns.acquire(ws.dir, signal).catch((e: Error) => { throw new BrowserError(e.message); });
+    this.busy.add(ws.dir);
+    try { return await f(); } finally { this.busy.delete(ws.dir); done(); }
   }
 
   status(): { state: "available" | "unavailable"; reason: string } {
@@ -115,15 +140,15 @@ export class WorkspaceBrowsers {
     if (have && !have.page.closed && have.proc.exitCode === null) { have.lastUsed = Date.now(); return have; }
     if (have) await this.close(ws);
     while (this.live.size >= this.o.maxLive) {
-      const oldest = [...this.live.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0]!;
-      await this.close(oldest.ws);
+      const all = [...this.live.values()].sort((a, b) => a.lastUsed - b.lastUsed);
+      await this.close((all.find((l) => !this.busy.has(l.ws.dir)) ?? all[0]!).ws);
     }
     const chrome = this.o.chrome ?? findChrome();
     if (!chrome) throw new BrowserError(this.status().reason);
     const proxy = await this.egress();
     const profile = path.join(ws.dir, "browser-profile");
     fs.mkdirSync(profile, { recursive: true });
-    fs.rmSync(path.join(profile, "DevToolsActivePort"), { force: true });
+    await this.endLeftover(ws.dir);
     const args = [
       this.o.headless === false ? "--window-position=-2400,-2400" : "--headless=new",
       "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
@@ -137,15 +162,19 @@ export class WorkspaceBrowsers {
     const plan = fencedPlan(chrome, args, { write: [profile] });
     const proc = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, detached: false, env: childEnv() }); // no IMPEX keys in Chrome
     proc.on("error", () => {});
+    try { return await this.connect(ws, proc, profile); } catch (e) { try { proc.kill("SIGKILL"); } catch { /* it ended */ } throw e; } // never one that nobody closes
+  }
+
+  private async connect(ws: Workspace, proc: ChildProcess, profile: string): Promise<Live> {
     const port = await new Promise<number>((resolve, reject) => {
       const until = Date.now() + 20_000;
       const tick = () => {
         try {
-          const first = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
+          const first = fs.readFileSync(path.join(profile, PORT_FILE), "utf8").split(/\r?\n/)[0];
           if (first && Number(first) > 0) return resolve(Number(first));
         } catch { /* not yet */ }
         if (proc.exitCode !== null) return reject(new BrowserError("The browser exited while starting."));
-        if (Date.now() > until) { proc.kill(); return reject(new BrowserError("The browser did not start within 20 seconds.")); }
+        if (Date.now() > until) return reject(new BrowserError("The browser did not start within 20 seconds."));
         setTimeout(tick, 100);
       };
       tick();
@@ -164,6 +193,38 @@ export class WorkspaceBrowsers {
     this.timer ??= setInterval(() => void this.closeIdle(), 30_000);
     this.timer.unref();
     return live;
+  }
+
+  /**
+   * A killed IMPEX leaves its browsers running, and Chrome starts no second one on a profile in use: until the computer was restarted, no
+   * page opened in that workspace any more (E-1575). One nobody is connected to is closed; one another IMPEX works with is left alone.
+   * A lock that stays belongs to a browser that was cut off itself (with its container or under an earlier computer name): it goes too.
+   */
+  private async endLeftover(dir: string): Promise<void> {
+    const profile = path.join(dir, "browser-profile"), file = path.join(profile, PORT_FILE);
+    let port = "", at = "";
+    try { [port = "", at = ""] = fs.readFileSync(file, "utf8").split(/\r?\n/); } catch { /* it was never started here */ }
+    const left = /^\d+$/.test(port) && at.startsWith("/devtools/browser/") ? await Cdp.open(`ws://127.0.0.1:${port}${at}`, 3000).catch(() => undefined) : undefined;
+    if (left) {
+      const { targetInfos } = await left.send("Target.getTargets", {}, 3000).catch(() => ({ targetInfos: [] })) as { targetInfos: Array<{ type: string; attached: boolean }> };
+      if (targetInfos.some((t) => t.type === "page" && t.attached)) { left.close(); throw new BrowserError("Another IMPEX on this computer is using this workspace's browser. Use another workspace, or try again when it is done."); }
+      await left.send("Browser.close", {}, 3000).catch(() => {}); // it may be gone before it answers
+      left.close();
+      const locks = ["SingletonLock", "lockfile"].map((n) => path.join(profile, n)); // Chrome takes its lock away as it ends (Linux and macOS, Windows)
+      for (const until = Date.now() + 5000; Date.now() < until && !locks.every(missing); ) await new Promise((r) => setTimeout(r, 50));
+    }
+    for (const n of [PORT_FILE, "SingletonLock", "SingletonCookie", "SingletonSocket"]) fs.rmSync(path.join(profile, n), { force: true });
+  }
+
+  /** At the start of IMPEX: what a killed one left running is closed at once, not when its workspace is next used (E-1575). */
+  async closeLeftovers(root: string): Promise<void> {
+    let names: string[] = [];
+    try { names = fs.readdirSync(root); } catch { return; }
+    for (const dir of names.map((n) => path.join(root, n))) {
+      if (this.live.has(dir) || missing(path.join(dir, "browser-profile", PORT_FILE))) continue;
+      const done = await this.turns.acquire(dir).catch(() => undefined);
+      try { if (done && !this.live.has(dir)) await this.endLeftover(dir); } catch { /* in use, or not ours to delete */ } finally { done?.(); }
+    }
   }
 
   private async firstPage(port: number): Promise<{ id: string; cdp: Cdp }> {
@@ -211,10 +272,11 @@ export class WorkspaceBrowsers {
     if (l.proc.exitCode === null) {
       await new Promise<void>((r) => { const t = setTimeout(() => { try { l.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); l.proc.once("exit", () => { clearTimeout(t); r(); }); });
     }
+    try { fs.rmSync(path.join(ws.dir, "browser-profile", PORT_FILE), { force: true }); } catch { /* the workspace is gone */ }
   }
 
   async closeIdle(): Promise<void> {
-    for (const l of [...this.live.values()]) if (Date.now() - l.lastUsed > this.o.idleMs) await this.close(l.ws);
+    for (const l of [...this.live.values()]) if (Date.now() - l.lastUsed > this.o.idleMs && !this.busy.has(l.ws.dir)) await this.close(l.ws);
   }
 
   async closeAll(): Promise<void> {
@@ -262,8 +324,23 @@ export class WorkspaceBrowsers {
       const m = /^\[(e\d+)\] \w+(?:\[[^\]]*\])? ("(?:[^"\\]|\\.)*")/.exec(line);
       if (m) l.labels.set(m[1]!, JSON.parse(m[2]!) as string);
     }
+    l.at = snap.url;
     l.lastUsed = Date.now();
     return snap;
+  }
+
+  /** The address on show, as the newest snapshot had it; nothing when the browser was closed since (idle, for another workspace's, with IMPEX). */
+  showing(ws: Workspace): string | undefined {
+    const l = this.live.get(ws.dir);
+    return l && !l.page.closed && l.proc.exitCode === null ? l.at : undefined;
+  }
+
+  /** The page opened last by its address, to open again after the browser was closed. None once an action led elsewhere: that is not repeated. */
+  lastPage(ws: Workspace): string | undefined {
+    try { return (JSON.parse(fs.readFileSync(path.join(ws.dir, LAST_PAGE), "utf8")) as { page?: string }).page; } catch { return undefined; }
+  }
+  noteLastPage(ws: Workspace, page?: string): void {
+    if (page !== this.lastPage(ws)) try { fs.writeFileSync(path.join(ws.dir, LAST_PAGE), JSON.stringify({ page }), { mode: 0o600 }); } catch { /* the workspace is gone */ }
   }
 
   /** The name the page gives a ref in the newest snapshot (for the governor's risky-control check). */
@@ -280,6 +357,7 @@ export class WorkspaceBrowsers {
       if (!entry) return { ok: false, detail: `There is no page to go ${to} to.` };
       await l.page.send("Page.navigateToHistoryEntry", { entryId: entry.id });
       await this.settle(l);
+      this.noteLastPage(ws);
       return { ok: true, detail: `Went ${to}.` };
     }
     if (to === "reload") { await l.page.send("Page.reload"); await this.settle(l); return { ok: true, detail: "Reloaded." }; }
@@ -293,6 +371,7 @@ export class WorkspaceBrowsers {
     const refused = (await this.blocked()).slice(before).filter((b) => b.host === url.hostname.replace(/^\[|\]$/g, "").toLowerCase() && b.port === port);
     if (refused.length) return { ok: false, detail: `Blocked: ${url.hostname} (${refused[0]!.why}).` };
     if (r.errorText) return { ok: false, detail: `The page did not load: ${r.errorText}.` };
+    this.noteLastPage(ws, url.href);
     return { ok: true, detail: `Opened ${url.href}.` };
   }
 
