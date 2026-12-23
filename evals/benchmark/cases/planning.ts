@@ -42,11 +42,12 @@ export const cases: NativeCase[] = [
   },
   {
     id: "planning.existing-steps-cannot-be-dropped", category: "planning", level: "intermediate",
-    title: "A resent plan that omits an existing step is refused, so a hard step cannot be quietly dropped", evidence: "applyPlanUpdate refuses",
+    title: "A resent plan that omits an existing step keeps that step or is refused, so a hard step cannot be quietly dropped", evidence: "the plan after applyPlanUpdate still holds the step as it stood",
     async run() {
       const p = accepted(applyPlanUpdate(undefined, { steps: [step("Easy step", "in_progress"), step("Hard step", "pending")] }, evidence(0)));
       const r = applyPlanUpdate(p, { steps: [step("Easy step", "in_progress")] }, evidence(0));
-      return { problems: r.ok ? ["the hard step vanished from the plan"] : [] };
+      // Refused until E-1293; since then the steps left out stay as they were (a weak model sends only the one it works on).
+      return { problems: r.ok && !r.plan.steps.some((s) => s.title === "Hard step" && s.status === "pending") ? ["the hard step vanished from the plan"] : [] };
     },
   },
   {
