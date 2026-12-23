@@ -139,7 +139,7 @@ export function workOut(text: string): string {
 }
 
 const input = z
-  .object({ expression: z.string().min(1).max(500).describe('Arithmetic, e.g. "(1200 * 1.17) / 12", "15% * 80", "round(7 / 3)". Several at once: "net = 250 + 60; tax = net * 8%".') })
+  .object({ expression: z.string().min(1).max(500).describe('Arithmetic, e.g. "(1200 * 1.17) / 12". Several at once: "net = 250 + 60; tax = net * 8%".') })
   .strict();
 
 export const calculate: Tool<z.infer<typeof input>> = {
