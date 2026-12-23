@@ -205,6 +205,9 @@ function serialized<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
 /** Until when a source that refused is left alone. A refusal is of this computer's address, so it holds for every tool. */
 const restUntil = new Map<"duckduckgo" | "agent", number>();
 const REFUSALS = new Set([202, 401, 402, 403, 429]);
+/** "Too many requests" passes (E-1604: one such answer had closed the only search that worked for ten minutes): as long as the source says, or a minute. */
+const restFor = (status: number, retryAfter?: string | null): number =>
+  Math.min(searchTiming.restMs, status !== 429 ? Infinity : Number(retryAfter) > 0 ? Number(retryAfter) * 1000 : 60_000);
 
 export interface SearchSources {
   /**
@@ -236,36 +239,37 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
         const ask = async (url: string, init: RequestInit) => {
           try {
             const response = await ctx.fetch(url, { cache: "no-store", ...init, signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)]) });
-            if (response.status === 200) return { status: 200, text: (await readCapped(response, 512 * 1024)).text };
+            if (response.status === 200) return { status: 200, text: (await readCapped(response, 512 * 1024)).text, rest: restFor(200) };
             await response.body?.cancel();
-            return { status: response.status, text: "" };
+            return { status: response.status, text: "", rest: restFor(response.status, response.headers.get("retry-after")) };
           } catch {
             deadline.throwIfAborted();
-            return { status: 0, text: "" };
+            return { status: 0, text: "", rest: restFor(0) };
           }
         };
         const load = async (url: string, parse: (html: string) => SearchResult[], init?: RequestInit) => {
-          const { status, text } = await ask(url, { ...init, headers: { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9", ...init?.headers } });
-          return { status, results: status === 200 ? parse(text) : [] };
+          const { status, text, rest } = await ask(url, { ...init, headers: { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9", ...init?.headers } });
+          return { status, rest, results: status === 200 ? parse(text) : [] };
         };
         const rests = (source: "duckduckgo" | "agent") => searchTiming.restMs > 0 && (restUntil.get(source) ?? 0) > ctx.now();
         const q = encodeURIComponent(query).replace(/%20/g, "+");
         const date = freshness ? `&df=${freshness[0]}` : "";
         let status = 202;
+        let rest = 0;
         let results: SearchResult[] = [];
         let note = "";
         if (!rests("duckduckgo")) {
-          ({ status, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo));
+          ({ status, rest, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo));
           if (!askAgent && (status === 202 || (status === 200 && results.length === 0))) {
             // The HTML form's own POST is throttled less than the GET.
             await sleep(searchTiming.retryDelayMs, deadline);
-            ({ status, results } = await load("https://html.duckduckgo.com/html/", parseDuckDuckGo, {
+            ({ status, rest, results } = await load("https://html.duckduckgo.com/html/", parseDuckDuckGo, {
               method: "POST",
               headers: { "content-type": "application/x-www-form-urlencoded" },
               body: `q=${q}&b=${date}`,
             }));
           }
-          if (REFUSALS.has(status)) restUntil.set("duckduckgo", ctx.now() + searchTiming.restMs);
+          if (REFUSALS.has(status)) restUntil.set("duckduckgo", ctx.now() + rest);
         }
         if (!results.length && askAgent && !rests("agent")) {
           const objective = freshness ? `${query} (published in the past ${freshness})` : query;
@@ -274,7 +278,7 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
             body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "web_search", arguments: { objective, search_queries: [query], session_id: session } } }),
           });
           const answer = got.status === 200 ? parseAgentSearch(got.text, Math.min(PASSAGE_CHARS, Math.floor(PASSAGES_CHARS / maxResults))) : { refused: REFUSALS.has(got.status), results: [] };
-          if (answer.refused) restUntil.set("agent", ctx.now() + searchTiming.restMs);
+          if (answer.refused) restUntil.set("agent", ctx.now() + got.rest);
           const oldest = freshness ? ctx.now() - (DAYS[freshness] + 1) * 86_400_000 : -Infinity;
           results = answer.results.filter((r) => !r.date || Date.parse(r.date) >= oldest);
         }

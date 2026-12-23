@@ -301,6 +301,35 @@ test("E-1460: a source that has just refused rests, and is asked again later", a
 const WIKI = "en.wikipedia.org";
 const wikiAnswer = (rows: [string, string][]) => Response.json({ query: { search: rows.map(([title, snippet]) => ({ title, snippet })) } });
 
+test("E-1604: \"too many requests\" rests the agent search for as long as it says, or a minute; a closed door rests it for ten", async () => {
+  searchTiming.restMs = 600_000;
+  try {
+    let clock = Date.now() + 10_000_000; // after every rest of the test above
+    for (const [status, headers, stillRests, askedAgain] of [
+      [429, {}, 55_000, 61_000],
+      [429, { "retry-after": "20" }, 15_000, 21_000],
+      [429, { "retry-after": "86400" }, 590_000, 601_000], // never longer than any other refusal
+      [403, {}, 590_000, 601_000],
+    ] as const) {
+      let refusals = 1;
+      const net = network({ [AGENT_HOST]: () => (refusals-- > 0 ? new Response("no", { status, headers }) : new Response(agentAnswer(AGENT_RESULTS))), "www.bing.com": () => new Response(bingPage(ABOUT_IT)) });
+      const tool = createWebSearch({ agentSearch: true });
+      const asked = () => net.hosts().filter((h) => h === AGENT_HOST).length;
+      const refusedAt = clock;
+      await tool.run({ query: HEAT_PUMP }, on(net, () => clock));
+      clock = refusedAt + stillRests;
+      await tool.run({ query: HEAT_PUMP }, on(net, () => clock));
+      assert.equal(asked(), 1, `${status} ${JSON.stringify(headers)}: asked again too early`);
+      clock = refusedAt + askedAgain;
+      await tool.run({ query: HEAT_PUMP }, on(net, () => clock));
+      assert.equal(asked(), 2, `${status} ${JSON.stringify(headers)}: not asked again`);
+      clock += 1_000_000;
+    }
+  } finally {
+    searchTiming.restMs = 0;
+  }
+});
+
 test("E-1460: with no search engine left, Wikipedia's articles are given as what they are, and only those that fit", async () => {
   const net = network({ "www.bing.com": new Response(bingPage(ABOUT_ONE_WORD)), [WIKI]: wikiAnswer([["Heat pump", 'A <span class="searchmatch">heat</span> <span class="searchmatch">pump</span> uses a refrigeration cycle to warm a home.'], ["Val Kilmer", "He acted in <span>Heat</span>."]]) });
   const out = asOutput(await createWebSearch({ encyclopedia: true }).run({ query: `${HEAT_PUMP} site:energy.gov` }, on(net)));
