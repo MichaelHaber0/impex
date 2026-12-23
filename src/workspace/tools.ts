@@ -154,7 +154,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const ext = extOf(i.path);
       if (["docx", "xlsx", "pptx", "pdf", "zip", "png", "jpg", "jpeg"].includes(ext)) {
         const v = validateFile(i.path, bytes);
-        return `${cleanRelative(i.path)}: ${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
+        return `${ws.rel(i.path)}: ${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
       }
       const lines = bytes.toString("utf8").split(/\r?\n/);
       const start = i.start_line ?? 1;
@@ -165,7 +165,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         if (out.length + row.length > 18_000) break;
         out += row;
       }
-      return `${cleanRelative(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length})\n${out}`;
+      return `${ws.rel(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length})\n${out}`;
     },
   };
 
@@ -207,9 +207,10 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel, to: rel.optional(), worker }).strict(),
     async run(i) {
       const ws = get(i.workspace);
-      if (i.to) return `Moved ${cleanRelative(i.path)} to ${ws.move(i.path, i.to, by(i.worker))}.`;
+      const from = i.to ? ws.rel(i.path) : cleanRelative(i.path), to = i.to ? ws.move(i.path, i.to, by(i.worker)) : undefined;
+      if (to !== undefined) return to === from ? `${from} is there already: the workspace's id in front of a path means the workspace itself.` : `Moved ${from} to ${to}.`;
       ws.remove(i.path, by(i.worker));
-      return `Deleted ${cleanRelative(i.path)}.`;
+      return `Deleted ${from}.`;
     },
   };
 
@@ -320,7 +321,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel, to: rel.optional() }).strict(),
     async run(i) {
       const ws = get(i.workspace);
-      const dest = i.to ? cleanRelative(i.to) : cleanRelative(i.path).replace(/\.zip$/i, "");
+      const dest = i.to ? ws.rel(i.to) : ws.rel(i.path).replace(/\.zip$/i, "");
       const entries = readZip(ws.read(i.path), { maxBytes: Math.max(0, ws.quotas.workspaceBytes - ws.usage().bytes) });
       for (const [name] of entries) if (ws.exists(`${dest}/${name}`)) throw new Error(`${dest}/${name} already exists; extract to another folder.`);
       for (const [name, data] of entries) ws.write(`${dest}/${name}`, data);
@@ -340,7 +341,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel }).strict(),
     async run(i): Promise<ToolOutput> {
       const ws = get(i.workspace);
-      const clean = cleanRelative(i.path);
+      const clean = ws.rel(i.path);
       const bytes = ws.read(clean);
       const v = validateFile(clean, bytes);
       if (!v.ok) {
@@ -407,7 +408,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       if (i.release) { ws.release(i.worker); return `Released every claim of ${i.worker}.`; }
       if (!i.paths?.length) throw new Error("Give the paths to claim, or release: true.");
       ws.claim(i.worker, i.paths);
-      return `${i.worker} claimed ${i.paths.map(cleanRelative).join(", ")}.`;
+      return `${i.worker} claimed ${i.paths.map((p) => ws.rel(p)).join(", ")}.`;
     },
   };
 

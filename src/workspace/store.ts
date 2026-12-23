@@ -123,8 +123,23 @@ export class Workspace {
 
   touch(): void { this.saveMeta({ lastUsedAt: this.owner.now() }); }
 
+  /**
+   * A path as a tool was given it, as it is kept here. Weak models put the workspace's own id in front of it, the way IMPEX names a
+   * file to the owner ("w-.../notes/a.md"). Read as a folder, that made a second project inside the first (E-1705). A folder of that
+   * name that is really there keeps its path.
+   */
+  rel(input: string): string {
+    const own = `${this.meta.id}/`;
+    let clean = cleanRelative(input);
+    while (`${clean}/`.startsWith(own) && !fs.lstatSync(path.join(this.filesDir, ...clean.split("/")), { throwIfNoEntry: false })) {
+      if (clean === this.meta.id) throw new WorkspacePathError(`${clean} is this workspace itself. Give the path of a file or folder in it, for example notes/a.md.`);
+      clean = clean.slice(own.length);
+    }
+    return clean;
+  }
+
   /** Absolute path of a workspace file (checked: inside, no links). */
-  resolve(rel: string): string { return resolveInside(this.filesDir, rel); }
+  resolve(rel: string): string { return resolveInside(this.filesDir, this.rel(rel)); }
 
   usage(): { files: number; bytes: number } {
     const s = scanFiles(this.filesDir);
@@ -132,7 +147,7 @@ export class Workspace {
   }
 
   list(prefix = ""): Array<{ path: string; bytes: number }> {
-    const p = prefix ? cleanRelative(prefix) : "";
+    const p = !prefix || (cleanRelative(prefix) === this.meta.id && !fs.existsSync(path.join(this.filesDir, this.meta.id))) ? "" : this.rel(prefix);
     return scanFiles(this.filesDir).files
       .filter(([f]) => !p || f === p || f.startsWith(`${p}/`))
       .map(([f, bytes]) => ({ path: f, bytes }));
@@ -141,7 +156,7 @@ export class Workspace {
   read(rel: string): Buffer {
     const file = this.resolve(rel);
     const info = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (!info?.isFile()) throw new WorkspacePathError(`No file ${cleanRelative(rel)} in this workspace.`);
+    if (!info?.isFile()) throw new WorkspacePathError(`No file ${this.rel(rel)} in this workspace.`);
     return fs.readFileSync(file);
   }
 
@@ -151,7 +166,7 @@ export class Workspace {
 
   /** Workers that write in parallel claim their files first; a file claimed by another worker cannot be written. */
   claim(worker: string, paths: string[]): void {
-    const clean = paths.map(cleanRelative);
+    const clean = paths.map((p) => this.rel(p));
     const taken = clean.filter((p) => this.claims.has(p) && this.claims.get(p) !== worker);
     if (taken.length) throw new ClaimError(`Already claimed by another worker: ${taken.join(", ")}.`);
     for (const p of clean) this.claims.set(p, worker);
@@ -166,7 +181,7 @@ export class Workspace {
 
   /** An empty folder, for a path the caller wrote as one ("notes/"). Writing a file makes its folders by itself. */
   makeFolder(rel: string): string {
-    const clean = cleanRelative(rel);
+    const clean = this.rel(rel);
     const dir = this.resolve(clean);
     if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isFile()) throw new WorkspacePathError(`"${clean}" is a file, not a folder. Delete it (workspace_move without "to") or use another folder name.`);
     fs.mkdirSync(dir, { recursive: true });
@@ -176,7 +191,7 @@ export class Workspace {
   }
 
   write(rel: string, content: string | Buffer, o: { worker?: string } = {}): { path: string; bytes: number; created: boolean } {
-    const clean = cleanRelative(rel);
+    const clean = this.rel(rel);
     if (namesFolder(rel)) throw new WorkspacePathError(`"${clean}/" names a folder: give the file a name too, for example ${clean}/notes.md. Nothing was written.`);
     this.checkClaim(clean, o.worker);
     const file = this.resolve(clean);
@@ -201,15 +216,17 @@ export class Workspace {
     if (!find) throw new Error("Say what text to replace.");
     const text = this.read(rel).toString("utf8");
     const count = text.split(find).length - 1;
-    if (count === 0) throw new Error(`The text to replace was not found in ${cleanRelative(rel)}.`);
-    if (count > 1 && !o.all) throw new Error(`The text to replace occurs ${count} times in ${cleanRelative(rel)}; give more context or set all.`);
+    if (count === 0) throw new Error(`The text to replace was not found in ${this.rel(rel)}.`);
+    if (count > 1 && !o.all) throw new Error(`The text to replace occurs ${count} times in ${this.rel(rel)}; give more context or set all.`);
     const next = o.all ? text.split(find).join(replace) : text.replace(find, () => replace);
     this.write(rel, next, o.worker !== undefined ? { worker: o.worker } : {});
-    return { path: cleanRelative(rel), replaced: o.all ? count : 1 };
+    return { path: this.rel(rel), replaced: o.all ? count : 1 };
   }
 
   remove(rel: string, o: { worker?: string } = {}): void {
-    const clean = cleanRelative(rel);
+    const clean = this.rel(rel);
+    // It speaks of a copy that is not there; what it would delete is the only one.
+    if (clean !== cleanRelative(rel)) throw new WorkspacePathError(`There is no folder ${this.meta.id} in this workspace: that id in front of a path means the workspace itself. To delete ${clean}, give that path. Nothing was deleted.`);
     this.checkClaim(clean, o.worker);
     const file = this.resolve(clean);
     const info = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -220,16 +237,17 @@ export class Workspace {
 
   /** Returns where it went. "archive/" means into that folder, except for a folder moved to a new name ("drafts/" to "final/"). */
   move(from: string, to: string, o: { worker?: string } = {}): string {
-    const a = cleanRelative(from);
+    const a = this.rel(from);
     const src = this.resolve(a);
     const info = fs.lstatSync(src, { throwIfNoEntry: false });
-    const named = cleanRelative(to);
+    const named = this.rel(to);
     const into = namesFolder(to) && !(info?.isDirectory() && !fs.lstatSync(this.resolve(named), { throwIfNoEntry: false }));
     const b = into ? `${named}/${a.split("/").at(-1)!}` : named;
     this.checkClaim(a, o.worker);
     this.checkClaim(b, o.worker);
     const dst = this.resolve(b);
     if (!info) throw new WorkspacePathError(`No ${a} in this workspace.`);
+    if (a === b) return b; // where it is already, named in two ways
     if (fs.lstatSync(dst, { throwIfNoEntry: false })) throw new WorkspacePathError(`${b} already exists.`);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     renameRetry(src, dst);
@@ -245,12 +263,12 @@ export class Workspace {
   }
   markUntrusted(paths: string[]): void {
     const set = this.untrusted();
-    for (const p of paths) set.add(cleanRelative(p));
+    for (const p of paths) set.add(this.rel(p));
     writeAtomic(path.join(this.dir, "untrusted.json"), JSON.stringify([...set].sort()));
   }
   isUntrusted(rel: string): boolean {
     const set = this.untrusted();
-    const clean = cleanRelative(rel);
+    const clean = this.rel(rel);
     return [...set].some((p) => p === clean || clean.startsWith(`${p}/`));
   }
 

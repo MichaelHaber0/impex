@@ -181,6 +181,33 @@ test("E-1701: what a task that had read outside text wrote about a project marks
   assert.equal(reads({ find: "zebra" }), false, "nothing matches, so nothing is shown");
 });
 
+test("E-1705: a path that begins with the workspace's own id is a path in it, not a second project inside it", async () => {
+  // Live: 24 of a goal's 134 calls were written like this. It moved the copies back by hand and once deleted the right file.
+  const k = kit(), run = async (name: string, input: Record<string, unknown>) => (await k.call(name, input)).text;
+  const ws = idIn(await run("workspace_open", { title: "Comparison" }));
+  assert.equal(await run("workspace_write", { workspace: ws, path: `${ws}/notes/wave.md`, content: "Wave: $0" }), "Created notes/wave.md (8 bytes).");
+  assert.equal(await run("workspace_write", { workspace: ws, path: "notes/wave.md", content: "Wave: $19" }), "Replaced notes/wave.md (9 bytes).");
+  assert.match(await run("workspace_read", { workspace: ws, path: `./${ws}/notes/wave.md` }), /^notes\/wave\.md \(lines 1–1 of 1\)\n1\| Wave: \$19/);
+  await run("workspace_edit", { workspace: ws, path: `${ws}/notes/wave.md`, find: "$19", replace: "$16" });
+  for (const prefix of [undefined, ws, `${ws}/`, `${ws}/notes`]) assert.equal(await run("workspace_files", { workspace: ws, ...(prefix ? { prefix } : {}) }), "notes/wave.md (9 B)", prefix);
+  // Moving it "out" again finds it where it belongs; deleting the copy it thinks is there would delete the only one.
+  assert.match(await run("workspace_move", { workspace: ws, path: `${ws}/notes/wave.md`, to: "notes/wave.md" }), /notes\/wave\.md is there already/);
+  await assert.rejects(run("workspace_move", { workspace: ws, path: `${ws}/notes/wave.md` }), /no folder w-[a-z0-9]{12} in this workspace.*notes\/wave\.md.*Nothing was deleted/s);
+  for (const input of [{ path: ws }, { path: `${ws}/` }]) await assert.rejects(run("workspace_move", { workspace: ws, ...input }), /is this workspace itself/);
+  await assert.rejects(run("workspace_write", { workspace: ws, path: ws, content: "x" }), /is this workspace itself/);
+  await run("workspace_write", { workspace: ws, path: `${ws}/check.mjs`, content: "import fs from 'node:fs'; console.log(fs.readFileSync('notes/wave.md', 'utf8'));" });
+  assert.match(await run("workspace_run", { workspace: ws, kind: "node", entry: `${ws}/check.mjs`, cwd: ws }), /exit 0[\s\S]*Wave: \$16/);
+  // The mark on a file from outside cannot be walked round by naming it like this.
+  const kept = new WorkspaceStore({ root: k.root }).forTenant("owner").get(ws)!;
+  kept.markUntrusted(["notes/wave.md"]);
+  assert.equal(kept.isUntrusted(`${ws}/notes/wave.md`), true);
+  // A folder of that name that an earlier IMPEX made is still reached, and can be deleted.
+  fs.mkdirSync(path.join(kept.filesDir, ws)); fs.writeFileSync(path.join(kept.filesDir, ws, "old.md"), "old");
+  assert.match(await run("workspace_read", { workspace: ws, path: `${ws}/old.md` }), /1\| old/);
+  assert.equal(await run("workspace_move", { workspace: ws, path: ws }), `Deleted ${ws}.`);
+  assert.equal(kept.exists("notes/wave.md"), true);
+});
+
 test("Test F: after a restart, 'continue building the website' finds the project and its verified progress", async () => {
   const root = tmp();
   const first = kit({ root });

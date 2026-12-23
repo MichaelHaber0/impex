@@ -13,7 +13,6 @@ import { fencedPlan } from "../shell/fence.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { Cdp, findChrome } from "../browser/internal.ts";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress.ts";
-import { resolveInside } from "./paths.ts";
 import { RunLimiter } from "./sandbox.ts";
 import type { Workspace } from "./store.ts";
 
@@ -452,7 +451,7 @@ export class WorkspaceBrowsers {
 
   async upload(ws: Workspace, ref: string, rel: string): Promise<string> {
     const l = await this.open(ws);
-    const file = resolveInside(ws.filesDir, rel);
+    const file = ws.resolve(rel);
     if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new BrowserError(`No file ${rel} in this workspace.`);
     if (l.world === undefined) throw new BrowserError("Take a snapshot first.");
     const r = await l.page.send("Runtime.evaluate", { expression: `globalThis.__impex.get(${JSON.stringify(ref)})`, contextId: l.world });

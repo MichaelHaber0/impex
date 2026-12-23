@@ -228,10 +228,10 @@ export class NodePermissionBackend implements SandboxBackend {
     if (s.state !== "available") throw new Error(`The ${this.id} sandbox is ${s.state}: ${s.reason}`);
     const limits = clamp(req.limits);
     let entry: string | undefined, files: string[] | undefined;
-    const top = !req.cwd || /^\s*\.?[\\/]*\s*$/.test(req.cwd);
-    const folder = top ? "" : cleanRelative(req.cwd!);
+    const top = !req.cwd || /^\s*\.?[\\/]*\s*$/.test(req.cwd) || (cleanRelative(req.cwd) === ws.id && !fs.existsSync(path.join(ws.filesDir, ws.id)));
+    const folder = top ? "" : ws.rel(req.cwd!);
     if (folder && !fs.statSync(ws.resolve(folder), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`No folder ${folder} in this workspace.`);
-    const from = (file: string): string => { const f = cleanRelative(file); return folder && ws.exists(`${folder}/${f}`) ? `${folder}/${f}` : f; };
+    const from = (file: string): string => { const f = ws.rel(file); return folder && ws.exists(`${folder}/${f}`) ? `${folder}/${f}` : f; };
     if (req.kind === "node") {
       if (!req.entry) throw new Error("Say which file to run.");
       entry = from(req.entry);
