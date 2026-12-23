@@ -40,9 +40,12 @@ export function voiceWish(raw: string): VoiceWish | undefined {
 /** The message is only the lasting wish, so a fixed confirmation answers it. */
 export const onlyVoiceWish = (raw: string): boolean => raw.trim().split(/\s+/).length <= 14 && !/\band (?!answer|reply|talk|speak)\w+|[?]/i.test(raw);
 
-/** Splits a call reply at its "[text]" line: what is spoken, and what he must read or tap, which is texted instead. */
+/**
+ * Splits a call reply at its "[text]" line: what is spoken, and what he must read or tap, which is texted instead. A line that
+ * begins with a download, and the paragraph that ends in text to copy, start that part too: IMPEX adds them itself (ADR-0384).
+ */
 export function splitCallReply(reply: string): { say: string; text?: string } {
-  const m = /(?:^|\n)[ \t*_]*\[text\][ \t*_:]*\n?/i.exec(reply);
+  const m = /(?:^|\n)(?:[ \t*_]*\[text\][ \t*_:]*\n?|(?=[ \t]*\[[^\]\n]+\]\(\/v1\/artifacts\/))|(?:^|\n\n)(?=(?:(?!```)[^\n]+\n)*```copy)/i.exec(reply);
   const say = (m ? reply.slice(0, m.index) : reply).trim();
   const text = m ? reply.slice(m.index + m[0].length).replace(/^[ \t]*\[text\][ \t:]*$/gim, "").trim() : "";
   return { say, ...(text ? { text } : {}) };

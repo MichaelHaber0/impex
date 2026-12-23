@@ -62,7 +62,7 @@ import { createCallRoutes } from "../call/routes.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
-import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
+import { ARTIFACT_PATH, downloadHeader, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
@@ -456,7 +456,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!file) return send(res, 404, { error: "Artifact not found." });
         res.writeHead(200, {
           "content-type": file.contentType,
-          "content-disposition": `attachment; filename="${file.name}"`,
+          "content-disposition": downloadHeader(file.name),
           "content-length": file.bytes.length,
           "cache-control": "private, no-store",
           "x-content-type-options": "nosniff",

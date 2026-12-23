@@ -3,6 +3,7 @@
 // Interfaces only receive messages, check who is allowed, and send text.
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
+import os from "node:os";
 import path from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
@@ -99,7 +100,8 @@ const HELP = [
   "/help  this list",
 ].join("\n");
 
-import { filesIn } from "../shared/reply-files.ts";
+import { atCopyBlocks, DOWNLOAD_LINK, filesIn, withoutDownloadLinks } from "../shared/reply-files.ts";
+import { readArtifact } from "../tools/builtin/artifacts.ts";
 export { filesIn };
 
 /** A live call in a chat (ADR-0320): takes what IMPEX would have texted. False: the call is over, text it. */
@@ -314,7 +316,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) }); }
       return;
     }
-    for (const part of splitMessage(text, opts.maxLength)) {
+    const shown = opts.sendFile || opts.sendArtifact ? withoutDownloadLinks(text) : text;
+    for (const part of atCopyBlocks(shown).flatMap((p) => splitMessage(p.text, opts.maxLength))) {
       try {
         await opts.sendOne(chat, part);
       } catch (e) {
@@ -323,6 +326,19 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
     }
   };
+  /** A stored file for a chat that only takes files from disk: put there under its real name for as long as the sending takes. */
+  async function sendStored(chat: K, id: string): Promise<void> {
+    const made = readArtifact(app.config.dataDir, id);
+    if (!made) throw new Error("The requested owner artifact is unavailable.");
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-send-"));
+    try {
+      const file = path.join(folder, made.name);
+      fs.writeFileSync(file, made.bytes, { mode: 0o600 });
+      await opts.sendFile!(chat, file);
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }
   const sendError = (e: unknown) => app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200);
 
   /** The next message from this chat that arrives AFTER now. Queued messages are never answers. */
@@ -525,12 +541,14 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           try { await opts.sendFile(chat, f); }
           catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
         }
-        if (opts.sendArtifact) {
-          const ids = new Set([...sources.matchAll(/\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map((match) => match[1]!));
-          for (const id of [...ids].slice(0, 5)) {
-            try { await opts.sendArtifact(chat, id); }
-            catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
-          }
+        // A file made again under the same name is the corrected one: only that goes out (ADR-0384).
+        const newest = new Map([...sources.matchAll(DOWNLOAD_LINK)].map((m) => [m[1]!, m[3]!]));
+        const replaced = new Set([...sources.matchAll(DOWNLOAD_LINK)].filter((m) => newest.get(m[1]!) !== m[3]).map((m) => m[3]!));
+        const ids = new Set([...sources.matchAll(/\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map((match) => match[1]!));
+        const sendArtifact = opts.sendArtifact ?? ((to: K, id: string) => sendStored(to, id));
+        for (const id of [...ids].filter((x) => !replaced.has(x)).slice(0, 5)) {
+          try { await sendArtifact(chat, id); }
+          catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
         }
       }
     } catch (e) {

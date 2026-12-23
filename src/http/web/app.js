@@ -471,7 +471,9 @@ function reactPicker(m) {
       const url = URL.createObjectURL(await response.blob());
       const button = document.createElement("a");
       button.href = url;
-      button.download = response.headers.get("content-disposition")?.match(/filename="([a-z0-9._-]+)"/i)?.[1] || "impex-download";
+      const says = response.headers.get("content-disposition") ?? "";
+      const full = /filename\*=UTF-8''(\S+)/.exec(says)?.[1];
+      button.download = full ? decodeURIComponent(full) : /filename="([^"]+)"/.exec(says)?.[1] || "impex-download";
       document.body.appendChild(button);
       button.click();
       button.remove();

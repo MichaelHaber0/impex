@@ -5,6 +5,7 @@
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { asksForShortcut } from "../shortcuts/asked.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -53,17 +54,34 @@ const did = (step: { tool: string; input: unknown }): string => {
 const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
 const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
-export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
+// A shortcut he asked for was made (ADR-0384): it may be called "Log Payment" or "Morning Alarm" and will text or remind him when he
+// runs it. Its name is no claim; that what it does has already happened is one.
+const MAKES_SHORTCUT = "make_shortcut";
+const ITS_WORDS = /\b(?:short ?cuts?|automations?)\b/i;
+const HANDED_OVER = /^sent\s+(?:you\s+)?(?:the|an?|your|it|this|that|both)\b(?=.*\b(?:short ?cuts?|automations?|files?)\b)(?!.*\bto\s+(?:him|her|them|my|the|your|everyone|[A-Z]))/;
+function withoutItsName(answer: string, steps: readonly { tool: string; input: unknown }[]): string {
+  let text = answer;
+  for (const s of steps) {
+    const name = s.tool === MAKES_SHORTCUT ? (s.input as { name?: unknown } | undefined)?.name : undefined;
+    if (typeof name === "string" && name.trim().length > 1) text = text.replace(new RegExp(name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "the shortcut");
+  }
+  return text;
+}
+
+export function missingActionEvidence(said: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
+  const answer = withoutItsName(said, successfulSteps);
+  const shortcutMade = successfulSteps.some((s) => s.tool === MAKES_SHORTCUT);
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
   const has = (tool: RegExp) => successfulSteps.some((step) => tool.test(did(step)));
   for (const match of answer.matchAll(firstPerson)) {
     // Only classify affirmative action clauses. General prose is not an execution receipt.
     if (!/^(?:sent|emailed|scheduled|set|remembered|saved|booked|reserved|deployed)\b/i.test(match[1]!)) continue;
+    if (shortcutMade && HANDED_OVER.test(match[1]!)) continue;
     for (const { claim, tool } of actionPatterns) {
       if (claim.test(match[1]!) && !has(tool)) return true;
     }
   }
-  if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK)) return true;
+  if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK) && !(shortcutMade && ITS_WORDS.test(answer))) return true;
   if (/\bemail (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
   if (/\bmessage (?:was |has been )?sent\b/i.test(answer) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
@@ -105,6 +123,8 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
 
 /** The request names an action (email, message, reminder, booking, deploy) that no successful tool did in this task. */
 export function askedActionUndone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  // "A shortcut that texts Mom" asks for no text now: held against the task, a weak model would send one (ADR-0384).
+  if (asksForShortcut(objective) || successfulSteps.some((s) => s.tool === MAKES_SHORTCUT)) return false;
   return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
@@ -174,8 +194,9 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
 }
 
 export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
-  for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
+  for (const sentence of withoutItsName(answer, successfulSteps).split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
+    if (ITS_WORDS.test(sentence) && successfulSteps.some((s) => s.tool === MAKES_SHORTCUT)) continue;
     for (const kind of claimedKinds(sentence)) {
       if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(did(s)) || FILE_WORK.test(s.tool)))) return true;
     }

@@ -15,6 +15,8 @@ const mime = {
   csv: "text/csv; charset=utf-8",
 };
 const fileName = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
+/** The name of a file IMPEX made, as people write it: letters of any language, spaces and apostrophes (a shortcut is called what its file is, ADR-0384), nothing that means something in a path, a link or a header. */
+const storedName = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} '._-]{0,79}$/u;
 export const ARTIFACT_PATH = /^\/v1\/artifacts\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
 const stored = z.object({ name: z.string().regex(fileName), content: z.string() }).strict();
 const input = z.object({
@@ -29,7 +31,7 @@ function directory(dataDir: string) {
 }
 
 const binMeta = z.object({
-  name: z.string().regex(fileName),
+  name: z.string().regex(storedName),
   contentType: z.string().max(200),
   bytes: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -43,7 +45,7 @@ export const MAX_BINARY_ARTIFACT = 20 * 1024 * 1024;
 
 /** Store any file (binary too) with its owner tenant and a receipt (ADR-0093). Read back and compared before it is reported. */
 export function storeArtifact(dataDir: string, a: { name: string; bytes: Buffer; contentType: string; tenant: string; workspace?: string; validation?: string; now?: number }): { id: string; path: string; meta: StoredArtifact } {
-  if (!fileName.test(a.name)) throw new Error("Artifact names use letters, digits, dot, dash and underscore (max 80).");
+  if (!storedName.test(a.name)) throw new Error("The name of a file uses letters, digits, spaces, apostrophes, dots, dashes and underscores (max 80).");
   if (a.bytes.length > MAX_BINARY_ARTIFACT) throw new Error("The file is larger than the 20 MB artifact limit.");
   const dir = directory(dataDir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -85,6 +87,13 @@ export function readArtifact(dataDir: string, id: string, tenant = "owner") {
     bytes: Buffer.from(data.content, "utf8"),
     contentType: extension.success ? mime[extension.data] : "application/octet-stream",
   };
+}
+
+/** The header a file downloads under: a name outside plain ASCII also goes as RFC 6266 wants it, since a header takes nothing else. */
+export function downloadHeader(name: string): string {
+  const plain = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  const full = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${plain}"${plain === name ? "" : `; filename*=UTF-8''${full}`}`;
 }
 
 function csvCell(value: string) {

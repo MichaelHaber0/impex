@@ -819,6 +819,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const sources = new Set<string>(fetchedBefore(continuedTask)); // pages this task read before it was continued
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
+  const cards = new Map<string, string>(); // a tool's own words that go out under the answer (ADR-0384), by name
   let researched = false;
   let ranSearch = false;
   const actionReceipts: ActionReceipt[] = continuedTask.flatMap((message) =>
@@ -916,8 +917,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return problem ? `I couldn’t verify the proposed answer. ${problem}` : text;
   };
   const withDownloads = (text: string) => {
-    const missing = [...artifacts].filter(([path]) => !text.includes(path)).map(([path, name]) => `[${name}](${path})`);
-    return missing.length ? [text, ...missing].filter(Boolean).join("\n\n") : text;
+    // A file made again under the same name is the corrected one: only that is handed over.
+    const newest = new Map([...artifacts].map(([path, name]) => [name, path]));
+    const missing = [...newest].filter(([, path]) => !text.includes(path)).map(([name, path]) => `[${name}](${path})`);
+    // Line by line, so words the model wrote itself are not said twice; a block to copy stays whole.
+    for (const card of cards.values()) missing.push((card.match(/```[\s\S]*?```|[^\n]+/g) ?? []).filter((line) => !text.includes(line)).join("\n"));
+    return missing.some(Boolean) ? [text, ...missing].filter(Boolean).join("\n\n") : text;
   };
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
@@ -1314,7 +1319,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : led!.text) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
+        if (keep) newMessages.push(problem || note || artifacts.size || cards.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) {
@@ -1585,6 +1590,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (step.ok && !priorAttempt && callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input)) okChanges += 1;
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) });
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
+        if (step.ok && result.card) cards.set(result.card.name, result.card.text);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
         if (ran && !priorAttempt && valid.ok) {
