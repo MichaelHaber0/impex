@@ -11,6 +11,7 @@ import type { Tool, ToolContext } from "../../src/tools/registry.ts";
 import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
 import { Findings } from "../../src/sitebuilder/findings.ts";
 import { byTag, parseHtml } from "../../src/sitebuilder/html.ts";
+import { formAskedFor } from "../../src/sitebuilder/kinds.ts";
 import { exampleEndpoint } from "../../src/sitebuilder/spec.ts";
 import { siteTools } from "../../src/sitebuilder/tools.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
@@ -21,9 +22,9 @@ const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "site-fields
 after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
 const chrome = findChrome();
 
-function kit() {
+function kit(said?: string) {
   const store = new WorkspaceStore({ root: tmp() });
-  const tools = siteTools({ store, tenant: "owner", previewPorts: [], closers: [], outputsDir: path.join(tmp(), "outputs") });
+  const tools = siteTools({ store, tenant: "owner", previewPorts: [], closers: [], outputsDir: path.join(tmp(), "outputs"), ...(said ? { ownerWords: () => ({ said }) } : {}) });
   const call = async (name: string, input: Record<string, unknown>) => {
     const tool = tools.find((t) => t.name === name) as Tool<unknown>;
     const out = await tool.run(tool.input.parse(input), ctx);
@@ -81,6 +82,39 @@ test("E-1404: without fields the form is the one it always was", async () => {
   const k = kit(), out = await k.call("site_build", { spec: wholesale(owner, {}) });
   const doc = parseHtml(k.page(out.text, "wholesale.html"));
   assert.deepEqual([...byTag(doc, "input"), ...byTag(doc, "textarea")].map((f) => f.attrs.name), ["name", "email", "message"]);
+});
+
+test("E-1416: a plan for a request that names a form, and a build whose form asks only the usual three, hand over a form that works as it stands", async () => {
+  // Live 2026-12-23: the model wanted a wholesale form, found nothing on how to describe one, searched the web for the builder's
+  // manual three times and then wrote the pages by hand.
+  const request = "Build me a website for Northfield Coffee, a small roaster (orders@northfield.test), with a shop page and a wholesale inquiry form for cafes";
+  const t = kit(request);
+  const plan = (await t.call("site_plan", { request })).text;
+  const section = JSON.parse(/\{ "type": "contact".*\}(?=\. )/.exec(plan)![0]) as Record<string, unknown>;
+  assert.equal(section.formTitle, "Wholesale inquiry");
+  const built = await t.call("site_build", { spec: { name: "Northfield Coffee", contact: owner, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee" }, section] }] } });
+  assert.ok(!built.failed, built.text);
+  assert.equal(byTag(parseHtml(t.page(built.text, "index.html")), "select").length, 1);
+  assert.doesNotMatch(built.text, /asks for name, email and message/, "a form with its own questions needs no hint");
+
+  const plain = await t.call("site_build", { spec: wholesale(owner, {}), dir: "two" });
+  const hint = /The form on wholesale\.html asks for name, email and message only.*fix: (\[.*\])/.exec(plain.text);
+  assert.ok(hint, plain.text);
+  const fixed = await t.call("site_build", { fix: JSON.parse(hint[1]!), dir: "two" });
+  assert.ok(!fixed.failed, fixed.text);
+  const page = parseHtml(t.ws(fixed.text).read("two/wholesale.html").toString("utf8"));
+  assert.deepEqual([byTag(page, "form").length, byTag(page, "select").length], [1, 1]);
+  assert.doesNotMatch(fixed.text, /asks for name, email and message/);
+});
+
+test("E-1416: which form a request asks for is read from its words", () => {
+  const named = (request: string) => formAskedFor(request)?.name;
+  assert.equal(named("a shop page and a wholesale inquiry form for cafes"), "Wholesale inquiry");
+  assert.equal(named("Add a table reservation form."), "Table reservation");
+  assert.equal(named("let people book a table online"), "Booking request");
+  assert.equal(named("a page where cafes can ask for a quote"), "Quote request");
+  assert.ok(formAskedFor("a table reservation form")!.section.fields.some((f) => f.type === "date"));
+  for (const none of ["a website with a contact form", "a site in the form of a story", "a menu page and an about page", "please fill out the form", "a platform for poems", ""]) assert.equal(named(none), undefined, none);
 });
 
 test("E-1404: a form never asks for a password or a card number, however it is written, and the answer says so", async () => {

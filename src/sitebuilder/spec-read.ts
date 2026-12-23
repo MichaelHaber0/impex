@@ -40,12 +40,14 @@ function take(o: Obj, field: string, names: string, fits: (x: unknown) => boolea
   const from = keyOf(o, [flat(field), ...list(names)], fits);
   if (from !== undefined) { o[field] = o[from]; delete o[from]; }
 }
+/** Several texts as one: single words get commas ("jasmine, peach"), sentences stand behind each other. */
+const together = (texts: string[], joint: string): string => texts.map((t) => t.trim()).join(joint === " " && texts.length > 1 && texts.every((t) => t.trim().length <= 40 && !/[.!?]$/.test(t.trim())) ? ", " : joint);
 /** Puts every text meant for `field` into it, in the order it was written, each once: two texts for one place are both wanted. */
 function gather(o: Obj, field: string, names: string, joint: string): void {
   const wanted = new Set([flat(field), ...list(names)]);
   const keys = Object.keys(o).filter((k) => wanted.has(flat(k)) && (says(o[k]) || typeof o[k] === "number" || (Array.isArray(o[k]) && (o[k] as unknown[]).length > 0 && (o[k] as unknown[]).every(says))));
   if (!keys.length || (keys.length === 1 && keys[0] === field && !Array.isArray(o[field]))) { if (typeof o[field] === "number") o[field] = String(o[field]); return; }
-  const texts = keys.flatMap((k) => (Array.isArray(o[k]) ? (o[k] as string[]).join(joint) : String(o[k]).trim()));
+  const texts = keys.flatMap((k) => (Array.isArray(o[k]) ? together(o[k] as string[], joint) : String(o[k]).trim()));
   for (const k of keys) delete o[k];
   o[field] = [...new Set(texts)].join(joint);
 }
@@ -68,8 +70,9 @@ function solid(v: unknown): unknown {
   return out;
 }
 
-const TEXTS = "text intro introduction body description subtitle subheading subheadline subhead tagline lead leadtext copy content paragraph paragraphs message summary blurb caption";
-const ITEM_TEXTS = "description body content copy detail details summary notes note blurb subtitle";
+const TEXTS = "text intro introduction body description desc descr subtitle subheading subheadline subhead subtext tagline lead leadtext copy content paragraph paragraphs message summary blurb caption";
+const ITEM_TEXTS = "description desc descr body content copy detail details summary note blurb subtitle subtext tagline";
+const PICTURES = "picture photo img pic imageurl imagesrc photourl thumbnail thumb";
 /** "Ethiopia Guji — washed, jasmine and peach." is a name and what is said about it. */
 function named(said: string): { name: string; rest?: string } | undefined {
   const t = said.trim();
@@ -93,6 +96,7 @@ function button(x: unknown): unknown {
   take(o, "label", "text title name caption", says);
   take(o, "href", "url link to target page path anchor", says);
   take(o, "style", "variant kind type", says);
+  for (const s of ["primary", "secondary", "accent"]) if (yes(o[s]) !== undefined) { if (yes(o[s])) o.style ??= s; delete o[s]; }
   const style = typeof o.style === "string" ? /accent/i.test(o.style) ? "accent" : /secondary|outline|ghost|tertiary/i.test(o.style) ? "secondary" : /primary|solid|main/i.test(o.style) ? "primary" : undefined : undefined;
   if (style) o.style = style; else delete o.style;
   drop(o, "variant kind type icon size id");
@@ -128,6 +132,33 @@ function picture(x: unknown): unknown {
   return o;
 }
 
+/** Names that say something to the page or to a shop system, not to a visitor. */
+const TECHNICAL = /^(?:id|key|slug|sku|gtin|ean|href|url|class|style|variant|type|kind|layout|emoji|colou?r|currency|order|index|position|target|alt|sample|title|name|text|price|bio|role|features?|period)$/;
+const TECHNICAL_WORD = /^(?:button|btn|link|cta|image|img|photo|picture|icon|aria|data)(?![a-z])|[A-Z_-](?:url|src|id|class|alt|name)$|(?:Url|URL|Src|Id|ID|Class|Alt|Name)$/;
+/** What an item says under a name of its own is content too ("origin": "Guji", "notes": ["jasmine", "peach"]): it goes behind its text. */
+function ownWords(o: Obj, max: number): void {
+  for (const k of Object.keys(o)) {
+    if (TECHNICAL.test(flat(k)) || TECHNICAL_WORD.test(k)) continue;
+    const v = o[k], said = says(v) ? v.trim() : Array.isArray(v) && v.length && v.every(says) ? together(v, " ") : undefined;
+    if (said === undefined) continue;
+    const name = k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
+    const line = `${/^(?:badge|tag|label|points|bullets|highlights|facts)$/.test(name) ? "" : `${name.charAt(0).toUpperCase()}${name.slice(1)}: `}${said}${/[.!?]$/.test(said) ? "" : "."}`;
+    const before = says(o.text) ? `${o.text.trim()}${/[.!?:]$/.test(o.text.trim()) ? "" : "."} ` : "";
+    if (before.length + line.length > max) continue; // named in the answer as not used
+    o.text = before + line;
+    delete o[k];
+  }
+}
+const SIGNS: Record<string, string> = { usd: "$", eur: "€", gbp: "£", ils: "₪", jpy: "¥", cad: "CA$", aud: "A$" };
+/** A price that is only a number takes the sign of the currency beside it. */
+function money(o: Obj): void {
+  asText(o, "price");
+  if (!says(o.currency)) return;
+  const sign = SIGNS[flat(o.currency)] ?? (/^[^\w\s]{1,2}$/.test(o.currency.trim()) ? o.currency.trim() : undefined);
+  if (says(o.price) && /^[\d.,\s]+$/.test(o.price)) o.price = sign ? `${sign}${o.price.trim()}` : `${o.price.trim()} ${o.currency.trim()}`;
+  delete o.currency;
+}
+
 /** The list a section of that type is made of. */
 const LISTS: Record<string, string> = { features: "items", steps: "items", stats: "items", testimonials: "items", faq: "items", team: "items", list: "items", pricing: "plans", gallery: "images", info: "groups" };
 
@@ -145,24 +176,30 @@ function item(type: string, x: unknown): unknown {
       const name = type === "list" ? "name" : "title";
       take(o, name, "name title heading headline label product item step feature", says);
       gather(o, "text", ITEM_TEXTS, " ");
-      if (type === "list") { take(o, "price", "cost amount"); asText(o, "price"); take(o, "image", "photo picture"); if (o.image !== undefined) o.image = picture(o.image); }
+      if (type === "list") { take(o, "price", "cost amount"); money(o); take(o, "image", PICTURES); if (o.image !== undefined) o.image = picture(o.image); }
       else if (type === "features") { take(o, "icon", "emoji symbol", says); if (typeof o.icon === "string" && (o.icon.length > 8 || !/[^\x20-\x7e]/.test(o.icon))) delete o.icon; } // the word "coffee" is no picture
       if (o[name] === undefined && says(o.text)) { const n = named(o.text); if (n) { o[name] = n.name; if (n.rest) o.text = n.rest; else delete o.text; } }
+      if (type === "steps") for (const k of Object.keys(o)) if (/^(?:step|number|no|order|index)$/.test(flat(k)) && /^\d+\.?$/.test(String(o[k]))) delete o[k]; // the builder numbers them
+      ownWords(o, type === "list" ? 300 : 400);
       return o;
     }
     case "stats": take(o, "value", "number figure stat count amount"); take(o, "label", "title name text description caption unit", says); asText(o, "value", "label"); return o;
     case "testimonials": take(o, "quote", "text body content review comment message", says); take(o, "name", "author person by customer client", says); take(o, "role", "company title position location business", says); return o;
     case "faq": take(o, "q", "question title name heading", says); gather(o, "a", "answer text body description content response", " "); return o;
-    case "team": take(o, "role", "title position job jobtitle", says); gather(o, "bio", "text description about body", " "); take(o, "image", "photo picture avatar"); if (o.image !== undefined) o.image = picture(o.image); return o;
+    case "team": take(o, "role", "title position job jobtitle", says); gather(o, "bio", "text description desc about body", " "); take(o, "image", `${PICTURES} avatar portrait`); if (o.image !== undefined) o.image = picture(o.image); return o;
     case "pricing":
       take(o, "name", "title plan tier", says); take(o, "price", "cost amount"); take(o, "period", "per interval billing frequency", says); take(o, "features", "items includes benefits bullets perks", Array.isArray); take(o, "featured", "popular highlighted highlight recommended");
       take(o, "cta", "button action link", isObj); if (o.cta !== undefined) o.cta = button(o.cta);
-      asText(o, "price"); mark(o, "featured"); return o;
+      money(o); mark(o, "featured");
+      // A plan has no text of its own: what it says about itself is the first thing it offers.
+      gather(o, "text", ITEM_TEXTS, " ");
+      if (says(o.text) && o.text.length <= 120 && Array.isArray(o.features) && o.features.length < 10) { o.features = [o.text, ...o.features]; delete o.text; }
+      return o;
     case "info":
       take(o, "label", "title name heading", says); take(o, "lines", "items text value values content body details description line");
       if (says(o.lines)) o.lines = (o.lines as string).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
       return o;
-    case "gallery": return picture(o);
+    case "gallery": { const p = picture(o) as Obj; take(p, "caption", "text description desc title label", says); return p; }
   }
   return o;
 }
@@ -275,7 +312,7 @@ function section(x: unknown, at: string, found: Found): unknown {
   if (type === "cta" && own.length) o.action = own.shift();
   if (own.length > 3) { found.left.push(`${at}: the buttons ${own.slice(3).map((b) => `"${short(String((b as Obj).label ?? ""), 30)}"`).join(", ")} (three at most)`); own.length = 3; }
   if (own.length) o.actions = own;
-  if ((type === "hero" || type === "text") && o.image === undefined) take(o, "image", "picture photo img");
+  if ((type === "hero" || type === "text") && o.image === undefined) take(o, "image", PICTURES);
   if ((type === "hero" || type === "text") && o.image !== undefined) o.image = picture(o.image);
   if (o.layout !== undefined) { if (type === "hero" && typeof o.layout === "string") o.layout = /cent/i.test(o.layout) ? "center" : "split"; else delete o.layout; }
   const main = LISTS[type];

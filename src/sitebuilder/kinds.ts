@@ -168,9 +168,30 @@ export function planSite(request: string): SitePlan {
   return { kind: main.id, alsoLike: kinds.slice(1, 3).map((k) => k.id), isApp, mood: moodFromWords(request), pages: main.pages, needs: main.needs, legal: main.legal, goal: main.goal, stack, requirements };
 }
 
+/** Words before "form" that do not say what the form is for. */
+const PLAIN = /^(?:an?|the|this|that|and|or|with|in|on|of|to|for|as|is|has|have|plus|my|our|your|their|one|any|some|each|every|own|simple|small|short|working|nice|online|web|html|real|good|proper|contact|feedback|message|add|make|build|create|include|need|want|out|fill|send|submit|free)$/i;
+const BY_WORD: Array<[RegExp, string]> = [[/\bbook(?:ing|ings)?\b/i, "Booking request"], [/\breserv\w+/i, "Reservation"], [/\bappointments?\b/i, "Appointment request"], [/\b(?:quote|estimate)s?\b/i, "Quote request"], [/\bregist(?:er|ration)\b/i, "Registration"], [/\b(?:in|en)quir(?:y|ies)\b/i, "Inquiry"]];
+/** The form a request asks for beyond "contact us" ("a wholesale inquiry form for cafes": "Wholesale inquiry"), and a section that makes it (E-1416). */
+export function formAskedFor(request: string): { name: string; section: { type: "contact"; formTitle: string; fields: Array<Record<string, unknown>> } } | undefined {
+  let name: string | undefined;
+  for (const m of request.matchAll(/((?:[\p{L}-]+ ){1,3})(?:forms?|questionnaire)\b/giu)) {
+    const words = m[1]!.trim().split(" "), from = words.findLastIndex((w) => PLAIN.test(w)) + 1;
+    if (from < words.length) { name = words.slice(from).join(" ").toLowerCase(); break; }
+  }
+  name = name ? name.charAt(0).toUpperCase() + name.slice(1) : BY_WORD.find(([re]) => re.test(request))?.[1];
+  if (!name) return undefined;
+  const dated = /\b(?:book|reserv|appointment|table|visit|tour|event|party|wedding|lesson|class)/i.test(name);
+  const fields = dated
+    ? [{ label: "Name", required: true }, { label: "Email", type: "email", required: true }, { label: "Phone", type: "tel" }, { label: "Date", type: "date", required: true }, { label: "How many people", type: "number" }, { label: "Anything else", type: "textarea" }]
+    : [{ label: "Business name", required: true }, { label: "Email", type: "email", required: true }, { label: "Phone", type: "tel" }, { label: "How much do you need", type: "select", options: ["To try it", "Every week", "Every month"] }, { label: "Anything else", type: "textarea" }];
+  return { name, section: { type: "contact", formTitle: name, fields } };
+}
+/** JSON the way the guidance writes it, with spaces a small model copies well. */
+export const spaced = (v: unknown): string => Array.isArray(v) ? `[${v.map(spaced).join(", ")}]` : v && typeof v === "object" ? `{ ${Object.entries(v).map(([k, x]) => `"${k}": ${spaced(x)}`).join(", ")} }` : JSON.stringify(v);
+
 /** The plan as the plain text the model reads. */
 export function describePlan(p: SitePlan, request: string): string {
-  const main = KIND_BY_ID.get(p.kind)!;
+  const main = KIND_BY_ID.get(p.kind)!, form = p.isApp ? undefined : formAskedFor(request);
   const lines = [
     `Site plan for: ${request.slice(0, 200)}`,
     `Looks like: ${main.label}${p.alsoLike.length ? ` (also: ${p.alsoLike.join(", ")})` : ""}. Goal: ${p.goal}. ${p.isApp ? "An app: use kind \"app\" in site_build." : "A website: use kind \"site\" in site_build."}`,
@@ -179,6 +200,7 @@ export function describePlan(p: SitePlan, request: string): string {
     ...(p.stack.ownerSteps.length ? ["Needs the owner (free, but theirs to approve):", ...p.stack.ownerSteps.map((s) => `  - ${s}`)] : []),
     "Pages and sections that make it complete:",
     ...p.pages.map((pg) => `  - ${pg.slug || "(home)"} "${pg.title}": ${pg.sections.join(", ")}`),
+    ...(form ? [`The form they asked for is a contact section with its own fields: ${spaced(form.section)}. Change the questions to what this form needs; site_check fills it in and sends it by itself.`] : []),
     "Facts only the owner can give (ask once, in one message, or mark the section sample: true; never invent them):",
     ...p.needs.map((n) => `  - ${n}`),
     "Needs the owner's approval before publishing:",

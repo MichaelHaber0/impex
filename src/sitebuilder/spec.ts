@@ -167,9 +167,19 @@ export const exampleDomain = (email: string): boolean => /@/.test(email) && exam
 /** An address nobody can own, given as a real one. Not `.test`: that is a staging address, and what the tests use for a real one. */
 const nobodysHost = (host: string): boolean => exampleHost(host) && !/\.test$/i.test(host.trim());
 export const nobodysEmail = (email: string): boolean => /@/.test(email) && nobodysHost(email.slice(email.lastIndexOf("@") + 1));
-export const placeholderIn = (s: string): string | undefined => PLACEHOLDERS.find(([re]) => re.test(s))?.[1];
+/** What markup shows or reads out: its text and the words of its alt, title, label and hint attributes. The names of attributes and classes are not on the page (E-1416). */
+const shown = (s: string): string => s.replace(/<!--[^]*?-->/g, " ").replace(/<[a-z/](?:"[^"]*"|'[^']*'|[^'"<>])*>/gi, (tag) => ` ${[...tag.matchAll(/\s(?:alt|title|aria-label|placeholder|value)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => m[1] ?? m[2]).join(" ")} `);
+/** Everything unfinished or made up in a text. A made-up fact counts in an address of the markup too (mailto:hello@example.com). */
+const unfinished = (s: string): Array<{ what: string; fact: boolean; words: string }> => {
+  const text = shown(s);
+  return PLACEHOLDERS.flatMap(([re, what, fact]) => {
+    const from = fact ? s : text, m = re.exec(from);
+    return m ? [{ what, fact: fact !== undefined, words: from.slice(Math.max(0, m.index - 20), m.index + m[0].length + 30).replace(/\s+/g, " ").trim() }] : [];
+  });
+};
+export const placeholderIn = (s: string): string | undefined => unfinished(s)[0]?.what;
 /** The made-up fact a text holds, when nothing else in it is unfinished. */
-export const inventedFact = (s: string): string | undefined => { const hits = PLACEHOLDERS.filter(([re]) => re.test(s)); return hits.length && hits.every((h) => h[2]) ? hits[0]![1] : undefined; };
+export const inventedFact = (s: string): string | undefined => { const hits = unfinished(s); return hits.length && hits.every((h) => h.fact) ? hits[0]!.what : undefined; };
 
 /** Every string the spec shows a visitor, with where it is. */
 function* strings(v: unknown, at: string): Generator<[string, string]> {
@@ -312,8 +322,8 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
   for (const [at, s] of strings(spec, "")) {
     const inSample = [...sampleAt].some((p) => at.startsWith(p));
     if (inSample) continue;
-    const found = placeholderIn(s);
-    if (found) add(at, `${found} ("${s.slice(0, 50)}"). Use the owner's real facts, or mark the section sample: true.`);
+    const found = unfinished(s)[0];
+    if (found) add(at, `${found.what} ("${found.words}"). Use the owner's real facts, or mark the section sample: true.`);
   }
   return out;
 }

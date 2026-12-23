@@ -206,6 +206,47 @@ test("unfinished work and unsafe markup are still refused", async () => {
   }
 });
 
+test("E-1416: what a product has besides its name and price is shown: its words under any name, its picture, where it is from", async () => {
+  // Live 2026-12-23: the shop lost every description and every picture over "desc" and "img", and the model then left the
+  // builder and wrote the pages by hand.
+  const out = await kit().build(onePage([
+    { type: "hero", title: "Coffee", actions: [{ label: "Shop", href: "#coffees" }, { label: "Wholesale", href: "#coffees", secondary: true }] },
+    { type: "list", id: "coffees", title: "Coffees", desc: "Roasted every Monday.", items: [
+      { name: "House Blend", desc: "Chocolate and toasted almond", price: "$16 / 12 oz", img: "assets/img/beans.jpg" },
+      { name: "Guji", desc: "Bright and floral.", price: 19, currency: "USD", origin: "Guji, Ethiopia", roastLevel: "Light", notes: ["jasmine", "peach"], badge: "New", sku: "ETH-1", linkText: "Buy", image_alt: "A bag" },
+    ] },
+    { type: "pricing", title: "By the month", plans: [{ name: "Two bags", price: "30", currency: "EUR", description: "Two bags on the first Monday", features: ["Free delivery"] }] },
+    { type: "steps", title: "How it works", items: [{ step: 1, title: "Pick", desc: "Choose a coffee." }, { step: 2, title: "Brew", desc: "Follow the card in the bag." }] },
+  ]));
+  assert.ok(!out.failed, out.text);
+  const html = out.page("index.html");
+  assert.match(html, /<a class="btn btn-secondary" href="#coffees">Wholesale<\/a>/);
+  assert.match(html, /Roasted every Monday\./);
+  assert.match(html, /House Blend[^]*Chocolate and toasted almond/);
+  assert.match(html, /\$19[^]*Bright and floral\. Origin: Guji, Ethiopia\. Roast level: Light\. Notes: jasmine, peach\. New\.|Bright and floral\. Origin: Guji, Ethiopia\. Roast level: Light\. Notes: jasmine, peach\. New\.[^]*\$19/);
+  assert.match(html, /€30[^]*Two bags on the first Monday[^]*Free delivery/);
+  assert.match(html, /<h3>Pick<\/h3><p>Choose a coffee\./);
+  const read = out.text.slice(out.text.indexOf("Read differently"));
+  assert.match(read, /assets\/img\/beans\.jpg" \(no such picture/, "the picture is understood as one; this folder does not hold it");
+  assert.match(read, /items: sku, linkText, image_alt/, "what is no word for a visitor is named, not printed");
+  assert.doesNotMatch(read, /desc|origin|badge|currency|step\b|secondary/);
+});
+
+test("E-1416: a hint inside a field is no unfinished text, and a refusal shows the words that are unfinished", async () => {
+  // Live 2026-12-23: a wholesale form was refused as "placeholder wording" over the name of the attribute, with the first 50
+  // characters of the markup as the quote. The model looked for the reason in six further calls.
+  const form = (hint: string) => `<section class="section placeholder-free" id="wholesale"><h2>Wholesale for cafes</h2><!-- placeholder --><form class="form" method="post" action="mailto:orders@northfield.test"><label for="v">Monthly volume</label><input id="v" name="volume" type="text" placeholder="${hint}"><button class="btn" type="submit">Send inquiry</button></form></section>`;
+  const good = await kit().build(onePage([{ type: "html", html: form("e.g. 20 kg a week") }]));
+  assert.ok(!good.failed, good.text);
+  assert.match(good.page("index.html"), /placeholder="e\.g\. 20 kg a week"/);
+  const hint = await kit().build(onePage([{ type: "html", html: form("Your name here") }]));
+  assert.ok(hint.failed, "words a visitor reads count, also in a hint");
+  assert.match(hint.text, /placeholder wording \("[^"]*Your name here/);
+  const words = await kit().build(onePage([{ type: "text", body: `${"We roast in small batches. ".repeat(6)}This paragraph is a placeholder for the real story.` }]));
+  assert.ok(words.failed);
+  assert.match(words.text, /placeholder wording \("[^"]*is a placeholder for the real story/);
+});
+
 test("markup that carries the builder's own marks or inline styles is cleaned, as the browser would ignore them", async () => {
   const out = await kit().build(onePage([{ type: "html", title: "Beans", html: `<div class="grid" style="display:flex" data-impex-sample><p style='color:red'>Three blends = one love</p></div>` }]));
   assert.ok(!out.failed, out.text);
