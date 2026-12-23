@@ -110,11 +110,17 @@ test("the HTTP client never puts the bot token in errors", async () => {
 });
 
 test("a message sent before the approval question is never taken as the answer", async () => {
-  const { app, sentNotes } = appWithSendTool([
-    { delayMs: 30, then: { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "bob" } }] } },
+  const { app, gemini, sentNotes } = appWithSendTool([
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "bob" } }] },
     { reply: "Not sent." },
     { reply: "answer to the queued message" },
   ]);
+  // The model thinks until the "ok" is in, however slow the disk is: with a fixed 30 ms a slow file write between two
+  // polls let the question out first, and the "ok" then rightly answered it (Windows CI, 2026-12-23).
+  let okIsIn = () => {};
+  const thinking = new Promise<void>((r) => { okIsIn = r; });
+  const complete = gemini.complete.bind(gemini);
+  gemini.complete = async (req) => { if (!gemini.calls.length) await thinking; return complete(req); };
   const sent: Array<{ chat: number; text: string }> = [];
   const ac = new AbortController();
   let id = 0;
@@ -126,6 +132,7 @@ test("a message sent before the approval question is never taken as the answer",
       step++;
       if (step === 1) return [msg("email the report to bob")];
       if (step === 2) return [msg("ok")]; // arrives while IMPEX is still thinking
+      okIsIn();
       const asked = sent.some((m) => m.text.includes("Reply yes or no"));
       if (asked && !sent.some((m) => m.text === "__answered")) {
         sent.push({ chat: 0, text: "__answered" });

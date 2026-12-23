@@ -1092,6 +1092,14 @@ async function pollInbox() {
           S.inboxSeen = Math.max(S.inboxSeen, item.id);
           const view = addAssistant({ working: false, tag: item.title || (item.kind === "alert" ? "Alert from IMPEX" : "IMPEX, on its own") });
           await view.finish({ text: item.text }, { instant: false });
+          if (item.session) {
+            // Typed below, an answer would go to whatever chat is open, which knows nothing of this job (E-125).
+            const answer = el("button", "btn sm", "Answer");
+            answer.type = "button";
+            answer.title = "Open this job's own chat beside this one";
+            answer.onclick = () => SC.openSession(item.session, item.title);
+            view.el.querySelector(".meta").before(answer);
+          }
           if (S.view !== "chat" || document.hidden) toast(clip((item.title ? item.title + ": " : "") + item.text.replace(/\s+/g, " "), 120), 6000);
         }
         for (const item of items) S.inboxSeen = Math.max(S.inboxSeen, item.id);
