@@ -71,7 +71,8 @@ import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
-import { webSearch } from "./tools/builtin/web-search.ts";
+import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
+import { connectedSearch, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
@@ -1154,6 +1155,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
+  const webSearch = createWebSearch({ connected: () => connectedSearch(tools), offer: () => (tools.get("connect_service") && !connectedSearch(tools) ? SEARCH_OFFER : undefined) });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...research.tools,
@@ -1651,10 +1653,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
     mail: mailAccounts,
     compose: businessComposer(router),
-    search: async (query) => {
-      const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
-      return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];
-    },
+    search: (query) => searchUrls(webSearch, query, 8, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch, now }),
   });
 
   let scoutRun: Promise<ScoutReport & { summary: string }> | undefined;

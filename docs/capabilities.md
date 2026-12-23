@@ -145,6 +145,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.
 - Built-in: datetime, calculate, get_weather, web_search, fetch_url, memory, scheduler, MCP; `screen_read`/`screen_act` and
   image input; the `world` tools; on-demand tool groups (`load_tools`).
+- `web_search` asks DuckDuckGo, then Exa once the owner connected it (free, no account), then Bing; an answer about the question's first
+  word only counts as none and IMPEX says search is down (E-95; live from a container: `docs/evals/web-search-2026-12-22.md`; server and PC not measured).
 - Gmail search/read/draft/send (ADR-0009) over several accounts with an `account` argument, `email_accounts` and sends that
   never guess the account (ADR-0085, `src/email/accounts.ts`); `email_send` keeps a hash-only sent ledger
   (`data/email-sent.json`, ADR-0090); `google_calendar_delete` is consequential (E-26 to E-34).

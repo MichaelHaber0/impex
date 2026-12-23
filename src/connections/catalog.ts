@@ -128,7 +128,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "gitlab", notPrivate: true, title: "GitLab", url: "https://gitlab.com/api/v4/mcp", about: "GitLab projects, issues and merge requests", keywords: ["gitlab"] },
   { id: "postman", notPrivate: true, title: "Postman", url: "https://mcp.postman.com/mcp", about: "Postman collections and APIs", keywords: ["postman"] },
   { id: "huggingface", notPrivate: true, title: "Hugging Face", url: "https://huggingface.co/mcp", about: "models, datasets and Spaces on Hugging Face", keywords: ["hugging face","huggingface"] },
-  { id: "exa", title: "Exa search", url: "https://mcp.exa.ai/mcp", about: "web search and page content through Exa", keywords: ["exa"], open: true },
+  { id: "exa", title: "Exa search", url: "https://mcp.exa.ai/mcp", about: "web search and page content through Exa; web_search uses it by itself once connected", keywords: ["exa"], open: true, tools: ["web_search_exa", "web_fetch_exa"], readOnlyTools: ["web_search_exa"] },
   { id: "deepwiki", title: "DeepWiki", url: "https://mcp.deepwiki.com/mcp", about: "questions about any public GitHub repository", keywords: ["deepwiki","how does this repo"], open: true },
   { id: "semgrep", title: "Semgrep", url: "https://mcp.semgrep.ai/mcp", about: "security scanning of code with Semgrep", keywords: ["semgrep","security scan"], open: true },
   { id: "ms-learn", title: "Microsoft Learn", url: "https://learn.microsoft.com/api/mcp", about: "Microsoft and Azure documentation", keywords: ["microsoft docs","azure docs","windows docs"], open: true },

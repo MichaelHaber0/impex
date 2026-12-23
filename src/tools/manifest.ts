@@ -106,7 +106,7 @@ export function manifestEntry(tool: Tool, c: ManifestContext): ToolManifestEntry
     permission: readOnly ? "runs" : tool.risk === "reversible" ? "asks-unless-granted" : "always-asks",
     sideEffects: readOnly ? "none" : tool.risk === "reversible" ? "internal" : "external",
     idempotency: readOnly ? "read-only" : tool.repeatSafe ? "repeat-safe" : tool.noReplay ? "no-replay" : "undeclared",
-    retry: readOnly ? { automatic: true, attempts: c.readRetries } : { automatic: false, attempts: 0 },
+    retry: readOnly && !tool.ownRetries ? { automatic: true, attempts: c.readRetries } : { automatic: false, attempts: 0 },
     timeoutMs: tool.timeoutMs === undefined ? c.defaultTimeoutMs : tool.timeoutMs === 0 ? null : tool.timeoutMs,
     cost: tool.paid ? `paid:${tool.paid}` : "free",
     available: c.paidRefusal ?? (c.held ? "held: failed several times in a row with temporary errors, left alone for a while" : "ok"),

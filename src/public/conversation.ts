@@ -89,6 +89,8 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
+/** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
+const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000 };
 
@@ -529,7 +531,7 @@ export class PlatformChat {
           o.onStep?.(call.name);
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
           if (!out.isError) did.add(call.name);
-          messages.push({ role: "tool", toolCallId: call.id, text: out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
+          messages.push({ role: "tool", toolCallId: call.id, text: (out.isError ? forThisUser(out.text) : out.text).slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
         }
         reply = res.text.trim();
       }

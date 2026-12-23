@@ -29,6 +29,8 @@ export interface Tool<I = unknown> {
    * no outcome to be unsure about: the failure is a plain temporary one and a later success settles it (E-388).
    */
   repeatSafe?: boolean;
+  /** The tool tries again (or elsewhere) by itself, so the registry adds no tries of its own: one refused search made 9 requests (E-95). */
+  ownRetries?: boolean;
   /** Runs programs on this machine itself (a local MCP server's tools): "where work runs" governs it (ADR-0097). */
   runsOnHost?: boolean;
   /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
@@ -604,7 +606,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // host, a refusal) shows the service is up.
           if (countsAgainstService(errorClass, message)) breaker.failed(service, message);
           else breaker.succeeded(service);
-          const again = risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
+          const again = !tool.ownRetries && risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
           if (again) {
             await pause(READ_RETRIES[attempt]!, ctx.signal);
             continue;
