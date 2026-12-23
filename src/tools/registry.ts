@@ -79,7 +79,9 @@ export interface Tool<I = unknown> {
   /**
    * Every effect of this tool stays inside a sandboxed workspace (ADR-0093): files in one tenant's workspace and runs
    * without network or host access. A contained reversible call is allowed at every autonomy level, tainted or not,
-   * because nothing outside the workspace changes; consequential inputs (riskFor) still ask.
+   * because nothing outside the workspace changes; consequential inputs (riskFor) still ask. Reading a public page with a
+   * GET is not an effect (E-853, `bizops_competitors`): such a tool sets `untrustedOutput` and `askWhenTainted`, which is
+   * checked before this rule, so an address that could carry something out still asks.
    */
   contained?: boolean;
   /**

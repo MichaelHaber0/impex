@@ -76,10 +76,9 @@ const clipTail = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` :
 
 /**
  * The real runner: execFile without a shell, in the product folder, a small environment (PATH only, so no key of IMPEX's
- * reaches the product's code), a time limit and a bounded output. `node` is this Node. Limit: on Windows, `npm` needs a
- * shell (npm.cmd) and is refused by Node without one, so use `node <file>` there.
- */
-/**
+ * reaches the product's code), a time limit and a bounded output. `node` is this Node; npm itself is never started, so the
+ * checks run the same on Windows, where npm.cmd would need a shell (E-873).
+ *
  * `npm test` / `npm run <script>` are not run by npm (npm needs child processes and a shell, which the fence forbids, E-890):
  * the script is read from package.json and run only when it is itself one allowed node command, inside the node fence.
  * Anything else is refused with the reason, so a repair can rewrite the script into that shape.

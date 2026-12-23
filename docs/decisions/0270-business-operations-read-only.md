@@ -50,4 +50,16 @@ online; scheduled competitor runs (a scheduler can call the tool; none is wired 
 - Competitor pages: products from JSON-LD and price meta tags, raised cents, `$`/`£` amounts with a thousands comma, a
   `decimal` hint for other pages; a renamed item is paired by product code, or by name words and a close price ("probably
   renamed"). Element stripping is a forward pass (E-970: a hostile page no longer costs seconds per unclosed tag).
-- Still not built: currency per line in reconciliation (E-972), a run on the owner's real exports (E-856).
+- Still not built: a run on the owner's real exports (E-856).
+
+## Amendment 2026-12-23: price breaks, currencies, one line per item (E-853, E-855, E-972, E-973)
+- Supplier quotes: `shipping_per_unit`, and price breaks as one row per quantity with `from_qty`; each quantity takes the row it
+  reaches. Without a quantity the smallest order every supplier takes is compared. No currency is converted.
+- Reconciliation pairs lines of one currency only. It comes from a `currency` column, a code or sign in the amount, or the
+  tool's `currency` for a file that names none; a line without any is compared with every currency and the report says so. Sums
+  are given per currency. A currency column that belongs to a "foreign amount" column is not used, and a currency nobody can
+  read skips the row with the reason. The split search still stops after 200,000 tries and says so.
+- Competitor pages: an item the product data and the visible text name differently, at one price with shared name words, is
+  listed once; the other name is kept (`also`), so older snapshots do not report it gone.
+- `contained` stays on the competitor monitor (E-853): reading a public page changes nothing, and `askWhenTainted` is checked
+  before the `contained` rule in `src/governor.ts`, so an address that could carry something out still asks.
