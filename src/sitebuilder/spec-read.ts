@@ -66,8 +66,9 @@ function sampled(o: Obj): void {
 }
 const asText = (o: Obj, ...fields: string[]): void => { for (const f of fields) if (typeof o[f] === "number") o[f] = String(o[f]); };
 
-/** A copy without what says nothing: null anywhere, and blank text except where blank means something (the home page's slug, a decoration's alt). */
+/** A copy without what says nothing: null anywhere, a long run of blanks, and blank text except where blank means something (the home page's slug, a decoration's alt). */
 function solid(v: unknown): unknown {
+  if (typeof v === "string") return v.length > 200 ? v.replace(/\s{200,}/g, (run) => (run.includes("\n") ? "\n\n" : " ")) : v;
   if (Array.isArray(v)) return v.filter((x) => x !== null && x !== undefined).map(solid);
   if (!isObj(v)) return v;
   const out: Obj = {};

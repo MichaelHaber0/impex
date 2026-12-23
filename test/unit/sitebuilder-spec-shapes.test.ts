@@ -182,3 +182,15 @@ test("E-1403: of contact details half given and half made up, the owner's own st
   // What the model says was read on a page, or came from the owner, keeps that source: the facts nobody gave are listed at the build.
   assert.equal(contact({ email: "info@casalumbre.test", phone: "+1 503 246 8812", source: "owner" }).k!.phone, "+1 503 246 8812");
 });
+
+test("E-1403: a run of blanks takes no time and no room, wherever it stands", () => {
+  const gap = " ".repeat(120_000), from = performance.now();
+  const took = (what: string) => assert.ok(performance.now() - from < 1_500, `${what}: ${Math.round(performance.now() - from)} ms`);
+  assert.deepEqual(one({ type: "list", items: [`Charred${gap}leeks`] }).section.items, [{ name: "Charred leeks" }]);
+  took("a list item");
+  const page = readSpec({ name: "Casa Lumbre", pages: [{ slug: "", title: `Dinner${gap}list`, sections: [{ type: "text", body: `Hi.${"\n".repeat(120_000)}Again.` }] }] }, NAMED).spec!;
+  assert.ok(page.kind === "site" && page.pages[0]!.title === "Dinner list" && (page.pages[0]!.sections[0] as Obj).body === "Hi.\n\nAgain.");
+  took("a title and a text");
+  assert.equal(one({ type: "html", html: `<p${gap}class="a">Hi</p>` }).section.html, `<p class="a">Hi</p>`);
+  took("markup");
+});

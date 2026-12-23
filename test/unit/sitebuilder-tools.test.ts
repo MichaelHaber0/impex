@@ -294,3 +294,10 @@ test("E-1296, E-1403: two buttons and two texts are both kept, and an \"index\" 
   assert.match(home, /Weekly\.[^]*Daily\./);
   assert.match((await build([text], [{ slug: "index", title: "Other", sections: [text] }])).text, /"index" and "404" are reserved/);
 });
+
+test("E-1403: a description that is a text of blanks is judged at once", async () => {
+  const k = kit(), from = performance.now();
+  const out = await k.call("site_build", { spec: `${" ".repeat(120_000)}{"name":"x"` });
+  assert.match(typeof out === "string" ? out : (out as { text: string }).text, /not valid JSON/);
+  assert.ok(performance.now() - from < 1_500, `${Math.round(performance.now() - from)} ms`);
+});

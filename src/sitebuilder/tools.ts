@@ -193,7 +193,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   /** A whole spec, or corrections of the one sent before or of the site that was built. A text says why it describes nothing. */
   const described = (i: { workspace?: string | undefined; spec?: unknown; fix?: unknown; removed?: string | undefined }, dir: string, here: string, sessionId: string | undefined): Sent | string => {
     // Small models fill in every field they are shown: an empty one says nothing.
-    const blank = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" ? /^\s*(?:\[\s*\]|\{\s*\}|null)?\s*$/.test(v) : typeof v === "object" && !Object.keys(v).length);
+    const blank = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" ? /^(?:\[\s*\]|\{\s*\}|null)?$/.test(v.trim()) : typeof v === "object" && !Object.keys(v).length);
     let given = blank(i.spec) ? undefined : i.spec, workspace = i.workspace;
     // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
     if (typeof given === "string") {
