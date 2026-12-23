@@ -110,7 +110,7 @@ test("E-1551: the lock a killed IMPEX left is replaced although its process numb
   const other = await otherProgram();
   const lock = path.join(dir, "impex.lock");
   try {
-    fs.writeFileSync(lock, JSON.stringify({ pid: other.pid, startedAt: new Date(Date.now() - 10 * 60_000).toISOString() }));
+    fs.writeFileSync(lock, JSON.stringify({ pid: other.pid, startedAt: new Date(Date.now() - 30_000).toISOString() }));
     assert.equal(heldByRunningImpex(dir), false, "the data move asks the same question");
     let left: { pid: number; startedAt?: string } | undefined;
     const release = takeLock(dir, process.pid, "impex.lock", (held) => { left = held; });
@@ -128,7 +128,7 @@ test("E-1712: of two starts that find the same lock left behind, only one gets i
   const lock = path.join(dir, "impex.lock");
   const quicker = await otherProgram(); // the other start
   try {
-    fs.writeFileSync(lock, JSON.stringify({ pid: 2_147_483_000, startedAt: new Date(Date.now() - 10 * 60_000).toISOString() }));
+    fs.writeFileSync(lock, JSON.stringify({ pid: 2_147_483_000, startedAt: new Date().toISOString() })); // not older than this computer's start: such a lock is not asked about
     let asked = 0;
     const alive = (pid: number, since?: number) => {
       if (asked++) return stillRunning(pid, since);
