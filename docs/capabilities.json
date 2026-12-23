@@ -1497,7 +1497,7 @@
     "E-1554",
     "E-1555"
    ],
-   "gaps": "Seen with the real window and real kills in a Linux container only; the notification, the output file and the tray were not tried on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off there."
+   "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC; the tray's menu was not tried on Windows. Nothing keeps the window itself running, and Start with Windows is switched off on that PC."
   }
  ]
 }

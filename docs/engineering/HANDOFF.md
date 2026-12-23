@@ -20,9 +20,10 @@ Format:
 ## 2026-12-23: IMPEX on the PC starts and stays up by itself (Claude Code, branch claude/project-thread-t0uwg2, draft PR; ADR-0381, E-1550..E-1556)
 - Why: on 2026-12-22 the owner's PC was without IMPEX twice, without a word. One cause is proven: Windows gave the killed IMPEX's process number to another program, so every start answered "already running"; two such refusals then made self-heal put the old code back over the update.
 - Changed: `src/shared/running.ts` (a number counts only with its start time: lock, data move, task journal, restart helper, watchdog), `src/self/guard.ts` (what counts against the code), `src/cli/last-words.ts` + `boot.ts` (a log line for every end), `src/desktop/electron/{keeper,main}.cjs` (starts IMPEX again, says why, one notification), `src/setup/{autostart,chores}.ts` + `doctor --fix` (switched off in Task Manager).
-- Verified: `npm run check` on Linux: 3,633 tests, 3,626 pass, 0 fail, 7 skipped; reliability 50/50, questions 81/81, planning 25/25, playbooks 10/10 twice. Real Electron window and a real IMPEX in a Linux container: eight cases, table in the ADR.
+- Verified: `npm run check` on Linux: 3,633 tests, 3,626 pass, 0 fail, 7 skipped; reliability 50/50, questions 81/81, planning 25/25, playbooks 10/10 twice. `npm run check:window` (new: the real window with a real IMPEX, seven cases) passes in a Linux container and on a Windows runner, notification shown; the code before fails its first case. Table in the ADR.
+- Found on the Windows runner: `Get-CimInstance` gave no answer in 20 s in an environment without `PSModulePath` (E-53 again). PowerShell children use .NET calls only, no cmdlet.
 - A security check was red once without a leak (E-1556): it searched for "4242" and the clock held it. Search for a word, never a bare number.
-- Not verified: the owner's PC (notification, output file, tray). What ended IMPEX at 18:50Z is likely the remote session's shell, not proven.
+- Not verified: the owner's PC; the tray's menu on Windows. What ended IMPEX at 18:50Z is likely the remote session's shell, not proven.
 - Open: after the deploy, kill IMPEX once on the PC, see it come back, read `%APPDATA%\IMPEX\impex-output.log`. To stop IMPEX there, quit its window first. Free in the block: E-1557..E-1559, ADR 0382.
 
 ## 2026-12-22: deploys #10 to #15, on the owner's word each time (Claude Code, deploy thread, branch claude/project-thread-t0uwg2)

@@ -18,9 +18,11 @@ that it starts with Windows although its shortcut had been switched off in Task 
 
 ## Decision
 1. **A process number counts only together with a time.** `src/shared/running.ts` asks the computer when the process under that number
-   began (Linux `/proc`, Windows CIM). One that began after the number was written down is another program. If the start time cannot be
+   began (Linux `/proc`, Windows WMI). One that began after the number was written down is another program. If the start time cannot be
    read, a running process still counts: a refused start is better than two copies on one data folder. The lock, the data move, the task
    journal, the restart helper and the controller's watchdog all use it. The last two would have *ended* that other program.
+   On Windows the question is .NET calls only, no PowerShell command: in a cut-down environment (no `PSModulePath`) the first command
+   searches for its module and used up the whole 20 s the question has (measured on a Windows runner; the same cause as E-53).
 2. **Only the code's own faults count against the code.** "Runs already", a taken port, a full disk, no memory and an unreadable disk are
    not counted, because older code meets the same. New: an error nobody caught within the first minute is counted; before, a change that
    broke IMPEX seconds after it was up restarted for ever.
@@ -38,20 +40,23 @@ that it starts with Windows although its shortcut had been switched off in Task 
 
 A Windows service was rejected: it needs administrator rights, and a service has no desktop, so no window, screen tools or notifications.
 
-## Checked in a Linux container with the real window (Electron 33.4.11) and a real IMPEX
-| What was done to it | What happened |
-|-|-|
-| Lock with a number that another program has now | up in 3 s |
-| Killed hard | back in 4 s |
-| A wrong setting in `.env` | the reason on the page, a new try every minute |
-| Its port taken by another program, several failed starts | the reason on the page, up by itself 30 s after the port was free, code unchanged |
-| Restarted itself (tray, "Restart IMPEX") | one helper, no second copy, back in 4 s |
-| Asked to stop from outside; killed right after a self-restart | back after a minute |
-| Window quit, then killed | IMPEX ran on without the window; after the kill it stayed stopped |
+## Checked with the real window (Electron 33.4.11) and a real IMPEX
+`npm run check:window` (`scripts/window-check.ts`) does this to a copy of the checkout. The job `window` in `.github/workflows/windows.yml`
+runs it on Windows for every pull request that touches these parts, with the clock on US Eastern. The code before this decision fails at
+the first line, in the owner's words: the window says "IMPEX hasn't connected yet" and nothing is logged.
+
+| What is done to it | What has to happen | Linux container | Windows runner |
+|-|-|-|-|
+| Its lock holds a number that another program has now | up, that program left alone | 2 s | 3 s |
+| Killed (`taskkill /F`) | back | 4 s | 4 s |
+| A wrong setting in `.env` | the reason on the page after a click on the icon, one notification at the third failure | 0 s, none possible there | 2 s, shown |
+| Its port taken by another program right after an update, two failed starts | the update stays, up after the port is free | 62 s | 61 s |
+| Restarts itself | one helper, no second copy | 3 s | 11 s |
+| Killed right after that | back | 69 s | 70 s |
+| Window quit, then killed | runs on without the window; after the kill it stays stopped | yes | yes |
 
 ## Limits
-- Not run on the owner's PC before the merge: the notification, the output file there and the tray. The Windows check runs the unit tests,
-  among them the real start times and the real Startup folder and registry of a throwaway machine.
+- Not run on the owner's PC before the merge. The tray's menu was not tried on Windows.
 - When Windows shuts down, the window stops starting IMPEX. That event exists on Windows only and was not tried.
 - Nothing keeps the window itself running. After "Quit the app" a stop stays a stop, and with Start with Windows off a reboot ends both.
 - An IMPEX that hangs without ending is not restarted: it may be busy with work that must not be cut off.
