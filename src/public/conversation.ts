@@ -496,8 +496,8 @@ export class PlatformChat {
       // A text chat is one conversation for good: what was said before the last dozen messages comes up by itself when it belongs to
       // this one (E-1456, ADR-0387). A step of a longer job gets the notes only.
       const zone = this.state?.zone(account), shown = history.map((m, i) => (i < history.length - 1 ? shortened(m.text, TALK_CHARS) : m.text)); // the newest one whole: it may be changed now
-      const whole = history.filter((m, i) => shown[i] === m.text && (m.role === "assistant" || history[i + 1]?.role !== "assistant" || shown[i + 1] === history[i + 1]!.text));
-      const r = t.recall(bg ? bg.said : text, { now: this.now(), zone, before: history.filter((m) => m.role === "user").map((m) => m.text), seen: new Set(whole.map((m) => m.id)), mine });
+      const inFull = history.filter((m, i) => shown[i] === m.text && (m.role === "assistant" || history[i + 1]?.role !== "assistant" || shown[i + 1] === history[i + 1]!.text));
+      const r = t.recall(bg ? bg.said : text, { now: this.now(), zone, before: history.filter((m) => m.role === "user").map((m) => m.text), seen: new Set(inFull.map((m) => m.id)), mine });
       const talked = bg ? [] : r.messages;
       const earlier = talked.length ? [EARLIER, ...talked.map((f) => `[earlier] ${talkLine(f, { now: this.now(), zone, said: 220, answer: 200, who: "The user" })}`)] : r.missing && !bg ? [NOT_FOUND] : [];
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
