@@ -21,18 +21,22 @@ export const SHORTCUTS_GROUP = "shortcuts";
 export const SHORTCUTS_DESCRIPTION = "make or explain iPhone shortcuts";
 
 export interface ShortcutLine {
-  /** The service that signs a file. Without one the person gets the words for Apple's builder, and `off` says why. */
+  /** The service that signs a file. Without one the person gets the words for Apple's builder; `off`: a sentence that tells them why. */
   signer(): string | { off: string } | undefined;
   /** The person's time zone, for a start at a time; undefined when nobody knows it yet. */
   zone(now: number): string | undefined;
   /** Hands the file over and says where it is, for the model. */
   deliver(name: string, bytes: Buffer): Promise<Delivered> | Delivered;
+  /** Told of every finished shortcut, with its plan as a call of make_shortcut holds it, so that it can be changed later. */
+  keep?(name: string, plan: string): void;
   /** Set once outside text was read on a line where nobody can be asked: the addresses that were given before it. */
   known?(): ReadonlySet<string> | undefined;
-  /** A file the person sent. */
-  open(name: string): Promise<Buffer | undefined> | Buffer | undefined;
+  /** A file the person sent, or what was said about it before when only that is kept. */
+  open(name: string): Promise<Buffer | string | undefined> | Buffer | string | undefined;
   /** Marks text from outside. */
   outside?(source: string, text: string): string;
+  /** The largest shortcut it opens, in bytes; the reader's own limit without one. */
+  maxOpen?: number;
   /** The longest explanation of a shared shortcut, in characters. */
   max?: number;
   /** Where the web, the signer and iCloud are reached; without it, as the task reaches the web. */
@@ -83,14 +87,14 @@ const SCHEMA = {
 /** For a small window (ADR-0282). It leaves out what each field may hold: a wrong plan is answered with how its steps are written. */
 const [ASK_BILL, ASK_TIP] = EXAMPLE.steps;
 const SMALL_EXAMPLE = { name: "Add a Tip", description: "Works out the tip and the total.", steps: [ASK_BILL, ASK_TIP, { do: "math", value: "{bill} + {bill} * {tip}%", save_as: "total" }, { do: "show", text: "Total: ${total}" }] };
-const BRIEF = {
-  description: `Make an iPhone shortcut or automation, as a file they add with one tap. Decide the details yourself and call it at once; it says what to put right.
-name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "weekdays at 07:00", "arrive home", "share photo", "app Maps", charger, sunset ...
-Steps run in order. save_as names a result; later steps use it as {bill}, {weather.temperature} or {event.title}. Always there: {now.time}, {today}, {clipboard}, and {input}, what was shared. People and places by name, never a number or an address. if, menu, repeat and for_each close with end.
+export const BRIEF = {
+  description: `Make an iPhone shortcut or automation, as a file they add with one tap. Decide the details yourself and call it at once; it says what is wrong.
+name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "weekdays at 07:00", "arrive home", "share photo", "app Maps", charger, sunset ... give: words for "Describe a Shortcut" instead of a file.
+Steps run in order. save_as names a result, used later as {bill}, {weather.temperature} or {event.title}. Always there: {now.time}, {today}, {clipboard}, {input} (what was shared). People and places by name, never a number or address. if, menu, repeat and for_each close with end.
 Steps ("?" may be left out): ${shortCatalogue()}
 type of ask: text|number|date|time. is: is|is_not|contains|over|under|at_least|at_most|has_value|empty.
 Example: ${JSON.stringify(SMALL_EXAMPLE)}`,
-  jsonSchema: { type: "object", properties: { name: text, description: text, start: text, steps: { type: "array", items: { type: "object" } } }, required: ["name", "description", "steps"] },
+  jsonSchema: { type: "object", properties: { name: text, description: text, start: text, steps: { type: "array", items: { type: "object" } }, give: text }, required: ["name", "description", "steps"] },
 };
 
 export function shortcutTools(line: ShortcutLine): Tool<any>[] {
@@ -135,21 +139,25 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
       }
 
       let file: Buffer | undefined;
-      let why = wordsAsked ? "" : plan.wordsOnly ? "One of its steps can only be made on the phone, so there is no file." : typeof signer === "object" ? signer.off : "There is no file: signing is switched off here.";
-      if (fileWanted) {
-        why = "";
+      let noFile = "", detail = ""; // why there is none: for the person, and for the model
+      if (!fileWanted && !wordsAsked) {
+        noFile = plan.wordsOnly ? "One of its steps can only be made on the phone, so there is no file." : typeof signer === "object" ? signer.off : "";
+        if (!noFile) detail = " There is no file: signing is switched off here.";
+      } else if (fileWanted) {
         try {
           file = await signed(workflow(plan, { zone: zone ?? "UTC", now }), plan.name, { signer, signal: ctx.signal, fetch: (url, init) => (isRealFetch(web(ctx)) ? fetchPublic(url, init.signal, init) : web(ctx)(url, init as RequestInit)) });
         } catch (err) {
           ctx.signal.throwIfAborted();
-          why = `There is no file this time: ${(err as Error).message} The words below build the same shortcut.`;
+          noFile = "There is no file this time: the free service that signs shortcuts is not working right now.";
+          detail = ` No file: ${(err as Error).message} The words below build the same shortcut.`;
         }
       }
       const given = file && (await line.deliver(`${plan.name}.shortcut`, file));
-      const card = [readyCard(plan, !!file), ...checked.untried.map((u) => `Not tested: ${u}.`)].join("\n");
+      line.keep?.(plan.name, JSON.stringify({ name: plan.name, description: plan.description, start: draft.start, steps: plan.steps }));
+      const card = [readyCard(plan, !!file, noFile), ...checked.untried.map((u) => `Not tested: ${u}.`)].join("\n");
       return {
         text: [
-          given ? `Made "${plan.name}" (${plan.steps.filter((s) => s.do !== "end").length} steps). ${given.text}` : `The words for "${plan.name}" are ready.${why ? ` ${why}` : ""}`,
+          given ? `Made "${plan.name}" (${plan.steps.filter((s) => s.do !== "end").length} steps). ${given.text}` : `The words for "${plan.name}" are ready.${detail}`,
           ...(plan.changes.length ? [`Changed on the way: ${plan.changes.join("; ")}.`] : []),
           "These lines go out under your reply by themselves, so do not repeat them; say in one sentence what they get:",
           "", card,
@@ -170,18 +178,19 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
     description: "Explain an iPhone shortcut they share: its icloud.com/shortcuts link, or the .shortcut file they sent. Lists what it does, how it starts and what it sends, reads, deletes or runs. Tell them in one or two sentences what they get from it and how to start it, then whatever they should know before adding it. To change it, plan a new one with make_shortcut.",
     input: z.object({ shortcut: z.string().min(1).max(2_000).describe("The link, or the name of the file") }),
     async run({ shortcut }, ctx) {
-      const found = async (): Promise<{ name: string; plist: Parameters<typeof explain>[0] }> => {
+      const found = async (): Promise<{ name: string; says: string }> => {
         const link = SHARED_LINK.exec(shortcut)?.[0];
-        if (link) return sharedShortcut(link, { fetch: web(ctx), signal: ctx.signal });
+        if (link) { const { name, plist } = await sharedShortcut(link, { fetch: web(ctx), signal: ctx.signal, ...(line.maxOpen ? { max: line.maxOpen } : {}) }); return { name, says: explain(plist, name, line.max) }; }
         const name = shortcut.trim().replace(/^["'“]+|["'”]+$/g, "");
         if (/^https?:/i.test(name)) throw new NotAttempted("This is not a link to a shared shortcut. One looks like https://www.icloud.com/shortcuts/ and 32 letters and digits (in Shortcuts: Share, Copy iCloud Link).");
         const bytes = await line.open(name);
         if (!bytes) throw new NotAttempted(`There is no file called "${name.slice(0, 80)}" here. Ask for the shortcut's link (in Shortcuts: Share, Copy iCloud Link) or the file.`);
+        const called = name.replace(/^.*[/\\]/, "").replace(/\.\w+$/, "");
+        if (typeof bytes === "string") return { name: called, says: bytes };
         if (!isShortcutFile(bytes)) throw new NotAttempted(`"${name.slice(0, 80)}" is not a shortcut.`);
-        return { name: name.replace(/^.*[/\\]/, "").replace(/\.\w+$/, ""), plist: readPlist(shortcutIn(bytes)) };
+        return { name: called, says: explain(readPlist(shortcutIn(bytes, line.maxOpen)), called, line.max) };
       };
-      const { name, plist } = await found();
-      const says = explain(plist, name, line.max);
+      const { name, says } = await found();
       return line.outside ? line.outside(`shortcut ${name.slice(0, 40)}`, says) : says;
     },
   };

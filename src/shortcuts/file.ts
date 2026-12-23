@@ -11,8 +11,9 @@ import { SHARED, triggerFor } from "./starts.ts";
 
 type Keyed = { [key: string]: Plist };
 export const SIGNER = "https://sign.shortcuty.app/api/v1/sign";
-const MAX_FILE = 5_000_000;
+export const MAX_FILE = 5_000_000;
 const MAX_OPEN = 25_000_000;
+export const TOO_LARGE = "This shortcut is too large to open.";
 /** What a shortcut without the Share button accepts: the app's own standard list. */
 const ANYTHING = ["App", "AppStoreApp", "Article", "Contact", "Date", "EmailAddress", "Folder", "GenericFile", "Image", "iTunesProduct", "Location", "DCMapsLink", "AVAsset", "PDF", "PhoneNumber", "RichText", "SafariWebPage", "String", "URL"].map((k) => `WF${k}ContentItem`);
 
@@ -86,15 +87,18 @@ export async function capped(res: Response, max: number, tooMuch: string): Promi
 const isSigned = (file: Buffer) => file.length > 12 && file.toString("latin1", 0, 4) === "AEA1";
 export const isShortcutFile = (file: Buffer): boolean => isSigned(file) || file.toString("latin1", 0, 8) === "bplist00";
 
-/** The property list in a shortcut file, signed or not. The signature itself is checked by the phone. */
-export function shortcutIn(file: Buffer): Buffer {
-  if (file.toString("latin1", 0, 8) === "bplist00") return file;
+/** The property list in a shortcut file, signed or not, of at most `max` bytes. The signature itself is checked by the phone. */
+export function shortcutIn(file: Buffer, max = MAX_OPEN): Buffer {
   const bad = () => new Error("This is not a shortcut file, or it is damaged.");
-  if (!isSigned(file)) throw bad();
+  if (!isSigned(file)) {
+    if (!isShortcutFile(file)) throw bad();
+    if (file.length > max) throw new Error(TOO_LARGE);
+    return file;
+  }
   const head = 12 + file.readUInt32LE(8) + 128 + 32 * 3;
   if (head + 80 > file.length) throw bad();
   const [size, most, count] = [Number(file.readBigUInt64LE(head)), file.readUInt32LE(head + 16), file.readUInt32LE(head + 20)];
-  if (size > MAX_OPEN) throw new Error("This shortcut is too large to open.");
+  if (size > max) throw new Error(TOO_LARGE);
   const table = head + 80;
   let at = table + count * 40 + 32 + count * 32;
   if (!count || count > 4096 || at > file.length || size > most * count) throw bad();

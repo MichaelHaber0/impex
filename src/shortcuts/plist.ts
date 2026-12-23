@@ -4,7 +4,7 @@
 export type Plist = string | number | boolean | Date | Buffer | Plist[] | { [key: string]: Plist };
 
 const EPOCH = Date.UTC(2001, 0, 1); // what Apple counts dates from
-const LIMITS = { objects: 200_000, visits: 400_000, depth: 60 };
+const LIMITS = { objects: 200_000, visits: 150_000, depth: 60 };
 const damaged = () => new Error("This binary property list is damaged.");
 
 const isKeyed = (v: Plist): v is { [key: string]: Plist } => typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !Buffer.isBuffer(v);
@@ -68,7 +68,11 @@ export function readPlist(buf: Buffer): Plist {
   const top = Number(buf.readBigUInt64BE(t + 16));
   const table = Number(buf.readBigUInt64BE(t + 24));
   if (offsetSize < 1 || offsetSize > 6 || refSize < 1 || refSize > 6 || count < 1 || count > LIMITS.objects || top >= count || table < 8 || table + count * offsetSize > t) throw damaged();
-  let visits = 0;
+  let visits = 0, held = 0;
+  /** Counted before room is made for them: a list that holds itself has as many entries as it likes. */
+  const visit = (n: number) => { if ((visits += n) > LIMITS.visits) throw damaged(); };
+  /** One text stands in many places, so it is read once: a small file could fill the memory otherwise (E-1650). */
+  const texts = new Map<number, string | Buffer>();
   const slice = (at: number, length: number) => { if (length < 0 || at + length > table) throw damaged(); return buf.subarray(at, at + length); };
   const int = (at: number): { n: number; end: number } => {
     const marker = slice(at, 1)[0]!;
@@ -78,7 +82,9 @@ export function readPlist(buf: Buffer): Plist {
     return { n: size <= 4 ? b.readUIntBE(0, size) : Number(b.readBigInt64BE(size - 8)), end: at + 1 + size };
   };
   const read = (ref: number, depth: number): Plist => {
-    if (ref >= count || depth > LIMITS.depth || ++visits > LIMITS.visits) throw damaged();
+    if (ref >= count || depth > LIMITS.depth) throw damaged();
+    const known = texts.get(ref);
+    if (known !== undefined) return known;
     const at = buf.readUIntBE(table + ref * offsetSize, offsetSize);
     const marker = slice(at, 1)[0]!;
     const kind = marker >> 4;
@@ -91,10 +97,14 @@ export function readPlist(buf: Buffer): Plist {
     if (marker === 0x33) return new Date(EPOCH + slice(at + 1, 8).readDoubleBE() * 1000);
     if (kind === 8) return slice(at + 1, low + 1).readUIntBE(0, Math.min(low + 1, 6)); // a reference inside an archived object
     const { n, end } = low === 15 ? int(at + 1) : { n: low, end: at + 1 };
-    if (kind === 4) return Buffer.from(slice(end, n));
-    if (kind === 5) return slice(end, n).toString("latin1");
-    if (kind === 6) return Buffer.concat([slice(end, n * 2)]).swap16().toString("utf16le");
-    const refs = (from: number, length: number) => { const b = slice(from, length * refSize); return Array.from({ length }, (_, i) => b.readUIntBE(i * refSize, refSize)); };
+    if (kind === 4 || kind === 5 || kind === 6) {
+      const bytes = slice(end, kind === 6 ? n * 2 : n);
+      if ((held += bytes.length) > buf.length) throw damaged(); // each text has bytes of its own
+      const value = kind === 4 ? Buffer.from(bytes) : kind === 5 ? bytes.toString("latin1") : Buffer.from(bytes).swap16().toString("utf16le");
+      texts.set(ref, value);
+      return value;
+    }
+    const refs = (from: number, length: number) => { const b = slice(from, length * refSize); visit(length); return Array.from({ length }, (_, i) => b.readUIntBE(i * refSize, refSize)); };
     if (kind === 10 || kind === 12) return refs(end, n).map((r) => read(r, depth + 1));
     if (kind === 13) {
       const keys = refs(end, n).map((r) => read(r, depth + 1));

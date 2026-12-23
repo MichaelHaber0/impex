@@ -1,11 +1,12 @@
 // Explains a shortcut someone shares (ADR-0384): its steps in plain words, and above them what matters before adding it: where
 // data goes, what it reads, saves, deletes, changes and runs, and how it starts. All of it is read from the shortcut itself, so a
-// friendly name or note cannot hide a step. The file comes from a stranger: any shape is read as far as it makes sense.
+// friendly name or note cannot hide a step. The file comes from a stranger: any shape is read as far as it makes sense, and
+// the work grows no faster than the file, whatever it refers to (E-1650).
 import { phoneClock } from "../iphone/jobs.ts";
 import { redactRecord } from "../shared/logger.ts";
 import { fetchPublicFollowing } from "../tools/builtin/fetch-url.ts";
 import { appName } from "./apps.ts";
-import { capped, shortcutIn } from "./file.ts";
+import { capped, MAX_FILE, shortcutIn, TOO_LARGE } from "./file.ts";
 import { readPlist, type Plist } from "./plist.ts";
 
 type Keyed = { [key: string]: Plist };
@@ -189,30 +190,56 @@ const SHARED: Record<string, string> = { URL: "links", SafariWebPage: "web pages
 const APPLE: Record<string, string> = { "mobiletimer-framework": "Clock", mobiletimer: "Clock", clock: "Clock", mobilenotes: "Notes", mobilephone: "Phone", mobileslideshow: "Photos", MobileSMS: "Messages", AccessibilityUtilities: "Accessibility", UniversalAccess: "Accessibility", ShortcutsActions: "iPhone", shortcuts: "Shortcuts", TVRemoteUIService: "Apple TV Remote", NanoSettings: "Apple Watch", musicrecognition: "Shazam" };
 
 const keyed = (v: Plist | undefined): Keyed | undefined => (typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !Buffer.isBuffer(v) ? v : undefined);
-const str = (v: Plist | undefined): string => (typeof v === "string" ? v : "");
+const str = (v: Plist | undefined, most = 200): string => (typeof v === "string" ? v.slice(0, most) : "");
 const many = (v: Plist | undefined): Plist[] => (Array.isArray(v) ? v : []);
 const and = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+const some = (words: string[], n: number) => (words.length > n ? [...words.slice(0, n), `${words.length - n} more`] : words);
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
 /** One line, without keys and passwords. Secrets are looked for in more text than is shown, so half a key is no loophole. */
 const plain = (t: string, n = 80) => cut(redactRecord(t.slice(0, 5 * n), []).replace(/\s+/g, " ").trim(), n);
 /** "AXSetLargeTextIntent" and "a-Shell-mini" as words. */
 const spaced = (t: string) => t.replace(/(?:App)?(?:Intent|Action|Entity)s?$/, "").replace(/^[A-Z]{2,4}(?=[A-Z][a-z])/, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/(?<=\w{2})[-_]/g, " ").trim();
 
+/** The values a value is made of, by name; "" for something of the person's: what was shared or copied, an answer. */
+function partsOf(v: Plist | undefined, into = new Set<string>()): Set<string> {
+  if (Array.isArray(v)) for (const x of v) partsOf(x, into);
+  const k = keyed(v);
+  if (!k) return into;
+  const of = k.Type === "ActionOutput" ? str(k.OutputUUID) : k.Type === "Variable" ? str(k.VariableName).replace(/^Repeat Item.*/, "Repeat Item") : "";
+  if (["ExtensionInput", "Input", "Clipboard", "Ask"].includes(str(k.Type))) into.add("");
+  else if (of) into.add(of);
+  else for (const x of Object.values(k)) partsOf(x, into);
+  return into;
+}
+
 class Reader {
   readonly acts: Act[];
   private readonly made = new Map<string, Act>();
-  private readonly set = new Map<string, Plist[]>();
+  private readonly set = new Map<string, Plist>();
+  /** Values that hold something of the person's, by themselves or through others. */
+  private readonly theirs = new Set<string>();
+  /** Addresses that were followed before, by the name of the value; "" while one is being followed. */
+  private readonly texts = new Map<string, string>();
   constructor(list: Plist[]) {
     this.acts = list.map((a) => {
       const id = str(keyed(a)?.WFWorkflowActionIdentifier);
       return { id: id.replace(/^is\.workflow\.actions\./, ""), own: id.startsWith("is.workflow."), p: keyed(keyed(a)?.WFWorkflowActionParameters) ?? {} };
     });
-    const put = (name: string, v: Plist | undefined) => { if (name && v !== undefined) this.set.set(name, [...(this.set.get(name) ?? []), v]); };
+    const users = new Map<string, string[]>();
+    const holds = (name: string, v: Plist | undefined) => {
+      for (const part of partsOf(v)) if (!part) this.theirs.add(name); else if (users.has(part)) users.get(part)!.push(name); else users.set(part, [name]);
+    };
+    const put = (name: string, v: Plist | undefined) => { if (name && v !== undefined) { this.set.set(name, v); holds(name, v); } };
     for (const act of this.acts) {
-      if (str(act.p.UUID)) this.made.set(str(act.p.UUID), act);
+      const id = str(act.p.UUID);
+      if (id) {
+        this.made.set(id, act);
+        if (ANSWERS.has(act.id) || KNOWN.get(act.id)?.facts.some(([verb]) => verb === "reads")) this.theirs.add(id); else holds(id, act.p);
+      }
       if (act.id === "setvariable" || act.id === "appendvariable") put(str(act.p.WFVariableName), act.p.WFInput);
       if (act.id === "repeat.each") put("Repeat Item", act.p.WFInput);
     }
+    for (const name of this.theirs) for (const user of users.get(name) ?? []) this.theirs.add(user); // a set goes on with what is added to it
   }
 
   /** What a value is called: "Weather's High". */
@@ -221,16 +248,16 @@ class Reader {
     const base = type === "ActionOutput" ? str(this.made.get(str(token.OutputUUID))?.p.CustomOutputName) || str(token.OutputName)
       : type === "Variable" ? str(token.VariableName).replace(/^Repeat Item/, "the item").replace(/^Repeat Index/, "the round")
       : (Object.hasOwn(VALUES, type) && VALUES[type]) || "";
-    return plain([base || "a value", ...many(token.Aggrandizements).map((a) => str(keyed(a)?.DictionaryKey) || str(keyed(a)?.PropertyName)).filter(Boolean)].join("'s "), 60);
+    return plain([base || "a value", ...many(token.Aggrandizements).slice(0, 4).map((a) => str(keyed(a)?.DictionaryKey) || str(keyed(a)?.PropertyName)).filter(Boolean)].join("'s "), 60);
   }
 
   /** A text with its values filled in by `fill`. */
   private filled(v: Keyed, fill: (token: Keyed) => string): string {
-    const text = str(v.string).slice(0, 2000);
-    const at = Object.entries(keyed(v.attachmentsByRange) ?? {}).flatMap(([range, token]) => { const n = Number(/^\{(\d+), ?\d+\}$/.exec(range)?.[1]); return n < text.length && keyed(token) ? [{ n, token: keyed(token)! }] : []; }).sort((a, b) => a.n - b.n);
+    const text = str(v.string, 2000);
+    const at = Object.entries(keyed(v.attachmentsByRange) ?? {}).flatMap(([range, token]) => { const n = Number(/^\{(\d+), ?\d+\}$/.exec(range.slice(0, 40))?.[1]); return n < text.length && keyed(token) ? [{ n, token: keyed(token)! }] : []; }).sort((a, b) => a.n - b.n);
     let out = "";
     let from = 0;
-    for (const { n, token } of at) { out += text.slice(from, n) + fill(token); from = n + 1; }
+    for (const { n, token } of at) { if (out.length > 2000) return out; out += text.slice(from, n) + fill(token); from = n + 1; }
     return out + text.slice(from);
   }
 
@@ -273,10 +300,11 @@ class Reader {
     const follow = (token: Keyed): string => {
       const unknown = `[${this.name(token)}]`;
       if (depth > 6 || many(token.Aggrandizements).some((a) => str(keyed(a)?.DictionaryKey) || str(keyed(a)?.PropertyName))) return unknown;
-      if (token.Type === "Variable") return this.address(this.set.get(str(token.VariableName))?.at(-1), depth + 1) || unknown;
-      const from = this.made.get(str(token.OutputUUID));
-      const text = from && { gettext: from.p.WFTextActionText, url: from.p.WFURLActionURL, getvariable: from.p.WFVariable }[from.id];
-      return (text !== undefined && this.address(text, depth + 1)) || unknown;
+      const of = str(token.Type === "Variable" ? token.VariableName : token.OutputUUID);
+      const from = this.made.get(of);
+      const text = token.Type === "Variable" ? this.set.get(of) : from && { gettext: from.p.WFTextActionText, url: from.p.WFURLActionURL, getvariable: from.p.WFVariable }[from.id];
+      if (!this.texts.has(of)) { this.texts.set(of, ""); this.texts.set(of, this.address(text, depth + 1)); }
+      return this.texts.get(of) || unknown;
     };
     if (typeof v === "string") return v.slice(0, 2000);
     const k = keyed(v);
@@ -287,19 +315,9 @@ class Reader {
   }
 
   /** Whether a value holds something of the person's: an answer, what was shared or copied, a place, a contact. */
-  personal(v: Plist | undefined, seen = new Set<string>()): boolean {
-    if (seen.size > 1500) return false;
-    if (Array.isArray(v)) return v.some((x) => this.personal(x, seen));
-    const k = keyed(v);
-    if (!k) return false;
-    if (["ExtensionInput", "Input", "Clipboard", "Ask"].includes(str(k.Type))) return true;
-    const of = k.Type === "ActionOutput" ? str(k.OutputUUID) : k.Type === "Variable" ? str(k.VariableName).replace(/^Repeat Item.*/, "Repeat Item") : "";
-    if (!of) return Object.values(k).some((x) => this.personal(x, seen));
-    if (seen.has(of)) return false;
-    seen.add(of);
-    if (k.Type === "Variable") return this.personal(this.set.get(of), seen);
-    const from = this.made.get(of);
-    return !!from && (ANSWERS.has(from.id) || (KNOWN.get(from.id)?.facts ?? []).some(([verb]) => verb === "reads") || this.personal(from.p, seen));
+  personal(v: Plist | undefined): boolean {
+    for (const part of partsOf(v)) if (!part || this.theirs.has(part)) return true;
+    return false;
   }
 
   // ---- One step ----
@@ -330,8 +348,8 @@ class Reader {
   }
 
   private condition(c: Keyed): string {
-    const code = String(typeof c.WFCondition === "number" || typeof c.WFCondition === "string" ? c.WFCondition : 100);
-    const is = Object.hasOwn(COMPARES, code) ? COMPARES[code]! : code.toLowerCase();
+    const code = typeof c.WFCondition === "number" ? String(c.WFCondition) : str(c.WFCondition) || "100";
+    const is = Object.hasOwn(COMPARES, code) ? COMPARES[code]! : plain(code.toLowerCase(), 40);
     const than = code === "100" || code === "101" ? "" : this.quoted(this.words(c.WFConditionalActionString) || this.words(c.WFNumberValue) || this.words(c.WFDate) || this.words(c.WFDuration), 40) || "empty";
     const and = code === "1003" ? ` and ${this.quoted(this.words(c.WFAnotherNumber), 40)}` : "";
     return `${this.quoted(this.words(c.WFInput), 40) || "what came before"} ${is}${than ? ` ${than}` : ""}${and}`;
@@ -363,7 +381,7 @@ class Reader {
     if (known) return this.filledIn(known.say, id === "openapp" ? { ...p, WFSelectedApp: this.app(act)?.name ?? "" } : p) + called;
     const app = this.app(act);
     if (!app) return (plain(id.replace(/^(get|set|open|add|remove|make|show|search|play|find|filter|format|convert|extract)(?=[a-z])/, "$1 ").replace(/\./g, " "), 50) || "a step without a name") + called;
-    const told = Object.entries(p).filter(([k, v]) => !/^(?:UUID|CustomOutputName|GroupingIdentifier|AppIntentDescriptor|IntentApp\w*|Show\w*|\w*Identifier)$/.test(k) && (typeof v === "string" || keyed(v)?.WFSerializationType)).map(([k, v]) => [k, this.quoted(this.words(v), 60)]).filter(([, v]) => v).slice(0, 2);
+    const told = Object.entries(p).slice(0, 40).filter(([k, v]) => k.length < 100 && !/^(?:UUID|CustomOutputName|GroupingIdentifier|AppIntentDescriptor|IntentApp\w*|Show\w*|\w*Identifier)$/.test(k) && (typeof v === "string" || keyed(v)?.WFSerializationType)).map(([k, v]) => [k, this.quoted(this.words(v), 60)]).filter(([, v]) => v).slice(0, 2);
     return `${app.name}: ${plain(spaced(id.split(".").at(-1)!), 50)}${told.map(([k, v]) => `, ${plain(k!, 30)} ${v}`).join("")}${called}`;
   }
   private method(p: Keyed): string { return /^[A-Z]{3,7}$/.exec(str(p.WFHTTPMethod))?.[0] ?? "GET"; }
@@ -393,19 +411,19 @@ function internet(r: Reader): { line?: string; runs: string[] } {
   for (const host of by.sends) by.loads.delete(host);
   const said = Object.entries(by).filter(([, hosts]) => hosts.size).map(([verb, hosts]) => {
     const all = [...hosts].sort((a, b) => Number(a === UNKNOWN) - Number(b === UNKNOWN));
-    return `${verb} ${{ sends: "to ", loads: "from ", opens: "" }[verb]}${and(all.length > 8 ? [...all.slice(0, 8), `${all.length - 8} more`] : all)}`;
+    return `${verb} ${{ sends: "to ", loads: "from ", opens: "" }[verb]}${and(some(all, 8))}`;
   });
   return { ...(said.length ? { line: said.join("; ") } : {}), runs };
 }
 
 function starts(root: Keyed): string {
   const out: string[] = [];
-  const kinds = new Set(many(root.WFWorkflowInputContentItemClasses).map((c) => /^WF(\w+)ContentItem$/.exec(str(c))?.[1] ?? "").filter(Boolean));
+  const kinds = new Set(many(root.WFWorkflowInputContentItemClasses).slice(0, 60).map((c) => /^WF(\w+)ContentItem$/.exec(str(c))?.[1] ?? "").filter(Boolean));
   if (many(root.WFWorkflowTypes).includes("ActionExtension")) {
-    const named = [...new Set([...kinds].map((k) => (Object.hasOwn(SHARED, k) ? SHARED[k]! : spaced(k).toLowerCase())))];
+    const named = [...new Set([...kinds].map((k) => (Object.hasOwn(SHARED, k) ? SHARED[k]! : plain(spaced(k).toLowerCase(), 30))))];
     out.push(`from the Share button (${named.length && kinds.size < 10 ? named.join(", ") : "anything"})`);
   }
-  const itself = many(root.WFWorkflowTriggers).flatMap((t) => {
+  const itself = many(root.WFWorkflowTriggers).slice(0, 20).flatMap((t) => {
     const p = keyed(keyed(t)?.WFTriggerSerializedParameters) ?? {};
     const name = spaced(plain(str(keyed(t)?.WFTriggerIdentifier), 60).replace(/^WF|Trigger$/g, ""));
     const time = keyed(p.WFTimeComponents);
@@ -427,8 +445,8 @@ export function explain(plist: Plist, name: string, max = 6000): string {
   const facts = new Map<string, Set<string>>(VERBS.map((v) => [v, new Set()]));
   const apps = new Set<string>();
   const others = new Set(web.runs);
-  const clipboard = JSON.stringify(r.acts.length < 5000 ? r.acts.map((a) => a.p) : [], (_, v: unknown) => (Buffer.isBuffer(v) ? "" : typeof v === "string" && v.length > 200 ? "" : v)).includes('"Type":"Clipboard"');
-  if (clipboard) facts.get("reads")!.add("the clipboard");
+  const clipboard = (v: Plist | undefined): boolean => (Array.isArray(v) ? v.some(clipboard) : keyed(v)?.Type === "Clipboard" || Object.values(keyed(v) ?? {}).some(clipboard));
+  if (r.acts.some((a) => clipboard(a.p))) facts.get("reads")!.add("the clipboard");
   if (many(root.WFWorkflowTypes).includes("ReceivesOnScreenContent")) facts.get("reads")!.add("the screen");
   for (const act of r.acts) {
     for (const [verb, what] of KNOWN.get(act.id)?.facts ?? []) facts.get(verb)!.add(what === "messages" && many(keyed(keyed(act.p.WFSendMessageActionRecipients)?.Value)?.WFContactFieldValues).length ? "messages (to a contact saved in it)" : what);
@@ -440,38 +458,44 @@ export function explain(plist: Plist, name: string, max = 6000): string {
     if (other !== name) others.add(other);
     if (act.id === "askllm" && !/device/i.test(str(act.p.WFLLMModel))) facts.get("sends")!.add(`questions to ${/gpt/i.test(str(act.p.WFLLMModel)) ? "ChatGPT" : "Apple Intelligence"}`);
   }
-  if (others.size) facts.set("runs", new Set([`the shortcut${others.size > 1 ? "s" : ""} ${[...others].slice(0, 5).map((o) => `"${plain(o, 40)}"`).join(", ")}${others.size > 5 ? ` and ${others.size - 5} more` : ""}`, ...facts.get("runs")!]));
+  if (others.size) facts.set("runs", new Set([`the shortcut${others.size > 1 ? "s" : ""} ${some([...others], 5).map((o, i) => (i < 5 ? `"${plain(o, 40)}"` : `and ${o}`)).join(", ")}`, ...facts.get("runs")!]));
   const asks = many(root.WFWorkflowImportQuestions).slice(0, 8).flatMap((q) => { const t = plain(r.words(keyed(q)?.Text), 80); return t ? [`"${t}"`] : []; });
-  const known = VERBS.filter((v) => facts.get(v)!.size).map((v) => `${v[0]!.toUpperCase()}${v.slice(1)}: ${[...facts.get(v)!].join(", ")}.`);
+  const known = VERBS.filter((v) => facts.get(v)!.size).map((v) => `${v[0]!.toUpperCase()}${v.slice(1)}: ${some([...facts.get(v)!], 12).join(", ")}.`);
   const count = r.acts.length;
   const head = [
     `"${plain(name, 80)}" has ${count} step${count === 1 ? "" : "s"}.`, `Starts: ${starts(root)}.`, ...(asks.length ? [`Asks while it is added: ${asks.join(", ")}`] : []),
-    ...(web.line ? [`Internet: ${web.line}.`] : []), ...known, ...(apps.size ? [`Apps: ${[...apps].slice(0, 10).join(", ")}. What an app does with what it gets cannot be seen here.`] : []),
+    ...(web.line ? [`Internet: ${web.line}.`] : []), ...known, ...(apps.size ? [`Apps: ${some([...apps], 10).join(", ")}. What an app does with what it gets cannot be seen here.`] : []),
     ...(web.line || apps.size || facts.get("sends")!.size || facts.get("runs")!.size ? [] : ["Sends nothing and opens no web address."]), "Steps:",
   ].join("\n");
 
-  const steps: { text: string; mark: string }[] = [];
-  const open: string[] = [];
+  const steps: { act: Act; first: boolean; before: string; mark: string }[] = [];
+  const open: number[] = []; // how far each open block sets its steps in
+  let depth = 0;
   let noted = false;
   r.acts.forEach((act, i) => {
     const block = ["conditional", "choosefrommenu", "repeat.each", "repeat.count"].includes(act.id) ? act.p.WFControlFlowMode ?? 0 : undefined;
-    if (block === 2) { open.pop(); return; }
-    const depth = open.reduce((n, kind) => n + (kind === "choosefrommenu" ? 2 : 1), 0) - (block === 1 ? 1 : 0);
+    if (block === 2) { depth -= open.pop() ?? 0; return; }
     // The first note is where most people say what their shortcut is for.
     const first = act.id === "comment" && !noted;
-    noted ||= act.id === "comment";
-    steps.push({ text: `${i + 1}. ${"  ".repeat(Math.min(8, Math.max(0, depth)))}${r.step(act, first)}`, mark: first ? "" : KNOWN.get(act.id)?.mark ?? "" });
-    if (block === 0) open.push(act.id);
+    noted ||= first;
+    steps.push({ act, first, before: `${i + 1}. ${"  ".repeat(Math.min(8, Math.max(0, depth - (block === 1 ? 1 : 0))))}`, mark: first ? "" : KNOWN.get(act.id)?.mark ?? "" });
+    if (block === 0) depth += open[open.push(act.id === "choosefrommenu" ? 2 : 1) - 1]!;
   });
-  const size = (list: typeof steps) => list.reduce((n, s) => n + s.text.length + 1, 0);
+  // Only as many steps are put in words as there is room for.
   const room = max - head.length - 130;
-  const telling = steps.filter((s) => s.mark !== "-");
-  const kept = size(telling) > room ? telling.filter((s) => !s.mark) : telling;
-  const shown: string[] = [];
-  let used = 0;
-  for (const s of kept) { used += s.text.length + 1; if (used > room) break; shown.push(s.text); }
-  const small = steps.length - kept.length; // the ends of blocks are no steps
-  return [head, ...shown, ...(kept.length > shown.length ? [`(${kept.length - shown.length} more step${kept.length - shown.length === 1 ? " is" : "s are"} left out.)`] : []), ...(small ? [`(${small} small step${small === 1 ? "" : "s"} such as setting a value ${small === 1 ? "is" : "are"} left out.)`] : [])].join("\n");
+  const fit = (list: typeof steps) => {
+    const shown: string[] = [];
+    let used = 0;
+    for (const s of list) {
+      const text = s.before + r.step(s.act, s.first);
+      if ((used += text.length + 1) > room) break;
+      shown.push(text);
+    }
+    return { shown, left: list.length - shown.length, small: steps.length - list.length }; // the ends of blocks are no steps
+  };
+  const telling = fit(steps.filter((s) => s.mark !== "-"));
+  const { shown, left, small } = telling.left ? fit(steps.filter((s) => !s.mark)) : telling;
+  return [head, ...shown, ...(left ? [`(${left} more step${left === 1 ? " is" : "s are"} left out.)`] : []), ...(small ? [`(${small} small step${small === 1 ? "" : "s"} such as setting a value ${small === 1 ? "is" : "are"} left out.)`] : [])].join("\n");
 }
 
 // ---- From a link ----
@@ -479,8 +503,8 @@ const LINK = /^https?:\/\/(?:www\.)?icloud\.com\/shortcuts\/(?:api\/records\/)?(
 /** What Apple calls the shared shortcut, or undefined when this is no such link. */
 export const shortcutId = (link: string): string | undefined => LINK.exec(link.trim())?.[1]?.toLowerCase();
 
-/** The shortcut behind a shared link. Apple gives it without signing in, to anyone who has the link. */
-export async function sharedShortcut(link: string, o: { fetch: typeof globalThis.fetch; signal?: AbortSignal }): Promise<{ name: string; plist: Plist }> {
+/** The shortcut behind a shared link. Apple gives it without signing in, to anyone who has the link. `max`: bytes once opened. */
+export async function sharedShortcut(link: string, o: { fetch: typeof globalThis.fetch; signal?: AbortSignal; max?: number }): Promise<{ name: string; plist: Plist }> {
   const id = shortcutId(link);
   if (!id) throw new Error("This is not a link to a shared shortcut. One looks like https://www.icloud.com/shortcuts/ followed by 32 letters and digits (in Shortcuts: Share, Copy iCloud Link).");
   const limit = AbortSignal.timeout(20_000);
@@ -495,7 +519,7 @@ export async function sharedShortcut(link: string, o: { fetch: typeof globalThis
   const place = (record.fields?.shortcut?.value as { downloadURL?: unknown } | undefined)?.downloadURL;
   const from = typeof place === "string" ? URL.parse(place.replace("${f}", "Shortcut.shortcut")) : null;
   if (!from || from.protocol !== "https:" || !from.hostname.endsWith(".icloud-content.com")) throw new Error("The file behind this link is not from Apple, so it was not opened.");
-  const file = await capped(await get(from), 5_000_000, "This shortcut is too large to open.");
+  const file = await capped(await get(from), MAX_FILE, TOO_LARGE);
   const name = record.fields?.name?.value;
-  return { name: typeof name === "string" ? name : "Shortcut", plist: readPlist(shortcutIn(file)) };
+  return { name: typeof name === "string" ? name : "Shortcut", plist: readPlist(shortcutIn(file, o.max)) };
 }

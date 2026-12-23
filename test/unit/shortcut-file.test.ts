@@ -41,6 +41,35 @@ test("a damaged or hostile property list is refused, not followed for ever", () 
   }
 });
 
+/** A property list put together by hand. `table`: which of `objects` each number stands for. */
+function crafted(objects: Buffer[], table = objects.map((_, i) => i)): Buffer {
+  const starts = objects.map((_, i) => 8 + objects.slice(0, i).reduce((n, o) => n + o.length, 0));
+  const body = Buffer.concat([Buffer.from("bplist00"), ...objects]);
+  const offsets = Buffer.alloc(table.length * 4);
+  table.forEach((o, i) => offsets.writeUInt32BE(starts[o]!, i * 4));
+  const end = Buffer.alloc(32);
+  [end[6], end[7]] = [4, 2];
+  end.writeUInt32BE(table.length, 12);
+  end.writeUInt32BE(body.length, 28);
+  return Buffer.concat([body, offsets, end]);
+}
+const long = (kind: number, n: number) => { const b = Buffer.from([kind << 4 | 15, 0x12, 0, 0, 0, 0]); b.writeUInt32BE(n, 2); return b; };
+const text = (n: number) => Buffer.concat([long(5, n), Buffer.alloc(n, "a")]);
+const listOf = (refs: number[]) => { const b = Buffer.alloc(refs.length * 2); refs.forEach((r, i) => b.writeUInt16BE(r, i * 2)); return Buffer.concat([long(10, refs.length), b]); };
+
+test("a small file somebody sends cannot fill the memory (E-1650)", () => {
+  const grown = (work: () => void) => { const size = () => { const m = process.memoryUsage(); return m.heapUsed + m.external; }; const before = size(); work(); return (size() - before) / 1e6; };
+  const many = Array.from({ length: 300 }, () => 1);
+  // One long text in many places is what an honest file looks like, too: it is read once.
+  const often = crafted([listOf(many), text(1_000_000)]);
+  assert.ok(grown(() => { assert.equal((readPlist(often) as string[]).at(-1)!.length, 1_000_000); }) < 40);
+  // The same bytes counted as three hundred texts are not.
+  assert.throws(() => readPlist(crafted([listOf(many.map((_, i) => i + 1)), text(1_000_000)], [0, ...many])), /damaged/);
+  // A list that holds itself half a million times is refused before room is made for it.
+  const itself = crafted([listOf(Array.from({ length: 500_000 }, () => 0))]);
+  assert.ok(grown(() => { assert.throws(() => readPlist(itself), /damaged/); }) < 40);
+});
+
 test("Apple's two compressions are unpacked: the short form and the long one", () => {
   const samples = JSON.parse(readFileSync(join(import.meta.dirname, "../fixtures/lzfse.json"), "utf8")) as { short: string; long: string };
   const line = (i: number) => `${i}: a step that ${["asks", "shows", "sends", "saves"][i % 4]} something, number ${i * 7919 % 1000}\n`;

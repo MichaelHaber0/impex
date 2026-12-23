@@ -171,6 +171,33 @@ test("a shortcut with nonsense in it is explained as far as it goes, and what is
   for (const bad of [[], "x", {}, { WFWorkflowActions: "x" }] as Plist[]) assert.throws(() => explain(bad, "None"), /not a shortcut/);
 });
 
+test("a shortcut made to be slow or endless is explained at once, in the room there is (E-1650)", () => {
+  const set = (name: string, v: Plist) => act("setvariable", { WFVariableName: name, WFInput: v });
+  const get = (name: string) => ref({ Type: "Variable", VariableName: name });
+  const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+  const big = set("big", { Value: { list: times(20_000, (i) => ({ a: i })) } });
+  const cases: Record<string, Keyed[]> = {
+    "one large value sent by many steps": [big, ...times(4_000, () => act("downloadurl", { WFURL: get("big") }))],
+    "a text of texts of texts": [set("l0", "https://x.example/"), ...times(6, (d) => set(`l${d + 1}`, words(...times(12, () => ({ Type: "Variable", VariableName: `l${d}` }))))), act("downloadurl", { WFURL: get("l6") })],
+    "one long address opened by many steps": [set("far", words("https://x.example/", ...times(600, () => ({ Type: "Variable", VariableName: "x" })))), ...times(12_000, () => act("openurl", { WFInput: get("far") }))],
+    "one name set again and again": times(20_000, () => set("x", "y")),
+    "blocks that never end": times(20_000, () => act("repeat.count", { WFControlFlowMode: 0 })),
+    "many apps": times(20_000, (i) => act(`com.maker${i}.app.RunCommandIntent`)),
+    "many shortcuts run": times(20_000, (i) => act("runworkflow", { WFWorkflowName: `Number ${i}` })),
+  };
+  for (const [what, actions] of Object.entries(cases)) {
+    const from = performance.now();
+    const said = explain(shortcut(actions), "Slow", 3000);
+    assert.ok(performance.now() - from < 2_000, `${what}: ${Math.round(performance.now() - from)} ms`);
+    assert.ok(said.length <= 3000, `${what}: ${said.length} characters`);
+  }
+  assert.ok(explain({ ...shortcut([act("exit")], { WFWorkflowTypes: ["ActionExtension"] }), WFWorkflowInputContentItemClasses: [`WF${"a".repeat(1e5)}ContentItem`] }, "Long").length < 3000);
+  // What is sent is still seen through a chain of values, and a value that only stands beside a private one is not taken for it.
+  const chain = [act("ask", { UUID: "A", WFAskActionPrompt: "Who?" }), set("one", ref(out("A", "Answer"))), set("two", get("one")), set("other", "x")];
+  assert.match(explain(shortcut([...chain, act("downloadurl", { WFURL: words("https://x.example/?q=", { Type: "Variable", VariableName: "two" }) })]), "Chain"), /^Internet: sends to x\.example\.$/m);
+  assert.match(explain(shortcut([...chain, act("downloadurl", { WFURL: words("https://x.example/?q=", { Type: "Variable", VariableName: "other" }) })]), "Chain"), /^Internet: loads from x\.example\.$/m);
+});
+
 test("a shared link is read from Apple alone, and a link that ended is said to have ended", async () => {
   const id = "0123456789abcdef0123456789abcdef";
   for (const link of [`https://www.icloud.com/shortcuts/${id}`, `https://icloud.com/shortcuts/${id}/`, `http://www.icloud.com/shortcuts/${id.toUpperCase()}?x=1`, `https://www.icloud.com/shortcuts/api/records/${id}`]) assert.equal(shortcutId(link), id, link);
@@ -195,6 +222,10 @@ test("a shared link is read from Apple alone, and a link that ended is said to h
   await refused({ url: "https://evil.example/x" }, /not from Apple/);
   await refused({ url: "http://cvws.icloud-content.com/x" }, /not from Apple/);
   await refused({ body: Buffer.alloc(6_000_000) }, /too large/);
+  // A line with little memory opens less.
+  const large = writePlist(shortcut([act("comment", { WFCommentActionText: "x".repeat(50_000) })]));
+  assert.equal((await sharedShortcut(`https://www.icloud.com/shortcuts/${id}`, { fetch: answer({ body: container(large) }), max: 60_000 })).name, "Water Eject");
+  for (const body of [large, container(large)]) await assert.rejects(sharedShortcut(`https://www.icloud.com/shortcuts/${id}`, { fetch: answer({ body }), max: 40_000 }), /too large/);
   await refused({ body: Buffer.from("<html>".repeat(20)) }, /not a shortcut file/);
   await assert.rejects(sharedShortcut("https://routinehub.co/shortcut/1", { fetch: answer() }), /icloud\.com\/shortcuts/);
 });

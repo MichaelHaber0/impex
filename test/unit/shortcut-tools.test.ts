@@ -7,7 +7,9 @@ import { createToolRegistry } from "../../src/tools/registry.ts";
 import { shortcutTools, type ShortcutLine } from "../../src/shortcuts/tools.ts";
 import { readPlist, writePlist, type Plist } from "../../src/shortcuts/plist.ts";
 import { shortcutIn } from "../../src/shortcuts/file.ts";
+import { readPlan } from "../../src/shortcuts/plan.ts";
 import { container, pretendSigner } from "../fixtures/shortcut-container.ts";
+import { DRAFTS, STARTED } from "../fixtures/shortcut-drafts.ts";
 
 const NOW = Date.UTC(2026, 11, 23, 12);
 const SIGN = "https://sign.example/api/v1/sign";
@@ -219,6 +221,41 @@ test("the lines for the person come as a card the chat adds itself, and the mode
   assert.match(words, /^Split the Bill: .+\nOpen Shortcuts .+ paste this:\n```copy\nMake a shortcut named "Split the Bill"\.[^`]+\n```\nThat needs an iPhone 15 Pro/, "what they paste stands in a block of its own, right under the line that says so");
 });
 
+test("the person reads why there is no file, where that is not what they asked for", async () => {
+  const second = async (l: ReturnType<typeof line>, input: object = BILL) => (await l.make(input)).card!.text.split("\n")[1]!;
+  const off = "Private mode is on, so nothing went to the service that signs files.";
+  assert.equal(await second(line({ line: { signer: () => ({ off }) } })), off);
+  assert.match(await second(line({ sign: () => new Response("busy", { status: 503 }) })), /^There is no file this time: [^0-9{}]+$/, "without what only a programmer reads");
+  assert.match(await second(line(), { ...BILL, steps: [...BILL.steps, { do: "other", text: "Add the result to my Splitwise group" }] }), /only be made on the phone/);
+  for (const card of [await second(line(), { ...BILL, give: "words" }), await second(line({ line: { signer: () => ({ off }) } }), { ...BILL, give: "words" }), await second(line({ line: { signer: () => undefined } }))]) assert.match(card, /^Open Shortcuts/);
+});
+
+test("a finished plan is handed over for later changes, and called again as it is it makes the same shortcut", async () => {
+  const kept: { name: string; plan: string }[] = [];
+  const l = line({ web: () => new Response("", { status: 503 }), line: { signer: () => undefined, keep: (name, plan) => { kept.push({ name, plan }); } } });
+  assert.equal((await l.make({ ...BILL, name: "Notes" })).isError, true);
+  assert.equal(kept.length, 0, "a refused plan is no shortcut");
+  for (const draft of [...DRAFTS, ...STARTED]) {
+    const r = await l.make(draft);
+    assert.equal(r.isError, false, r.text);
+    const { name, plan } = kept.pop()!, { name: called, description, start, steps } = readPlan(draft);
+    const again = readPlan(JSON.parse(plan));
+    assert.deepEqual([name, again.name, again.description, again.start, again.steps], [called, called, description, start, steps], called);
+    assert.ok(plan.length < 1_500, `${called}: ${plan.length} characters go with a message that changes it`);
+  }
+  assert.equal(kept.length, 0, "one for each");
+  await line({ line: { keep: (name, plan) => { kept.push({ name, plan }); } } }).make({ name: "On My Way", description: "Texts Mom that you are on your way.", steps: [{ do: "message", to: "+1 202 555 0123", text: "On my way" }] });
+  assert.doesNotMatch(kept[0]!.plan, /555/, "a number that is asked for on the phone is not kept here either");
+});
+
+test("the short form can ask for the words alone, as the long one can", () => {
+  const make = line().tools[0]!;
+  for (const [text, schema] of [[make.description, make.jsonSchema], [make.brief!.description, make.brief!.jsonSchema]] as [string, { properties: object }][]) {
+    assert.match(text, /give\b.{0,40}\bwords|words.{0,40}\bgive\b/);
+    assert.deepEqual(Object.keys(schema.properties), ["name", "description", "start", "steps", "give"]);
+  }
+});
+
 const SHARED = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef";
 const plist = (steps: { [key: string]: Plist }[]) => writePlist({ WFWorkflowActions: steps, WFWorkflowClientVersion: "5037.0.17" });
 const FLASH = plist([{ WFWorkflowActionIdentifier: "is.workflow.actions.flashlight", WFWorkflowActionParameters: { WFFlashlightSetting: "On" } }]);
@@ -236,5 +273,15 @@ test("a shared shortcut is explained from its link or its file, as outside text"
   assert.match((await file.read("Lamp.shortcut")).text, /^<outside .*Lamp.*>"Lamp" has 1 step/s);
   assert.match((await file.read("Other.shortcut")).text, /no file.*Other\.shortcut/i);
   assert.match((await line({ line: { open: () => Buffer.from("just words") } }).read("notes.shortcut")).text, /not a shortcut/i);
+  assert.equal((await line({ line: { open: () => "What was said about it before.", outside: (source, text) => `<outside ${source}>${text}</outside>` } }).read("Lamp.shortcut")).text, "<outside shortcut Lamp>What was said about it before.</outside>", "a line may keep the explanation instead of the file");
   assert.equal(link.tools.find((t) => t.name === "read_shortcut")!.untrustedOutput, true);
+});
+
+test("a line with little memory opens smaller shortcuts than one with plenty", async () => {
+  const large = plist([{ WFWorkflowActionIdentifier: "is.workflow.actions.comment", WFWorkflowActionParameters: { WFCommentActionText: "x".repeat(60_000) } }]);
+  const apple: Answer = (url) => (url.includes("/api/records/") ? json({ fields: { name: { value: "Long" }, shortcut: { value: { downloadURL: "https://cvws.icloud-content.com/B/x" } } } }) : new Response(new Uint8Array(large)));
+  for (const [maxOpen, opens] of [[undefined, true], [100_000, true], [50_000, false]] as const) {
+    const { read } = line({ web: apple, line: { open: () => container(large), ...(maxOpen ? { maxOpen } : {}) } });
+    for (const which of ["Long.shortcut", SHARED]) assert.match((await read(which)).text, opens ? /"Long" has 1 step/ : /too large to open/, `${which} at ${maxOpen}`);
+  }
 });
