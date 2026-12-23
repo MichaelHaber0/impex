@@ -8,7 +8,7 @@ import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
 import { taskHoldsPrivate } from "./models/private-data.ts";
-import { commandIsThirdParty } from "./tools/builtin/trust.ts";
+import { commandIsThirdParty, keepingScratch } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -286,11 +286,11 @@ export function serverShellTool(guard: ProtectedOptions = {}): Tool<any> {
     input,
     async run(i, ctx) {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
-      return runGuarded(i.command, undefined, guard, async () => {
+      return runGuarded(i.command, undefined, guard, () => keepingScratch(i.command, undefined, ctx, async () => {
         const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
         const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
         return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
-      });
+      }));
     },
   };
 }

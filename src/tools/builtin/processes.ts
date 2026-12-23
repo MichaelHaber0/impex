@@ -7,7 +7,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { fencedPlan } from "../../shell/fence.ts";
-import { commandIsThirdParty } from "./trust.ts";
+import { commandIsThirdParty, keepingScratch } from "./trust.ts";
 import { childEnv } from "./pc.ts";
 import { CODE_GROUP } from "./code.ts";
 
@@ -175,7 +175,7 @@ export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disabl
     untrustedOutput: true,
     untrustedFor: (i) => commandIsThirdParty(i.command, i.cwd),
     input: startInput,
-    async run(i, ctx): Promise<ToolOutput> {
+    run: (i, ctx) => keepingScratch(i.command, i.cwd, ctx, async (): Promise<ToolOutput> => {
       const p = pm.start({ command: i.command, owner: ownerOf(ctx), ...(i.cwd ? { cwd: i.cwd } : {}), ...(i.name ? { name: i.name } : {}) });
       const until = Date.now() + (i.wait_s ?? 5) * 1000;
       while (Date.now() < until && !ctx.signal.aborted && p.state === "running" && !(pm.output(p.id)?.text.trim())) await new Promise((r) => setTimeout(r, 100));
@@ -184,7 +184,7 @@ export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disabl
       const failed = p.state === "exited" && p.exitCode !== 0;
       const head = p.state === "running" ? `Started ${p.id} (pid ${p.pid}); it is running.` : `${p.id} exited with code ${p.exitCode}.`;
       return { text: `${head}\n${tail(out.text.trim(), 3000) || "(no output yet)"}`, ...(failed ? { failed: true } : {}) };
-    },
+    }),
   };
   const output: Tool<z.infer<typeof idInput>> = {
     name: "process_output",

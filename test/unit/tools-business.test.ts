@@ -15,6 +15,13 @@ test("runProcess: a timeout kills the whole process group and settles at once, e
   assert.ok(Date.now() - start < 5000);
 });
 
+test("E-1580: a program that waits for typed input gets none and goes on at once (it used to stand still until the time limit)", async () => {
+  const reads = "process.stdin.on('data', () => {}).on('end', () => console.log('no more input'));";
+  const r = await runProcess(process.execPath, ["-e", reads], { signal: new AbortController().signal, timeoutMs: 15_000 });
+  assert.equal(r.stdout.trim(), "no more input");
+  assert.equal(r.code, 0);
+});
+
 test("runProcess: cancelling settles at once too", { skip: process.platform === "win32" && "process groups are a POSIX feature" }, async () => {
   const ac = new AbortController();
   setTimeout(() => ac.abort(), 200);

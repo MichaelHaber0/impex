@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
 import { carriedIn, ranInText, splitCommand, type CarriedText, type SplitCommand } from "../../shared/command-text.ts";
+import { markScratch, nobodyElses, ownScratch, watchScratch, type NamedFile } from "./scratch.ts";
 
 const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
 const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
@@ -78,17 +79,64 @@ function namesCarrier(command: string): boolean {
   return [...carriers].some((k) => c.includes(path.posix.basename(k)));
 }
 
+/** Whether text written by others lands at this path; "temp" for the system's temporary folders, where a task's own scratch files are too. */
+function landing(p: string): "others" | "temp" | undefined {
+  const s = slashed(p);
+  if (CLONES.test(s) || (carriers.size > 0 && carriers.has(carrierKey(p)))) return "others";
+  const rest = insideOwnPlace(s);
+  if (rest !== undefined) return LANDS_HERE.test(rest) ? "others" : undefined;
+  return LANDS_HERE.test(s) ? "others" : inSystemTemp(s) ? "temp" : undefined;
+}
+
 /** A path where text written by others lands: downloads, dependencies, cloned repositories, the system's temporary folders, attachments. */
 export function thirdPartyPath(p: string): boolean {
-  const s = slashed(p);
-  if (CLONES.test(s) || (carriers.size > 0 && carriers.has(carrierKey(p)))) return true;
-  const rest = insideOwnPlace(s);
-  if (rest !== undefined) return LANDS_HERE.test(rest);
-  return LANDS_HERE.test(s) || inSystemTemp(s);
+  const where = landing(p);
+  return where === "others" || (where === "temp" && !ownScratch(p));
+}
+
+// The temporary folder by its variable: `$TMPDIR/x`, `${TMPDIR:-/tmp}/x`, `$env:TEMP\x`, `%TEMP%\x` (E-1547). `$tmp` is a script's own name.
+const TEMP_NAME = /^(?:\$TMPDIR|\$\{TMPDIR(?::?-[^}]*)?\}|\$[Ee][Nn][Vv]:[Tt][Ee]?[Mm][Pp]|%TE?MP%)(?=[\\/]|$)/;
+const tempNamed = (w: string): string => w.replace(TEMP_NAME, () => os.tmpdir());
+/** `"$TMPDIR"/x` is `"$TMPDIR/x"`. */
+const joinTempName = (command: string): string => command.replace(/"(\$\{?TMPDIR[^"\s]*)"(?=\/)/g, "$1");
+
+const PATH_WORD = /[^\s"'`;|&<>()=,]+/g;
+const isUrl = (w: string): boolean => /^[a-z][\w+.-]*:\/\//i.test(w);
+
+/** Whether `at` is inside a `quote` that opened before it. */
+function insideQuote(text: string, at: number, quote: string): boolean {
+  let open: string | undefined;
+  for (let k = 0; k < at; k++) if (open === undefined ? /["']/.test(text[k]!) : text[k] === open) open = open === undefined ? text[k] : undefined;
+  return open === quote;
+}
+
+/**
+ * The file that the path word at `i`..`j` names, when that word is surely all of its name. A part of one (`"/tmp/my file"`,
+ * `'/tmp/a' + name`, `/tmp/a,b`, `/tmp/*.txt`) says nothing about whose file it is.
+ */
+function fileNamed(text: string, i: number, j: number): string | undefined {
+  const name = tempNamed(text.slice(i, j)).replace(/(.):+$/, "$1"); // "reading /tmp/x.json:"
+  if (!path.isAbsolute(name) || /[*?[\]{}$%:]/.test(name.replace(/^[A-Za-z]:/, "")) || (name.includes("\\") && process.platform !== "win32")) return undefined;
+  const before = text[i - 1] ?? " ";
+  const after = text[j] ?? " ";
+  if (!/["'`]/.test(before)) return /[\s;|&<>)]/.test(after) || (/["']/.test(after) && insideQuote(text, i, after)) ? name : undefined;
+  // All of a string, and the string joined to nothing: not `a'/tmp/x'`, `'/tmp/a'"b"` or `'/tmp/a' + name`.
+  const ends = (c: string) => /[\s([{,=:<>|&;)\]}]/.test(c) || (/["']/.test(c) && c !== before && insideQuote(text, i - 1, c));
+  const joined = /^\s*(?:\+|%|\.\.?\s*["'$\w(])/.test(text.slice(j + 1, j + 40));
+  return after === before && ends(text[i - 2] ?? " ") && ends(text[j + 1] ?? " ") && !joined ? name : undefined;
+}
+
+/** The folder of `/tmp/w/*.txt`: such a word is judged by it. */
+function globFolder(w: string): string | undefined {
+  const s = process.platform === "win32" ? w.replace(/\\/g, "/") : w;
+  return s.includes("*") && !/(?:^|\/)\.\.(?:\/|$)/.test(s) ? /^([^*?[\]{}$]*\/)[^{}$]*$/.exec(s)?.[1] : undefined;
 }
 
 // What a search leaves out is not read (E-1546): `find . -not -path "*/node_modules/*"` was taken for a look into node_modules.
-const WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s;|&()]+)`;
+// A word that runs a command (`"$(cat file)"`) is not left out.
+const WORD = "(?:\"(?:[^\"$`]|\\$(?!\\())*\"|'[^']*'|(?:[^\\s;|&()$`]|\\$(?!\\())+)";
+/** Every name of a folder: `rm` tells which folders it left there. */
+const ALL_OF_IT = "(?:[^\\s;|&()]*[\\\\/\"'])?\\*(?:\\.\\*)?[\"']?(?=[\\s;|&()]|$)";
 const LEFT_OUT = [
   new RegExp(String.raw`(?<=\s)(?:-not|\\?!)\s+-i?(?:path|name|wholename|regex)\s+${WORD}`, "g"),
   new RegExp(String.raw`(?<=\s)-i?(?:path|name|wholename)\s+${WORD}(?:\s+-o\s+-i?(?:path|name|wholename)\s+${WORD})*\s+(?:(?:_|\\?\))\s+)?-prune(?=\s|$)`, "g"),
@@ -96,16 +144,120 @@ const LEFT_OUT = [
   new RegExp(String.raw`(?<=\s)(?:-g|--i?glob)(?:=|\s*)(?:"![^"]*"|'![^']*'|![^\s;|&()]+)`, "g"),
   new RegExp(String.raw`\b[ef]?grep\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*v[A-Za-z]*\s+(?:-[A-Za-z]+\s+)*${WORD}`, "g"),
   new RegExp(String.raw`(?<=\s)-(?:Exclude|c?notmatch|c?notlike)\s+${WORD}(?:\s*,\s*${WORD})*`, "gi"),
+  // Nor is what it only removes or makes (E-1547).
+  new RegExp(String.raw`(?<=^|[\n;|&(])[ \t]*(?:(?:then|else|do|sudo)[ \t]+)*(?:rm|rmdir|unlink|mkdir|touch|Remove-Item)(?=[ \t])(?:[ \t]+(?!-[A-Za-uw-z]*v|--verbose|${ALL_OF_IT})${WORD}(?=[\s;|&()]|$))+`, "gi"),
 ];
 
 /** A word of a command that names a path where others' text lands. */
-function namesThirdPartyPath(command: string): boolean {
+function namesThirdPartyPath(given: string): boolean {
+  let command = joinTempName(given);
   for (const out of LEFT_OUT) command = command.replace(out, " ");
-  for (const m of command.matchAll(/[^\s"'`;|&<>()=,]+/g)) {
-    const w = m[0];
-    if (/[\\/]/.test(w) && !/^[a-z][\w+.-]*:\/\//i.test(w) && thirdPartyPath(w)) return true;
+  for (const m of command.matchAll(PATH_WORD)) {
+    const w = tempNamed(m[0]);
+    if (!/[\\/]/.test(w) || isUrl(w)) continue;
+    const where = landing(w);
+    if (where === undefined) continue;
+    const named = where === "temp" ? fileNamed(command, m.index, m.index + m[0].length) ?? globFolder(w) : undefined;
+    if (named === undefined || !ownScratch(named)) return true;
   }
   return false;
+}
+
+/** From inside a temporary folder (`cd /tmp/w && cat ../mail.txt`) `..` may lead to somebody else's file. */
+function climbsOut(text: string, ctx: Ctx): boolean {
+  if (!ctx.temps.size || !text.includes("..")) return false;
+  return [...text.matchAll(PATH_WORD)].some(([w]) => /(?:^|[\\/{])\.\.(?:[\\/}]|$)/.test(w) && !path.isAbsolute(w)
+    && (ctx.temps.has(UNKNOWN) || /[$%*?[{]/.test(w) || [...ctx.temps].some((d) => thirdPartyPath(path.resolve(d, w)))));
+}
+/** `cd "$D"`, in a command that names or makes a temporary folder. */
+const UNKNOWN = "?";
+
+/** The word at `i`..`j` is what the command empties or removes: `> file`, `| tee file`, `rm -f file`, `Set-Content file`. */
+function emptiesIt(text: string, i: number, j: number): boolean {
+  const before = text.slice(Math.max(0, i - 300), i);
+  return /(?<![<>&\d=-])(?:&|\d)?>\|?[ \t]*["']?$/.test(before)
+    || /(?:^|[\n;|&(){}])[ \t]*(?:sudo[ \t]+)?(?:tee[ \t]+["']?|(?:rm|rmdir|unlink|Remove-Item)[ \t][^\n;|&(){}]*)$/i.test(before)
+    || (/\b(?:Set-Content|Out-File)[ \t]+(?:-(?:Literal|File)?Path[ \t]+)?["']?$/i.test(before) && !/^[^\n;|]*[ \t]-Append\b/i.test(text.slice(j, j + 300)));
+}
+
+/**
+ * Nothing that stands before it decides whether it runs: no branch or loop is open, and only what does not fail comes before
+ * an `&&`. `false && echo new > file; cat file` shows what was there.
+ */
+function surelyRuns(before: string): boolean {
+  const plain = before.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "_");
+  const count = (r: RegExp): number => plain.match(r)?.length ?? 0;
+  if (count(/\b(?:if|case|do)\b/g) !== count(/\b(?:fi|esac|done)\b/g) || count(/\(/g) !== count(/\)/g) || count(/\{/g) !== count(/\}/g)) return false;
+  const steps = plain.slice(Math.max(plain.lastIndexOf(";"), plain.lastIndexOf("\n")) + 1);
+  return !steps.includes("||") && steps.split("&&").slice(0, -1).every((s) => /^\s*(?:mkdir|cd|pushd|echo|printf|export|set|umask|rm|touch|true|:|cat|tee|New-Item|Set-Location)(?=\s|$)/i.test(s));
+}
+
+// Time passes here, in which somebody else can put a file there or add to it.
+const PAUSE = /\b(?:sleep|settimeout|setinterval|inotifywait|watch(?:file)?)\b|\btail\s+-\w*f/i;
+const LOOP = /\b(?:while|until)\b/i;
+/** The part that only looks at a file: `cat file`, `[ -f file ]`, `existsSync("file")`. */
+const LOOKS = /(?:(?:^|[\n;|&(){}])[ \t]*(?:(?:if|then|else|do)[ \t]+)?(?:cat|head|tail|less|more|wc|grep|ls|stat|find|test|\[|type|gc|get-content|test-path)[ \t][^\n;|&(){}]*|\bexists\w*\(["']?)$/i;
+
+/** What a command first does with the file named at `i`..`j`. */
+function firstUse(text: string, i: number, j: number): { emptied: boolean; awaited: boolean } {
+  const before = text.slice(0, i);
+  const waitsAfter = PAUSE.test(text.slice(j)) || LOOP.test(text.slice(j));
+  if (emptiesIt(text, i, j)) {
+    const sure = surelyRuns(before);
+    return { emptied: sure && !waitsAfter, awaited: !sure && waitsAfter };
+  }
+  if (/>>[ \t]*["']?$/.test(before)) return { emptied: false, awaited: false }; // the command itself makes it here
+  return { emptied: false, awaited: PAUSE.test(before) || LOOP.test(before.slice(before.lastIndexOf("\n") + 1)) || (waitsAfter && LOOKS.test(before)) };
+}
+
+const MAX_NAMED = 100;
+
+/** The files in a temporary folder that a command names, and what it first does with each. */
+function scratchNamedIn(command: string, powershell: boolean): NamedFile[] {
+  let { command: line, texts } = splitCommand(command, powershell);
+  if (texts.some((t) => !t.closed)) [line, texts] = [command, []];
+  const out = new Map<string, NamedFile>();
+  for (const [n, text] of [joinTempName(line), ...texts.map((t) => t.body)].entries()) {
+    for (const m of text.matchAll(PATH_WORD)) {
+      const end = m.index + m[0].length;
+      const named = landing(tempNamed(m[0])) === "temp" ? fileNamed(text, m.index, end) : undefined;
+      if (named === undefined) continue;
+      const file = path.resolve(named);
+      const known = out.get(file);
+      if (known && n === 0) continue;
+      const use = firstUse(text, m.index, end);
+      // A script that is given to a program may read the file before the command empties it.
+      if (known) [known.emptied, known.awaited] = [false, known.awaited || use.awaited];
+      else if (out.size < MAX_NAMED) out.set(file, { file, emptied: use.emptied && n === 0, awaited: use.awaited });
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * Runs a command and remembers what it left in the system's temporary folder (E-1547): the task's own, unless the command or
+ * the task brought outside text. That is judged after the run by `commandIsThirdParty`, as the agent does.
+ */
+export async function keepingScratch<T>(command: string, cwd: string | undefined, ctx: { tainted?: boolean }, run: () => Promise<T>, o: TrustOptions = {}): Promise<T> {
+  const tainted = Boolean(ctx.tainted);
+  const watch = watchScratch(scratchNamedIn(command, (o.platform ?? process.platform) === "win32"));
+  try {
+    return await run();
+  } finally {
+    watch.settle(() => !tainted && !ctx.tainted && !commandIsThirdParty(command, cwd, o));
+  }
+}
+
+/** The same for a file tool that writes `file` and makes the folders it needs. `whole`: nothing of what was there before is left in it. */
+export function writingScratch<T>(file: string, ctx: { tainted?: boolean }, whole: boolean, write: () => T): T {
+  if (landing(file) !== "temp") return write();
+  const own = !ctx.tainted && (whole || nobodyElses(file));
+  let made: string | undefined;
+  for (let d = path.dirname(file); landing(d) === "temp" && !fs.existsSync(d); d = path.dirname(d)) made = d;
+  const out = write();
+  markScratch(file, own);
+  if (made !== undefined) markScratch(made, own);
+  return out;
 }
 
 const FETCHES = /(?:^|[\s;|&(`"'])(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|gh|ssh|scp|sftp|ftp|nc|ncat|telnet|lynx|w3m|aria2c|yt-dlp)(?:\.exe)?(?=\s|$)|\bgit\s+(?:clone|pull|fetch|push|submodule|ls-remote)\b|https?:\/\/|\b(?:WebClient|DownloadString|DownloadFile|HttpClient|urllib|urlopen)\b|requests\.(?:get|post)\(|\bfetch\(/i;
@@ -139,6 +291,7 @@ const LOCAL = new Set([
   "which", "where", "whoami", "hostname", "date", "printenv", "true", "false", "test", "[", "[[", "sleep", "read", "set",
   "export", "unset", "source", "exit", "clear", "cls", "ver", "attrib", "icacls", "fc", "clip", "tar", "zip", "unzip", "gzip",
   "gunzip", "7z", "jq", "yq", "column", "nl", "seq", "md5sum", "sha256sum", "sha1sum", "certutil", "base64", "iconv", "dos2unix",
+  "mktemp", "tac", "rev", "paste", "fold", "od", "xxd", "hexdump", "strings", "expr", "bc", "shasum", "cksum", "truncate", ":", "umask", "ulimit", "shift", "shopt",
   // processes and the machine itself
   "ps", "kill", "pkill", "killall", "top", "htop", "free", "uptime", "uname", "id", "groups", "nproc", "lscpu", "lsblk",
   "systemctl", "journalctl", "tasklist", "taskkill", "systeminfo", "ipconfig", "ifconfig", "ip", "ss", "netstat", "lsof",
@@ -341,6 +494,10 @@ interface Ctx {
   texts: CarriedText[];
   /** Files the command line wrote such a text to: what is in them is known, also when it removes them at its end. */
   written: Map<string, string>;
+  /** The temporary folders it has worked in, and `UNKNOWN` for one whose name cannot be told. */
+  temps: Set<string>;
+  /** It names a temporary folder, or makes one with mktemp. */
+  namesTemp: boolean;
 }
 
 /** The texts given to these words. */
@@ -349,7 +506,7 @@ const ownTexts = (words: string[], ctx: Ctx): CarriedText[] => carriedIn(words).
 const fedTexts = (words: string[], ctx: Ctx): CarriedText[] => { const own = ownTexts(words, ctx); return own.length ? own : ctx.texts; };
 const runAsCommands = (texts: CarriedText[], ctx: Ctx, shell: Shell = ctx.shell): boolean =>
   texts.some((t) => ctx.depth >= MAX_DEPTH || judge(t.body, { ...ctx, shell, depth: ctx.depth + 1 }));
-const runAsCode = (texts: CarriedText[]): boolean => texts.some((t) => fetchesRemote(t.body) || namesThirdPartyPath(t.body) || NETWORK_CODE.test(t.body));
+const runAsCode = (texts: CarriedText[], ctx: Ctx): boolean => texts.some((t) => fetchesRemote(t.body) || namesThirdPartyPath(t.body) || climbsOut(t.body, ctx) || NETWORK_CODE.test(t.body));
 
 /** `cat > run.js <<'EOF'`: remembers what run.js holds. */
 function noteWrittenText(raw: string[], ctx: Ctx): void {
@@ -362,6 +519,15 @@ function noteWrittenText(raw: string[], ctx: Ctx): void {
     const file = path.resolve(ctx.cwd, unquote(target));
     ctx.written.set(file, (to[1] === ">>" ? ctx.written.get(file) ?? "" : "") + own.map((t) => t.body).join(""));
   });
+}
+
+/** `cp /tmp/a.js b.js && node b.js; rm b.js`: remembers that b.js held what a.js holds. */
+function noteCopied(args: string[], ctx: Ctx): void {
+  const names = args.map(unquote).filter((a) => !a.startsWith("-"));
+  if (names.length !== 2) return;
+  const [from, to] = names.map((n) => path.resolve(ctx.cwd, tempNamed(n))) as [string, string];
+  const text = ctx.read(from) ?? ctx.written.get(from);
+  if (text !== undefined) for (const file of [to, path.join(to, path.basename(from))]) if (!ctx.written.has(file)) ctx.written.set(file, text);
 }
 
 /** Whether running this script file can bring third-party text: it lives where others' text lands, cannot be read, or uses the network. */
@@ -402,7 +568,7 @@ function packageScript(name: string, ctx: Ctx): { command: string; dir: string }
 function runsPackageScript(name: string, ctx: Ctx): boolean {
   const found = packageScript(name, ctx);
   if (!found || !found.command) return false; // no such script: the package manager only prints an error
-  if (found.command.startsWith("\u0000") || ctx.depth >= MAX_DEPTH) return true;
+  if (found.command.startsWith("\u0000") || ctx.depth >= MAX_DEPTH || (found.dir !== ctx.cwd && thirdPartyPath(found.dir))) return true;
   return judge(found.command, { ...ctx, cwd: found.dir, depth: ctx.depth + 1 });
 }
 
@@ -414,21 +580,22 @@ function interpreterIsThirdParty(program: string, args: string[], ctx: Ctx, raw:
   const py = /^(?:python3?|py)$/.test(program);
   for (let i = 0; i < args.length; i++) {
     const a = unquote(args[i]!);
-    if (/^(?:-e|--eval|-p|--print|-c|-r)$/.test(a) && !(program === "node" && a === "-r")) return NETWORK_CODE.test(args.slice(i + 1).join(" ")) || runAsCode(ownTexts(args, ctx));
+    if (/^(?:-e|--eval|-p|--print|-c|-r)$/.test(a) && !(program === "node" && a === "-r")) return NETWORK_CODE.test(args.slice(i + 1).join(" ")) || runAsCode(ownTexts(args, ctx), ctx);
     if (py && a === "-m") return !PY_MODULES.has(unquote(args[i + 1] ?? "").toLowerCase());
     if (a === "--test") return false; // node's test runner over the project
-    if (a === "-") return ctx.texts.length ? runAsCode(fedTexts(raw, ctx)) : true; // code from stdin: unknown unless the line carries it
+    if (a === "-") return ctx.texts.length ? runAsCode(fedTexts(raw, ctx), ctx) : true; // code from stdin: unknown unless the line carries it
     if (a.startsWith("-")) {
       if (!a.includes("=") && (NODE_VALUE_FLAGS.has(a) || PY_VALUE_FLAGS.has(a))) i++;
       continue;
     }
     return scriptIsThirdParty(a, ctx);
   }
-  return runAsCode(fedTexts(raw, ctx)); // code it is given, or an interactive prompt
+  return runAsCode(fedTexts(raw, ctx), ctx); // code it is given, or an interactive prompt
 }
 
 /** Whether one simple command can bring third-party text. */
 function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
+  if (climbsOut(raw.join(" "), ctx)) return true;
   let words = raw.filter((w) => !isRedirect(w));
   // Leading assignments (`X=1 npm test`, `$r = Get-Content a`), wrappers and keywords do not run anything themselves.
   for (;;) {
@@ -455,15 +622,17 @@ function segmentIsThirdParty(raw: string[], ctx: Ctx): boolean {
   if (first === "\\;" || first === "+" || first === "{}") return false; // the end of find -exec, left on its own
   const program = programName(first);
   noteWrittenText(raw, ctx);
+  if (program === "cp") noteCopied(args, ctx);
   // A script named as the program: judged by its content.
   if (SCRIPT_EXT.test(unquote(first)) && (/[\\/]/.test(first) || first.startsWith("."))) return scriptIsThirdParty(first, ctx);
   if (/^(?:cd|chdir|pushd|set-location|sl|push-location)$/.test(program)) {
     const target = args.find((a) => !unquote(a).startsWith("-"));
-    if (target) {
-      ctx.cwd = path.resolve(ctx.cwd, unquote(target));
-      return thirdPartyPlace(ctx.cwd, ctx.o);
-    }
-    return false;
+    if (!target) return false;
+    const to = tempNamed(unquote(target));
+    if (ctx.namesTemp && /[$`]/.test(to)) ctx.temps.add(UNKNOWN);
+    ctx.cwd = path.resolve(ctx.cwd, to);
+    if (landing(ctx.cwd) === "temp") ctx.temps.add(ctx.cwd);
+    return thirdPartyPlace(ctx.cwd, ctx.o);
   }
   if (SHELLS.has(program)) {
     const shell: Shell = /^(?:powershell|pwsh)$/.test(program) ? "powershell" : program === "cmd" ? "cmd" : "bash";
@@ -678,8 +847,9 @@ function judge(command: string, outer: Ctx): boolean {
   // The text of a file being written is not a list of commands (E-1546). One that is never closed is judged as it stands.
   let split: SplitCommand = outer.shell === "cmd" ? { command, texts: [], quoted: [] } : splitCommand(command, ps);
   if (split.texts.some((t) => !t.closed)) split = { command, texts: [], quoted: split.quoted };
-  const ctx: Ctx = { ...outer, texts: split.texts };
   if (fetchesRemote(split.command) || namesThirdPartyPath(split.command)) return true;
+  const namesTemp = outer.namesTemp || /\bmktemp\b/.test(split.command) || [...split.command.matchAll(PATH_WORD)].some(([w]) => /[\\/]/.test(w) && landing(tempNamed(w)) === "temp");
+  const ctx: Ctx = { ...outer, texts: split.texts, namesTemp };
   if (split.texts.some((t) => !t.literal && ranInText(t.body, ps).some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 })))) return true;
   if (split.quoted.some((c) => segments(c).some((s) => segmentIsThirdParty(s, { ...ctx })))) return true;
   return segments(split.command).some((s) => segmentIsThirdParty(s, ctx));
@@ -692,5 +862,8 @@ function judge(command: string, outer: Ctx): boolean {
 export function commandIsThirdParty(command: string, cwd?: string, o: TrustOptions = {}): boolean {
   const dir = path.resolve(cwd ?? process.cwd());
   if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return true;
-  return judge(command, { cwd: dir, depth: 0, o, read: o.read ?? readSmall, shell: (o.platform ?? process.platform) === "win32" ? "powershell" : "bash", texts: [], written: new Map() });
+  return judge(command, {
+    cwd: dir, depth: 0, o, read: o.read ?? readSmall, shell: (o.platform ?? process.platform) === "win32" ? "powershell" : "bash",
+    texts: [], written: new Map(), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false,
+  });
 }

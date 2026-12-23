@@ -2,7 +2,7 @@
 // Off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor); the shell
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
-import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
+import { commandIsThirdParty, keepingScratch, thirdPartyIn, thirdPartyPlace, writingScratch } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { spawn } from "node:child_process";
@@ -55,7 +55,8 @@ export function runProcess(
     const windows = process.platform === "win32";
     // Its own process group off Windows, so a timeout can kill everything it started, not only the shell.
     const plan = fencedPlan(file, args); // on a fenced server the kernel keeps it from IMPEX's rules and keys (ADR-0091)
-    const child = spawn(plan.file, plan.args, { windowsHide: true, detached: !windows, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
+    // No input: nobody types here, and a program that waited for some stood still until the time limit (E-1580).
+    const child = spawn(plan.file, plan.args, { windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"], ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -221,13 +222,13 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: commandInput,
     async run({ command, cwd, timeout_s }, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(command, cwd, guarded, async () => {
+      return runGuarded(command, cwd, guarded, () => keepingScratch(command, cwd, ctx, async () => {
         const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
         const parts = [`exit code ${r.code}`];
         if (r.stdout.trim()) parts.push(r.stdout.trim());
         if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
         return { text: parts.join("\n"), failed: r.code !== 0 };
-      });
+      }, { platform }));
     },
   };
 
@@ -264,12 +265,14 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "consequential",
     riskFor: (i): Risk => (isInside(opts.workspace, i.path) && !isSensitivePath(i.path) ? "reversible" : "consequential"),
     input: writeInput,
-    async run({ path: p, content, append }) {
+    async run({ path: p, content, append }, ctx) {
       const file = path.resolve(p);
       const refusal = fileWriteRefusal(guarded, file);
       if (refusal) throw new Error(refusal);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeChecked(file, content, { append: Boolean(append) });
+      writingScratch(file, ctx, !append, () => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        writeChecked(file, content, { append: Boolean(append) });
+      });
       return `${append ? "Appended" : "Wrote"} ${content.length} characters to ${file}.`;
     },
   };
