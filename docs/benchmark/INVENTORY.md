@@ -76,7 +76,7 @@ not re-run here (shown with its date, and it may be stale); **C** = read from co
 | Long-term notes: add, correct, retire, forget, restart | **Verified** | B: 9 of 10 native memory cases pass (one phrasing gap, E-405) and `eval:adaptive` holds; L: `remember-and-recall`, `shopping-list` passed. |
 | Adaptive preferences and notes per request (ADR-0135) | **Verified (offline)** | B: `eval:adaptive` all ceilings hold. Whether a real model follows the style is not measured. |
 | Separation of working, conversation, personal, project, procedural, operational memory | **Partial** | Notes, saved sessions, lessons, skills and task journals exist as separate stores; no explicit project memory, no expiry, no per-note sensitivity beyond `private`. |
-| Memory inspection, correction, deletion, export | **Partial** | List, correct, forget exist; export of the owner's notes does not (E-418). |
+| Memory inspection, correction, deletion, export | **Untested (live)** | List, correct, forget; export since ADR-0212 (`memory_export`, `GET /v1/memory/export`, private notes marked; E-418 closed 2026-12-23). |
 | Procedural memory / skills | **Partial** | 31 seeded skills and 8 playbooks, but only seeded when `IMPEX_SELF_IMPROVE=on` (default off) and skills are not re-validated before reuse. |
 
 ## Scheduling, goals, long-running work

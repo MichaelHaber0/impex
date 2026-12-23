@@ -34,4 +34,4 @@ subagent, 2026-12-13) found 2 ways the closure rule could close an unfinished se
 - No tool opens a generated page in a real browser (the workspace browser reaches https addresses only; `localPorts` in the egress
   policy has no caller). The note says so (E-490). Adding a preview tool is the tools thread's registry, not this change.
 - `eval:planning` scenarios are scripted models over the real loop; nothing here ran against a live model.
-- The older business-document playbook (ADR-0101) still asks for a `.docx` on words like "invoices"; it was left alone (E-491).
+- The older business-document playbook (ADR-0101) still asks for a `.docx` on words like "invoices"; it was left alone here (E-491, fixed 2026-12-23: words that ask for a spreadsheet or slides no longer need a Word file).

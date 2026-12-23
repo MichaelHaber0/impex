@@ -24,6 +24,9 @@ Older bug lists: `docs/archive/BUGS-2026-12-01.md`, `docs/archive/FOLLOW-UPS-202
 - Every fix needs a regression test that failed before it (name it in Status or Acceptance criteria). The verifier re-runs the test
   with the fix reverted in a throwaway copy and records the result; only then the row is `verified`.
 - A verifier adds rows for its own findings on its own branch (the table is the shared backlog); Claude updates Status as work moves.
+- A row travels in the pull request of its fix. So on `main`, "fixed in draft PR", "fixed on the branch" or "fixing (draft PR ...)" means the
+  fix is merged (checked for every pull request and branch named here on 2026-12-23), and "not deployed" is as of its writing:
+  `STATUS.md` says what runs where.
 - Keep a row under 400 characters: one sentence of finding, the evidence that locates it, the acceptance test. Detail goes in
   the PR or an audit report (`docs/audit/`). Every row has the eight columns above: the executive controller counts open
   findings by them (`src/executive/documents.ts`).
