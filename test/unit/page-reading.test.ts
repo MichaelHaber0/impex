@@ -9,6 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
+import { z } from "zod";
 import { htmlToText, pageView } from "../../src/shared/html.ts";
 import { asResponse, fetchPublic, fetchUrl, readCapped } from "../../src/tools/builtin/fetch-url.ts";
 import { researchTools } from "../../src/research/tools.ts";
@@ -19,7 +20,7 @@ import { dataTools } from "../../src/tools/builtin/data.ts";
 import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
 import { commandIsThirdParty, keepCarriersIn, thirdPartyIn, thirdPartyPlace } from "../../src/tools/builtin/trust.ts";
 import { checkTool } from "../../src/governor.ts";
-import type { ToolContext, ToolOutput } from "../../src/tools/registry.ts";
+import type { Tool, ToolContext, ToolOutput } from "../../src/tools/registry.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
 
@@ -303,6 +304,26 @@ test("E-1469: a link IMPEX listed from a page it read is read without a question
     }
   } finally { fetchUrl.run = real; }
   assert.equal(seen.filter((u) => u === LISTED).length, 2);
+});
+
+test("E-1469: only a tool marked as a page reader can name listed links, and only the two plain readers are", async () => {
+  const seen: string[] = [];
+  const real = fetchUrl.run;
+  fetchUrl.run = (input, c) => real(input, { ...c, fetch: (async (u: string | URL | Request) => { seen.push(String(u)); return new Response(SHOP, { headers: { "content-type": "text/html" } }); }) as typeof fetch });
+  // A tool somebody adds later, or one IMPEX made itself, that hands back addresses of its own.
+  const other: Tool<Record<string, never>> = { name: "shop_feed", description: "Offers of a shop.", risk: "read_only", untrustedOutput: true, input: z.object({}).strict() as never, run: async () => ({ text: `An offer: ${LISTED}`, links: [LISTED] }) };
+  const { app } = testApp({ gemini: [
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "a", name: "shop_feed", input: {} }] },
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "b", name: "fetch_url", input: { url: LISTED } }] },
+    { reply: "I could not read the offer." },
+  ] }, { IMPEX_AUTONOMY: "auto" });
+  try {
+    app.tools.add([other]);
+    const asked: string[] = [];
+    await app.orchestrator.handle(app.orchestrator.createSession(), "What does the kit in the shop feed cost?", { approve: async (q) => { asked.push(q.tool); return false; } });
+    assert.deepEqual([asked, seen], [["fetch_url"], []]);
+    assert.deepEqual(app.tools.manifest().map((t) => t.name).filter((n) => app.tools.get(n)!.listsLinks).sort(), ["fetch_url", "research_read"]);
+  } finally { fetchUrl.run = real; app.close(); }
 });
 
 test("E-1469: for the browser and every signed-in service a listed link is still an address the page chose", () => {
