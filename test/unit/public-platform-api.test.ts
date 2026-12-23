@@ -91,7 +91,7 @@ test("one account cannot read, write or delete another's conversations, memory o
   const a = await register("a@example.test");
   const b = await register("b@example.test");
   const conv = (await post("/api/conversations/create", { title: "A private" }, a)).body;
-  await post("/api/say", { conversation: conv.id, text: "A's secret is 4242" }, a);
+  await post("/api/say", { conversation: conv.id, text: "A's secret is Ostrander" }, a);
   const mem = (await post("/api/memory/add", { layer: "fact", text: "A-only fact" }, a)).body;
   const task = (await post("/api/tasks/start", { conversation: conv.id, text: "background" }, a)).body;
   assert.deepEqual((await post("/api/messages", { id: conv.id }, b)).body, []);
@@ -102,7 +102,7 @@ test("one account cannot read, write or delete another's conversations, memory o
   assert.equal((await post("/api/tasks/cancel", { id: task.id }, b)).body.ok, false);
   assert.equal((await post("/api/tasks/start", { conversation: conv.id, text: "x" }, b)).status, 404);
   const exported = JSON.stringify((await post("/api/export", {}, b)).body);
-  assert.doesNotMatch(exported, /4242|A-only|A private/);
+  assert.doesNotMatch(exported, /Ostrander|A-only|A private/); // a word: a bare number can turn up in a timestamp or an id (E-1556)
   assert.equal((await post("/api/messages", { id: conv.id })).status, 401); // no session
 });
 

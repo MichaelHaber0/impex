@@ -17,12 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-23: IMPEX on the PC starts and stays up by itself (Claude Code, branch claude/project-thread-t0uwg2, draft PR; ADR-0381, E-1550..E-1555)
+## 2026-12-23: IMPEX on the PC starts and stays up by itself (Claude Code, branch claude/project-thread-t0uwg2, draft PR; ADR-0381, E-1550..E-1556)
 - Why: on 2026-12-22 the owner's PC was without IMPEX twice, without a word. One cause is proven: Windows gave the killed IMPEX's process number to another program, so every start answered "already running"; two such refusals then made self-heal put the old code back over the update.
 - Changed: `src/shared/running.ts` (a number counts only with its start time: lock, data move, task journal, restart helper, watchdog), `src/self/guard.ts` (what counts against the code), `src/cli/last-words.ts` + `boot.ts` (a log line for every end), `src/desktop/electron/{keeper,main}.cjs` (starts IMPEX again, says why, one notification), `src/setup/{autostart,chores}.ts` + `doctor --fix` (switched off in Task Manager).
-- Verified: CHECKLINE Real Electron window and a real IMPEX in a Linux container: nine cases, table in the ADR.
+- Verified: CHECKLINE Real Electron window and a real IMPEX in a Linux container: eight cases, table in the ADR.
+- A security check was red once without a leak (E-1556): it searched for "4242" and the clock held it. Search for a word, never a bare number.
 - Not verified: the owner's PC (notification, output file, tray). What ended IMPEX at 18:50Z is likely the remote session's shell, not proven.
-- Open: after the deploy, kill IMPEX once on the PC, see it come back, read `%APPDATA%\IMPEX\impex-output.log`. To stop IMPEX there, quit its window first. Free in the block: E-1556..E-1559, ADR 0382.
+- Open: after the deploy, kill IMPEX once on the PC, see it come back, read `%APPDATA%\IMPEX\impex-output.log`. To stop IMPEX there, quit its window first. Free in the block: E-1557..E-1559, ADR 0382.
 
 ## 2026-12-22: deploys #10 to #15, on the owner's word each time (Claude Code, deploy thread, branch claude/project-thread-t0uwg2)
 - Server, owner's agent only; way back `rollback.sh` in the named backup folder: #10 (12-21 21:17Z) c066d57 `pre-main-c066d57-20261221T211711Z`; #11 (04:45Z) c52ee8c `pre-main-c52ee8c-20261222T044430Z`, which also puts back `.env` and the Caddyfile; #12 (05:50Z) ae90e1d `pre-main-ae90e1d-20261222T054922Z`; #13 (06:35Z) 42dfe75 `pre-main-42dfe751-20261222T063520Z`; #14 (13:01Z) 5889026 `pre-main-58890260-20261222T130112Z`; #15 (23:09Z) 04699b3 `pre-main-04699b35-20261222T230928Z`.

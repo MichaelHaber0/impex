@@ -30,6 +30,7 @@ that it starts with Windows although its shortcut had been switched off in Task 
    IMPEX when it is not there and starts it again when it ended: after 2, 5, 15 and 30 seconds, then every minute. It never starts a second one
    beside a busy one, waits while the restart helper works, and gives an IMPEX that was asked to stop a minute, for whoever asked to bring it
    back. The waiting page says why the last start failed. At the third failure in a row the owner gets one Windows notification.
+   An IMPEX that the window or the restart helper started never opens or raises a window itself.
 5. **What a start prints is kept**: `impex-output.log` in the window app's own folder (`%APPDATA%\IMPEX`), at most about 256 KB. Not in `data/`:
    that folder may be moved while IMPEX starts.
 6. **Switched off is said (E-1555).** The Startup folder and Task Manager's flag are read together. The status page's button (or
@@ -51,6 +52,7 @@ A Windows service was rejected: it needs administrator rights, and a service has
 ## Limits
 - Not run on the owner's PC before the merge: the notification, the output file there and the tray. The Windows check runs the unit tests,
   among them the real start times and the real Startup folder and registry of a throwaway machine.
+- When Windows shuts down, the window stops starting IMPEX. That event exists on Windows only and was not tried.
 - Nothing keeps the window itself running. After "Quit the app" a stop stays a stop, and with Start with Windows off a reboot ends both.
 - An IMPEX that hangs without ending is not restarted: it may be busy with work that must not be cut off.
 - A chat page that is open stays open, with what was typed in it, and says only that IMPEX is not running; the reason comes with the
