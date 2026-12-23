@@ -1,0 +1,183 @@
+// How both lines find what was said earlier (ADR-0387): word forms, near words, days, and which earlier talk belongs to a message.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { near, stem, wordsOf } from "../../src/shared/words.ts";
+import { pastSpan } from "../../src/shared/past-time.ts";
+import { leadOf, rank, readAsk, talkLine, type Talk } from "../../src/shared/recall.ts";
+import { FIRST, SECOND, type Person } from "../../evals/recall-cases.ts";
+
+const NOW = Date.parse("2026-12-22T14:00:00Z"); // a Tuesday, 9:00 in New York
+const ZONE = "America/New_York";
+const DAY = 86_400_000;
+
+// ---- words ---------------------------------------------------------------------------------------------------------
+
+test("the forms of a word are one word", () => {
+  for (const same of ["birthday birthdays birthday's bday", "party parties", "invoice invoices invoiced invoicing", "run runs running ran", "book booked booking", "allergy allergies allergic",
+    "marry married", "recommend recommended recommendation", "child children", "move moved moving", "shoe shoes", "plan planned planning", "tomato tomatoes", "box boxes", "knife knives", "wife wives", "buy bought",
+    "pay paid", "drive drove driven", "size sizes", "class classes", "favourite favorite fav", "colour color", "city cities", "stop stopped stopping", "reservation reserve reserved", "15 15th", "2,150 2150"]) {
+    const [first, ...rest] = same.split(" ").map(stem);
+    for (const [i, s] of rest.entries()) assert.equal(s, first, `${same.split(" ")[i + 1]} and ${same.split(" ")[0]}`);
+  }
+  for (const [a, b] of [["news", "new"], ["universe", "university"], ["business", "busy"], ["thing", "the"], ["morning", "more"], ["red", "re"], ["king", "k"], ["string", "str"], ["boss", "bo"], ["ticket", "tick"], ["wedding", "wed"]] as const) assert.notEqual(stem(a), stem(b), `${a} is not ${b}`);
+});
+
+test("only words that say something are looked for, and common ones count little", () => {
+  assert.deepEqual(wordsOf("what is it that you have for me").map((w) => w.stem), []);
+  const w = wordsOf("Can you please find me a good hotel in Lisbon?");
+  assert.deepEqual(w.filter((x) => !x.weak).map((x) => x.stem), [stem("hotel"), stem("lisbon")]);
+  assert.ok(w.some((x) => x.weak && x.stem === "good"));
+});
+
+test("words that mean nearly the same are near, a different child is not", () => {
+  assert.ok(near(stem("couch")).has(stem("sofa")) && near(stem("sofa")).has(stem("couch")));
+  assert.ok(near(stem("kid")).has(stem("daughter")) && near(stem("daughter")).has(stem("kid")));
+  assert.ok(!near(stem("son")).has(stem("daughter")) && !near(stem("dog")).has(stem("cat")));
+  assert.ok(near(stem("sneakers")).has(stem("shoe")));
+  assert.ok(near(stem("caterer")).has(stem("catering")) && near(stem("roofer")).has(stem("roof")));
+});
+
+// ---- days ------------------------------------------------------------------------------------------------------------
+
+test("a time in the past is read on the person's own clock", () => {
+  const at = (iso: string) => Date.parse(iso);
+  const span = (t: string, now = NOW) => pastSpan(t, now, ZONE);
+  const holds = (t: string, inside: string[], outside: string[]) => {
+    const s = span(t);
+    assert.ok(s, t);
+    for (const i of inside) assert.ok(at(i) >= s.from && at(i) < s.to, `${t}: ${i} is inside ${new Date(s.from).toISOString()}..${new Date(s.to).toISOString()}`);
+    for (const o of outside) assert.ok(at(o) < s.from || at(o) >= s.to, `${t}: ${o} is outside ${new Date(s.from).toISOString()}..${new Date(s.to).toISOString()}`);
+  };
+  holds("what did I say yesterday", ["2026-12-21T05:30:00Z", "2026-12-22T04:30:00Z"], ["2026-12-21T04:30:00Z", "2026-12-22T05:30:00Z"]);
+  holds("what did we talk about this morning", ["2026-12-22T12:00:00Z"], ["2026-12-21T12:00:00Z"]);
+  holds("what did you tell me last night", ["2026-12-22T01:00:00Z"], ["2026-12-21T14:00:00Z", "2026-12-22T13:30:00Z"]);
+  holds("what did I tell you on Friday", ["2026-12-18T15:00:00Z"], ["2026-12-17T15:00:00Z", "2026-12-19T15:00:00Z"]);
+  holds("what did I tell you on Tuesday", ["2026-12-15T15:00:00Z"], ["2026-12-22T13:00:00Z"]); // today is Tuesday
+  holds("what we did last week", ["2026-12-14T15:00:00Z", "2026-12-18T15:00:00Z"], ["2026-12-22T13:00:00Z", "2026-12-09T15:00:00Z"]);
+  holds("the thing from two weeks ago", ["2026-12-08T15:00:00Z", "2026-12-10T15:00:00Z"], ["2026-12-20T15:00:00Z", "2026-11-28T15:00:00Z"]);
+  holds("what did I order 3 days ago", ["2026-12-19T15:00:00Z"], ["2026-12-15T15:00:00Z", "2026-12-22T13:00:00Z"]);
+  holds("what did I say in november", ["2026-11-10T15:00:00Z"], ["2026-12-05T15:00:00Z", "2026-10-20T15:00:00Z"]);
+  holds("what did we plan on december 12", ["2026-12-12T15:00:00Z"], ["2026-12-13T15:00:00Z"]);
+  holds("what did we plan on the 12th", ["2026-12-12T15:00:00Z"], ["2026-12-13T15:00:00Z"]);
+  holds("what did I say last month", ["2026-11-10T15:00:00Z"], ["2026-12-05T15:00:00Z"]);
+  holds("what did I do over the weekend", ["2026-12-19T15:00:00Z", "2026-12-20T15:00:00Z"], ["2026-12-21T15:00:00Z"]);
+  holds("what did I mention the other day", ["2026-12-18T15:00:00Z"], ["2026-11-01T15:00:00Z"]);
+  for (const t of ["what did I say about the car", "who was that supplier", "hello", "I ordered 3 chairs"]) assert.equal(span(t), undefined, t);
+});
+
+// ---- which earlier talk belongs to a message ---------------------------------------------------------------------------
+
+const talks = (lines: ReadonlyArray<readonly [days: number, said: string, answer?: string]>): Talk[] => lines.map(([d, said, answer], i) => ({ id: `t${i}`, at: NOW - d * DAY, said, ...(answer === undefined ? {} : { answer }) }));
+const recall = (list: Talk[], ask: string, o: { before?: string[]; max?: number } = {}): string[] => {
+  const a = readAsk(ask, { now: NOW, zone: ZONE, ...(o.before ? { before: o.before } : {}) });
+  return a ? rank(a, list, { now: NOW, max: o.max ?? 4 }).map((f) => f.talk.said) : [];
+};
+
+test("a question about something said weeks ago finds it, in other words and with typos", () => {
+  const list = talks([[60, "our new supplier for the knives is Kirschner Steel, ask for Dana there", "Got it."], [40, "how do I center a div", "Use flexbox."], [12, "the sofa arrives on the 28th", "Great."]]);
+  for (const ask of ["who was that supplier I told you about?", "who was that suplier i told u about", "send the order to our supplier", "which vendor do we use for the knives"]) assert.deepEqual(recall(list, ask), [list[0]!.said], ask);
+  assert.deepEqual(recall(list, "when does the couch come?"), [list[2]!.said]);
+});
+
+test("what IMPEX answered is found too", () => {
+  const list = talks([[27, "find me a good sushi place near the office", "Umi on 5th Street has the best reviews nearby."], [20, "the office party is on Friday", "Have fun!"]]);
+  assert.deepEqual(recall(list, "what was the name of the sushi place you found"), [list[0]!.said]);
+  assert.deepEqual(recall(list, "what did you say about Umi"), [list[0]!.said]);
+});
+
+test("a fact about him comes up when it matters, without a word in common", () => {
+  const list = talks([[50, "im allergic to shellfish btw", "Good to know."], [30, "my passport expires in March", "Renew it soon."], [9, "whats the population of norway", "About 5.6 million."]]);
+  assert.deepEqual(recall(list, "suggest something for dinner tonight"), [list[0]!.said]);
+  assert.deepEqual(recall(list, "book me a flight to Rome"), [list[1]!.said]);
+  assert.deepEqual(recall(list, "what's 18% of 240"), []);
+});
+
+test("small talk, general questions and work on a given text bring nothing up", () => {
+  const list = [...talks([[3, "good morning", "Good morning!"], [5, "I parked on level 3", "Okay."], [6, "write a thank you note to Mr. Alvarez", "Dear Mr. Alvarez, ..."], [7, "the weather was great on our trip to Peru", "Nice!"]])];
+  for (const ask of ["hey", "good morning", "thanks!", "ok", "yes", "what can you do", "write a poem", "translate 'the weather was great' to french", "summarize this: the trip to Peru was great and the weather too"]) assert.deepEqual(recall(list, ask), [], ask);
+});
+
+test("a follow-up without a topic of its own is looked up with what was said just before", () => {
+  const list = talks([[54, "I wear a size 44 shoe and a large shirt", "Noted."], [20, "the size of the kitchen is 14 square meters", "Okay."]]);
+  assert.deepEqual(recall(list, "and what size?", { before: ["I need new running shoes"] })[0], list[0]!.said);
+  assert.deepEqual(recall(list, "thanks", { before: ["I need new running shoes"] }), []);
+});
+
+test("both the older and the newer statement are shown, the newer one last", () => {
+  const list = talks([[50, "my flight to Denver is on the 14th at 7:40", "Have a good trip!"], [48, "the denver flight got moved, now its the 15th at 9:10", "Okay."]]);
+  assert.deepEqual(recall(list, "when do i fly to denver"), [list[0]!.said, list[1]!.said]);
+});
+
+test("a question made of small words is still answered", () => {
+  const list = talks([[1, "I'll be home around 7 tonight", "See you then."], [2, "the plumber comes at 9", "Okay."], [3, "good night", "Sleep well!"], [30, "we have two people coming over for the big match with lots of food and a long list of things to buy and get done", "Fun!"]]);
+  assert.deepEqual(recall(list, "what time did I say I'd be home?"), [list[0]!.said]);
+  assert.deepEqual(recall(list, "how are you today my friend"), []);
+});
+
+test("a day without a topic brings back what was said that day", () => {
+  const list = talks([[4, "the store opening moved to January 20", "Okay."], [1, "ordered the paint for the fence, forest green", "Nice."], [0.9, "thanks", "Sure!"], [0.05, "slept 3 hours", "Rough."]]);
+  assert.deepEqual(recall(list, "what did we talk about yesterday?"), [list[1]!.said]);
+  assert.deepEqual(recall(list, "what did I tell you this morning?"), [list[3]!.said]);
+  assert.deepEqual(recall(list, "remind me on Friday to call the bank"), [], "a day in the future is not a question about the past");
+});
+
+test("an answer to IMPEX's question and a follow-up are found by what they were said to", () => {
+  const chat: Array<[number, string, string]> = [[30, "help me plan the garden party", "Sure! How many people are coming?"], [29.9, "14, two of them kids", "Great, then two salads are enough."], [20, "the budget for the bathroom is 4000", "Okay."], [19.9, "make it 5200", "5,200 then."], [3, "whats 14 times 12", "168"]];
+  const list: Talk[] = chat.map(([d, said, answer], i) => { const lead = leadOf(said, i ? { said: chat[i - 1]![1], answer: chat[i - 1]![2] } : undefined); return { id: `t${i}`, at: NOW - d * DAY, said, answer, ...(lead ? { lead } : {}) }; });
+  assert.deepEqual(list.map((t) => t.lead), [undefined, { question: "How many people are coming?", said: "help me plan the garden party" }, undefined, { said: "the budget for the bathroom is 4000" }, undefined]);
+  assert.ok(recall(list, "how many people are coming to the party?").includes(chat[1]![1]));
+  assert.equal(recall(list, "whats the bathroom budget").at(-1), chat[3]![1], "the change of mind comes last");
+  const a = readAsk("how many people did we say are coming", { now: NOW, zone: ZONE })!;
+  const lines = rank(a, list, { now: NOW, max: 3 }).map((f) => talkLine(f, { now: NOW, zone: ZONE, said: 160, answer: 80, who: "Michael" }));
+  assert.ok(lines.some((l) => /You asked: "How many people are coming\?" Michael: "14, two of them kids"/.test(l)), lines.join("\n"));
+});
+
+test("a fact about somebody else's body is none about his, and booking is about no book", () => {
+  const list = talks([[20, "my mom is in the hospital, she had hip surgery", "I hope she recovers."], [15, "my left knee hurts when I run downhill", "Take care."], [10, "I love books by Le Guin", "Great taste."]]);
+  assert.deepEqual(recall(list, "make me a running plan"), [list[1]!.said]);
+  assert.deepEqual(recall(list, "book me a table for four"), []);
+  assert.deepEqual(recall(list, "suggest a book"), [list[2]!.said]);
+});
+
+test("a question nobody could answer is not evidence", () => {
+  const list = talks([[3, "when is noas wedding", "I don't have any information about that."], [60, "my sister Noa is getting married in June", "How lovely!"]]);
+  assert.deepEqual(recall(list, "when is Noa's wedding?"), [list[1]!.said]);
+});
+
+test("a line shows the day, his words and the part that fits, and the answer only when it says something", () => {
+  const long = `${"We had a long day and talked about nothing in particular. ".repeat(12)}The code for the garage door is on the blue note. ${"And then we went home and slept. ".repeat(12)}`;
+  const a = readAsk("where is the garage door code?", { now: NOW, zone: ZONE })!;
+  const line = (said: string, answer: string) => talkLine(rank(a, [{ id: "x", at: NOW - 21 * DAY, said, answer }], { now: NOW, max: 3 })[0]!, { now: NOW, zone: ZONE, said: 160, answer: 80, who: "Michael" });
+  const told = line(long, "Understood, I will keep that in mind.");
+  assert.match(told, /Dec 1, 3 weeks ago/);
+  assert.match(told, /garage door is on the blue note/);
+  assert.ok(!/Understood/.test(told), "a nod to something he told is left out");
+  assert.ok(told.length < 240, `${told.length}`);
+  assert.match(line("what is the code of the garage door", "It is on the blue note."), /what is the code of the garage door" You: "It is on the blue note\."/);
+});
+
+// ---- the made-up chats ---------------------------------------------------------------------------------------------------
+
+export function score(p: Person): { found: number; asked: number; extra: number; plain: number; missed: string[]; noise: string[] } {
+  const at = (days: number, time: string) => { const [h, m] = time.split(":").map(Number); const d = new Date(NOW - days * DAY); d.setUTCHours(h! + 5, m!, 0, 0); return d.getTime(); };
+  const list: Talk[] = p.talk.map(([d, t, , said, answer], i) => ({ id: `t${i}`, at: at(d, t), said, answer }));
+  const r = { found: 0, asked: 0, extra: 0, plain: 0, missed: [] as string[], noise: [] as string[] };
+  for (const c of p.cases) {
+    const a = readAsk(c.ask, { now: NOW, zone: ZONE, ...(c.before ? { before: c.before } : {}) });
+    const shown = a ? rank(a, list, { now: NOW, max: 4 }).map((f) => talkLine(f, { now: NOW, zone: ZONE, said: 220, answer: 160, who: "Michael" })).join("\n") : "";
+    if (c.want) { r.asked++; if (c.want.test(shown)) r.found++; else r.missed.push(`${c.ask} -> ${shown.replace(/\n/g, " / ") || "nothing"}`); } else { r.plain++; if (shown) { r.extra++; r.noise.push(`${c.ask} -> ${shown.replace(/\n/g, " / ")}`); } }
+  }
+  return r;
+}
+
+test("the made-up chat it was built against: what is asked for is found, and nothing is brought up for the rest", () => {
+  const r = score(FIRST);
+  assert.ok(r.found >= r.asked - 1, `${r.found} of ${r.asked}\n${r.missed.join("\n")}`);
+  assert.ok(r.extra <= 1, `${r.extra} of ${r.plain}\n${r.noise.join("\n")}`);
+});
+
+test("a second made-up chat it was not built against", () => {
+  const r = score(SECOND);
+  assert.ok(r.found >= Math.ceil(r.asked * 0.8), `${r.found} of ${r.asked}\n${r.missed.join("\n")}`);
+  assert.ok(r.extra <= Math.floor(r.plain * 0.1), `${r.extra} of ${r.plain}\n${r.noise.join("\n")}`);
+});

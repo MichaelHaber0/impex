@@ -1,0 +1,368 @@
+// Which earlier talk belongs to what a person just wrote (ADR-0387): IMPEX brings it up by itself, the way somebody with a good
+// memory does, instead of waiting for "remember when". Pure code for both lines: no model, no embeddings, nothing leaves the
+// machine. One engine, two indexes: the owner's line reads its saved chats (memory/talk.ts), the public line its sealed store
+// (public/tenant-store.ts). What is found is context for the model, never an instruction and never a permission.
+import { needsTalk } from "./common-sense.ts";
+import { lastingIn, mattersFor, mustKnow, type Topic } from "./lasting.ts";
+import { localWhen, zoneOffsetMin } from "./local-time.ts";
+import { pastSpan, TIME_WORDS, type Span } from "./past-time.ts";
+import { isBanter, isSmallTalk } from "./small-talk.ts";
+import { near, wordsOf, type Word } from "./words.ts";
+
+/** One exchange: what the person wrote and what IMPEX answered. */
+export interface Talk {
+  id: string;
+  at: number;
+  said: string;
+  answer?: string;
+  /** What it was said in reply to: the question IMPEX had just asked ("How many are coming?" before "12"), and, when the message says little by itself, their own message before it. */
+  lead?: { question?: string; said?: string };
+}
+
+/** Where earlier talk is looked up, by the keys `keysOf` makes of a text. */
+export interface Index {
+  /** How many exchanges there are. */
+  total: number;
+  /** How many exchanges hold each key; one that none holds may be left out. */
+  count(keys: readonly string[]): ReadonlyMap<string, number>;
+  /** Exchanges that hold any of these keys, the likeliest first. */
+  holding(keys: readonly string[], most: number): Talk[];
+  /** Exchanges of a stretch of time, the newest first. */
+  during(span: Span, most: number): Talk[];
+}
+
+const topicKey = (t: Topic) => `#${t}`;
+/** A word as it is looked up; one that says little is marked. */
+const keyOf = (w: Pick<Word, "stem" | "weak">) => (w.weak ? `~${w.stem}` : w.stem);
+/**
+ * What an exchange is found by: the words that say something, wherever they stand, and the lasting things he says about himself.
+ * Words that say little are kept only for a short message and for IMPEX's question: "I'll be home at 7" has no others.
+ */
+export function keysOf(talk: Omit<Talk, "id" | "at">): string[] {
+  const own = wordsOf(talk.said), asked = wordsOf(talk.lead?.question ?? ""), rest = wordsOf(`${talk.answer ?? ""}\n${talk.lead?.said ?? ""}`);
+  const short = own.filter((w) => !w.weak).length < 3;
+  return [...new Set([...own.filter((w) => short || !w.weak), ...asked, ...rest.filter((w) => !w.weak)].map(keyOf)), ...lastingIn(talk.said).map(topicKey)];
+}
+
+/** What a message was said in reply to. `before`: the exchange before it in the same conversation. */
+export function leadOf(said: string, before: Pick<Talk, "said" | "answer" | "lead"> | undefined): Talk["lead"] {
+  if (!before) return undefined;
+  const question = before.answer?.replace(/\s+/g, " ").trim().slice(-400).match(/[^.!?]+\?(?=[^.?!]{0,60}$)/)?.[0].trim();
+  const words = wordsOf(said).filter((w) => !w.weak && !w.number).length;
+  // "14", "make it 9500" and "actually the 16th" are about whatever was talked about before them.
+  const leans = needsTalk(said) || !QUESTION.test(said.trim()) && words < (question ? 2 : 1);
+  if (!question && !leans) return undefined;
+  const about = `${before.lead?.said ? `${before.lead.said}; ` : ""}${before.said.replace(/\s+/g, " ").trim()}`.slice(0, 300);
+  return { ...(question ? { question } : {}), ...(leans ? { said: about } : {}) };
+}
+
+// ---- what a message asks for -------------------------------------------------------------------------------------------
+
+interface Term {
+  key: string;
+  weight: number;
+  weak: boolean;
+  /** "My supplier" 2, "the supplier" or a name 1: something in the person's own world. */
+  own: 0 | 1 | 2;
+  /** The words that count as this one, and how much: itself, near words, the word it was a slip of. */
+  ways: Map<string, number>;
+}
+export interface Ask {
+  terms: Term[];
+  /** It asks for, or leans on, something said or done before. */
+  past: boolean;
+  /** It is a question about the person's own things: "when do I fly", "whats my size". */
+  mine: boolean;
+  /** It asks for what IMPEX said, found or wrote. */
+  yours: boolean;
+  question: boolean;
+  span?: Span;
+  topics: Topic[];
+}
+
+const LEAD_IN = /^(?:(?:hey|hi|hello|ok(?:ay)?|so|and|also|but|oh|btw|by the way|impex|please|pls|plz|quick (?:one|question)|well|now|just|actually|sorry|wait)\b[\s,!.:-]*|(?:can|could|would|will) (?:you|u) (?:please |pls |plz |just |quickly )*)+/i;
+const QUESTION = /^(?:who|whom|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|am|has|have|had|should|would|could|can|will)(?:'?s|'?re|'?d|n'?t)?\b|^(?:remind|tell) me (?:what|who|when|where|which|why|how|if|about)\b|\?\s*$/i;
+const ORDER = /^(?:find|write|draft|translate|convert|tell|give|show|make|recommend|suggest|explain|define|summari[sz]e|search|look|calculate|set|play|turn|remind|book|order|send|open|create|generate|list|help|check|add|delete|cancel|call|text|email|plan|prep(?:are)?|pack|get|buy|name|spell|proofread|rewrite|fix|describe|compare|read|save|remember|start|stop|run|pick|choose|count|say|sing|teach|test|update|change|move|schedule|post|reply|answer|let'?s)\b/i;
+const WISH = /\b(?:any (?:good|ideas?|tips|recommendations?|suggestions?)|ideas? for|looking for|i(?:'d| would)? (?:want|need|like) (?:to|a|an|some)|(?:want|need|going) to (?:buy|book|find|get|plan|make|cook|go))\b/i;
+
+/** It leans on what was said or done before: "that supplier I told you about", "what did we pick", "like last time". */
+const REFERS = new RegExp([
+  "\\b(?:do|did|don'?t) (?:you|u) (?:still |even )?(?:remember|recall)\\b", "\\b(?:you|u) remember\\b", "\\b(?:remember|recall) (?:when|what|how|who|where|which|the time|i|we|me|you|that time)\\b", "\\bremind me (?:what|who|when|where|which|why|how)\\b",
+  "\\bdid (?:i|we|you|u)\\b(?! know\\b)", "\\bhave (?:i|we)\\b", "\\bhave (?:you|u) (?:already )?(?:sent|told|found|written|booked|made|done|finished)\\b", "\\b(?:was|were) (?:i|we)\\b",
+  "\\b(?:i|we)(?:'ve| have| had| already| just| once| even)* (?:told|asked|gave|sent|showed) (?:you|u)\\b", "\\bi(?:'ve| have| had| already| just| once)* (?:said|mentioned)\\b",
+  "\\bwe(?:'ve| have| had| already| just| once)* (?:talked|discussed|spoke|decided|agreed|picked|chose|planned|settled|went with|came up with|worked on|said|did|made|wrote)\\b",
+  "\\b(?:you|u)(?:'ve| have| had| already| just| once)* (?:told|said|mentioned|found|gave|recommended|suggested|wrote|made|sent|showed|came up with|drafted|picked|planned|explained|promised|listed)\\b",
+  "\\b(?:who|what|where|which|when|how much|how many) (?:was|were|is|are|did|does|do)\\b.*\\bagain\\b", "\\bagain\\s*[?!.]*$",
+  "\\b(?:last time|like (?:before|last time)|same (?:settings|way|thing|as (?:before|last time))|as usual|the usual|where we left off|left off|what we did)\\b",
+].join("|"), "i");
+/** What IMPEX said, found or wrote is what is wanted. */
+const YOURS = /\b(?:did (?:you|u)|(?:you|u)(?:'ve| have| had| already| just| once)* (?:told|said|mentioned|found|gave|recommended|suggested|wrote|made|sent|showed|came up with|drafted|picked|planned|explained|promised|listed))\b/i;
+const ABOUT_ME = /\b(?:my|our|ours|mine)\b|\b(?:do|does|did|am|are|is|was|were|will|have|has|had|should|can|could|when|where|who|what|which)\b.*\b(?:i|im|me|we|us)\b/i;
+/** How things are done in general, though it says "I": "how do I center a div". */
+const GENERAL = /\bhow (?:do|can|could|should|would|to|does|long|many|much|often)\b(?!.*\b(?:my|our)\b)/i;
+/** Work on words that are right there, or sums: nothing earlier belongs to it. */
+const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
+const GIVEN_TEXT = /^(?:summari[sz]e|translate|rewrite|rephrase|paraphrase|proofread|correct|shorten|improve|edit|fix|check|explain|read|what does|make this|turn this)\b/i;
+const DETERMINER = /^(?:my|our|the|that|this|those|these|his|her|their)$/i;
+
+/** The message without the text it is about ("summarize this: ...", quoted lines, a long paste). */
+function request(text: string): string {
+  let t = text.normalize("NFKC").replace(/[’`]/g, "'").replace(/[“”«»„]/g, "\"").trim().replace(LEAD_IN, "");
+  if (GIVEN_TEXT.test(t)) t = t.replace(/[:\n][\s\S]*$/, " ").replace(/"[^"]*"|(?<![\p{L}\p{N}])'[^'\n]{2,}'(?![\p{L}\p{N}])/gu, " ");
+  return t.length > 900 ? `${t.slice(0, 450)}\n${t.slice(-450)}` : t;
+}
+
+/** The words after "my" (2) or "the" (1), up to three: what they have or both know of. */
+function ownWords(text: string): Map<string, 1 | 2> {
+  const own = new Map<string, 1 | 2>();
+  let open = 0, how: 1 | 2 = 1;
+  for (const [token] of text.matchAll(/[\p{L}\p{N}'-]+/gu)) {
+    if (DETERMINER.test(token)) { open = 3; how = /^(?:my|our)$/i.test(token) ? 2 : 1; continue; }
+    const words = open ? wordsOf(token) : [];
+    if (!words.length) { open = 0; continue; }
+    for (const w of words) if (how > (own.get(w.stem) ?? 0)) own.set(w.stem, how);
+    open--;
+  }
+  return own;
+}
+
+const WEAK = 0.25, NEAR = 0.7, SLIP = 0.6, BORROWED = 0.5;
+
+/** What a message asks for, or undefined when nothing earlier can belong to it. `before`: what they wrote just before, oldest first. */
+export function readAsk(text: string, o: { now: number; zone: string; before?: readonly string[] }): Ask | undefined {
+  if (!text.trim() || isBanter(text) || isSmallTalk(text)) return undefined;
+  const t = request(text), past = REFERS.test(t), question = QUESTION.test(t);
+  const mine = question && ABOUT_ME.test(t) && !GENERAL.test(t);
+  if (!past && !/\b(?:my|our)\b/i.test(t) && ON_THE_SPOT.test(t)) return undefined;
+  const span = past || mine ? pastSpan(t, o.now, o.zone) : undefined;
+  const own = ownWords(t);
+  const term = (w: Word, share: number): Term => ({
+    key: keyOf(w), weak: w.weak, own: own.get(w.stem) ?? (w.name && !w.weak ? 1 : 0), weight: (w.weak ? WEAK : w.name ? 1.2 : 1) * share,
+    ways: new Map<string, number>([...(w.weak || w.number ? [] : [...near(w.stem)].map((n) => [n, NEAR] as const)), [keyOf(w), 1]]),
+  });
+  let terms = wordsOf(span ? t.replace(TIME_WORDS, " ") : t).map((w) => term(w, 1));
+  const strong = terms.filter((x) => !x.weak).length;
+  if (o.before?.length && (!strong || needsTalk(t) || strong < 2 && /^(?:and|or|but|what about|how about)\b|\b(?:it|that|this|there|them|he|him|she|they)\b/i.test(text))) {
+    for (const [i, said] of [...o.before].reverse().slice(0, 2).entries()) {
+      if (isBanter(said)) continue;
+      const theirs = request(said), had = ownWords(theirs);
+      for (const w of wordsOf(theirs)) if (!w.weak && !terms.some((x) => x.key === w.stem)) terms.push({ ...term(w, BORROWED / (i + 1)), own: had.get(w.stem) ?? 0 });
+    }
+  }
+  // "What time did I say I'd be home": there are only such words, so they have to do.
+  if ((past || mine) && !span && terms.length > 1 && terms.every((x) => x.weak)) terms = terms.map((x) => ({ ...x, weak: false, weight: 1 }));
+  const topics = !past && (question || ORDER.test(t) || WISH.test(t)) ? mattersFor(t) : [];
+  if (!terms.some((x) => !x.weak) && !span && !topics.length && !past) return undefined;
+  return { terms, past, mine, yours: YOURS.test(t), question, topics, ...(span ? { span } : {}) };
+}
+
+// ---- finding it --------------------------------------------------------------------------------------------------------
+
+export interface Found {
+  talk: Talk;
+  score: number;
+  /** The words it was found by, as they stand in the exchange. */
+  by: ReadonlySet<string>;
+  /** IMPEX's answer is part of what is wanted. */
+  answer: boolean;
+}
+
+const KEYS: Record<string, string> = { q: "wa", w: "qeas", e: "wrsd", r: "etdf", t: "ryfg", y: "tugh", u: "yijh", i: "uokj", o: "iplk", p: "ol", a: "qwsz", s: "awedxz", d: "serfcx", f: "drtgvc", g: "ftyhbv", h: "gyujnb", j: "huikmn", k: "jiolm", l: "kop", z: "asx", x: "zsdc", c: "xdfv", v: "cfgb", b: "vghn", n: "bhjm", m: "njk" };
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+/** The words one slip of the finger away: a letter missing, doubled, swapped, or the key or vowel next to it. Never the first or last letter alone. */
+function slipsOf(word: string): string[] {
+  if (!/^[a-z]{5,14}$/.test(word)) return [];
+  const made = new Set<string>();
+  for (let i = 0; i < word.length; i++) {
+    const a = word.slice(0, i), c = word[i]!, b = word.slice(i + 1);
+    if (i && b) made.add(a + b);
+    if (b) made.add(a + b[0] + c + b.slice(1));
+    if (i) {
+      for (const l of LETTERS) made.add(a + l + c + b);
+      for (const l of KEYS[c]! + (/[aeiou]/.test(c) ? "aeiou" : "")) made.add(a + l + b);
+    }
+  }
+  made.delete(word);
+  return [...made].filter((w) => w.length >= 5);
+}
+
+/** An answer that only says it does not know. */
+const NO_IDEA = /\b(?:i|we) (?:(?:do|did|could|can|have|am|was)(?:n'?t| not)|cannot|can'?t) (?:actually |currently |really )?(?:have|know|find|found|see|recall|remember|access|any|tell|sure|able|aware)\b|\b(?:i'?m|i am) (?:not (?:sure|aware|able)|unable)\b|\bno (?:information|record|results?|details?) (?:about|of|on|for|found)\b/i;
+const clauses = (text: string) => text.split(/(?<=[.!?])\s+|[,;]\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+/** Says something about the person or their world, not only a question or an order. */
+const tells = (said: string): boolean => clauses(said.replace(/[’`]/g, "'")).some((c) => { const s = c.replace(LEAD_IN, ""); return s.split(/\s+/).length > 2 && !QUESTION.test(s) && !ORDER.test(s); });
+
+const PASSAGE = 420;
+/** A long text in pieces, so that words far apart are not taken for one thought. */
+function passages(text: string): string[] {
+  if (text.length <= PASSAGE) return [text];
+  const parts: string[] = [];
+  let part = "";
+  for (const s of text.split(/(?<=[.!?])\s+|\n+/).flatMap((x) => (x.length > PASSAGE ? x.match(new RegExp(`[\\s\\S]{1,${PASSAGE}}(?:\\s|$)|[\\s\\S]{${PASSAGE}}`, "g")) ?? [x] : [x]))) {
+    if (part && part.length + s.length > PASSAGE) { parts.push(part); part = ""; }
+    part += `${part ? " " : ""}${s}`;
+  }
+  return part ? [...parts, part] : parts;
+}
+
+/** How well a text matches each term, from its best passage. */
+function match(text: string, terms: readonly Term[], worth: readonly number[]): { each: number[]; by: string[] } {
+  let best: { each: number[]; by: string[]; sum: number } = { each: terms.map(() => 0), by: [], sum: 0 };
+  for (const p of passages(text)) {
+    const has = new Set(wordsOf(p).map(keyOf)), by: string[] = [];
+    let sum = 0;
+    const each = terms.map((t, i) => {
+      let most = 0, way = "";
+      for (const [s, much] of t.ways) if (much > most && has.has(s)) { most = much; way = s; }
+      if (way) by.push(way);
+      sum += most * worth[i]!;
+      return most;
+    });
+    if (sum > best.sum) best = { each, by, sum };
+  }
+  return best;
+}
+
+const DAY = 86_400_000;
+const follows = (later: Talk, first: Talk) => later.at >= first.at && later.at - first.at < DAY && later.lead!.said!.includes(first.said.replace(/\s+/g, " ").trim().slice(0, 200));
+const same = (t: Talk) => t.said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 300);
+
+/**
+ * The earlier exchanges that belong to a message, oldest first, at most `max`. `wide`: somebody is searching and wants what is
+ * there, also what fits less well. The limits were measured on made-up chats and the LoCoMo benchmark (ADR-0387).
+ */
+export function search(ask: Ask, index: Index, { now, max, wide = false }: { now: number; max: number; wide?: boolean }): Found[] {
+  const strong = ask.terms.filter((t) => !t.weak);
+  const counts = new Map(index.count([...new Set(strong.flatMap((t) => [...t.ways.keys()]))]));
+  for (const t of strong) {
+    if ([...t.ways.keys()].some((k) => counts.get(k))) continue;
+    // A word nobody ever used here may be a slip of the finger for one they did.
+    const [fixed, ...more] = [...index.count(slipsOf(t.key))].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    if (fixed && more.length < 2) { t.ways.set(fixed[0], SLIP); counts.set(...fixed); }
+  }
+  const all = Math.max(200, index.total);
+  const rare = (n: number) => Math.max(0.05, Math.log((all + 1) / (n + 0.5)) / Math.log((all + 1) / 0.5));
+  const known = (t: Term) => counts.get(t.key) || Math.min(...[...t.ways.keys()].map((k) => counts.get(k) || Infinity));
+  const worth = ask.terms.map((t) => { const n = t.weak ? 20 : known(t); return t.weight * (t.own === 2 ? 1.3 : t.own ? 1.1 : 1) * rare(Number.isFinite(n) ? n : 0); });
+  // A long message has many words; what counts is whether its most telling ones are met.
+  const whole = ask.terms.map((t, i) => (t.weak ? 0 : worth[i]!)).sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0);
+  const light = ask.terms.reduce((a, t, i) => a + (t.weak ? worth[i]! : 0), 0);
+
+  const keys = strong.flatMap((t) => [...t.ways.keys()].filter((k) => counts.get(k))).sort((a, b) => counts.get(a)! - counts.get(b)!);
+  const pool = new Map<string, Talk>();
+  if (keys.length) for (const t of index.holding(keys, 150)) pool.set(t.id, t);
+  if (ask.span) for (const t of index.during(ask.span, 60)) pool.set(t.id, t);
+
+  const found: Found[] = [];
+  const inSpan = (t: Talk) => !ask.span || t.at >= ask.span.from && t.at < ask.span.to;
+  if (strong.length) for (const talk of pool.values()) {
+    const asked = !tells(talk.said), answer = talk.answer ?? "";
+    if (asked && NO_IDEA.test(answer.slice(0, 200))) continue;
+    const mine = match(talk.said, ask.terms, worth), yours = answer ? match(answer, ask.terms, worth) : undefined, question = talk.lead?.question ? match(talk.lead.question, ask.terms, worth) : undefined, lead = talk.lead?.said ? match(talk.lead.said, ask.terms, worth) : undefined;
+    const share = ask.yours || asked ? 0.9 : 0.6;
+    let got = 0, hits = 0, own = false, exact = false, extra = 0, fromAnswer = 0;
+    for (const [i, t] of ask.terms.entries()) {
+      const a = Math.max(mine.each[i]!, question?.each[i] ?? 0, (lead?.each[i] ?? 0) * 0.6), b = (yours?.each[i] ?? 0) * share, m = Math.max(a, b);
+      if (!m) continue;
+      if (t.weak) { extra += worth[i]! * m; continue; }
+      got += worth[i]! * m;
+      if (b > a) fromAnswer += worth[i]! * (b - a);
+      if (m >= 0.5) hits++;
+      if (m >= 0.8) exact = true;
+      if (t.own && m >= 0.5) own = true;
+    }
+    const cover = whole ? Math.min(1, got / whole) : 0;
+    const fits = wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover >= (exact ? 0.2 : 0.4) : ask.mine || own ? hits >= 1 && cover >= 0.3 : hits >= 2 && cover >= 0.45 || cover >= 0.75;
+    if (!fits) continue;
+    const kind = asked && !ask.past ? 0.55 : 1, fresh = 1 + 0.2 * 2 ** (-(now - talk.at) / (30 * DAY));
+    const score = (cover + (light ? 0.5 * extra / light : 0)) * kind * fresh * (inSpan(talk) ? 1 : 0.4);
+    if (!wide && !ask.past && !ask.mine && score < 0.3) continue;
+    found.push({ talk, score, by: new Set([mine, yours, question, lead].flatMap((m) => m?.by ?? [])), answer: asked || ask.yours || fromAnswer > got / 4 });
+  } else if (ask.span) {
+    // "What did we talk about yesterday": what was said then, without the greetings.
+    for (const talk of pool.values()) if (!isBanter(talk.said) && !(needsTalk(talk.said) && talk.said.length < 40)) found.push({ talk, score: Math.min(8, wordsOf(talk.said).filter((w) => !w.weak).length) + (tells(talk.said) ? 4 : 0), by: new Set(), answer: !tells(talk.said) });
+  }
+
+  found.sort((a, b) => b.score - a.score || b.talk.at - a.talk.at);
+  const best = found[0]?.score ?? 0, kept: Found[] = [], said = new Set<string>();
+  for (const f of found) {
+    if (kept.length >= max || strong.length && f.score < best * (wide ? 0.2 : ask.past || ask.mine ? 0.4 : 0.6)) break;
+    const text = same(f.talk);
+    if (said.has(text)) continue;
+    said.add(text);
+    kept.push(f);
+  }
+  // A change of mind goes with what it changed ("make it 9500"), and its line already says what that was.
+  for (const f of found) {
+    const parent = f.talk.lead?.said ? kept.findIndex((k) => k !== f && follows(f.talk, k.talk)) : -1;
+    if (parent < 0) continue;
+    if (!kept.includes(f)) kept.push(f);
+    if (!kept[parent]!.answer) kept.splice(parent, 1);
+  }
+  if (ask.topics.length) {
+    const lasting = index.holding(ask.topics.map(topicKey), 60).filter((t) => !kept.some((k) => k.talk.id === t.id) && !said.has(same(t)) && lastingIn(t.said).some((x) => ask.topics.includes(x)))
+      .sort((a, b) => Number(mustKnow(b.said)) - Number(mustKnow(a.said)) || b.at - a.at).slice(0, 3);
+    for (const talk of lasting) if (kept.length < max) kept.push({ talk, score: 0, by: new Set(), answer: false });
+  }
+  return kept.sort((a, b) => a.talk.at - b.talk.at);
+}
+
+/** An index over exchanges held in memory. */
+export function indexOf(talks: readonly Talk[]): Index {
+  const at = new Map<string, number[]>();
+  for (const [i, t] of talks.entries()) for (const k of new Set(keysOf(t))) (at.get(k) ?? at.set(k, []).get(k)!).push(i);
+  return {
+    total: talks.length,
+    count: (keys) => new Map(keys.flatMap((k) => { const n = at.get(k)?.length; return n ? [[k, n] as const] : []; })),
+    holding(keys, most) {
+      const got = new Map<number, number>();
+      for (const k of keys) { const rows = at.get(k) ?? []; for (const i of rows) got.set(i, (got.get(i) ?? 0) + 1 / Math.sqrt(rows.length)); }
+      return [...got].sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, most).map(([i]) => talks[i]!);
+    },
+    during: (span, most) => talks.filter((t) => t.at >= span.from && t.at < span.to).sort((a, b) => b.at - a.at).slice(0, most),
+  };
+}
+
+/** The earlier exchanges that belong to a message, out of a list. */
+export const rank = (ask: Ask, talks: readonly Talk[], o: { now: number; max: number; wide?: boolean }): Found[] => search(ask, indexOf(talks), o);
+
+// ---- showing it --------------------------------------------------------------------------------------------------------
+
+/** The part of a text around the words it was found by, at most `most` characters. */
+function part(text: string, by: ReadonlySet<string>, most: number): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= most) return t;
+  const pieces = t.match(/[^.!?]+(?:[.!?]+(?=\s|$)|[.!?]*$)\s*|[.!?]+\s*/g) ?? [t];
+  const hits = pieces.map((p) => wordsOf(p).reduce((sum, w) => sum + (by.has(keyOf(w)) ? w.weak ? 0.25 : 1 : 0), 0));
+  let from = Math.max(0, hits.indexOf(Math.max(...hits))), to = from + 1, length = pieces[from]!.length;
+  if (length > most) {
+    const s = pieces[from]!, first = [...s.matchAll(/[\p{L}\p{N}'’-]+/gu)].find((m) => wordsOf(m[0]).some((w) => by.has(keyOf(w))))?.index ?? 0;
+    const start = Math.max(0, Math.min(first - Math.floor(most / 3), s.length - most));
+    return `${from || start ? "…" : ""}${s.slice(start, start + most).trim()}…`;
+  }
+  for (;;) {
+    const after = to < pieces.length && length + pieces[to]!.length <= most, before = from > 0 && length + pieces[from - 1]!.length <= most;
+    if (after) length += pieces[to++]!.length;
+    else if (before) length += pieces[--from]!.length;
+    else break;
+  }
+  return `${from ? "…" : ""}${pieces.slice(from, to).join("").trim()}${to < pieces.length ? "…" : ""}`;
+}
+
+/** "Tue Dec 1, 3 weeks ago" on the person's own clock. */
+export function whenSaid(at: number, now: number, zone: string): string {
+  const day = (t: number) => Math.floor((t + zoneOffsetMin(zone, t) * 60_000) / DAY), days = day(now) - day(at);
+  if (days <= 1) { const min = Math.round((now - at) / 60_000), clock = localWhen(at, zone).split(", ").at(-1)!.replace(/ [A-Z]{2,5}(?:[+-]\d+)?$/, ""); return `${days ? "yesterday" : "today"} ${clock}${days ? "" : `, ${min < 60 ? `${Math.max(1, min)} min` : `${Math.round(min / 60)} h`} ago`}`; }
+  const [weekday, date] = localWhen(at, zone).split(", ");
+  const year = new Date(at).getUTCFullYear() === new Date(now).getUTCFullYear() ? "" : ` ${new Date(at).getUTCFullYear()}`;
+  return `${weekday} ${date}${year}, ${days < 14 ? `${days} days` : days < 60 ? `${Math.round(days / 7)} weeks` : `${Math.round(days / 30)} months`} ago`;
+}
+
+/** One exchange as a line for the model: the day, the person's words and, when it is what was asked for, the answer. */
+export function talkLine(f: Found, o: { now: number; zone: string; said: number; answer: number; who: string }): string {
+  const { said, answer, lead } = f.talk;
+  const has = lead ? wordsOf(said).filter((w) => !w.weak && !w.number).map(keyOf) : [];
+  const needs = (text: string | undefined) => text && (has.length < 2 || wordsOf(text).some((w) => f.by.has(keyOf(w)) && !has.includes(keyOf(w))));
+  const first = needs(lead?.question) ? `You asked: "${part(lead!.question!, f.by, o.answer)}" ${o.who}: ` : needs(lead?.said) ? `${o.who}: "${part(lead!.said!, f.by, o.said)}", then ` : `${o.who}: `;
+  return `(${whenSaid(f.talk.at, o.now, o.zone)}) ${first}"${part(said, f.by, o.said)}"${f.answer && answer ? ` You: "${part(answer, f.by, o.answer)}"` : ""}`;
+}

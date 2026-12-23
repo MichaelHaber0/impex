@@ -1,0 +1,72 @@
+// Lasting things a person once said about themselves, and the requests they matter for though no word is the same: an allergy for
+// a dinner, a shoe size for sneakers, a passport for a flight (ADR-0387). Pure code for both lines. It only decides what is shown
+// to the model next to a request; what the person says now always counts more.
+import { wordsOf, stem } from "./words.ts";
+
+export type Topic = "food" | "body" | "travel" | "clothes" | "screen" | "reading" | "music" | "place";
+
+interface Matter {
+  /** Words of a request it matters for. */
+  asks: string;
+  /** More words that make a taste one of this kind ("I hate cilantro"). */
+  things?: string;
+  /** Says it all by itself. */
+  fact?: RegExp;
+}
+
+const PART = "(?:knee|back|shoulder|ankle|hip|wrist|elbow|foot|feet|leg|neck|heel|achilles|hamstring)s?";
+const HURT = "(?:hurts?|hurting|pain|painful|sore|ach(?:e|es|ing)|injur\\w+|surgery|sprain\\w*|torn|tore|broke|broken|twisted|pulled)";
+const MATTERS: Record<Topic, Matter> = {
+  food: {
+    asks: "dinner lunch breakfast brunch supper snack recipe cook cooking meal menu restaurant takeout groceries bake baking dessert eat hungry potluck catering",
+    things: "food taste flavor cheese fish seafood shrimp shellfish meat beef pork chicken lamb egg mushroom olive onion garlic tomato cilantro coriander spinach broccoli kale tofu nut peanut almond spicy vegetable fruit chocolate coffee tea wine beer pasta rice pizza sushi burger salad soup curry bread cake pineapple banana avocado coconut mayo mustard pickle bacon oyster",
+    fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|diabet\w+|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|(?:don'?t|do not|doesn'?t|can'?t|cannot|never|stopped) (?:eat|eating|drink|drinking))\b/i,
+  },
+  body: {
+    asks: "workout exercise gym run running training jog yoga stretch marathon hike hiking lift fitness swim pilates",
+    // His own body, not his mother's hip.
+    fact: new RegExp(`\\bmy (?:\\w+ )?${PART}\\b[^.!?]{0,30}\\b${HURT}\\b|\\bi\\b[^.!?]{0,20}\\b${HURT} (?:my |a )(?:\\w+ )?${PART}\\b|\\bi(?:'?ve got| have| got)?(?: an?)? (?:bad|sore|injured|torn|sprained|broken|weak) ${PART}\\b|\\bi(?:'?m| am|'?ve| have| was)\\b[^.!?]{0,25}\\b(?:asthma|pregnant|heart condition|training for)\\b`, "i"),
+  },
+  travel: {
+    asks: "trip travel flight fly vacation holiday hotel airline abroad cruise itinerary getaway airbnb",
+    fact: /\b(?:passport|visa (?:expires|runs|is)|(?:afraid|scared|terrified) of (?:flying|planes|heights)|(?:hates?|can'?t stand|dislikes?) (?:flying|planes|to fly)|rather (?:take the (?:train|bus)|drive|fly)|(?:aisle|window) seat|frequent flyer|known traveler|(?:air|car|sea)sick|wheelchair)\b/i,
+  },
+  clothes: {
+    asks: "shoe sneaker boot shirt jacket coat dress pants jeans sweater outfit clothes suit tshirt hoodie sandal",
+    fact: /\b(?:size|wears?(?: an?)?)\b[^.!?]{0,20}\b(?:\d{1,2}(?:\.5)?|x{0,3}[sml]|small|medium|large)\b/i,
+  },
+  screen: { asks: "movie film show series watch netflix documentary cinema", things: "horror comedy thriller romance anime scary action western actor" },
+  reading: { asks: "book novel read audiobook", things: "author fiction biography poetry" },
+  music: { asks: "song music playlist band album concert", things: "jazz rock pop rap country classical techno singer" },
+  place: { asks: "weather forecast nearby local delivery neighborhood", fact: /\b(?:i|we)(?:'?m|'?re| am| are)? (?:just |recently )?(?:live|living|moved|moving|based|staying) (?:in|to|at|near|on)\b|\b(?:my|our) (?:new |home )?address\b|\bhometown\b/i },
+};
+const TOPICS = Object.keys(MATTERS) as Topic[];
+const stems = (words: string | undefined) => new Set((words ?? "").split(" ").filter(Boolean).map(stem));
+const ASKS = new Map(TOPICS.map((t) => [t, stems(MATTERS[t].asks)])), THINGS = new Map(TOPICS.map((t) => [t, stems(`${MATTERS[t].asks} ${MATTERS[t].things ?? ""}`)]));
+
+const TASTE = /\b(?:(?:really |absolutely |just )?(?:hates?|loves?|adores?|dislikes?|prefers?|avoids?)|(?:can'?t|cannot|couldn'?t) stand|(?:don'?t|doesn'?t|do not|never) (?:really )?(?:like|eat|drink|watch|read|listen)|(?:not )?a (?:big |huge )?fan of|favou?rite|fav|rather|crazy about|obsessed with)\b/i;
+/** What makes a sentence about somebody in the person's own life, not a general remark. */
+const OWN = /\b(?:i|i'?m|im|i'?ve|ive|i'?d|my|me|mine|we|we'?re|our|us|he|she|his|her)\b/i;
+const NEAR_ME = /\b(?:near (?:me|us|here|by)|around here|close by|in (?:my|our) (?:area|town|city))\b/i;
+
+/** The lasting things somebody says about themselves or their people here, by what they matter for. Questions say none. */
+export function lastingIn(said: string): Topic[] {
+  const found = new Set<Topic>();
+  for (const sentence of said.replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
+    if (sentence.length > 400 || /\?\s*$/.test(sentence) || !OWN.test(sentence)) continue;
+    const words = TASTE.test(sentence) ? wordsOf(sentence) : [];
+    for (const t of TOPICS) if (MATTERS[t].fact?.test(sentence) || words.some((w) => THINGS.get(t)!.has(w.stem))) found.add(t);
+  }
+  return [...found];
+}
+
+/** The kinds of lasting things that matter for a request. */
+export function mattersFor(request: string): Topic[] {
+  const words = wordsOf(request);
+  // "Book me a hotel" is about no book.
+  const booking = /\bbook (?:me|us|it|an?|the|my|our|this|that)\b/i.test(request);
+  return TOPICS.filter((t) => words.some((w) => ASKS.get(t)!.has(w.stem) && !(booking && t === "reading")) || t === "place" && NEAR_ME.test(request) || t === "food" && /\b(?:cook|eat|make for (?:dinner|lunch))\b/i.test(request));
+}
+
+/** A limit that can do harm when it is forgotten comes before a taste. */
+export const mustKnow = (said: string): boolean => MATTERS.food.fact!.test(said.replace(/[’`]/g, "'")) || MATTERS.body.fact!.test(said.replace(/[’`]/g, "'"));
