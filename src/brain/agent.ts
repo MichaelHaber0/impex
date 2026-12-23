@@ -20,7 +20,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -416,6 +416,7 @@ export const HANDBACK_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer asks Michael to run or confirm a step you can do yourself with your tools. " +
   "His standing rule: IMPEX decides and does it, no asking. Do it now with your tools and report the result. " +
   "Hand a step back only when it needs something only he has (a password, a sign-in, a code, a payment) or no tool can do it: once, saying exactly what is needed.";
+const calendarSays = (d: { date: string; is: string; not: string }) => `${d.date} is a ${d.is}, not a ${d.not}.`;
 /** What a restart finds for an action that was running when IMPEX stopped: it may or may not have happened. */
 export const OUTCOME_UNKNOWN = "Outcome unknown: IMPEX stopped (a restart or a crash) while this action was running. It may or may not have happened. Check the external state before doing it again.";
 /** How a message Michael sent while the task was running is shown to the model (ADR-0095). */
@@ -1191,10 +1192,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // VERIFY: the plan still has open steps, or the answer claims a change no tool made in this task.
         // Send the model back once; keep this answer as the draft.
         const candidateProblem = evidenceProblem(answer);
+        const wrongDay = wrongWeekday(answer, now()); // E-1603
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
+          : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined);
@@ -1321,7 +1324,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const writer = written === answer ? r : (draftBy ?? r);
         const smallModel = smallOf(writer);
         const led = problem ? undefined : recordFirst(proposed, evidence, record.steps, smallModel);
-        const note = led ? led.note : evidenceNote(evidence);
+        const stillWrong = led ? wrongWeekday(led.text, now()) : undefined; // sent back once already, or no turn was left for it
+        const note = (stillWrong?.yearNamed ? `\n\n(${calendarSays(stillWrong)})` : "") + (led ? led.note : evidenceNote(evidence));
         if (evidence.falseClaim) notices.push("The answer said checks passed; IMPEX's record of this task says otherwise, so that sentence was taken out.");
         if (led?.small === "acted") notices.push(`The last answer came from a small model (${smallModel}); the reply leads with IMPEX's own record.`);
         if (led?.small) opts.logger.info("small_model_answer", { taskId: record.id, model: smallModel, acted: led.small === "acted" });

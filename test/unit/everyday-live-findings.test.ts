@@ -15,6 +15,7 @@ import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { createArtifactTool, readArtifact } from "../../src/tools/builtin/artifacts.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
+import { wrongWeekday } from "../../src/brain/verifier.ts";
 
 /** One job in the real loop with a scripted model. */
 async function job(request: string, toolsOf: (dir: string) => Tool<any>[], replies: FakeStep[]) {
@@ -113,4 +114,60 @@ test("E-1602: a file made again under its name is one file in the answer, the la
     const links = [...r.text.matchAll(/\[([^\]]+)\]\(\/v1\/artifacts\/([a-f0-9-]{36})\)/g)].map((m) => `${m[1]} ${m[2] === newest() ? "newest" : m[2] === first() ? "first" : "other"}`);
     assert.deepEqual(links.sort(), ["monthly-budget.csv newest", "note.txt other"], r.text);
   }
+});
+
+// ---------------------------------------------------------------- E-1603: "Friday, December 23, 2026" is a Wednesday
+
+const NOW = Date.UTC(2026, 11, 23, 12);
+
+test("E-1603: a weekday that is not the date's own is found, however the two are written", () => {
+  for (const [text, date, day] of [
+    ["1. **Friday, December 23, 2026** (skipping 12/25)", "December 23, 2026", "Wednesday"],
+    ["I'll begin from the next Friday (2026-12-23) and go on weekly.", "December 23, 2026", "Wednesday"],
+    ["| 2 | Friday | January 2, 2027 | 6 pm |", "January 2, 2027", "Saturday"],
+    ["| 2027-01-02 | Friday | 6 pm |", "January 2, 2027", "Saturday"],
+    ["The rent is due on December 31, 2026 (Wednesday).", "December 31, 2026", "Thursday"],
+    ["December 31, 2026 is a Wednesday.", "December 31, 2026", "Thursday"],
+    ["Tuesday, 28 February 2028", "February 28, 2028", "Monday"],
+    ["See you on Fri, Dec 24!", "December 24, 2026", "Thursday"], // no year named: the one nearest to today
+    ["First class on Friday, January 9.", "January 9, 2027", "Saturday"],
+  ] as const) {
+    const found = wrongWeekday(text, NOW);
+    assert.deepEqual([found?.date, found?.is], [date, day], text);
+  }
+});
+
+test("E-1603: a right weekday, a range, a pair of days and a date of a year the answer names are left alone", () => {
+  for (const text of [
+    "Friday, December 11, 2026, then Friday, December 18, 2026 and 2027-01-08 (Friday).",
+    "Mon 28th of February 2028 it is.",
+    "Open Monday\u2013Friday, December 21\u201325, 2026, or 2026-12-21 to 2026-12-25 (Monday to Friday).",
+    "Closed Thursday and Friday, December 24 and 25, 2026.",
+    "Closed Thursday/Friday, Dec 24/25, 2026.",
+    "Wednesday, December 23, 2026, Friday, December 25, 2026, Monday, December 28, 2026.",
+    "President Kennedy was shot on Friday, November 22. The year was 1963.",
+    "On Sunday, February 30, 2026 nothing happens.", // no such day: not this check's business
+    "Every Friday from December 23, 2026 on.",
+    "Friday: 23 emails, December: 412.",
+    "The sun may 5 times out of 10 come out.",
+    "Order 2026-12-23-Friday-77",
+  ]) assert.equal(wrongWeekday(text, NOW), undefined, text);
+});
+
+test("E-1603: an answer with a wrong weekday goes back once with the right one, and what stays wrong is said", async () => {
+  const wrong = "Your six classes start on Friday, December 23, 2026 at 6 pm.";
+  const right = "Your six classes start on Friday, December 11, 2026 at 6 pm.";
+  const fixed = await job("When do my six Friday yoga classes start?", () => [], [{ reply: wrong }, { reply: right }]);
+  assert.equal(fixed.r.text, right);
+  const asked = fixed.r.messages.find((m) => m.role === "user" && m.internal)!.text;
+  assert.match(asked, /automatic check, not a message from Michael/);
+  assert.match(asked, /December 23, 2026 is a Wednesday, not a Friday/);
+  assert.doesNotMatch(asked, /six classes/); // never the model's own words in a turn that speaks for IMPEX
+  assert.equal(fixed.r.record.status, "done");
+
+  // Said again: the reply carries the calendar's word. "OK" to a day the answer had put right itself changes nothing.
+  const still = await job("When do my six Friday yoga classes start?", () => [], [{ reply: wrong }, { reply: "OK" }]);
+  assert.equal(still.r.text, `${wrong}\n\n(December 23, 2026 is a Wednesday, not a Friday.)`);
+  assert.equal(still.r.messages.at(-1)!.text, still.r.text);
+  assert.equal(still.calls.length, 2);
 });
