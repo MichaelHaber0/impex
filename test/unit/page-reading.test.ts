@@ -167,6 +167,18 @@ test("E-1465: a page is asked for in the packings IMPEX can undo, not in any the
   assert.deepEqual(asked, ["gzip, br"]);
 });
 
+test("E-1471: a page in another alphabet's old encoding is read in its own letters", async () => {
+  const win1252 = Buffer.from("<html><head><title>Käse</title></head><p>Größe 5 kostet 12,50 \x80 im Café</p></html>", "latin1"); // 0x80 is the euro sign there
+  const sjis = Buffer.concat([Buffer.from('<html><head><meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"></head><p>'), Buffer.from([0x93, 0xfa, 0x96, 0x7b]), Buffer.from("</p></html>")]);
+  const as = async (body: Buffer, type: string) => text(await fetchUrl.run({ url: "https://a.test/" }, ctx((async () => new Response(new Uint8Array(body), { headers: { "content-type": type } })) as unknown as typeof fetch)));
+  assert.match(await as(win1252, "text/html; charset=ISO-8859-1"), /Käse\nGröße 5 kostet 12,50 € im Café/);
+  assert.match(await as(win1252, 'text/html; charset="windows-1252"'), /12,50 € im Café/);
+  assert.match(await as(sjis, "text/html"), /日本/, "named by the page itself");
+  assert.match(await as(Buffer.from("<p>Größe €</p>"), "text/html"), /Größe €/, "nothing said: UTF-8");
+  assert.match(await as(Buffer.from("<p>Größe €</p>"), "text/html; charset=no-such-thing"), /Größe €/, "a name nobody knows: UTF-8");
+  assert.match(await as(Buffer.from('{"a":"<meta charset=shift_jis> Größe"}'), "application/json"), /Größe/, "only a page names its letters inside");
+});
+
 test("E-1281: an address that does not exist says not to guess the next one", async () => {
   for (const status of [404, 410]) {
     const out = await fetchUrl.run({ url: "https://a.test/guess" }, ctx(page("no", status))) as ToolOutput;

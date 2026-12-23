@@ -23,8 +23,19 @@ const REAL_FETCH = globalThis.fetch; // the platform's own fetch, taken at start
 export const isRealFetch = (f: typeof globalThis.fetch): boolean => f === REAL_FETCH;
 const MAX_BYTES = 2 * 1024 * 1024; // never buffer more than this, whatever the page size
 
+/** A body in its own letters: the encoding its answer names, or the page itself in its first lines (E-1471); else UTF-8. */
+function inItsLetters(body: Buffer, type: string): string {
+  const named = /charset\s*=\s*["']?([\w:.-]+)/i.exec(type)?.[1]
+    ?? (/html/i.test(type) ? /<meta\b[^<>]*\bcharset\s*=\s*["']?([\w:.-]+)/i.exec(body.toString("latin1", 0, 2048))?.[1] : undefined);
+  if (named && !/^utf-?8$/i.test(named)) {
+    try { return new TextDecoder(named).decode(body); } catch { /* a name nobody knows */ }
+  }
+  return body.toString("utf8");
+}
+
 export async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {
   if (!res.body) return { text: "", cut: false };
+  const all = () => inItsLetters(Buffer.concat(chunks), res.headers.get("content-type") ?? "");
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -33,13 +44,13 @@ export async function readCapped(res: Response, maxBytes: number): Promise<{ tex
       // Node reports a body it cannot unpack without a word of its own: say what happened.
       throw e.message ? e : new Error(`The site's answer could not be read (${(e.cause as Error | undefined)?.message ?? e.name}).`, { cause: e });
     });
-    if (done) return { text: Buffer.concat(chunks).toString("utf8"), cut: false };
+    if (done) return { text: all(), cut: false };
     const chunk = value.subarray(0, maxBytes - size);
     chunks.push(chunk);
     size += chunk.length;
     if (size >= maxBytes) {
       await reader.cancel();
-      return { text: Buffer.concat(chunks).toString("utf8"), cut: true };
+      return { text: all(), cut: true };
     }
   }
 }
