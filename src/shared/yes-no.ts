@@ -23,16 +23,17 @@ const ALONG = ["please", "pls", "plz", "thanks(?: a lot)?", "thank you", "thx", 
  * how people say it, the words in a tool's name that mean it, and words that rule it out. "Change it" and "edit it" are no act here: about a file IMPEX
  * wants to write they mostly mean "not like this".
  */
+const MAIL = "mail email gmail", TEXTS = "text sms imessage whatsapp telegram";
 const ACTS: Array<[said: string, tool: string, not?: string]> = [
-  ["send", "send reply forward"], ["mail email", "mail email gmail"], ["text message", "text sms message imessage whatsapp telegram", "mail email gmail"], ["forward", "forward"],
+  ["send", "send reply forward"], ["mail email", MAIL], ["text message", `${TEXTS} message`, MAIL], ["forward", "forward"],
   ["delete remove trash clear", "delete remove trash clear"], ["post publish share", "post publish share"],
   ["run start execute", "run start execute command shell process act"], ["pay buy order", "pay buy order purchase spend charge"], ["save write create add", "save write create add"],
   ["install", "install"], ["restart reset", "restart reset"], ["merge", "merge"], ["book", "book"],
 ];
 /** By themselves these name a thing: "text" as the answer about an email asks for another kind of message. */
 const NEEDS_IT = new Set(["mail", "email", "text", "message", "order", "book", "add"]);
-const VERBS = ACTS.flatMap(([said]) => said.split(" ")), IT = "(?:it|that|this|them|(?:the|that|this) (?:e ?mail|mail|message|draft|reply|note|text|file|post|page|site))";
-const ACT = new RegExp(`^(?:and )?(?:(${VERBS.filter((v) => !NEEDS_IT.has(v)).join("|")})(?: ${IT})?|(${VERBS.filter((v) => NEEDS_IT.has(v)).join("|")}) ${IT})(?: (?:now|off|out))?(?= |$)`);
+const VERBS = ACTS.flatMap(([said]) => said.split(" ")), THING = "(e ?mail|mail|text|message|draft|reply|note|file|post|page|site)", IT = "(?:it|that|this|them)";
+const ACT = new RegExp(`^(?:and )?(?:(${VERBS.filter((v) => !NEEDS_IT.has(v)).join("|")})(?: (?:(?:the |that |this )?${THING}|${IT}))?|(${VERBS.filter((v) => NEEDS_IT.has(v)).join("|")}) (?:(?:the|that|this) ${THING}|${IT}))(?: (?:now|off|out))?(?= |$)`);
 
 const one = (words: readonly string[]) => new RegExp(`^(?:${words.join("|")})(?= |$)`);
 const [YES_WORDS, NO_WORDS, ALONG_WORDS] = [one(YES), one(NO), one(ALONG)];
@@ -41,10 +42,10 @@ const clean = (text: string): string => text.normalize("NFKC").toLowerCase().rep
   .replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
 
 /** The whole message is made of these words, with nothing said that they do not cover. */
-function only(said: string, words: RegExp, act?: (verb: string) => boolean): boolean {
+function only(said: string, words: RegExp, act?: (verb: string, thing: string) => boolean): boolean {
   let meant = false;
   for (let rest = said; rest; ) {
-    const verb = act && ACT.exec(rest), hit = words.exec(rest) ?? (verb && act(verb[1] ?? verb[2]!) ? verb : null);
+    const verb = act && ACT.exec(rest), hit = words.exec(rest) ?? (verb && act(verb[1] ?? verb[3]!, verb[2] ?? verb[4] ?? "") ? verb : null);
     const got = hit ?? ALONG_WORDS.exec(rest);
     if (!got) return false;
     meant ||= hit !== null;
@@ -61,8 +62,10 @@ export function yesOrNo(text: string, tool = ""): "yes" | "no" | undefined {
   if (text.length > 120 || asksBack(text)) return undefined;
   const said = clean(text);
   if (only(said, NO_WORDS)) return "no";
-  const name = tool.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/);
-  return only(said, YES_WORDS, (verb) => ACTS.some(([words, about, not]) => words.split(" ").includes(verb) && about.split(" ").some((w) => name.includes(w)) && !not?.split(" ").some((w) => name.includes(w)))) ? "yes" : undefined;
+  const name = tool.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/), about = (words = "") => words.split(" ").some((w) => name.includes(w));
+  // "Send the text" about an email names another message than the one that was asked about.
+  const other = (thing: string) => thing === "text" ? about(MAIL) : thing.endsWith("mail") && about(TEXTS);
+  return only(said, YES_WORDS, (verb, thing) => !other(thing) && ACTS.some(([words, tools, not]) => words.split(" ").includes(verb) && about(tools) && !about(not))) ? "yes" : undefined;
 }
 
 const AGAINST = /\b(?:no|nope|not|wrong|but|instead|other|different|never|wait|stop)\b|n't\b/;

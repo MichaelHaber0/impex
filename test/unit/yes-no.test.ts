@@ -31,6 +31,11 @@ test("\"send it\" is a yes to a send and to nothing else", () => {
   for (const [said, tool] of [["email it", "email_send"], ["mail it", "gmail__sendMessage"], ["text it", "iphone_send_text"], ["yes text it", "sms_send"], ["reply", "sms_send"], ["reply to it", "email_reply"], ["forward it", "email_forward"], ["order it", "x_buy"], ["book it", "calendar_book"], ["pay", "x_pay"]] as const)
     assert.equal(yesOrNo(said, tool), said === "reply" || said === "reply to it" ? undefined : "yes", `${said} ${tool}`);
   assert.equal(yesOrNo("add it", "address_delete"), undefined);
+  for (const said of ["send email", "send mail", "send message", "send reply", "send that email", "yes send this email now", "send the draft"]) for (const tool of ["email_send", "gmail__sendMessage"]) assert.equal(yesOrNo(said, tool), "yes", `${said} ${tool}`);
+  assert.equal(yesOrNo("delete that note", "delete_note"), "yes");
+  // "Send the text" about an email names another message than the one that was asked about, and so does "send the email" about a text.
+  for (const [said, tool] of [["send text", "email_send"], ["send the text", "gmail__sendMessage"], ["send email", "iphone_send_text"], ["send the email", "sms_send"], ["send alice", "email_send"]] as const) assert.equal(yesOrNo(said, tool), undefined, `${said} ${tool}`);
+  assert.equal(yesOrNo("send the text", "iphone_send_text"), "yes");
 });
 
 test("a yes or no that goes on is told apart from a message about something else, and a slip is asked about again", () => {
