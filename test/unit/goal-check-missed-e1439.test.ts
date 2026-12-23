@@ -18,6 +18,8 @@ const min = 60_000;
 const look = (): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `c-${Math.random().toString(36).slice(2)}`, name: "calculate", input: { expression: "1+1" } }] });
 const done: FakeStep = { reply: "The game is finished.\nGOAL: done" };
 const passed: FakeStep[] = [look(), look(), look(), { reply: "AUDIT: 0 failed of 1" }];
+/** A verdict that refutes something, and the second look that finds the same (E-1578). */
+const twice = (verdict: string): FakeStep[] => [{ reply: verdict }, look(), { reply: verdict }];
 const limit: FakeStep = { fail: { status: 429, retryAfterMs: 38 * min } };
 const limits = Array.from({ length: 30 }, () => limit);
 
@@ -139,7 +141,7 @@ test("E-1562: shut down, or killed, while the check runs: the next start goes on
   const dead = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dead-"));
   k = atItsEnd((t) => [look(), done, look(), look(), during(() => { fs.cpSync(k.dataDir, dead, { recursive: true }); }), look(), { reply: "AUDIT: 0 failed of 1" }]);
   await k.round();
-  after = restarted(dead, k.id, [look(), { reply: "FAIL: Pause menu - there is none\nAUDIT: 1 failed of 1" }, look(), { reply: "I built it.\nGOAL: continue" }]);
+  after = restarted(dead, k.id, [look(), ...twice("FAIL: Pause menu - there is none\nAUDIT: 1 failed of 1"), look(), { reply: "I built it.\nGOAL: continue" }]);
   assert.equal(after.goal().running?.round, 1, "it died in the middle");
   await recoverGoals(after.app);
   g = await after.round();
@@ -148,7 +150,7 @@ test("E-1562: shut down, or killed, while the check runs: the next start goes on
   assert.deepEqual([g.status, g.audits, g.rounds], ["active", 1, 1], g.notes);
   assert.equal(fs.readFileSync(k.doc, "utf8"), "## Acceptance\n- [ ] Pause menu\n");
   g = await after.round();
-  assert.match(after.asked(2), /work session 2 of at most 9/);
+  assert.match(after.asked(4), /work session 2 of at most 9/);
   assert.equal(g.rounds, 2);
 });
 
@@ -224,10 +226,10 @@ test("E-1563: the forms small models write a verdict in", () => {
 
 test("E-1566: the next session is told what the check found, not only which box it opened", async () => {
   // Without the reason it looked again, found nothing, ticked the box again, and the second check refuted it again (run 4).
-  const k = atItsEnd([look(), done, look(), look(), look(), { reply: "FAIL: Pause menu - the README says P pauses, but no key handler reads P\nAUDIT: 1 failed of 1" }, look(), { reply: "I added it.\nGOAL: continue" }]);
+  const k = atItsEnd([look(), done, look(), look(), look(), ...twice("FAIL: Pause menu - the README says P pauses, but no key handler reads P\nAUDIT: 1 failed of 1"), look(), { reply: "I added it.\nGOAL: continue" }]);
   await k.round();
   await k.round();
-  assert.match(k.asked(6), /"Pause menu"[^\n]*the README says P pauses, but no key handler reads P/);
+  assert.match(k.asked(8), /"Pause menu"[^\n]*the README says P pauses, but no key handler reads P/);
 });
 
 // ---------------------------------------------------------------- E-1569: the check after a repair
@@ -235,7 +237,7 @@ test("E-1566: the next session is told what the check found, not only which box 
 const threeItems = "## Acceptance\n- [x] Pause menu\n- [x] Sound\n- [x] High scores\n";
 /** A work session that writes the checklist and says "done"; an audit that looked at three things and answers `verdict`. */
 const repaired = (doc: () => string, text = threeItems): FakeStep[] => [{ ...look(), get toolCalls() { fs.writeFileSync(doc(), text); return [{ id: `c-${Math.random().toString(36).slice(2)}`, name: "calculate", input: { expression: "3+3" } }]; } } as FakeStep, { reply: "Repaired and checked.\nGOAL: done" }];
-const audit = (verdict: string): FakeStep[] => [look(), look(), look(), { reply: verdict }];
+const audit = (verdict: string): FakeStep[] => [look(), look(), look(), ...(verdict.startsWith("FAIL") ? twice(verdict) : [{ reply: verdict }])];
 /** The goal with three ticked items, run to its n-th session; `prompt(n)`: what the n-th audit was asked. */
 async function audited(script: (doc: () => string) => FakeStep[], rounds: number) {
   let doc = "";
@@ -244,7 +246,7 @@ async function audited(script: (doc: () => string) => FakeStep[], rounds: number
   fs.writeFileSync(doc, threeItems);
   let g = k.goal();
   for (let n = 0; n < rounds; n++) g = await k.round();
-  const prompts = [...new Set(k.gemini.calls.flatMap((c) => c.messages).filter((m) => m.role === "user" && m.text.startsWith("Independent audit")).map((m) => m.text))];
+  const prompts = [...new Set(k.gemini.calls.flatMap((c) => c.messages).filter((m) => m.role === "user" && m.text.startsWith("Independent audit") && !m.text.includes("second look")).map((m) => m.text))];
   return { ...k, g, prompts };
 }
 
@@ -395,7 +397,7 @@ test("E-1572: a verdict it gave before its last words counts", async () => {
   assert.equal((await changed.round()).status, "done", changed.goal().notes);
 });
 
-test("E-1572: killed after the check gave its verdict: the next start takes it and asks no model again", async () => {
+test("E-1572: killed after the check gave its verdict: the next start takes it and does not ask for it again", async () => {
   const dead = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dead-"));
   const k = probing(given, stands);
   const handle = k.app.orchestrator.handle.bind(k.app.orchestrator);
@@ -405,10 +407,62 @@ test("E-1572: killed after the check gave its verdict: the next start takes it a
     return r;
   };
   await k.round();
-  const after = restarted(dead, k.id, []);
+  const after = restarted(dead, k.id, [look(), given]);
   assert.equal(after.goal().running?.round, 1, "it died before the goal knew");
   await recoverGoals(after.app);
   const g = await after.round();
-  assert.deepEqual([g.status, g.audits, after.gemini.calls.length], ["active", 1, 0], g.notes);
+  assert.deepEqual([g.status, g.audits, after.gemini.calls.length], ["active", 1, 2], g.notes);
+  assert.match(after.asked(0), /second look/, "only the second look is made anew");
   assert.match(g.notes, /prints 0 expenses, not 30/);
+});
+
+// ---------------------------------------------------------------- E-1578: what a check refutes gets a second look
+
+test("E-1578: a fault that only the check saw does not send a finished goal back to work", async () => {
+  // Live: the third check of an expense tracker refuted four items. "store.test.js has no test for an empty or a damaged file": it has
+  // five, and the check had read them itself. The work went back for another session, and after it the goal could only end "not proven".
+  const wrong = "FAIL: Pause menu - no key handler reads P\nFAIL: Sound - nothing plays it\nAUDIT: 2 failed of 3";
+  const k = await audited(() => [look(), done, look(), look(), look(), { reply: wrong }, look(), { reply: "Both are there: game.js:14 and sound.js:3.\nAUDIT: 0 failed of 2" }], 1);
+  assert.deepEqual([k.g.status, k.g.audits, k.g.rounds], ["done", 1, 1], k.g.notes);
+  assert.equal(fs.readFileSync(k.doc, "utf8"), threeItems, "no box was opened");
+  assert.deepEqual(k.told, [{ title: "Goal finished: The game", text: "The game is finished." }]);
+  // It is somebody else who looks: told the claims and what was found, not the conversation before.
+  const second = k.gemini.calls[6]!.messages.filter((m) => m.role === "user" || m.role === "assistant");
+  assert.equal(second.length, 1);
+  assert.match(second[0]!.text, /second look[\s\S]*1\. Pause menu[^\n]*no key handler reads P[^\n]*\n2\. Sound[^\n]*nothing plays it/);
+  assert.doesNotMatch(second[0]!.text, /High scores/);
+
+  // One of the two is there: only that one goes back, with what the second look saw.
+  const half = await audited(() => [look(), done, look(), look(), look(), { reply: wrong }, look(), { reply: "FAIL: Sound - sound.js is never loaded (index.html:8)\nAUDIT: 1 failed of 2" }], 1);
+  assert.equal(half.g.status, "active");
+  assert.equal(fs.readFileSync(half.doc, "utf8"), "## Acceptance\n- [x] Pause menu\n- [ ] Sound\n- [x] High scores\n");
+  assert.match(half.g.notes, /refuted 1 of your ticks[^\n]*never loaded \(index\.html:8\)[^\n]*What is not: leave the work as it is/);
+  assert.deepEqual([...half.g.confirmed!].sort(), ["high scores", "pause menu"], "the other two are settled");
+});
+
+test("E-1578: a second look that looked at nothing, settled nothing or could not be made takes nothing away", async () => {
+  const wrong = "FAIL: Pause menu - no key handler reads P\nAUDIT: 1 failed of 3";
+  for (const [why, second] of [
+    ["it looked at nothing", [{ reply: "AUDIT: 0 failed of 1" }]],
+    ["it gave no verdict", [look(), { reply: "I think that is fine." }]],
+    ["it names something else", [look(), { reply: "FAIL: Loading screen - none\nAUDIT: 1 failed of 1" }]],
+    ["no model was free", limits],
+  ] as Array<[string, FakeStep[]]>) {
+    const k = await audited(() => [look(), done, look(), look(), look(), { reply: wrong }, ...second], 1);
+    assert.deepEqual([k.g.status, k.g.audits, k.g.unproven], ["active", 1, [{ item: "Pause menu", found: "no key handler reads P" }]], `${why}: ${k.g.notes}`);
+  }
+  // A failure it counts and does not name is not cleared by the second look at the one it names.
+  const unnamed = await audited(() => [look(), done, look(), look(), look(), { reply: "FAIL: Pause menu - no key handler reads P\nAUDIT: 2 failed of 3" }, look(), { reply: "AUDIT: 0 failed of 1" }], 1);
+  assert.deepEqual([unnamed.g.status, unnamed.g.auditMisses, unnamed.g.confirmed ?? []], ["active", 1, []], unnamed.g.notes);
+});
+
+test("E-1578: a goal is not given up as long as each check leaves less open", async () => {
+  const ten = Array.from({ length: 5 }, (_x, n) => `Part ${"abcde"[n]!.repeat(3)}`);
+  const list = `## Acceptance\n${ten.map((t) => `- [x] ${t}\n`).join("")}`;
+  const failing = (n: number, of: number) => audit(`${ten.slice(0, n).map((t) => `FAIL: ${t} - it is empty`).join("\n")}\nAUDIT: ${n} failed of ${of}`);
+  const first = (doc: () => string): FakeStep[] => repaired(doc, list);
+  const k = await audited((doc) => [...first(doc), ...failing(3, 5), ...repaired(doc, list), ...failing(2, 3), ...repaired(doc, list), ...failing(1, 2), ...repaired(doc, list), ...audit("AUDIT: 0 failed of 1")], 4);
+  assert.deepEqual([k.g.status, k.g.audits], ["done", 4], k.g.notes);
+  const stuck = await audited((doc) => [...first(doc), ...failing(2, 5), ...repaired(doc, list), ...failing(2, 2), ...repaired(doc, list), ...failing(2, 2), ...repaired(doc, list)], 4);
+  assert.deepEqual([stuck.g.status, stuck.g.audits], ["blocked", 3], stuck.g.notes);
 });

@@ -64,8 +64,10 @@ export interface Goal {
   docs?: string[];
   /** The specification files it was given, seen when a session started and never one it wrote itself (acceptance.ts `briefFiles`, E-1435). */
   specs?: string[];
-  /** Independent audits of its "done" so far (at most MAX_AUDITS block it). */
+  /** Independent audits of its "done" so far. */
   audits?: number;
+  /** How many of them in a row refuted no fewer claims than the one before: at most MAX_AUDITS block it (E-1578). */
+  disputes?: number;
   /** What the last audit refuted, and what it found. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
   unproven?: Refuted[];
   /** The checklist items an audit has confirmed (acceptance.ts `confirmedAfter`): the next one settles the others (E-1569). */
@@ -219,7 +221,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.paused;
       // A fresh allowance is one of checks too: a goal that ended because they were used up would end the same way at once, whatever
       // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it; what one confirmed is looked at again.
-      if (!wasPausedOnly) for (const used of ["audits", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
+      if (!wasPausedOnly) for (const used of ["audits", "disputes", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
       // Something new from him is work again, also when only the last check was still to come (E-1562).
       if (goal.claim && (!wasPausedOnly || said?.trim())) { delete goal.claim; delete goal.cutOff; }
       Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });
