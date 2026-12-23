@@ -16,6 +16,7 @@ import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
+import { documentTools } from "../../src/tools/builtin/docs.ts";
 import { NotAttempted } from "../../src/tools/outcome.ts";
 import { createToolRegistry, type Tool, type ToolContext } from "../../src/tools/registry.ts";
 import { NodePermissionBackend } from "../../src/workspace/sandbox.ts";
@@ -139,4 +140,29 @@ test("E-96 end to end: a deck made after a rejected file name is a done task, wi
   assert.deepEqual(r.record.steps.map((s) => [s.tool, s.ok, s.rejected ?? false]), [["workspace_make", false, true], ["workspace_make", true, false]]);
   assert.equal(r.record.status, "done", r.text);
   assert.doesNotMatch(r.text, /workspace_make failed/);
+});
+
+// The live translate-doc job (2026-12-23): the rule above needs the step to be marked, and the loop, which checks a call's input
+// itself before it asks anything, left the mark out. So it never held for a wrong input in a real task.
+test("E-1595: a call the loop refuses for its input did nothing: the document made with another tool is a done task", async () => {
+  const dir = tmp();
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  const tools = [
+    ...workspaceTools({ store: new WorkspaceStore({ root: tmp() }), tenant: "owner", dataDir: dir, backends: [new NodePermissionBackend({ pollMs: 100 })], outputsDir: tmp() }),
+    ...documentTools({ workspace: dir }).filter((t) => t.name === "write_document"),
+  ];
+  const script: FakeStep[] = [
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "workspace_write", input: { path: "note-es.docx.md", content: "Querida Sra. López" } }] },
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t2", name: "write_document", input: { path: "note-es.docx", content: "Querida Sra. López:\n\nGracias por su pedido.\n\nSam" } }] },
+    { reply: "The Spanish note is in note-es.docx." },
+  ];
+  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([new FakeProvider("groq", script)]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5 });
+  const r = await runTask({
+    router, tools: createToolRegistry(tools), logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"),
+    limits: { maxSteps: 8, maxTimeMs: 20_000, maxCostUsd: 1 }, autonomy: "auto",
+  }, [], "Translate this note into Spanish and save it as a Word document called note-es.docx: Dear Ms. Lopez, thank you for your order. Sam");
+  assert.deepEqual(r.record.steps.map((s) => [s.tool, s.ok, s.rejected ?? false]), [["workspace_write", false, true], ["write_document", true, false]]);
+  assert.equal(r.record.status, "done", r.text);
+  assert.doesNotMatch(r.text, /workspace_write/);
 });

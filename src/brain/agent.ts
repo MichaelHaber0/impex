@@ -1509,7 +1509,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             isError: true,
           };
         } else if (!valid.ok) {
-          result = { text: valid.error, isError: true };
+          result = { text: valid.error, isError: true, errorClass: "invalid", rejected: true }; // it never ran: marked as the registry marks it (E-1595)
         } else if (!popupSentBack && tool?.asksMichael && hesitant(askedOf(tool, valid.input))) {
           // E-80: the model asks him whether to do what he asked for. Not shown to him: back to the model, once.
           popupSentBack = true;
