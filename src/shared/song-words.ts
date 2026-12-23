@@ -33,6 +33,11 @@ const AND_MORE = /\s(?:and|then|also)\s+(?:then\s+|also\s+)?(?:tell|send|text|e-
 /** An earlier message that asked for something is not a line of a song. */
 const A_REQUEST = /^\s*(?:(?:please|pls|can|could|would|will|hey|impex|you|u)[\s,]+)*(?:remind|send|e-?mail|text|call|set|add|delete|remove|open|check|cancel|schedule|book|buy|order|make|create|write|draft|search|look|find|show|tell|give|list|what|who|whom|when|where|why|how|which|is|are|do|does|did|can|could|should|will|would|yes|no|ok|okay|thanks|thank|hi|hello|hey|stop|continue)\b/i;
 
+/** Work, by its first word or by what it is about: in a bare line such words say that it is no line of a song. */
+const WORK = new RegExp(String.raw`^\s*(?:(?:please|pls|now|then|also|just|ok|okay|so|and|to|i|want|need|let['’]?s|let|me|us)[\s,:]+)*(?:build|export|import|summari[sz]e|sum up|analy[sz]e|compare|research|study|refactor|repair|extract|convert|merge|(?:un)?install|deploy|scan|sort|rename|calculate|compute|generate|produce|organi[sz]e|review|proofread|shorten|prepare|plan|index|connect|forward|reply|respond|post|publish|brief|clean|fix|work out|go through|sign me up|look up|follow up|save|track|monitor|load|update|edit|(?:un)?mute|decide|explain|describe|transcribe|test|design|print|copy|upload|rank|chase|total)\b`
+  + String.raw`|\b(?:e-?mails?|inbox|files?|folders?|csv|pdf|excel|spreadsheets?|reports?|invoices?|web ?sites?|web ?pages?|landing page|apps?|code|bugs?|repo|scripts?|modules?|projects?|meetings?|calendar|appointments?|reminders?|notes?|lists?|to-?dos?|contacts?|customers?|clients?|suppliers?|orders?|prices|budget|totals?|accounts?|passwords?|settings?|servers?|pc|laptop|computer|screenshots?|documents?|slides?|presentation|tasks?|business|data|browser|printer|receipts?|alerts?|crm|deadlines?|menu|logo|error)\b`
+  + String.raw`|\.(?:csv|pdf|xlsx?|docx?|pptx?|txt|md|json|[mc]?[jt]s|py|html?|css|png|jpe?g|zip)\b`, "i");
+
 const SONG = /\b(?:lyrics?|songs?|verses?|chorus|sings?|sang|sung|singer|tune|hook|(?:next|last|first|second) (?:line|verse|part)|(?:it|that|which|one|something) goes(?: like)?|shazam)\b/i;
 /** Words of a song there is, also for a card or a speech: "the words to daisy bell", "a line from", "the next verse of". */
 const OUT_OF_ONE = /\b(?:the|a|an|one|two|three|\d+|few|some|first|last|next|opening|exact|real) (?:words|lines?|verses?|chorus|hook|lyrics) (?:from|of|to) (?!(?:say|use|tell|describe|express|write|read|put|my|your|his|her|our|their|this|that|it|an?(?: new)? (?:song|poem|rap|tune|jingle))\b)/i;
@@ -51,7 +56,7 @@ export function aboutSong(text: string): boolean {
   if (OUT_OF_ONE.test(text)) return !TO_PLAY.test(text);
   if (says(text, SONG)) return !TO_PLAY.test(text) && !TO_WRITE.test(text);
   const t = text.trim(), words = t.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)?.length ?? 0;
-  return words >= 5 && words <= 60 && t.length <= 400 && !/[?@\d#]|https?:|www\./i.test(t) && !A_REQUEST.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
+  return words >= 5 && words <= 60 && t.length <= 400 && !/[?@\d#]|https?:|www\./i.test(t) && !A_REQUEST.test(t) && !WORK.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
 }
 
 interface Token { word: string; from: number; to: number }

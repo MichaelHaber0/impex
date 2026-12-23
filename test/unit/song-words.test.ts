@@ -85,6 +85,13 @@ test("when the song tool is at hand: a message about a song, or a bare line that
     "what are the words to daisy bell", "give me 3 lines from daisy bell", "write a birthday card for my mom with a line from daisy bell", "rap the next verse of daisy bell"]) assert.equal(aboutSong(t), true, t);
   for (const t of ["play the song on spotify", "write a song for my mom", "write the lyrics to a song about my dog", "write me a verse for my rap", "tell me the words to say to my boss", "play the chorus of daisy bell on spotify", "remind me to call dan about the car", "what is the capital of peru", "thanks", "email dan@example.com that the meeting moved to friday",
     "my flight lands at 17:40 on friday", "good morning impex", "how do i get to the ball game"]) assert.equal(aboutSong(t), false, t);
+  // Work asked for in as many words is no line of a song: the tool's description went with every such request, and on a free
+  // model's small allowance a private mail job waited seven minutes instead of one.
+  for (const t of ["Go through my newest emails and tell me what Dana wants.", "Read Bob's invoice email and reply that we'll pay it on Friday.", "Build me a landing page for the bakery with a menu and a map", "export the invoices as CSV with semicolons",
+    "Summarise report.pdf for me.", "please clean up this folder and rename the photos", "Research the history of the Suez canal and sum it up", "Fix the cart and run it again", "put the totals by customer into a spreadsheet"]) assert.equal(aboutSong(t), false, t);
+  // The words of a song can be about work and still be a song.
+  for (const t of ["Daisy, Daisy, give me your answer true", "I'm half crazy all for the love of you", "Let me call you sweetheart, I'm in love with you", "fifteen miles on the erie canal with her", "roll out the barrel and have a barrel of fun",
+    "oh bury me not on the lone prairie", "whats the song that goes she brings him his mail on a monday", "lyrics of the one about the letter he never sent by email"]) assert.equal(aboutSong(t), true, t);
 });
 
 test("a few words right after a song: the next line, or another song", () => {
