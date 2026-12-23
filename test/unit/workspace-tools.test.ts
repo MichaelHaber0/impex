@@ -208,6 +208,14 @@ test("E-1705: a path that begins with the workspace's own id is a path in it, no
   assert.equal(kept.exists("notes/wave.md"), true);
 });
 
+test("E-1707: a line past the end of a file is answered with how long the file is", async () => {
+  // Live, in a goal's final check: "report.md (lines 80–37 of 37)" and nothing under it, which reads like a file cut off.
+  const k = kit(), ws = idIn((await k.call("workspace_open", { title: "Report" })).text);
+  await k.call("workspace_write", { workspace: ws, path: "report.md", content: "a\nb\nc" });
+  assert.equal((await k.call("workspace_read", { workspace: ws, path: "report.md", start_line: 80 })).text, "report.md has 3 lines, all of them before line 80. The file is complete.");
+  assert.match((await k.call("workspace_read", { workspace: ws, path: "report.md", start_line: 3, end_line: 2 })).text, /^report\.md \(lines 3–3 of 3\)\n3\| c/, "an end before the start: that one line");
+});
+
 test("Test F: after a restart, 'continue building the website' finds the project and its verified progress", async () => {
   const root = tmp();
   const first = kit({ root });

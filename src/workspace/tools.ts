@@ -158,7 +158,8 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       }
       const lines = bytes.toString("utf8").split(/\r?\n/);
       const start = i.start_line ?? 1;
-      const end = Math.min(i.end_line ?? start + 199, start + 399, lines.length);
+      if (start > lines.length) return `${ws.rel(i.path)} has ${lines.length} line${lines.length === 1 ? "" : "s"}, all of them before line ${start}. The file is complete.`;
+      const end = Math.min(Math.max(start, i.end_line ?? start + 199), start + 399, lines.length);
       let out = "";
       for (let n = start; n <= end; n++) {
         const row = `${n}| ${lines[n - 1]!.slice(0, 2000)}\n`;
