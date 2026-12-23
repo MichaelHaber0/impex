@@ -13,7 +13,7 @@ import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
 import { ownerFacts, type OwnerWords } from "./facts.ts";
 import { checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
-import { CREDITS_FILE, creditsOf, handWrittenCredits, sealProblems, siteImageTool, sniffImage } from "./images.ts";
+import { CREDITS_FILE, creditsOf, handWrittenCredits, readyFor, sealProblems, siteImageTool, sniffImage, takeAlong } from "./images.ts";
 import { scanSite } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
 import { applyFixes, readFixes } from "./fix.ts";
@@ -111,6 +111,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   o.registry?.add({ id: "site:test-browser", kind: "browser", cost: "free", does: "tests a built website or app in headless Chrome at four widths", status: () => { const a = SiteBrowser.available(); return { state: a.ok ? "available" : "unavailable", reason: a.reason }; } });
 
   const titleOf = (site: string): string => `Site: ${site}`.slice(0, 80);
+  const named = (title: string): string | undefined => mine.list().find((m) => m.status === "active" && m.title === title)?.id;
   const find = (wid: string | undefined, title: string): Workspace => {
     if (wid) {
       const ws = mine.get(wid);
@@ -118,8 +119,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (ws.meta.status === "archived") mine.reopen(wid);
       return ws;
     }
-    const hit = mine.list().find((m) => m.status === "active" && m.title === title);
-    return hit ? mine.get(hit.id)! : mine.create({ title, objective: `Build and test: ${title}` });
+    const hit = named(title);
+    return hit ? mine.get(hit)! : mine.create({ title, objective: `Build and test: ${title}` });
   };
   // The site each conversation built last in a folder (E-1286). A rebuild that leaves the workspace out and changes the
   // site's name opened a new, empty workspace: live one site ended up scattered over three of them, none complete.
@@ -130,7 +131,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     const id = wid ?? lastBuilt.get(`${sessionId ?? ""}\n${dir}`)?.id, ws = id ? mine.get(id) : undefined;
     if (ws) return ws;
     if (wid) throw new Error(`No workspace ${wid} here.`);
-    const others = mine.list().filter((m) => /^Site: /.test(m.title)).slice(0, 4).map((m) => `${m.id} ("${m.title}")`);
+    const others = mine.list().filter((m) => /^Site: /.test(m.title) && m.title !== PICTURES_FIRST).slice(0, 4).map((m) => `${m.id} ("${m.title}")`);
     throw new Error(`No site was built in ${dir === "site" ? "" : `${dir}/ in `}this conversation yet${others.length ? `. Say which one with workspace: ${others.join(", ")}.` : ": run site_build first."}`);
   };
   // Pictures are often fetched before the first build: the workspace they went into is where that build goes (E-1405).
@@ -254,10 +255,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const sent = described(i, dir, here, ctx.sessionId);
       if (typeof sent === "string") return { text: sent, failed: true };
       const { given, workspace } = sent;
-      const theirs = o.ownerWords?.(), at = workspace ?? lastBuilt.get(here)?.id ?? pictured.get(here);
+      const theirs = o.ownerWords?.(), waiting = pictured.get(here), pictures = waiting && mine.get(waiting)?.meta.status === "active" ? waiting : undefined;
       const read = readSpec(given, theirs ? `${theirs.said}\n${theirs.noted ?? ""}` : "", (src, site) => {
-        const id = at ?? mine.list().find((m) => m.title === titleOf(site))?.id, ws = id ? mine.get(id) : undefined;
-        return ws && pictureOf(ws, dir, src);
+        for (const id of [pictures, workspace ?? lastBuilt.get(here)?.id ?? named(titleOf(site))]) { const ws = id ? mine.get(id) : undefined, held = ws && pictureOf(ws, dir, src); if (held) return held; }
+        return undefined;
       });
       if (!read.spec) {
         const lines = read.problems.slice(0, 12).map((e) => `- ${e.at || "(spec)"}: ${e.message}`);
@@ -281,17 +282,23 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const kept = keep(here, { value: read.value, named: true });
         return { text: `Nothing was written: this conversation already built "${prior.name}" in ${dir} of workspace ${prior.id}, and what you sent is called "${spec.name}". ${kept ? `It is kept, do not send it again. If "${spec.name}" is another site, call site_build with dir "${other}" and nothing else. If it is the same site under a new name, call site_build with workspace "${prior.id}" and nothing else.` : `For another site send it with dir "${other}"; for the same site under a new name with workspace "${prior.id}".`}`, failed: true };
       }
-      const waiting = pictured.get(here), pictures = waiting && mine.get(waiting)?.meta.status === "active" ? waiting : undefined;
       const siteTitle = titleOf(spec.name);
-      const ws = find(workspace ?? prior?.id ?? pictures, siteTitle);
-      let credits = creditsOf(ws, dir);
-      const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`), stock: new Set(credits.map((c) => c.file)), ...(theirs ? { said: `${theirs.said}\n${theirs.noted ?? ""}` } : {}) });
+      // Pictures fetched first in a new conversation belong to the site of that name, where there is one (E-1405).
+      const ws = find(workspace ?? prior?.id ?? named(siteTitle) ?? pictures, siteTitle), from = pictures && pictures !== ws.meta.id ? mine.get(pictures) : undefined;
+      const ready = from && readyFor(from, dir);
+      let credits = [...creditsOf(ws, dir), ...(ready ? [...ready.values()].filter((c) => c !== undefined) : [])];
+      const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`) || ready?.has(rel) === true, stock: new Set(credits.map((c) => c.file)), ...(theirs ? { said: `${theirs.said}\n${theirs.noted ?? ""}` } : {}) });
       if (problems.length) return refuse(here, sent, read, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, "rules", problems);
       // A workspace goes by the name of its site: under the old one another site of that name would be built over it (E-1418).
       let wasNamed: unknown;
       try { wasNamed = (JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as { name?: unknown }).name; } catch { /* the first build */ }
       if (ws.meta.title === PICTURES_FIRST || (typeof wasNamed === "string" && wasNamed !== spec.name && ws.meta.title === titleOf(wasNamed))) ws.saveMeta({ title: siteTitle, objective: `Build and test: ${siteTitle}` });
       pictured.delete(here);
+      if (from) {
+        takeAlong(from, ws, dir);
+        credits = creditsOf(ws, dir);
+        if (from.meta.title === PICTURES_FIRST) mine.archive(from.meta.id);
+      }
       // One refused only over its name waits on for its own word; built, under whatever folder, it waits no longer.
       for (const [k, d] of drafts) if (k.startsWith(`${ctx.sessionId ?? ""}\n`) && (d.named ? (d.value as { name?: unknown }).name === spec.name : k === here)) drafts.delete(k);
       lastBuilt.delete(here);
@@ -557,7 +564,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
-  return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })];
+  return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, taken: (file, ws) => ws.meta.title === PICTURES_FIRST && mine.list().some((m) => m.id !== ws.meta.id && /^Site: /.test(m.title) && mine.get(m.id)?.exists(file) === true), group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })];
 }
 
 /** One digest of everything a check opens and a package holds: every file's name and content. None when the site has more files than are read. */

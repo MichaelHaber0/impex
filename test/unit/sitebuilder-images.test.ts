@@ -9,7 +9,7 @@ import zlib from "node:zlib";
 import { checkSite } from "../../src/sitebuilder/check.ts";
 import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
 import { Findings } from "../../src/sitebuilder/findings.ts";
-import { classifyLicence, fetchAllowed, parseCredits, sealEvidence, sealProblems, sniffImage, type Credit } from "../../src/sitebuilder/images.ts";
+import { classifyLicence, creditsOf, fetchAllowed, parseCredits, sealEvidence, sealProblems, sniffImage, type Credit } from "../../src/sitebuilder/images.ts";
 import { renderSite } from "../../src/sitebuilder/render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "../../src/sitebuilder/runner.ts";
 import { specSchema } from "../../src/sitebuilder/spec.ts";
@@ -345,6 +345,36 @@ test("E-736: a credited picture that is not used gets no credits page, and a pic
 });
 
 // ---------------------------------------------------------------- in a real browser
+
+test("E-1405: pictures fetched first in a new conversation come along to the site that exists, with their credits and seals", async () => {
+  const k = kit(), mine = k.store.forTenant("owner"), net = stub({ [API]: json(SEARCH), "https://upload.wikimedia.org/": image(png(1200, 800)) });
+  const say = async (sessionId: string, name: string, input: Record<string, unknown>): Promise<string> => {
+    const tool = k.tools.find((t) => t.name === name) as Tool<unknown>, out = await tool.run(tool.input.parse(input), { signal: new AbortController().signal, now: Date.now, fetch: net.fetch, sessionId });
+    return typeof out === "string" ? out : out.text;
+  };
+  const site = /w-[a-z0-9]{12}/.exec(await say("monday", "site_build", { spec: bistro() }))![0], ws = mine.get(site)!;
+  const loaf = { query: "sourdough bread loaf", alt: "A sourdough loaf on a wooden board" }, sites = () => mine.list().filter((m) => m.title.startsWith("Site: ")).map((m) => m.id);
+  assert.match(await say("monday", "site_image", loaf), /assets\/img\/sourdough-bread-loaf\.png/);
+
+  // The same search a day later: its name is free in every site, because nobody knows yet which one it is for.
+  assert.match(await say("tuesday", "site_image", loaf), /assets\/img\/sourdough-bread-loaf-2\.png/);
+  const again = bistro() as Extract<ReturnType<typeof bistro>, { pages: unknown }>;
+  again.pages[0]!.sections[0] = { ...again.pages[0]!.sections[0]!, image: "sourdough-bread-loaf-2.png" } as never;
+  assert.match(await say("tuesday", "site_build", { spec: { ...again, pages: [{ ...again.pages[0]!, title: "Lorem ipsum dolor" }, ...again.pages.slice(1)] } }), /nothing was written/);
+  assert.equal(ws.exists("site/assets/img/sourdough-bread-loaf-2.png"), false, "a refused description moves nothing");
+  assert.match(await say("tuesday", "site_build", { spec: again }), new RegExp(`in workspace ${site}, `));
+  assert.deepEqual(sites(), [site], "one site, one workspace");
+  assert.match(ws.read("site/index.html").toString("utf8"), /<img[^>]*src="assets\/img\/sourdough-bread-loaf-2\.png"/);
+  assert.deepEqual(sealProblems(ws, "site"), []);
+
+  // Only a correction this time: the conversation is asked which site, and is not offered the pictures as one.
+  assert.match(await say("wednesday", "site_image", { ...loaf, query: "rye bread loaf" }), /assets\/img\/rye-bread-loaf\.png/);
+  const fix = [{ at: "pages.0.sections.0.image", value: "rye-bread-loaf.png" }];
+  await assert.rejects(say("wednesday", "site_build", { fix }), (e: Error) => e.message.includes(site) && !/not built yet/.test(e.message));
+  assert.match(await say("wednesday", "site_build", { workspace: site, fix }), new RegExp(`in workspace ${site}, `));
+  assert.match(ws.read("site/index.html").toString("utf8"), /<img[^>]*src="assets\/img\/rye-bread-loaf\.png"/);
+  assert.deepEqual([sites(), creditsOf(ws, "site").map((c) => c.file), sealProblems(ws, "site")], [[site], ["assets/img/sourdough-bread-loaf.png", "assets/img/sourdough-bread-loaf-2.png", "assets/img/rye-bread-loaf.png"], []]);
+});
 
 const have = SiteBrowser.available();
 test("E-736: a site with a credited stock picture passes the full browser check and the report names the picture as stock", { skip: have.ok ? false : `no browser here: ${have.reason}`, timeout: 180_000 }, async () => {

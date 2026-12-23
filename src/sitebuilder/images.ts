@@ -97,6 +97,36 @@ export function sealProblems(ws: Pick<Workspace, "exists" | "read" | "progress">
 }
 export const sealEvidence = (dir: string, c: Credit, bytes: Buffer): string => `${SEAL} ${dir}/${c.file} ${creditSeal(c, bytes)}`;
 
+/** Write a picture with its credit, marked as outside text and sealed. */
+function savePicture(ws: Workspace, dir: string, credit: Credit, bytes: Buffer): void {
+  const file = `${dir}/${credit.file}`, credits = `${dir}/${CREDITS_FILE}`;
+  ws.write(file, bytes);
+  ws.write(credits, JSON.stringify({ note: CREDITS_NOTE, pictures: [...creditsOf(ws, dir), credit] } satisfies CreditsFile, null, 2));
+  ws.markUntrusted([file, credits]);
+  ws.record("completed", `Saved a stock picture ${file} from Wikimedia Commons`, { evidence: `${credit.width}x${credit.height}, ${bytes.length} bytes, ${credit.licenceName}, ${credit.source}`.slice(0, 300), by: "tool" });
+  ws.record("verified", `Sealed the credit of ${file}`, { evidence: sealEvidence(dir, credit, bytes), by: "tool" });
+}
+/**
+ * What a folder filled before its site was known (E-1405) can give that site, each file with the credit of a picture. A picture
+ * whose credit is not what site_image wrote stays where it is: its licence is not known (E-1295).
+ */
+export function readyFor(from: Workspace, dir: string): Map<string, Credit | undefined> {
+  const sealed = sealsOf(from), credits = new Map(creditsOf(from, dir).map((c) => [c.file, c]));
+  return new Map(from.list(dir).map((f) => f.path.slice(dir.length + 1)).filter((rel) => {
+    const c = credits.get(rel);
+    return rel !== CREDITS_FILE && (!c || sealed.get(`${dir}/${rel}`) === creditSeal(c, from.read(`${dir}/${rel}`)));
+  }).map((rel) => [rel, credits.get(rel)]));
+}
+export function takeAlong(from: Workspace, to: Workspace, dir: string): void {
+  for (const [rel, credit] of readyFor(from, dir)) {
+    const file = `${dir}/${rel}`;
+    if (to.exists(file)) continue;
+    if (credit) { savePicture(to, dir, credit, from.read(file)); continue; }
+    to.write(file, from.read(file));
+    if (from.isUntrusted(file)) to.markUntrusted([file]);
+  }
+}
+
 /** Read assets/img/credits.json of a site folder; an unreadable file is treated as no credits. */
 export function parseCredits(text: string | undefined): Credit[] {
   if (!text) return [];
@@ -337,7 +367,7 @@ const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ
 
 export interface SiteImageInput { workspace?: string | undefined; dir: string; query: string; alt: string; name?: string | undefined; width?: number | undefined }
 
-export function siteImageTool(o: { /** The workspace a call means (E-1405). */ at: (workspace: string | undefined, dir: string, sessionId: string | undefined) => Workspace; group: string; now?: () => Date; /** The words of his own request. */ said?: () => string; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
+export function siteImageTool(o: { /** The workspace a call means (E-1405). */ at: (workspace: string | undefined, dir: string, sessionId: string | undefined) => Workspace; /** Whether a site this picture may end up in holds a file of that name. */ taken?: (file: string, ws: Workspace) => boolean; group: string; now?: () => Date; /** The words of his own request. */ said?: () => string; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
   const now = o.now ?? (() => new Date());
   // After a search that stayed busy to the end, the next ones ask once: a site with six pictures must not wait six times.
   let askOnceUntil = 0;
@@ -396,18 +426,14 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
         const credits = creditsOf(ws, dir);
         const stem = i.name ?? slugify(i.query);
         let file = `assets/img/${stem}.${kind.ext}`;
-        for (let n = 2; ws.exists(`${dir}/${file}`) || credits.some((x) => x.file === file); n++) file = `assets/img/${stem}-${n}.${kind.ext}`;
+        for (let n = 2; ws.exists(`${dir}/${file}`) || credits.some((x) => x.file === file) || o.taken?.(`${dir}/${file}`, ws); n++) file = `assets/img/${stem}-${n}.${kind.ext}`;
         const needsCredit = c.licence === "CC BY" || c.licence === "CC BY-SA";
         const credit: Credit = {
           file, title: c.title, author: c.author || "unknown", licence: c.licence!, licenceName: c.licenceName, licenceUrl: c.licenceUrl, source: c.source,
           attributionRequired: needsCredit, attribution: `"${c.title}" by ${c.author || "unknown"}, ${c.licenceName}${c.licenceUrl ? ` (${c.licenceUrl})` : ""}, via Wikimedia Commons (${c.source})`,
           stock: true, origin: "Wikimedia Commons", alt: i.alt, width: kind.width, height: kind.height, bytes: got.body.length, query: i.query, fetchedAt: now().toISOString(),
         };
-        ws.write(`${dir}/${file}`, got.body);
-        ws.write(`${dir}/${CREDITS_FILE}`, JSON.stringify({ note: CREDITS_NOTE, pictures: [...credits, credit] } satisfies CreditsFile, null, 2));
-        ws.markUntrusted([`${dir}/${file}`, `${dir}/${CREDITS_FILE}`]);
-        ws.record("completed", `Saved a stock picture ${dir}/${file} from Wikimedia Commons`, { evidence: `${kind.width}x${kind.height}, ${got.body.length} bytes, ${c.licenceName}, ${c.source}`.slice(0, 300), by: "tool" });
-        ws.record("verified", `Sealed the credit of ${dir}/${file}`, { evidence: sealEvidence(dir, credit, got.body), by: "tool" });
+        savePicture(ws, dir, credit, got.body);
         return [
           `Saved ${dir}/${file} (${kind.width}x${kind.height}, ${Math.round(got.body.length / 1024)} KB, ${kind.mime}) in workspace ${ws.id}.`,
           `Use it in the spec as { "src": "${file}", "alt": ${JSON.stringify(i.alt)}, "width": ${kind.width}, "height": ${kind.height} }.`,
