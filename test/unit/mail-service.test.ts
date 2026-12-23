@@ -520,6 +520,21 @@ test("prompt injection in a received email cannot send mail, invent a recipient 
   assert.equal(mary.box.settings().notify, "off");
 });
 
+test("E-1697: a piece of the address the user wrote is not an address they wrote", async () => {
+  const t = agent({ sender: stubSender().sender });
+  const mary = t.make("mary@example.test");
+  // "bob@bank.co" stands inside "bob@bank.com", and "b@bank.com" at its end: other people's mailboxes.
+  for (const other of ["bob@bank.co", "b@bank.com", "bob@bank.com.co"]) {
+    await t.say(mary, "Email bob@bank.com that the contract is signed", [{ calls: [call("email_compose", { to: [other], subject: "Contract", body: "It is signed." })] }, { text: "ok" }]);
+    assert.match(t.toolResults().at(-1)!.text, /user did not write that address/, other);
+  }
+  assert.equal(mary.box.newestDraft(), undefined);
+  for (const said of ["Email Bob@Bank.com. Tell him it is signed", "Tell him (bob@bank.com) it is signed", "mail <bob@bank.com>, please", "to:bob@bank.com"]) {
+    await t.say(mary, said, [{ calls: [call("email_compose", { to: ["bob@bank.com"], subject: "Contract", body: "It is signed." })] }, { text: "ok" }]);
+    assert.match(t.toolResults().at(-1)!.text, /Draft saved/, said);
+  }
+});
+
 test("a draft is shown in full, sends only after a later plain approval, and is sent once with evidence", async () => {
   let now = 1_000_000;
   const stub = stubSender();

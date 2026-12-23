@@ -52,6 +52,8 @@ const statusInput = z.object({ limit: z.number().int().min(1).max(10).default(5)
 const followInput = z.object({ id: z.string().trim().min(6).max(40), in_days: z.number().int().min(1).max(60) }).strict();
 
 const EMAIL = /^[a-z0-9._%+'-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** The addresses in the user's words, each one whole: "bob@bank.co" is not there when they wrote "bob@bank.com" (E-1697). */
+const addressesIn = (text: string) => new Set((text.toLowerCase().match(/(?<![a-z0-9._%+'-])[a-z0-9._%+'-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).map((x) => x.replace(/^[^a-z0-9_]+/, "")));
 
 export interface MailToolsOptions {
   account: string;
@@ -209,10 +211,10 @@ export function mailTools(o: MailToolsOptions) {
           subj = /^fwd?:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject || subject}`.slice(0, 200);
         }
         recipients = [...new Set(to.map((a) => a.toLowerCase()))];
+        const written = addressesIn(o.userText);
         for (const a of recipients) {
           if (!EMAIL.test(a)) throw new Error(`“${oneLine(a, 60)}” is not a valid email address.`);
-          const said = o.userText.toLowerCase().includes(a);
-          if (!said && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
+          if (!written.has(a) && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
         }
       }
       for (const a of recipients) if (a === box.address()) throw new Error("That is the user's own address.");
