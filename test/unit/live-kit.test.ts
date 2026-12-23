@@ -4,7 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
-import { leaveHome, runScenarios, setupHome } from "../../evals/live-kit.ts";
+import os from "node:os";
+import path from "node:path";
+import { leaveHome, rig, runScenarios, setupHome } from "../../evals/live-kit.ts";
+import { commandIsThirdParty } from "../../src/tools/builtin/trust.ts";
 import { FIXTURES, JOBS, scenariosFor } from "../../evals/everyday-live.ts";
 import type { Autonomy } from "../../evals/live-kit.ts";
 
@@ -51,4 +54,15 @@ test("an approval prompt is counted as a question (autonomy ask)", async () => {
 test("a job that needs computer control is reported as not run without it", async () => {
   const row = await run("pdf-summary", []);
   assert.equal(row.result, "SKIP");
+});
+
+test("E-1549: the folder a live run works in is IMPEX's own, as its folder is in real use, not the temp folder it lies in", async () => {
+  const { home, ws } = setupHome("impex-live-kit-test", {});
+  try {
+    const app = await rig({ adapters: [new FakeProvider("groq", [])], selfImprove: false, env: { GROQ_API_KEY: "gsk_test_not_a_real_key", IMPEX_KEYLESS: "off" } });
+    for (const dir of [home, ws, app.config.dataDir]) assert.equal(commandIsThirdParty(`cat ${dir}/notes.txt`, home), false, dir);
+    assert.equal(commandIsThirdParty(`cat ${path.join(os.tmpdir(), "mail", "notes.txt")}`, home), true);
+  } finally {
+    leaveHome();
+  }
 });

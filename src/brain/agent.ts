@@ -22,7 +22,8 @@ import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
-import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
+import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, testCountsOf, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
+import type { TestCount } from "./test-output.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
@@ -77,6 +78,8 @@ export interface StepRecord {
   rejected?: boolean;
   /** The tool's output is third-party text: the evidence note describes its error instead of quoting it. */
   untrusted?: boolean;
+  /** What the test runner of a command counted, when the exit code does not show it (E-1549): read from the whole output. */
+  tests?: TestCount[];
 }
 
 /** `interrupted`: IMPEX stopped while the task ran (written at the next start from the open-task journal, B-10). */
@@ -1582,6 +1585,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
         };
+        const tests = ran ? testCountsOf(call.name, call.input, result.text) : undefined;
+        if (tests) step.tests = tests;
         if (ran && call.name === "web_search") ranSearch = true;
         if (ran && (call.name === "web_search" || call.name === "fetch_url" || call.name === "research_read")) researched = true;
         if (step.source) {

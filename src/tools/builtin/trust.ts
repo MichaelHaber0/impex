@@ -149,7 +149,7 @@ const LEFT_OUT = [
   // `./node_modules/.bin/vitest` is `npx vitest`: judged by the program's name.
   /(?<=^|[\n;|&(])[ \t]*(?:\.[\\/])?node_modules[\\/]\.bin[\\/](?=[\w.-]+(?:[\s;|&)]|$))/g,
   // Its own name says nothing: `echo $env:TEMP`.
-  /(?<=^|[\n;])[ \t]*(?:(?:echo|Write-Output|Write-Host)[ \t]+)?(["']?)(?:\$env:TE?MP|\$\{?TMPDIR\}?|%TE?MP%)\1[ \t]*(?=$|[\n;])/gi,
+  /(?<=^|[\n;])[ \t]*(?:(?:echo|Write-Output|Write-Host)[ \t]+)?(["']?)(?:\$env:(?:TEMP|TMP)|\$\{?TMPDIR\}?|%TE?MP%)\1[ \t]*(?=$|[\n;])/gi,
   // Nor is what it only removes or makes (E-1547).
   new RegExp(String.raw`(?<=^|[\n;|&(])[ \t]*(?:(?:then|else|do|sudo)[ \t]+)*(?:rm|rmdir|unlink|mkdir|touch|Remove-Item)(?=[ \t])(?:[ \t]+(?!-[A-Za-uw-z]*v|--verbose|${ALL_OF_IT})${WORD}(?=[\s;|&()]|$))+`, "gi"),
 ];

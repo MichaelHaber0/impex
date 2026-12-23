@@ -8,6 +8,7 @@
 import path from "node:path";
 import { commandsOnly } from "../shared/command-text.ts";
 import type { StepRecord, TaskLimits } from "./agent.ts";
+import { testCounts, type TestCount } from "./test-output.ts";
 
 export interface CodeModes {
   /** The message without the trigger words. */
@@ -49,7 +50,6 @@ export const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslin
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
   if (s.tool === "run_checks" || s.tool === "self_check") return /^PASSED/.test(s.output);
-  if (COMMAND_TOOLS.has(s.tool)) return isTestCommand(shellCommand(s)) && /^exit code 0\b/.test(s.output);
   return false;
 }
 
@@ -64,7 +64,7 @@ const WRAPPER = /^(?:[({]\s*|(?:time(?:\s+-p)?|exec|nohup|command|nice(?:\s+-n\s
 // Where a command line splits into commands: "&&", "||", pipes, ";", new lines and a lone "&" (background), not "2>&1" or "&>".
 const SEPARATOR = /(&&|\|\||\|&|\||;|\n|(?<![<>&])&(?![>&]))/;
 
-interface Part { words: string; then: string; /** Unclosed "(" around it: inside a subshell, "exit" ends only that. */ depth: number }
+interface Part { words: string; /** The same words with the text in quotes. */ raw: string; then: string; /** Unclosed "(" around it: inside a subshell, "exit" ends only that. */ depth: number }
 
 /** The line with quoted text blanked out, same length: a separator or a test word inside quotes is an argument
  *  (`git commit -m "fix; npm test green"`, `npm test -- --grep "a;b"`), not a command (review of PR 93). */
@@ -74,15 +74,17 @@ const hideQuoted = (line: string) => line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 
 function commandsOf(line: string): Part[] {
   // The text of a file it writes and its comments are not commands (E-1546). A backslash at the end of a line continues
   // the command on the next one.
-  const bits = hideQuoted(commandsOnly(line, process.platform === "win32").replace(/\\\r?\n/g, " ")).split(SEPARATOR);
+  const plain = commandsOnly(line, process.platform === "win32").replace(/\\\r?\n/g, " ");
+  const bits = hideQuoted(plain).split(SEPARATOR);
   const out: Part[] = [];
-  let depth = 0;
+  let depth = 0, at = 0;
   for (let k = 0; k < bits.length; k += 2) {
-    const raw = bits[k]!;
-    let words = raw.trim();
+    const bit = bits[k]!, end = at + bit.trimEnd().length;
+    let words = bit.trim();
     for (let before = ""; before !== words; ) { before = words; words = words.replace(WRAPPER, "").trimStart(); }
-    out.push({ words, then: bits[k + 1] ?? "", depth: depth + (/^\s*\(/.test(raw) ? 1 : 0) });
-    depth = Math.max(0, depth + (raw.match(/\(/g)?.length ?? 0) - (raw.match(/\)/g)?.length ?? 0));
+    out.push({ words, raw: plain.slice(end - words.length, end), then: bits[k + 1] ?? "", depth: depth + (/^\s*\(/.test(bit) ? 1 : 0) });
+    depth = Math.max(0, depth + (bit.match(/\(/g)?.length ?? 0) - (bit.match(/\)/g)?.length ?? 0));
+    at += bit.length + (bits[k + 1]?.length ?? 0);
   }
   return out;
 }
@@ -126,31 +128,85 @@ function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>)
   }
 }
 
-/**
- * A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"),
- * and placed so that its failure is the line's failure: otherwise the line's exit code says nothing about the tests.
- * Only "set" options given before it, outside a subshell, count (not "echo pipefail" or "set +o pipefail").
- */
-function isTestCommand(command: string): boolean {
-  const cmds = commandsOf(command);
-  const on = new Set<string>();
-  let found = false;
-  for (let k = 0; k < cmds.length; k++) {
-    if (cmds[k]!.depth === 0) setOptions(cmds[k]!.words, on);
-    if (TEST_COMMAND.exec(cmds[k]!.words)?.index !== 0) continue;
-    if (!failureShows(cmds, k, on)) return false;
-    found = true;
-  }
-  return found;
-}
-
 /** A folder as one key: resolved, and case-folded on Windows. */
 function folderKey(p: unknown): string {
   const dir = path.resolve(typeof p === "string" && p ? p : ".");
   return process.platform === "win32" ? dir.toLowerCase() : dir;
 }
 
-interface CheckRun { base: string; filter: string; label: string; passed: boolean; /** E-122: why this pass proves nothing. */ hollow?: string | undefined }
+/** The runners that say at the end how many tests passed and failed (`testCounts` reads it). */
+const COUNTS_TESTS = /^(?:npm (?:run )?(?:test|t)\b|npx (?:vitest|jest)\b|node --test\b|pytest\b|python3? -m (?:pytest|unittest)\b|cargo test\b)/i;
+/** Several projects in one go, of which the last summary shows one. */
+const SEVERAL = /\s(?:-ws|--workspaces?|-w|-r|--recursive|--no-fail-fast)(?=[\s=]|$)/;
+/** A run of every test: the runner alone, or with options that leave none out. */
+const ALL_TESTS = /^(?:npm (?:run )?(?:test|t)|node --test|npx (?:vitest(?: run)?|jest)|pytest|python3? -m (?:pytest|unittest)(?: discover)?|cargo test|go test \.\/\.\.\.)(?: (?:--silent|--verbose|--coverage|--ci|--run|--colors?|--test-reporter=\w+|--tb=\w+|-[qsvx]+))*$/;
+const REDIRECT = /\s*(?:\d|&)?>>?\s*(?:&\d|"[^"]*"|'[^']*'|[^\s"']+)/g;
+
+interface TestRun {
+  /** The test commands of the line, without where their output goes: what makes two runs the same check. */
+  words: string;
+  /** The folder it runs in, after the line's own "cd". */
+  dir: string;
+  /** A failure of these is the line's failure; of the others it is not (a pipe, ";" or "||" behind them). */
+  shown: number; hidden: number;
+  /** Every hidden one is a runner that counts its tests. */
+  counted: boolean;
+}
+
+/**
+ * The test commands of a line, each a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc
+ * package.json"), and whether their failure is the line's failure. Only "set" options given before one, outside a
+ * subshell, count (not "echo pipefail" or "set +o pipefail").
+ */
+function testRunOf(command: string, cwd?: unknown): TestRun | undefined {
+  const cmds = commandsOf(command);
+  const on = new Set<string>();
+  const run: TestRun = { words: "", dir: folderKey(cwd), shown: 0, hidden: 0, counted: true };
+  for (let k = 0; k < cmds.length; k++) {
+    const { words, raw, depth } = cmds[k]!;
+    if (depth === 0) setOptions(words, on);
+    const into = /^(?:cd(?:\s+\/d)?|pushd|Set-Location)\s+(?:--\s+)?("[^"]*"|'[^']*'|[^\s"']+)[\s)}]*$/i.exec(raw)?.[1];
+    if (into && !run.words) run.dir = folderKey(path.resolve(run.dir, into.replace(/^(["'])(.*)\1$/, "$2")));
+    if (TEST_COMMAND.exec(words)?.index !== 0) continue;
+    if (failureShows(cmds, k, on)) run.shown++;
+    else { run.hidden++; run.counted &&= COUNTS_TESTS.test(words) && !SEVERAL.test(words); }
+    run.words += `${run.words ? " && " : ""}${raw.replace(REDIRECT, "").replace(/[\s)}]+$/, "").replace(/\s+/g, " ")}`;
+  }
+  return run.words ? run : undefined;
+}
+
+/** What the runner of a test command counted, from its whole output: kept with the step, whose own text is cut short. */
+export function testCountsOf(tool: string, input: unknown, output: string): TestCount[] | undefined {
+  if (!COMMAND_TOOLS.has(tool)) return undefined;
+  const command = input && typeof input === "object" ? (input as { command?: unknown }).command : undefined;
+  if (typeof command !== "string" || !testRunOf(command)?.hidden) return undefined;
+  const counts = testCounts(output);
+  return counts.length ? counts : undefined;
+}
+
+const isExitZero = (s: StepRecord) => s.ok && /^exit code 0\b/.test(s.output);
+
+/**
+ * Whether the test commands of a step passed, or undefined when nothing shows it: "npm test; echo done", "npm test ||
+ * true" and "npm test | tail" exit 0 whatever the tests did (OpenCode review of PR 80). Then only the runner's own
+ * summary tells (E-1549), and only when there is one for each run and none that disagrees with the last.
+ */
+function outcomeOf(s: StepRecord, run: TestRun): boolean | undefined {
+  if (!run.hidden) return isExitZero(s);
+  const counts = run.counted ? s.tests ?? testCounts(s.output) : [];
+  const bad = counts.filter((c) => c.failed > 0).length;
+  if (bad && (counts.length <= run.hidden || counts.at(-1)!.failed > 0)) return false;
+  if (run.shown && !isExitZero(s)) return false;
+  return !bad && counts.length >= run.hidden && counts.some((c) => c.passed > 0) ? true : undefined;
+}
+
+interface CheckRun {
+  base: string; filter: string; label: string; passed: boolean;
+  /** E-122: why this pass proves nothing. */
+  hollow?: string | undefined;
+  /** A run of a folder's tests, and whether of all of them: all passing settles an earlier run of these tests that failed. */
+  tests?: { dir: string; all: boolean };
+}
 
 /** A run of tests, a typecheck, a build or a workspace script that really ran: its result proves or disproves the code. */
 export function isCheckStep(s: StepRecord): boolean {
@@ -169,7 +225,7 @@ function checkRun(s: StepRecord): CheckRun | undefined {
     const kind = String(i.kind ?? "test");
     if (kind === "lint" || kind === "audit" || !/^(PASSED|FAILED)/.test(s.output)) return undefined;
     const filter = kind === "test" && typeof i.filter === "string" ? i.filter.trim() : ""; // only tests take a filter
-    return { base: `run_checks:${folderKey(i.path)}:${kind}`, filter, label: `run_checks ${kind}${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
+    return { base: `run_checks:${folderKey(i.path)}:${kind}`, filter, label: `run_checks ${kind}${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s), ...(kind === "test" ? { tests: { dir: folderKey(i.path), all: !filter } } : {}) };
   }
   if (s.tool === "self_check") {
     if (!/^(PASSED|FAILED)/.test(s.output)) return undefined;
@@ -177,10 +233,9 @@ function checkRun(s: StepRecord): CheckRun | undefined {
     return { base: "self_check", filter, label: `self_check${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
   }
   if (COMMAND_TOOLS.has(s.tool)) {
-    // Judged on the command as written (isCheck does the same): its new lines separate commands. Spaces are folded only for the key.
-    if (!isTestCommand(shellCommand(s)) || !/^exit code /.test(s.output)) return undefined;
-    const command = shellCommand(s).trim().replace(/\s+/g, " ");
-    return { base: `shell:${folderKey(i.cwd)}:${command}`, filter: "", label: `\`${command.slice(0, 80)}\``, passed: isCheck(s) };
+    const run = commandRun(s), passed = run && outcomeOf(s, run);
+    if (!run || passed === undefined) return undefined;
+    return { base: `shell:${run.dir}:${run.words}`, filter: "", label: `\`${run.words.slice(0, 80)}\``, passed, ...(run.shown + run.hidden === 1 && TEST_RUNNER.exec(run.words)?.index === 0 ? { tests: { dir: run.dir, all: ALL_TESTS.test(run.words) } } : {}) };
   }
   if (s.tool === "workspace_run") {
     // A run in a workspace's sandbox: ok is exit code 0. Whether it exercised what was built is judged in evidence.ts.
@@ -190,7 +245,22 @@ function checkRun(s: StepRecord): CheckRun | undefined {
   return undefined;
 }
 
+const commandRun = (s: StepRecord): TestRun | undefined =>
+  COMMAND_TOOLS.has(s.tool) && !s.denied && s.approved !== false && /^exit code /.test(s.output) ? testRunOf(shellCommand(s), inputOf(s).cwd) : undefined;
+
+/** A step's check passed (undefined: it ran none, or nothing shows how it ended). */
+export const checkPassed = (s: StepRecord): boolean | undefined => checkRun(s)?.passed;
+
+/** The test commands of a step that ran but whose result nothing shows, for the model and the note to name; else undefined. */
+export function hiddenCheck(s: StepRecord): string | undefined {
+  const run = commandRun(s);
+  return run && outcomeOf(s, run) === undefined ? run.words.slice(0, 80) : undefined;
+}
+
 export interface GateResult { ok: boolean; why?: string }
+
+/** The start of the gate's reason when a check ran after the last change but its result is hidden. */
+export const HIDDEN = "nothing has run the tests or typecheck since your last change to the code so that the result shows";
 
 /** The start of the gate's reason when only runs limited to some tests passed after the last change. */
 export const NARROWED = "only some of the tests ran after your last change";
@@ -215,9 +285,14 @@ export function deepCodeGate(steps: readonly StepRecord[], hollow?: (index: numb
     if (!found) continue;
     const run = found.passed && hollow ? { ...found, hollow: hollow(i) } : found;
     if (!run.filter) for (const key of [...newest.keys()]) if (key.startsWith(`${run.base}|`)) newest.delete(key);
+    if (run.passed && run.tests?.all) for (const [key, r] of [...newest]) if (!r.passed && r.tests?.dir === run.tests.dir) newest.delete(key);
     newest.set(`${run.base}|${run.filter}`, run);
   }
-  if (newest.size === 0) return { ok: false, why: "nothing has run the tests or typecheck since your last change to the code" };
+  if (newest.size === 0) {
+    const hidden = steps.slice(lastChange + 1).map(hiddenCheck).findLast((w) => w !== undefined);
+    if (hidden) return { ok: false, why: `${HIDDEN}: \`${hidden}\` ran with a pipe, ";" or "||" behind it, which hides whether it passed (run it once by itself)` };
+    return { ok: false, why: "nothing has run the tests or typecheck since your last change to the code" };
+  }
   const failed = [...newest.values()].filter((r) => !r.passed).map((r) => r.label);
   if (failed.length) return { ok: false, why: `the last tests or typecheck after your last change failed: ${failed.join(", ")} (run it again once it is fixed)` };
   // Proof is one passing run of a whole check that exercised what was built. E-122: a check that only ran a copy of the
@@ -338,7 +413,10 @@ export function exercisesProgram(s: StepRecord): boolean {
   if (!COMMAND_TOOLS.has(s.tool) || !/^exit code 0\b/.test(s.output)) return false;
   const command = shellCommand(s);
   if (DETACHES.test(command)) return false;
-  if (TEST_RUNNER.test(command) && isTestCommand(command)) return true;
+  const run = commandRun(s);
+  if (run && TEST_RUNNER.test(command) && outcomeOf(s, run)) return true;
+  // A test run that failed or hides its result is no run of the program: something else in the line must be one.
+  if (run && !commandsOf(command).some((p) => TEST_COMMAND.exec(p.words)?.index !== 0 && PROGRAM.test(p.raw))) return false;
   const printed = s.output.replace(/^exit code 0\b[^\n]*\n?/, "").trim();
   return PROGRAM.test(command) && printed.length > 0 && !CRASHED.test(printed);
 }

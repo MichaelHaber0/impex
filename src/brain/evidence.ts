@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, COMMAND_TOOLS, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -46,8 +46,10 @@ function sameTarget(a: StepRecord, b: StepRecord): boolean {
 const FAMILY: Record<string, string> = {
   write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change",
   create_artifact: "document", workspace_make: "document", workspace_write: "document", write_document: "document",
+  shell: "command", run_command: "command",
 };
-const familyOf = (tool: string) => FAMILY[tool] ?? tool;
+// A command that was not allowed is not made good by another tool's command: that one is said (E-1549).
+const familyOf = (s: StepRecord) => (s.denied && COMMAND_TOOLS.has(s.tool) ? s.tool : FAMILY[s.tool] ?? s.tool);
 
 // Who or what an action acts on, as against where its result is put (a path, a file name, a title). A call refused for
 // its input did nothing, and its placement may be the very thing that was wrong ("slides" with no extension), so a
@@ -107,7 +109,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
-      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
+      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x) === familyOf(s);
       if (later.some((x) => sameKind(x) && sameTarget(x, s))) return;
       if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
     }
@@ -359,15 +361,16 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);
-  const passed = after.filter(([s]) => s.ok && (!/^(run_checks|self_check)$/.test(s.tool) || /^PASSED/.test(s.output)) && (!COMMAND_TOOLS.has(s.tool) || /^exit code 0\b/.test(s.output)));
+  const passed = after.filter(([s]) => checkPassed(s));
   if (passed.some(([, i]) => hollowCheck(steps, i) === undefined)) return undefined;
   const say = "The answer says the checks passed, but";
   if (passed.length) return `${say} ${hollowCheck(steps, passed[0]![1])}.`;
-  const failed = runs.filter(([s]) => !s.ok || (/^(run_checks|self_check)$/.test(s.tool) && !/^PASSED/.test(s.output)));
+  const failed = runs.filter(([s]) => !checkPassed(s));
+  if (!after.length && steps.slice(lastChange + 1).some((s) => hiddenCheck(s) !== undefined)) return `${say} nothing shows whether the last one passed.`;
   if (!failed.length) return `${say} no check ran after the last change.`;
   const counts = new Map<string, number>();
   for (const [s] of failed) counts.set(checkName(s), (counts.get(checkName(s)) ?? 0) + 1);
-  const ever = (name: string) => runs.some(([s]) => checkName(s) === name && s.ok);
+  const ever = (name: string) => runs.some(([s]) => checkName(s) === name && checkPassed(s));
   const parts = [...counts].slice(0, 3).map(([name, n]) => `${name} failed${n > 1 ? ` ${n} times` : ""}${ever(name) ? "" : " and never passed"}`);
   return `${say} ${parts.join("; ")}${after.length ? "" : ", and no check ran after the last change"}.`;
 }
@@ -378,6 +381,7 @@ export function taskEvidence(steps: readonly StepRecord[], answer?: string, repl
   const gate = codeGate(steps);
   // NARROWED first: the reason names the runs, and a filter may itself contain "failed" (review of PR 93).
   const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
+    : gate.why?.startsWith(HIDDEN) ? "a test or typecheck ran after the last code change, but nothing shows whether it passed"
     : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
   const site = contradictedSite(steps, answer);

@@ -15,6 +15,7 @@ import type { ProviderAdapter } from "../src/models/types.ts";
 import type { Reply, Session } from "../src/orchestrator.ts";
 import type { GmailClient } from "../src/email/gmail.ts";
 import type { Tool } from "../src/tools/registry.ts";
+import { setOwnPlaces } from "../src/tools/builtin/trust.ts";
 
 // ------------------------------------------------------------------ the meter: what is sent to the models
 
@@ -163,6 +164,9 @@ export async function rig(o: RigOptions = {}): Promise<App> {
     IMPEX_PC_CONTROL: o.host ? "on" : "off", ...o.env,
   });
   const app = createApp(config, { extraTools: o.tools ?? [], ...(o.adapters ? { adapters: o.adapters } : {}), ...(o.gmail ? { gmail: o.gmail } : {}) });
+  // In real use IMPEX's folder and its data are its own places. Here both lie in the system's temporary folder, where text
+  // counts as someone else's, so a run asked for permission about its own files (E-1549).
+  setOwnPlaces([path.resolve(import.meta.dirname, ".."), current?.home ?? process.cwd(), dataDir]);
   // Nobody watches an evaluation, so an ask_michael pop-up gets what it gets when Michael is away: no answer. Without
   // this it waits its full 15 minutes and the job runs out of time; it is still counted as a question (onStep).
   app.prompts.ask = async () => undefined;
