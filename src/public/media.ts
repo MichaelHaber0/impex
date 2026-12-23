@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import { decodeXml, officeText, xmlPieces, zipEntries } from "../shared/office-text.ts";
+import { checkWav } from "./call.ts";
 
 /** `shared`: a sound file passed on, not a voice note the person just spoke: what is said in it is somebody's, like a file's text (E-1511). */
 export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string; shared?: boolean }
@@ -100,28 +101,42 @@ export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: 
 const toSpeechM4a = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
 export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
 
+/** How long the sound in our own ffmpeg's M4A is, from its header; undefined when that is not where it should be. */
+const m4aSeconds = (b: Buffer) => { const at = b.indexOf("mvhd"); return at < 0 || at + 24 > b.length ? undefined : b.readUInt32BE(at + 20) / Math.max(1, b.readUInt32BE(at + 16)); };
 /** Time to convert one voice note and write it down, counted from when it is its turn. */
 const HEAR_MS = 60_000;
 // Voice notes that need converting go one at a time up to the finished text, in the order they came: a converted one is
 // larger than the file the caller made room for, and `convert` turns away whoever finds five waiting (E-1302).
 let converted: Promise<unknown> = Promise.resolve();
 
-/** Speech to text, or a plain reason it could not be done. `signal` ends the wait for a turn too. */
-export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn, privateRequest = false): Promise<{ text: string } | { error: string }> {
+/**
+ * Speech to text, or a plain reason it could not be done. `signal` ends the wait for a turn too. `take` is asked for the seconds
+ * before they are sent: a text says why there is no room for them (`spent`), a function gives them back. `cut`: only the first
+ * five minutes were heard.
+ */
+export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn, privateRequest = false, take: (seconds: number) => (() => void) | string = () => () => {}): Promise<{ text: string; cut?: true } | { error: string; spent?: true }> {
   if (!speech || !allowed) return { error: "I can't listen to voice notes here yet. Please type the message." };
   if (a.bytes.length > MEDIA_LIMITS.audioBytes) return { error: "That voice note is too long for me (about 5 minutes is the limit)." };
   const type = a.mime.toLowerCase().split(";")[0]!.trim();
-  const hear = async (audio: Buffer, mime: string): Promise<{ text: string } | { error: string }> => {
-    const text = (await speech.transcribe(audio, mime, AbortSignal.any([signal, AbortSignal.timeout(HEAR_MS)]), { private: privateRequest })).trim();
-    return text ? { text: text.slice(0, 8000) } : { error: "I couldn't hear any words in that voice note." };
+  const hear = async (audio: Buffer, mime: string, seconds: number | undefined): Promise<{ text: string; cut?: true } | { error: string; spent?: true }> => {
+    const back = take(seconds ?? MEDIA_LIMITS.audioSeconds);
+    if (typeof back === "string") return { error: back, spent: true };
+    const until = AbortSignal.any([signal, AbortSignal.timeout(HEAR_MS)]);
+    let text: string;
+    // What was sent and then given up on may have been written down all the same: only a refusal costs nothing.
+    try { text = (await speech.transcribe(audio, mime, until, { private: privateRequest })).trim(); } catch (e) { if (!until.aborted) back(); throw e; }
+    return text ? { text: text.slice(0, 8000), ...(seconds && seconds >= MEDIA_LIMITS.audioSeconds - 1 ? { cut: true } : {}) } : { error: "I couldn't hear any words in that voice note." };
   };
   try {
-    if (SPEECH_READY.has(type)) return await hear(a.bytes, type);
+    const local = speech.provider === "local"; // a server on this machine may read nothing but WAV
+    const said = /wav$/.test(type) ? checkWav(a.bytes) : undefined; // a sentence from a call page
+    // Only its length is known. Any other recording goes through ffmpeg, which ends it after five minutes: 20 KB can hold two
+    // hours, and that is all the speech the free service writes down in a day, for everybody together (E-1512).
+    if (said?.ok || (local && SPEECH_READY.has(type))) return await hear(a.bytes, type, said?.ok ? said.seconds : undefined);
     const mine = converted.then(async () => {
       signal.throwIfAborted();
-      const local = speech.provider === "local"; // a server on this machine may read nothing but WAV
       const audio = await (local ? toSpeechWav : toSpeechM4a)(a.bytes, run);
-      return audio ? await hear(audio, local ? "audio/wav" : "audio/mp4") : { error: "I couldn't open that voice note. Please type the message or try again." };
+      return audio ? await hear(audio, local ? "audio/wav" : "audio/mp4", local ? (audio.length - 44) / 32_000 : m4aSeconds(audio)) : { error: "I couldn't open that voice note. Please type the message or try again." };
     });
     converted = mine.catch(() => undefined);
     // Someone who says stop, or runs out of time, does not wait for the others in front.

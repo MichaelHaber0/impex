@@ -73,7 +73,7 @@ const platform = createPlatform({
   providers: () => ({ complete }) as never,
   // The real client of the broker's speech engine, sending over a real connection to the load test's stand-in, so that a
   // voice note costs the memory it really costs; the answer is made up.
-  speech: brokerSpeech({ provider: "mock0", url: photon }),
+  speech: brokerSpeech({ provider: "mock0", url: photon }), hearsADay: 1_000_000,
   log: (m) => { if (c.verbose) console.error(m); },
 });
 platform.control.update("load", { userRequestsPerDay: 1_000_000, userTokensPerDay: 1e12 });

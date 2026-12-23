@@ -8,7 +8,7 @@ import type { Logger } from "../shared/logger.ts";
 import { VoiceError } from "../voice/voice.ts";
 import type { PlatformChat } from "./conversation.ts";
 
-/** Calls at once: hearing is shared by the whole line (about 20 sentences a minute on the free plan). */
+/** Calls at once: hearing is shared by the whole line (ten sentences a minute on the free plan, and the day's in `ModelGate.hear`). */
 export const CALLS_AT_ONCE = 4;
 const LINK_MS = 10 * 60_000;
 const BUSY = "All my call lines are busy. Try again in a few minutes, or text me.";
@@ -16,7 +16,7 @@ const BUSY = "All my call lines are busy. Try again in a few minutes, or text me
 export interface PublicCallsOptions {
   /** This service's own HTTPS origin: the page is served there. */
   origin: string;
-  chat: Pick<PlatformChat, "callAbilities" | "listen" | "lineVoice" | "mayCallVoice" | "takeCallVoice">;
+  chat: Pick<PlatformChat, "callAbilities" | "unheard" | "listen" | "lineVoice" | "mayCallVoice" | "takeCallVoice">;
   /** The account's chat on the line, or undefined when it has none. */
   line: (account: string) => CallLine | undefined;
   log?: (event: string, data?: Record<string, unknown>) => void;
@@ -64,6 +64,8 @@ export function createPublicCalls(o: PublicCallsOptions) {
       for (const [a, d] of desks) if (!d.desk.active() && d.until < now()) drop(a);
       const mine = desks.get(account);
       if (!o.chat.callAbilities(account).listen) return "I can't take calls right now: nothing here can write down speech. Text me or send a voice note.";
+      const why = o.chat.unheard(account);
+      if (why) return `I can't take a call now. ${why}`;
       if (live() - (mine?.desk.active() ? 1 : 0) >= CALLS_AT_ONCE) return BUSY;
       const line = o.line(account);
       if (!line) return "I can't take a call in this chat.";

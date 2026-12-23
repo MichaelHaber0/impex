@@ -224,7 +224,7 @@ test("on a call, \"stop\" ends the answer being worked on; disconnecting ends th
 });
 
 test("E-1514: no more calls at once than hearing is shared for, also when more links were given out before", async () => {
-  const chat = { callAbilities: () => ({ listen: true, speak: false }), listen: async () => ({ text: "hi" }), lineVoice: { speechEngine: () => undefined, speak: async () => { throw new Error("none"); } }, mayCallVoice: () => false, takeCallVoice: () => false };
+  const chat = { callAbilities: () => ({ listen: true, speak: false }), unheard: () => undefined, listen: async () => ({ text: "hi" }), lineVoice: { speechEngine: () => undefined, speak: async () => { throw new Error("none"); } }, mayCallVoice: () => false, takeCallVoice: () => false };
   const calls = createPublicCalls({ origin, chat, line: (account) => ({ chat: () => account, attachCall() {}, onSpoken: () => "task", async sendText() {} }) });
   const keys = Array.from({ length: CALLS_AT_ONCE + 1 }, (_, i) => linkIn(calls.invite(`person ${i}`))!);
   const cookies = keys.slice(0, -1).map((k) => calls.open(k)!);
@@ -235,6 +235,49 @@ test("E-1514: no more calls at once than hearing is shared for, also when more l
   calls.session(cookies[0])!.hangUp();
   assert.ok(calls.open(keys.at(-1)!), "the link was not used up");
   calls.close();
+});
+
+test("E-1512: somebody who talks all day leaves the others their voice notes and calls, and is told why it ends", async (t) => {
+  const s = await setup(t, async () => ({ text: "Hello." }));
+  await s.pair(alice); await s.pair(bob);
+  const a = caller(s);
+  await a.req("/call/open", JSON.stringify({ key: linkIn((await s.say(alice, "call me"))[0]!) }));
+  let heard = 0, last = { status: 200, body: "" };
+  while (heard < 200) { last = await a.req("/call/turn", wav("stop")); if (last.status !== 200) break; heard++; s.clock.ahead += 2_000; }
+  assert.equal(last.status, 403); assert.match(last.body, /your part of today's free listening/i);
+  assert.ok(heard >= 60, `she could talk for a long time: ${heard}`);
+  assert.match((await s.say(alice, "call me"))[0]!, /free listening/i, "no link to a call that hears nothing");
+  assert.ok(linkIn((await s.say(bob, "call me"))[0]!), "bob can still call");
+  s.files.set("pho_att_note", { name: "note.wav", type: "audio/wav", bytes: wav("note") });
+  const before = s.asked.length;
+  await s.send(bob, { type: "voice", attachmentId: "pho_att_note" });
+  await until(() => s.asked.length > before, "bob's voice note reaches the model");
+  assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /what is my dog called/);
+});
+
+test("E-1516: STOP during a call: it ends, and nothing of the deleted conversation is texted after the goodbye", async (t) => {
+  const s = await setup(t, async () => ({ text: "Your dog is called Rex." }));
+  await s.pair(alice);
+  const a = caller(s);
+  await a.req("/call/open", JSON.stringify({ key: linkIn((await s.say(alice, "call me"))[0]!) }));
+  await a.listen();
+  await a.req("/call/turn", wav());
+  await until(() => a.events.some((e) => e.type === "say"), "the spoken answer");
+  await s.text(alice, "STOP");
+  await until(() => a.ended(), "the call ended");
+  await s.settle();
+  assert.match(s.texts(alice).at(-1)!, /disconnected and this conversation's IMPEX data is deleted/);
+});
+
+test("E-1517: a suspended account gets no call, and one it is on hears nothing more", async (t) => {
+  const s = await setup(t, async () => ({ text: "Hello." }));
+  const account = await s.pair(alice), a = caller(s);
+  await a.req("/call/open", JSON.stringify({ key: linkIn((await s.say(alice, "call me"))[0]!) }));
+  s.platform.control.suspend("owner", account, "abuse");
+  const r = await a.req("/call/turn", wav());
+  assert.equal(r.status, 403); assert.match(r.body, /account is suspended/);
+  const answer = (await s.say(alice, "call me"))[0]!;
+  assert.match(answer, /account is suspended/); assert.equal(linkIn(answer), undefined);
 });
 
 test("calls: switched off says so, without speech-to-text says so, and the page does not exist when off", async (t) => {

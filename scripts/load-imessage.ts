@@ -298,8 +298,8 @@ export class LoadWorld {
   /** The speech engine behind the broker: takes a second, and says so when the recording did not arrive whole. */
   private async listen(raw: Buffer, res: ServerResponse) {
     const audio = Buffer.from((JSON.parse(raw.toString("latin1")) as { audio: string }).audio, "base64");
-    // The large notes end with a byte the test chose; a converted five-minute note is over 1 MB.
-    const whole = audio.toString("latin1", 4, 8) === "ftyp" && (audio.at(-1) === 7 || (this.caf.length > 0 && audio.length > 1_000_000)) || (audio.toString("latin1", 0, 4) === "RIFF" && (audio.length > 9_000_000 || audio.at(-1) === 7));
+    // ffmpeg writes the index of an M4A last; a sentence from a call ends with a byte the test chose.
+    const whole = audio.toString("latin1", 4, 8) === "ftyp" ? audio.includes("moov") : audio.toString("latin1", 0, 4) === "RIFF" && audio.at(-1) === 7;
     if (whole) this.heard++; else this.garbled++;
     await sleep(1000);
     res.writeHead(200, { "content-type": "application/json" });
@@ -429,11 +429,14 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
       return await result("slowfile", w, { counted: `${rest.length} others` }, rest);
     } finally { await w.close(); }
   },
-  /** Everyone sends three 9 MB voice notes at once: does the memory stay under the service's 180 MB? */
+  /** Everyone sends three 9 MB voice notes at once: does the memory stay under the service's 180 MB? Needs ffmpeg. */
   async bigfiles(c) {
     const w = await world({ users: Math.min(c.users, 25), modelMs: c.modelMs, verbose: c.verbose });
     try {
-      for (const p of w.people) for (let i = 0; i < 3; i++) void w.hook(p, { type: "voice", attachmentId: `pho_att_big${i}_9000000_200` });
+      const made = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=d=290:a=0.3:r=48000", "-ac", "2", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "256k", "-f", "ipod", "-y", join(w.dir, "big")], { encoding: "utf8" });
+      if (made.status !== 0) throw new Error(`ffmpeg could not make the voice note: ${made.stderr || made.error}`);
+      w.files.set("big", { name: "note.m4a", type: "audio/mp4", bytes: readFileSync(join(w.dir, "big")) });
+      for (const p of w.people) for (let i = 0; i < 3; i++) void w.hook(p, { type: "voice", attachmentId: "pho_att_own_big" });
       await sleep(500);
       for (const p of w.people) w.say(p, "about these recordings");
       for (let i = 0; i < 30; i++) { await sleep(500); await w.stats(); }

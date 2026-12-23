@@ -59,6 +59,8 @@ test("a voice note is written down by an allowed local engine and answered as th
 test("speech goes to a provider only if the owner reviewed it for end users, and never a training one for a private account", async () => {
   let calls = 0;
   const groq: Speech = { provider: "groq", async transcribe() { calls++; return "hello there"; } };
+  const h = Buffer.alloc(44 + 32_000); h.write("RIFF", 0); h.writeUInt32LE(32_036, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(32_000, 40);
+  const voice = { kind: "audio" as const, mime: "audio/wav", bytes: h }; // one second that needs no converter
   // Unreviewed: nothing is sent, the user is told to type.
   const s1 = setup(() => ({ text: "x" }), { speech: groq });
   const a1 = s1.make("a@example.test");
@@ -210,6 +212,26 @@ test("iPhone voice notes are converted one at a time, small, and none is turned 
   assert.deepEqual(await slow, { text: "slow" });
   assert.deepEqual(await transcribe(note(), speech("groq"), true, AbortSignal.timeout(5000), run), { text: "audio/mp4 converted" });
   assert.equal(asked.length, before + 2);
+});
+
+test("E-1512: a recording counts by its length, and only five minutes of it are heard, also when a small file holds hours", async (t) => {
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) { t.skip("ffmpeg not installed"); return; }
+  const ffmpeg = (...args: string[]) => spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", ...args, "pipe:1"], { maxBuffer: 50_000_000 }).stdout;
+  const make = (seconds: number) => ffmpeg(`sine=frequency=440:duration=${seconds}:sample_rate=16000`, "-c:a", "libmp3lame", "-b:a", "32k", "-f", "mp3");
+  const got: string[] = [], charged: number[] = [];
+  const speech: Speech = { provider: "groq", async transcribe(b, mime) { got.push(mime); return "words"; } };
+  const hear = (bytes: Buffer) => transcribe({ kind: "audio", mime: "audio/mpeg", bytes }, speech, true, AbortSignal.timeout(20_000), undefined, false, (seconds) => { charged.push(Math.round(seconds)); return () => {}; });
+  const short = make(8), silence = ffmpeg("anullsrc=r=8000:cl=mono", "-t", "7200", "-c:a", "flac", "-frame_size", "65535", "-f", "flac");
+  assert.ok(silence.length < 30_000, `two hours in ${silence.length} bytes`);
+  assert.deepEqual(await hear(short), { text: "words" });
+  assert.deepEqual(await hear(make(100)), { text: "words" });
+  assert.deepEqual(await hear(make(400)), { text: "words", cut: true });
+  assert.deepEqual(await hear(silence), { text: "words", cut: true });
+  assert.deepEqual(got, ["audio/mp4", "audio/mp4", "audio/mp4", "audio/mp4"]);
+  assert.deepEqual(charged, [8, 100, 300, 300]);
+  // Nothing left of the day: nothing is sent, and the reason is said in its own words.
+  assert.deepEqual(await transcribe({ kind: "audio", mime: "audio/mpeg", bytes: short }, speech, true, AbortSignal.timeout(20_000), undefined, false, () => "Not today."), { error: "Not today.", spent: true });
+  assert.equal(got.length, 4);
 });
 
 test("ffmpeg converts an ordinary picture but refuses a decompression bomb quickly (review of PR 103)", async (t) => {

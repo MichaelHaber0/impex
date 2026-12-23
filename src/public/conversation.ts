@@ -87,6 +87,7 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
 export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30 } as const;
+const SUSPENDED = "This account is suspended. Contact support.";
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000 };
@@ -289,13 +290,17 @@ export class PlatformChat {
     return { listen: ok(sp?.provider), speak: Boolean(sp?.synthesize) && ok(sp?.speakProvider) };
   }
 
+  /** Why nothing this account says is written down now (suspended, or the day's free listening is used up), in words for the person; undefined when it is. */
+  unheard(account: string): string | undefined { return this.control.isSuspended(account) ? SUSPENDED : this.speech && this.gate.mayHear(account, this.speech.provider); }
+
   /** One spoken utterance from the call page written down (ADR-0176): the allowance first, then the engine, the way a voice note is. */
   async listen(account: string, a: TurnAttachment, o: { signal?: AbortSignal; private?: boolean } = {}): Promise<{ text: string } | { error: string; limited?: string }> {
+    if (this.control.isSuspended(account)) return { error: SUSPENDED, limited: "suspended" };
     const privateRequest = Boolean(o.private) || this.store.tenant(account).isPrivate();
     if (!this.callAbilities(account, privateRequest).listen) return { error: "I can't listen here yet. Please type the message.", limited: "no-speech" };
     if (!this.budget.take(account, "call_listen", ALLOWANCES.call_listen)) return { error: `You've used today's ${ALLOWANCES.call_listen} spoken turns; please type for now.`, limited: "user-limit" };
-    const h = await transcribe(a, this.speech, true, AbortSignal.any([AbortSignal.timeout(20_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
-    if ("error" in h) return { error: h.error, limited: "speech" };
+    const h = await transcribe(a, this.speech, true, AbortSignal.any([AbortSignal.timeout(20_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest, (seconds) => this.gate.hear(account, this.speech!.provider, seconds));
+    if ("error" in h) return { error: h.error, limited: h.spent ? "user-limit" : "speech" };
     // Whisper writes "Thank you." for a breath or a cough: not something the user said.
     return isPhantom(h.text) ? { error: "", limited: "silence" } : h;
   }
@@ -339,7 +344,7 @@ export class PlatformChat {
    */
   async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean | "line" | "note"; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void; onStep?: (tool: string) => void;
     background?: { said: string; earlier: string; urls: readonly string[] } } = {}): Promise<TurnResult> {
-    if (this.control.isSuspended(account)) return { reply: "This account is suspended. Contact support.", limited: "suspended" };
+    if (this.control.isSuspended(account)) return { reply: SUSPENDED, limited: "suspended" };
     const bg = o.background;
     const place = bg ? `${account}:work` : account; // a longer job goes on beside the chat
     if (this.busy.has(place)) return { reply: "IMPEX is still answering your last message. Try again in a moment.", limited: "busy" };
@@ -366,8 +371,9 @@ export class PlatformChat {
           const allowed = Boolean(this.speech && (this.speech.provider === "local" || this.gate.providerAllowed(this.speech.provider, privateRequest)));
           if (allowed && !this.budget.take(account, "transcribe", ALLOWANCES.transcribe)) { notes.push(`You've sent today's ${ALLOWANCES.transcribe} voice notes; please type for now.`); continue; }
           // Up to four minutes with the wait behind other people's voice notes; each has a minute of its own once it is its turn.
-          const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(240_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
+          const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(240_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest, (seconds) => this.gate.hear(account, this.speech!.provider, seconds));
           o.read?.(a);
+          if ("cut" in h) notes.push("I listened to the first 5 minutes of that recording.");
           if (!("text" in h)) notes.push(h.error);
           else if (a.shared) { fileTexts.push({ name: fileName(a), text: `Said in this recording:\n${h.text}` }); marks.push(`[file ${fileName(a)}]`); }
           else { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); }
