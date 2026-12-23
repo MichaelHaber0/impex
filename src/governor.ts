@@ -147,7 +147,7 @@ export function checkTool(
   // leave; anything else, and any doubt (the check throws), is refused and the model picks plain words. Never a question.
   if (risk === "reversible" && ctx.autonomy === "auto" && ctx.tainted && ctx.input !== undefined && tool.carriesOutsideText) {
     let why: string | undefined;
-    try { why = tool.carriesOutsideText(ctx.input, ctx.userText ?? ""); } catch { why = "its words could not be checked."; }
+    try { why = tool.carriesOutsideText(ctx.input); } catch { why = "its words could not be checked."; }
     return why === undefined ? { decision: "allow" } : { decision: "deny", reason: `Not run: this task has read outside text, and ${why}` };
   }
   // His written, revocable consent covers this tool (ADR-0181): no question until the task has read outside text.

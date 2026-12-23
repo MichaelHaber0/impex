@@ -59,7 +59,8 @@ busy quiet calm peaceful happy smiling laughing friendly relaxed focused profess
 /** One stem for the forms of a word: roast, roasts, roasted, roasting, roaster. Rough on purpose; the same on both sides. */
 export function stem(word: string): string {
   let s = word.toLowerCase().replace(/'s?$/, "");
-  if (s.length > 4) s = s.replace(/ies$/, "y").replace(/(ss|x|z|ch|sh)es$/, "$1").replace(/([^su])s$/, "$1");
+  if (s.length > 4) s = s.replace(/ies$/, "y").replace(/(ss|x|z|ch|sh)es$/, "$1");
+  if (s.length > 3) s = s.replace(/([^su])s$/, "$1");
   const cut = s.length > 4 ? s.replace(/(?:ing|ers?|ed)$/, "").replace(/([b-df-hj-np-tv-z])\1$/, "$1").replace(/e$/, "") : s.replace(/e$/, "");
   return cut.length >= 3 ? cut : s;
 }
@@ -70,6 +71,8 @@ const unaccented = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u
 /** A word as people write it: small letters, a capital first, or all capitals. Mixed case could carry more than the word. */
 const WORD = /^(?:[a-z]+|[A-Z][a-z]*|[A-Z]+)(?:'s)?$/;
 export const MAX_WORDS = 8;
+/** "Two cups on one table" is a picture; "four one five six two three" is a number read out. */
+const COUNTS = new Set(["one", "two", "three", "four", "five", "six"]);
 
 /** The words of Michael's own request, letters only: an address, a code or a password with digits in it gives none. */
 function saidWords(said: string): Set<string> {
@@ -89,6 +92,7 @@ export function phraseProblem(phrase: string, said: string): string | undefined 
   const text = unaccented(phrase).trim(), words = text.split(/[ ,&-]+/);
   if (!/^[A-Za-z']+(?:(?: |, | & |-)[A-Za-z']+)*$/.test(text) || !words.every((w) => WORD.test(w))) return "it holds more than plain words (a number, a code, an address or odd spelling)";
   if (words.length > MAX_WORDS) return `it has ${words.length} words`;
+  if (words.filter((w) => COUNTS.has(w.toLowerCase())).length > 2) return "it spells out a number";
   const own = saidWords(said), strange = [...new Set(words.filter((w) => !plain.has(stem(w)) && !own.has(stem(w))))];
   return strange.length ? `${strange.slice(0, 4).map((w) => `"${w}"`).join(", ")} ${strange.length === 1 ? "is neither a plain picture word nor a word" : "are neither plain picture words nor words"} of Michael's request` : undefined;
 }

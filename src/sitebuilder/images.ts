@@ -280,12 +280,27 @@ async function byCategory(fetchFn: typeof globalThis.fetch, query: string, width
 
 interface CommonsPage { title?: string; index?: number; imageinfo?: Array<{ thumburl?: string; thumbwidth?: number; thumbheight?: number; url?: string; descriptionurl?: string; mime?: string; width?: number; height?: number; extmetadata?: Record<string, { value?: unknown } | undefined> }> }
 
+/**
+ * The widths asked for: two of the sizes Commons keeps ready. Any other is rounded up to the next one there (1600 came as 1920 px
+ * and over the size limit: live run 1) and counts against a tighter rate limit (phabricator T402792).
+ */
+const SIZES = { page: 1280, small: 960 } as const;
+/** Narrower than this a picture looks soft across a page. */
+const WIDE_ENOUGH = 900;
+/** The same picture in the smaller size, from an address like .../1280px-Name.jpg. */
+const smaller = (thumb: string): string | undefined => {
+  const m = /^(.+\/)(\d{2,5})px-([^/]+)$/.exec(thumb);
+  return m && Number(m[2]) > SIZES.small ? `${m[1]}${SIZES.small}px-${m[3]}` : undefined;
+};
+
 const pictureInfo = (width: number) => ({
   prop: "imageinfo", iiprop: "url|size|mime|extmetadata", iiurlwidth: String(width),
   iiextmetadatafilter: "LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired|UsageTerms|NonFree|ObjectName",
 });
 export function searchUrl(query: string, width: number): string {
-  return commonsQuery({ generator: "search", gsrsearch: `${query} filetype:bitmap`, gsrnamespace: "6", gsrlimit: "12", ...pictureInfo(width) });
+  // Written one way: capitals and signs change nothing for the search, but could carry a code (E-1298).
+  const words = query.toLowerCase().replace(/(?<=\p{L})-(?=\p{L})|[\s,&]+/gu, " ").replace(/ {2,}/g, " ").trim();
+  return commonsQuery({ generator: "search", gsrsearch: `${words} filetype:bitmap`, gsrnamespace: "6", gsrlimit: "12", ...pictureInfo(width) });
 }
 
 /** The candidates of a search answer, best first, each with its licence or the reason it was left out. */
@@ -322,7 +337,7 @@ const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ
 
 export interface SiteImageInput { workspace?: string | undefined; dir: string; query: string; alt: string; name?: string | undefined; width?: number | undefined }
 
-export function siteImageTool(o: { /** The workspace a call means (E-1405). */ at: (workspace: string | undefined, dir: string, sessionId: string | undefined) => Workspace; group: string; now?: () => Date; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
+export function siteImageTool(o: { /** The workspace a call means (E-1405). */ at: (workspace: string | undefined, dir: string, sessionId: string | undefined) => Workspace; group: string; now?: () => Date; /** The words of his own request. */ said?: () => string; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
   const now = o.now ?? (() => new Date());
   // After a search that stayed busy to the end, the next ones ask once: a site with six pictures must not wait six times.
   let askOnceUntil = 0;
@@ -333,8 +348,8 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
     group: o.group,
     untrustedOutput: true, // titles and author names come from Commons
     // The phrase is all that leaves (to Wikimedia only); alt text and names stay in the workspace (E-1298).
-    carriesOutsideText: (i, said) => {
-      const why = phraseProblem(i.query, said);
+    carriesOutsideText: (i) => {
+      const why = phraseProblem(i.query, o.said?.() ?? "");
       return why && `the search phrase "${i.query.slice(0, 80)}" may carry some of it: ${why}. Search again with 2 to ${MAX_WORDS} everyday English words for what the picture shows, such as "coffee beans wooden table", or with words of the request itself.`;
     },
     timeoutMs: 120_000,
@@ -345,18 +360,20 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
       query: z.string().trim().min(3).max(100).describe("What to search for, in English works best: \"sourdough bread loaf\", \"bicycle repair workshop\"."),
       alt: z.string().trim().min(8).max(200).describe("The alt text: what the picture will show the visitor, in the site's language. Required."),
       name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional().describe("File name without extension (default from the query)."),
-      width: z.number().int().min(480).max(1600).optional().describe("Width to fetch in pixels (default 1200)."),
+      width: z.number().int().min(480).max(1600).optional().describe("960 for a small place, 1280 (default) for a wide one."),
     }).strict(),
     async run(i, ctx: ToolContext): Promise<string> {
       const dir = cleanRelative(i.dir);
       const ws = o.at(i.workspace, dir, ctx.sessionId);
       if (GENERIC_ALT.test(i.alt) || placeholderIn(i.alt)) throw new Error(`The alt text "${i.alt}" does not say what the picture shows. Describe it, e.g. "A sourdough loaf on a wooden board".`);
-      const width = i.width ?? 1200;
+      const width = (i.width ?? SIZES.page) <= 1000 ? SIZES.small : SIZES.page;
       const once = now().getTime() < askOnceUntil;
       let api: unknown, category: string | undefined;
       try { ({ api, category } = await searchCommons(ctx.fetch, i.query, width, { signal: ctx.signal, pause: o.pause ?? pauseFor, waits: once ? [] : SEARCH_WAITS })); }
       catch (e) { if (!once && e instanceof ImageSourceError && e.message.includes("(rate limit")) askOnceUntil = now().getTime() + 120_000; throw e; }
-      const list = candidates(api);
+      // The best match first, but one that would look soft across a page only when there is no other, the widest of them first.
+      const found = candidates(api), narrow = (c: (typeof found)[number]) => !c.refused && c.width < WIDE_ENOUGH;
+      const list = [...found.filter((c) => !narrow(c)), ...found.filter(narrow).sort((a, b) => b.width - a.width)];
       const tried: string[] = [];
       let turnedAway = 0;
       for (const c of list) {
@@ -364,7 +381,12 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
         if (c.refused) { tried.push(`${c.title}: ${c.refused}`); continue; }
         if (c.width < 320) { tried.push(`${c.title}: only ${c.width}px wide`); continue; }
         let got: { body: Buffer; type: string };
-        try { got = await fetchAllowed(ctx.fetch, c.thumb, { maxBytes: MAX_IMAGE_BYTES, accept: "image/jpeg,image/png,image/webp", signal: ctx.signal }); }
+        const load = (url: string) => fetchAllowed(ctx.fetch, url, { maxBytes: MAX_IMAGE_BYTES, accept: "image/jpeg,image/png,image/webp", signal: ctx.signal });
+        try {
+          got = await load(c.thumb);
+          const less = got.body.length > HEAVY_IMAGE_BYTES ? smaller(c.thumb) : undefined;
+          if (less) { try { got = await load(less); } catch (e) { if (ctx.signal.aborted || e instanceof ImageSourceBusy) throw e; } } // not there: it stays too heavy
+        }
         catch (e) { if (ctx.signal.aborted) throw e; if (e instanceof ImageSourceBusy) turnedAway++; tried.push(`${c.title}: ${(e as Error).message.slice(0, 100)}`); continue; }
         const kind = sniffImage(got.body);
         if (!kind || !/^image\/(?:jpeg|png|webp)\b/.test(got.type) || !got.type.startsWith(kind.mime)) { tried.push(`${c.title}: the file is not the JPEG, PNG or WebP picture it claims to be`); continue; }
@@ -389,6 +411,7 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
         return [
           `Saved ${dir}/${file} (${kind.width}x${kind.height}, ${Math.round(got.body.length / 1024)} KB, ${kind.mime}) in workspace ${ws.id}.`,
           `Use it in the spec as { "src": "${file}", "alt": ${JSON.stringify(i.alt)}, "width": ${kind.width}, "height": ${kind.height} }.`,
+          ...(kind.width < 700 ? [`It is only ${kind.width} px wide: good in a card or beside text, not as the hero or across the page.`] : []),
           ...(category ? [`Commons' search is busy, so this came from its category "${category}": the picture is called "${c.title}". If the alt text does not fit that, leave the picture out.`] : []),
           `Licence: ${c.licenceName} (${c.licence}). Author: ${c.author || "unknown"}. Source: ${c.source}.${needsCredit ? " The licence requires credit: site_build adds a credits page and a footer link for it; keep them." : ""}`,
           `This is a STOCK picture from Wikimedia Commons, not a photograph of the owner's business, place, products or people: never caption or describe it as theirs, and never use it for a team member. It is recorded as stock in ${dir}/${CREDITS_FILE}, and site_check lists it as stock.`,

@@ -101,11 +101,11 @@ export interface Tool<I = unknown> {
   newOwnDocument?(input: I): boolean;
   /**
    * For a reversible tool that sends a few words to one fixed, harmless service and otherwise stays in IMPEX's own workspace
-   * (E-1298): asked on the auto level after outside text was read, with Michael's own words of this task. Undefined: what leaves
-   * holds nothing the outside text could have put there, so the call runs. A reason: it is refused with that reason, which
-   * says what would pass; nobody is asked, because the tool can always be used with harmless words instead.
+   * (E-1298): asked on the auto level after outside text was read. Undefined: what leaves holds nothing the outside text could
+   * have put there, so the call runs. A reason: it is refused with that reason, which says what would pass; nobody is asked,
+   * because the tool can always be used with harmless words instead. Whose words are his: `requestWords` (brain/initiative.ts).
    */
-  carriesOutsideText?(input: I, said: string): string | undefined;
+  carriesOutsideText?(input: I): string | undefined;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**

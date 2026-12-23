@@ -187,6 +187,64 @@ test("E-736: a download that is not the picture it claims to be, or too heavy fo
   await assert.rejects(k.call("site_image", { workspace: wid, query: "bread", alt: "A loaf of bread on a table" }, limited.fetch), /HTTP 429: You are making too many requests/);
 });
 
+/** A search answer made of these pictures, best match first: the width Commons offers, and the bytes it sends for each address. */
+function commons(pictures: Array<{ name: string; width: number; sizes: Record<number, Buffer> }>) {
+  const at = (name: string, px: number) => `https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/${name}.jpg/${px}px-${name}.jpg`;
+  const meta = { LicenseShortName: { value: "CC0" }, License: { value: "cc0" }, Artist: { value: "A. Baker" } };
+  const pages = pictures.map((p, i) => ({ title: `File:${p.name}.jpg`, index: i + 1, imageinfo: [{ thumburl: at(p.name, p.width), thumbwidth: p.width, thumbheight: 600, mime: "image/jpeg", descriptionurl: `https://commons.wikimedia.org/wiki/File:${p.name}.jpg`, extmetadata: meta }] }));
+  return stub({ [API]: json(JSON.stringify({ query: { pages } })), ...Object.fromEntries(pictures.flatMap((p) => Object.entries(p.sizes).map(([px, b]) => [at(p.name, Number(px)), image(b)]))) });
+}
+const heavy = (w: number, h: number) => Buffer.concat([png(w, h), Buffer.alloc(500_000)]);
+const pictureCalls = (s: { calls: Call[] }) => s.calls.filter((c) => !c.url.startsWith(API)).map((c) => /(\d+px-.*)$/.exec(c.url)![1]);
+
+test("live run 1: a picture too heavy in one size is taken in the next smaller one, not thrown away for a worse match", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const s = commons([{ name: "Best", width: 1280, sizes: { 1280: heavy(1280, 800), 960: png(960, 600) } }, { name: "Other", width: 1280, sizes: { 1280: png(1280, 800) } }]);
+  const out = await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  assert.match(out.text, /\(960x600/);
+  assert.match(out.text, /File:Best\.jpg/);
+  assert.deepEqual(pictureCalls(s), ["1280px-Best.jpg", "960px-Best.jpg"]);
+  // Too heavy in both: the next one.
+  const both = commons([{ name: "Best", width: 1280, sizes: { 1280: heavy(1280, 800), 960: heavy(960, 600) } }, { name: "Other", width: 1280, sizes: { 1280: png(1280, 800) } }]);
+  assert.match((await k.call("site_image", { workspace: wid, query: "bread", alt: "A rye sourdough loaf on a wooden board" }, both.fetch)).text, /File:Other\.jpg/);
+});
+
+test("live run 1: a picture wide enough for a page goes before a small one; a small one says where it fits", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const small = { name: "Small", width: 480, sizes: { 480: png(480, 640) } }, wide = { name: "Wide", width: 1280, sizes: { 1280: png(1280, 800) } };
+  const first = commons([small, wide]);
+  const out = await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, first.fetch);
+  assert.match(out.text, /File:Wide\.jpg/);
+  assert.doesNotMatch(out.text, /px wide:/);
+  assert.deepEqual(pictureCalls(first), ["1280px-Wide.jpg"]);
+  const only = commons([{ name: "Tiny", width: 330, sizes: { 330: png(330, 400) } }, small]);
+  const got = await k.call("site_image", { workspace: wid, query: "bread", alt: "A rye sourdough loaf on a wooden board" }, only.fetch);
+  assert.match(got.text, /File:Small\.jpg/);
+  assert.match(got.text, /only 480 px wide: .*card.*not .*hero/);
+});
+
+test("E-1298 (review): how a search is written (capitals, commas, dashes) does not leave with it: they could carry a code", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const s = commons([{ name: "Best", width: 1280, sizes: { 1280: png(1280, 800) } }]);
+  await k.call("site_image", { workspace: wid, query: "Coffee BEANS, on a-Table & Jar's Lid", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  assert.equal(new URL(s.calls[0]!.url).searchParams.get("gsrsearch"), "coffee beans on a table jar's lid filetype:bitmap");
+});
+
+test("E-1298 (review): the size asked for is one of the two sizes Commons keeps ready, so it tells the picture service nothing", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const asked = new Set<string>();
+  for (const width of [undefined, 480, 700, 987, 1000, 1001, 1234, 1600]) {
+    const s = commons([{ name: "Best", width: 1280, sizes: { 1280: png(1280, 800) } }]);
+    await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board", ...(width ? { width } : {}) }, s.fetch);
+    asked.add(new URL(s.calls[0]!.url).searchParams.get("iiurlwidth")!);
+  }
+  assert.deepEqual([...asked].sort(), ["1280", "960"]);
+});
+
 test("E-736: alt text is required and must say what the picture shows", async () => {
   const k = kit();
   const { wid } = await siteWs(k);
@@ -247,6 +305,37 @@ test("E-736: a stock picture cannot stand for a member of the team", async () =>
   assert.match(out.text, /stock picture .*cannot show Ana Ruiz/);
 });
 
+const creditOf = (file: string, title: string, o: Partial<Credit> = {}): Credit => ({
+  file, title, author: "Ana Bäcker", licence: "CC BY-SA", licenceName: "CC BY-SA 4.0", licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0", source: `https://commons.wikimedia.org/wiki/File:${title.replaceAll(" ", "_")}.jpg`, attributionRequired: true,
+  attribution: "", stock: true, origin: "Wikimedia Commons", alt: `What ${title} shows`, width: 1200, height: 750, bytes: 1, query: "bread", fetchedAt: NOW.toISOString(), ...o,
+});
+
+test("live run 1: the credits page names every saved picture, so one a page gets later by hand is credited; the build names those no page shows", async () => {
+  const spec = bistro() as { pages: Array<{ sections: Array<Record<string, unknown>> }> };
+  spec.pages[0]!.sections[0]!.image = { src: "assets/img/loaf.png", alt: "A loaf", width: 1200, height: 750 };
+  const loaf = creditOf("assets/img/loaf.png", "Rye loaf"), oven = creditOf("assets/img/oven.png", "Old oven");
+  const out = renderSite(specSchema.parse(spec), { now: NOW, credits: [loaf, oven] });
+  const page = out.files.get("credits.html")!;
+  for (const c of [loaf, oven]) assert.ok(page.includes(`href="${c.source}"`) && page.includes("Ana B"), c.file);
+  assert.match(page, /Shown as: What Rye loaf shows/);
+  assert.doesNotMatch(page, /Shown as: What Old oven shows/, "it is not shown");
+  assert.match(out.notes.join("\n"), /on no page yet: assets\/img\/oven\.png/);
+  assert.doesNotMatch(out.notes.join("\n"), /on no page yet:.*loaf\.png/);
+  // Two pictures of the same name still have links of their own.
+  const twice = renderSite(specSchema.parse(spec), { now: NOW, credits: [loaf, creditOf("assets/img/oven.png", "Rye loaf", { source: "https://commons.wikimedia.org/wiki/File:Other.jpg" })] }).files.get("credits.html")!;
+  const names = [...twice.matchAll(/<a href="https:\/\/commons\.wikimedia\.org[^"]*">([^<]*)<\/a>/g)].map((m) => m[1]);
+  assert.equal(names.length, 2);
+  assert.equal(new Set(names).size, 2, names.join(" | "));
+});
+
+test("live run 1: a small picture is never blown up until it looks soft", () => {
+  const spec = bistro() as { pages: Array<{ sections: Array<Record<string, unknown>> }> };
+  spec.pages[0]!.sections[0]!.image = { src: "assets/img/loaf.png", alt: "A loaf", width: 480, height: 640 };
+  const css = renderSite(specSchema.parse(spec), { now: NOW }).files.get("assets/styles.css")!;
+  assert.match(css, /img\[width="480"\]\{[^}]*max-width:min\(100%,480px\)/);
+  assert.doesNotMatch(renderSite(specSchema.parse(bistro()), { now: NOW }).files.get("assets/styles.css")!, /img\[width=/);
+});
+
 test("E-736: a credited picture that is not used gets no credits page, and a picture without credits is not called stock", () => {
   const credit: Credit = { file: "assets/img/unused.png", title: "x", author: "y", licence: "CC BY", licenceName: "CC BY 4.0", licenceUrl: "https://creativecommons.org/licenses/by/4.0", source: "https://commons.wikimedia.org/wiki/File:X.png", attributionRequired: true, attribution: "", stock: true, origin: "Wikimedia Commons", alt: "a thing", width: 800, height: 600, bytes: 1, query: "x", fetchedAt: NOW.toISOString() };
   const out = renderSite(bistro(), { now: NOW, credits: [credit] });
@@ -263,13 +352,16 @@ test("E-736: a site with a credited stock picture passes the full browser check 
   const credit: Credit = { file: "assets/img/loaf.png", title: "Rye sourdough loaf", author: "Ana Bäcker", licence: "CC BY-SA", licenceName: "CC BY-SA 4.0", licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0", source: "https://commons.wikimedia.org/wiki/File:Rye_sourdough_loaf.jpg", attributionRequired: true, attribution: "x", stock: true, origin: "Wikimedia Commons", alt: "A rye sourdough loaf on a wooden board", width: 1200, height: 750, bytes: 1, query: "bread", fetchedAt: NOW.toISOString() };
   const spec = bistro() as { pages: Array<{ sections: Array<Record<string, unknown>> }> };
   spec.pages[0]!.sections[0]!.image = { src: "assets/img/loaf.png", alt: credit.alt, width: 1200, height: 750 };
-  const out = renderSite(specSchema.parse(spec), { now: NOW, credits: [credit] });
+  const pictures = [credit, creditOf("assets/img/oven.png", "Old oven"), creditOf("assets/img/bun.png", "Two buns", { licence: "CC BY", licenceName: "CC BY 2.0", licenceUrl: "https://creativecommons.org/licenses/by/2.0" })];
+  const out = renderSite(specSchema.parse(spec), { now: NOW, credits: pictures });
   for (const m of [out.files, out.starters]) for (const [f, c] of m) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); }
   fs.mkdirSync(path.join(dir, "assets", "img"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "assets", "img", "loaf.png"), png(1200, 750));
-  fs.writeFileSync(path.join(dir, "assets", "img", "credits.json"), JSON.stringify({ note: "test", pictures: [credit] }));
+  for (const p of pictures) fs.writeFileSync(path.join(dir, p.file), png(1200, 750));
+  fs.writeFileSync(path.join(dir, "assets", "img", "credits.json"), JSON.stringify({ note: "test", pictures }));
   const r = await checkSite({ root: dir, viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "mobile" || v.name === "desktop"), kind: "restaurant", reportDir: path.join(tmp(), "rep") });
   assert.deepEqual(r.findings.filter((f) => f.severity === "blocker" || f.severity === "major").map((f) => `${f.id} ${f.page}: ${f.message}`), []);
+  // The builder's own credits page earns no finding, not even a small one (live run 1: "one name for different places").
+  assert.deepEqual(r.findings.filter((f) => f.page === "credits.html" && f.severity !== "info").map((f) => `${f.id}: ${f.message}`), []);
   const { reportMarkdown } = await import("../../src/sitebuilder/check.ts");
   assert.match(reportMarkdown(r), /assets\/img\/loaf\.png is a STOCK picture from Wikimedia Commons/);
 });

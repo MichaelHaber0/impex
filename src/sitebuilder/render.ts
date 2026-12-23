@@ -331,29 +331,48 @@ export function specImages(spec: Spec): Set<string> {
   return out;
 }
 
-/** The credits page (E-736): every credited picture the site shows, its author, licence and source, and that it is stock. */
-function creditsBody(spec: Spec, used: Credit[]): string {
-  // One fact per line: inline pieces side by side wrap into boxes that the overlap check (rightly) cannot tell apart.
-  const item = (c: Credit) => `<li><p><strong>${esc(c.title)}</strong></p><p>By ${esc(c.author)}</p><p>Licence: <a href="${esc(c.licenceUrl || c.source)}">${esc(c.licenceName || c.licence)}</a></p><p>Source: <a href="${esc(c.source)}">its page on Wikimedia Commons</a></p><p>Shown as: ${esc(c.alt)}</p></li>`;
+/**
+ * The credits page (E-736): every stock picture saved for this site, its author, licence and source. One no page shows yet is
+ * named too: a page edited by hand may show it later, and then its licence asks for the credit (live run 1).
+ */
+function creditsBody(spec: Spec, credits: Credit[], shown: ReadonlySet<string>): string {
+  // A link's own words say which picture it leads to; two pictures of one name are told apart by a number.
+  const names = new Map<string, number>();
+  const nameOf = (c: Credit) => { const n = (names.get(c.title) ?? 0) + 1; names.set(c.title, n); return n > 1 ? `${c.title} (${n})` : c.title; };
+  // One fact per line: inline pieces side by side wrap onto a second line, which is harder to read.
+  const item = (c: Credit) => `<li><p><strong>${esc(c.title)}</strong></p><p>By ${esc(c.author)}</p><p>Licence: <a href="${esc(c.licenceUrl || c.source)}">${esc(c.licenceName || c.licence)}</a></p><p>Source: <a href="${esc(c.source)}">${esc(nameOf(c))} on Wikimedia Commons</a></p>${shown.has(c.file) ? `<p>Shown as: ${esc(c.alt)}</p>` : ""}</li>`;
   return `<section class="section"><div class="wrap prose"><h1>Picture credits</h1>
 <p>These pictures are stock photographs from Wikimedia Commons, used under the free licences named here. They are not photographs of ${esc(spec.name)}: they do not show its own premises, products or people.</p>
-<ul>${used.map(item).join("")}</ul>
+<ul>${credits.map(item).join("")}</ul>
 <p>Pictures under a Creative Commons licence (CC BY, CC BY-SA) may be reused by anyone under the same licence, with the credit shown above.</p>
 </div></section>`;
+}
+
+/** A small picture is shown at its own width at most: blown up it looks soft (live run 1: 480 px shown at 1,088). */
+function smallPictures(spec: Spec): string {
+  const widths = new Set<number>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") { const r = v as Record<string, unknown>; if (typeof r.src === "string" && typeof r.width === "number" && r.width > 0 && r.width < 900) widths.add(r.width); Object.values(r).forEach(walk); }
+  };
+  walk(spec);
+  return [...widths].sort((a, b) => a - b).map((w) => `img[width="${w}"]{max-width:min(100%,${w}px);margin-inline:auto}\n`).join("");
 }
 
 export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[]; /** Nobody named this business (facts.ts): every page says that it is an example. */ example?: boolean } = {}): Rendered {
   const now = o.now ?? new Date();
   const shown = specImages(spec);
-  const used = (o.credits ?? []).filter((c) => shown.has(c.file) && /^https:\/\//.test(c.source));
+  const credits = (o.credits ?? []).filter((c) => /^https:\/\//.test(c.source));
+  const used = credits.filter((c) => shown.has(c.file)), idle = credits.filter((c) => !shown.has(c.file));
   const credited = used.length > 0;
   const tokens = designTokens(spec.design ?? {});
   const files = new Map<string, string>();
   const starters = new Map<string, string>([["assets/custom.css", STARTER_CSS]]);
   const notes: string[] = [];
+  if (idle.length) notes.push(`Saved but on no page yet: ${idle.slice(0, 6).map((c) => `${c.file} (${c.alt.slice(0, 60)})`).join(", ")}. Give a picture a place in the description, or leave it.`);
   const sample: string[] = [];
   const baseUrl = spec.baseUrl?.replace(/\/$/, "");
-  files.set("assets/styles.css", stylesheet(tokens));
+  files.set("assets/styles.css", stylesheet(tokens) + smallPictures(spec));
   files.set("assets/site.js", SITE_JS);
   files.set("favicon.svg", favicon(spec, tokens));
   files.set("_headers", headersFile(spec));
@@ -367,7 +386,7 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[]; /** 
     const nav = `<ul>${spec.views.map((v) => `<li><a href="#/${v.slug}" data-nav="${v.slug}">${esc(v.title)}</a></li>`).join("")}</ul>`;
     const body = `<div class="wrap section">\n${spec.views.map((v, i) => `<section data-view="${v.slug}" id="view-${v.slug}" aria-labelledby="view-${v.slug}-title"${i === 0 ? "" : " hidden"}>\n<h1 id="view-${v.slug}-title">${esc(v.title)}</h1>\n${v.html}\n</section>`).join("\n")}\n<noscript><p class="notice">This app needs JavaScript to run.</p></noscript>\n</div>\n<div id="toast" class="toast" role="status" aria-live="polite"></div>`;
     files.set("index.html", shell(spec, tokens, { page: "index.html", pageTitle: title(spec, { title: spec.name }, true), description: description(), home: true, body, nav, now, footer: footerFor(spec, now, undefined, credited), scripts: '<script src="assets/app.js"></script>\n<script src="assets/main.js"></script>' }));
-    if (credited) files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: `<ul><li><a href="index.html">Back to ${esc(spec.name)}</a></li></ul>`, now, footer: footerFor(spec, now) }));
+    if (credited) files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, credits, shown), nav: `<ul><li><a href="index.html">Back to ${esc(spec.name)}</a></li></ul>`, now, footer: footerFor(spec, now) }));
     files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<div class="wrap section"><h1>Page not found</h1><p><a href="index.html">Back to ${esc(spec.name)}</a></p></div>`, nav, now, footer: footerFor(spec, now) }));
     files.set("robots.txt", `User-agent: *\nAllow: /\n${baseUrl ? `Sitemap: ${baseUrl}/sitemap.xml\n` : ""}`);
     if (baseUrl) files.set("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n<url><loc>${esc(baseUrl)}/</loc></url>\n</urlset>\n`);
@@ -404,7 +423,7 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[]; /** 
   const nav404 = `<ul><li><a href="index.html">Home</a></li></ul>`;
   files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<section class="section"><div class="wrap"><h1>Page not found</h1><p>The page you wanted is not here. <a href="index.html">Go to the home page</a>.</p></div></section>`, nav: nav404, now, footer: footerFor(spec, now) }));
   if (credited) {
-    files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: pagesToNav(spec, { slug: "\u0000credits", title: "", sections: [] } as unknown as Page), now, footer: footerFor(spec, now, pages, true) }));
+    files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, credits, shown), nav: pagesToNav(spec, { slug: "\u0000credits", title: "", sections: [] } as unknown as Page), now, footer: footerFor(spec, now, pages, true) }));
     notes.push(`Picture credits: ${used.length} stock picture(s) from Wikimedia Commons are credited on credits.html (linked from every footer). They are not photographs of ${spec.name}.`);
   }
   // The hero's decorative art, in the palette (used by a hero with no picture of its own).

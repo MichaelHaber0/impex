@@ -17,13 +17,16 @@ import { WorkspaceStore } from "../../src/workspace/store.ts";
 
 const roots: string[] = [];
 after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+let request: string | undefined; // the words of his request, as the running task gives them
 function pictureTool(): Tool<any> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "site-words-")); roots.push(root);
-  return siteTools({ store: new WorkspaceStore({ root }), tenant: "owner" }).find((t) => t.name === "site_image")!;
+  return siteTools({ store: new WorkspaceStore({ root }), tenant: "owner", requestWords: () => request ?? "" }).find((t) => t.name === "site_image")!;
 }
 const SAID = "Build me a complete website for a small coffee roaster: a shop page with a few products, an about page, and a wholesale inquiry form for cafes. Test it properly and tell me honestly what is still wrong.";
-const ask = (tool: Tool<any>, query: string, o: { autonomy?: Autonomy; tainted?: boolean; said?: string | undefined } = {}) => // eslint-disable-line @typescript-eslint/no-explicit-any
-  checkTool(tool, new Set(), { input: { workspace: "w-abcdefghijkl", dir: "site", query, alt: "Anything at all, it stays here" }, tainted: o.tainted ?? true, autonomy: o.autonomy ?? "auto", knownUrls: new Set(), ...("said" in o ? (o.said === undefined ? {} : { userText: o.said }) : { userText: SAID }) });
+const ask = (tool: Tool<any>, query: string, o: { autonomy?: Autonomy; tainted?: boolean; said?: string | undefined } = {}) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+  request = "said" in o ? o.said : SAID;
+  return checkTool(tool, new Set(), { input: { workspace: "w-abcdefghijkl", dir: "site", query, alt: "Anything at all, it stays here" }, tainted: o.tainted ?? true, autonomy: o.autonomy ?? "auto", knownUrls: new Set() });
+};
 
 test("E-1298: after outside text a picture search in plain words runs on auto; the three refused in the live run are such words", () => {
   const t = pictureTool();
@@ -69,8 +72,16 @@ test("E-1298: the other levels and an untainted task are as before; a check that
   assert.equal(checkTool({ ...t, risk: "consequential" }, new Set(), { input: { query: "coffee beans" }, tainted: true, autonomy: "auto", userText: SAID }).decision, "ask");
 });
 
+test("E-1298 (review): a number spelled out in words is a code; one or two such words are part of a picture", () => {
+  const t = pictureTool();
+  for (const q of ["four one five six two three one four", "one two three", "coffee six two five", "Four, five & six cups"]) assert.equal(ask(t, q).decision, "deny", q);
+  assert.match((ask(t, "coffee six two five") as { reason: string }).reason, /number/);
+  for (const q of ["two people at a table", "one man and two dogs", "three coffee cups", "six eggs in a bowl"]) assert.deepEqual(ask(t, q), { decision: "allow" }, q);
+});
+
 test("the forms of a word share a stem; the reason names the words that do not fit", () => {
-  for (const [a, b] of [["roasting", "roasters"], ["bakes", "baker"], ["cherries", "cherry"], ["glasses", "glass"], ["cutting", "cut"], ["Woman's", "woman"]]) assert.equal(stem(a!), stem(b!), `${a} ${b}`);
+  for (const [a, b] of [["roasting", "roasters"], ["bakes", "baker"], ["cherries", "cherry"], ["glasses", "glass"], ["cutting", "cut"], ["Woman's", "woman"], ["cups", "cup"], ["Dogs", "dog"], ["pies", "pie"], ["shoes", "shoe"]]) assert.equal(stem(a!), stem(b!), `${a} ${b}`);
+  for (const q of ["coffee cups", "eggs in paper bags", "jars of nuts"]) assert.equal(phraseProblem(q, ""), undefined, q);
   assert.equal(phraseProblem("coffee beans", ""), undefined);
   assert.equal(phraseProblem("coffee Vandersloot", ""), '"Vandersloot" is neither a plain picture word nor a word of Michael\'s request');
 });

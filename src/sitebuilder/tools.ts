@@ -51,6 +51,8 @@ export interface SiteToolOptions {
   now?: () => Date;
   /** What the owner is known to have said (E-1414): which facts on a site are theirs. Undefined: not known here, nothing is claimed. */
   ownerWords?: () => OwnerWords | undefined;
+  /** The words of his own request for the running task (E-1298): what a picture search may carry after outside text. */
+  requestWords?: () => string;
   /** How site_image waits between tries of a busy search; a test passes one that returns at once. */
   pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
@@ -544,7 +546,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
-  return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, group: SITE_GROUP, now, ...(o.pause ? { pause: o.pause } : {}) })];
+  return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })];
 }
 
 /** One digest of everything a check opens: every file's name and content, and the kind. None when the scan left files out. */

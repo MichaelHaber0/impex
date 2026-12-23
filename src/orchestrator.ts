@@ -437,6 +437,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const steered = (texts: string[]): string[] => texts.map((t) => {
         if (h.unattended) return t;
         origin.said.push(t); // a reminder he asks for mid-task is his own idea (ADR-0086)
+        added.push(t);
         try {
           const note = opts.directives?.onOwnerMessage?.(t, session.id);
           return note ? `${t}\n\n${note}` : t;
@@ -449,6 +450,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
       const origin: TaskOrigin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(h.unattended ? {} : { wrote: () => [...session.messages.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), ...origin.said] }) };
+      // The request itself, for what may leave after outside text (E-1298). Without anything he said, none of this text is his.
+      const added: string[] = [];
+      origin.request = () => (h.unattended ? [h.request ?? ""] : origin.said.length ? [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text]), ...added] : []);
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
