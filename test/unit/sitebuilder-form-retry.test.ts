@@ -107,6 +107,12 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
   assert.equal(report.measured, undefined);
   assert.ok(report.screenshots.length > 3 && report.screenshots.every((s: { file: string }) => k.store.forTenant("owner").get(ws)!.exists(`reports/site/${s.file}`)), "its screenshots are still there");
   assert.match((await k.call("site_package", { workspace: ws, dir: "site" })).text, /^Packaged/);
+  // A page deleted since the check leaves no newer file behind, and is no part of what was tested.
+  const page404 = files.read("site/404.html");
+  files.remove("site/404.html");
+  await assert.rejects(async () => k.call("site_package", { workspace: ws, dir: "site" }), /changed after its last check/);
+  files.write("site/404.html", page404);
+  assert.match((await k.call("site_package", { workspace: ws, dir: "site" })).text, /^Packaged/, "the very files that were tested");
 
   // A changed file is measured in full again, and what is wrong with it is found.
   k.store.forTenant("owner").get(ws)!.write("site/assets/custom.css", "h1{color:#fefefe!important;background:#fff!important}");

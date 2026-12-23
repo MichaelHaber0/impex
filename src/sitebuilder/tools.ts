@@ -12,7 +12,7 @@ import type { CapabilityRegistry } from "../workspace/capabilities.ts";
 import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
 import { ownerFacts, type OwnerWords } from "./facts.ts";
-import { checkSite, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
+import { checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, creditsOf, handWrittenCredits, sealProblems, siteImageTool, sniffImage } from "./images.ts";
 import { scanSite } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
@@ -362,7 +362,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...out.notes,
         spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (site_build with fix alone: only the places that change; or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,
       ];
-      return lines.join("\n");
+      // Warnings can stand below what the task's record keeps of an answer: they are what the owner must be told (E-1413, E-1414).
+      return { text: lines.join("\n"), record: lines.filter((l) => /^(?:Built|WARNING: this build LOST|Sample content on:|Example business:|Not from the owner:|Form not connected:) /.test(l)).join("\n") };
     },
   };
 
@@ -438,7 +439,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const spa = scanSite(root).files.has("assets/app.js");
         // The report and its screenshots live in the workspace and count toward its quota (E-741): the last run's files are
         // removed first, screenshots are saved only while room is left for the report, and every write goes through ws.write.
-        const place = `${ws.id}/${dir}`, digest = digestOf(root, i.kind);
+        const place = `${ws.id}/${dir}`, files = digestOf(root), digest = measurable(files, root, i.kind);
         const had = measured.get(place);
         const whole = !i.pages && !i.viewports && !i.staticOnly;
         // The flows of earlier checks this call says nothing about (E-1399): a whole check runs them again, a partial one leaves them alone.
@@ -461,9 +462,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
         const unsaid = factsOf(ws, dir).unsaid;
         if (unsaid.length) known = [...known, { id: "facts-unconfirmed", severity: "info", category: "content", message: `Not in the owner's words: ${unsaid.slice(0, 12).join("; ")}.`, fix: "Ask the owner to confirm these facts, or take them out." }];
-        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
+        const said = o.ownerWords?.()?.said;
+        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(files !== undefined ? { digest: files } : {}), ...(said ? { said } : {}), ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         // Kept only if nothing changed while it was measured; a partial check of the same files leaves the older one alone.
-        if (r.measured && digest !== undefined && digestOf(root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
+        if (r.measured && digest !== undefined && measurable(digestOf(root), root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
         else if (had && had.digest !== digest) measured.delete(place);
         if (r.stopped) {
           ws.record("attempted", `Site check of ${dir}/ (stopped)`, { evidence: "the task was stopped during the check; the browser was closed", by: "tool" });
@@ -477,22 +479,28 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const lines = listed.slice(0, 40).map((f) => `- ${lineOf(f)}`);
         const more = listed.length - lines.length;
         const head = `Result: ${r.ok ? "PASS" : "FAIL"}${r.verification === "browser" && !r.complete ? " (PARTIAL: not every page at all four widths with the full crawl and accessibility tree, so not a full test)" : ""} (${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor, ${r.counts.info} info). ${r.verification === "browser" ? `Tested in headless Chrome at ${r.viewports.join(", ")}, dark mode, keyboard, accessibility tree${r.crawl ? " and an automatic crawl" : ""}, ${r.pages.length} page(s), ${r.flows.length} flow(s), ${(r.durationMs / 1000).toFixed(0)}s.` : "NOT tested in a browser: only the files were read (layout, contrast, console errors, keyboard and flows are unverified)."}`;
+        const checked = `Checked: ${dir}/ in workspace ${ws.id}.`, elsewhere = fromElsewhere(r.findings);
+        const by = (f: SiteReport["flows"][number]) => `Flow "${f.name}" (${f.viewport}${f.from ? (f.from === "check" ? ", made by the check itself" : ", from an earlier check") : ""}): ${f.ok ? "passed" : "FAILED"}`;
+        const delivery = r.findings.filter((f) => f.id === "form-delivery-unknown").map((f) => `${f.id}: ${f.message}`); // an info finding that must be known (E-1397)
+        const stock = r.findings.some((f) => f.id === "stock-picture") ? [`Stock pictures: ${r.findings.filter((f) => f.id === "stock-picture").map((f) => f.where).join(", ")} come from Wikimedia Commons and are NOT photographs of the business; say so when you hand the site over.`] : [];
+        // What a judge of the finished task must know, wherever it stands in the answer; no words of the pages.
+        const record = [head, checked, ...(elsewhere ? [`Not tested: what the pages load from other sites (${elsewhere}).`] : []), ...delivery, ...stock, ...r.flows.map(by)].join("\n");
         const text = [
           head,
-          `Checked: ${dir}/ in workspace ${ws.id}.`,
+          checked,
           ...known.filter((f) => f.id === "feature-removed" || f.id === "facts-unconfirmed").map((f) => `${f.id}: ${f.message}`),
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? `Passes, but not publish-ready yet: ${notReady(r)}.` : "Fix the blockers and majors, then run site_check again.",
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
-          ...(r.flows.length ? r.flows.map((f) => `Flow "${f.name}" (${f.viewport}${f.from ? (f.from === "check" ? ", made by the check itself" : ", from an earlier check") : ""}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`) : []),
-          ...r.findings.filter((f) => f.id === "form-delivery-unknown").map((f) => `${f.id}: ${f.message}`), // an info finding that must be known (E-1397)
+          ...r.flows.map((f) => (f.ok ? by(f) : `${by(f)} at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`)),
+          ...delivery,
           ...(lines.length ? ["", ...lines, ...(more > 0 ? [`...and ${more} more in reports/site/site-report.md`] : [])] : []),
-          ...(r.findings.some((f) => f.id === "stock-picture") ? [`Stock pictures: ${r.findings.filter((f) => f.id === "stock-picture").map((f) => f.where).join(", ")} come from Wikimedia Commons and are NOT photographs of the business; say so when you hand the site over.`] : []),
+          ...stock,
           ...(r.crawl ? [`Automatic crawl: ${r.crawl.pages.length} page(s) at ${r.crawl.viewports.join(" and ")}, ${r.crawl.clicks} control(s) clicked, ${r.crawl.linksChecked} link(s) checked; ${r.crawl.deadButtons} dead button(s), ${r.crawl.deadLinks} dead link(s), ${r.crawl.jsErrors} click error(s)${r.crawl.limited.length ? `; LIMITED: ${r.crawl.limited.slice(0, 2).join("; ")}` : ""}.`] : []),
           ...r.notes.map((n) => `Note: ${n}`),
           saved ? `Report: reports/site/site-report.md (and screenshots in reports/site/) in workspace ${ws.id}.` : `The report could NOT be saved: workspace ${ws.id} is out of space. Free some space and run site_check again; nothing can be packaged without it.`,
         ].join("\n");
         const images = r.look.slice(0, 3).map((l) => ({ mediaType: "image/png" as const, data: l.png.toString("base64") }));
-        return { text: tail(text, 9000), ...(images.length ? { images } : {}), ...(r.ok ? {} : { failed: true }) };
+        return { text: tail(text, 9000), record, ...(images.length ? { images } : {}), ...(r.ok ? {} : { failed: true }) };
       } finally { busy = false; }
     },
   };
@@ -508,19 +516,19 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     async run(i, ctx): Promise<string> {
       const dir = siteDir(i.dir);
       const ws = siteAt(i.workspace, dir, ctx?.sessionId);
-      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; counts?: { blocker: number; major: number }; findings?: Array<{ id: string }> } | undefined;
+      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; digest?: string; counts?: { blocker: number; major: number }; findings?: Array<{ id: string; where?: string }> } | undefined;
       try { report = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")); } catch { /* none */ }
       if (!report) throw new Error("There is no test report: run site_check first. A site is not packaged untested.");
       if (!report.ok) throw new Error(`The last site_check failed (${report.counts?.blocker} blocker, ${report.counts?.major} major). Fix them and check again.`);
       if (report.dir !== dir) throw new Error(`The last site_check was of ${report.dir}/, not ${dir}/: run site_check on ${dir}/ first.`);
       if (!report.complete) throw new Error("The last site_check was not a complete test (every page, all four widths, in a real browser). A site is not packaged on a partial or files-only test: run site_check again without pages, viewports or staticOnly, on a computer with Chrome.");
       // Exactly the files the check read (scanSite): no reports/, node_modules/, .site/ or other dot folders, nothing past
-      // the scan's limit (E-741). The report must be newer than every one of them.
+      // the scan's limit (E-741). They must be the very files it read: one that was deleted since leaves no newer file behind.
       const scanned = scanSite(abs(ws, dir));
       if (scanned.truncated) throw new Error(`The site folder has more than ${scanned.files.size} files, more than the check reads: remove what the site does not use and check again.`);
       const siteFiles = [...scanned.files.keys()].map((rel) => ({ path: `${dir}/${rel}` }));
-      const newest = Math.max(0, ...siteFiles.map((f) => mtimeOf(ws, f.path)));
-      if (newest > mtimeOf(ws, "reports/site/site-report.json") + 1000) throw new Error("The site changed after its last check: run site_check again.");
+      const newer = () => Math.max(0, ...siteFiles.map((f) => mtimeOf(ws, f.path))) > mtimeOf(ws, "reports/site/site-report.json") + 1000;
+      if (report.digest !== undefined ? digestOf(abs(ws, dir)) !== report.digest : newer()) throw new Error("The site changed after its last check: run site_check again.");
       const name = i.name ?? (path.basename(dir) || "site");
       const files: Array<[string, Buffer]> = siteFiles.map((f) => [f.path.slice(dir.length + 1), ws.read(f.path)]);
       let spec: Spec | undefined;
@@ -549,14 +557,17 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })];
 }
 
-/** One digest of everything a check opens: every file's name and content, and the kind. None when the scan left files out. */
-function digestOf(root: string, kind: string | undefined): string | undefined {
+/** One digest of everything a check opens and a package holds: every file's name and content. None when the site has more files than are read. */
+function digestOf(root: string): string | undefined {
   const site = scanSite(root);
-  if (site.truncated || site.skipped.length) return undefined;
-  const h = createHash("sha256").update(`${kind ?? ""}\0`);
+  if (site.truncated) return undefined;
+  const h = createHash("sha256");
   try { for (const rel of site.files.keys()) h.update(`${rel}\0`).update(createHash("sha256").update(fs.readFileSync(path.join(root, ...rel.split("/")))).digest()); } catch { return undefined; }
   return h.digest("hex");
 }
+
+/** The same for the pages a check measured: it also says which files it left out, and looks for what this kind of site needs. */
+const measurable = (files: string | undefined, root: string, kind: string | undefined): string | undefined => (files === undefined || scanSite(root).skipped.length ? undefined : `${kind ?? ""}:${files}`);
 
 const sum = (content: string | Buffer): string => createHash("sha256").update(content).digest("hex").slice(0, 16);
 

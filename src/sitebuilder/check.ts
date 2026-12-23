@@ -8,7 +8,7 @@ import path from "node:path";
 import { AFTER_SENDING, checkStatic, scanSite, type SiteFiles } from "./check-static.ts";
 import { Findings, categoryScores, count, lineOf, passes, sortFindings, type Finding } from "./findings.ts";
 import type { FlowResult, Flow } from "./flows.ts";
-import { covers, exercisesForm, fillsOn, runFlow, UNPROVEN } from "./flows.ts";
+import { covers, exercisesForm, fillsOn, misnames, runFlow, UNPROVEN } from "./flows.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser, viewportLabel, type Visit, type Viewport } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { axAudit, axFindings, SCREEN_READER_DISCLAIMER } from "./a11y.ts";
@@ -23,6 +23,10 @@ export interface CheckOptions {
   flows?: Flow[] | undefined;
   /** Flows of earlier checks of this site that this call leaves out (E-1399): run again, unless a given flow that passes covers them. */
   earlier?: Remembered[] | undefined;
+  /** The owner's own words, where they are known: a flow left out is not settled while they ask for what it needs and no page has it (E-1399). */
+  said?: string | undefined;
+  /** A digest of the files that are checked, kept in the report: a package is made of exactly these. */
+  digest?: string | undefined;
   /** The page part of an earlier complete check of exactly these files (same kind): only the file checks and the flows run (E-1390). */
   measured?: Measured | undefined;
   /** Findings the caller already knows (a feature an earlier build had and this one lost, E-881). */
@@ -88,6 +92,8 @@ export interface SiteReport {
   screenshots: Array<{ page: string; viewport: string; file: string; kind: "viewport" | "full" | "flow" }>;
   /** The folder checked, as the caller named it. */
   dir?: string | undefined;
+  /** The digest of the files checked, as the caller made it. */
+  digest?: string | undefined;
   /** Every page at every one of the four widths in a real browser, the accessibility tree of every page and an unlimited
    * automatic crawl, not stopped: the only kind of check a package or "tested" may rest on. */
   complete: boolean;
@@ -130,10 +136,13 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
     for (const f of v.capture.failed.slice(0, 6)) add({ id: "request-failed", severity: /script|stylesheet|document|xhr|fetch/i.test(f.type) ? "major" : "major", category: "functional", message: `${f.why} for ${f.url} (${f.type || "request"}).`, where: f.url, fix: "Add the missing file, correct the address, or remove the reference." });
     // The test browser opens only the site itself: what it left out is untested, and said once (E-1401). A stylesheet or a font
     // changes how the page looks and can be copied, so without it nothing here was measured as a visitor sees it.
-    const looks = v.capture.fenced.filter((f) => /^(?:Stylesheet|Font)$/.test(f.type)), rest = v.capture.external.filter((h) => !looks.some((f) => f.url.startsWith(h)));
+    const looks = v.capture.fenced.filter((f) => /^(?:Stylesheet|Font)$/.test(f.type));
+    const content = v.capture.external.filter((h) => v.capture.fenced.some((f) => /^(?:Script|XHR|Fetch|EventSource|WebSocket)$/.test(f.type) && f.url.startsWith(h)));
+    const rest = v.capture.external.filter((h) => !content.includes(h) && !looks.some((f) => f.url.startsWith(h)));
     const only = "This check opens only the site itself";
     if (looks.length) add({ id: "external-request", severity: "major", category: "security", message: `The page takes its look from another site (${looks.slice(0, 3).map((f) => f.url).join(", ")}). ${only}, so the page was measured without it.`, fix: "Copy the file into the site folder and link that, or use the fonts and styles the design already has: the page then also loads faster and tells no third party who visited." });
-    if (rest.length) add({ id: "external-request", severity: "minor", category: "security", message: `The page loads something from other sites: ${rest.slice(0, 4).join(", ")}. ${only}, so that part was not tested.`, fix: "Keep pictures and scripts in the site folder. What cannot be copied (a map, a video, a booking or payment box) may stay: say that it was not tested." });
+    if (content.length) add({ id: "external-content", severity: "minor", category: "functional", where: content.slice(0, 4).join(", "), message: `The page needs a script or data from other sites (${content.slice(0, 4).join(", ")}). ${only}, so what a visitor then sees or can do was not tested.`, fix: "Keep scripts and data in the site folder where that is possible. What must come from elsewhere (a booking or payment box, live data) may stay: say that it was not tested, and try it once the site is published." });
+    if (rest.length) add({ id: "external-request", severity: "minor", category: "security", message: `The page loads something from other sites: ${rest.slice(0, 4).join(", ")}. ${only}, so that part was not tested.`, fix: "Keep pictures in the site folder. What cannot be copied (a map, a video) may stay: say that it was not tested." });
     if (v.boxes?.length) add({ id: "box-on-load", severity: "minor", category: "functional", message: `The page opens a message box as soon as it is opened: "${v.boxes[0]!.slice(0, 120)}". A visitor must click it away before reading anything.`, fix: "Show it on the page instead (a banner, a section), or take it out." });
     if (a.text < 40 && a.images.total === 0) add({ id: "page-blank", severity: "blocker", category: "content", message: "The page shows no text and no picture.", fix: "Find out why it renders empty (a script error, a missing file) and fix it." });
   }
@@ -311,7 +320,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         const own = staticInfo.flowFor.get(pg);
         if (own && !sentPages(played, site.pages).has(pg) && !failedOn(played, pg)) await play(ownFlow(own), { from: "check" });
       }
-      remember = flowFindings(findings, played, [...staticInfo.forms, ...staticInfo.readyForms], site.pages);
+      remember = flowFindings(findings, played, staticInfo, site.pages, o.said);
       // The automatic crawl (E-739): every reachable page, every safe control, at the mobile and the desktop width.
       if (o.crawl !== false && !was) {
         halt();
@@ -357,7 +366,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const axDone = allPages.every((p) => axPages.includes(p));
   const complete = !stopped && verification === "browser" && fullWidths && allPages.every((p) => pages.includes(p)) && crawlDone && axDone;
   const report: SiteReport = {
-    ok, verification, dir: o.dir, complete, publishReady: ok && !notReady({ verification, complete, findings: list }), counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
+    ok, verification, dir: o.dir, ...(o.digest !== undefined ? { digest: o.digest } : {}), complete, publishReady: ok && !notReady({ verification, complete, findings: list }), counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
     viewports: viewports.map(viewportLabel), screenshots: shots,
     flows: played.filter((x) => !x.settled).map(({ result: f, from }) => ({ name: f.name, viewport: f.viewport, ok: f.ok, steps: f.steps, errors: f.errors, ...(from ? { from } : {}) })), notes, look, durationMs: Date.now() - t0,
     ...(remember.length ? { remember } : {}), ...(stopped ? { stopped: true } : {}), ...(crawl ? { crawl } : {}), a11yTree: { pages: axPages, ran: axDone && axPages.length > 0, ...(readouts.length > 1 ? { readout: readouts.slice(1), readoutPage: readouts[0]! } : {}) }, ...(shotsLeftOut ? { screenshotsLeftOut: shotsLeftOut } : {}),
@@ -386,29 +395,47 @@ function ownFlow(ready: string): Flow {
   return last?.do === "expect" && last.text === AFTER_SENDING ? { ...f, steps: f.steps.slice(0, -1) } : f;
 }
 
+/** What a visitor may do on a site, by the words for it. */
+const FEATURES = ["carts?|baskets?|check-?out", "search(?:es|ing|able)?", "filter(?:s|ed|ing)?", "calculat\\w+|estimat(?:e|es|or)", "book(?:ing|ings)?|reserv\\w+|appointments?", "order(?:s|ing)?", "buy|purchase|pay(?:ment|ments)?",
+  "log[ -]?in|sign[ -]?in|accounts?|regist(?:er|ration)", "newsletters?|subscri\\w+|mailing list", "chat", "quiz(?:zes)?|polls?|surveys?|vot(?:e|es|ing)", "donat\\w+", "wish-?lists?|favou?rites?", "downloads?", "uploads?", "calendar|timetable",
+  "countdown|timer", "convert(?:er|or|s)?", "game|score"].map((w) => new RegExp(`\\b(?:${w})\\b`, "i"));
+/** What a flow looked for, in the owner's own word for it, when they ask for it and no page of the site speaks of it. */
+function askedAndAbsent(step: Flow["steps"][number] | undefined, said: string | undefined, pages: ReadonlyArray<{ file: string; title: string; text: string }>): string | undefined {
+  if (!step || !said) return undefined;
+  const looked = step.do === "goto" ? step.path : step.do === "select" ? `${step.target} ${step.option}` : "target" in step ? step.target : "";
+  const wanted = FEATURES.filter((f) => f.test(looked) && !pages.some((p) => f.test(p.file) || f.test(p.title) || f.test(p.text)));
+  return wanted.map((f) => f.exec(said)?.[0]).find(Boolean);
+}
+
 /**
  * What the flows say about the site, and which of them the next check runs again. A flow that failed only because it looks for
  * something under a wrong name says nothing against a site whose form the check has sent by itself (E-1400). A flow left out of
  * this call keeps its say (E-1399): one that worked before must still work, one that never did is not settled by leaving it
  * out. It goes only when a flow of the same name or a passing one with the same steps takes its place.
  */
-function flowFindings(out: Findings, played: Played[], forms: string[], pages: string[]): Remembered[] {
-  const sent = sentPages(played, pages), keep: Remembered[] = [];
+function flowFindings(out: Findings, played: Played[], info: ReturnType<typeof checkStatic>, pages: string[], said: string | undefined): Remembered[] {
+  const sent = sentPages(played, pages), keep: Remembered[] = [], forms = [...info.forms, ...info.readyForms].filter((pg) => sent.has(pg));
+  /** The names of that page's form: those of its ready-made flow, else of the flow that sent it. */
+  const namesOn = (pg: string): Flow | undefined => { const own = info.flowFor.get(pg); return own ? JSON.parse(own) as Flow : played.find((y) => y.result.sent.some((a) => fileOf(a, pages) === pg))?.flow; };
+  const misnamed = (x: Played): boolean => forms.some((pg) => { const own = namesOn(pg); return own !== undefined && misnames(x.flow, x.result, own, `${pg} ${info.pages.find((p) => p.file === pg)?.title ?? ""}`); });
   for (const x of played) {
     const { flow, result: r } = x, bad = r.steps.find((s) => !s.ok), at = { category: "functional" as const, page: `flow: ${r.name}`, viewport: r.viewport };
     if (!r.ok && x.from !== "check") {
       const step = `Step ${bad?.index} (${bad?.do}) failed: ${bad?.detail}`;
+      const lacks = askedAndAbsent(flow.steps[(bad?.index ?? 0) - 1], said, info.pages);
       // The site is shown to work where this flow only had a name, a width or the last words wrong.
-      const works = (r.fault === "missing" || r.fault === "words") && forms.some((pg) => sent.has(pg) && fillsOn(flow, pg))
+      const works = (r.fault === "words" && forms.some((pg) => fillsOn(flow, pg))) || (r.fault === "missing" && !lacks && misnamed(x))
         ? "The form itself works: it was filled in with its own names and sent."
         : r.fault === "hidden" && played.some((y) => y.result.ok && covers(y.flow, flow, true)) ? "The same steps work at the width where the page shows that control." : undefined;
       if (works) {
         if (x.from === "earlier" && !x.passed) { x.settled = true; continue; } // nothing to say, nothing to run again
         out.add({ id: "flow-wrong", severity: "minor", ...at, message: `${step} ${works}`, fix: "Nothing to repair on the site for this. Correct the flow if you send it again." });
       } else if (x.from !== "earlier") {
-        out.add({ id: "flow-failed", severity: "major", ...at, message: step, fix: r.fault === "missing" ? "Most likely the flow is wrong, not the site: use a name the page has. Leave out a step for something the request never asked for; keep the flow that tests a form." : "Fix the behaviour so a visitor can do this, or correct the flow if it is wrong. Leaving it out does not settle it." });
+        out.add({ id: "flow-failed", severity: "major", ...at, message: step, fix: r.fault === "missing" ? "The site does not have this, or has it under another name. If the request asks for it, build it. If the page has it under one of the names above, use that name. If nobody asked for it, leave the flow out." : "Fix the behaviour so a visitor can do this, or correct the flow if it is wrong. Leaving it out does not settle it." });
       } else if (x.passed) {
         out.add({ id: "flow-failed", severity: "major", ...at, message: `This worked at an earlier check and does not any more. ${step}`, fix: `Put back what is gone or broken. If the site was changed on purpose, send a flow named "${r.name}" again with the steps a visitor takes now.` });
+      } else if (r.fault === "missing" && lacks) {
+        out.add({ id: "flow-failed", severity: "major", ...at, message: `This one leaves out a flow of an earlier check, but the owner's request speaks of "${lacks}", and no page of the site does. ${step}`, fix: `The site is not finished: build it and test it. If the request means something else, send a flow named "${r.name}" again that tests what it does mean.` });
       } else if (r.fault === "missing") {
         out.add({ id: "flow-left-out", severity: "minor", ...at, message: `A flow of an earlier check that this one leaves out needs something the site does not have. ${step}`, fix: "If the request asks for it, the site is not finished: build it and test it. Otherwise there is nothing to do." });
       } else {
@@ -459,11 +486,16 @@ function formFindings(out: Findings, info: ReturnType<typeof checkStatic>, flows
 
 class CheckStopped extends Error { constructor() { super("The check was stopped."); } }
 
+/** The other sites whose scripts or data the pages need, which no check has seen (E-1401); "" for none. */
+export const fromElsewhere = (findings: ReadonlyArray<Pick<Finding, "id" | "where">> | undefined): string =>
+  [...new Set((findings ?? []).filter((f) => f.id === "external-content").flatMap((f) => (f.where ?? "").split(", ")).filter(Boolean))].slice(0, 6).join(", ");
+
 /** Why a site is not ready to publish although nothing on it is broken; "" when it is. */
-export function notReady(r: { verification?: string | undefined; complete?: boolean | undefined; findings?: Array<Pick<Finding, "id">> | undefined }): string {
-  const has = (id: string) => (r.findings ?? []).some((f) => f.id === id);
+export function notReady(r: { verification?: string | undefined; complete?: boolean | undefined; findings?: Array<Pick<Finding, "id" | "where">> | undefined }): string {
+  const has = (id: string) => (r.findings ?? []).some((f) => f.id === id), elsewhere = fromElsewhere(r.findings);
   return [
     r.verification !== "browser" ? "it was not tested in a browser" : r.complete ? "" : "only a part of it was tested",
+    elsewhere ? `what the pages load from other sites (${elsewhere}) was not tested` : "",
     has("sample-content") ? "sample content is still on the pages" : "",
     has("facts-unconfirmed") ? "some facts on it are not in the owner's words" : "",
     has("contrast-unverified") ? "the contrast of some text could not be measured" : "",

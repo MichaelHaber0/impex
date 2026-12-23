@@ -6,7 +6,7 @@
 // Deterministic, no model call. What cannot be checked is said as not checked, never as checked (ADR-0094 transparency).
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
-import { codeGate } from "./evidence.ts";
+import { changesSite, codeGate } from "./evidence.ts";
 
 export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app";
 
@@ -241,7 +241,8 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && at(x.s) === wsOf);
   // What the builder said about its own work (E-898, E-1413, E-1414): it decides what is an example, whatever the spec claimed. The
   // owner's own facts add no caveat line: a tested site needs none.
-  const said = (re: RegExp) => re.exec(steps[build]!.output)?.[1];
+  const told = (s: StepRecord) => s.record ?? s.output; // the start of an answer does not hold all its warnings
+  const said = (re: RegExp) => re.exec(told(steps[build]!))?.[1];
   const samples = (said(/^Sample content on: ([^\n]*?)\. The site is not publish-ready/m) ?? "").split("; ").filter(Boolean);
   const details = samples.map((x) => /^Contact details \((.*) made up as an example\)$/.exec(x)?.[1]).find(Boolean), others = samples.filter((x) => !/^Contact details \(/.test(x));
   const example = said(/^Example business: [^\n]*?("[^"\n]*")/m), unsaid = said(/^Not from the owner: ([^\n]*?)\. Where you made them up/m), nobody = said(/^Form not connected: ([^\n]*?)\. /m);
@@ -255,38 +256,30 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
     status.problems.push(`${d.label} was built but never tested (site_check opens it in a real browser at four widths and runs its behaviour)`);
     return status;
   }
-  const head = /^Result:\s*(PASS|FAIL)/m.exec(last.s.output)?.[1];
-  if (/^Stopped:/m.test(last.s.output)) { status.problems.push(`${d.label}'s last test was stopped before it finished, so nothing counts as tested: run site_check again`); return status; }
-  const lostNow = /WARNING: this build LOST what the last build had: ([^\n]*)/.exec(steps[build]!.output)?.[1];
+  const head = /^Result:\s*(PASS|FAIL)/m.exec(told(last.s))?.[1];
+  if (/^Stopped:/m.test(told(last.s))) { status.problems.push(`${d.label}'s last test was stopped before it finished, so nothing counts as tested: run site_check again`); return status; }
+  const lostNow = /WARNING: this build LOST what the last build had: ([^\n]*)/.exec(told(steps[build]!))?.[1];
   if (lostNow) status.problems.push(`the last build lost what the build before it had (${lostNow.slice(0, 160)}): put it back before calling ${d.label} finished, and do not say it is there`);
   if (!last.s.ok || head === "FAIL") {
     status.problems.push(`${d.label} still fails its own test (blocker or major findings): fix the cause, build and run site_check again`);
     return status;
   }
   const input = inputOf(last.s);
-  const partial = (Array.isArray(input.pages) && input.pages.length > 0) || (Array.isArray(input.viewports) && input.viewports.length > 0 && input.viewports.length < 4) || /PARTIAL/.test(last.s.output);
+  const partial = (Array.isArray(input.pages) && input.pages.length > 0) || (Array.isArray(input.viewports) && input.viewports.length > 0 && input.viewports.length < 4) || /PARTIAL/.test(told(last.s));
   // Later writes count only when they can touch the built folder (another workspace or another folder does not make this test stale).
-  const touchesSite = (s: StepRecord): boolean => {
-    const i = inputOf(s);
-    if (typeof i.workspace === "string" && wsOf && i.workspace !== wsOf) return false;
-    if (s.tool === "site_build") return dirOf(i) === dir;
-    const p = [i.path, i.dest, i.to].find((v): v is string => typeof v === "string");
-    if (p === undefined) return true;
-    const n = norm(p).replace(/^\.\//, "").replace(/^\/+/, "");
-    const d = norm(dir);
-    return n === d || n.startsWith(`${d}/`) || n === "" || n === ".";
-  };
-  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build|site_image)$/.test(s.tool) && touchesSite(s));
-  if (input.staticOnly === true || /NOT tested in a browser/.test(last.s.output)) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
+  const editedAfter = steps.slice(last.idx + 1).some((s) => changesSite(s, wsOf, norm(dir)));
+  if (input.staticOnly === true || /NOT tested in a browser/.test(told(last.s))) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
   else if (partial) status.unchecked.push("the last site_check covered only some pages or widths, so the rest was not tested");
   else if (editedAfter) status.unchecked.push("files were changed after the last site_check, so what was tested is not what was made");
   else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
   // Flows kept from an earlier check count as well (E-1399): the check names every flow it ran.
-  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length) && !/^Flow "[^\n]*" \(\w+(?:, from an earlier check)?\): /m.test(last.s.output)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
-  if (/^form-delivery-unknown: /m.test(last.s.output)) status.unchecked.push("nobody has seen a message from its form arrive: send one yourself once the site is online");
+  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length) && !/^Flow "[^\n]*" \(\w+(?:, from an earlier check)?\): /m.test(told(last.s))) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  const elsewhere = /^Not tested: what the pages load from other sites \(([^)\n]*)\)/m.exec(told(last.s))?.[1];
+  if (elsewhere) status.unchecked.push(`what its pages load from other sites (${elsewhere}) was not tested: look at those pages once the site is online`);
+  if (/^form-delivery-unknown: /m.test(told(last.s))) status.unchecked.push("nobody has seen a message from its form arrive: send one yourself once the site is online");
   const pictures = steps.filter((s) => s.tool === "site_image");
   if (pictures.length && !pictures.some((s) => s.ok)) status.unchecked.push("no pictures could be fetched for it, so it has none");
-  if (/Stock pictures:/.test(last.s.output)) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
+  if (/Stock pictures:/.test(told(last.s))) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
   return status;
 }
 

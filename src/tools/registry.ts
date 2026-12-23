@@ -163,6 +163,9 @@ export interface ToolOutput {
   /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
    *  stopped early). The text still goes to the model; the step is recorded as failed, not as a success (audit P1). */
   failed?: boolean;
+  /** What the tool states for the task's record (`StepRecord.record`): the record keeps only the start of `text`, and what a judge of
+   *  the finished task must know may stand further down (E-1414). The tool's own words, never a page's or a file's; 4000 characters. */
+  record?: string;
 }
 
 export interface ToolResult {
@@ -178,6 +181,7 @@ export interface ToolResult {
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
+  record?: string;
 }
 
 export interface ToolGroup {
@@ -598,7 +602,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.record ? { record: out.record } : {}) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

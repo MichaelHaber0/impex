@@ -319,17 +319,26 @@ const CLAUSES = /\s*(?:;|,?\s+(?:but|however|though|although|yet)\b|\s[–—]\s
 const siteOkClaim = (sentence: string): boolean => !SITE_OPEN.test(sentence) && sentence.split(CLAUSES).some((c) =>
   (CLAIMS_SITE_OK.test(c) || CLAIMS_PASSED.test(c)) && !SITE_DENIED.test(c) && !DENIES.test(c) && !(FACT_VERIFIED.test(c) && !/\b(?:built|tested)\b/i.test(c)));
 
-const CHANGES_SITE = /^(?:site_build|site_image|workspace_write|workspace_edit|workspace_unzip)$/;
-/** Whether step `s` may have changed the site `key`. */
-function touchesSite(s: StepRecord, key: string): boolean {
-  if (!s.ok || !CHANGES_SITE.test(s.tool)) return false;
-  if (s.tool === "site_build") return siteKey(s) === key;
-  const i = inputOf(s), cut = key.lastIndexOf("/"), ws = key.slice(0, cut), dir = key.slice(cut + 1);
-  if (typeof i.workspace === "string" && i.workspace !== ws) return false;
-  const p = [i.path, i.dest, i.to].find((v): v is string => typeof v === "string");
-  if (p === undefined) return true;
-  const n = norm(p).replace(/^(?:\.?\/)+/, "");
-  return n === "" || n === "." || n === dir || n.startsWith(`${dir}/`);
+const CHANGES_SITE = /^(?:site_build|site_image|workspace_(?:write|edit|unzip|move|make|checkpoint|run))$/;
+/**
+ * Whether step `s` may have changed the site in folder `dir` of workspace `ws` (not known: any workspace may be it), so that what
+ * was tested before is no longer what is there (E-1395): a page deleted or moved, a checkpoint put back and a script's run change it
+ * as much as a new build does.
+ */
+export function changesSite(s: StepRecord, ws: string | undefined, dir: string): boolean {
+  if (!CHANGES_SITE.test(s.tool) || (!s.ok && s.tool !== "workspace_run")) return false; // a run that failed halfway has changed what it had changed
+  const i = inputOf(s), at = typeof i.workspace === "string" ? i.workspace : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1];
+  if (ws !== undefined && at !== undefined && at !== ws) return false;
+  const inside = (p: string): boolean => { const n = norm(p).replace(/^(?:\.?\/)+/, "").replace(/\/+$/, ""); return n === "" || n === "." || n === dir || n.startsWith(`${dir}/`) || dir.startsWith(`${n}/`); };
+  if (s.tool.startsWith("site_")) return siteDirOf(s) === dir;
+  if (s.tool === "workspace_checkpoint") return i.action === "restore";
+  if (s.tool === "workspace_run") {
+    const changed = /\bChanged: ([^\n]*)/.exec(s.output)?.[1]; // the record holds the start of the answer: a list that is cut short may name anything
+    return changed !== undefined && (changed.includes("…") || s.output.endsWith(changed) && !changed.endsWith(".") || changed.replace(/\.$/, "").split(", ").some(inside));
+  }
+  if (s.tool === "workspace_unzip") return inside(typeof i.to === "string" ? i.to : String(i.path ?? "").replace(/\.zip$/i, ""));
+  const paths = [i.path, i.to].filter((p): p is string => typeof p === "string");
+  return !paths.length || paths.some(inside);
 }
 
 /**
@@ -349,7 +358,7 @@ function siteRecord(steps: readonly StepRecord[]): { failed: boolean; say: strin
       const where = keys.length > 1 ? ` of ${key}` : "";
       return { failed: true, say: again ? `the last full site_check${where} failed${counts ? ` (${counts})` : ""}, and only a part of it was checked again` : `the last site_check${where} failed${counts ? ` (${counts})` : ""}` };
     }
-    const provedAt = steps.findLastIndex((s) => siteProved(s) && siteKey(s) === key), changedAt = steps.findLastIndex((s) => touchesSite(s, key));
+    const provedAt = steps.findLastIndex((s) => siteProved(s) && siteKey(s) === key), changedAt = steps.findLastIndex((s) => changesSite(s, key.slice(0, key.lastIndexOf("/")), key.slice(key.lastIndexOf("/") + 1)));
     if (provedAt >= 0 && provedAt > changedAt) continue;
     const lastBuild = steps.findLastIndex((s) => s.tool === "site_build" && s.ok);
     if (lastBuild >= 0 && siteKey(steps[lastBuild]!) !== key) continue; // an earlier try nobody was given

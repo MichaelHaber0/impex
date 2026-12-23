@@ -28,11 +28,12 @@ const about = (r: Report, id: string) => r.findings.filter((f) => f.id === id);
 test("E-1401: a map, a video box or a widget script from another site is said to be untested, not broken", opts, async () => {
   const r = await check(site(`<iframe title="Map" src="https://maps.example/embed" width="300" height="200"></iframe>`, `<script src="https://widgets.example/book.js" defer></script>`));
   assert.deepEqual([r.ok, heavy(r)], [true, []], r.findings.map((f) => f.message).join("\n"));
-  const said = about(r, "external-request");
-  assert.equal(said.length, 1);
-  assert.equal(said[0]!.severity, "minor");
-  assert.match(said[0]!.message, /maps\.example/); assert.match(said[0]!.message, /widgets\.example/);
-  assert.match(said[0]!.message, /opens only the site itself[^]*not tested/);
+  for (const [id, host] of [["external-request", /maps\.example/], ["external-content", /widgets\.example/]] as const) {
+    const said = about(r, id);
+    assert.deepEqual(said.map((f) => f.severity), ["minor"], id);
+    assert.match(said[0]!.message, host);
+    assert.match(said[0]!.message, /opens only the site itself[^]*not tested/);
+  }
 });
 
 test("E-1401: a stylesheet from another site means the page was measured without it, said once; a picture there was seen by nobody", opts, async () => {

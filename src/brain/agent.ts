@@ -65,6 +65,8 @@ export interface StepRecord {
   denied?: boolean;
   approved?: boolean; // set when Michael was asked
   output: string; // first 500 characters
+  /** What the tool stated for the record: `output` ends after 500 characters, and a warning may stand further down (E-1414). */
+  record?: string;
   latencyMs: number;
   source?: ToolResult["source"];
   /** The call's risk as the governor saw it (ADR-0094): an action that failed is reported, a failed read is not. */
@@ -1563,7 +1565,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           tool: call.name, input: artifactInput ?? call.input, ok: !result.isError,
           ...(denied ? { denied: true } : {}),
           ...(approved !== undefined ? { approved } : {}),
-          output: result.text.slice(0, 500), latencyMs: now() - t0,
+          output: result.text.slice(0, 500), ...(result.record ? { record: result.record } : {}), latencyMs: now() - t0,
           ...(result.source && !result.isError ? { source: result.source } : {}),
           ...(tool ? { risk } : {}),
           ...(result.isError && (result.unknown || lost) ? { unknown: true } : {}),
