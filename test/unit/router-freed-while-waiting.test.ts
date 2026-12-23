@@ -90,3 +90,41 @@ test("E-1431: nothing is asked for ever: a model that may not be called, one tha
   assert.equal(k.asked.filter((m) => m === "groq/gone").length, 0);
   assert.ok(k.asked.length <= 8, k.asked.join(", "));
 });
+
+// E-1709, seen live 2026-12-23, 09:37:43: two models behind one gateway answered with a server error, so the gateway rested for a minute.
+// IMPEX waited 32 seconds for a small model that cannot take the request, and gave up 27 seconds before the gateway was back.
+const TOO_LONG = "Prompt too long for the free Classic API: 16,000 characters max";
+const waited = (k: ReturnType<typeof rig>) => k.waits.reduce((a, b) => a + b, 0);
+
+test("E-1709: a provider that failed as a whole a moment ago is waited for, and its other models are asked", async () => {
+  const k = rig({
+    "kilo/glyph": { does: refuses(503, "The stealth model could not complete the request."), ms: 500 },
+    "kilo/toolcall": { does: refuses(502, "Provider returned error: error code: 502"), ms: 27_000 },
+    "kilo/beam": { does: answers, ms: 2_000 },
+    "pollinations/openai-fast": { does: refuses(413, TOO_LONG), ms: 300, rpm: 1 },
+    "llm7/gemma": { does: refuses(429, "Daily limit reached", 48 * MIN), ms: 300 },
+  });
+  assert.equal((await k.router.complete(req())).text, "done");
+  assert.equal(k.asked.at(-1), "kilo/beam");
+  assert.ok(waited(k) > 0 && waited(k) <= MIN, `waited ${waited(k)} ms`);
+});
+
+test("E-1709: one that stays broken is not waited for longer than a request may wait, and without a connection nothing is waited for", async () => {
+  const k = rig({
+    "kilo/a": { does: refuses(503, "upstream error"), ms: 200 },
+    "kilo/b": { does: refuses(502, "upstream error"), ms: 200 },
+    "kilo/c": { does: refuses(503, "upstream error"), ms: 200 },
+    "llm7/gemma": { does: refuses(429, "Daily limit reached", 48 * MIN), ms: 300 },
+  });
+  // The time in the error is still one that a provider named, not our guess: a goal tells an outage from a used-up allowance by it.
+  await assert.rejects(k.router.complete(req()), (e: unknown) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.retryAfterMs! > 40 * MIN);
+  assert.ok(waited(k) > 0 && waited(k) <= 3 * MIN, `waited ${waited(k)} ms`);
+  assert.ok(k.asked.length <= 12, k.asked.join(", "));
+  const none = rig({ "kilo/a": { does: refuses(503, "x"), ms: 1 }, "kilo/b": { does: refuses(503, "x"), ms: 1 }, "kilo/c": { does: answers, ms: 1 } }, 0);
+  await none.router.complete(req()).catch(() => {});
+  assert.equal(waited(none), 0, "a request that may not wait does not");
+  const away = (): string => { throw new ProviderFailure("fetch failed", { transport: "connection" }); };
+  const offline = rig({ "kilo/a": { does: away, ms: 5 }, "kilo/b": { does: away, ms: 5 }, "kilo/c": { does: away, ms: 5 }, "llm7/d": { does: away, ms: 5 } });
+  await assert.rejects(offline.router.complete(req()), (e: unknown) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.retryAfterMs === undefined);
+  assert.equal(waited(offline), 0, `he is told at once: ${offline.waits}`);
+});

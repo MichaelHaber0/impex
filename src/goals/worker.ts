@@ -18,7 +18,7 @@ import { acceptanceVerdict, auditGoesOn, auditPrompt, auditVerdict, briefFiles, 
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
-import type { ChatMessage } from "../models/types.ts";
+import type { Attempt, ChatMessage } from "../models/types.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
 import type { Category, Priority } from "../notify/courier.ts";
 import { withLogContext } from "../shared/logger.ts";
@@ -57,11 +57,13 @@ function passing(e: unknown): boolean {
   if (PASSING.has(e.kind)) return true;
   if (e.kind !== "ALL_PROVIDERS_FAILED") return false;
   // Every model failed or was resting after failing (ADR-0102): passing unless one said something lasting (a refused
-  // key, no credit, a request no model takes), now or as the reason it rests ("disabled after AUTH").
-  return e.attempts.every((a) => {
-    const kind = a.errorKind ?? /\bafter ([A-Z_]+)\b/.exec(a.detail ?? "")?.[1];
-    return kind === undefined || PASSING.has(kind as ErrorKind);
-  });
+  // key, no credit), now or as the reason it rests ("disabled after AUTH"). That a small model takes no request this long says
+  // nothing about one that will be back (E-1709); without such a one, waiting does not make the request shorter.
+  const said = [...new Map(e.attempts.map((a) => [`${a.provider}/${a.model}`, a])).values()]; // the last word of each model
+  const kindOf = (a: Attempt) => a.errorKind ?? /\bafter ([A-Z_]+)\b/.exec(a.detail ?? "")?.[1] as ErrorKind | undefined;
+  const passes = (a: Attempt) => { const kind = kindOf(a); return kind !== undefined && PASSING.has(kind); };
+  const back = said.some((a) => passes(a) || (a.outcome === "skipped" && a.detail?.startsWith("cooling down")));
+  return said.every((a) => kindOf(a) === undefined || passes(a) || (back && kindOf(a) === "TOO_LARGE"));
 }
 
 /** Minutes to wait after the n-th session in a row that could not run: 5, 10, 20, 40, then every 60. */

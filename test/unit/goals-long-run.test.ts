@@ -61,7 +61,8 @@ test("a session the watchdog stops after real work is a long session, not a hang
 
 test("an outage after real work restarts the outage clock; one with no work in it ends the goal after a day", async () => {
   const outage: FakeStep = { fail: { status: 503 } };
-  const { app } = testApp({ gemini: [toolCall("1", "build", {}), outage, outage, outage], groq: [outage, outage, outage, outage, outage] }, {}, { extraTools: [ok] });
+  const down = Array.from({ length: 20 }, () => outage); // a provider that is down is waited for and asked again (E-1709)
+  const { app } = testApp({ gemini: [toolCall("1", "build", {}), ...down], groq: down }, {}, { extraTools: [ok] });
   let now = Date.parse("2026-12-10T10:00:00Z");
   const goal = app.goals.add({ title: "Outage", objective: "Keep building through trouble with the models", maxRounds: 50 });
   await runGoalRound(app, goal, { signal, now: () => now });

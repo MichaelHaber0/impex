@@ -21,7 +21,7 @@ const passed: FakeStep[] = [look(), look(), look(), { reply: "AUDIT: 0 failed of
 /** A verdict that refutes something, and the second look that finds the same (E-1578). */
 const twice = (verdict: string): FakeStep[] => [{ reply: verdict }, look(), { reply: verdict }];
 const limit: FakeStep = { fail: { status: 429, retryAfterMs: 38 * min } };
-const limits = Array.from({ length: 30 }, () => limit);
+const limits: FakeStep[] = Array.from({ length: 30 }, () => limit);
 
 type Kit = ReturnType<typeof testApp>;
 /** The goal `id` of this app, run one session at a time, and what he is told. */
@@ -36,11 +36,11 @@ function drive(t: Kit, id: () => string) {
   return { ...t, goal, round, told, stop, asked };
 }
 /** A goal whose checklist is ticked, at its last session: what the script says comes after "GOAL: done" is its check. */
-function atItsEnd(gemini: FakeStep[] | ((t: () => Kit, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}) {
+function atItsEnd(gemini: FakeStep[] | ((t: () => Kit, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}, groq = limits) {
   const doc = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-check-")), "acceptance.md");
   fs.writeFileSync(doc, "## Acceptance\n- [x] Pause menu\n");
   let [t, id] = [undefined as unknown as Kit, ""];
-  t = testApp({ gemini: typeof gemini === "function" ? gemini(() => t, () => id) : gemini, groq: limits });
+  t = testApp({ gemini: typeof gemini === "function" ? gemini(() => t, () => id) : gemini, groq });
   id = t.app.goals.add({ title: "The game", objective: "Build a small game", maxRounds: 9 }).id;
   t.app.goals.update(id, { docs: [doc], ...patch });
   return { ...drive(t, () => id), doc, id };
@@ -124,6 +124,23 @@ test("E-1562: a check cut off by the model limit goes on where it stopped, and t
   assert.match(after.asked(0), /Independent audit of "The game"[\s\S]*cut off/);
   assert.equal(after.gemini.calls[0]!.messages.filter((m) => m.role === "tool").length, 2, "it sees what it looked at before");
   assert.deepEqual(after.told, [{ title: "Goal finished: The game", text: "The game is finished." }]);
+});
+
+test("E-1709: a check goes on where it stopped also when a small model had refused it as too long while the others were down", async () => {
+  const fails = (status: number) => Array.from({ length: 30 }, (): FakeStep => ({ fail: { status } }));
+  const k = atItsEnd([look(), done, look(), look(), ...fails(503)], {}, fails(413));
+  let g = await k.round();
+  assert.deepEqual([g.status, g.auditMisses], ["active", 1], g.notes);
+  assert.match(g.notes, /no model was available/);
+  const after = restarted(k.dataDir, k.id, [look(), { reply: "AUDIT: 0 failed of 1" }]);
+  g = await after.round();
+  assert.deepEqual([g.status, g.audits, after.gemini.calls.length], ["done", 1, 2], g.notes);
+  assert.match(after.asked(0), /cut off/);
+  // A conversation that no model takes does not get shorter by going on: that one begins again.
+  const long = atItsEnd([look(), done, look(), look(), ...fails(413)], {}, fails(413));
+  g = await long.round();
+  assert.match(g.notes, /ended with an error/);
+  assert.equal(g.claim?.audit, undefined);
 });
 
 test("E-1562: shut down, or killed, while the check runs: the next start goes on with the check", async () => {

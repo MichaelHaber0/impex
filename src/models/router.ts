@@ -985,12 +985,14 @@ export function createRouter(opts: RouterOptions): Router {
     }
 
     const tooBig = forRequest(req).tooBig;
+    /** 1 for a model that failed in this request: of several free at the same moment, one that did not is asked first. */
+    const failedNow = (c: CatalogEntry): number => Number(attempts.some((a) => a.outcome === "failed" && a.provider === c.provider && a.model === c.id));
     const waiting = (hard: boolean, may: (c: CatalogEntry) => boolean = () => true) =>
       usable
         .filter((c) => !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && may(c))
         .map((c) => ({ c, cool: coolFor(c) }))
         .filter((x) => x.cool.hard === hard && x.cool.until > now() && Number.isFinite(x.cool.until))
-        .sort((a, b) => a.cool.until - b.cool.until)[0];
+        .sort((a, b) => a.cool.until - b.cool.until || failedNow(a.c) - failedNow(b.c))[0];
 
     // Everything was skipped for a short, self-imposed cooldown: rather than failing without
     // trying anything, try the model that frees up first. A server-given Retry-After is honored.
@@ -1052,14 +1054,19 @@ export function createRouter(opts: RouterOptions): Router {
       // A model whose rest ended while the others were asked or waited for is free now, and is asked before any longer wait. The
       // lists here hold only models that still rest, so it was forgotten and the request failed (E-1431, seen live: the one
       // model that answered was a second from the end of its pace, and a goal then slept 38 minutes for another one).
-      const freed = order.find((c) => usable.includes(c) && !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && !hung(c)
+      const freed = [...order].sort((a, b) => failedNow(a) - failedNow(b)).find((c) => usable.includes(c) && !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && !hung(c)
         && coolFor(c).until <= now() && (rested.has(key(c)) || (!lastKind.has(key(c)) && !triedFree.has(key(c)))));
       for (const c of usable) if (coolFor(c).until > now()) rested.add(key(c));
       const hard = waiting(true, (c) => !hung(c));
-      const soft = privateOnly ? waiting(false, (c) => waitFixes(c) && !hung(c)) : undefined;
+      // A provider that failed as a whole a moment ago is back in a minute or two, and most of its models were not asked at all: that
+      // is waited for too when nothing else is left (E-1709). Not without a connection: then nobody answered, and he is told at once.
+      const offline = [...lastKind.values()].every((kind) => kind === "NETWORK");
+      const withProvider = (c: CatalogEntry) => !offline && providerDown(c.provider) && coolFor(c).until <= state(c.provider).cooldownUntil;
+      const soft = waiting(false, (c) => (privateOnly || withProvider(c)) && waitFixes(c) && !hung(c));
       const next = freed ? { c: freed, cool: coolFor(freed) } : hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
-      if (next && !freed) soonestMs = waitMs;
+      const named = privateOnly ? next : hard; // the time an error gives: one a provider named. "Back in a minute" is only our guess.
+      if (named && !freed) soonestMs = Math.max(0, named.cool.until - now());
       if (!next || waited + waitMs > waitBudget) break;
       const nextFree = next.c;
       rested.delete(key(nextFree));
