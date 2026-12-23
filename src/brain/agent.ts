@@ -741,15 +741,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
-  // "Done" means verified (audit P4): successful tool steps so far, and that count when each plan step first opened.
-  let okSteps = continuedTask.reduce((n, m) => n + (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS
-    && continuedTask.some((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError)).length, 0);
-  // The same for successful tool steps that change something (E-194): a read does not back "Send the update".
-  let okChanges = continuedTask.reduce((n, m) => n + (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS
-    && continuedTask.some((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError) && callChanges(opts.tools, c.name, c.input)).length, 0);
+  // "Done" means verified (audit P4): what each successful tool step so far answered and whether it changed something (E-194: a
+  // read does not back "Send the update"), and how many there were when each plan step first opened.
+  const shown = continuedTask.flatMap((m) => (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS).flatMap((c) => {
+    const answer = continuedTask.find((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError);
+    return answer ? [{ text: answer.text, changes: callChanges(opts.tools, c.name, c.input) }] : [];
+  }));
+  const planEvidence = () => ({ okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown });
   const openedAt = new Map<string, number>();
   const changeOpenedAt = new Map<string, number>();
-  const noteOpened = (p: Plan | undefined, at: number, changesAt = okChanges) => {
+  const noteOpened = (p: Plan | undefined, at = shown.length, changesAt = shown.filter((s) => s.changes).length) => {
     for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedAt.has(s.title.toLowerCase())) { openedAt.set(s.title.toLowerCase(), at); changeOpenedAt.set(s.title.toLowerCase(), changesAt); }
   };
   noteOpened(plan, 0, 0);
@@ -773,7 +774,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // (the caller has checked the answer and the evidence; an action left unsettled keeps the steps open). Returns what is still open.
   const closeStepsFromRecord = (open: number[]): number[] => {
     if (!open.length || !plan || unconfirmedActionNow()) return open;
-    const closure = closeFromEvidence(plan, { okSteps, openedAt, okChanges, changeOpenedAt });
+    const closure = closeFromEvidence(plan, planEvidence());
     if (!closure.closed.length) return open;
     plan = closure.plan;
     record.plan = plan;
@@ -1057,7 +1058,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const result = await opts.tools.execute(call, toolCtx);
       const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0 };
       addStep(step);
-      if (step.ok) okSteps += 1;
+      if (step.ok) shown.push({ text: result.text, changes: false });
       opts.onStep?.(step);
       opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs });
       newMessages.push(
@@ -1406,7 +1407,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
-          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt, okChanges, changeOpenedAt });
+          const u = applyPlanUpdate(plan, call.input, planEvidence());
           if (u.ok) {
             for (const st of u.plan.steps) {
               const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;
@@ -1415,7 +1416,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             noteOpenedIdx(u.plan);
             journalPlan(u.plan);
             plan = u.plan;
-            noteOpened(plan, okSteps);
+            noteOpened(plan);
             record.plan = plan;
             opts.onPlan?.(plan);
             sincePlan = 0;
@@ -1582,9 +1583,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           if (typeof asked === "string") sources.add(asked);
           sourceExcerpts.set(url.href, JSON.stringify({ ...step.source, excerpt: result.text.slice(0, 2400) }));
         }
-        if (step.ok && !priorAttempt) okSteps += 1;
-        if (step.ok && !priorAttempt && callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input)) okChanges += 1;
-        if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) });
+        if (step.ok && !priorAttempt) {
+          const input = valid.ok ? valid.input : call.input;
+          const changes = callChanges(opts.tools, call.name, input);
+          shown.push({ text: result.text, changes });
+          actionReceipts.push({ tool: call.name, input, changes });
+        }
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.

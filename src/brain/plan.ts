@@ -278,6 +278,8 @@ export interface PlanEvidence {
    */
   okChanges?: number;
   changeOpenedAt?: ReadonlyMap<string, number>;
+  /** What each successful tool step answered, in order, and whether it changed something: a done step's note can point at it (E-1474). */
+  shown?: ReadonlyArray<{ text: string; changes: boolean }>;
 }
 
 /** A step whose result is the answer itself ("Summarize", "Report back"): the reply is its evidence, not a tool. */
@@ -290,11 +292,50 @@ const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|expla
  */
 const CHANGING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:send|post|publish|book|pay|buy|purchase|submit|forward|deploy|delete|invite|notify|cancel|refund|transfer|charge|upload)\s+(?:the|a|an|my|our|his|her|their|this|that|these|those|it|them|all|each|every|your|me|us|out)\b/i;
 
+/** A step that looks something up or works it out: whatever a result showed can be its finding. */
+const LOOKING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:find|locate|look|search|read|open|load|get|fetch|collect|gather|identify|list|compare|research|profile|analy[sz]e|calculate|compute|determine|decide|choose|pick|count|extract|examine|explore|understand)\b/i;
+/** A step that checks earlier work, or reaches somebody else: the result of another step never shows that it happened. */
+const OWN_RESULT = /\b(?:verify|check|confirm|test|validate|review|proofread|inspect|ensure|make sure|send|e-?mail|mail|post|text|message|msg|dm|share|upload|publish|book|pay|order|buy|purchase|submit|forward|schedule|deploy|invite|tell|notify|call|ping|contact|reply|respond|cancel|charge|refund|transfer|whatsapp|slack|telegram)\b/i;
+const FILE_NAME = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}]{1,5})+/gu;
+/** Small letters and figures, one space between: "dedupe: 5 → 4 rows" reads like "dedupe: 5 -> 4 rows". */
+const plain = (t: string) => ` ${t.toLowerCase().replaceAll("×", "x").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+
+/** Whether a note repeats what a result says: four words in a row with a figure among them, or six without. */
+function repeats(note: string, result: string): boolean {
+  const words = plain(note).trim().split(" ");
+  const said = (from: number, n: number) => from + n <= words.length && result.includes(` ${words.slice(from, from + n).join(" ")} `);
+  return words.some((_, i) => said(i, 6) || (words.slice(i, i + 4).some((w) => /\d/.test(w)) && said(i, 4)));
+}
+
+/** Whether a result is about a step: it names every file the title names; for a title without one, a word of the title is in the result or the note. */
+function isAbout(title: string, result: string, note: string): boolean {
+  const files = title.match(FILE_NAME);
+  if (files) return files.every((f) => result.includes(plain(f)));
+  const said = result + plain(note);
+  return plain(title).split(" ").some((w) => w.length >= 4 && said.includes(` ${w.replace(/s$/, "").slice(0, 4)}`));
+}
+
+/**
+ * The successful tool step a done step's note points at, by its place in `shown` (E-1474). One call can do several steps: a table
+ * cleaned, deduplicated and saved by one data_table call was refused as "done" four times, with the right file made at the first
+ * try. A step that makes something needs a result that changed something since the step opened, and that is about it.
+ */
+function pointedAt(step: PlanStep, opened: number, shown: NonNullable<PlanEvidence["shown"]>): number | undefined {
+  if (!step.note || OWN_RESULT.test(step.title)) return undefined;
+  const looking = LOOKING_STEP.test(step.title);
+  const at = shown.findLastIndex((r, i) => {
+    if (!looking && !(r.changes && i >= opened)) return false;
+    const result = plain(r.text);
+    return repeats(step.note!, result) && (looking || isAbout(step.title, result, step.note!));
+  });
+  return at < 0 ? undefined : at;
+}
+
 /**
  * Which steps newly marked done have no tool result of their own behind them (1-based numbers).
  * A step needs a successful tool step since it opened, and one success backs one step: marking two steps done after a
- * single success leaves one of them without evidence (audit E-28). The steps opened latest have the fewest successes
- * to choose from, so they are matched first.
+ * single success leaves one of them without evidence (audit E-28), unless its note repeats what that result shows for it
+ * (E-1474). The steps opened latest have the fewest successes to choose from, so they are matched first.
  */
 export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefined, evidence: PlanEvidence): number[] {
   const before = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s.status]));
@@ -305,7 +346,14 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
     return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
   });
   claims.sort((a, b) => b.opened - a.opened || a.number - b.number);
-  const unbacked = new Set(claims.filter((c, rank) => evidence.okSteps - c.opened < rank + 1).map((c) => c.number));
+  const short = (those: typeof claims, spent: readonly number[] = []) =>
+    those.filter((c, rank) => evidence.okSteps - c.opened - spent.filter((at) => at >= c.opened).length < rank + 1).map((c) => c.number);
+  let missing = short(claims);
+  if (missing.length && evidence.shown) {
+    const at = new Map(claims.map((c) => [c.number, pointedAt(steps[c.number - 1]!, c.opened, evidence.shown!)]));
+    missing = short(claims.filter((c) => at.get(c.number) === undefined), [...new Set(at.values())].filter((i) => i !== undefined));
+  }
+  const unbacked = new Set(missing);
   // E-194: a step that sends or changes something also needs a successful tool step that changes something since it opened;
   // one such result backs one step.
   if (evidence.okChanges !== undefined) {
@@ -463,7 +511,8 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, reco
       return {
         ok: false,
         error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result of its own since ${unbacked.length === 1 ? "it" : "they"} started shows it happened (one tool result backs one step; a step that sends, posts or changes something needs a tool that does that, a read does not count). ` +
-          "Do it with a tool first and mark it done with what the result showed, or mark it skipped or failed with the reason. The plan was not changed.",
+          "Do it with a tool first and mark it done with what the result showed, or mark it skipped or failed with the reason. " +
+          "If one call did several steps, say in the note of each what its result shows for that step, in the result's own words. The plan was not changed.",
       };
     }
   }
