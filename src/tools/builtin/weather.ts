@@ -21,6 +21,15 @@ const CONDITIONS: Record<number, string> = {
 const condition = (code: unknown) => (typeof code === "number" && CONDITIONS[code]) || "unknown conditions";
 const num = (v: unknown, digits = 0) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "?");
 const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "????-??-??");
+/**
+ * A forecast day as it is asked for: its weekday, and "today" or "tomorrow" by the calendar of the place. With dates alone a
+ * free model took the day after tomorrow for tomorrow, and answered rain for a dry day (E-1593).
+ */
+function dayName(date: string, n: number, partly = false): string {
+  const at = new Date(`${date}T12:00:00Z`);
+  const when = [n === 0 ? "today there" : n === 1 ? "tomorrow there" : "", partly ? "the rest of the day" : ""].filter(Boolean).join(", ");
+  return `${Number.isNaN(at.getTime()) ? "" : `${at.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })} `}${date}${when ? ` (${when})` : ""}`;
+}
 
 const getJson = async (url: string, ctx: ToolContext) => (await (await get(ctx, url, "application/json")).json()) as Record<string, unknown>;
 
@@ -53,12 +62,12 @@ async function usForecast(latitude: number, longitude: number, days: number, ctx
   const now = hours[0];
   if (!now) throw new Error(`${NWS_NAME} gave no forecast`);
   const lines = [`Now: ${num(now.temperature)} C, ${now.sky}, humidity ${num(now.humidity)}%, wind ${num(now.wind)} km/h`];
-  for (const date of [...new Set(hours.map((h) => h.day))].slice(0, days)) {
+  for (const [n, date] of [...new Set(hours.map((h) => h.day))].slice(0, days).entries()) {
     const those = hours.filter((h) => h.day === date);
     const wettest = those.reduce((a, b) => (b.rain > a.rain ? b : a));
     const { sky } = wettest.rain >= 30 ? wettest : those[Math.floor(those.length / 2)]!;
     const degrees = those.map((h) => h.temperature).filter(Number.isFinite);
-    lines.push(`${date}${date === now.day ? " (the rest of the day)" : ""}: ${num(Math.min(...degrees))} to ${num(Math.max(...degrees))} C, ${sky}, rain chance ${num(wettest.rain)}%`);
+    lines.push(`${dayName(date, n, date === now.day)}: ${num(Math.min(...degrees))} to ${num(Math.max(...degrees))} C, ${sky}, rain chance ${num(wettest.rain)}%`);
   }
   return lines;
 }
@@ -108,7 +117,7 @@ export const getWeather: Tool<z.infer<typeof input>> = {
     ];
     for (let i = 0; i < (daily.time?.length ?? 0) && i < days; i++) {
       lines.push(
-        `${day(daily.time?.[i])}: ${num(daily.temperature_2m_min?.[i])} to ${num(daily.temperature_2m_max?.[i])} C, ` +
+        `${dayName(day(daily.time?.[i]), i)}: ${num(daily.temperature_2m_min?.[i])} to ${num(daily.temperature_2m_max?.[i])} C, ` +
           `${condition(daily.weather_code?.[i])}, rain chance ${num(daily.precipitation_probability_max?.[i])}%`,
       );
     }

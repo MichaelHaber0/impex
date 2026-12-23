@@ -33,7 +33,7 @@ test("calculate: bad input is an error, never evaluated as code", () => {
   }
 });
 
-test("get_weather: geocodes the place, then reports current conditions and the forecast from numbers only", async () => {
+test("get_weather: geocodes the place, then reports current conditions and the forecast from numbers only, today and tomorrow by name (E-1593)", async () => {
   const seen: string[] = [];
   const fetch = (async (u: string | URL | Request) => {
     const url = String(u);
@@ -48,8 +48,8 @@ test("get_weather: geocodes the place, then reports current conditions and the f
   assert.equal(out, [
     "Weather for Tel Aviv, IL (32.08, 34.78):",
     "Now: 24.4 C (feels like 25.1 C), partly cloudy, humidity 61%, wind 14 km/h, precipitation 0.0 mm",
-    "2026-11-11: 18 to 26 C, partly cloudy, rain chance 5%",
-    "2026-11-12: 17 to 23 C, light rain, rain chance 80%",
+    "Wed 2026-11-11 (today there): 18 to 26 C, partly cloudy, rain chance 5%",
+    "Thu 2026-11-12 (tomorrow there): 17 to 23 C, light rain, rain chance 80%",
   ].join("\n"));
   assert.match(seen[0]!, /name=Tel\+Aviv/);
   assert.match(seen[1]!, /latitude=32\.08&longitude=34\.78/);
@@ -92,10 +92,11 @@ test("get_weather: when Open-Meteo refuses, a place in the United States is answ
   assert.equal(out, [
     "Weather for Boston, US (42.36, -71.06), from the US National Weather Service (HTTP 429 from api.open-meteo.com):",
     "Now: 3 C, mainly clear, humidity 62%, wind 9 km/h",
-    "2026-12-22 (the rest of the day): 2 to 3 C, mainly clear, rain chance 2%",
-    "2026-12-23: -1 to 10 C, rain, rain chance 60%",
+    "Tue 2026-12-22 (today there, the rest of the day): 2 to 3 C, mainly clear, rain chance 2%",
+    "Wed 2026-12-23 (tomorrow there): -1 to 10 C, rain, rain chance 60%",
   ].join("\n"));
   assert.deepEqual(seen, ["geocoding-api.open-meteo.com", "api.open-meteo.com", "api.weather.gov", "api.weather.gov"]);
+  assert.match(String(await getWeather.run({ place: "Boston" }, ctx(fetch))), /\nThu 2026-12-24: 13 to 13 C, rain, rain chance 100%$/);
 });
 
 test("get_weather: nothing a service writes gets into the answer, and a missing number is no zero", async () => {
@@ -106,7 +107,7 @@ test("get_weather: nothing a service writes gets into the answer, and a missing 
   assert.equal(await getWeather.run({ place: "San Juan" }, ctx(fetch)), [
     "Weather for San Juan, PR (42.36, -71.06), from the US National Weather Service (no usable answer from api.open-meteo.com):",
     "Now: ? C, unknown conditions, humidity ?%, wind ? km/h",
-    "2026-12-22 (the rest of the day): 24 to 24 C, unknown conditions, rain chance 0%",
+    "Tue 2026-12-22 (today there, the rest of the day): 24 to 24 C, unknown conditions, rain chance 0%",
   ].join("\n"));
 });
 
