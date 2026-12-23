@@ -2,14 +2,23 @@
 // One way for all who read long texts: the documents and web pages of the public line (E-1441, E-1627) and fetch_url (E-1739).
 
 const COMMON = new Set("the and for are was with that this these those what when where which who why how does did can could should would will you your about from into have has had its is it in of on or to an as at be by do if me my we our us not any all there their they say says said tell file document doc page part much many need ok okay".split(" "));
-export const fold = (t: string): string => t.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase();
+const LETTERS: Readonly<Record<string, string>> = { æ: "ae", œ: "oe", ß: "ss", ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i" };
+/** Lower case, without accents, special letters written out: "Encyclopædia" and "Encyclopaedia" are one word (E-1772). */
+export const fold = (t: string): string => t.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[æœßøłđðþı]/g, (c) => LETTERS[c]!);
 /** "Subletting", "sublets" and "sublet" are one word here, and "store" finds "storage". */
 const stem = (w: string) => (w.length > 4 ? w.replace(/(?:ies|ing|ed|es|s|y|e)$/, "") : w.length === 4 ? w.replace(/s$/, "") : w).replace(/([bdgklmnprt])\1$/, "$1");
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 /** Whether a folded text has a word (as wordsIn gives it), alone or as the beginning of a longer one. */
 export const holds = (word: string): ((text: string) => boolean) => (UNSPACED.test(word) ? (text) => text.includes(word) : ((re) => (text: string) => re.test(text))(new RegExp(`(?<![\\p{L}\\p{N}])${word}`, "u")));
+const asked = (find: string): string[] => (fold(find).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => (w.length > 2 || /\d/.test(w) || UNSPACED.test(w)) && !COMMON.has(w));
 /** The words that say what is looked for, each once. */
-export const wordsIn = (find: string): string[] => [...new Set((fold(find).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => (w.length > 2 || /\d/.test(w) || UNSPACED.test(w)) && !COMMON.has(w)).map(stem))].slice(0, 12);
+export const wordsIn = (find: string): string[] => [...new Set(asked(find).map(stem))].slice(0, 12);
+/** A short word with its usual endings: "red" finds "red-headed" and "pay" finds "payment", neither finds "redistributing" (E-1772). */
+const asWord = (word: string): ((text: string) => boolean) => {
+  const forms = word.endsWith("e") ? `${word.slice(0, -1)}(?:e[ds]?|ers?|ings?|able|ements?)` : `${word}(?:e?s|${word.at(-1)}?(?:ed|ers?|ings?)|al|able|ly|ments?|ations?)?`;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${forms}(?![\\p{L}\\p{N}])`, "u");
+  return (text) => re.test(text);
+};
 
 const BLOCK = 500, HEADING = 80;
 /** The text as paragraphs of at most BLOCK characters, cut where a line or a sentence ends. Together they are the text. */
@@ -44,7 +53,9 @@ export function fitting(text: string, find: string, max: number): string | undef
   const folded = parts.map(fold);
   const heading = folded.map((p) => { const line = p.slice(0, HEADING + 1).split("\n", 1)[0]!; return line.length <= HEADING ? line : ""; });
   const score = parts.map(() => 0), named = new Set<number>();
-  for (const has of [...wordsIn(find).map(holds), ...KINDS.flatMap(([asked, is]) => (asked.test(fold(find)) ? [(p: string) => is.test(p)] : []))]) {
+  const short = new Set(asked(find).filter((w) => w.length <= 4 && !UNSPACED.test(w)).map(stem));
+  const words = wordsIn(find).map((w) => { const whole = asWord(w); return short.has(w) && folded.some(whole) ? whole : holds(w); });
+  for (const has of [...words, ...KINDS.flatMap(([about, is]) => (about.test(fold(find)) ? [(p: string) => is.test(p)] : []))]) {
     const hits = folded.flatMap((p, i) => (has(p) ? [i] : []));
     for (const i of hits) {
       if (has(heading[i]!)) named.add(i);

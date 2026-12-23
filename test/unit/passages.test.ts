@@ -29,3 +29,22 @@ test("E-1739: nothing is returned when none of the words is there, and small wor
   const text = [START, filler(60, "potatoes were sold")].join("\n\n");
   for (const find of ["submarine", "what does the page say about that", "", "?!"]) assert.equal(fitting(text, find, 2_500), undefined, find);
 });
+
+test("E-1772: a short word is looked for as a word, not as the beginning of every longer one", () => {
+  // Live: "Red-Headed League" in a book brought 3,000 characters of its licence, whose heading says "Redistributing".
+  const licence = `General Terms of Use and Redistributing electronic works\n\n${"You may give copies away under the terms of this licence. ".repeat(8)}`;
+  const story = "Now, the red-headed man was paid four pounds a week.";
+  const text = [START, filler(60, "nothing of note was told"), story, filler(60, "nothing of note was told"), licence].join("\n\n");
+  const found = fitting(text, "red-headed", 2_500)!;
+  assert.match(found, /four pounds a week/);
+  assert.doesNotMatch(found, /copies away/);
+  assert.match(fitting(text.replace(story, "They made him a payment of four pounds."), "how he was paying, pay", 2_500)!, /payment of four pounds/, "its usual endings are the word");
+  assert.match(fitting(text, "redis", 2_500)!, /copies away/, "with nothing better, the beginning of a word counts");
+});
+
+test("E-1772: a word is found in the letters its page uses", () => {
+  for (const [page, find] of [["Encyclopædia Britannica", "encyclopaedia"], ["Encyclopaedia Britannica", "Encyclopædia"], ["die Straße nach Tromsø", "strasse"], ["die Straße nach Tromsø", "Tromso"], ["Łódź", "lodz"], ["le cœur", "coeur"]] as const) {
+    const text = [START, filler(60, "nothing of note was told"), `He had to copy out: ${page}.`, filler(60, "nothing of note was told")].join("\n\n");
+    assert.match(fitting(text, find, 2_500) ?? "nothing found", /copy out/, `${find} on a page that says ${page}`);
+  }
+});
