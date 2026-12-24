@@ -1,5 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../tools/registry.ts";
+import { NotAttempted } from "../tools/outcome.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { McpServerConfig, McpToolInfo } from "./client.ts";
 import type { McpConnection } from "./http.ts";
@@ -42,19 +45,47 @@ function riskOf(info: McpToolInfo, cfg: McpToolPolicy): Risk {
   return "consequential";
 }
 
+/** What a person keeps, with the endings of its kind: a page printed as PDF, and a picture that was given a name (without one it is for looking at). */
+const KEPT_KINDS: Readonly<Record<string, RegExp>> = { browser_pdf_save: /\.pdf$/i, browser_take_screenshot: /\.(?:png|jpe?g|webp)$/i };
+
 /**
- * Where a browser tool may save what it read: the browser's own folder, under the last part of the name it is given. The server itself would
- * write anywhere in the folder it runs in, and that is IMPEX's: over `.env`, `data/` or a source file, with text of the page, by a tool that
- * counts as reading and never asks (E-1940). By the tool's name, not by `uiControl`: a setup without that switch is hit the same way. The two
- * tools that read the file they are given are left alone.
+ * Where a browser tool saves. The server itself would write anywhere in the folder it runs in (`cwd`), and that is IMPEX's: over `.env`, `data/`
+ * or a source file, with text of the page, by a tool that counts as reading and never asks (E-1940). By the tool's name, not by `uiControl`: a
+ * setup without that switch is hit the same way. The two tools that read the file they are given are left alone.
+ * - A picture or a PDF he wants kept (`kept`): workspace/downloads, as download_file does, under the ending of its kind, never over a file that is there.
+ * - Text, which the page wrote: the browser's own folder, where he does not come across a `run.bat`; in `saved`, which the daily clean-up leaves alone.
  */
-function savedInItsFolder(tool: string, args: Record<string, unknown>): Record<string, unknown> {
-  if (typeof args.filename !== "string" || !tool.startsWith("browser_") || /run_code|set_storage_state/.test(tool)) return args;
+function placeToSave(tool: string, args: Record<string, unknown>, cwd: string): { args: Record<string, unknown>; kept?: string } {
+  if (!tool.startsWith("browser_") || /run_code|set_storage_state/.test(tool)) return { args };
   const { filename, ...rest } = args;
+  const given = typeof filename === "string" ? filename.trim() : "";
   // Weak models fill in every field they may leave out: an empty name is no name, and then the answer itself shows the page.
-  if (!filename.trim()) return rest;
-  const last = filename.trim().split(/[\\/]/).at(-1)!.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^[.-]+|[.-]+$/g, "");
-  return { ...rest, filename: `.playwright-mcp/${last.slice(-100) || "page"}` };
+  if (!given && tool !== "browser_pdf_save") return { args: typeof filename === "string" ? rest : args };
+  const asked = path.relative(cwd, path.resolve(cwd, given));
+  // The server refuses a place outside too. Saved here instead, it would be told as done where Michael wanted it.
+  if (path.isAbsolute(asked) || /^\.\.(?:[\\/]|$)/.test(asked)) {
+    throw new NotAttempted("A browser tool saves only in IMPEX's own folder. Give it just a name (invoice.pdf): the answer says where the file is, and another tool can copy it to the place Michael named.");
+  }
+  // The folders stay part of the name: acme/invoice.pdf and bolt/invoice.pdf are two files. 80 letters are at most 240 bytes; file systems take 255.
+  const name = asked.replace(/^(?:\.playwright-mcp|workspace)[\\/](?:(?:saved|downloads)[\\/])?/i, "").slice(-300).split(/[\\/:]+/)
+    .map((part) => part.replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-").replace(/^[.-]+|[.-]+$/g, "")).filter(Boolean).join("-").slice(-80).replace(/^[.-]+/, "") || "page";
+  const kind = KEPT_KINDS[tool];
+  if (!kind) return { args: { ...rest, filename: `.playwright-mcp/saved/${name}` } };
+  const picture = rest.type === "jpeg" || rest.type === "webp" ? rest.type : "png";
+  const ending = kind.test(name) ? path.extname(name) : tool === "browser_pdf_save" ? ".pdf" : `.${picture}`;
+  const stem = kind.test(name) ? name.slice(0, -ending.length) : name;
+  const at = (file: string) => path.resolve(cwd, "workspace", "downloads", file);
+  let file = `${stem}${ending}`;
+  for (let n = 2; fs.lstatSync(at(file), { throwIfNoEntry: false }); n++) file = `${stem}-${n}${ending}`;
+  return { args: { ...rest, filename: `workspace/downloads/${file}` }, kept: at(file) };
+}
+
+/** What the answer says about the file. The whole path, because the chat attaches a file that an answer names this way; nothing when no file is there. */
+function whereSaved(tool: string, kept: string | undefined): string {
+  if (kept) {
+    try { return fs.statSync(kept).size > 0 ? `\nSaved as ${kept}` : ""; } catch { return ""; }
+  }
+  return tool === "browser_take_screenshot" ? "\nThis picture is only for looking at: its file is deleted after a week. To keep one, give a filename." : "";
 }
 
 /** Claude rejects the whole request if any tool schema is not a plain object schema. */
@@ -162,12 +193,14 @@ export async function mcpTools(
       input: z.record(z.string(), z.unknown()),
       jsonSchema: bounded.get(info) ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
-        const r = await client.callTool(info.name, savedInItsFolder(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args), ctx.signal);
+        const { args: given, kept } = placeToSave(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args, path.resolve(("cwd" in cfg && cfg.cwd) || "."));
+        const r = await client.callTool(info.name, given, ctx.signal);
         if (cfg.uiControl) snapshots.see(r.text ?? "");
         if (r.isError) throw new Error(r.text || "the MCP tool reported an error");
         // Only the picture kinds every model takes; anything else stays a note in the text.
         const images = (r.images ?? []).filter((i): i is ImagePart => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(i.mediaType));
-        return images.length ? { text: r.text, images } : r.text;
+        const text = (r.text ?? "") + whereSaved(info.name, kept);
+        return images.length ? { text, images } : text;
       },
     }));
 }
