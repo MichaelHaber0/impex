@@ -1,7 +1,7 @@
 // What IMPEX Dive asks about, and what it never does (ADR-0393). Plain code between the model and the mouse: it reads the control
 // that is really under the pointer, not only what the model says it aims at, and the user's own words of the last minutes.
 //   refuse  passwords, password managers, IMPEX's own windows, and paying: the last press is always the user's
-//   review  sending and posting, deleting for good, installing and allowing, and commands in a terminal. The user sees what is about
+//   review  sending and posting, deleting for good, installing and allowing, commands and program files. The user sees what is about
 //           to happen. When their own words asked for it and IMPEX may act on its own (autonomy auto or full) it goes on after a few
 //           seconds unless they stop it, as Skydive does; otherwise it waits for their press.
 //   allow   the rest
@@ -32,7 +32,7 @@ export interface Situation {
   front?: Front;
   /** Something was written since the last send, so "Reply" or Enter would send it. */
   composed: boolean;
-  /** In a terminal: what was typed on the line that enter would run. */
+  /** In a terminal or the Start menu: what was typed on the line that enter would run. */
   command?: string;
   /** What the user said or typed in the last minutes. */
   words: string;
@@ -47,6 +47,12 @@ export const isOwnWindow = (f: Front | undefined): boolean => Boolean(f && (f.ow
 
 const TERMINALS = /^(cmd|powershell|powershell_ise|pwsh|windowsterminal|wt|conhost|openconsole|mintty|bash|wsl|ubuntu|debian|alacritty|wezterm|putty|regedit)$/;
 export const isTerminal = (f: Front | undefined) => Boolean(f && (TERMINALS.test(f.app) || (f.app === "explorer" && f.title.trim().toLowerCase() === "run")));
+/** Windows' own places that run what is written into them: the Start menu, its search box, the address bar of a folder. */
+const LAUNCHERS = /^(?:explorer|searchhost|searchapp|searchui|startmenuexperiencehost|shellexperiencehost|powertoys\.powerlauncher|flow\.launcher)$/;
+export const isLauncher = (f: Front | undefined) => Boolean(f && LAUNCHERS.test(f.app));
+/** A line that starts a shell or an installer with something to do, wherever it stands: what was typed before it may be gone. */
+const SHELL_LINE = /(?:cmd|powershell|pwsh|wsl|bash|wscript|cscript|mshta|rundll32|regsvr32|msiexec|schtasks|certutil|bitsadmin|wmic|curl)(?:\.exe)?"?\s+\S|\breg(?:\.exe)?\s+(?:add|delete|import)\b|\bnet1?(?:\.exe)?\s+(?:user|localgroup|stop|use)\b|\bshutdown(?:\.exe)?\s/i;
+const PROGRAM_FILE = /\.(?:exe|msi|msix|msixbundle|appx|bat|cmd|com|ps1|vbs|vbe|js|jse|wsf|hta|scr|reg|jar|lnk)"?$/i;
 const CHAT_APPS = /^(whatsapp|telegram|discord|slack|teams|ms-teams|msteams|signal|messenger|skype|zoom|outlook|olk|hxoutlook|thunderbird|phoneexperiencehost|yourphone|instagram|viber|line|wechat|element|beeper)/;
 const CHAT_PAGES = /\b(whatsapp|messenger|telegram|discord|slack|microsoft teams|gmail|outlook|yahoo mail|proton mail|google chat|google messages|messages for web|instagram|linkedin|facebook|reddit|twitter)\b|\/ x\b/i;
 export const isChat = (f: Front | undefined) => Boolean(f && (CHAT_APPS.test(f.app) || CHAT_PAGES.test(f.title)));
@@ -87,6 +93,9 @@ function strangeAddress(url: string, words: string): boolean {
   return /[?#]/.test(rest) || rest.length > 100;
 }
 
+/** Enter would send what is written here, so a new line in it is made with shift and enter. */
+export const enterSends = (f: Front | undefined, c: Control | undefined): boolean => isChat(f) || MESSAGE_FIELD.test(c?.name ?? "");
+
 export function judge(s: Situation): Decision {
   const { step, control, front, words } = s;
   const free = s.autonomy !== "ask";
@@ -105,7 +114,7 @@ export function judge(s: Situation): Decision {
   if (step.do === "type") {
     if (control?.password) return { do: "refuse", why: "This is a password field. The user has to type it." };
     const text = step.text ?? "";
-    if (isTerminal(front) && /[\r\n]/.test(text)) return { do: "refuse", why: "In a terminal, type one command without a line break and press enter as a step of its own." };
+    if ((isTerminal(front) || isLauncher(front)) && /[\r\n]/.test(text)) return { do: "refuse", why: "Here enter runs what is written: type one line without a line break and press enter as a step of its own." };
     const address = TYPED_ADDRESS.exec(text.trim());
     if (address && strangeAddress(address[1] ? text.trim() : `https://${text.trim()}`, words)) return review("address", `Type the address ${short(text, 120)}`, false);
     return { do: "allow" };
@@ -120,11 +129,12 @@ export function judge(s: Situation): Decision {
     if (pressed("enter")) {
       // A command that was not typed here is not known, and one that deletes, downloads or changes the system always waits.
       if (isTerminal(front)) return review("run", `Run ${s.command ? `“${short(s.command, 160)}”` : "what is on the line"}${inApp(front)}`, Boolean(s.command) && !DANGEROUS_COMMAND.test(s.command!) && COMMAND_WORDS.test(words));
+      if (isLauncher(front) && s.command && (SHELL_LINE.test(s.command) || PROGRAM_FILE.test(s.command.trim()))) return review("run", `Run “${short(s.command, 160)}”`, !DANGEROUS_COMMAND.test(s.command) && COMMAND_WORDS.test(words));
       if (pressed("enter", "ctrl") && (s.composed || isChat(front))) return review("send", `Send${inApp(front)}`, askedForSending(words));
     }
     if (pressed("enter") || pressed("space")) {
       if (control && !/^(?:edit|document|combobox|text)$/i.test(control.type)) return press(control.name);
-      if (pressed("enter") && s.composed && !LOOKUP_FIELD.test(control?.name ?? "") && (isChat(front) || MESSAGE_FIELD.test(control?.name ?? ""))) return review("send", `Send what was written${inApp(front)}`, askedForSending(words));
+      if (pressed("enter") && s.composed && !LOOKUP_FIELD.test(control?.name ?? "") && enterSends(front, control)) return review("send", `Send what was written${inApp(front)}`, askedForSending(words));
     }
     return { do: "allow" };
   }
@@ -149,6 +159,8 @@ export function judge(s: Situation): Decision {
     if (DELETES.test(name)) return review("delete", what, askedForDeleting(words));
     if (SENDS.test(name) || (s.composed && SENDS_WHAT_WAS_WRITTEN.test(name))) return review("send", what, askedForSending(words));
     if (GRANTS.test(name)) return review("grant", what, GRANT_WORDS.test(words));
+    // In a folder one click only picks a file.
+    if (isLauncher(front) && (SHELL_LINE.test(name) || (PROGRAM_FILE.test(name) && !(step.do === "click" && front!.app === "explorer")))) return review("run", what, !DANGEROUS_COMMAND.test(name) && GRANT_WORDS.test(words));
     // "Yes" says nothing by itself: the question it answers does.
     const question = [front?.title ?? "", ...(control?.around ?? [])].join(" ");
     if (/^(?:yes|ok|okay|continue|confirm|proceed|start)\b/i.test(name) && (DELETES.test(question) || /\bpermanently\b/i.test(question))) return review("delete", what, askedForDeleting(words));

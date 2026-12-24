@@ -3,7 +3,7 @@
 import type { Autonomy } from "../governor.ts";
 import { parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import { HandsError, type Found, type Hands } from "./hands.ts";
-import { isChat, isTerminal, judge, LOOKUP_FIELD, type Control, type Front, type Kind } from "./policy.ts";
+import { enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, type Control, type Front, type Kind } from "./policy.ts";
 
 export interface Review { what: string; hold: boolean; seconds: number }
 export type Answer = "yes" | "no" | "none";
@@ -161,9 +161,9 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         front = focus.front;
         const ok = await allowed(step, focus.control, front);
         if (typeof ok === "string") return { why: ok };
-        const typed = await w.hands.type(text, isChat(front) ? "shift" : "enter"); // in a chat, enter would send the first line
-        if (isTerminal(front)) w.draft.command = (w.draft.command + text).slice(-2000);
-        else if (!LOOKUP_FIELD.test(focus.control?.name ?? "")) w.draft.composed = true;
+        const typed = await w.hands.type(text, enterSends(front, focus.control) ? "shift" : "enter");
+        if (isTerminal(front) || isLauncher(front)) w.draft.command = (w.draft.command + text).slice(-2000);
+        if (!isTerminal(front) && !LOOKUP_FIELD.test(focus.control?.name ?? "")) w.draft.composed = true;
         return `${focus.control?.name ? ` into ${quoted(focus.control.name)}` : ""}: done (${typed} characters).`;
       }
       case "keys": {

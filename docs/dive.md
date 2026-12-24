@@ -1,0 +1,46 @@
+# IMPEX Dive
+
+Talk to your computer and IMPEX does it with you: it sees the screen, moves the mouse, types, and draws on the screen to show you things.
+It is what Skydive is in ChatGPT, at no cost. How it works: [ADR-0393](decisions/0393-impex-dive.md).
+Not tried yet with Google's real service, a real microphone or on Michael's PC.
+
+## Start
+1. Open the IMPEX window on your Windows PC once (it can stay by the clock).
+2. Press **Ctrl+Shift+Space**, or right-click the IMPEX icon by the clock and choose **Open Dive**.
+3. The first time it asks who may look at your screen:
+   - **Live**: sees and hears you as it happens, with Google's free Gemini. Google may keep what it gets, and people there may see it.
+   - **Private**: nothing goes to Google and no picture leaves the PC. Slower, and it only knows the names of buttons and fields.
+4. Say or type what you want. You do not have to wait until it is done: new words change the job.
+
+## What you can say
+- "Open Notepad and write a shopping list with eggs and milk."
+- "Where do I turn on dark mode here?" It draws an arrow and a note and leaves the click to you.
+- "Rename these files the way the first one is named." "No, the other column." "Stop."
+
+## You stay in charge
+| You want | Do this |
+|-|-|
+| Stop it now | the Stop button, **Esc twice**, or say "stop" |
+| Take over | move the mouse or type; it goes on when you pause |
+| Say yes or no | before it sends, deletes for good, installs or allows something it shows what it is about to press |
+| Close it | Ctrl+Shift+Space again, or the X |
+
+- If you asked for the send or the delete yourself, it goes on after 5 seconds unless you say no. With `IMPEX_AUTONOMY=ask`, or if you did not ask for
+  it, it waits for your click. A "yes" that it only hears does not count, because a video could say it.
+- It never types passwords, never opens password managers and never makes the last click of a payment.
+- It keeps nothing it saw or heard. If you say "remember that I use Firefox", it keeps that note; the settings can forget all of them.
+- After 15 quiet minutes it closes by itself.
+
+## What it needs
+- To see and draw: the IMPEX window. For Live also the free Gemini key that IMPEX already uses (`GEMINI_API_KEY`).
+- To move the mouse and type: Windows, and `IMPEX_PC_CONTROL=on`. On a Mac or Linux it sees and explains only.
+
+## What it cannot do
+- It looks about once a second, so it misses things that move fast. There is one mouse, so you see your own pointer move.
+- Work on the iPhone or by text message. Apple lets no app see or press other apps, and a text message has no screen.
+- Go on when Google's free allowance is used up: it then says so and goes on in the private way.
+
+## If something is wrong
+- "I can't hear you": Windows Settings, Privacy, Microphone, allow desktop apps.
+- The keys do nothing: another program has them. Choose others in Dive's settings.
+- For developers: `npm run check:window -- --only=Dive:` runs the real window against a pretend Google (`scripts/fake-live.ts`).

@@ -256,3 +256,17 @@ test("the end: everything is let go, and the log holds no word of what was said"
   assert.equal(JSON.stringify(d.logs).includes("secret"), false);
   assert.match(JSON.stringify(d.logs), /dive_ended/);
 });
+
+test("a line break in a message is not an enter, and a command typed into the Start menu is asked about", async (t) => {
+  const d = start(t, { world: { front: { app: "chrome", title: "Contact us" }, focus: { name: "Your message", type: "Edit" } } });
+  await d.act({ do: "type", text: "one\ntwo" });
+  assert.ok(d.world.did.includes("type one\ntwo (shift)"));
+  d.world.front = { app: "searchhost", title: "Search" };
+  d.world.focus = { name: "Search box", type: "Edit" };
+  const running = d.act({ do: "type", text: "cmd /c " }, { do: "type", text: "calc" }, { do: "keys", keys: "enter" });
+  while (!d.of("review").length) await sleep(1);
+  assert.deepEqual([d.of("review")[0]!.what, d.of("review")[0]!.hold], ["Run “cmd /c calc”", true]);
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
+  assert.match(String((await running).error), /The user said no/);
+  assert.equal(d.world.did.includes("keys enter"), false);
+});

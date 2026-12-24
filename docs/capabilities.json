@@ -1533,6 +1533,40 @@
     "E-1766"
    ],
    "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
+  },
+  {
+   "id": "dive",
+   "area": "channels",
+   "name": "IMPEX Dive: live voice and typed control of the Windows PC with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",
+   "status": "partially-verified",
+   "paths": [
+    "src/dive/dive.ts",
+    "src/dive/session.ts",
+    "src/dive/policy.ts",
+    "src/dive/live.ts",
+    "src/dive/private.ts",
+    "src/dive/windows/Hands.cs",
+    "src/desktop/electron/dive/dive.cjs",
+    "scripts/dive-steps.ts",
+    "scripts/dive-hands-check.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/dive-policy.test.ts",
+     "test/unit/dive-store.test.ts",
+     "test/unit/dive-live.test.ts",
+     "test/unit/dive-private.test.ts",
+     "test/unit/dive-hands.test.ts",
+     "test/unit/dive-session.test.ts",
+     "test/unit/dive-http.test.ts",
+     "test/unit/dive-window.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1800",
+    "E-1801"
+   ],
+   "gaps": "Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. Hands on Windows only; no iPhone, nothing on the texting lines."
   }
  ]
 }
