@@ -168,6 +168,21 @@ test("E-1643: the question to PowerShell changes neither what a line prints nor 
   if (!shells) t.skip("no PowerShell here");
 });
 
+test("E-1643: a test that the line itself gives a shell to run is not overlooked behind one that passed", () => {
+  const overlooked = windows
+    ? ["'npm test' | iex; pytest -q", "iex 'npm test'; pytest -q", "Set-Content t.ps1 'npm test'; ./t.ps1; pytest -q", "@'\nnpm test\n'@ | Out-File t.ps1\n. ./t.ps1\npytest -q", "@'\nnpm test\n'@ | pwsh -NoProfile -Command -\npytest -q"]
+    : ["bash <<'X'\nnpm test\nX\npytest -q", "echo 'npm test' | bash\npytest -q", "cat <<X | sh -x\nnpm test\nX\npytest -q", "bash -s a b <<X\nnpm test\nX\npytest -q", "source <(echo 'npm test'); pytest -q", "docker compose exec app npm test; pytest -q",
+      "cat > t.sh <<'X'\nnpm test\nX\nsh t.sh; pytest -q", "echo 'npm test' > t.sh; . ./t.sh; pytest -q", "echo 'npm test' | tee -a t.sh; ./t.sh; pytest -q"];
+  for (const command of overlooked) {
+    assert.equal(passes(run(command, 0)), false, command);
+    assert.match(deepCodeGate([edited, run(command, 0)]).why!, /which hides whether it passed/, command);
+  }
+  // As a text that is only written or shown, it runs nothing.
+  const shown = windows ? ["Write-Output 'npm test'; pytest -q", "Set-Content notes.txt 'npm test'; gc notes.txt; pytest -q", "Set-Content t.ps1 'npm test'; ./other.ps1; pytest -q"]
+    : ["cat > README.md <<'X'\nRun npm test.\nX\npytest -q", "echo 'npm test' > notes.txt; cat notes.txt; pytest -q", "git commit -m 'npm test is green'; pytest -q", "cat > t.sh <<'X'\nnpm test\nX\nbash other.sh; pytest -q", "echo hi | bash; pytest -q"];
+  for (const command of shown) assert.equal(passes(run(command, 0)), true, command);
+});
+
 test("E-1643: a PowerShell line whose first word must come first is not asked", () => {
   for (const command of ["using namespace System.IO; [File]::ReadAllText('a') | Select-String b", "param($a) $a | Out-String", "#requires -Version 5\nls | select Name", "begin { 1 } end { 2 | Out-String }"]) assert.equal(askExits(command, true).script, command);
   for (const command of ["git push | Out-String", "ls | select Name", "node a.js; npm test"]) assert.notEqual(askExits(command, true).script, command);

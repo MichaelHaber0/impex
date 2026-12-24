@@ -6,7 +6,7 @@
 //               part or angle, every finding is checked by an adversarial verifier, and the verified findings are
 //               synthesised before IMPEX implements (src/brain/ultracode.ts).
 import path from "node:path";
-import { commandsOnly } from "../shared/command-text.ts";
+import { commandsOnly, splitCommand } from "../shared/command-text.ts";
 import { TEST_COMMAND } from "../shared/exit-codes.ts";
 import type { StepRecord, TaskLimits } from "./agent.ts";
 
@@ -161,12 +161,23 @@ const INTO = /^(?:cd(?:\s+\/d)?|chdir|sl|pushd|Set-Location|Push-Location)\s+(?:
 
 /** A test command that something else in the line runs: `if npm test`, `x=$(npm test)`, `$x = npm test`, `bash -c "npm test"`. Nothing shows how it ended. */
 const RUNS_INSIDE = /(?:[(){`!]|\$[\w:.]+\s*\+?=|\b(?:if|elif|while|until|then|else|do)\s)\s*(?:\w+=\S*\s+)*$/;
-const RUNS_WORDS = /^(?:bash|sh|zsh|dash|ksh|eval|trap|xargs|find|parallel|watch|cmd|pwsh|powershell)(?:\.exe)?(?=\s)/i;
+const RUNS_WORDS = /^(?:bash|sh|zsh|dash|ksh|eval|trap|xargs|find|parallel|watch|cmd|pwsh|powershell|source|\.|coproc|ssh|su|script|flock|setsid|stdbuf|docker|podman|wsl|poetry|uv|pipenv|pdm|hatch|conda|iex|Invoke-(?:Expression|Command)|icm|Start-(?:Process|Job)|saps|start)(?:\.exe)?(?=\s)/i;
 const runsTestInside = ({ lead, raw }: Part): boolean => {
   if (TEST_COMMAND.test(lead)) return true; // X="$(npm test)" node a.js
   const at = TEST_COMMAND.exec(raw)?.index ?? -1;
   return at > 0 && (RUNS_WORDS.test(raw) || RUNS_INSIDE.test(raw.slice(0, at)));
 };
+
+/** A shell without a script: it runs what it is given. */
+const BARE_SHELL = /^(?:(?:(?:ba|z|da|k)?sh|pwsh|powershell|cmd)(?:\.exe)?(?:\s+-(?:s\s.*|\S*))*|iex|Invoke-Expression)\s*(?:[<>\d)}].*)?$/is;
+const RUNS_A_FILE = /^(?:(?:(?:ba|z|da|k)?sh|pwsh|powershell|source|\.|&|node|python[\d.]*|perl|ruby)\s|\.{0,2}\/)/i;
+/** Whether the line itself gives a program a text with a test command to run: `bash <<X`, `echo "npm test" | sh`, or a script that it writes first. */
+function runsGivenTest(command: string, cmds: readonly Part[]): boolean {
+  const texts = [...splitCommand(command, POWERSHELL).texts.map((t) => t.body), ...cmds.filter((c) => TEST_COMMAND.exec(c.words)?.index !== 0).map((c) => c.raw)];
+  if (!texts.some((t) => TEST_COMMAND.test(t))) return false;
+  const wrote = cmds.flatMap(({ raw }) => [...raw.matchAll(/(?:>\s*|\b(?:tee|Out-File|Set-Content|sc)\s+(?:-\w+\s+)?)["']?([^\s"'<>&|]+)/gi)].map((m) => path.basename(m[1]!)));
+  return cmds.some(({ raw }) => BARE_SHELL.test(raw) || (RUNS_A_FILE.test(raw) && wrote.some((name) => raw.replace(REDIRECT, "").includes(name))));
+}
 
 /** How one test command ended. `hidden`: nothing shows it. `none`: it tested nothing, so it is no check. */
 type End = "passed" | "failed" | "hidden" | "none";
@@ -281,7 +292,7 @@ function testRunOf(s: StepRecord): TestRun | undefined {
     run.ends.push(NO_TESTS.test(s.output) ? "none" : code === 0 && maySkip(cmds, k) ? "hidden" : endOf(words, code, !failureShows(cmds, k, on)));
     run.words += `${run.words ? " && " : ""}${env}${raw.replace(REDIRECT, "").replace(/[\s)}]+$/, "").replace(SHOWN_ONLY, "").replace(/\s+/g, " ")}`;
   });
-  if (cmds.some(runsTestInside)) run.ends.push("hidden");
+  if (run.words && (cmds.some(runsTestInside) || runsGivenTest(shellCommand(s), cmds))) run.ends.push("hidden");
   return run.words ? run : undefined;
 }
 
