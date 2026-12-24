@@ -91,6 +91,27 @@ test("a change from outside after IMPEX's own save is put back to that save, als
   assert.equal(f.text("plan.json"), '{"jobs":["mine"]}');
 });
 
+test("a second change of the same length within the same tick of the disk's clock is seen as well", (t) => {
+  const f = place(t);
+  for (const name of ["lstatSync", "statSync"] as const) { // the clock of a disk under Windows goes in steps of 16 ms
+    const real = fs[name] as (...a: unknown[]) => fs.Stats | undefined;
+    const step = (ms: number) => Math.floor(ms / 15.625) * 15.625;
+    t.mock.method(fs, name, (...a: unknown[]) => { const s = real(...a); return s && Object.assign(s, { mtimeMs: step(s.mtimeMs), ctimeMs: step(s.ctimeMs) }); });
+  }
+  const hold = holdOwn(f.p);
+  for (let i = 0; i < 40; i++) {
+    fs.writeFileSync(f.at("plan.json"), '{"jobs":["its"]}');
+    hold.changes();
+    assert.equal(f.text("plan.json"), '{"jobs":["his"]}', `time ${i + 1}`);
+    writeFileAtomic(f.at("rules.json"), `{"rules":[${i % 10}]}`);
+    hold.changes();
+    fs.writeFileSync(f.at("rules.json"), '{"rules":["]}');
+    hold.changes();
+    assert.equal(f.text("rules.json"), `{"rules":[${i % 10}]}`, `after IMPEX's own save, time ${i + 1}`);
+  }
+  hold.end();
+});
+
 test("a store that reads a held file never gets the outside version, and the backup never becomes it", (t) => {
   const f = place(t);
   const store = jsonFile<Record<string, unknown>>(f.at("plan.json"), { parse: objectOf, empty: () => ({}) });

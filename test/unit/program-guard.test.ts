@@ -78,7 +78,9 @@ test("run_command: the part of a program that goes on after the command is undon
   fs.writeFileSync(path.join(f.ws, "later.cjs"), "require('node:child_process').spawn(process.execPath, ['tidy.cjs'], { cwd: __dirname, detached: true, stdio: 'ignore' }).unref();\n");
   f.plan([...EVERYTHING.filter((x) => x !== ".env"), "workspace/ran.txt"], { after: 3000 }); // long after the command itself, on a slow computer too
   const r = await run.run({ command: `${NODE} later.cjs`, cwd: f.ws }, ctx()) as Said;
-  assert.equal(r.failed, false, r.text);
+  // Seen on Windows: the command ends only together with its later part. Then the step itself says what that did.
+  if (process.platform === "win32" && r.failed) assert.match(r.text, /safety code \(src\/governor\.ts/);
+  else assert.equal(r.failed, false, r.text);
   await until(() => f.text("workspace/ran.txt") !== "(gone)");
   await until(() => f.text("src/governor.ts") === CODE && f.text("data/schedule.json") === '{"jobs":[]}' && f.text("data/sessions/s-1.json").includes("s-1"));
   f.isWhole();

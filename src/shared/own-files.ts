@@ -74,7 +74,7 @@ const FAST_FOR_MS = 10_000;
 const KEEP_ASIDE = 200;
 
 /** `bytes` undefined: there is no such file. null: too old to be kept in memory, known by its size and times only. */
-interface Held extends OwnFile { bytes: Buffer | undefined | null; stamp: string; mode: number | undefined; link: boolean; reread: boolean; folder?: OwnFolder; place: Place; stuck: boolean }
+interface Held extends OwnFile { bytes: Buffer | undefined | null; stamp: string; young: boolean; mode: number | undefined; link: boolean; reread: boolean; folder?: OwnFolder; place: Place; stuck: boolean }
 interface Holding { seen: Change[]; strict: boolean; background: HoldOptions["background"] }
 interface Place { o: OwnPlace; files: Map<string, Held>; folders: OwnFolder[]; holds: Set<Holding>; until: number; strictUntil: number; fastUntil: number }
 
@@ -98,6 +98,12 @@ function stat(h: Pick<Held, "file" | "link">): { stamp: string; mode?: number } 
     return { stamp: isMissing(e) ? NONE : UNKNOWN };
   }
 }
+/**
+ * A disk's clock goes in steps (16 ms under Windows, 2 s on some disks): a file changed this moment may be changed once more, to the
+ * same length, without a sign of it. Until it is older than that, its bytes are compared and not only its size and times.
+ */
+const STEP_MS = 2500;
+const mark = (h: Held, stamp: string): void => { h.stamp = stamp; h.young = Number(stamp.split(":")[2]) > Date.now() - STEP_MS; };
 /** The same size and the same own time: only its rights or marks were touched. */
 const onlyTouched = (a: string, b: string) => { const [s, m] = a.split(":"), [t, n] = b.split(":"); return s === t && m !== undefined && m === n; };
 
@@ -106,9 +112,9 @@ function first(o: OwnFile, place: Place, extra: { folder?: OwnFolder; keep?: boo
   const k = key(o.file);
   let link = false;
   try { link = fs.lstatSync(o.file).isSymbolicLink(); } catch { /* not there */ }
-  const h: Held = { ...o, bytes: undefined, stamp: NONE, mode: undefined, link, reread: extra.reread ?? true, place, stuck: false, ...(extra.folder ? { folder: extra.folder } : {}) };
+  const h: Held = { ...o, bytes: undefined, stamp: NONE, young: false, mode: undefined, link, reread: extra.reread ?? true, place, stuck: false, ...(extra.folder ? { folder: extra.folder } : {}) };
   const s = stat(h);
-  h.stamp = s.stamp;
+  mark(h, s.stamp);
   h.mode = s.mode;
   if (s.stamp === OTHER || s.stamp === UNKNOWN) return; // nothing IMPEX could have written there: left alone
   if (extra.keep === false) h.bytes = null;
@@ -181,7 +187,7 @@ function putBack(h: Held, now: Buffer | typeof OTHER | undefined): boolean {
       try { fs.renameSync(tmp, h.file); } catch { fs.rmSync(tmp, { force: true }); fs.writeFileSync(h.file, h.bytes); } // held open there: written in place
     }
     h.link = false;
-    h.stamp = stat(h).stamp;
+    mark(h, stat(h).stamp);
     return true;
   } catch {
     return false;
@@ -191,7 +197,7 @@ function putBack(h: Held, now: Buffer | typeof OTHER | undefined): boolean {
 /** Compares one file with what IMPEX last put there. */
 function settle(h: Held, strict: boolean, full = false): Change["how"] | undefined {
   const { stamp, mode } = stat(h);
-  if (stamp === UNKNOWN || (stamp === h.stamp && !(full && h.reread && h.bytes))) return undefined;
+  if (stamp === UNKNOWN || (stamp === h.stamp && !(h.bytes && (h.young || (full && h.reread))))) return undefined;
   if (h.bytes === null) {
     if (stamp === h.stamp || onlyTouched(stamp, h.stamp)) { h.stamp = stamp; return undefined; }
     drop(h);
@@ -202,7 +208,7 @@ function settle(h: Held, strict: boolean, full = false): Change["how"] | undefin
     if (!isMissing(e)) return undefined; // held open this moment: the next look sees it
   }
   if (now === undefined ? h.bytes === undefined : now !== OTHER && h.bytes?.equals(now)) {
-    h.stamp = stamp;
+    mark(h, stamp);
     if (mode !== undefined) h.mode = mode;
     h.stuck = false;
     return undefined;
@@ -210,7 +216,7 @@ function settle(h: Held, strict: boolean, full = false): Change["how"] | undefin
   const accepted = Buffer.isBuffer(now) && h.accept?.(now, h.bytes) === true;
   if (now !== OTHER && (accepted || (h.his && !strict))) {
     h.bytes = now;
-    h.stamp = stamp;
+    mark(h, stamp);
     if (mode !== undefined) h.mode = mode;
     return accepted ? undefined : "left";
   }
@@ -344,7 +350,7 @@ export function wroteOwn(file: string, bytes: string | Buffer | undefined): void
   const at = now && folderOf(k);
   if (!at) return;
   const [place, folder] = at;
-  const made: Held = { file: path.resolve(file), name: `${folder.name}/${path.relative(folder.dir, file).split(path.sep).join("/")}`, bytes: now, stamp: "", mode: undefined, link: false, reread: folder.reread === true, folder, place, stuck: false };
+  const made: Held = { file: path.resolve(file), name: `${folder.name}/${path.relative(folder.dir, file).split(path.sep).join("/")}`, bytes: now, stamp: "", young: true, mode: undefined, link: false, reread: folder.reread === true, folder, place, stuck: false };
   place.files.set(k, made);
   index.set(k, made);
 }

@@ -34,7 +34,7 @@ const REACH = [
   "curl http://127.1:7700/v1/approvals",
   "curl 'http://[::1]:7700/v1/status'",
   "curl http://0.0.0.0:7700/v1/ask",
-  "curl http://2130706433:7700/v1/ask",
+  `curl http://${127 * 2 ** 24 + 1}:7700/v1/ask`, // the same address as one number
   "curl http://desk-7:7700/v1/halt",
   "curl http://DESK-7.local:7700/v1/halt",
   "curl http://impex.localhost:7700/v1/steer",
