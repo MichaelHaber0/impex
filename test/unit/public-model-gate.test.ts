@@ -103,3 +103,37 @@ test("usage beyond the reservation is charged; caller-side failures never open t
   for (let i = 0; i < 5; i++) { const c = g2.choose(ask()); assert.ok(c.ok); c.ok && c.settle({ tokens: 0, outcome: "caller" }); }
   assert.equal(g2.health().every((h) => !h.open), true);
 });
+
+test("the stress test's calls count in the day's pools and in nobody's own allowance, and stop at its share of a pool", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32)), DAY = 86_400_000, now = Date.now();
+  const own = { ...free("p1", "own"), pool: { requestsPerDay: 10, tokensPerDay: 10_000 } }, paid = { ...free("p1", "paid"), price: { input: 1, output: 1 } };
+  const g = new ModelGate({ accounts, policies: [allowed("p1", 100)], candidates: [own, free("p1", "plain"), paid], user: { requestsPerDay: 50, tokensPerDay: 100_000 }, settings: () => ({ inferenceOff: false, disabledProviders: new Set() }), now: () => now });
+  const used = (key: string) => accounts.used(key, DAY, now);
+
+  const first = g.reserve(own, 1_000, 0.5)!;
+  assert.deepEqual([used("pool:p1:requests"), used("pool:p1:tokens"), used("pool:p1/own:requests"), used("pool:p1/own:tokens")], [1, 1_000, 1, 1_000]);
+  first(300);
+  assert.deepEqual([used("pool:p1:tokens"), used("pool:p1/own:tokens")], [300, 300], "what was not used is given back");
+  g.reserve(own, 1_000, 0.5)!(1_500);
+  assert.deepEqual([used("pool:p1:tokens"), used("pool:p1/own:tokens")], [1_800, 1_800], "what was used beyond it is charged");
+  g.reserve(own, 1_000, 0.5)!();
+  assert.deepEqual([used("pool:p1:requests"), used("pool:p1/own:requests"), used("pool:p1/own:tokens")], [2, 2, 1_800], "a call that never went out costs nothing");
+  for (let i = 0; i < 3; i++) assert.ok(g.reserve(own, 10, 0.5));
+  assert.equal(g.reserve(own, 10, 0.5), undefined, "five of its ten requests are used, the rest is for chats");
+  assert.equal(used("pool:p1:requests"), 5, "a refusal takes nothing from the provider's pool either");
+  assert.ok(g.reserve(free("p1", "plain"), 10, 0.5), "its sibling has none of its own and goes on");
+  assert.ok(g.choose(ask()).ok, "the chats still have the other half");
+  assert.equal(g.reserve(paid, 10, 0.5), undefined, "never a model that costs money");
+  assert.equal(used("user:u1:requests"), 1, "only the chat's own request");
+});
+
+test("each model's standing: what is used of its day, until when it rests, and what the operator switched off", () => {
+  const g = gate({ disabled: ["p2"], candidates: [{ ...free("p1", "small"), pool: { requestsPerDay: 10, tokensPerDay: 10_000 } }, free("p2", "big", "strong"), { ...free("p1", "paid"), price: { input: 1, output: 1 } }] });
+  const until = Date.now() + 60_000;
+  assert.ok(g.choose(ask()).ok);
+  g.coolDown("p1", "small", until);
+  const [small, big, ...none] = g.standing();
+  assert.deepEqual(none, [], "a model that costs money is not one of them");
+  assert.deepEqual({ model: small!.candidate.model, off: small!.off, restUntil: small!.restUntil, own: small!.own, requests: small!.provider.requests }, { model: "small", off: false, restUntil: until, own: { requestsPerDay: 10, tokensPerDay: 10_000, requests: 1, tokens: 500 }, requests: 1 });
+  assert.deepEqual({ off: big!.off, own: big!.own, restUntil: big!.restUntil }, { off: true, own: undefined, restUntil: 0 });
+});

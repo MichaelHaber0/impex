@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import zlib from "node:zlib";
 import { parseMarkdown, toDocx, toHtml, type Block } from "../tools/builtin/docs.ts";
 import { parseCsv, writeXlsx, zip, type Table } from "../tools/builtin/data.ts";
+import { toPptx } from "../tools/builtin/slides.ts";
 import { cleanRelative } from "./paths.ts";
 
 export const MIME: Record<string, string> = {
@@ -183,47 +184,7 @@ export function makeZip(files: Array<[string, Buffer]>): Buffer {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 
-/** A PowerPoint file: one title slide per entry, with bullet points. Master, layout and theme are minimal but complete. */
-export function makePptx(slides: Array<{ title: string; bullets?: string[] }>, title = slides[0]?.title ?? "Presentation"): Buffer {
-  if (!slides.length) throw new Error("A presentation needs at least one slide.");
-  const P = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
-  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  const rel = (items: Array<[string, string, string]>) => `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items.map(([id, type, target]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join("")}</Relationships>`;
-  const grp = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
-  const box = (id: number, name: string, x: number, y: number, w: number, h: number, paras: string) =>
-    `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`;
-  const para = (text: string, size: number, bold = false, bullet = false) =>
-    `<a:p>${bullet ? '<a:pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="&#8226;"/></a:pPr>' : ""}<a:r><a:rPr lang="en-US" sz="${size}"${bold ? ' b="1"' : ""} dirty="0"/><a:t>${esc(text)}</a:t></a:r></a:p>`;
-  const slideXml = (s: { title: string; bullets?: string[] }) => `${head}<p:sld ${P}><p:cSld><p:spTree>${grp}${box(2, "Title", 457200, 342900, 8229600, 1143000, para(s.title, 3600, true))}${box(3, "Body", 457200, 1600200, 8229600, 4525963, (s.bullets?.length ? s.bullets : [""]).map((b) => para(b, 2000, false, Boolean(b))).join(""))}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
-  const colors = ["dk1:000000", "lt1:FFFFFF", "dk2:1F2937", "lt2:F3F4F6", "accent1:B45309", "accent2:0F766E", "accent3:1D4ED8", "accent4:7C3AED", "accent5:BE123C", "accent6:15803D", "hlink:1D4ED8", "folHlink:6D28D9"]
-    .map((c) => { const [n, v] = c.split(":"); return `<a:${n}><a:srgbClr val="${v}"/></a:${n}>`; }).join("");
-  const solid = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
-  const line = `<a:ln w="9525">${solid}</a:ln>`;
-  const theme = `${head}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="IMPEX"><a:themeElements><a:clrScheme name="IMPEX">${colors}</a:clrScheme><a:fontScheme name="IMPEX"><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="IMPEX"><a:fillStyleLst>${solid}${solid}${solid}</a:fillStyleLst><a:lnStyleLst>${line}${line}${line}</a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst>${solid}${solid}${solid}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
-  const master = `${head}<p:sldMaster ${P}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${grp}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles></p:sldMaster>`;
-  const layout = `${head}<p:sldLayout ${P} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${grp}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
-  const ids = slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`).join("");
-  const presentation = `${head}<p:presentation ${P} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${ids}</p:sldIdLst><p:sldSz cx="9144000" cy="6858000" type="screen4x3"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
-  const types = `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join("")}</Types>`;
-  const core = `${head}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${esc(title)}</dc:title><dc:creator>IMPEX</dc:creator></cp:coreProperties>`;
-  const files: Array<[string, Buffer]> = [
-    ["[Content_Types].xml", Buffer.from(types)],
-    ["_rels/.rels", Buffer.from(`${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`)],
-    ["docProps/core.xml", Buffer.from(core)],
-    ["ppt/presentation.xml", Buffer.from(presentation)],
-    ["ppt/_rels/presentation.xml.rels", Buffer.from(rel([["rId1", "slideMaster", "slideMasters/slideMaster1.xml"], ...slides.map((_, i) => [`rId${i + 2}`, "slide", `slides/slide${i + 1}.xml`] as [string, string, string]), [`rId${slides.length + 2}`, "theme", "theme/theme1.xml"]]))],
-    ["ppt/slideMasters/slideMaster1.xml", Buffer.from(master)],
-    ["ppt/slideMasters/_rels/slideMaster1.xml.rels", Buffer.from(rel([["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"], ["rId2", "theme", "../theme/theme1.xml"]]))],
-    ["ppt/slideLayouts/slideLayout1.xml", Buffer.from(layout)],
-    ["ppt/slideLayouts/_rels/slideLayout1.xml.rels", Buffer.from(rel([["rId1", "slideMaster", "../slideMasters/slideMaster1.xml"]]))],
-    ["ppt/theme/theme1.xml", Buffer.from(theme)],
-  ];
-  slides.forEach((s, i) => {
-    files.push([`ppt/slides/slide${i + 1}.xml`, Buffer.from(slideXml(s))]);
-    files.push([`ppt/slides/_rels/slide${i + 1}.xml.rels`, Buffer.from(rel([["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"]]))]);
-  });
-  return zip(files);
-}
+export function makePptx(slides: Array<{ title: string; bullets?: string[] }>, title?: string): Buffer { return toPptx(slides, title === undefined ? {} : { title }); }
 
 /** A text PDF (Helvetica, US Letter) from simple Markdown, written directly: works on the server without Chrome. */
 export function makePdf(markdown: string, title?: string): Buffer {

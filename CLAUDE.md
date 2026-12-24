@@ -119,7 +119,7 @@ experimental, blocked, planned; a test checks its paths and checks): edit the en
 - A scheduled message goes through the notifier, not one channel; a host the server must reach goes into
   `deploy/impex-egress.service` (ADR-0098).
 - Never log prompt/reply content or key values (`data/log.jsonl`, `data/usage.jsonl`). Runtime deps: `@anthropic-ai/sdk`,
-  `groq-sdk`, `zod`, `@photon-ai/api` (iMessage); another needs an ADR.
+  `groq-sdk`, `zod`, `@photon-ai/api` (iMessage), `quickjs-wasi` (program box); another needs an ADR.
 - Settings (S-05): every environment name IMPEX reads has one row in `src/config/registry.ts`; a new one is read through
   `loadConfig`, never `process.env`. `npm run settings:docs` writes `.env.example` and `docs/settings.md`;
   `settings-registry.test.ts` fails on any drift.

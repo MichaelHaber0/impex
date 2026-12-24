@@ -41,6 +41,8 @@ export class WebTurn {
   private readonly userWords: Set<string>;
   /** Untrusted web text has entered the conversation. */
   tainted = false;
+  /** What a source's licence asks to stand wherever its data is shown, by the source's name. */
+  readonly credits = new Map<string, string>();
   private readonly marker = randomBytes(9).toString("hex");
 
   constructor(userText: string, privateContext: string) {
@@ -57,6 +59,12 @@ export class WebTurn {
     if (!this.tainted) return undefined;
     const leaked = [...contentWords(query)].filter((w) => this.privateWords.has(w));
     return leaked.length ? "That search would send words from your saved notes that you didn't type in this message, after reading web pages. Search with the user's own words." : undefined;
+  }
+
+  /** The reply with the credits it owes and does not give itself. */
+  credited(reply: string): string {
+    const owed = [...this.credits].filter(([name]) => !reply.toLowerCase().includes(name.toLowerCase())).map(([, line]) => line);
+    return owed.length ? `${reply}\n\n${owed.join("\n")}` : reply;
   }
 
   /** Web text for the model: wrapped in a marker no page can know, so it cannot fake the end of its own block. */

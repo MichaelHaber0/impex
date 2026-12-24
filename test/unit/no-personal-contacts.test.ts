@@ -30,7 +30,6 @@ const SURNAME = /haber/i;
 const ALLOWED_PHONES: Array<{ digits: RegExp; files?: RegExp; why: string }> = [
   { digits: /^49151123401\d\d$/, why: "made-up German mobile numbers in the tests" },
   { digits: /^5511990000\d{3}$/, why: "made-up Brazilian mobile number in the tests" },
-  { digits: /^214748364[89]$/, files: /^src\/workspace\/artifacts\.ts$/, why: "PowerPoint layout ids (2^31 and up) inside XML strings" },
   { digits: /^9173973962$/, files: /^src\/business\/sales\.ts$/, why: "the business's published line, part of its public facts" },
 ];
 

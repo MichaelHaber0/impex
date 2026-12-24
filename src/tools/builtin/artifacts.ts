@@ -24,6 +24,12 @@ const input = z.object({
   rows: z.array(z.array(z.string().max(8192)).min(1).max(100)).min(1).max(1000).optional().describe("Rows, including the header, for csv."),
 }).strict();
 
+/** A name the store takes, from any file name: plain letters, digits, dot, dash and underscore. */
+export function artifactName(name: string): string {
+  const ext = path.extname(name), plain = path.basename(name, ext).normalize("NFKD").replace(/\p{M}+/gu, "").replace(/[^a-z0-9._-]+/gi, "-").replace(/^[^a-z0-9]+/i, "").slice(0, 60).replace(/[-.]+$/, "");
+  return `${plain || "IMPEX"}${ext}`;
+}
+
 function directory(dataDir: string) {
   return path.join(dataDir, "chat-artifacts");
 }

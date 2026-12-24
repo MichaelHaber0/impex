@@ -61,6 +61,11 @@ export interface GateSettings {
   unlimitedAccounts?: ReadonlySet<string>;
 }
 
+/** A day's allowance and what is used of it. */
+export interface DayUse { requestsPerDay: number; tokensPerDay: number; requests: number; tokens: number }
+/** One model as the stress test sees it (ADR-0398). */
+export interface Standing { candidate: Candidate; off: boolean; restUntil: number; provider: DayUse; own?: DayUse }
+
 export type Choice =
   | { ok: true; candidate: Candidate; settle(used: { tokens: number; outcome: Outcome }): void }
   | { ok: false; reason: "off" | "no-free-model" | "user-limit" | "pool-limit"; message: string; retryAt?: number };
@@ -188,16 +193,7 @@ export class ModelGate {
       return { ok: false, reason: "user-limit", message: "You have used today's free AI allowance. It resets at 00:00 UTC.", retryAt: tomorrow };
     }
     for (const c of usable) {
-      const p = this.policies.get(c.provider)!;
-      const pool = [
-        { key: `pool:${c.provider}:requests`, max: Math.floor(p.pool.requestsPerDay * SAFETY), window: DAY },
-        { key: `pool:${c.provider}:tokens`, max: Math.floor(p.pool.tokensPerDay * SAFETY), window: DAY, units: tokens },
-      ];
-      // The model's own allowance, when the file gives one: taken in the same all-or-nothing step.
-      const own = c.pool ? [
-        { key: `pool:${c.provider}/${c.model}:requests`, max: Math.floor(c.pool.requestsPerDay * SAFETY), window: DAY },
-        { key: `pool:${c.provider}/${c.model}:tokens`, max: Math.floor(c.pool.tokensPerDay * SAFETY), window: DAY, units: tokens },
-      ] : [];
+      const { pool, own } = this.pools(c, tokens);
       if (!this.accounts.take([...userLimits, ...pool, ...own], now)) continue; // all or nothing: two requests cannot both take the last unit
       let settled = false;
       const day = Math.floor(now / DAY);
@@ -233,6 +229,44 @@ export class ModelGate {
       };
     }
     return { ok: false, reason: "pool-limit", message: "IMPEX's free AI capacity for today is used up. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
+  }
+
+  /** The day's counters one call takes from in one all-or-nothing step: its provider's, and the model's own when the file gives it one. */
+  private pools(c: Candidate, tokens: number, share = SAFETY) {
+    const day = (key: string, p: ProviderPolicy["pool"]) => [
+      { key: `pool:${key}:requests`, max: Math.floor(p.requestsPerDay * share), window: DAY },
+      { key: `pool:${key}:tokens`, max: Math.floor(p.tokensPerDay * share), window: DAY, units: tokens },
+    ];
+    return { pool: day(c.provider, this.policies.get(c.provider)!.pool), own: c.pool ? day(`${c.provider}/${c.model}`, c.pool) : [] };
+  }
+
+  /** For the stress test (ADR-0398): every model that may serve public users, what is used of its day and until when it rests. */
+  standing(): Standing[] {
+    const now = this.now(), s = this.settings();
+    const day = (key: string, p: ProviderPolicy["pool"]): DayUse => ({ ...p, requests: this.accounts.used(`pool:${key}:requests`, DAY, now), tokens: this.accounts.used(`pool:${key}:tokens`, DAY, now) });
+    return this.eligible().map((c) => ({
+      candidate: c, off: s.inferenceOff || s.disabledProviders.has(c.provider),
+      restUntil: Math.max(this.breaker.get(c.provider)?.openUntil ?? 0, this.cool.get(`${c.provider}/${c.model}`) ?? 0),
+      provider: day(c.provider, this.policies.get(c.provider)!.pool), ...(c.pool ? { own: day(`${c.provider}/${c.model}`, c.pool) } : {}),
+    }));
+  }
+
+  /**
+   * One call of the stress test to exactly this model: counted in the day's pools like any other call, in nobody's own
+   * allowance, and never past `share` of a pool, because the rest is for chats. Undefined: no room. What comes back is told
+   * the tokens really used, or nothing when the call was never sent; a failed call stays charged in full.
+   */
+  reserve(c: Candidate, estTokens: number, share: number): ((used?: number) => void) | undefined {
+    const now = this.now(), tokens = Math.max(1, Math.ceil(estTokens));
+    const { pool, own } = this.pools(c, tokens, share), keys = [...pool, ...own];
+    if (ModelGate.refusal(c, this.policies.get(c.provider), false) || !this.accounts.take(keys, now)) return undefined;
+    return (used) => {
+      if (used === undefined) return this.accounts.refund(keys.map((k) => ({ key: k.key, window: DAY, units: "units" in k ? k.units! : 1 })), now);
+      const diff = Math.ceil(Math.max(0, used)) - tokens;
+      const units = [pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: Math.abs(diff) }));
+      if (diff < 0) this.accounts.refund(units, now);
+      else if (diff > 0) this.accounts.charge(units, now);
+    };
   }
 
   /** The fraction of its allowance a candidate has used today (0 to 1; no known allowance counts as untouched, so unknowns are tried too). */

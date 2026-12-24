@@ -1533,6 +1533,80 @@
     "E-1766"
    ],
    "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
+  },
+  {
+   "id": "model-stress-test",
+   "area": "models",
+   "name": "Stress test of IMPEX's own free models, asked for in a text, on both lines (ADR-0398)",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/stress.ts",
+    "src/models/stress-desk.ts",
+    "src/public/model-test.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/model-stress.test.ts",
+     "test/unit/model-stress-app.test.ts",
+     "test/unit/public-model-test.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1840"
+   ],
+   "gaps": "Live on keyless models in a container on 2026-12-24; never with the owner's keys or on the server."
+  },
+  {
+   "id": "second-look-at-a-no",
+   "area": "agent",
+   "name": "An \"I can't\" without a try goes back to the model once; a claimed deed needs its tool (ADR-0399)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/denial.ts",
+    "src/shared/second-look.ts",
+    "src/public/claims.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/denial.test.ts",
+     "test/unit/public-second-look.test.ts",
+     "test/unit/owner-second-look.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1845"
+   ],
+   "gaps": "English only; live rounds of everyday texts on keyless models in a container, no rate promised."
+  },
+  {
+   "id": "everyday-makers",
+   "area": "tools",
+   "name": "Files, small programs in a box, pictures, films, tunes, places, money, news, one-tap links and kept lists on both lines (ADR-0400)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/makers.ts",
+    "src/tools/builtin/one-tap.ts",
+    "src/tools/builtin/open-map.ts",
+    "src/public/lists.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/public-makers.test.ts",
+     "test/unit/program.test.ts",
+     "test/unit/one-tap.test.ts",
+     "test/unit/open-map.test.ts",
+     "test/unit/public-lists.test.ts",
+     "test/unit/owner-makers.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1846",
+    "E-1847",
+    "E-1851",
+    "E-1856",
+    "E-1859"
+   ],
+   "gaps": "Most were made live in a container on 2026-12-24; ffmpeg and memory on the server are not checked, 12 link forms refuse programs and were not seen."
   }
  ]
 }

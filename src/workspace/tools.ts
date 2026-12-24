@@ -15,7 +15,7 @@ import type { RunResult, SandboxBackend } from "./sandbox.ts";
 import { PROGRESS_STATES, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "./store.ts";
 
 export const WORKSPACE_GROUP = "workspace";
-export const WORKSPACE_DESCRIPTION = "project workspaces: files, sandboxed JavaScript/TypeScript runs, Word, Excel, PowerPoint, PDF, CSV, HTML and ZIP downloads, restart-safe progress";
+export const WORKSPACE_DESCRIPTION = "project workspaces: files, sandboxed JavaScript/TypeScript runs, Word, Excel, PowerPoint, PDF, CSV, HTML and ZIP downloads";
 
 export interface WorkspaceToolOptions {
   store: WorkspaceStore;

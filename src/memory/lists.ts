@@ -4,14 +4,11 @@ import fs from "node:fs";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
+import { addItems, listName, whichItem, type ListItem, type Lists } from "../shared/lists.ts";
 import type { Tool } from "../tools/registry.ts";
 
-export interface ListItem { text: string; done: boolean; added: string; due?: string }
-type Lists = Record<string, ListItem[]>;
-
-const norm = (name: string) => name.trim().toLowerCase().replace(/\s+list$/, "").replace(/[^a-z0-9 -]/g, "").trim() || "to-do";
-const ALIASES: Record<string, string> = { todo: "to-do", todos: "to-do", "to do": "to-do", tasks: "to-do", task: "to-do", grocery: "groceries", shopping: "groceries" };
-const key = (name: string) => ALIASES[norm(name)] ?? norm(name);
+export type { ListItem } from "../shared/lists.ts";
+const key = (name: string) => listName(name, "groceries");
 
 export function createLists(file: string, warn?: (detail: string) => void) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -19,30 +16,17 @@ export function createLists(file: string, warn?: (detail: string) => void) {
   const disk = jsonFile<Lists>(file, { holds: "lists", indent: 2, ...(warn ? { warn } : {}), parse: (data) => objectOf(data) as Lists, empty: () => ({}) });
   const lists: Lists = disk.read();
   const save = () => disk.write(lists);
-  const find = (items: ListItem[], what: string) => {
-    const w = what.trim().toLowerCase();
-    const n = Number(w);
-    if (Number.isInteger(n) && n >= 1 && n <= items.length) return n - 1;
-    const exact = items.findIndex((i) => i.text.toLowerCase() === w);
-    return exact >= 0 ? exact : items.findIndex((i) => i.text.toLowerCase().includes(w));
-  };
   return {
     add(name: string, items: string[], due?: string) {
       const k = key(name);
-      const list = (lists[k] ??= []);
-      const added: string[] = [];
-      for (const t of items.map((x) => x.trim()).filter(Boolean)) {
-        if (list.some((i) => !i.done && i.text.toLowerCase() === t.toLowerCase())) continue;
-        list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due } : {}) });
-        added.push(t);
-      }
+      const { added } = addItems((lists[k] ??= []), items, () => (due ? { due } : {}));
       save();
       return { list: k, added };
     },
     done(name: string, what: string, remove = false) {
       const k = key(name);
       const list = lists[k] ?? [];
-      const at = find(list, what);
+      const at = whichItem(list, what);
       if (at < 0) return undefined;
       const item = list[at]!;
       if (remove) list.splice(at, 1);

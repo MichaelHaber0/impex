@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createToolRegistry } from "../../src/tools/registry.ts";
-import { duration, haversine, lookupTools, LOOKUP_GROUP } from "../../src/tools/builtin/lookup.ts";
+import { lookupTools, LOOKUP_GROUP } from "../../src/tools/builtin/lookup.ts";
+import { MapDesk } from "../../src/tools/builtin/open-map.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
@@ -16,29 +17,36 @@ function setup(route: (url: string) => Response) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-lookup-"));
   const urls: string[] = [];
   const fetchFn = (async (u: string | URL) => { const url = String(u); urls.push(url); return route(url); }) as typeof fetch;
-  const tools = createToolRegistry(lookupTools(dir));
+  // The map's desk lets two seconds pass between two questions; here they pass at once.
+  const tools = createToolRegistry(lookupTools(dir, new MapDesk({ fetch: (() => { throw new Error("the task's own way out is used"); }) as unknown as typeof fetch, sleep: async () => {} })));
   const call = (name: string, input: unknown) => tools.execute({ id: "1", name, input }, { signal, now: () => NOW, fetch: fetchFn });
   return { call, urls, dir };
 }
 
-const NEWARK = { display_name: "Newark, Essex County, New Jersey, United States", lat: "40.7357", lon: "-74.1724" };
-const PRINCETON = { display_name: "Princeton, Mercer County, New Jersey, United States", lat: "40.3496", lon: "-74.6597" };
+const town = (name: string, county: string, lat: number, lon: number) => ({ name, display_name: `${name}, ${county}, New Jersey, United States`, lat: String(lat), lon: String(lon), category: "boundary", type: "administrative", addresstype: "city", boundingbox: [lat - 0.05, lat + 0.05, lon - 0.05, lon + 0.05].map(String), address: { city: name, state: "New Jersey", country: "United States", country_code: "us" } });
+const NEWARK = town("Newark", "Essex County", 40.7357, -74.1724), PRINCETON = town("Princeton", "Mercer County", 40.3496, -74.6597);
+const BANK = { name: "Chase", lat: "40.7360", lon: "-74.1720", category: "amenity", type: "bank", addresstype: "amenity", address: { house_number: "1", road: "Broad Street", city: "Newark", postcode: "07102", country_code: "us" }, extratags: { opening_hours: "Mo-Fr 09:00-17:00", phone: "+1 555-0111" } };
 
 test("places and directions come from OpenStreetMap, with a Google Maps link; a missing route falls back to straight-line distance", async () => {
   let routing = true;
   const { call, urls } = setup((url) => {
-    if (url.includes("nominatim")) return json(url.includes("Princeton") ? [PRINCETON] : url.includes("Nowhere") ? [] : [NEWARK]);
-    if (url.includes("project-osrm")) return routing ? json({ code: "Ok", routes: [{ distance: 68_400, duration: 3840 }] }) : json({}, 500);
+    if (url.includes("nominatim")) return json(url.includes("Princeton") ? [PRINCETON] : url.includes("Nowhere") ? [] : url.includes("%5Bamenity%3Dbank%5D") ? [BANK] : [NEWARK]);
+    if (url.includes("routing.openstreetmap.de")) return routing ? json({ code: "Ok", routes: [{ distance: 68_400, duration: 3840 }] }) : json({}, 500);
     return json({}, 404);
   });
   const place = await call("find_place", { query: "Newark" });
-  assert.match(place.text, /^1\. Newark, Essex County.*\n {3}40\.73570, -74\.17240 · https:\/\/www\.openstreetmap\.org\/\?mlat=40\.7357/);
+  assert.match(place.text, /^1 place for “Newark”:\n1\. Newark, New Jersey, United States · https:\/\/maps\.apple\.com\/\?q=Newark&ll=40\.7357,-74\.1724\n/);
+  const bank = await call("find_place", { query: "a bank", near: "Newark" });
+  assert.match(bank.text, /^1 place for “a bank” in Newark, New Jersey:\n1\. Chase, 1 Broad Street, Newark 07102 · Mon-Fri 9 AM-5 PM · \+1 555-0111 · /); assert.match(bank.text, /© OpenStreetMap contributors$/);
   const d = await call("directions", { from: "Newark, NJ", to: "Princeton, NJ" });
-  assert.match(d.text, /Driving: 68\.4 km \(42\.5 miles\), about 1 h 4 min without traffic\./);
+  assert.match(d.text, /^From Newark, New Jersey to Princeton, New Jersey by car: 68 km \(43 miles\), about 50 min to 1 h 5 min without traffic\./);
   assert.match(d.urls![0]!, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&origin=Newark%2C%20NJ&destination=Princeton%2C%20NJ&travelmode=driving$/);
+  assert.match((await call("directions", { from: "Newark, NJ", to: "Princeton, NJ", mode: "cycling" })).text, /by bike: 68 km/);
+  assert.match((await call("directions", { from: "Newark, NJ", to: "Princeton, NJ", mode: "transit" })).text, /no timetable.*travelmode=transit/);
   routing = false;
-  assert.match((await call("directions", { from: "Newark", to: "Princeton" })).text, /No driving route was available.*straight-line distance is 5\d\.\d km/);
-  assert.match((await call("directions", { from: "Nowhere", to: "Princeton" })).text, /could not find "Nowhere"/);
+  assert.match((await call("directions", { from: "Newark", to: "Princeton", mode: "walking" })).text, /on foot: no way found .*59 km \(37 miles\) as the crow flies/);
+  assert.match((await call("directions", { from: "Nowhere", to: "Princeton" })).text, /does not know “Nowhere”/);
+  assert.ok(!urls.some((u) => u.includes("project-osrm")), "that server is for private use only");
   assert.ok(urls.every((u) => !u.includes("mikej"))); // nothing personal in the addresses
 });
 
@@ -116,16 +124,13 @@ test("qr_code saves a PNG in the workspace for the chat to attach; air quality e
 
 test("lookup tools sit in their own on-demand group, which Michael's words preload", () => {
   const tools = lookupTools(os.tmpdir());
-  assert.equal(tools.length, 13);
-  for (const t of tools) assert.equal(t.group, LOOKUP_GROUP);
+  assert.deepEqual(tools.filter((t) => t.group !== LOOKUP_GROUP).map((t) => [t.name, t.group]), [["one_tap_link", "links"]], "the links share the map's one line and nothing else (E-1856)");
+  assert.equal(tools.length, 14);
   for (const t of tools) assert.equal(t.risk, t.name === "qr_code" ? "reversible" : "read_only");
   const groups = [{ name: LOOKUP_GROUP, description: "", tools: [] }] as unknown as Parameters<typeof groupsFor>[1];
-  for (const ask of ["how far is it to Princeton", "translate this to Hebrew", "what's the bitcoin price", "make a QR code for my site", "air quality in Newark", "find research papers on bamboo"]) {
+  for (const ask of ["how far is it to Princeton", "translate this to Hebrew", "what's the bitcoin price", "make a QR code for my site", "air quality in Newark", "find research papers on bamboo", "pharmacy open late near times square", "whats the phone number of the ikea in brooklyn", "what time does target close today"]) {
     assert.ok(groupsFor(ask, groups).includes(LOOKUP_GROUP), ask);
   }
-  assert.equal(duration(3840), "1 h 4 min");
-  assert.equal(duration(600), "10 min");
-  assert.ok(Math.abs(haversine({ lat: 40.7357, lon: -74.1724 }, { lat: 40.3496, lon: -74.6597 }) - 59_000) < 2_000);
 });
 
 test("E-385: the QR PNG decodes to the matrix (quiet zone, finder pattern, size)", async () => {

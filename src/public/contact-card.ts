@@ -3,6 +3,7 @@
 // user does not have to type the number into Contacts. Built here, on the server, from the line the person was
 // actually given (a shared line's number differs per assignment). No network, no stored data, $0.
 import { readFileSync } from "node:fs";
+import { escaped, fold } from "../shared/cards.ts";
 
 export interface ContactCardOptions {
   /** Display name on the card. */
@@ -49,24 +50,8 @@ export function defaultHowTo(withPoster: boolean): string {
   return steps.map((step, i) => `${i + 1}. ${step}`).join("\n\n");
 }
 
-/** A text value for a vCard line: no control characters, and `\`, `;`, `,` and line breaks escaped as RFC 2426 says. */
-function text(value: string, max: number): string {
-  return value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/\r\n|\r|\n/g, " ").trim().slice(0, max)
-    .replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,");
-}
-
-/** Folds a line to at most 75 octets (RFC 2426): continuation lines begin with one space; never splits a UTF-8 character. */
-function fold(line: string): string {
-  const out: string[] = [];
-  let current = "", size = 0, limit = 75;
-  for (const ch of line) {
-    const bytes = Buffer.byteLength(ch);
-    if (size + bytes > limit) { out.push(current); current = " "; size = 1; limit = 75; }
-    current += ch; size += bytes;
-  }
-  out.push(current);
-  return out.join("\r\n");
-}
+/** A text value on one line of the card. */
+const text = (value: string, max: number) => escaped(value.replace(/[\r\n]+/g, " "), max);
 
 /** The vCard text for the line `phone` (international format). Throws on a number that is not one. */
 export function buildVCard(phone: string, options: ContactCardOptions = {}): string {

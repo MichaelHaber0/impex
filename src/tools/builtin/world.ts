@@ -6,6 +6,8 @@ import { cutElements, htmlToText } from "../../shared/html.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { mayCarryOut } from "./exfil.ts";
 import { fetchPublicFollowing, isBlockedHost } from "./fetch-url.ts";
+import { NewsDesk, newsText } from "./open-news.ts";
+import { convert } from "./open-rates.ts";
 
 export const WORLD_GROUP = "world";
 export const WORLD_DESCRIPTION = "wikipedia, news headlines, RSS feeds, currency exchange rates, image generation";
@@ -77,6 +79,7 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
     },
   };
 
+  const openNews = new NewsDesk({ fetch });
   const newsInput = z.object({
     topic: z.string().max(200).optional().describe("What the news should be about. Leave out for the top headlines."),
     max_results: z.number().int().min(1).max(15).optional(),
@@ -93,8 +96,9 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
       const r = region.toUpperCase();
       const tail = `hl=en-${r}&gl=${r}&ceid=${r}:en`;
       const url = topic ? `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&${tail}` : `https://news.google.com/rss?${tail}`;
-      const items = parseFeed(await (await get(ctx, url, "application/rss+xml, application/xml, text/xml")).text(), max_results);
-      if (items.length === 0) return { text: topic ? `No news found about "${topic}".` : "No headlines available right now." };
+      const items = await get(ctx, url, "application/rss+xml, application/xml, text/xml").then(async (r) => parseFeed(await r.text(), max_results)).catch(() => { ctx.signal.throwIfAborted(); return []; });
+      // Google refuses servers at times: then the sources of the public number answer (E-1854).
+      if (items.length === 0) { const open = await newsText(openNews, { topic }, ctx.signal, ctx.fetch); return { text: open.text, urls: open.urls }; }
       // Google's feed repeats the source in the title and uses its own summary markup: the headline is the content.
       return renderItems(items.map((i) => ({ ...i, title: i.source && i.title.endsWith(` - ${i.source}`) ? i.title.slice(0, -(i.source.length + 3)) : i.title, summary: "" })));
     },
@@ -124,24 +128,16 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
   };
 
   const fxInput = z.object({
-    from: z.string().regex(/^[A-Za-z]{3}$/).describe('Currency code to convert from, e.g. "USD".'),
-    to: z.string().regex(/^[A-Za-z]{3}$/).describe('Currency code to convert to, e.g. "ILS".'),
+    from: z.string().trim().min(1).max(30).describe('Currency code to convert from, e.g. "USD"; "BTC" for bitcoin, "XAU" for gold.'),
+    to: z.string().trim().min(1).max(30).describe('Currency code to convert to, e.g. "ILS".'),
     amount: z.number().positive().max(1e12).optional().describe("Default 1."),
   }).strict();
   const exchangeRate: Tool<z.infer<typeof fxInput>> = {
     name: "exchange_rate",
-    description: "Convert between currencies at the latest European Central Bank reference rate (updated each working day; not a live trading price).",
+    description: "Convert between currencies at the central banks' rate of the day (not a live trading price); also large coins, and gold and silver by the ounce.",
     risk: "read_only",
     input: fxInput,
-    async run({ from, to, amount = 1 }, ctx) {
-      const f = from.toUpperCase();
-      const t = to.toUpperCase();
-      if (f === t) return `${amount} ${f} = ${amount} ${t}`;
-      const data = (await (await get(ctx, `https://api.frankfurter.dev/v1/latest?base=${f}&symbols=${t}`, "application/json")).json()) as { date?: string; rates?: Record<string, number> };
-      const rate = data.rates?.[t];
-      if (typeof rate !== "number") throw new Error(`No rate for ${f} to ${t} (the European Central Bank publishes about 30 currencies).`);
-      return `${amount} ${f} = ${(amount * rate).toFixed(2)} ${t} (1 ${f} = ${rate} ${t}, ECB reference rate of ${data.date ?? "the latest working day"})`;
-    },
+    async run({ from, to, amount }, ctx) { return convert({ from, to, amount }, ctx.fetch, ctx.signal); },
   };
 
   return [wikipedia, news, readFeed, exchangeRate].map((t) => ({ ...t, group: WORLD_GROUP }));

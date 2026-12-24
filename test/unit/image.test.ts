@@ -18,7 +18,7 @@ function run(getApiKey: () => string | undefined, answer: (url: string) => Respo
 test("generate_image works without a key, through the free endpoint", async () => {
   const { seen, out, dir } = run(() => undefined, jpeg);
   const r = await out;
-  assert.match(seen[0]!, /^https:\/\/image\.pollinations\.ai\/prompt\/a%20robot%20barista\?width=1024&height=1024&nologo=true$/);
+  assert.match(seen[0]!, /^https:\/\/image\.pollinations\.ai\/prompt\/a%20robot%20barista\?width=1024&height=1024&nologo=true&seed=\d+$/);
   assert.match(typeof r === "string" ? r : r.text, /Created the image file at/);
   assert.equal(fs.readdirSync(path.join(dir, "images")).length, 1);
 });

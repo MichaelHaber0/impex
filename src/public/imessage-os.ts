@@ -126,7 +126,7 @@ const BUSY_NOTE_MS = 8_000;
 const FLOOD_NOTE_MS = 10 * 60_000;
 /** A turn that is still using its tools after this long says once what it is doing. */
 const PROGRESS_MS = 25_000;
-const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", read_page: "Still reading for this.", make_document: "I'm writing the document now." };
+const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", find_places: "Still looking on the map.", read_page: "Still reading for this.", make_document: "I'm writing the document now.", make_picture: "I'm drawing it. It can take a minute." };
 const BUSY = "I'm still on your last message; I'll answer this one next. Send stop to cancel.";
 const NOTHING_RUNS = "Nothing is running. To disconnect IMPEX and delete your data here, text STOP in capitals.";
 const NO_ANSWER = "I couldn't answer that just now. Send it again in a minute.";

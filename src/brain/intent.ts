@@ -2,6 +2,15 @@
 // already say which group the task needs, load it up front (ADR-0021): on the free models, where a call can
 // mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
 import type { ToolGroup } from "../tools/registry.ts";
+import { LINK_WORDS } from "../shared/link-words.ts";
+import { aboutModelTest } from "../shared/model-test-words.ts";
+import { MONEY_WORDS } from "../shared/money-words.ts";
+import { MOVING_OR_SOUND } from "../shared/moving-words.ts";
+import { NEWS_WORDS } from "../shared/news-words.ts";
+import { PICTURE_WORDS } from "../shared/picture-words.ts";
+import { PLACE_WORDS } from "../shared/place-words.ts";
+import { PROGRAM_WORDS } from "../shared/program-words.ts";
+import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 const HINTS: Record<string, RegExp> = {
   research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|(?:primary|reliable|credible|original|good) sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
@@ -15,6 +24,11 @@ const HINTS: Record<string, RegExp> = {
   goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone)|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
   contacts: /\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
+  // Exact work for a small program, and calendar or contact files for his phone (ADR-0400).
+  program: PROGRAM_WORDS,
+  moving: MOVING_OR_SOUND,
+  links: LINK_WORDS,
+  cards: /\b(?:ics|v-?cards?|vcf|(?:contact|business) cards?|contact files?|invit(?:e|ation)s?|calendar (?:files?|events?|invites?|entr(?:y|ies))|(?:add|put|save|send|make|create|export|turn|block)\b[^.?!\n]{0,80}\b(?:calendars?|events?|appointments?|contacts?))\b/i,
   // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
   // Read-only business analyses over files in a workspace (ADR-0270): pricing, stock, orders, supplier quotes, reconciliation, competitor prices.
   bizops: /\b(pricing (?:analysis|review|check|strategy|report)|(?:my|our) (?:pricing|prices|margins?|inventory)|(?:check|review|analy[sz]e|optimi[sz]e) (?:my |our |the )?(?:prices|pricing|margins?)|(?:profit|gross|minimum) margins?|markups?|inventory (?:report|levels?|check|analysis|count)|stock ?levels?|stock[- ]?outs?|out of stock|reorder\w*|dead stock|days of cover|orders? report|report on (?:my |our |the )?orders|(?:late|stuck|overdue) orders|supplier quotes?|(?:compare|rank) (?:the |my |our )?(?:supplier|vendor) (?:quotes|prices|offers)|landed cost|reconcil(?:e|ed|ing|iation)s?\b[^.?!]{0,60}\b(?:books|bank|accounts?|ledger|statements?|payments?|invoices?|spreadsheets?|transactions?)|bank statements? (?:against|vs\.?|with) (?:the |my |our )?(?:ledger|books|accounts)|competitors?'? (?:prices|pricing|price changes|monitoring)|(?:monitor|track|watch) (?:my |our |the )?competitors?)\b/i,
@@ -60,6 +74,9 @@ export function registerNeeds(group: string, needs: string[]): void {
 const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test suite|failing tests?|tests? (?:pass|fail)\w*|(?:write|add|run) (?:the |some |your )?tests?|source code|the code\b|refactor\w*|debug\w*|stack ?trace|bugs?\b|\w+\.(?:js|ts|tsx|jsx|py|rs|go|java|rb|php|cs|cpp|sh)\b)/i;
 /** For a coding request, the words a group needs to be wanted at all (the group's general words are too common in code). */
 const OWN_WORDS: Record<string, RegExp> = {
+  program: /\b(sudokus?|simulat\w+|dice|(?:random|strong) (?:\w+ )?(?:passwords?|numbers?|names?|winners?)|secret santa|raffles?)\b/i,
+  moving: /\b(gifs?|mp3|mp4|ring ?tones?)\b/i,
+  links: /\b(uber|lyft|doordash|my (?:package|parcel)|(?:get|call|book|order|find) me an? \w+)\b/i,
   bizops: /\b(pricing|margins?|inventory|stock ?levels?|reorder\w*|suppliers?|competitors?|reconcil\w*)\b/i,
   maintenance: /\b(uptime|keep (it|my \w+|the \w+) (running|working|healthy|up)|monitor (my |the )?(site|app|api|website|product)s?|(site|app|website|product) maintenance)\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
@@ -83,14 +100,21 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   const wanted = groups
     .filter((g) => (HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
     .map((g) => g.name);
+  // "Stress test every ai u got": his models, whatever he calls them (E-1840).
+  if (names.has("models") && !wanted.includes("models") && aboutModelTest(t)) wanted.push("models");
+  if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
+  if (!CODING_TASK.test(t)) {
+    if (names.has("world") && !wanted.includes("world") && (PICTURE_WORDS.test(t) || MONEY_WORDS.test(t) || NEWS_WORDS.test(t))) wanted.push("world");
+    if (names.has("lookup") && !wanted.includes("lookup") && PLACE_WORDS.test(t)) wanted.push("lookup"); // "sushi near union square" (E-1851)
+  }
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
   // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'
   // allowances ran out within one task (E-324). Such a group still loads when its own, specific words are there.
-  if (wanted.includes("code") && CODING_TASK.test(t)) {
+  if (CODING_TASK.test(t)) {
+    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "links"];
     for (let i = wanted.length - 1; i >= 0; i--) {
-      const own = OWN_WORDS[wanted[i]!];
-      if (own && !own.test(t)) wanted.splice(i, 1);
+      if (narrow.includes(wanted[i]!) && !OWN_WORDS[wanted[i]!]!.test(t)) wanted.splice(i, 1);
     }
   }
   for (const g of [...wanted]) for (const also of NEEDS[g] ?? []) if (names.has(also) && !wanted.includes(also)) wanted.push(also);

@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: IMPEX tests its own models from iMessage, and "I can't" needs a try (Claude Code, branch claude/project-thread-new2k3, draft PR 254; ADR-0398..0400, E-1840, E-1845..E-1859)
+- Why: the owner asked over iMessage for a stress test of all models and read "can't do"; it should be able to do that and everything else.
+- Changed: `src/models/stress*.ts`; `src/shared/{denial,second-look}.ts` in both loops; one set of tools for both lines in `src/tools/builtin/` (makers, program box, slides, animation, sounds, open-map, open-rates, open-news, one-tap) with thin public wrappers; kept lists in `src/public/lists.ts`; `src/public/{tool-offer,claims,conversation}.ts`.
+- Needs at a deploy: `npm ci` (new dependency `quickjs-wasi`); ffmpeg with librsvg and libmp3lame on the server; PR 203's memory file; new hosts image.pollinations.ai, nominatim.openstreetmap.org, routing.openstreetmap.de, api.frankfurter.dev, hn.algolia.com, en.wikipedia.org (covered by `IMPEX_EGRESS_PUBLIC=1`); broker before line.
+- Verified: see PR 254 for the last full run. Live on keyless models in a container: the stress test on both lines, three rounds of everyday texts.
+- Not verified: the owner's PC, the server, his keys, a phone; whether 180 MB leave room for the program box.
+- Open: join with step 2 (PRs 200 to 207) once it is on main; then "flights from Boston to Miami" live again (needs PR 205's closing round). Editing a photo the user sends. Next free: E-1860.
+
 ## 2026-12-23: texts Photon never confirms as delivered (Claude Code, branch claude/project-thread-2zo8ew, draft PR; ADR-0383, E-1305, E-1630..E-1637)
 - Why: the owner kept being told that replies "never reached the phone". The server's ledger (read only: states, times, codes): 21 of 139 parts since 2026-12-10 never confirmed, none failed, no pattern. By Photon's documentation that does not say whether they arrived.
 - Changed: `src/photon/{outbox,delivery,channel,line-view,capabilities}.ts`, `src/public/imessage-os.ts` (look-ups until Photon's last word, its reason kept, capital failure codes, honest notices, nothing sent again), `src/notify/{courier,tools}.ts` (kind `delivery`), `src/sessionlog/analyze.ts`.
@@ -579,9 +587,3 @@ Format:
 - Not built: competitor monitoring, pricing, inventory, orders, supplier research, reconciliation (E-817). Not measured: whether lessons change behaviour; the research engine on the real web (do after a deploy: research one real question and read `research_report`).
 - Independent fresh-subagent review: no P1; P2s fixed with tests (E-818, E-819). Left open on purpose (P3): sentence-initial capitalised words can create false links; a model-rewritten note keeps its old confirmation date; expired public notes are never purged; `research_claim` output counts as untrusted because it echoes page quotes.
 - The block E-790..E-819 and ADRs 0255..0259 are used up.
-
-## 2026-12-14: contact facts need a source (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-897)
-- Why: the live site test on the PC built a site with an invented phone, address and hours and `site_check` called it publish-ready.
-- Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.
-- Verified (mocked, no browser model): `npm run check`; the new tests failed before. NOT verified: a live free-model run with the new rule (do one after the deploy).
-- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-899, ADR 0275.

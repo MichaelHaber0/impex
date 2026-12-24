@@ -3,7 +3,18 @@
 // them failed and fell to the next model (or to nothing). The registry still holds every tool: only the list sent to the
 // model is cut, to what the message is about. A tool the model was not offered cannot be called (the registry's own
 // run is untouched, but the model never sees its name).
+import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
+import { LINK_WORDS } from "../shared/link-words.ts";
+import { LIST_WORDS } from "../shared/list-words.ts";
+import { aboutModelTest } from "../shared/model-test-words.ts";
+import { MONEY_WORDS } from "../shared/money-words.ts";
+import { NEWS_WORDS } from "../shared/news-words.ts";
+import { PICTURE_WORDS } from "../shared/picture-words.ts";
+import { PLACE_WORDS } from "../shared/place-words.ts";
+import { MOVING_WORDS, SOUND_WORDS } from "../shared/moving-words.ts";
+import { PROGRAM_WORDS } from "../shared/program-words.ts";
+import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
 export const MAX_OFFERED_TOOLS = 16;
@@ -30,13 +41,33 @@ export function aboutMail(text: string, recent: readonly string[] = []): boolean
 
 /** Tools only a message about them needs (ADR-0345): every tool's description is paid for on every call, out of about 8,000 free tokens a minute. */
 const TIMES = /\b(?:remind(?:er)?s?|alarms?|every|daily|weekly|weekdays?|schedules?|calendar|events?|appointments?|tomorrow|tonight|o'?clock|noon|midnight|\d{1,2}(?::\d\d)? ?[ap]\.?m)\b/i;
-const TOPICS: { tools: readonly string[]; words: RegExp }[] = [
+const TOPICS: { tools: readonly string[]; words: Pick<RegExp, "test"> }[] = [
   { tools: ["iphone_setup", "iphone_do", "iphone_send_text"],
     words: /\b(?:i ?phones?|my (?:phone|cell)|shortcuts?|alarms?|timers?|flash ?light|torch|brightness|volume|low power|battery|do not disturb|dnd|calendar|(?:apple |new )?notes? (?:on|in) my|where am i|open (?:the |this |my )?(?:link|page|site)|(?:text|message|sms) (?:\+?\(?\d|my \w+|him|her|them|someone)|from my (?:own )?(?:phone )?number)\b|\btext (?:to )?\+?\(?\d/i },
   { tools: ["start_job"],
     words: /\b(?:research|reports?|compar\w+|analy[sz]\w+|investigat\w+|competitors?|suppliers?|options|plan|proposal|in the background|long(?:er)? job|step by step|(?:every|all|each) of|deep dive|find (?:me )?(?:\d+|several|all|the best)|jobs?)\b/i },
   { tools: ["schedule_job", "list_jobs", "cancel_job"],
     words: /\b(?:every (?:single )?(?:day|morning|evening|night|week\w*|hour|mon|tues?|wednes|thurs?|fri|satur|sun)\w*|daily|weekly|each (?:day|morning|week|evening)|recurring|repeat(?:ing|edly)?|on a schedule|scheduled?|jobs?|in the background|what'?s running|cancel)\b/i },
+  { tools: ["schedule_job", "list_jobs", "cancel_job"], words: WATCH_WORDS },
+  { tools: ["make_file"],
+    words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?|(?:make|build|create|code|design|program|write)(?: me| us)? (?:(?!word|excel|pdf)[\w'’-]+ ){0,4}(?:pages?|apps?|games?|calculators?|quiz(?:zes)?|countdowns?|stopwatch))\b/i },
+  { tools: ["make_slides"], words: /\b(?:power ?points?|pptx?|slides?|slide ?(?:shows?|decks?)|presentations?|keynote|(?:pitch|slide) decks?)\b|מצגת|\bpr[eéä]sentaci[oó]n|\bpr[eéä]sentation|\bapresenta[cç]/iu },
+  { tools: ["make_animation"], words: MOVING_WORDS },
+  { tools: ["make_sound"], words: SOUND_WORDS },
+  { tools: ["make_event"], words: /\b(?:calendars?|ics|(?:calendar |meeting |party )?invit(?:e|ation)s?|events?|appointments?|(?:class|work|practice|game|training) schedules?)\b/i },
+  { tools: ["make_contact"], words: /\b(?:contact (?:cards?|files?)|v-?cards?|vcf|business cards?|(?:my|to|as a|new) contacts?|save (?:\w+ ){1,4}(?:number|contact))\b/i },
+  { tools: ["make_qr"], words: /\b(?:qr|bar ?codes?|scan(?:nable)? codes?)\b/i },
+  { tools: ["make_chart"], words: /\b(?:charts?|graphs?|plot(?:s|ted)?|histograms?|visuali[sz]e|pie|diagrams?|infographics?)\b/i },
+  { tools: ["make_picture"], words: PICTURE_WORDS },
+  { tools: ["run_program"], words: PROGRAM_WORDS },
+  { tools: ["find_places", "directions"], words: PLACE_WORDS },
+  { tools: ["one_tap_link"], words: LINK_WORDS },
+  { tools: ["lists"], words: LIST_WORDS },
+  { tools: ["exchange_rate"], words: MONEY_WORDS },
+  { tools: ["news"], words: NEWS_WORDS },
+  { tools: [STRESS_TOOL], words: { test: aboutModelTest } },
+  { tools: ["world_clock"],
+    words: /\b(?:what(?:['’]?s| is)? (?:the )?(?:current |exact |local )?time(?: is it)?(?! (?:does|do|should|will|did|are|was|limit|to|for))|(?:time|clock)(?: is it| zones?| difference| now| right now)? (?:in|at|over in|between) (?!a |an |the |my |time\b|once|all\b|least)|time (?:zones?|difference)|hours? (?:ahead|behind)|(?:their|your|my|local|\w+) time,? what|(?:late|early|morning|night|awake|asleep) (?:is it )?(?:in|there|over there)|\d ?[ap]\.?m\.? (?:in|(?:[a-z]{2,4}|their) (?:time|to|in)))\b|\bawake (?:now|right now|yet)\b/i },
   { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
 ];
 /** What makes room first when a message is about several of these at once. */
@@ -65,4 +96,34 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
   return list.slice(0, max);
+}
+
+/** Tools that answer straight away what a web search only finds pages about. */
+const DIRECT: ReadonlySet<string> = new Set(["find_places", "directions", "one_tap_link", "exchange_rate", "news", "world_clock"]);
+/**
+ * Said once under a search's result when the message has a tool of its own that was not used: in the live round six searches in a
+ * row for a flight's status or a shop's hours ended without an answer, with that tool on offer all the time.
+ */
+export function directNote(text: string, offered: readonly ToolSpec[], called: ReadonlySet<string>): string {
+  const on = onTopic(text, [], true), fit = offered.filter((s) => DIRECT.has(s.name) && on.has(s.name));
+  return fit.length && !fit.some((s) => called.has(s.name)) ? `\n\nThere is a tool for exactly this: ${fit.map((s) => s.name).join(", ")}. Use it before you search again.` : "";
+}
+
+/** What does most things there is no tool of its own for, with what it is for (a second look at a "no", ADR-0399). */
+const WIDE: readonly [string, string][] = [
+  ["web_search and read_page", "anything on the web"], ["run_program", "anything a small program works out or converts"], ["make_document", "a Word or PDF file"], ["make_spreadsheet", "a table as a file"], ["make_file", "a web page, CSV, code or any text file"],
+  ["start_job", "long work in the background"], ["schedule_job", "watching or repeating something"],
+];
+/**
+ * The tools for a second look, at most `max`: those his words and the sentence that said no are about, then the wide ones, then
+ * the rest. `fit` names the topic tools for exactly this that were not called yet (after a try only what the no itself names
+ * counts), `wide` the general ones that are there.
+ */
+export function offerAgain(all: readonly ToolSpec[], text: string, no: string, recent: readonly string[], o: { called: ReadonlySet<string>; tried: boolean; zoneKnown: boolean }, max = MAX_OFFERED_TOOLS): { tools: ToolSpec[]; fit: string[]; wide: string[] } {
+  const about = `${text}\n${no}`, here = new Set(all.map((s) => s.name));
+  const topical = TOPICS.flatMap((t) => t.tools), on = onTopic(about, recent, o.zoneKnown), named = o.tried ? onTopic(no, [], true) : on;
+  const fit = topical.filter((n) => here.has(n) && named.has(n) && !o.called.has(n));
+  const wide = WIDE.map(([names, what]) => ({ names: names.split(" and "), what })).filter((w) => w.names.every((n) => here.has(n)));
+  const first = [...new Set([...on, ...wide.flatMap((w) => w.names), ...offerTools(all, about, recent, max, o.zoneKnown).map((s) => s.name)])].filter((n) => here.has(n)).slice(0, max);
+  return { tools: all.filter((s) => first.includes(s.name)), fit, wide: wide.filter((w) => !w.names.some((n) => fit.includes(n))).map((w) => `${w.names.join(" and ")} (${w.what})`) };
 }

@@ -15,6 +15,7 @@ import type { MailSender, SendCaps } from "./mail/outbound.ts";
 import type { PhotonBroker } from "./mail/photon.ts";
 import { JobQueue } from "./jobs.ts";
 import { ModelGate, providerPolicies, type Candidate, type ProviderPolicy } from "./model-gate.ts";
+import { ModelTest } from "./model-test.ts";
 import { platformApi } from "./platform-api.ts";
 import { TenantStore, type TenantLimits } from "./tenant-store.ts";
 
@@ -44,6 +45,8 @@ export interface PlatformConfig {
   log?: (m: string) => void;
   /** The clock of the sign-in limits and sessions; tests freeze it so a rate-limit window edge cannot fall inside a run. */
   now?: () => number;
+  /** How the stress test of the models waits between two questions (tests do not). */
+  testSleep?: (ms: number) => Promise<unknown>;
   /** How public tools reach the web (tests pass a stub); default: fetchPublic through the server's egress proxy. */
   webFetch?: typeof fetch;
   /** Writes down voice notes (ADR-0170); also settable later as `platform.chat.speech`. */
@@ -78,13 +81,16 @@ export function createPlatform(c: PlatformConfig) {
   }) : undefined;
   const chat = new PlatformChat({ store, state, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
     ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
+  chat.memoryLimit = c.memoryLimit ?? 180 * 1024 * 1024;
+  const modelTest = c.accounts.attach((db) => new ModelTest({ db, accounts: c.accounts, gate, providers: c.providers ?? (() => undefined), zone: (account) => state.zone(account),
+    ...(c.now ? { now: c.now } : {}), ...(c.testSleep ? { sleep: c.testSleep } : {}), ...(c.log ? { log: c.log } : {}) }));
   const api = platformApi({
-    accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
+    accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: chat.memoryLimit, log: c.log ?? (() => {}),
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
     ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false),
     onAccountDeleted: (account) => hooks.accountDeleted?.(account),
     ...(mail ? { onEmail: (account: string, email: string) => { mail.store.ensureAddress(account, (c.now ?? Date.now)(), email.split("@")[0] ?? ""); } } : {}),
   });
-  return { store, state, jobs, control, gate, chat, api, hooks, mail, feedback };
+  return { store, state, jobs, control, gate, chat, modelTest, api, hooks, mail, feedback };
 }

@@ -9,6 +9,8 @@ to 0031 are `docs/decisions/0028-models-coding-self-edit.md`; Stage 4 (ADR-0086)
 Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 
 ## Models and routing
+- Stress test of its own models from a text, on both lines (ADR-0398, E-1840, `src/models/stress.ts`): free models only, answers checked by
+  arithmetic, never past half of a model's day on the public line. Live on keyless models: 22 models in 1 min 42 s.
 - Inside the free limits (ADR-0355, E-1360..E-1369, mocked with the refusals met live): loaded tool groups give way before a
   private request is refused for size; a reply cap (Groq's OTPM) is learned; a model that refuses for hours is asked once a day;
   unattended work leaves half of each small daily allowance to the owner; on the public line a model that refuses is left and the next answers.
@@ -424,6 +426,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   is switched on.
 - Live calls from iMessage (ADR-0320, `src/call/`, `IMPEX_CALLS`): "call me" gives a one-time link; the page cuts sentences out of the microphone, the hub treats them as messages of the same conversation (`onSpoken`), answers are spoken, and what was not heard or comes after hanging up is texted. Speech never approves anything. Voice notes on request or from now on, whole and never as a reply (ADR-0321, `voiceWish`, `src/voice/speak-long.ts`, E-1220, E-1221). Mocked tests and one real-Chromium run with real speech and a scripted model ([`omni/voice.md`](omni/voice.md)); no iPhone, no live model, not deployed.
 - Voice calls on the web app (ADR-0176, `src/public/call.ts`, `/api/call/{config,turn,speak}`, `web/call*.js`): talk to IMPEX and hear the answer; speech is found in the browser (voice activity detection, barge-in), one utterance at a time goes up as a 16 kHz WAV, written down by the same engine and terms checks as a voice note, answered in call style, spoken by the device's voice or the broker's free Cloudflare Aura (`/v1/speech/synthesize`, 40% share of Cloudflare's pool). Per-account 150 spoken turns and 300 spoken sentences a day. Mocked tests (`call-vad`, `voice-call`) and one headless-Chromium run with a fake microphone; not run against live Groq/Cloudflare (`npm run voice:smoke` does that). A phone call to the iMessage number is not possible at $0 (Photon: shared lines cannot take calls).
+- What both numbers can make, work out and look up (ADR-0400, E-1846..E-1859; most of it made live on keyless models on 2026-12-24, never on
+  the server): files (web page, CSV, calendar event, contact card, QR code, chart, PowerPoint), programs in a sealed box, pictures, GIF,
+  MP4 and MP3, places and driving times from OpenStreetMap, currencies, news, 17 kinds of links that open filled in, and on the public
+  line kept lists (`src/public/lists.ts`). One code for both lines in `src/tools/builtin/`; the public line has thin wrappers with its own limits.
+- "I can't" without a try goes back to the model once with the tools that fit, and "I ordered it" needs a deed (ADR-0399, E-1845; both lines).
 
 ## Setup and operations
 - Runtime settings (`data/settings.json`, autonomy switch in the window, ADR-0020 to 0026); `npm run doctor` checks the

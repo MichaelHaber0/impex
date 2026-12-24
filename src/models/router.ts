@@ -178,9 +178,9 @@ const FREE_REFUSED = "free tier refused (billing)";
 const freeRestMs = (n: number) => Math.min(DAY_MS, 3_600_000 * 2 ** (n - 1));
 const freeHoldKey = (provider: string) => `${provider}#free`;
 /** An allowance shared by all of a provider's free models (OpenRouter's "free-models-per-day"), kept across restarts. */
-const accountHoldKey = (provider: string) => `${provider}#account`;
+export const accountHoldKey = (provider: string) => `${provider}#account`;
 /** A model benched for failing in a row, kept across restarts. */
-const benchHoldKey = (model: string) => `${model}#bench`;
+export const benchHoldKey = (model: string) => `${model}#bench`;
 /** What a bench hold says, so a bench for hanging is known again after a restart. */
 const benchWhy = (kind: ErrorKind) => `benched after ${kind.toLowerCase().replace(/_/g, " ")}`;
 /** A wrong key is asked again after an hour (doubling, at most a day); a refused request after ten minutes (at most six hours). */

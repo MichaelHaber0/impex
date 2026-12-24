@@ -12,6 +12,7 @@ export const FILE_LIMITS = { perTurn: 3, totalBytes: 5 * 1024 * 1024, markdownCh
 export const MIME = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 } as const;
 
 /** A safe file name: letters, digits, space, dot, dash, underscore; no path; the given extension. */
@@ -22,7 +23,10 @@ export function safeName(raw: string, ext: "docx" | "xlsx"): string {
 
 export class TurnFiles {
   readonly files: TurnFile[] = [];
+  /** The text of the files the user sent with this message. */
+  readonly sent: readonly { name: string; text: string }[];
   private bytes = 0;
+  constructor(sent: readonly { name: string; text: string }[] = []) { this.sent = sent; }
   add(f: TurnFile): string {
     if (this.files.length >= FILE_LIMITS.perTurn) throw new Error(`At most ${FILE_LIMITS.perTurn} files per message.`);
     if (this.bytes + f.bytes.length > FILE_LIMITS.totalBytes) throw new Error("These files are too large to send in one message.");

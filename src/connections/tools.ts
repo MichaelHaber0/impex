@@ -8,7 +8,7 @@ import { discoverService } from "./discover.ts";
 import { findApi } from "./apis.ts";
 
 export const CONNECTIONS_GROUP = "connections";
-export const CONNECTIONS_DESCRIPTION = "Connect Google accounts and outside services with sign-in or private API setup";
+export const CONNECTIONS_DESCRIPTION = "connect Google accounts and outside services by sign-in or private API";
 export const CONNECTIONS_GRANTED = ["disconnect_service"] as const;
 
 export function describeConnection(c: ConnectionView): string {

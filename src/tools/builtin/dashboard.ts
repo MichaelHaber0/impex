@@ -17,7 +17,7 @@ import { exportMemory } from "../../memory/export.ts";
 import { costReport, formatCostReport, readUsage } from "../../models/cost-report.ts";
 
 export const DASHBOARD_GROUP = "dashboard";
-export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: settings, autonomy, setup status and fixes, logs, workflows, reconnecting a service, proposals, memory corrections";
+export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: autonomy, setup status and fixes, logs, workflows, reconnecting a service, proposals, memory corrections";
 export const DASHBOARD_GRANTED = ["settings_show", "setup_status", "log_tail", "proposals_show", "approvals_show", "vault_status", "memory_correct", "memory_confirm", "memory_export", "cost_report", "imessage_status"];
 
 /** The settings whose change widens what IMPEX may do alone, or where its data goes: always a consequential call. */

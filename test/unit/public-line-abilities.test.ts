@@ -435,6 +435,41 @@ test("repeating jobs: at the person's own clock time, words or work, moved with 
   assert.match((await s.say(alice, "every monday at 11 do another"))[0]!, /are the most/);
 });
 
+test("\"tell me when\": looks every day, is quiet until it is so, texts once and ends; when it cannot find out for three days it says so", async (t) => {
+  let found = "NO. It costs 699 dollars.";
+  const s = await setup(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: last } : /Do it now/.test(last) ? { text: found }
+    : { tools: [["schedule_job", { what: "Look up the price of the PS5 Pro", time: "09:00", repeat: "daily", only_if: "the PS5 Pro costs less than 500 dollars" }]] });
+  const a = await s.pair(alice);
+  s.platform.state.set(a, "zone", "America/New_York");
+  const looks = () => s.asked.filter((r) => /Do it now/.test(r.messages.at(-1)!.text)).length;
+  const day = async (n: number) => {
+    s.clock.ahead = Number(s.accounts.attach((db) => db.prepare("SELECT run_at r FROM jobs WHERE kind = 'routine' AND status = 'queued'").get()!.r)) - Date.now() + 1_000;
+    await until(() => looks() === n && !/finished, sending|step 1/.test(s.line.work.status(a) ?? ""), `look ${n}`);
+  };
+  assert.match((await s.say(alice, "tell me when the ps5 pro is under 500 dollars"))[0]!, /^Watching.* every day at 9:00 AM.*only when the PS5 Pro costs less than 500 dollars/);
+  assert.match(s.line.work.status(a)!, /only when the PS5 Pro costs less than 500 dollars/);
+  const quiet = s.texts(alice).length;
+  await day(1);
+  const order = s.asked.at(-1)!.messages.at(-1)!.text;
+  assert.match(order, /the PS5 Pro costs less than 500 dollars/);
+  assert.match(order, /begin your reply with YES/);
+  found = "UNKNOWN";
+  await day(2);
+  found = "The PS5 Pro costs 699 dollars, which is not under 500.";
+  await day(3);
+  assert.equal(s.texts(alice).length, quiet, "nothing to say, nothing said");
+  await day(4);
+  await until(() => s.texts(alice).length === quiet + 1, "said that it cannot find out");
+  assert.match(s.texts(alice).at(-1)!, /could not find out three times in a row/);
+  await day(5);
+  found = "YES\nThe PS5 Pro is 489 dollars today: https://example.com/ps5";
+  await day(6);
+  await until(() => s.texts(alice).some((x) => /^The PS5 Pro is 489 dollars/.test(x)), "the news");
+  assert.equal(s.texts(alice).length, quiet + 2);
+  assert.match(s.texts(alice).at(-1)!, /stopped watching/);
+  assert.equal(s.line.work.status(a), undefined, "it told what it was for and is over");
+});
+
 test("nextRun keeps the clock time over a daylight saving change and skips the weekend", () => {
   const at = (iso: string) => Date.parse(iso), z = "America/New_York";
   assert.equal(nextRun({ time: "08:00", repeat: "daily" }, z, at("2027-03-13T13:00:00Z")), at("2027-03-14T12:00:00Z")); // EST to EDT that night
@@ -490,6 +525,11 @@ test("help, status and chat backgrounds cost no model call; ordinary words do no
   const s = await setup(t, (_r, last) => ({ text: `chat: ${last}` }));
   await s.pair(alice);
   assert.match((await s.say(alice, "what can you do?"))[0]!, /Call me/); assert.match((await s.say(alice, "HELP"))[0]!, /Connect my iPhone/);
+  // The abilities of ADR-0400 are in the list, one line each, or nobody would ask for them.
+  const help = (await s.say(alice, "HELP"))[0]!;
+  for (const named of [/"Draw a /, /web page/, /calendar event/, /contact card/, /QR code/, /chart/, /small program/, /"Tell me when /, /"Pharmacy open late near /, /drive to /, /dollars in euros/]) assert.match(help, named);
+  assert.ok(help.split("\n").length <= 15, help);
+  for (const part of [/PowerPoint/, /GIF/, /news/i, /track my package/i, /Uber/]) assert.match(help, part);
   assert.match((await s.say(alice, "/background silver"))[0]!, /^Done/); assert.match((await s.say(alice, "/background nonsense"))[0]!, /Chat backgrounds/);
   assert.equal(s.asked.length, 0);
   assert.deepEqual(await s.say(alice, "call me Al"), ["chat: call me Al"]);
@@ -503,6 +543,14 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   assert.equal(unbackedClaims("I've started the research in the background.", none).length, 1);
   for (const honest of ["I can't set an alarm yet.", "Do you want me to set an alarm?", "Once the alarm is set you'll hear it.", "The text is long.", "I started with the research papers."]) assert.deepEqual(unbackedClaims(honest, none), [], honest);
   assert.deepEqual(unbackedClaims("Your alarm is set for 7 AM.", new Set(["iphone_do"])), []);
+  // A picture, a code or a calendar file that no tool made (E-1846).
+  for (const claim of ["Here's your cat picture! 🐱", "I've created the image for you.", "I made a QR code for your menu.", "Here is the calendar file for tomorrow.", "I just drew a dragon illustration.", "Here's your contact card for Joe."]) {
+    assert.deepEqual(unbackedClaims(claim, none), ["To be clear: no such file was made. Text “make it as a file” and I'll make it."], claim);
+  }
+  for (const honest of ["Here's the picture you sent: a red bike.", "Here is an image prompt you can use.", "Here are 3 logo ideas.", "I can't make a picture of real people.", "Here's your packing list.", "Here is the image description.", "I made the list shorter.", "Do you want a picture?"]) {
+    assert.deepEqual(unbackedClaims(honest, none), [], honest);
+  }
+  assert.deepEqual(unbackedClaims("Here's your cat picture!", new Set(["make_picture"])), []);
   const s = await setup(t, () => ({ text: "Your alarm is set for 7 AM." }));
   await s.pair(alice);
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);
