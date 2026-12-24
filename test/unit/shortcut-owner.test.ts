@@ -38,6 +38,10 @@ const MAKE = [
   // What it does first, then what it should be.
   "when my battery hits 20% turn on low power mode, can you make that automation for my iphone", "text my wife when I leave work, make that a shortcut",
   "every night at 10:30 remind me to lock the door, make that an iphone automation", "when my car bluetooth connects open spotify and set the volume to 40%, make that automation",
+  // Nobody but the phone knows when they get home or plug it in, so what should happen then is for an automation.
+  "when i leave work text my wife im on my way with the eta, make it automatic", "text my wife when I leave work", "every time I plug in my phone play my sleep playlist", "whenever I get home turn on wifi",
+  "please turn on do not disturb when I get to the office", "when I arrive at the gym, start my workout playlist", "when my battery hits 20% turn on low power mode", "automatically text my mom when I get home",
+  "as soon as I connect to my car open spotify", "log my mood when I get home, make it automatic",
   // Whom it texts and what it turns on are things of the phone.
   'make an automation that texts my boss "good morning" at 8am on weekdays', "make an automation that calls my mom every sunday at 5", "create an automation that plays my gym playlist at 6pm", "set up an automation that turns on do not disturb at 10pm",
 ];
@@ -55,6 +59,8 @@ const OTHER = [
   "set my phone alarm for 7 every morning", "have my phone wake me up every morning at 7", "I want my phone to ring at 7 every day",
   "make an automation that texts me when I get an email from the bank", "ask Siri what the weather is", "when a customer writes, answer within the hour, make that automation",
   "make an automation that opens a ticket when a customer writes", "build an automation that texts my leads every morning", "create an automation that sends my clients an invoice on the 1st", "make an automation that messages me the sales numbers at 6pm",
+  "when I get home remind me to call my wife", "remind me to text my mom when I leave work", "when I get home I'll call my wife", "text me when I get home", "when I leave work she calls my mom", "when I get home don't let me forget to text my boss",
+  "turn off my PC when I leave the house", "when I get to the office what should I say to my boss?", "text my wife that I'm on my way", "when I arrive at the airport how do I get to the city?", "make it automatic", "play my gym playlist",
   "¿cuál es el atajo de teclado para copiar?", "quel est le raccourci clavier pour copier", "faz um atalho de teclado para isso",
 ];
 

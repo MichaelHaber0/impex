@@ -210,7 +210,7 @@ function values(line: Line, fresh: Fresh, problems: Problems): Line[] {
 }
 
 /** How loud or how bright, in words. */
-const LEVELS: Record<string, string> = { max: "100", maximum: "100", full: "100", highest: "100", half: "50", low: "20", min: "0", minimum: "0", lowest: "0", mute: "0", muted: "0", silent: "0", off: "0", zero: "0" };
+const LEVELS: Record<string, string> = { max: "100", maximum: "100", full: "100", highest: "100", half: "50", low: "20", min: "0", minimum: "0", lowest: "0", mute: "0", muted: "0", silent: "0", off: "0", zero: "0", up: "80", high: "80", loud: "80", bright: "80", down: "20", quiet: "20", dim: "20" };
 /** "25 minutes", "50 percent" and "16 oz" as the bare number the action takes. */
 function amount(step: Step, k: Kind, wrong: (text: string) => void) {
   if (step.amount === undefined) return;

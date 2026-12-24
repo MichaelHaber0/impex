@@ -23,6 +23,10 @@ const shown = (value: Plist): string => {
   return string.replace(/\ufffc/g, () => names.shift()!);
 };
 
+test("the volume \"up\" and the light \"down\" are a number", () => {
+  assert.deepEqual(plan([{ do: "volume", amount: "up" }, { do: "brightness", amount: "down" }], { description: "Turns the volume up and the brightness down." }).steps.map((s) => s.amount), ["80", "20"]);
+});
+
 test("the song that is playing, by title and artist", () => {
   const p = plan([{ do: "current_song", save_as: "song" }, { do: "note", title: "Songs", text: "{now.date}: {song.title} by {song.artist}" }], { name: "Save This Song", description: "Adds the song that is playing to a note." });
   assert.equal(ids(p)[0], "getcurrentsong");

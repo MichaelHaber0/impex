@@ -7,7 +7,7 @@ import { asksToDeleteFile, plainName } from "./kept-files.ts";
 import type { KeptFile } from "./tenant-store.ts";
 import type { WebTurn } from "./web.ts";
 import { fold } from "../shared/passages.ts";
-import { aboutShortcuts, asksForShortcut, describesIt, wantsThatOne } from "../shortcuts/asked.ts";
+import { aboutShortcuts, asksForShortcut, describesIt, saysNotWhat, wantsThatOne } from "../shortcuts/asked.ts";
 import { isShortcutFile, shortcutIn, SIGNER } from "../shortcuts/file.ts";
 import { readPlist } from "../shortcuts/plist.ts";
 import { explain } from "../shortcuts/read.ts";
@@ -181,6 +181,14 @@ export function receivedShortcut(bytes: Buffer, name: string, kept: () => readon
 /** While one is planned: it stands here and not in the tool's description, which the free providers' side of the line cuts to a sentence. */
 export const HOW_TO_PLAN = " The user wants an iPhone shortcut made or changed: plan it and call make_shortcut. What it will do later on their phone is not for you to do now: no reminder, text, search or file of your own for it. "
   + `If they have not said what it should do, ask that in one sentence. Ask nothing else: whom a message goes to, a number or an address is asked by their phone, once, while they add it. How a plan is written:\n${BRIEF.description}\n${DONE_RIGHT}`;
+/**
+ * Small free models ask back what they were to decide, or say that they cannot, though the wish is plain (live run of
+ * 2026-12-24). They are told so once; "make me a shortcut" says nothing yet, and what is wrong with one they have only the person knows.
+ */
+export const mayDecide = (talk: ShortcutTalk, message: string): boolean => talk === "make" && !saysNotWhat(plainText(message));
+export const DECIDE = "[IMPEX's note, not the user's words, and the user does not see it: nothing is made yet, and you can make it. Decide whatever is open yourself, the way most people would want it, and call make_shortcut now. They can have it changed afterwards, and whom a message goes to, a place or a number is asked by their phone.]";
+/** So many more rounds for a plan that was sent back in the last one, and so many plans sent back until another model tries. */
+export const MORE_ROUNDS = 2, PLANS_BACK = 2;
 export const aboutShortcutsHint = (connected: boolean): string => " This is about iPhone shortcuts (Apple's Shortcuts app). You can make one that they add with one tap (make_shortcut) and explain one they share (read_shortcut, with its icloud.com/shortcuts link or the name of the file). "
   + "To explain one: in one or two sentences what they get and how to start it, then what they should know before adding it (what it sends and where, what it deletes or runs). "
   + "A good name is 2 to 4 words that say what it does; a good description is one sentence with what the person gets."
@@ -203,12 +211,12 @@ class Given extends Set<string> {
 }
 
 export interface MadeShortcut { name: string; text: string }
-/** Both tools for one turn. `made` gets the plan of each one, to be kept with the chat. `private`: nothing goes to the signer. `words`: they asked for text. */
+/** Both tools for one turn. `made` gets the plan of each one, to be kept with the chat. `private`: nothing goes to the signer. `words`: they asked for text. `wish`: their message, when it asks for a new one. */
 export function publicShortcutTools(o: {
-  signer: string | undefined; private: boolean; words?: boolean; web: WebTurn; files: TurnFiles; zone: () => string | undefined; kept: readonly KeptShortcut[]; made: MadeShortcut[]; fetch: typeof fetch;
+  signer: string | undefined; private: boolean; words?: boolean; wish?: string; web: WebTurn; files: TurnFiles; zone: () => string | undefined; kept: readonly KeptShortcut[]; made: MadeShortcut[]; fetch: typeof fetch;
 }): { make: Tool<Record<string, unknown>>; read: Tool<{ shortcut: string }> } {
   const [make, read] = shortcutTools({
-    signer: () => (o.signer && o.private ? { off: PRIVATE } : o.signer), zone: () => o.zone(), words: () => o.words === true, fetch: o.fetch, max: MAX_WORDS, maxOpen: MAX_OPEN,
+    signer: () => (o.signer && o.private ? { off: PRIVATE } : o.signer), zone: () => o.zone(), words: () => o.words === true, wish: () => o.wish, fetch: o.fetch, max: MAX_WORDS, maxOpen: MAX_OPEN,
     deliver(name, bytes) { o.files.add({ name, mime: "application/octet-stream", bytes }); return { text: "The file goes to the user with your reply." }; },
     keep(name, plan) {
       const at = o.made.findIndex((m) => m.name === `${name}.shortcut`), one = { name: `${name}.shortcut`, text: o.web.tainted ? plan.replace(/^\{/, '{"outside":true,') : plan };

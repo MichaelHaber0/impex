@@ -27,7 +27,7 @@ import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, 
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { hasOwnShortcut, notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
-import { aboutShortcutsHint, HANDED_ONE, HOW_TO_PLAN, isShortcutName, keptShortcuts, planNote, planShown, publicShortcutTools, receivedShortcut, shortcutTalk, toBeDeleted, wantsWords, type KeptShortcut, type MadeShortcut } from "./shortcuts.ts";
+import { aboutShortcutsHint, DECIDE, HANDED_ONE, HOW_TO_PLAN, isShortcutName, keptShortcuts, mayDecide, MORE_ROUNDS, planNote, PLANS_BACK, planShown, publicShortcutTools, receivedShortcut, shortcutTalk, toBeDeleted, wantsWords, type KeptShortcut, type MadeShortcut } from "./shortcuts.ts";
 import { splitCallReply } from "../call/words.ts";
 import { publicFetch, urlsIn, webTools, WebTurn } from "./web.ts";
 import { weatherTool, type Forecasts } from "./weather.ts";
@@ -205,7 +205,7 @@ export class PlatformChat {
   }
 
   private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot,
-    cut: { making: boolean; private: boolean; words: boolean; kept: readonly KeptShortcut[]; hidden: ReadonlySet<string>; made: MadeShortcut[] }) {
+    cut: { making: boolean; private: boolean; words: boolean; wish?: string; kept: readonly KeptShortcut[]; hidden: ReadonlySet<string>; made: MadeShortcut[] }) {
     const clock = this.now, state = this.state; // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
@@ -247,7 +247,7 @@ export class PlatformChat {
       declare({ tool: f.document, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_document }),
       declare({ tool: f.spreadsheet, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_spreadsheet }),
     ];
-    const s = publicShortcutTools({ signer: this.signer, private: cut.private, words: cut.words, web, files, zone: () => state?.zone(t.account), kept: cut.kept, made: cut.made, fetch: this.fetch });
+    const s = publicShortcutTools({ signer: this.signer, private: cut.private, words: cut.words, ...(cut.wish === undefined ? {} : { wish: cut.wish }), web, files, zone: () => state?.zone(t.account), kept: cut.kept, made: cut.made, fetch: this.fetch });
     abilities.push(
       declare({ tool: s.make, permissions: ["turn.files", "net.public.read", "shortcut.sign"], cost: "$0", perDay: ALLOWANCES.make_shortcut, concurrent: 3 }),
       declare({ tool: s.read, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.read_shortcut, concurrent: 3 }),
@@ -557,7 +557,7 @@ export class PlatformChat {
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
         [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot,
-        { making, private: privateRequest, words: wantsWords(cut, text, history), kept: cuts, hidden, made });
+        { making, private: privateRequest, words: wantsWords(cut, text, history), ...(cut === "make" ? { wish: text } : {}), kept: cuts, hidden, made });
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account);
       const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
@@ -587,6 +587,8 @@ export class PlatformChat {
       let written = "", goOns = 0, unfinished = false; // the parts so far of an answer longer than one call may write (E-1621)
       const cards = new Map<string, string>(); // a tool's own words for the person, by the name of what it made
       let planning = making; // how a shortcut is planned is as long as all other instructions together: only for who plans one
+      let askedBack = "", more = 0; // the first answer of a model that was then told to decide itself; rounds given beyond the last
+      const sentBack = new Map<string, number>(); // plans of a shortcut that came back, by the model that wrote them
       const wants = o.voice || making ? undefined : bg ? (bg.files === false ? undefined : fileWish(bg.said)) : asksForFile(text); // the file IMPEX makes itself when no tool did (E-1626)
       const madeNone = () => (files.files.length ? undefined : wants);
       const long = !bg && !o.voice && !making && wantsLongText(text); // it takes a free model longer than an answer does (E-1628)
@@ -610,8 +612,11 @@ export class PlatformChat {
         const guide = !offered.length ? "" : planning ? HOW_TO_PLAN : cut ? aboutShortcutsHint(connected) : "";
         const estTokens = Math.ceil((system.length + guide.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
-        const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
-        let choice = ask(toolsOn && !closing);
+        const ask = (needsTools: boolean, exclude: ReadonlySet<string> = failedProviders) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}), ...(planning ? { hard: true } : {}) });
+        // A model whose plans keep coming back lets another one try, if there is one.
+        const stuck = closing ? [] : [...sentBack].filter(([, n]) => n >= PLANS_BACK).map(([m]) => m);
+        let choice = stuck.length ? ask(true, new Set([...failedProviders, ...stuck])) : ask(toolsOn && !closing);
+        if (!choice.ok && stuck.length) choice = ask(toolsOn && !closing);
         // Every model that takes tool calls is resting (pools used up, 429s, failures): answer in plain text from one that
         // does not, when nothing has been done with tools yet and no picture needs a model that sees it. A background step
         // waits instead: research written from a model's memory is not research.
@@ -631,7 +636,7 @@ export class PlatformChat {
             continue;
           }
         }
-        if (!choice.ok && !bg && (done() || whatIsUnsure(steps).size || files.files.length || cards.size || written)) break; // something was done or may have been: that is said below, not "try again later"
+        if (!choice.ok && !bg && (done() || whatIsUnsure(steps).size || files.files.length || cards.size || written || askedBack)) break; // something was done or may have been: that is said below, not "try again later"
         if (!choice.ok) return refuse(failed && choice.reason === "no-free-model" ? "no-answer" : choice.reason, choice.retryAt);
         // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
         // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it.
@@ -718,6 +723,14 @@ export class PlatformChat {
               continue;
             }
           }
+          if (reply && toolsOn && !askedBack && !plainOnly && mayDecide(cut, text) && !steps.some((x) => x.call.name === "make_shortcut")) {
+            askedBack = reply;
+            messages.push({ role: "assistant", text: reply }, { role: "user", text: DECIDE });
+            reply = "";
+            round--;
+            continue;
+          }
+          if (reply && askedBack && !steps.length) reply = askedBack; // told once and no plan came: they read what it said to them, not what it says to the note
           if (reply || written) break;
           failed = true;
           failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`); // it said nothing: that is no answer, another model is asked
@@ -743,6 +756,11 @@ export class PlatformChat {
           const given = web.clip(out.text, OUTPUT_CHARS[call.name] ?? 4000);
           steps.push({ call, text: given, failed: out.isError, ...(out.unknown ? { unknown: true } : {}) });
           messages.push({ role: "tool", toolCallId: call.id, text: given, ...(out.isError ? { isError: true } : {}) });
+          if (call.name === "make_shortcut" && out.isError) {
+            const by = `${choice.candidate.provider}/${choice.candidate.model}`;
+            sentBack.set(by, (sentBack.get(by) ?? 0) + 1);
+            if (round >= ROUNDS - 1 && more < MORE_ROUNDS) { more++; round--; }
+          }
         }
         if (forgot.lines.length && onlyForgets(text)) break; // its own sentence is the whole answer
       }
@@ -752,6 +770,7 @@ export class PlatformChat {
       const wrote = Boolean(reply); // a model did: only its words can be the text of a file (E-1786)
       const forgets = forgot.lines.join("\n");
       if (forgets && !reply && onlyForgets(text)) reply = forgets;
+      if (!reply && !files.files.length && !cards.size) reply = askedBack;
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (!reply && cards.size) reply = "Here are the words for your shortcut.";
       if (bg && !reply) return { reply: "", limited: "no-answer" };

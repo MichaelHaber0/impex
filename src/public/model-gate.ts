@@ -156,12 +156,13 @@ export class ModelGate {
   /**
    * `exclude` holds providers and `provider/model` pairs not to try again in this turn. Candidates of the same tier are
    * tried least-used first (rotation, ADR-0175), so no single model or provider pool is emptied while others sit idle.
+   * `hard`: the strong tier goes first however short the text is (a shortcut is planned in one call, ADR-0384).
    */
-  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean }): Choice {
+  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean; hard?: boolean }): Choice {
     const s = this.settings();
     if (s.inferenceOff) return { ok: false, reason: "off", message: limitText("off", { now: this.now() }) };
     const now = this.now();
-    const want = complexity(req.text);
+    const want = req.hard ? "complex" : complexity(req.text);
     const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
       && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now && !req.exclude?.has(c.provider) && !req.exclude?.has(`${c.provider}/${c.model}`)
       && (this.cool.get(`${c.provider}/${c.model}`) ?? 0) <= now);

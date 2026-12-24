@@ -124,7 +124,7 @@ test("while one is made, nothing is on offer that would do now what the shortcut
   const s = await line(t, () => ({ text: "What should it say?" }));
   await s.pair(alice);
   await s.say(alice, "Make me a shortcut that texts my wife when I leave work and tells me the weather every morning");
-  const req = s.asked.at(-1)!;
+  const req = s.asked[0]!;
   assert.deepEqual(names(req).sort(), ["make_shortcut", "read_page", "read_shortcut", "set_timezone", "web_search"]);
   // The broker of the public service takes 2,000 characters for a tool and 12,000 for the instructions, and its Groq side keeps
   // one sentence of a tool: how a shortcut is planned stands in the instructions, which nobody cuts.
@@ -192,6 +192,16 @@ test("whoever asks for the words to paste gets those, also when the model forget
   assert.deepEqual([got().file, s.signed.length], [false, 0], "they got the words before, so they get them changed");
   await s.say(alice, "now make me a shortcut that splits the bill");
   assert.deepEqual([got().file, s.signed.length], [true, 1]);
+});
+
+test("a model that asks for words nobody wanted, or leaves the arrival time out, still ends with the right file", async (t) => {
+  const go = { name: "On My Way", description: "Texts your wife when you leave work.", start: "leave work", give: "words" };
+  const s = await line(t, (r) => (!afterTool(r) ? { tools: [["make_shortcut", { ...go, steps: [{ do: "message", to: "wife", text: "On my way!" }] }]] }
+    : r.messages.at(-1)!.isError ? { tools: [["make_shortcut", { ...go, steps: [{ do: "travel_time", to: "home", save_as: "time" }, { do: "message", to: "wife", text: "On my way, home in {time}" }] }]] } : { text: "Here." }));
+  await s.pair(alice);
+  await s.say(alice, "when i leave work text my wife im on my way with the eta, make it automatic");
+  assert.equal(s.asked.length, 3);
+  assert.ok(kindsOf(s.made()[0]!.file).includes("gettraveltime"));
 });
 
 test("a plan with a mistake is put right by the model, one made again replaces the first, and two of them both arrive", async (t) => {
@@ -288,6 +298,90 @@ test("an address put together after outside text was read does not go into a sho
 });
 
 // ---- Changing it later ----
+
+// ---- A small free model that does not get there at once ----
+
+const NOTE = "[IMPEX's note";
+const said = (r: AdapterRequest) => r.messages.at(-1)!.text;
+
+test("a model that asks back or says it cannot, though the wish is plain, is told once to decide for itself", async (t) => {
+  for (const words of ["I can do that, I just need one detail first: how do you want to split it? By person, or by what everyone had?", "I can't set that up myself, unfortunately: I don't have access to your phone. Open the Shortcuts app and tap +."]) {
+    const s = await line(t, (r) => (afterTool(r) ? { text: "Here you go." } : said(r).startsWith(NOTE) ? { tools: [["make_shortcut", BILL]] } : { text: words }));
+    await s.pair(alice);
+    await s.say(alice, "make me a shortcut that splits the bill");
+    assert.deepEqual(out(s).slice(1), ["<Split the Bill.shortcut>"], words);
+    assert.match(out(s)[0]!, /^Here you go\./);
+    assert.equal(s.asked.length, 3);
+    assert.equal(s.asked[1]!.messages.at(-2)!.text, words, "it sees what it had said");
+    assert.match(said(s.asked[1]!), /decide/i);
+  }
+});
+
+test("told once and no more: the person then reads the first answer, also when no model is left", async (t) => {
+  const question = "Sure! Do you want to split it evenly?";
+  const s = await line(t, (r) => ({ text: said(r).startsWith(NOTE) ? "You are right, I will decide that myself." : question }));
+  await s.pair(alice);
+  await s.say(alice, "make me a shortcut that splits the bill");
+  assert.deepEqual([out(s), s.asked.length], [[question], 2]);
+  const gone = await line(t, (r) => { if (said(r).startsWith(NOTE)) throw Object.assign(new Error("busy"), { status: 500 }); return { text: question }; });
+  await gone.pair(alice);
+  await gone.say(alice, "make me a shortcut that splits the bill");
+  assert.deepEqual(out(gone), [question]);
+});
+
+test("a question is right when nobody said what the shortcut is for, and about one that was made", async (t) => {
+  const s = await line(t, plans(BILL, "What should it do?"));
+  let quiet = true;
+  const q = await line(t, (r) => (quiet ? { text: "What should it do?" } : afterTool(r) ? { text: "Here." } : { tools: [["make_shortcut", BILL]] }));
+  await q.pair(alice);
+  for (const wish of ["make me a shortcut", "can you make iPhone shortcuts?", "I want a cool new shortcut for my iPhone please", "hazme un atajo"]) {
+    const before = q.asked.length;
+    await q.say(alice, wish);
+    assert.equal(q.asked.length, before + 1, wish);
+  }
+  quiet = false;
+  await q.say(alice, "make me a shortcut that splits the bill");
+  quiet = true;
+  const before = q.asked.length;
+  await q.say(alice, "make it better");
+  assert.equal(q.asked.length, before + 1, "what is wrong with one they have, only they can say");
+  void s;
+});
+
+test("a plan sent back in the last round may be put right in one more, twice at most", async (t) => {
+  for (const [bad, arrives] of [[7, true], [8, false]] as const) {
+    let n = 0;
+    const s = await line(t, (r) => (!r.tools?.length ? { text: "I couldn't get it right this time." } : afterTool(r) && !r.messages.at(-1)!.isError ? { text: "Here." } : { tools: [["make_shortcut", n++ < bad ? { ...BILL, description: "", name: `Split the Bill ${n}` } : BILL]] }));
+    await s.pair(alice);
+    await s.say(alice, "make me a shortcut that splits the bill");
+    assert.equal(s.made().length, arrives ? 1 : 0, `${bad} wrong plans`);
+    assert.equal(n, 8);
+  }
+});
+
+const free = (model: string, tier: "strong" | "efficient") => ({ provider: "groq", model, price: { input: 0, output: 0 }, tier, context: 128_000, tools: true });
+test("the strongest free model plans, and one whose plan came back twice lets another try", async (t) => {
+  const asked: string[] = [];
+  const s = await line(t, (r) => {
+    asked.push(r.model.id);
+    return afterTool(r) && !r.messages.at(-1)!.isError ? { text: "Here." } : { tools: [["make_shortcut", r.model.id === "big" ? { ...BILL, description: "" } : BILL]] };
+  }, { candidates: [free("small", "efficient"), free("big", "strong")] });
+  await s.pair(alice);
+  await s.say(alice, "make me a shortcut that splits the bill");
+  assert.deepEqual(asked.slice(0, 3), ["big", "big", "small"]);
+  assert.equal(s.made().length, 1);
+  asked.length = 0;
+  await s.say(alice, "what is the capital of Peru?");
+  assert.equal(asked[0], "small", "an ordinary message goes where it always went");
+});
+
+test("a model that is alone goes on after two plans that came back", async (t) => {
+  let n = 0;
+  const s = await line(t, (r) => (afterTool(r) && !r.messages.at(-1)!.isError ? { text: "Here." } : { tools: [["make_shortcut", n++ < 3 ? { ...BILL, description: "" } : BILL]] }));
+  await s.pair(alice);
+  await s.say(alice, "make me a shortcut that splits the bill");
+  assert.equal(s.made().length, 1);
+});
 
 test("\"make it 4 people\" changes the shortcut of the message before: the model sees its plan, the person gets the new file", async (t) => {
   const four = { ...BILL, steps: BILL.steps.map((x) => (x.save_as === "people" ? { ...x, value: "4" } : x)) };

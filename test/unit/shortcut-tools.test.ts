@@ -48,6 +48,25 @@ function line(o: { sign?: () => Response; change?: (p: { [key: string]: Plist })
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
 const actions = (file: Buffer) => (readPlist(shortcutIn(file)) as { WFWorkflowActions: { WFWorkflowActionIdentifier: string }[] }).WFWorkflowActions.map((a) => a.WFWorkflowActionIdentifier.split(".").at(-1));
 
+test("where the line knows what they asked, a model that says \"words\" by itself does not take their file away", async () => {
+  const known = line({ line: { words: () => false } }), unknown = line();
+  await known.make({ ...BILL, give: "words" });
+  await unknown.make({ ...BILL, give: "words" });
+  assert.deepEqual([known.given.length, unknown.given.length], [1, 0]);
+});
+
+test("an arrival time they asked for may not be left out; it is said once", async () => {
+  const plan = { name: "On My Way", description: "Texts your wife that you are on your way.", steps: [{ do: "message", to: "wife", text: "On my way!" }] };
+  const l = line({ line: { wish: () => "when i leave work text my wife im on my way with the eta" } });
+  const first = await l.make(plan);
+  assert.ok(first.isError);
+  assert.match(first.text, /travel_time/);
+  assert.equal((await l.make(plan)).isError ?? false, false);
+  const good = line({ line: { wish: () => "text my wife my eta" } });
+  assert.equal((await good.make({ ...plan, steps: [{ do: "travel_time", to: "home", save_as: "time" }, { do: "message", to: "wife", text: "Home in {time}" }] })).isError ?? false, false);
+  assert.equal((await line({ line: { wish: () => "text my wife from the beta app" } }).make(plan)).isError ?? false, false);
+});
+
 test("a plan comes back as a signed file under its own name, with the lines the person needs", async () => {
   const { make, given, asked } = line();
   const r = await make(BILL);

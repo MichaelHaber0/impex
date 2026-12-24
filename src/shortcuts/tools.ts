@@ -27,6 +27,8 @@ export interface ShortcutLine {
   zone(now: number): string | undefined;
   /** The person asked for the text to paste into Apple's builder, where the line knows what they asked: then `give` is not needed. */
   words?(): boolean;
+  /** What the person wrote, when a new shortcut is wanted and the line knows it: a plan may not leave out what it names. */
+  wish?(): string | undefined;
   /** Hands the file over and says where it is, for the model. */
   deliver(name: string, bytes: Buffer): Promise<Delivered> | Delivered;
   /** Told of every finished shortcut, with its plan as a call of make_shortcut holds it, so that it can be changed later. */
@@ -133,6 +135,8 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
   const web = (ctx: { fetch: typeof globalThis.fetch }) => line.fetch ?? ctx.fetch;
   /** What was made lately, by its plan and the conversation. */
   const done = new Map<string, { at: number; out: ToolOutput }>();
+  /** Told once: what the wish names may also be meant otherwise. */
+  let missed = false;
   /** Addresses asked before outside text was read: asking them again tells nobody anything new. */
   const asked = new Set<string>();
   const carriesOut = (steps: { url?: string }[], known: ReadonlySet<string>) => addresses(steps).find(({ written, bare }) => !asked.has(written) && !known.has(written) && mayCarryOut(bare, known))?.written;
@@ -154,7 +158,11 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
     async run(input, ctx) {
       const draft = draftOf(input);
       const plan = readPlan(draft);
-      const wordsAsked = line.words?.() || WORDS_ONLY.test(String(draft.give ?? ""));
+      const wordsAsked = line.words ? line.words() : WORDS_ONLY.test(String(draft.give ?? ""));
+      if (!missed && /\beta\b|\b(?:arrival|travel) time\b/i.test(line.wish?.() ?? "") && !plan.steps.some((s) => ["travel_time", "directions"].includes(s.do))) {
+        missed = true;
+        throw new NotAttempted('Nothing was made yet. The user also wants the time until they are there: add {"do":"travel_time","to":"home","save_as":"time"} before it is used, write {time} in the text, and call this again with the whole plan.');
+      }
       // Small models call it once more with the same plan, sometimes until the turn is over.
       const same = JSON.stringify([ctx.sessionId ?? "", wordsAsked, plan.name, plan.description, plan.start, plan.steps]);
       for (const [k, { at }] of done) if (ctx.now() - at > SAME_MS || done.size > 50) done.delete(k);
