@@ -297,6 +297,7 @@ textarea::placeholder, input::placeholder { color: var(--faint) !important; }
 .composer .composer-tools #attach:has(.attach-count:not([hidden])), .composer.is-drop #attach { color: var(--ui-red) !important; border-color: var(--ui-red-line) !important; }
 .composer .composer-tools #autonomy { min-width: 0; max-width: 112px; height: 32px !important; padding: 0 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .composer #autonomy:not([hidden]) { display: block !important; }
+.composer .composer-tools #autonomy.is-open { max-width: none; } /* the safeword: until when must be readable */
 .composer .composer-tools #autonomy.is-full { color: var(--accent) !important; border-color: var(--accent-border) !important; background: #261b16 !important; }
 .composer .composer-tools #autonomy.is-full:hover { color: #ff8854 !important; border-color: var(--accent) !important; }
 .composer .composer-tools .mic:not([hidden]) { display: inline-grid !important; width: 40px; }
@@ -323,7 +324,7 @@ body.is-busy .composer .composer-tools .send { color: var(--ui-red) !important; 
 .jump .icon-btn:hover { color: var(--ui-red) !important; border-color: var(--ui-red-line) !important; }
 
 @container composer (max-width: 408px) {
-  .composer-tools .attach .tool-label { display: none; }
+  .composer-tools :is(.attach, #autonomy) .tool-label { display: none; }
   .attach-count { position: absolute !important; inset: 2px 1px auto auto; min-width: 12px; height: 12px; font-size: 8px; }
 }
 @container composer (max-width: 300px) {

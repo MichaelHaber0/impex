@@ -20,12 +20,12 @@ const TOKEN = "w".repeat(32);
 const here = { skip: findChrome() ? false : "no Chrome or Edge here", timeout: 120_000 };
 const call = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
 
-/** The window, open on an IMPEX that knows the word. `stored`: everything the page ever wrote into the browser's storage. */
-async function open(t: TestContext, gemini: FakeStep[]) {
+/** The window, open on an IMPEX that knows the word, unless `fresh`. The page's `__stored`: all it ever wrote into the browser's storage. */
+async function open(t: TestContext, gemini: FakeStep[], fresh = false) {
   const { app } = testApp({ gemini });
   app.tools.add([{ name: "delete_file", description: "delete_file", risk: "consequential", input: z.object({ file: z.string() }).strict(), run: async () => "gone" }]);
-  for (let i = 0; i < 2; i++) app.safeword.hear(i ? WORD : `set my safeword to ${WORD}`, "window").act?.();
-  assert.ok(app.safeword.isSet());
+  if (!fresh) for (let i = 0; i < 2; i++) app.safeword.hear(i ? WORD : `set my safeword to ${WORD}`, "window").act?.();
+  assert.equal(app.safeword.isSet(), !fresh);
   const srv = await startHttpServer(app, { token: TOKEN, port: 0 });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-page-"));
   const child = spawn(findChrome()!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--window-size=1280,860",
@@ -62,8 +62,14 @@ async function open(t: TestContext, gemini: FakeStep[]) {
     await c.send("Input.insertText", { text });
     for (const kind of ["keyDown", "keyUp"]) await c.send("Input.dispatchKeyEvent", { type: kind, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(kind === "keyDown" ? { text: "\r" } : {}) });
   };
+  /** Whether all of a label is readable when the window is this wide. */
+  const fits = async (selector: string, width: number) => {
+    await c.send("Emulation.setDeviceMetricsOverride", { width, height: 860, deviceScaleFactor: 1, mobile: false });
+    await wait(400); // the side bar slides away
+    return await see<boolean>(`(() => { const e = document.querySelector(${JSON.stringify(selector)}), r = e.getBoundingClientRect(); return e.scrollWidth <= e.clientWidth && r.width > 0 && r.right <= innerWidth && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== null; })()`);
+  };
   const page = () => see<string>("document.documentElement.outerHTML + '\\n' + window.__stored.join('\\n') + '\\n' + JSON.stringify(localStorage)");
-  return { app, see, until, type, page };
+  return { app, see, until, type, fits, page };
 }
 
 test("in the main chat: his message loses the word, the answer comes, and the header says until when it is open", here, async (t) => {
@@ -73,17 +79,33 @@ test("in the main chat: his message loses the word, the answer comes, and the he
   assert.match(await x.see("document.querySelector('.msg.me .bubble').innerText"), /^what is 2\+2\?/);
   assert.match(await x.see("document.querySelector('.msg.it .notice').innerText"), /^Full access is open until \d+:\d\d/);
   await x.until("/^Safeword until \\d+:\\d\\d/.test(document.querySelector('#autonomy').textContent)");
+  assert.equal(await x.see("document.querySelector('#toasts').innerText"), "", "the answer says it already, and a toast would cover the send button");
+  assert.deepEqual([await x.fits("#autonomy", 390), await x.fits("#autonomy", 1280)], [true, true], "until when it is open is what he needs to read");
   assert.doesNotMatch(await x.page(), secret);
   await x.type("#box", "close full access");
-  await x.until("[...document.querySelectorAll('.msg.it')].at(-1).innerText.includes('Full access is closed.')");
+  await x.until("[...document.querySelectorAll('.msg.it')].at(-1).innerText.includes('Full access is closed on this PC.')");
   assert.match(await x.see("[...document.querySelectorAll('.msg.me .bubble')].at(-1).innerText"), /^close full access/, "a command without the word stays readable");
   await x.until("!/Safeword/.test(document.querySelector('#autonomy').textContent)");
 });
 
-test("the word alone: dots in its place, the answer below it, and no conversation", here, async (t) => {
+test("setting it: the answers stand there at once, so that a quick second message is not taken for Stop", here, async (t) => {
+  const x = await open(t, [], true);
+  await x.type("#box", "set my safeword");
+  await x.until("document.querySelector('#msgs').innerText.includes('Send me the word')");
+  await x.type("#box", WORD);
+  await x.until("document.querySelector('#msgs').innerText.includes('Got it.')");
+  await x.type("#box", WORD);
+  await x.until("document.querySelector('#msgs').innerText.includes('Your safeword is set')");
+  assert.ok(x.app.safeword.isSet());
+  assert.equal(await x.see("document.querySelector('#box').value"), "");
+  assert.doesNotMatch(await x.page(), secret);
+});
+
+test("the word alone: dots in its place, the answer below it, once, and no conversation", here, async (t) => {
   const x = await open(t, []);
   await x.type("#box", WORD);
   await x.until("[...document.querySelectorAll('.msg.it')].some((m) => m.innerText.includes('Full access is open until'))");
+  assert.equal(await x.see("document.querySelector('#toasts').innerText"), "", "it does not say the same thing in two places");
   assert.match(await x.see("document.querySelector('.msg.me .bubble').innerText"), /^•+/);
   assert.equal(await x.see("localStorage.getItem('impex.session')"), null);
   assert.doesNotMatch(await x.page(), secret);

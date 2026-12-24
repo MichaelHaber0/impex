@@ -273,7 +273,11 @@ export function createSafeword(o: SafewordOptions): Safeword {
     // "Set my safeword to <the one he has>": the word was taken out, and what is left names none.
     if (c.kind === "set" && said && !c.word) return `That is the safeword you have now. ${openLine()} To choose another one, say "change my safeword".`;
     switch (c.kind) {
-      case "close": return close(place) ? `Full access is closed${here}.` : `Full access is not open${here}.`;
+      case "close":
+        if (close(place)) return `Full access is closed${here}.`;
+        if (o.home) return `Full access is not open${here}.`;
+        tell(closers); // nothing is open on the server, but the window of his PC may have it
+        return "Full access is closed.";
       case "access":
         if (until() === undefined && jobs.size) return `Only a job you sent from your phone has full access${here} right now. "Close full access" ends it.`;
         return until() !== undefined ? openLine() : have ? `Full access is closed${here}. Say your safeword to open it.` : `Full access is closed. ${NONE}`;

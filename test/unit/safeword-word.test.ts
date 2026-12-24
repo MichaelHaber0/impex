@@ -80,14 +80,17 @@ test("looking costs a slow hash only where length, spaces, digit and the four bi
 });
 
 test("a huge paste is looked through within a fixed budget, and the word at its start or end is found", () => {
-  const filler = Array.from({ length: 9_000 }, (_, i) => `word${(i * 7919) % 9973}`).join(" ");
+  const filler = Array.from({ length: 9_000 }, (_, i) => `code${100_000 + ((i * 7919) % 9973)}`).join(" "); // each has the word's shape
   for (const text of [`Blue7Canoe! ${filler}`, `${filler} Blue7Canoe!`]) {
     const f = createFinder();
     const got = f.takeOut(text, word);
     assert.equal(got.said, true);
     assert.equal(got.text.length, filler.length);
-    assert.ok(f.slowHashes() <= 24, `${f.slowHashes()} slow hashes`);
+    assert.equal(f.slowHashes(), 1);
   }
+  const f = createFinder();
+  assert.equal(f.takeOut(filler, word).text, filler);
+  assert.equal(f.slowHashes(), 16, "about 560 of them would cost half a minute");
 });
 
 test("a list of guesses in one message opens nothing, though the word is taken out of it", () => {

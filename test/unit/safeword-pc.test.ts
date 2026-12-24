@@ -54,7 +54,9 @@ async function computer(t: TestContext, steps: FakeStep[]) {
 
 /** His phone, with the server behind it, and the word both computers know. */
 async function phone(t: TestContext, pc: Awaited<ReturnType<typeof computer>>, steps: (string | FakeStep)[]) {
+  process.env.IMPEX_PUBLIC_URL = "https://impex.example"; // how IMPEX knows that it is the server
   const x = line(t, steps, pc.tunnel);
+  delete process.env.IMPEX_PUBLIC_URL;
   const texts = () => x.sent.map((s) => s.content.text ?? "");
   const send = async (words: string) => { x.ingest({ type: "text", text: words }); await x.channel.kick(); };
   const say = async (words: string) => { const from = x.sent.length; await send(words); await x.channel.idle(); await wait(20); return texts().slice(from); };
@@ -118,6 +120,16 @@ test("\"close full access\" on the phone ends it on the PC too, in the middle of
   assert.deepEqual(pc.ran, ["slow"], "the next step asks again");
   const [q] = await pc.questions();
   await pc.post("/v1/approvals", { id: q.id, approve: false });
+});
+
+test("\"close full access\" on the phone also ends what he opened in the window of his PC", async (t) => {
+  const pc = await computer(t, []);
+  const his = await phone(t, pc, []);
+  await pc.post("/v1/messages", { text: WORD });
+  assert.ok(pc.app.safeword.access.until());
+  assert.equal(his.app.safeword.access.until(), undefined, "each computer opens its own");
+  assert.deepEqual(await his.say("close full access"), ["Full access is closed."]);
+  await until(() => pc.app.safeword.access.until() === undefined);
 });
 
 test("the PC takes no proof that is not good, and its API can close full access but never open it", async (t) => {

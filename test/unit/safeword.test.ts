@@ -164,6 +164,7 @@ test("on disk there is a fingerprint, readable by him alone, with no backup copy
   x.say("safeword: Blue8Canoe!");
   x.say("change my safeword");
   x.say("Green5Lantern");
+  assert.match(x.say("Green5Lantern").answer!, /^Your safeword is set\./);
   const file = path.join(x.dir, "safeword.json");
   if (process.platform !== "win32") for (const f of x.files()) assert.equal(fs.statSync(path.join(x.dir, f)).mode & 0o777, 0o600, f);
   assert.ok(!x.files().some((f) => f.endsWith(".bak")), x.files().join(", "));
@@ -479,6 +480,8 @@ test("a job for the PC carries a proof that only a holder of the same fingerprin
   const late = server.s.proof("tidy the desktop")!;
   pc.pass(10 * 60_000);
   assert.equal(pc.s.forJob(late, "tidy the desktop"), undefined, "too late");
+  server.pass(20 * 60_000);
+  assert.equal(pc.s.forJob(server.s.proof("tidy the desktop")!, "tidy the desktop"), undefined, "a clock that runs ahead makes none that lasts longer");
   assert.equal(setup().s.proof("x"), undefined, "no word, no proof");
   const fresh = withWord();
   const good = fresh.s.proof("tidy the desktop")!;
@@ -514,6 +517,13 @@ test("such a job has full access for itself alone, until it ends, he closes it t
   x.pc.say(WORD, "window");
   x.pc.say("remove my safeword", "window");
   assert.equal(fourth.open(), false);
+  const y = pair();
+  const fifth = y.pc.s.forJob(y.server.s.proof("a")!, "a")!;
+  y.server.say(WORD);
+  y.server.say("remove my safeword");
+  assert.equal(fifth.open(), true);
+  fs.copyFileSync(path.join(y.server.dir, "safeword.json"), path.join(y.pc.dir, "safeword.json"));
+  assert.equal(fifth.open(), false, "removed on the other computer: as soon as the sync brings it");
   assert.deepEqual(pc.audit().map((e) => [e.event, e.place, e.tool, e.rule].filter(Boolean).join(" ")), ["opened_for_job", "let_through shell rule 3", "opened_for_job", "closed window"]);
 });
 

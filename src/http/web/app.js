@@ -769,7 +769,7 @@ async function sendMessage(text, opts = {}) {
           const ev = JSON.parse(line);
           if (ev.type === "session") { S.session = ev.session; store.set("impex.session", S.session); loadChats(); }
           // His safeword was in it (ADR-0404): from here on this window only knows what is left of the message.
-          else if (ev.type === "heard") { text = ev.text; if (words) words.data = text; if (ev.note) toast(ev.note, 6000); refreshState(); }
+          else if (ev.type === "heard") { text = ev.text; if (words) words.data = text; refreshState(); }
           else if (ev.type === "step") view.step(ev.step);
           else if (ev.type === "plan") view.plan(ev.plan);
           else if (ev.type === "wait") view.wait(ev.provider, ev.ms);
@@ -799,7 +799,8 @@ async function sendMessage(text, opts = {}) {
     const rt = /^\s*\[react:([^\]]{1,8})\]\s*/.exec(reply.text || "");
     if (rt) { reply = { ...reply, text: reply.text.slice(rt[0].length) }; const mine = [...msgs.querySelectorAll(".msg.me")].pop(); if (mine) setReaction(mine, rt[1], "it"); }
     if (!opts.silent && opts.spoken) voiceReply = view.finish(reply, { spoken: true });
-    else await view.finish(reply);
+    // Without a conversation it was dealt with at once (his safeword, ADR-0404): nothing to type out, he may be typing already.
+    else await view.finish(reply, { instant: !S.session });
     if (document.hidden && !opts.hidden) notifyLocal("IMPEX replied", reply.text);
   } catch (e) {
     if (ac.signal.aborted) view.fail("Stopped.");
@@ -1283,9 +1284,11 @@ async function refreshState() {
   $("status").title = "Ready: " + names + ". Click for every model and its usage.";
   const pill = $("autonomy");
   // His safeword (ADR-0404) shows for as long as it counts, and the line goes back by itself when the hour is over.
-  pill.textContent = i.fullAccess ? "Safeword until " + clockOf(i.fullAccess) : { ask: "Asks first", auto: "Auto", full: "Full access" }[i.autonomy];
+  pill.textContent = i.fullAccess ? "until " + clockOf(i.fullAccess) : { ask: "Asks first", auto: "Auto", full: "Full access" }[i.autonomy];
+  if (i.fullAccess) pill.prepend(el("span", "tool-label", "Safeword ")); // a narrow window shows only until when
   pill.title = i.fullAccess ? "Your safeword opened full access. Write “close full access” to end it now." : AUTONOMY[i.autonomy][1];
   pill.classList.toggle("is-full", i.autonomy === "full" || Boolean(i.fullAccess));
+  pill.classList.toggle("is-open", Boolean(i.fullAccess));
   pill.hidden = false;
   syncModes();
   const notes = [];

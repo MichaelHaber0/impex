@@ -1027,8 +1027,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       const his = !parsed.relayed && !parsed.via;
       const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session) : strip(parsed.text);
       const text = left || (parsed.images?.length ? "What is in this picture?" : "(empty)");
-      // First of all, before the page keeps anything of what he typed.
-      const told = shown === undefined ? undefined : { type: "heard", text: shown, ...(note ? { note } : {}) };
+      // First of all, before the page keeps anything of what he typed. With nothing left to do the note is the answer itself.
+      const told = shown === undefined ? undefined : { type: "heard", text: shown, ...(note && left !== undefined ? { note } : {}) };
       const streaming = () => {
         res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
         if (told) res.write(`${JSON.stringify(told)}\n`);
