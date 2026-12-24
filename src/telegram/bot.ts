@@ -1,3 +1,4 @@
+import { readStart } from "../shared/read-start.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
@@ -104,8 +105,8 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
       if (!data.ok) throw new Error(scrub(`Telegram sendVoice failed: ${data.description ?? `HTTP ${res.status}`}`));
     },
     async sendFile(chatId, file, caption) {
-      const fsm = await import("node:fs");
-      const data = fsm.readFileSync(file);
+      const { data, more } = readStart(file, 50 * 1024 * 1024);
+      if (more) throw new Error("That file is larger than 50 MB.");
       const photo = /\.(png|jpe?g|webp)$/i.test(file) && data.length < 10 * 1024 * 1024;
       const form = new FormData();
       form.append("chat_id", String(chatId));

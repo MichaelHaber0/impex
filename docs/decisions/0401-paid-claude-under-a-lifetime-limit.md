@@ -1,6 +1,6 @@
 # ADR-0401: Claude Opus 5.6 and Sonnet 5.6 on the owner's organization key, never $100 in total
 
-Date: 2026-12-24. Status: accepted (draft PR). Issues: E-1890 to E-1895. When the two models are asked: ADR-0402.
+Date: 2026-12-24. Status: accepted (draft PR). Issues: E-1890 to E-1895, E-1900 to E-1909. When the two models are asked: ADR-0402.
 Changes the $0 rule (ADR-0094, E-85, E-89) for these two models and for nothing else.
 
 ## What the owner asked (2026-12-23)
@@ -30,21 +30,26 @@ public line.
    | PC, for good | $49 |
    | Server, for good | $40 |
    | Both together, for good | $89 |
+   | A computer that never had a second one, for good | $10 |
+   | One machine since the other's count was last compared | $3 |
    | One machine in a day | $2 |
    | One call, at worst | $1.60 |
    | One task, each model | `IMPEX_TASK_BUDGET_USD` ($0.50) |
 
-   Each machine has its own share, so the total holds while they cannot reach each other, and even if both believed to be the PC
-   ($98). Prices nobody has checked for 180 days count double.
-5. **Whose credits.** The key lies alone in `data/paid-claude.json`. It is never taken from `.env`, the environment, the vault, a chat or a
+   Each machine has its own share, so the total holds while they cannot reach each other. A machine that ever belonged to a pair stays
+   in it (`data/claude-spend.json` says so), also when the link's setting is lost; it then waits instead of taking a share of its own.
+   Prices nobody has checked for 180 days count double.
+5. **Whose credits.** The key lies alone in `data/paid-claude.json`, locked (`lock.ts`): on the PC by Windows for his account,
+   on the server and on the way there by the password both machines know (the PC's `IMPEX_API_TOKEN`). It is never taken from `.env`, the environment, the vault, a chat or a
    Claude sign-in on the machine; a sign-in token or an admin key is refused by its form. He enters the key together with the
    Organization ID. Claude is asked free of charge (`GET /v1/models/<id>`) whose key it is, once per run before the first paid call; the
    header `anthropic-organization-id` of every reply is compared too. Another organization, a refused key or a call dearer than its
    worst case switches both models off on both machines and tells him; only his press of the switch, which asks again, brings them back.
 6. **Two machines, one count (`src/cli/sync-claude.ts`).** Over the SSH link of the memory sync the PC reads the server's list and key file and
    leaves its own beside them; the server takes them in by itself. Lists are joined line by line, each with its own id, so nothing
-   counts twice and an old copy put back gets its lines back. The later change of the key wins, and of two at the same moment the one
-   that stops. A machine that belongs to a pair spends nothing before it has seen the other's list once. The PC keeps a second copy in
+   counts twice and an old copy put back gets its lines back. After every start each machine compares first, and again after $3; so the
+   server rests while the PC is off once that is used up or once it was restarted. The later change of the key wins, and of two at the same moment the one
+   that stops. The PC keeps a second copy in
    `~/.impex`.
 7. **Where he enters it.** IMPEX window, Models page, "Paid help from Claude". A Claude key sent in a chat goes to no model, is not
    stored and is not taken over. The router takes one out of every text on its way to a free model, whatever printed it.
@@ -59,8 +64,11 @@ public line.
 
 ## What it cannot promise
 - Not counted, because IMPEX cannot see it: tax, another program using the same key, a copy of the data folder run elsewhere.
-- The count starts again only if both data folders and the copy in `~/.impex` are lost and the key is entered anew (E-1895). A PC set up again
-  without its server link takes the server's share for itself. In both cases the prepaid credit is what stops.
+- The count starts again only if both data folders and the copy in `~/.impex` are lost and the key is entered anew (E-1895). A
+  new computer that has nothing of the old one's left, or several rare losses at once, are not noticed either. There only the prepaid
+  credit stops, so it stays small.
+- The lock keeps the key out of whatever prints, copies or sends files. A program written for it and run as the same user can open
+  it as IMPEX does; only a second user account would close that.
 - An organization linked to his own Claude plan can hold that plan's monthly credits, and Claude spends those first; no reply says
   which credit paid. He has to use an organization whose Billing page shows no "Promotional credits".
 - Opus 5.6 needs 30 days of data retention at Anthropic. Its terms forbid training on API content.
@@ -68,8 +76,9 @@ public line.
 - After 2027-06-21 the prices count double until somebody checks them (E-1893).
 
 ## Checked
-Mocked: 248 tests against a stand-in for Claude's API in the shape of its documentation (read 2026-12-23), six of them over real
+Mocked, before the independent review: 248 tests against a stand-in for Claude's API in the shape of its documentation (read 2026-12-23), six of them over real
 connections on one computer; a real second IMPEX process for the exchange, a real headless Chrome for the box. The code was broken on
 purpose in 469 places (count and gate 175, the rest 294). The tests notice every one but four: two wordings that only the type check
 holds, and two that change nothing he could see (the time limit of the SSH call, a variable cleared too late in `key.ts`).
-Not verified: anything live (E-1892). No key was used, so no paid call was ever made.
+After the review (E-1900 to E-1908) every finding got tests of its own, and the reviewer's scripts for them were run again.
+Not verified: anything live (E-1892), Windows' lock by hand. No key was used, so no paid call was ever made.

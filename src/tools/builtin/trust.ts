@@ -13,8 +13,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
+import { readStart } from "../../shared/read-start.ts";
 
-const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
+const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|\.playwright-mcp|attachments?|screenshots)(?:\/|$)/i;
 const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
 // The system's temporary folders, where browsers, mail and installers put what they fetch (E-326). A folder that is
 // merely named tmp or temp inside a project is the project's own.
@@ -189,7 +190,8 @@ const readSmall = (file: string): string | undefined => {
   try {
     const st = fs.statSync(file);
     if (!st.isFile() || st.size > 512_000) return undefined;
-    return fs.readFileSync(file, "utf8");
+    const { data, more } = readStart(file, 512_000); // it may hold more than it says (E-1767)
+    return more ? undefined : data.toString("utf8");
   } catch {
     return undefined;
   }

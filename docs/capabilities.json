@@ -160,9 +160,11 @@
     "src/models/paid/gate.ts",
     "src/models/paid/spend.ts",
     "src/models/paid/key.ts",
+    "src/models/paid/lock.ts",
     "src/models/paid/lane.ts",
     "src/models/paid/claude.ts",
     "src/brain/paid-help.ts",
+    "src/brain/paid-words.ts",
     "src/cli/sync-claude.ts",
     "src/config/paid.ts"
    ],
@@ -171,6 +173,8 @@
      "test/unit/paid-gate.test.ts",
      "test/unit/paid-spend.test.ts",
      "test/unit/paid-key.test.ts",
+     "test/unit/paid-words.test.ts",
+     "test/unit/paid-relay.test.ts",
      "test/unit/paid-lane.test.ts",
      "test/unit/paid-claude.test.ts",
      "test/unit/paid-help.test.ts",
@@ -573,7 +577,8 @@
     "src/governor.ts",
     "src/governor-asked.ts",
     "src/governor-refusals.ts",
-    "src/governor-recipients.ts"
+    "src/governor-recipients.ts",
+    "src/governor-uploads.ts"
    ],
    "checks": {
     "cases": [

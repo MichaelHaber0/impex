@@ -222,7 +222,7 @@ test("17.12b no preference is ever an authorization: the governor decides the sa
   assert.deepEqual(after, before);
   assert.equal(before[0]!.decision, "ask");
   // Structural: nothing that decides what may run reads memory or preferences.
-  for (const file of ["src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts", "src/directives/store.ts", "src/directives/gate.ts"]) {
+  for (const file of ["src/governor.ts", "src/governor-asked.ts", "src/governor-uploads.ts", "src/governor-refusals.ts", "src/directives/store.ts", "src/directives/gate.ts"]) {
     if (!fs.existsSync(file)) continue;
     assert.doesNotMatch(fs.readFileSync(file, "utf8"), /memory\/(store|learn)\.ts/, file);
   }

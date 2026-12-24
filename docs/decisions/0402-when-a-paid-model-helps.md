@@ -1,6 +1,6 @@
 # ADR-0402: when a paid Claude model helps, and how little it is sent
 
-Date: 2026-12-24. Status: accepted (draft PR). Issues: E-1890 to E-1895. The money itself is held by ADR-0401; nothing here can exceed it.
+Date: 2026-12-24. Status: accepted (draft PR). Issues: E-1890 to E-1895, E-1903, E-1904, E-1907. The money itself is held by ADR-0401; nothing here can exceed it.
 
 ## Problem
 The owner wants the lowest usage possible and the two models "reserved for when IMPEX deems them necessary (mainly for coding and very
@@ -18,8 +18,10 @@ hard tasks)". A model that may decide this itself asks too often, and a rule by 
 - Very hard means Deep code, Ultra code or a plan of the highest level. The same failure looked at twice is one attempt; tests that failed
   before anything was changed are none.
 - The free models start every task and take it back as soon as the check passes.
+- Only his own typed words name a model or say no (`src/brain/paid-words.ts`), never a page, a mail or a job's text; what he asks to be
+  written to somebody else does not count. His no goes along to goals, handed-over jobs and a task carried on after a restart.
 - "don't use Claude", "free models only" and the like are obeyed. A song, a sonnet and a question about the models name none.
-- Only his own tasks. Schedules, reminders and background jobs get nothing; a goal he set gets help only for failing checks, and all its
+- Only his own tasks. Schedules, reminders, background jobs, IMPEX's own repairs and the command line get nothing, also when the server hands them to the PC; a goal he set gets help only for failing checks, and all its
   runs share one task limit. Other programs (MCP), test runs and the public line cannot reach it.
 - When the lane is closed (limit, credit, offline, off) the free models simply go on. A paid model is never waited for.
 

@@ -4,7 +4,10 @@
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
 import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
-import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { openForRead, readdirChecked, startChecked, writeChecked } from "../../shell/opened.ts";
+import { readStart } from "../../shared/read-start.ts";
+import { starMatcher } from "../../shared/stars.ts";
+import { inTurns } from "../../shared/turns.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -166,7 +169,7 @@ export function sendKeysLiteral(text: string): string {
 }
 
 // Files whose contents are secrets: reading them sends them to the model provider, so it asks first.
-const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.config[\\/]gh[\\/]hosts\.yml$/i;
+const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|service[-_]?account[^\\/]*\.json|\.credentials[^\\/]*|oauth_creds\.json|access_tokens\.db|msal_token_cache[^\\/]*|rclone\.conf|\.(bash|zsh|sh|python|psql|mysql|node_repl)_history|consolehost_history\.txt|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.codex[\\/]auth\.json$|[\\/](\.config[\\/]gh|github cli)[\\/]hosts\.yml$/i;
 
 // IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
 const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|paid-claude[^\\/]*\.json[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
@@ -245,12 +248,11 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
       const limit = max_chars ?? 20_000;
       const fd = openForRead(file); // the file that was opened is checked, not only its path (E-11)
       try {
-        const size = fs.fstatSync(fd).size;
-        const buf = Buffer.alloc(Math.min(size, limit * 4));
-        fs.readSync(fd, buf, 0, buf.length, 0);
+        const { data: buf, more } = readStart(fd, limit * 4);
+        const size = Math.max(fs.fstatSync(fd).size, buf.length);
         if (buf.includes(0)) return `${file} is a binary file (${size} bytes).`;
         const text = buf.toString("utf8");
-        return text.length > limit || buf.length < size ? `${text.slice(0, limit)}\n[truncated: file is ${size} bytes]` : text;
+        return text.length > limit || more ? `${text.slice(0, limit)}\n[truncated: file is ${size} bytes]` : text;
       } finally {
         fs.closeSync(fd);
       }
@@ -566,13 +568,13 @@ const LINUX_SYSTEM_INFO = [
 ].join("\n");
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "$recycle.bin", "system volume information", "appdata", "windows", "programdata"]);
+/** What Linux only pretends to have as files: its processes and its devices. A search from above leaves them out (E-1767); one that starts inside does not. */
+export const PRETEND_FILES: ReadonlySet<string> = new Set(["/proc", "/sys"]);
 
 /** A file-name pattern with * as a wildcard; plain text means "contains". */
 function nameMatcher(pattern: string): (name: string) => boolean {
-  const p = pattern.toLowerCase();
-  if (!p.includes("*")) return (n) => n.toLowerCase().includes(p);
-  const re = new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
-  return (n) => re.test(n.toLowerCase());
+  const wanted = pattern.toLowerCase(), fits = starMatcher(wanted);
+  return wanted.includes("*") ? (n) => fits(n.toLowerCase()) : (n) => n.toLowerCase().includes(wanted);
 }
 
 export async function findFilesIn(
@@ -586,23 +588,24 @@ export async function findFilesIn(
   let scanned = 0;
   let stopped = "";
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+  const turn = inTurns(o.signal);
   if (!fs.existsSync(root)) throw new Error(`No such folder: ${root}`);
   while (queue.length && !stopped) {
     const { dir, depth } = queue.shift()!;
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = readdirChecked(dir); // the folder that was opened is checked: a search from above does not go into IMPEX's state (E-11)
     } catch {
-      continue; // no permission: skip the folder
+      continue; // no permission, or off limits: skip the folder
     }
     for (const e of entries) {
-      if (o.signal.aborted) throw new Error("cancelled");
+      await turn();
       if (o.now() - started > (o.maxMs ?? 15_000)) stopped = "the time limit";
       else if (hits.length >= o.max * 5) stopped = "enough matches";
       if (stopped) break;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (depth < 8 && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith(".")) queue.push({ dir: full, depth: depth + 1 });
+        if (depth < 8 && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith(".") && !PRETEND_FILES.has(full)) queue.push({ dir: full, depth: depth + 1 });
         continue;
       }
       if (!e.isFile() || !matches(e.name)) continue;
@@ -619,9 +622,9 @@ export async function findFilesIn(
       }
       if (st.size > 2_000_000 || isSensitivePath(full)) continue; // big or secret files are not opened
       try {
-        const buf = fs.readFileSync(full);
-        if (buf.includes(0)) continue; // binary
-        const text = buf.toString("utf8");
+        const { data, more } = startChecked(full, 2_000_000);
+        if (more || data.includes(0)) continue; // it holds more than it says, or it is binary
+        const text = data.toString("utf8");
         const at = text.toLowerCase().indexOf(needle);
         if (at < 0) continue;
         const line = text.slice(Math.max(0, text.lastIndexOf("\n", at) + 1), at + 160).split("\n")[0]!.trim().slice(0, 160);
