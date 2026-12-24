@@ -22,6 +22,68 @@ export function atCopyBlocks(reply: string): { text: string; copy: boolean }[] {
 /** What of a tool's own words for the person (its card, ADR-0384) a reply does not say itself: line by line, a block to copy as a whole. */
 export const notSaid = (card: string, reply: string): string => (card.match(/```[\s\S]*?```|[^\n]+/g) ?? []).filter((line) => !reply.includes(line)).join("\n");
 
+const FILLER = new Set("the and you your for with that this its will can has have was were are from into then when just also here now not but our out all any one let".split(" "));
+const stem = (w: string) => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, "") : w.replace(/(?<=..)s$/, ""));
+const contentOf = (text: string) => [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => (w.length > 2 || /\d/.test(w)) && !FILLER.has(w)).map(stem))];
+/** A sentence at its dashes, semicolons and colons, but not inside brackets or quotes. `sep`: what stood before the part. */
+function partsOf(sentence: string): { sep: string; text: string }[] {
+  const out = [{ sep: "", text: "" }];
+  let depth = 0, quoted = false;
+  for (let i = 0; i < sentence.length; i++) {
+    const c = sentence[i]!;
+    if (c === '"') quoted = !quoted;
+    else if ("([“".includes(c)) depth++;
+    else if (")]”".includes(c)) depth = Math.max(0, depth - 1);
+    const sep = depth || quoted ? undefined : /^(?:\s+[—–-]\s+|[;:]\s+|—)/.exec(sentence.slice(i))?.[0];
+    if (sep) { out.push({ sep, text: "" }); i += sep.length - 1; } else out.at(-1)!.text += c;
+  }
+  return out;
+}
+
+/**
+ * A reply without what the cards under it say (ADR-0384). Small models told a card once more in their own words, so nearly
+ * every line reached the person twice. A part goes when most of its words stand in a card; the first words, questions and
+ * whatever is about something else stay. Empty when the cards say it all.
+ */
+export function besideCard(reply: string, cards: readonly string[]): string {
+  const card = cards.join("\n");
+  if (!card) return reply;
+  const plain = (line: string) => line.replace(/[*_#>]+/g, "").trim();
+  const lines = new Set(card.split("\n").map(plain)), said = new Set(contentOf(card));
+  const share = (text: string) => { const w = contentOf(text), n = w.filter((x) => said.has(x)).length; return { n: w.length, part: w.length ? n / w.length : 0 }; };
+  const repeats = (text: string) => { const { n, part } = share(text); return !/\?["”')*]*\s*$/.test(text) && (n > 3 ? part > 0.65 : n > 1 && part === 1); };
+  let gone = false, first = true;
+  const drop = () => { gone = true; return []; };
+
+  // Its own version of the words to paste, as a block or as a quotation.
+  const text = card.includes("```copy") ? reply.replace(/^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*$|(?:^[ \t]*>[^\n]*(?:\n|$))+/gm, (block) => (share(block).part > 0.5 ? (drop(), "") : block)) : reply;
+  const kept = text.split(/(^[ \t]*```[\s\S]*?^[ \t]*```[ \t]*$)/m).flatMap((block, i) => {
+    if (i % 2) { first = false; return [block]; }
+    const out: string[] = [];
+    let before = 0; // lines dropped since the last one that stayed
+    const close = () => { if (before && /:\W*$/.test(out.at(-1) ?? "") && out.length > 1) out.pop(); before = 0; }; // a heading over nothing
+    for (const line of block.split("\n")) {
+      const [, mark = "", rest = ""] = /^(\s*(?:[-•]\s+|\*\s+|\d+[.)]\s+)?)(.*)$/s.exec(line)!;
+      if (!rest.trim()) { close(); out.push(line); continue; }
+      if (lines.has(plain(rest))) { drop(); before++; continue; }
+      const sentences = rest.split(/(?<=[.!?]["”)*]*)\s+(?=[\p{Lu}\p{N}"“(*])/u).flatMap((sentence) => {
+        const parts = partsOf(sentence), stay = parts.filter((p, k) => (first && k === 0) || !repeats(p.text));
+        const opening = first;
+        first = false;
+        if (stay.length === parts.length) return [sentence];
+        gone = true;
+        const left = stay.map((p, k) => (k ? p.sep : "") + p.text).join("").trim();
+        if (!opening && contentOf(left).length <= 3) return [];
+        return [`${left[0]?.toUpperCase() ?? ""}${left.slice(1)}${/[.!?:]["”)*]*$/.test(left) ? "" : "."}`];
+      });
+      if (sentences.length) { close(); out.push(mark + sentences.join(" ")); } else before++;
+    }
+    close();
+    return [out.join("\n")];
+  }).join("");
+  return gone ? kept.replace(/\n{3,}/g, "\n\n").trim() : reply;
+}
+
 /**
  * For the answer of a tool that wrote a file (E-1605): what hands the file over is the reply that gives its path (`filesIn`).
  * Without it models looked for a tool that delivers, made the file a second time in a project workspace, and ran out of time

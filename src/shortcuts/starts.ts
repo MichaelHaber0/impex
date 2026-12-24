@@ -74,7 +74,7 @@ export const STARTS = {
   app: { needs: "what", what: "the app", say: (s) => `When I open ${s.what}`, pick: "App" },
   message: { needs: "what", what: "who from or which words", say: (s) => `When I get a message: ${s.what}`, pick: "Message" },
   email: { needs: "what", what: "who from or which words", say: (s) => `When I get an email: ${s.what}`, pick: "Email" },
-  battery: { needs: "what", what: "percent", say: (s) => `When my battery falls below ${s.what!.replace(/\D/g, "")}%`, pick: "Battery Level" },
+  battery: { needs: "what", what: "percent", say: (s) => `When my battery falls below ${s.what}`, pick: "Battery Level" },
   bluetooth: { needs: "what", what: "the device", say: (s) => `When ${s.what} connects`, pick: "Bluetooth" },
   nfc: { needs: "what", what: "the tag", say: (s) => `When I tap ${s.what}`, pick: "NFC" },
   focus: { needs: "what", what: "which Focus", say: (s) => `When ${s.what} turns on`, pick: "Focus" },
@@ -113,7 +113,7 @@ export function howToStart(s: Start, name: string): string[] {
 // ---- Reading what the model wrote ----
 const OTHER_NAMES: Record<string, When> = {
   manual: "tap", manually: "tap", button: "tap", siri: "tap", voice: "tap", widget: "tap", home_screen: "tap", on_demand: "tap", none: "tap", back_tap: "tap", action_button: "tap", control_center: "tap", hey_siri: "tap", run: "tap", when_i_tap_it: "tap",
-  share_sheet: "share", share_button: "share", share_menu: "share", shared: "share",
+  share_sheet: "share", share_button: "share", share_menu: "share", shared: "share", input: "share", text: "share", selected_text: "share", link: "share", url: "share", web_page: "share", photo: "share", photos: "share", image: "share", file: "share", pdf: "share",
   schedule: "time", scheduled: "time", daily: "time", weekly: "time", time_of_day: "time", every_day: "time", at_time: "time", weekdays: "time", clock: "time",
   arriving: "arrive", arrival: "arrive", location: "arrive", arrives: "arrive", leaving: "leave", leaves: "leave", departure: "leave",
   alarm: "alarm_stopped", alarm_off: "alarm_stopped", wake_up: "alarm_stopped", waking_up: "alarm_stopped", wakeup: "alarm_stopped", sleep: "bedtime", wind_down: "bedtime",
@@ -153,9 +153,11 @@ function daysIn(text: string): string[] | undefined {
   return days.length && days.length < 7 ? days : undefined;
 }
 
-/** The start as the model wrote it, as one text or as fields. A string answer says what is missing. */
+/** How each start is written, for the answer to a wrong one. */
+const WRITE: Partial<Record<When, string>> = { share: "share text", time: "every day at 07:00", arrive: "arrive gym", leave: "leave work", app: "app Maps", message: "message Mom", email: "email invoice", battery: "battery 20", bluetooth: "bluetooth AirPods", nfc: "nfc desk tag", focus: "focus Work" };
+
+/** The start as the model wrote it, as one text or as fields. A string answer says what to write instead. */
 export function readStart(raw: unknown): Start | string {
-  const words = "tap, share, time, " + Object.keys(STARTS).slice(3).join(", ");
   if (raw === undefined || raw === null || raw === "") return { when: "tap" };
   const o = typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const say = (...keys: string[]) => keys.map((k) => o[k]).filter((v) => v !== undefined && v !== null && v !== "").map((v) => (Array.isArray(v) ? v.join(" ") : String(v)))[0];
@@ -167,19 +169,20 @@ export function readStart(raw: unknown): Start | string {
   const first = whenOf(lead);
   const pair = first && (first === "wifi" || (STARTS[first] as Kind).needs === "what") ? { w: first, what: rest.replace(/^(?:at|to|in|on|from|with|containing|that says|below|under|is)\s+/i, "") } : undefined;
   const when = whenOf(text) ?? (time ? "time" : pair?.w ?? said?.w);
-  if (!when) return `start.when "${text.slice(0, 40)}" is not one of: ${words}`;
+  if (!when) return `start "${text.slice(0, 40)}" is not a way to start. Write it like one of these: tap, ${Object.values(WRITE).map((w) => `"${w}"`).join(", ")}, ${Object.entries(STARTS as Record<string, Kind>).filter(([k, s]) => s.pick && !s.needs && k !== "time").map(([k]) => k).join(", ")}`;
   const home = when === "arrive" && /\bhome\b/i.test(text) ? "home" : undefined;
-  const what = (say("what", "place", "location", "app", "device", "contains", "from", "sender", "name", "input", "level", "percent", "network", "focus", "tag") ?? (whenOf(text) ? undefined : home ?? pair?.what ?? said?.m?.[1]))?.trim().replace(/[.!]$/, "");
+  let what = (say("what", "place", "location", "app", "device", "contains", "from", "sender", "name", "input", "level", "percent", "network", "focus", "tag") ?? (whenOf(text) ? undefined : home ?? pair?.what ?? said?.m?.[1]))?.trim().replace(/[.!]$/, "");
   if (when === "time") {
-    if (!time) return `start.time is missing: a time like "07:00"`;
+    if (!time) return `start needs a time: write it like "${WRITE.time}" or "weekdays at 07:00"`;
     const days = daysIn(`${text} ${say("days", "day", "repeat", "weekdays") ?? ""}`);
     return { when, time, ...(days ? { days } : {}) };
   }
   if (when === "share") {
     const k = key(what ?? text);
     const sort = /photo|image|picture|screenshot/.test(k) ? "photo" : /file|pdf|document/.test(k) ? "file" : /link|url|page|site|article|video/.test(k) ? "link" : /text|word|note|selection/.test(k) ? "text" : undefined;
-    return sort ? { when, what: sort } : `start.what is missing: what is shared, one of link, text, photo, file`;
+    return { when, ...(sort ? { what: sort } : {}) }; // the steps say it when the start does not
   }
-  if ((STARTS[when] as Kind).needs === "what" && !what) return `start.what is missing: ${(STARTS[when] as Kind).what}`;
+  if (when === "battery") { const level = /\d{1,2}/.exec(what ?? text)?.[0]; what = level && `${level}%`; }
+  if ((STARTS[when] as Kind).needs === "what" && !what) return `start needs ${(STARTS[when] as Kind).what}: write it like "${WRITE[when]}"`;
   return { when, ...(what && ((STARTS[when] as Kind).needs || when === "wifi") ? { what: what.slice(0, 60) } : {}) };
 }

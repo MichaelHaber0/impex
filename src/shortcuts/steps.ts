@@ -293,11 +293,26 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}getupcomingreminders`, { WFGetUpcomingItemCount: b.loose(s.amount ?? "10") }, "Upcoming Reminders", "reminder", { many: true }),
   },
   note: {
-    group: "Plans", needs: ["text"], may: ["title"], acts: true,
-    say: (s, w) => `Make a note${s.title ? ` titled ${w.q(s.title)}` : ""} with ${w.q(s.text)}`,
-    make: (s, b) => b.add("com.apple.mobilenotes.SharingExtension", {
-      WFCreateNoteInput: b.token(s.text), ...(s.title ? { name: b.text(s.title) } : {}), AppIntentDescriptor: { TeamIdentifier: "0000000000", BundleIdentifier: "com.apple.mobilenotes", Name: "Notes", AppIntentIdentifier: "CreateNoteLinkAction" }, OpenWhenRun: false,
-    }),
+    group: "Plans", needs: ["text"], may: ["title"], hint: { title: "adds to the note of that name, or makes it" }, acts: true,
+    say: (s, w) => (s.title ? `Add ${w.q(s.text)} to my note ${w.q(s.title)}, or make that note if there is none` : `Make a note with ${w.q(s.text)}`),
+    make: (s, b) => {
+      const app = (intent: string) => ({ TeamIdentifier: "0000000000", BundleIdentifier: "com.apple.mobilenotes", Name: "Notes", AppIntentIdentifier: intent });
+      const words = b.token(s.text);
+      const create = (name?: Plist) => b.add("com.apple.mobilenotes.SharingExtension", { WFCreateNoteInput: words, ...(name ? { name } : {}), AppIntentDescriptor: app("CreateNoteLinkAction"), OpenWhenRun: false });
+      if (!s.title) return create();
+      // The name must be the same: with "contains" a line for "Water" could land in "Water bill".
+      const title = b.text(s.title);
+      const named = { Operator: 4, Values: { Unit: { Value: 4, WFSerializationType: "WFCalendarUnitSubstitutableState" }, String: title }, Removable: true, Property: "Name" };
+      const found = b.attach(b.out({}, `${A}filter.notes`, {
+        WFContentItemFilter: { Value: { WFActionParameterFilterPrefix: 1, WFContentPredicateBoundedDate: false, WFActionParameterFilterTemplates: [named] }, WFSerializationType: "WFContentPredicateTableTemplate" },
+        WFContentItemLimitEnabled: true, WFContentItemLimitNumber: 1,
+      }, "Notes", "any").token);
+      b.open("if", `${A}conditional`, { WFInput: { Type: "Variable", Variable: found }, WFCondition: COMPARE.has_value.code });
+      b.add(`${A}appendnote`, { WFNote: found, WFInput: words, AppIntentDescriptor: app("AppendToNoteLinkAction") });
+      b.middle(`${A}conditional`, {});
+      create(title);
+      b.close();
+    },
   },
   log: {
     group: "Plans", needs: ["text", "title"], hint: { title: "file name; each run adds a line to it" }, acts: true,

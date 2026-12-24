@@ -15,7 +15,7 @@ import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-da
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
-import { notSaid } from "../shared/reply-files.ts";
+import { besideCard, notSaid } from "../shared/reply-files.ts";
 import { isPlainObject, resultIsPrivate, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
@@ -938,7 +938,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return said.replace(new RegExp(`\\[[^\\]\\n]*${id}[^\\]\\n]*\\](?=\\()`, "g"), () => `[${name}]`)
       .replace(new RegExp(`[^\\s()[\\]<>"'\`|*]{0,200}${id}(?:[./?#][^\\s()[\\]<>"'\`|*]*[\\p{L}\\p{N}])?`, "gu"), () => at);
   }, text);
-  const withDownloads = (text: string) => {
+  const withDownloads = (said: string) => {
+    const text = besideCard(said, [...cards.values()]);
     const missing = [...filesMade()].filter(([, path]) => !text.includes(path)).map(([name, path]) => `[${name}](${path})`);
     for (const card of cards.values()) missing.push(notSaid(card, text));
     return missing.some(Boolean) ? [text, ...missing].filter(Boolean).join("\n\n") : text;

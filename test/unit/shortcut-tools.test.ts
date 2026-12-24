@@ -66,8 +66,8 @@ test("the words for Apple's own builder come on request, and nothing is signed f
   const r = await make({ ...BILL, give: "words" });
   assert.equal(r.isError, false, r.text);
   assert.deepEqual([given.length, asked.length], [0, 0]);
-  assert.match(r.text, /Describe a Shortcut/);
-  assert.match(r.text, /Make a shortcut named "Split the Bill"\./);
+  assert.match(r.card!.text, /Describe a Shortcut/);
+  assert.match(r.card!.text, /Make a shortcut named "Split the Bill"\./);
   assert.doesNotMatch(r.text, /could not|no file can/i); // they asked for this, so nothing went wrong
 });
 
@@ -76,7 +76,7 @@ test("when no file can be made the person gets the words, and the reason is said
   const words = await off.make(BILL);
   assert.deepEqual([words.isError, off.given.length, off.asked.length], [false, 0, 0]);
   assert.match(words.text, /no file/i);
-  assert.match(words.text, /Make a shortcut named "Split the Bill"\./);
+  assert.match(words.card!.text, /Make a shortcut named "Split the Bill"\./);
 
   const down = line({ sign: () => new Response("busy", { status: 503 }) });
   const later = await down.make(BILL);
@@ -204,21 +204,63 @@ test("a start at a time waits until it is known where the person is", async () =
   const r = await unknown.make(timed);
   assert.deepEqual([r.isError, unknown.given.length], [true, 0]);
   assert.match(r.text, /which city/i);
-  assert.match((await unknown.make({ ...timed, give: "words" })).text, /Every weekday at 7:30 AM/); // the words carry no time zone
+  assert.match((await unknown.make({ ...timed, give: "words" })).card!.text, /Every weekday at 7:30 AM/); // the words carry no time zone
   const home = line();
   await home.make(timed);
   assert.match(JSON.stringify(readPlist(shortcutIn(home.given[0]!.bytes))), /WFTimeOfDayTrigger/);
 });
 
-test("the lines for the person come as a card the chat adds itself, and the model is told not to repeat them", async () => {
+test("the lines for the person come as a card the chat adds itself, and the model is told to stop there", async () => {
   const { make } = line();
   const file = await make(BILL);
   assert.equal(file.card?.name, "Split the Bill");
   assert.match(file.card!.text, /^Split the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
-  assert.match(file.text, /do not repeat them/);
-  assert.ok(file.text.endsWith(file.card!.text), "the model knows what they say");
-  const words = (await make({ ...BILL, give: "words" })).card!.text;
-  assert.match(words, /^Split the Bill: .+\nOpen Shortcuts .+ paste this:\n```copy\nMake a shortcut named "Split the Bill"\.[^`]+\n```\nThat needs an iPhone 15 Pro/, "what they paste stands in a block of its own, right under the line that says so");
+  // A small model answered with the same lines in its own words, or made the shortcut once more: what to do next stands last.
+  assert.match(file.text, /^Made "Split the Bill" \(5 steps\)\. It is finished: do not call make_shortcut again\. File: Split the Bill\.shortcut\n/);
+  assert.ok(file.text.includes(file.card!.text), "the model knows what they say");
+  assert.match(file.text, /\nNow write ONE short sentence: what they get\. [^\n]*$/);
+  const words = await make({ ...BILL, give: "words" });
+  assert.match(words.card!.text, /^Split the Bill: .+\nOpen Shortcuts .+ paste this:\n```copy\nMake a shortcut named "Split the Bill"\.[^`]+\n```\nThat needs an iPhone 15 Pro/, "what they paste stands in a block of its own, right under the line that says so");
+  assert.doesNotMatch(words.text, /Make a shortcut named|```/, "a long block would push the last line out of a small window");
+  assert.match(words.text, /\nNow write ONE short sentence/);
+});
+
+test("the words are given for \"words\", not for a sentence that only has one of them in it", async () => {
+  for (const [give, file] of [["words", 0], ["text", 0], ["only the words", 0], ["just the prompt", 0], ["description to paste", 0], ["file", 1], ["", 1], ["A file they add with one tap, and the text of the message is copied", 1], ["the shortcut with a description", 1]] as const) {
+    const { make, given } = line();
+    await make({ ...BILL, give });
+    assert.equal(given.length, file, give);
+  }
+});
+
+test("the same plan called again is not made twice", async () => {
+  const { make, given, asked, tools } = line();
+  const first = await make(BILL), second = await make({ ...BILL, name: "split the bill", description: "Works out the tip and what each person pays" });
+  assert.deepEqual([given.length, asked.length, second.isError], [1, 1, false], "one file, one call to the signer");
+  assert.match(second.text, /^"Split the Bill" is already made, exactly like this\. .*do not call make_shortcut again/i);
+  assert.deepEqual([second.card, second.artifact], [first.card, first.artifact], "it still goes out with the answer");
+  await make({ ...BILL, steps: BILL.steps.map((s) => (s.do === "choose" ? { ...s, options: ["10%", "20%"] } : s)) });
+  assert.equal(given.length, 2, "a changed plan is another shortcut");
+  await make({ ...BILL, give: "words" });
+  // Another conversation, or the same one a while later, gets its own.
+  const registry = createToolRegistry(tools), at = (sessionId: string, now: number) => registry.execute({ id: "2", name: "make_shortcut", input: BILL }, { signal: new AbortController().signal, now: () => now, sessionId, fetch: (async (u: string, i: RequestInit) => pretendSigner().fetch(u, i)) as typeof fetch });
+  await at("a", NOW); await at("b", NOW); await at("a", NOW + 60_000);
+  assert.equal(given.length, 4);
+  await at("a", NOW + 3_600_000);
+  assert.equal(given.length, 5);
+});
+
+test("a page loaded for its words that answers data is sent back, also with a typed word in its address", async () => {
+  const price = (url: string, more: object[] = []) => ({ name: "Bitcoin Price", description: "Shows the price of bitcoin right now.", steps: [...more, { do: "page_text", url, save_as: "page" }, { do: "show", text: "Bitcoin: {page}" }] });
+  const web: Answer = () => json({ bitcoin: { usd: 64000.5 } });
+  for (const [url, more] of [["https://prices.example/simple?ids=bitcoin", []], ["https://prices.example/simple?ids={coin}", [{ do: "ask", question: "Which coin?", save_as: "coin" }]]] as [string, object[]][]) {
+    const { make, given } = line({ web });
+    const r = await make(price(url, more));
+    assert.deepEqual([r.isError, given.length], [true, 0], r.text);
+    assert.match(r.text, /answers data.*"do":"get_data".*"value":"bitcoin\.usd"/s);
+  }
+  const page = line({ web: () => new Response("<!doctype html><title>Prices</title><p>Bitcoin 64,000</p>", { headers: { "content-type": "text/html" } }) });
+  assert.equal((await page.make(price("https://prices.example/bitcoin"))).isError, false);
 });
 
 test("the person reads why there is no file, where that is not what they asked for", async () => {

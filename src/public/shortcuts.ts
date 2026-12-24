@@ -65,6 +65,13 @@ const plainText = (text: string) => text.replace(/\[Voice note\] ?/g, "").trim()
 /** IMPEX's message ends its turn with a question; one inside quotes is what a shortcut asks. */
 const asksBack = (reply: string) => reply.replace(/["“][^"”\n]*["”]|```[\s\S]*?```/g, "").includes("?");
 
+const asksForWords = (text: string) => (FOR_THE_BUILDER.test(text) ? PASTED.test(text) : PROMPT_FOR_ONE.test(text));
+/** They get the text for Apple's builder instead of a file: they asked for it, or change one they got as text. */
+export function wantsWords(talk: ShortcutTalk, message: string, history: readonly { role: string; text: string }[]): boolean {
+  const before = history.findLast((m) => m.role === "assistant" && HANDED_ONE.test(m.text))?.text ?? "";
+  return asksForWords(plainText(message)) || (talk === "change" && before.includes("```copy") && !/\.shortcut\b/i.test(before));
+}
+
 export function shortcutTalk(o: {
   text: string;
   /** The last messages of the chat, oldest first; the message an inline reply points at counts as the newest. */
@@ -87,7 +94,7 @@ export function shortcutTalk(o: {
     if (!about) return undefined;
     if (o.connected && !fresh && SAYS.test(text)) return "about";
     if (asksForShortcut(text)) return FOR_LATER.test(text) ? "about" : "make";
-    if (FOR_THE_BUILDER.test(text) ? PASTED.test(text) : PROMPT_FOR_ONE.test(text)) return "make";
+    if (asksForWords(text)) return "make";
     return fresh && HOW_TO_MAKE.test(text) ? "make" : "about";
   }
 
@@ -193,12 +200,12 @@ class Given extends Set<string> {
 }
 
 export interface MadeShortcut { name: string; text: string }
-/** Both tools for one turn. `made` gets the plan of each one, to be kept with the chat. `private`: nothing goes to the signer. */
+/** Both tools for one turn. `made` gets the plan of each one, to be kept with the chat. `private`: nothing goes to the signer. `words`: they asked for text. */
 export function publicShortcutTools(o: {
-  signer: string | undefined; private: boolean; web: WebTurn; files: TurnFiles; zone: () => string | undefined; kept: readonly KeptShortcut[]; made: MadeShortcut[]; fetch: typeof fetch;
+  signer: string | undefined; private: boolean; words?: boolean; web: WebTurn; files: TurnFiles; zone: () => string | undefined; kept: readonly KeptShortcut[]; made: MadeShortcut[]; fetch: typeof fetch;
 }): { make: Tool<Record<string, unknown>>; read: Tool<{ shortcut: string }> } {
   const [make, read] = shortcutTools({
-    signer: () => (o.signer && o.private ? { off: PRIVATE } : o.signer), zone: () => o.zone(), fetch: o.fetch, max: MAX_WORDS, maxOpen: MAX_OPEN,
+    signer: () => (o.signer && o.private ? { off: PRIVATE } : o.signer), zone: () => o.zone(), words: () => o.words === true, fetch: o.fetch, max: MAX_WORDS, maxOpen: MAX_OPEN,
     deliver(name, bytes) { o.files.add({ name, mime: "application/octet-stream", bytes }); return { text: "The file goes to the user with your reply." }; },
     keep(name, plan) {
       const at = o.made.findIndex((m) => m.name === `${name}.shortcut`), one = { name: `${name}.shortcut`, text: o.web.tainted ? plan.replace(/^\{/, '{"outside":true,') : plan };

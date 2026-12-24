@@ -5,11 +5,12 @@
 import { NotAttempted } from "../tools/outcome.ts";
 import { containsCredential, redactRecord } from "../shared/logger.ts";
 import { phoneClock } from "../iphone/jobs.ts";
-import { Build, SPECIAL, dataPath, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, yearlyDay, type Action, type Question } from "./build.ts";
+import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, yearlyDay, type Action, type Question, type Ref } from "./build.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, sameUnit, sameValue, type Line } from "./draft.ts";
+import { RESULT, dateSums, emptyBranches, gives, howToGet, nameResults, namedDate, namedPerson, samePlace, searches, shared, timers, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -40,21 +41,29 @@ export function readPlan(draft: Draft): Plan {
   const start: Start = typeof read === "string" ? { when: "tap" } : read;
   let lines = readSteps(typeof draft.steps === "string" ? parsed(draft.steps) : draft.steps, problems);
   if (!lines.length && !problems.list.length) problems.add(`steps is empty. Example: ${EXAMPLE}`);
-  if (refsUsed(lines).has("input") && start.when !== "share") {
-    if (start.when === "tap") { start.when = "share"; start.what ??= "link"; changes.add("it uses {input}, so it starts from the Share button"); } else problems.add(`{input} is what the Share button hands over, and this starts ${start.when === "time" ? "at a time" : "by itself"}: ask for it instead, or set start to {"when":"share","what":"link"}`);
-  }
+  const says = typeof draft.description === "string" ? draft.description : "";
+  const place = samePlace(start, says, typeof draft.name === "string" ? draft.name : "");
+  if (place) problems.add(place);
+  lines = searches(lines, changes, problems);
+  wording(lines, problems);
 
   /** A name nothing has yet: "end", then "end 2". */
   const names = new Set(lines.map((l) => nameKey(l.step.save_as ?? "")));
   const fresh: Fresh = (base) => { let name = base; for (let i = 2; names.has(nameKey(name)); i++) name = `${base} ${i}`; names.add(nameKey(name)); return name; };
   nameResults(lines, names);
   passOn(lines, names, fresh, problems);
+  lines = shared(lines, start, says, changes, problems);
+  namedPerson(lines, says);
   recipients(lines, changes, problems);
+  dateSums(lines, changes, problems);
+  lines = namedDate(lines, says, changes);
+  lines = timers(lines, fresh, changes, problems);
   lines = lines.flatMap((l) => values(l, fresh, problems));
   percents(lines, changes);
   for (const { step } of lines) if (step.do === "speak" && !step.to) { const from = lines.find((l) => l.step.do === "translate" && nameKey(l.step.save_as ?? "") === onlyRef(step.text)?.name); if (from) step.to = from.step.to!; } // a translation is read by a voice that speaks it
   if (runsByItself(start)) byItself(lines, changes, limits);
   lines = closeBlocks(lines, problems);
+  emptyBranches(lines, problems);
   showResult(lines, runsByItself(start), fresh, changes);
   entries(lines, fresh);
   if (!lines.some((l) => l.step.do === "other")) results(lines, problems);
@@ -89,30 +98,11 @@ export function readPlan(draft: Draft): Plan {
 const reminder = ({ kinds, unknown }: Problems) => `${kinds.size ? `\nHow these steps are written:\n${[...kinds].slice(0, 8).map(howWritten).join("\n")}` : ""}${unknown ? `\nEvery step there is: ${Object.keys(KINDS).join(", ")}` : ""}`;
 const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return []; } };
 const refsUsed = (lines: Line[]) => new Set(lines.flatMap((l) => refsOf(l.step).map((r) => r.name)));
-const gives = (step: Step) => !!KINDS[step.do]!.gives || step.do === "setup";
-type Fresh = (base: string) => string;
 
 // ---- Fields ----
 /** Fields that take the result of the step before when they are left out, as actions in the Shortcuts app do. */
 const PASSES_ON = new Set<Field>(["value", "text", "url"]);
-const RESULT: Record<string, string> = {
-  ask: "answer", choose: "choice", dictate: "words", take_photo: "photo", pick_photo: "photo", last_photo: "photo", resize_photo: "picture", convert_photo: "picture", combine_photos: "picture", remove_background: "picture", screenshot: "screenshot",
-  weather: "weather", location: "place", make_pdf: "pdf", qr_code: "code", scan_code: "code", translate: "translation", record: "recording", pick_file: "file", battery: "battery", photo_text: "words", pdf_text: "words", page_text: "page", get_data: "data", pick_contact: "person",
-};
 const HERE = /\{\s*(?:previous(?:[ _](?:result|step|output))?|last[ _]result|result|output|it)\s*\}/gi;
-
-/** {"do":"weather"} and later {weather.high}: the result has no name, but everybody sees whose it is. */
-function nameResults(lines: Line[], names: Set<string>) {
-  lines.forEach(({ step }, i) => {
-    for (const { name } of refsOf(step)) {
-      if (names.has(name) || (SPECIAL as readonly string[]).includes(name)) continue;
-      const nameless = lines.slice(0, i).filter((l) => gives(l.step) && !l.step.save_as).map((l) => l.step).reverse();
-      const same = (s: Step) => [s.do, RESULT[s.do]].some((x) => x && [x, `${x}s`, `${x} result`].includes(name.replace(/ /g, "_")));
-      const from = nameless.find(same) ?? (nameless.length === 1 ? nameless[0] : undefined);
-      if (from) { from.save_as = name; names.add(name); }
-    }
-  });
-}
 
 function passOn(lines: Line[], names: Set<string>, fresh: Fresh, problems: Problems) {
   lines.forEach((line, i) => {
@@ -342,9 +332,10 @@ function needVariables(lines: Line[]): Set<string> {
 
 /** What only shows once the names are known: values that do not exist, details they do not have, comparisons that never fit. */
 function meaning(step: Step, b: Build): string[] {
-  const unknown = refsOf(step).flatMap((r) => b.wrong(r) ?? []);
+  const unknown = refsOf(step).flatMap((r) => { const w = b.wrong(r); return w ? [`${w}${w.startsWith("nothing before") ? howToGet(r.name) : ""}`] : []; });
   if (unknown.length) return [...new Set(unknown)];
   if (step.do === "math") { try { parseSum(step.value!); } catch (err) { return [(err as Error).message]; } }
+  if (step.do === "math" || step.do === "round") for (const r of refs(step.value)) { const w = noNumber(r, b); if (w) return [w]; }
   if (step.do === "for_each" && !b.isRef(step.value)) return ["value must be a list from an earlier step, like {events}"];
   if (step.do !== "if") return [];
   const r = onlyRef(step.value);
@@ -358,6 +349,15 @@ function meaning(step: Step, b: Build): string[] {
   if (sort === "date") return [`a whole date cannot be compared: compare a part of it like {${r.name}.hour} or {${r.name}.weekday}, or get the days between with time_between and compare those`];
   if ("number" in c && sort !== "measure" && !onlyRef(step.than) && !isNumber(step.than.replace(/\s*%$/, ""))) return [`than is "${step.than.slice(0, 30)}"; to compare size it must be a number`];
   return [];
+}
+/** Why a value cannot be calculated with: many at once, or a thing with parts. */
+function noNumber(r: Ref, b: Build): string | undefined {
+  const own = `{${r.name.replace(/ /g, "_")}}`;
+  const source = b.sourceOf(own);
+  if (!source || r.detail) return undefined;
+  if (source.many) return `${own} is a list: take one with {"do":"pick_item","value":"${own}","at":"first","save_as":"one"}, count them with count, or go through them with for_each`;
+  const parts = detailsOf(source.sort);
+  return source.sort !== "date" && parts.length ? `${own} is no number: use a part of it, like ${own.slice(0, -1)}.${parts[0]}}` : undefined;
 }
 /** After a mistake the name still exists, so the steps behind it are not blamed too. */
 function keepGoing(step: Step, b: Build) {

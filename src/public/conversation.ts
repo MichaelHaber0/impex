@@ -27,7 +27,7 @@ import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, 
 import { clockLine, span, timezoneTool } from "./clock.ts";
 import { hasOwnShortcut, notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
-import { aboutShortcutsHint, HANDED_ONE, HOW_TO_PLAN, isShortcutName, keptShortcuts, planNote, planShown, publicShortcutTools, receivedShortcut, shortcutTalk, toBeDeleted, type KeptShortcut, type MadeShortcut } from "./shortcuts.ts";
+import { aboutShortcutsHint, HANDED_ONE, HOW_TO_PLAN, isShortcutName, keptShortcuts, planNote, planShown, publicShortcutTools, receivedShortcut, shortcutTalk, toBeDeleted, wantsWords, type KeptShortcut, type MadeShortcut } from "./shortcuts.ts";
 import { splitCallReply } from "../call/words.ts";
 import { publicFetch, urlsIn, webTools, WebTurn } from "./web.ts";
 import { weatherTool, type Forecasts } from "./weather.ts";
@@ -37,7 +37,7 @@ import { asksForNow, askToRemember, inUsersWords, notRemembered, ownSentence, pl
 import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
-import { notSaid } from "../shared/reply-files.ts";
+import { besideCard, notSaid } from "../shared/reply-files.ts";
 
 /**
  * How this user likes to be answered, read from their own message (ADR-0135), the same reader as the owner's. Here the
@@ -205,7 +205,7 @@ export class PlatformChat {
   }
 
   private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot,
-    cut: { making: boolean; private: boolean; kept: readonly KeptShortcut[]; hidden: ReadonlySet<string>; made: MadeShortcut[] }) {
+    cut: { making: boolean; private: boolean; words: boolean; kept: readonly KeptShortcut[]; hidden: ReadonlySet<string>; made: MadeShortcut[] }) {
     const clock = this.now, state = this.state; // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
@@ -247,7 +247,7 @@ export class PlatformChat {
       declare({ tool: f.document, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_document }),
       declare({ tool: f.spreadsheet, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_spreadsheet }),
     ];
-    const s = publicShortcutTools({ signer: this.signer, private: cut.private, web, files, zone: () => state?.zone(t.account), kept: cut.kept, made: cut.made, fetch: this.fetch });
+    const s = publicShortcutTools({ signer: this.signer, private: cut.private, words: cut.words, web, files, zone: () => state?.zone(t.account), kept: cut.kept, made: cut.made, fetch: this.fetch });
     abilities.push(
       declare({ tool: s.make, permissions: ["turn.files", "net.public.read", "shortcut.sign"], cost: "$0", perDay: ALLOWANCES.make_shortcut, concurrent: 3 }),
       declare({ tool: s.read, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.read_shortcut, concurrent: 3 }),
@@ -557,7 +557,7 @@ export class PlatformChat {
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
         [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot,
-        { making, private: privateRequest, kept: cuts, hidden, made });
+        { making, private: privateRequest, words: wantsWords(cut, text, history), kept: cuts, hidden, made });
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account);
       const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
@@ -785,6 +785,7 @@ export class PlatformChat {
       if (before.some((x) => /\[Sent [^\]]*\.(?!shortcut\b)\w+/.test(x))) did.add("make_document");
       if (before.some((x) => HANDED_ONE.test(x))) did.add("shortcut_before");
       // What a tool says itself about what it made comes right after the answer; read aloud, it is the part that is texted.
+      if (!o.voice) reply = besideCard(reply, [...cards.values()]);
       const card = [...cards.values()].map((c) => notSaid(c, reply)).filter(Boolean).join("\n\n");
       if (card) reply = [reply, ...unbackedClaims(reply, did, Boolean(this.phones), unsure), ...(o.voice && !splitCallReply(reply).text ? ["[text]"] : []), card].filter(Boolean).join("\n\n");
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.

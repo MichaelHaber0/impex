@@ -165,6 +165,26 @@ test("the signed shortcut arrives under its own name, with what to do under the 
   assert.match(kept.at(-1)!.text, /\n\[Sent Split the Bill\.shortcut\]$/);
 });
 
+test("the lines under the answer are not said above it as well", async (t) => {
+  const s = await line(t, plans(BILL, "Here is your bill splitter — tap the file, then Add Shortcut. It works for any number of people!\n\nStart it with a tap or say \"Hey Siri, split the bill\"."));
+  await s.pair(alice);
+  await s.say(alice, "make me a shortcut that splits the bill with a tip");
+  assert.match(out(s)[0]!, /^Here is your bill splitter\. It works for any number of people!\n\nSplit the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
+  assert.equal(out(s)[0]!.match(/Siri/g)!.length, 1);
+});
+
+test("whoever asks for the words to paste gets those, also when the model forgets to say so, and again for a change", async (t) => {
+  const s = await line(t, plans(BILL, "Here you go."));
+  await s.pair(alice);
+  const got = () => { const all = out(s); return { file: all.some((x) => /^<.*\.shortcut>$/.test(x)), words: all.some((x) => /^Make a shortcut named "Split the Bill"\./.test(x)) }; };
+  await s.say(alice, "can you give me the words to paste into Describe a Shortcut for splitting the bill");
+  assert.deepEqual([got(), s.signed.length], [{ file: false, words: true }, 0]);
+  await s.say(alice, "make it round up");
+  assert.deepEqual([got().file, s.signed.length], [false, 0], "they got the words before, so they get them changed");
+  await s.say(alice, "now make me a shortcut that splits the bill");
+  assert.deepEqual([got().file, s.signed.length], [true, 1]);
+});
+
 test("a plan with a mistake is put right by the model, one made again replaces the first, and two of them both arrive", async (t) => {
   let round = 0;
   const s = await line(t, (r) => {

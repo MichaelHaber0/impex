@@ -13,7 +13,7 @@ const ENGLISH = /\b(?:the|your|you|of|and|for|with|what|when|how|each|every|from
 /** The name made ready to say and to show, or what is wrong with it. English titles have capitals; another language, known by the description, keeps its own. */
 export function shortcutName(raw: unknown, description: unknown = ""): { name: string } | { problem: string } {
   const english = !description || ENGLISH.test(String(description));
-  const text = String(raw ?? "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/&/g, english ? " and " : " ").replace(/[^\p{L}\p{N}' -]+/gu, " ");
+  const text = String(raw ?? "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/&/g, english ? " and " : " ").replace(/(\d)\s*%/g, english ? "$1 Percent" : "$1").replace(/[^\p{L}\p{N}' -]+/gu, " ");
   const words = text.split(/[\s-]+/).map((w) => w.replace(/^'+|'+$/g, "")).filter((w) => w && !/^(?:shortcuts?|automation)$/i.test(w));
   if (words.length > 2 && /^(?:my|the|a|an)$/i.test(words[0]!)) words.shift();
   const shouted = words.every((w) => w === w.toUpperCase());
@@ -27,7 +27,7 @@ export function shortcutName(raw: unknown, description: unknown = ""): { name: s
 }
 
 /** Words in a description that promise something, and the steps that keep the promise. */
-const PROMISES: [says: RegExp, by: readonly string[], what: string][] = [
+const PROMISES: [says: RegExp, by: readonly string[], what: string, how?: string][] = [
   [/^(?:texts|messages|emails|mails)\b|\bsends\b/i, ["message", "email", "share", "call"], "sends something"],
   [/^calls\b/i, ["call"], "calls someone"],
   [/\breminds\b/i, ["reminder", "notify", "alarm", "alert", "speak", "timer", "event", "show"], "reminds"],
@@ -38,7 +38,10 @@ const PROMISES: [says: RegExp, by: readonly string[], what: string][] = [
   [/\b(?:weather|forecast)\b/i, ["weather", "forecast", "get_data", "page_text", "ai", "open_app", "open_link"], "tells the weather"],
   [/\bcopies\b/i, ["copy"], "copies something"],
   [/\bopens\b/i, ["open_app", "open_link", "directions", "search_maps", "search_web", "share", "preview"], "opens something"],
+  [/\bhow (?:long|much time|many (?:minutes|hours|days|weeks|months))\b.*\b(?:until|till|before|left|to go)\b|\b(?:minutes|hours|days|weeks|months) (?:left|until|till|to go)\b|\bcounts? ?down\b/i, ["time_between", "travel_time", "get_data", "ai", "timer", "math"], "tells how long it is until something", 'Put {"do":"time_between","until":"{event.start}","unit":"minutes","save_as":"left"} before the text and write {left} in it'],
 ];
+/** A picture named PDF is none: "Photos to PDF", "into one PDF", "as a PDF". */
+const TO_PDF = /\b(?:to|into|as|makes?|creates?)\s+(?:(?:a|an|one|single|your|new|the)\s+){0,3}pdfs?\b/i;
 
 /** The description made ready, or what is wrong with it. `used`: the kinds of steps in the shortcut. */
 export function shortcutDescription(raw: unknown, name: string, used: ReadonlySet<string>, start: Start): { description: string } | { problem: string } {
@@ -52,7 +55,8 @@ export function shortcutDescription(raw: unknown, name: string, used: ReadonlySe
   if (d.length > 140) return { problem: `description has ${d.length} characters: one sentence of at most 140 that says what the person gets` };
   if (d.split(" ").length < 4 || /\b(?:does (?:stuff|things|something)|is (?:useful|helpful|handy)|makes (?:your )?life easier|useful shortcut|and more)\b/i.test(d)) return { problem: `description "${d}" does not say what the person gets` };
   if (/\b(?:automatically|by itself|(?<!\byou (?:\w+ ){1,2})every (?:day|morning|evening|night|week(?:day|end)?|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i.test(d) && !runsByItself(start)) return { problem: "description says it runs by itself, but start is by hand: set start, or say what it does when it is tapped" };
-  for (const [says, by, what] of PROMISES) if (says.test(d) && !used.has("other") && !by.some((k) => used.has(k))) return { problem: `description says it ${what}, but no step does` };
+  for (const [says, by, what, how] of PROMISES) if (says.test(d) && !used.has("other") && !by.some((k) => used.has(k))) return { problem: `description says it ${what}, but no step does${how ? `. ${how}` : ""}` };
+  if (TO_PDF.test(`${name}\n${d}`) && !used.has("other") && !used.has("make_pdf")) return { problem: 'it promises a PDF, but no step makes one: use {"do":"make_pdf","value":"{photos}","save_as":"pdf"}' };
   return { description: d };
 }
 

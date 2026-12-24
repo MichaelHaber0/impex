@@ -143,7 +143,7 @@ test("a shortcut IMPEX made reads back as what was planned", () => {
   assert.match(said, /^Starts: by itself: Time Of Day 7:30 AM\.$/m);
   assert.match(said, /^4\. if \[Sky's Precipitation Chance\] is less than 1:$/m);
   assert.match(said, /^11\.   notify "Take an umbrella: \[Rounded Number\]%"$/m);
-  assert.match(said, /^Reads: the weather\.$/m);
+  assert.match(said, /^Reads: the weather, notes\.$/m, "it looks for the note of that name first");
   assert.match(said, /^Saves: notes\.$/m);
 });
 

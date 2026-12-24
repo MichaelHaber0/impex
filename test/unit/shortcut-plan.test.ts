@@ -297,10 +297,25 @@ test("a mistake is answered with how that step is written, and an unknown step w
   assert.doesNotMatch(problem([{ do: "show", text: "Hi" }], { name: "Notes" }), /are written|there is:/);
 });
 
+test("a note with a title grows: what is written goes under the note of that name, and only the first time a new one is made", () => {
+  const kinds = (p: ReturnType<typeof plan>) => p.actions.map((a) => a.WFWorkflowActionIdentifier.split(".").at(-1));
+  const p = plan([{ do: "ask", question: "How do you feel?", save_as: "feeling" }, { do: "note", title: "Journal", text: "{today}: {feeling}" }]);
+  assert.deepEqual(kinds(p).slice(-6), ["notes", "conditional", "appendnote", "conditional", "SharingExtension", "conditional"]);
+  const [find, when, add, , make] = p.actions.slice(-6).map((a) => a.WFWorkflowActionParameters as Record<string, any>); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.deepEqual([find!.WFContentItemFilter.Value.WFActionParameterFilterTemplates[0].Property, find!.WFContentItemFilter.Value.WFActionParameterFilterTemplates[0].Operator, find!.WFContentItemFilter.Value.WFActionParameterFilterTemplates[0].Values.String, find!.WFContentItemLimitNumber], ["Name", 4, "Journal", 1], "exactly that note: \"contains\" could write into another one");
+  assert.deepEqual([when!.WFCondition, when!.WFInput.Variable.Value.OutputUUID, add!.WFNote.Value.OutputUUID], [100, find!.UUID, find!.UUID]);
+  assert.deepEqual(add!.WFInput, make!.WFCreateNoteInput, "the same words either way");
+  assert.equal(make!.name, "Journal");
+  assert.match(describePrompt(p), /Add "\[today's date\]: \[Feeling\]" to my note "Journal", or make that note if there is none\./);
+  // A title with a value in it, and a note without one: that is a new note each time.
+  assert.match(JSON.stringify(plan([{ do: "note", title: "Water {today}", text: "250 ml" }]).actions.find((a) => /filter\.notes/.test(a.WFWorkflowActionIdentifier))), /"String":\{"Value":\{"string":"Water \ufffc"/);
+  assert.deepEqual(kinds(plan([{ do: "note", text: "Hello" }])), ["comment", "SharingExtension"]);
+});
+
 test("every start can be written as one short text", () => {
   const cases = [
     ["arrive gym", "arrive", "gym"], ["arrive at the gym", "arrive", "the gym"], ["arrive: work", "arrive", "work"], ["leave work", "leave", "work"], ["app Instagram", "app", "Instagram"], ["message from Mom", "message", "Mom"], ["message running late", "message", "running late"],
-    ["email invoice", "email", "invoice"], ["battery 20%", "battery", "20%"], ["battery 20", "battery", "20"], ["bluetooth AirPods Pro", "bluetooth", "AirPods Pro"], ["nfc desk tag", "nfc", "desk tag"], ["focus Work", "focus", "Work"], ["wifi HomeNet", "wifi", "HomeNet"],
+    ["email invoice", "email", "invoice"], ["battery 20%", "battery", "20%"], ["battery 20", "battery", "20%"], ["bluetooth AirPods Pro", "bluetooth", "AirPods Pro"], ["nfc desk tag", "nfc", "desk tag"], ["focus Work", "focus", "Work"], ["wifi HomeNet", "wifi", "HomeNet"],
     ["share link", "share", "link"], ["share photo", "share", "photo"], ["share: text", "share", "text"], ["when I arrive at home", "arrive", "home"],
   ] as const;
   for (const [text, when, what] of cases) assert.deepEqual(readStart(text), { when, what }, text);

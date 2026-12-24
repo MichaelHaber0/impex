@@ -143,6 +143,24 @@ function unfit(answer: unknown, want: Want): string | undefined {
   return `${want.said} is ${isKeyed(value) ? "the whole answer, not one value" : "a list of records"}: use a part of it like {${inside}}; ${has(one)}`;
 }
 
+/** Where the first plain value stands in an answer: "bitcoin.usd". */
+function firstValue(v: unknown, depth = 0): string | undefined {
+  if (depth > 5) return undefined;
+  for (const [k, x] of Array.isArray(v) ? [["1", v[0]] as const] : isKeyed(v) ? Object.entries(v).filter(([k]) => /^[\p{L}_$][\p{L}\p{N}_$-]{0,30}$/u.test(k)) : []) {
+    if (typeof x === "string" || typeof x === "number") return k;
+    const inside = firstValue(x, depth + 1);
+    if (inside) return `${k}.${inside}`;
+  }
+  return undefined;
+}
+/** The data an address answers, or undefined for a page. */
+async function dataAt(res: Response): Promise<unknown> {
+  if (!/\bjson\b|^text\/plain\b/i.test(res.headers.get("content-type") ?? "")) return void (await res.body?.cancel().catch(() => {}));
+  const { text, cut } = await readCapped(res, MAX_ANSWER);
+  if (cut || !/^\s*[[{]/.test(text)) return undefined;
+  try { return JSON.parse(text) as unknown; } catch { return undefined; }
+}
+
 // ---- Asking ----
 const KEY_WORDS = /\b(?:api|access|app|auth|subscription)[ _-]?(?:key|id|token)|unauthori[sz]ed|authenticat|\bcredentials?\b|invalid[ _]key/i;
 const NEEDS_KEY = "it needs a key, so it would not work on the phone. Use another address you know answers without one";
@@ -171,7 +189,11 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
   const signal = AbortSignal.any([o.signal, AbortSignal.timeout(o.timeoutMs ?? LIMIT_MS)]);
   const add = (list: string[], text: string) => { if (!list.includes(text)) list.push(text); };
   const loads = loadsOf(steps);
-  const pages = steps.filter((s) => (s.do === "page_text" || s.do === "open_link") && /^https?:/i.test(s.url!) && !refs(s.url).length);
+  const pages = steps.flatMap((step, i) => {
+    if ((step.do !== "page_text" && step.do !== "open_link") || !/^https?:/i.test(step.url!)) return [];
+    const real = refs(step.url).length ? (step.do === "page_text" ? filled(step.url!, steps.slice(0, i), o.now) : undefined) : { address: step.url!, sure: true };
+    return real ? [{ step, url: step.url!, ...real }] : [];
+  });
   const failed = (url: string, err: unknown, page?: boolean) => {
     o.signal.throwIfAborted();
     const text = String((err as Error)?.message ?? err);
@@ -193,14 +215,19 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
         for (const p of tried.problems) { add(out.problems, `${url}: ${p}`); if (/ it has /.test(p) || /use a part of it/.test(p)) out.outside = true; }
       } catch (err) { failed(url, err); }
     }),
-    ...pages.slice(0, MOST).map(async ({ url }) => {
-      const page = URL.parse(url!);
-      if (!page || isBlockedHost(page.hostname) || o.may?.(url!) === false) return;
+    ...pages.slice(0, MOST).map(async ({ step, url, address, sure }) => {
+      const page = URL.parse(address);
+      if (!page || isBlockedHost(page.hostname) || o.may?.(address) === false) return;
       try {
         const { res } = await fetchPublicFollowing(page, { fetch: o.fetch, signal });
-        await res.body?.cancel().catch(() => {});
-        if (res.status === 404 || res.status === 410) add(out.problems, `there is no page at ${url}. Use another address you know, or search_web`);
-      } catch (err) { failed(url!, err, true); }
+        const data = step.do === "page_text" ? await dataAt(res) : void (await res.body?.cancel().catch(() => {}));
+        if (sure && (res.status === 404 || res.status === 410)) add(out.problems, `there is no page at ${url}. Use another address you know, or search_web`);
+        else if (data !== undefined) {
+          const { save_as } = step, value = firstValue(data);
+          add(out.problems, `${url} answers data, not a page: load the part you need with ${JSON.stringify({ do: "get_data", url, value: value ?? "the part", ...(save_as ? { save_as } : {}) })}`);
+          out.outside = true;
+        }
+      } catch (err) { if (sure) failed(url, err, true); else o.signal.throwIfAborted(); }
     }),
   ]);
   return out;

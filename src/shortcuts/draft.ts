@@ -124,7 +124,7 @@ const STEPS = table(`
 const TURNS = /^(?:turn|switch|set)_(on|off)_(?:the_)?(.+)$|^(enable|disable|toggle)_(?:the_)?(.+)$|^(?:turn|switch)_(?:the_)?(.+)_(on|off)$/;
 
 /** The step a word means, with "on" or "off" when the word says that too ("turn_on_flashlight"). */
-function stepFor(word: string): { do: string; on?: string } | undefined {
+export function stepFor(word: string): { do: string; on?: string } | undefined {
   const k = wordKey(word);
   const known = (x: string) => (Object.hasOwn(KINDS, x) ? x : STEPS.get(x)?.[0]);
   const own = known(k);
@@ -251,6 +251,7 @@ export const sameUnit = (word: string, allowed: readonly string[]): string | und
 
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : Array.isArray(v) ? v.map(str).join(", ") : isLoose(v) ? str(v.value ?? v.text ?? v.name ?? v.title ?? "") : "");
 const optionName = (o: unknown): string => (isLoose(o) ? str(o.title ?? o.name ?? o.option ?? o.label ?? o.value ?? o.text ?? o.case ?? Object.keys(o)[0]) : str(o)).trim();
+export const SEARCH_GIVES_NOTHING = 'search_web only opens Safari and gives nothing back. Load a value with {"do":"get_data","url":"an address that answers JSON","value":"the part","save_as":"x"}, or the words of a page with page_text';
 export const EXAMPLE = '{"do":"ask","question":"How much is the bill?","type":"number","save_as":"bill"}';
 
 /** Every step in a row, under its own name, with its fields under theirs. */
@@ -345,8 +346,10 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     const missing = (k.needs ?? []).filter((f) => free(f) && f !== "options");
     if (missing.length === 1 && extra.length === 1) { put(missing[0]!, later.find(([f]) => f === extra[0])![1]); extra.pop(); }
     else if (missing.length === 1 && missing[0] === "title" && step.text && kind.do !== "log") { step.title = step.text; delete step.text; } // a reminder's words, called its text
-    for (const f of extra) problems.about(n, kind.do, `it has no "${f}"; it takes ${takes.length ? takes.join(", ") : "nothing"}`);
+    for (const f of extra) problems.about(n, kind.do, kind.do === "search_web" ? SEARCH_GIVES_NOTHING : `it has no "${f}"; it takes ${takes.length ? takes.join(", ") : "nothing"}`);
     if (kind.do === "if") wholeCondition(step);
+    // Photos turned "to pdf": that is a step of its own.
+    if (/^(?:combine|convert)_photos?$/.test(kind.do) && /\bpdf\b/i.test(step.to ?? "")) { step.do = "make_pdf"; delete step.to; }
     return step;
   };
   list(raw);
@@ -366,6 +369,8 @@ function wholeCondition(step: Step) {
   step.than = (m[3] ?? m[6]!).replace(/^["'“]|["'”]$/g, "");
 }
 
+/** "{round({euros}, 2)}" and "{euros:.2f}": how it should look. Money gets its two decimals anyway. */
+const FORMATTED = /\{\s*(?:round|number|float|int|format(?:_?number)?|toFixed)\s*\(\s*\{?([\p{L}][\p{L}\p{N}_. -]*?)\}?\s*(?:,\s*["']?[\d.]+["']?\s*)?\)\s*\}|\{\s*([\p{L}][\p{L}\p{N}_. -]*?)\s*(?::\s*,?\.\d+f|\|\s*round[^{}]*)\s*\}/giu;
 /** "{{bill}}", "[bill]", "${bill}" and, where only a value fits, plain "bill" all mean {bill}. A dollar in a sentence stays money. */
 function tidyRefs(all: Line[]) {
   const saved = new Set(all.flatMap(({ step }) => (step.save_as ? [nameKey(step.save_as.replace(/[{}$[\]]/g, ""))] : [])));
@@ -373,7 +378,7 @@ function tidyRefs(all: Line[]) {
   const written = new Set<string>(); // names given so far, as written: "Spanish" is a language, "spanish" may be the name of a value
   // A model that writes ${x} where money cannot stand writes it everywhere.
   const template = all.some(({ step: s }) => s.do !== "math" && [s.value, s.at, s.until, s.to, s.amount, s.url, s.than].some((v) => /^\$\{[^{}]+\}$/.test(v?.trim() ?? "")));
-  const tidy = (v: string) => v.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, "{$1}").replace(/\$\{/g, template ? "{" : "${").replace(/[[<]\s*(\p{L}[\p{L}\p{N}_. -]*)\s*[\]>]/gu, (m, name: string) => (known(name) ? `{${name}}` : m));
+  const tidy = (v: string) => v.replace(FORMATTED, (_m, a?: string, b?: string) => `{${a ?? b}}`).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, "{$1}").replace(/\$\{/g, template ? "{" : "${").replace(/[[<]\s*(\p{L}[\p{L}\p{N}_. -]*)\s*[\]>]/gu, (m, name: string) => (known(name) ? `{${name}}` : m));
   for (const { step } of all) {
     if (step.save_as) step.save_as = step.save_as.replace(/[{}$[\]]/g, "").trim();
     if (step.options) step.options = step.options.map(tidy);
@@ -383,7 +388,8 @@ function tidyRefs(all: Line[]) {
       let t = tidy(v);
       const bare = /^\p{L}[\p{L}\p{N}_ -]*(?:[.[][\p{L}\p{N}_.$'"[\]-]+)?$/u.test(t) && written.has(t.split(/[.[]/)[0]!) && !(step.do === "get_data" && f === "value"); // there it is a part of the answer
       if (bare && ["value", "amount", "until", "at", "than", "to", "url"].includes(f) && step.do !== "case" && !KINDS[step.do]!.one?.[f as Field]?.includes(t) && !(f === "to" && voice(t))) t = `{${t}}`;
-      if (step.do === "math" && f === "value") t = t.replace(/[$€£¥]/g, "").replace(/\{[^{}]*\}|\p{L}[\p{L}\p{N}_]*/gu, (m) => (!m.startsWith("{") && known(m) ? `{${m}}` : m));
+      // "{n * 2} + 1" is "({n} * 2) + 1".
+      if (step.do === "math" && f === "value") t = t.replace(/\{([^{}]*[-+*/×÷(][^{}]*)\}/g, (m, sum: string) => (!known(sum) && sum.split(/[-+*/×÷()\s%]+/).some((w) => w && known(w)) ? `(${sum})` : m)).replace(/[$€£¥]/g, "").replace(/\{[^{}]*\}|\p{L}[\p{L}\p{N}_]*/gu, (m) => (!m.startsWith("{") && known(m) ? `{${m}}` : m));
       (step as Record<string, unknown>)[f] = t;
     }
     if (step.save_as) written.add(step.save_as);

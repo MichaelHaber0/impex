@@ -2,7 +2,7 @@
 // signed file with a good name and description, or into the words for Apple's "Describe a Shortcut"; `read_shortcut` explains
 // one somebody shares. A line only says where a file goes, what may leave it and whose time zone counts.
 import { z } from "zod";
-import type { Tool } from "../tools/registry.ts";
+import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { fetchPublic, isRealFetch } from "../tools/builtin/fetch-url.ts";
 import { mayCarryOut } from "../tools/builtin/exfil.ts";
@@ -25,6 +25,8 @@ export interface ShortcutLine {
   signer(): string | { off: string } | undefined;
   /** The person's time zone, for a start at a time; undefined when nobody knows it yet. */
   zone(now: number): string | undefined;
+  /** The person asked for the text to paste into Apple's builder, where the line knows what they asked: then `give` is not needed. */
+  words?(): boolean;
   /** Hands the file over and says where it is, for the model. */
   deliver(name: string, bytes: Buffer): Promise<Delivered> | Delivered;
   /** Told of every finished shortcut, with its plan as a call of make_shortcut holds it, so that it can be changed later. */
@@ -71,6 +73,12 @@ ${catalogue()}
 Data without a key: ${FREE_DATA.join("; ")}.
 Example: ${JSON.stringify(EXAMPLE)}`;
 
+/** What stands last in the answer is what a small model does next: without it the reply said the card's lines in other words. */
+const LAST_LINE = "Now write ONE short sentence: what they get. Nothing about adding, starting or switching it on.";
+const SAME_MS = 10 * 60_000;
+/** "words", "only the text", "a prompt to paste"; not "a file, and the text of the message is copied". */
+const WORDS_ONLY = /^\s*(?:(?:only|just|as|the|a)\s+){0,3}(?:words?|text|prompt|descri(?:be|ption))\b.{0,40}$/i;
+
 const text = { type: "string" } as const;
 const SCHEMA = {
   type: "object",
@@ -99,6 +107,8 @@ Example: ${JSON.stringify(SMALL_EXAMPLE)}`,
 
 export function shortcutTools(line: ShortcutLine): Tool<any>[] {
   const web = (ctx: { fetch: typeof globalThis.fetch }) => line.fetch ?? ctx.fetch;
+  /** What was made lately, by its plan and the conversation. */
+  const done = new Map<string, { at: number; out: ToolOutput }>();
   /** Addresses asked before outside text was read: asking them again tells nobody anything new. */
   const asked = new Set<string>();
   const carriesOut = (steps: { url?: string }[], known: ReadonlySet<string>) => addresses(steps).find(({ written, bare }) => !asked.has(written) && !known.has(written) && mayCarryOut(bare, known))?.written;
@@ -120,7 +130,12 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
     async run(input, ctx) {
       const draft = draftOf(input);
       const plan = readPlan(draft);
-      const wordsAsked = /word|text|prompt|descri/i.test(String(draft.give ?? ""));
+      const wordsAsked = line.words?.() || WORDS_ONLY.test(String(draft.give ?? ""));
+      // Small models call it once more with the same plan, sometimes until the turn is over.
+      const same = JSON.stringify([ctx.sessionId ?? "", wordsAsked, plan.name, plan.description, plan.start, plan.steps]);
+      for (const [k, { at }] of done) if (ctx.now() - at > SAME_MS || done.size > 50) done.delete(k);
+      const before = done.get(same)?.out;
+      if (before) return { ...before, text: `"${plan.name}" is already made, exactly like this. It goes to the user with your reply: do not call make_shortcut again.\n${LAST_LINE}` };
       const known = line.known?.();
       const out = known && carriesOut(plan.steps, known);
       if (out) throw new NotAttempted(`Nothing was made yet. The address ${out} was put together after outside text was read, so it could carry something out. Use one the person sent, one from a search result as it stands, or one without "?" and what follows.`);
@@ -155,16 +170,19 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
       const given = file && (await line.deliver(`${plan.name}.shortcut`, file));
       line.keep?.(plan.name, JSON.stringify({ name: plan.name, description: plan.description, start: draft.start, steps: plan.steps }));
       const card = [readyCard(plan, !!file, noFile), ...checked.untried.map((u) => `Not tested: ${u}.`)].join("\n");
-      return {
+      const made: ToolOutput = {
         text: [
-          given ? `Made "${plan.name}" (${plan.steps.filter((s) => s.do !== "end").length} steps). ${given.text}` : `The words for "${plan.name}" are ready.${detail}`,
+          `${given ? `Made "${plan.name}" (${plan.steps.filter((s) => s.do !== "end").length} steps).` : `The words for "${plan.name}" are ready.${detail}`} It is finished: do not call make_shortcut again.${given ? ` ${given.text}` : ""}`,
           ...(plan.changes.length ? [`Changed on the way: ${plan.changes.join("; ")}.`] : []),
-          "These lines go out under your reply by themselves, so do not repeat them; say in one sentence what they get:",
-          "", card,
+          "The user also gets these lines, right under your reply:",
+          card.replace(/^```copy\n[\s\S]*?\n```$/m, "(the words to paste, in a message of their own)"),
+          LAST_LINE,
         ].join("\n"),
         ...(given?.artifact ? { artifact: given.artifact } : {}),
         card: { name: plan.name, text: card },
       };
+      if (file || !fileWanted) done.set(same, { at: now, out: made }); // without a file the signer may do it next time
+      return made;
     },
   };
 
