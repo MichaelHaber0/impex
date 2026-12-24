@@ -46,6 +46,8 @@ of more than five minutes (off, a power cut, a sleeping computer, his emergency 
 may last; the time of a pause is taken off when it ends. Waiting for a free model still counts.
 
 ## Limits
-- A goal that wrote no checklist and was given no specification ends on its own session's word plus the deterministic checks; nobody else looks.
+- A goal of one or two sentences, or without a project of its own, that wrote no checklist ends on its own session's word plus the deterministic
+  checks; the others are checked by the request itself (ADR-0392).
+- A clock set forward by more than five minutes counts as time off: such a goal gets that much more of its allowance.
 - Files a goal writes outside a project workspace are listed in the record but not handed over by themselves.
 - One goal at a time by default; two at once share the browser and the PC tools (ADR-0241).

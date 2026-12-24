@@ -240,6 +240,7 @@ test("E-1425: a requirement finished in one session stays finished in the next",
     { reply: "Two of three are done.\nGOAL: continue" }, { reply: "Two of three are done, the index is next.\nGOAL: continue" }, // sent back once for the open step
     calls("workspace_write", () => ({ workspace: ws(), path: "index.md", content: "# Course\n- lesson-01.md\n- lesson-02.md" })),
     plan(["done", "done", "done"]), { reply: "The course is complete: two lessons and the index.\nGOAL: done" },
+    ...["lesson-01.md", "lesson-02.md", "index.md"].map((file) => calls("workspace_read", () => ({ workspace: ws(), path: file }))), { reply: "AUDIT: 0 failed of 3" }, // its final check (ADR-0392)
   ], `Make the course:\n${titles.join("\n")}`);
   const first = await k.round();
   assert.deepEqual(first.plan?.steps.map((s) => s.status), ["done", "done", "pending"], first.notes);

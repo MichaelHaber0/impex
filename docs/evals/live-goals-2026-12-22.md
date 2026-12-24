@@ -94,4 +94,5 @@ Every one of these was IMPEX's own fault, not only a weak model's; each has a ro
 - A goal that sleeps through "every model at its limit" and wakes by itself, live (tested with scripted models only).
 - A rate. Three goals, one run each; free models differ from hour to hour.
 - A page's text beyond what the reader sends: 14,000 characters, long pages with lines cut at 160 (the cut shows); text in pictures and tooltips.
-- That a goal without a checklist is right: nobody checks it but the session that did the work (goal 1; the limit stands in ADR-0363).
+- That goal 1 was right by an independent check: it had written no checklist, so nobody looked but the session that did the work. And goal 3's four
+  final checks never looked at its report, for which its checklist had no line. Both are E-1954, fixed after these goals (ADR-0392).

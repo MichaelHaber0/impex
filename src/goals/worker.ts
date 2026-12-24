@@ -15,7 +15,8 @@ import type { IncompleteReason } from "../brain/completion.ts";
 import { renderPlan } from "../brain/plan.ts";
 import { quotesOnRecord, type QuotesLooked } from "../brain/quotes.ts";
 import { fetchedBefore } from "../brain/verifier.ts";
-import { acceptanceVerdict, auditGoesOn, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, disputesAfter, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, settlesAll, stillToCheck, TESTS_PASS, verdictIn, writtenDocs, secondLookPrompt, standsAfter } from "./acceptance.ts";
+import { leftOut, piecesOf } from "./asked.ts";
+import { acceptanceVerdict, type Asked, auditGoesOn, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, disputesAfter, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, settlesAll, stillToCheck, TESTS_PASS, verdictIn, writtenDocs, secondLookPrompt, standsAfter } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -284,10 +285,10 @@ function quotesFor(app: App, goal: Goal, projects: readonly Workspace[]): Quotes
 }
 
 /** What of an audit's refuted ticks stands after a second look, a session that has not seen the first (E-1578). One that could not be made, or that looked at nothing, takes nothing away. */
-async function secondLook(app: App, goal: Goal, files: readonly string[], copies: readonly string[], first: readonly Refuted[], quotes: QuotesLooked, signal: AbortSignal): Promise<{ refuted: readonly Refuted[]; costUsd: number }> {
+async function secondLook(app: App, goal: Goal, files: readonly string[], copies: readonly string[], first: readonly Refuted[], asked: Asked, quotes: QuotesLooked, signal: AbortSignal): Promise<{ refuted: readonly Refuted[]; costUsd: number }> {
   try {
     const session = app.orchestrator.createSession(), items = first.map((r) => r.item);
-    const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first, quotes), {
+    const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first, quotes, asked), {
       signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items),
     });
     const refuted = looks(r.steps ?? []) ? standsAfter(first, verdictIn(answersIn(session.messages), items)) : first;
@@ -303,10 +304,10 @@ async function secondLook(app: App, goal: Goal, files: readonly string[], copies
  * The independent audit of a "done" claim (acceptance.ts): a session of its own that tries to refute the ticks with tools. It can
  * only reopen items. An audit that fails to run, that looked at fewer than three things or that gives no verdict on every item is no
  * audit: it says why. One that was cut off goes on in its own conversation (`goal.claim.audit`), so what it proved stays proved
- * (E-1562, E-1563). `open`: the ticks it is to refute; an audit after the first is asked for those only (E-1569). It may name another
- * of the `ticked` items, or the project's tests, and nothing else (E-1702).
+ * (E-1562, E-1563). `open`: what it is to refute; an audit after the first is asked for that only (E-1569). It may name another item of
+ * `all`, or the project's tests, and nothing else (E-1702). `pieces`: those that are pieces of the request (ADR-0392).
  */
-async function runAudit(app: App, goal: Goal, files: readonly string[], open: readonly Refuted[], ticked: readonly string[], projects: readonly Workspace[], signal: AbortSignal): Promise<Audit> {
+async function runAudit(app: App, goal: Goal, files: readonly string[], open: readonly Refuted[], { all: ticked, pieces }: { all: readonly string[]; pieces: readonly string[] }, projects: readonly Workspace[], signal: AbortSignal): Promise<Audit> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), AUDIT_LIMIT_MIN * 60_000);
   timer.unref?.();
@@ -319,10 +320,11 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     const named = files.map((f) => { const at = inWorkspaceOf(f, projects); return at ? `${at.rel} in the workspace ${copies[at.ws.id] ?? at.ws.id} (workspace_read)` : f; });
     const items = open.map((o) => o.item), after = Boolean(goal.confirmed?.length) || open.some((o) => o.found), more = [...ticked, ...(after ? [TESTS_PASS] : [])];
     const given = () => verdictIn(answersIn(session.messages), items, more), quotes = quotesFor(app, goal, projects);
+    const asked: Asked = { pieces, later: hisAnswers(goal)[0], report: clipWords(goal.claim?.report ?? "", REPORT_CHARS) };
     const before = looks(stepsIn(app, session.messages));
     // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
     const known = cut && before >= 3 ? given() : undefined;
-    const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange, quotes) : auditPrompt(goal.title, named, Object.values(copies), open, after, quotes), {
+    const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange, quotes, asked) : auditPrompt(goal.title, named, Object.values(copies), open, after, quotes, asked), {
       signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items, more), ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r?.steps ?? []);
@@ -330,7 +332,7 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return { missed: "it looked at too little to count", tooLittle: true, costUsd }; }
     const verdict = given();
     const all = Boolean(verdict && settlesAll(verdict, items.length));
-    const again = verdict?.failed.length ? await secondLook(app, goal, named, Object.values(copies), verdict.failed, quotes, signal) : { refuted: [], costUsd: 0 };
+    const again = verdict?.failed.length ? await secondLook(app, goal, named, Object.values(copies), verdict.failed, asked, quotes, signal) : { refuted: [], costUsd: 0 };
     if (all || again.refuted.length) return { refuted: [...again.refuted], all, costUsd: costUsd + again.costUsd };
     // What it made up says nothing about the items; only a failure it counts and does not name may be one of them.
     const strange = verdict?.strange?.length ?? 0, unnamed = (verdict?.unnamed ?? 0) - strange;
@@ -365,6 +367,9 @@ const clipEnd = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : 
 /** The start of a text, cut where a word ends. */
 const clipWords = (s: string, n: number) => (s.length > n ? `${s.slice(0, n).replace(/\s+\S*$/, "")}…` : s);
 const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+/** From so many pieces on, a request is held against the goal's own checklist: a sentence or two is one thing, and the checklist its parts. */
+const MIN_PIECES = 3;
+const REPORT_CHARS = 2_000;
 /** How many of the points its final check doubts he is told. */
 const MAX_DOUBTS = 4;
 /** The parts of a message to him, a blank line between them. */
@@ -634,22 +639,28 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     const older = (p: string) => { try { return places.given(p) && fs.statSync(places.locate(p)!).mtimeMs < Date.parse(goal.createdAt); } catch { return false; } };
     const briefs = mergeDocs(specs, briefFiles(goal.objective, wrotePaths(nowRecord.did), older));
     const verdict = acceptanceVerdict({ objective: goal.objective, docs: [...docs, ...found], specs: briefs, read: places.read, exists: places.exists });
+    // Its own checklist leaves things out: when the request asks for several, what no line covers is checked in the request's own words
+    // (ADR-0392). Without a checklist that is all of it, as long as there is a project to look at a copy of. A goal IMPEX wrote itself
+    // (`ask`, a repair of a product) is checked by what started it.
+    const ticks = verdict.items ?? [], all = goal.ask ? [] : piecesOf(requestOf(goal));
+    const pieces = all.length >= MIN_PIECES && (ticks.length || places.workspaces.length) ? leftOut(all, ticks) : [];
+    const toCheck = [...ticks, ...pieces];
     if (!verdict.ok) {
       refusal = `\n\nYour "GOAL: done" was refused. ${verdict.reason}`;
       app.logger.info("goal_done_refused", { goal: goal.id, round });
       out = { ...out, state: "continue" };
-    } else if (verdict.checklists?.length && disputes >= MAX_AUDITS) {
+    } else if (toCheck.length && disputes >= MAX_AUDITS) {
       // Run 4: two audits refuted the ticks, the author re-ticked them, the audits ran out and "done" went through with
       // boss fights, gamepad and lighting still missing from the source. No third judge: the outcome says so instead.
       if (unproven?.length) notProven(unproven);
-    } else if (verdict.checklists?.length) {
-      // Every box is ticked and the checklist covers the brief: now someone who did not do the work tries to refute the ticks.
-      const files = verdict.checklists.map((f) => places.locate(f) ?? f);
-      const open = stillToCheck(verdict.items ?? [], confirmed ?? [], unproven ?? []);
+    } else if (toCheck.length) {
+      // Every box is ticked and the checklist covers the brief: now someone who did not do the work tries to refute it.
+      const files = (verdict.checklists ?? []).map((f) => places.locate(f) ?? f);
+      const open = stillToCheck(toCheck, confirmed ?? [], unproven ?? []);
       // On the disk before it starts: whatever cuts it off, the next start goes on with the audit and not with the work (E-1562).
       app.goals.update(goal.id, { claim: { ...claim, report: out.report }, rounds, costUsd, docs, ...(program ? { program } : {}), ...nowRecord, ...(plan ? { plan } : {}), phase: "testing" });
       const stops = stopsOf(app, goal.id, opts.haltPollMs);
-      const audit = await withLogContext({ goal: goal.id, audit: audits + 1 }, () => runAudit(app, app.goals.get(goal.id)!, files, open, verdict.items ?? [], places.workspaces, AbortSignal.any([opts.signal, stops.signal]))).finally(stops.end);
+      const audit = await withLogContext({ goal: goal.id, audit: audits + 1 }, () => runAudit(app, app.goals.get(goal.id)!, files, open, { all: toCheck, pieces }, places.workspaces, AbortSignal.any([opts.signal, stops.signal]))).finally(stops.end);
       if (opts.signal.aborted || stops.signal.aborted) return cutOffHere();
       costUsd += audit.costUsd ?? 0;
       if ("missed" in audit) {
@@ -686,7 +697,8 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
           // With what it found: a session told only which box was opened looked again, found nothing and ticked it again (E-1566).
           const room = Math.floor(AUDIT_FOUND_CHARS / Math.min(6, failed.length));
           const what = audit.refuted.slice(0, 6).map((r) => `"${r.item.slice(0, 80)}"${r.found ? ` (it found: ${oneLine(r.found, room)})` : ""}`);
-          refusal = `\n\nThe independent audit refuted ${failed.length} of your ticks and they were reopened: ${what.join("; ")}${failed.length > 6 ? "; ..." : ""}. Look at each with a tool first. What is true: fix it for real, check it, tick it again. What is not: leave the work as it is, and tick it again.`;
+          const boxes = failed.every((f) => ticks.includes(f)), again = boxes || files.length ? ", tick it again" : "";
+          refusal = `\n\nThe independent audit refuted ${boxes ? `${failed.length} of your ticks and they were reopened` : `${counted(failed.length, "point")} of the work${files.length ? " (a tick among them was reopened)" : ""}`}: ${what.join("; ")}${failed.length > 6 ? "; ..." : ""}. Look at each with a tool first. What is true: fix it for real, check it${again}. What is not: leave the work as it is${again && ", and tick it again"}.`;
           app.logger.info("goal_done_audit_failed", { goal: goal.id, round, failed: failed.length });
           app.goals.update(goal.id, { phase: "improving" });
           out = { ...out, state: "continue" };
