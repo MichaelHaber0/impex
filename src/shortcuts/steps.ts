@@ -8,7 +8,7 @@ import { AS, isClock, isNumber, label, refs, type Build } from "./build.ts";
 import { languageCode, voice } from "./languages.ts";
 
 /** What a value is; decides which details it has and how it is compared. */
-export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "travel" | "photo" | "file" | "link" | "contact" | "article" | "data" | "any";
+export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "travel" | "photo" | "file" | "link" | "contact" | "article" | "song" | "heard" | "data" | "any";
 
 export const FIELDS = ["text", "title", "value", "question", "options", "type", "is", "than", "to", "at", "until", "amount", "unit", "on", "url", "app", "find", "with", "save_as"] as const;
 export type Field = typeof FIELDS[number];
@@ -23,6 +23,8 @@ export interface Kind {
   may?: readonly Field[];
   /** What the model must know about a field's values, shown in the catalogue. */
   hint?: Partial<Record<Field, string>>;
+  /** The same for a step without fields, whose name leaves something open. */
+  about?: string;
   /** Allowed values of a field, checked. The first one is the default. */
   one?: Partial<Record<Field, readonly string[]>>;
   gives?: Sort | { each: Sort };
@@ -51,6 +53,8 @@ const UNIT = { minutes: "min", hours: "hr", days: "days", weeks: "weeks", months
 export const UNITS = Object.keys(UNIT) as (keyof typeof UNIT)[];
 /** What Health records and in which unit: the pairs seen in real shortcuts. */
 export const HEALTH = { water: ["Water", "mL"], caffeine: ["Caffeine", "mg"], calories: ["Dietary Calories", "kcal"], protein: ["Protein", "g"], carbohydrates: ["Carbohydrates", "g"], fat: ["Total Fat", "g"], sugar: ["Sugar", "g"], fiber: ["Fiber", "g"], sodium: ["Sodium", "g"] } as const;
+/** What Health adds up over a day by itself: its name there, and the unit where the phone's own is not the usual one. */
+export const COUNTED = { steps: ["Steps"], active_calories: ["Active Calories"], resting_calories: ["Resting Calories"], water: ["Water", "mL"] } as const satisfies Record<string, readonly [string, string?]>;
 
 /** The apps that show a way, as Apple's action names them. */
 export const MAP_APPS: Record<string, string> = { apple_maps: "Maps", google_maps: "Google Maps", waze: "Waze" };
@@ -62,6 +66,13 @@ const radio = (thing: string, id: string): Kind => ({
   group: "Phone", may: ["on"], one: onOff, acts: true, say: switchWords(thing),
   make: (s, b) => b.add(id, s.on === "toggle" ? { operation: "toggle" } : { OnValue: s.on !== "off" }),
 });
+/** Night Shift and the hotspot: on without a word, off as a number. Neither was seen being flipped. */
+const plainSwitch = (thing: string, id: string): Kind => ({
+  group: "Phone", may: ["on"], one: { on: ["on", "off"] }, acts: true, say: switchWords(thing),
+  make: (s, b) => b.add(id, s.on === "off" ? { OnValue: 0 } : {}),
+});
+/** Actions that are part of the Shortcuts app itself, in Apple's newer form. */
+const shortcutsApp = (intent: string): Plist => ({ TeamIdentifier: "0000000000", BundleIdentifier: "com.apple.ShortcutsActions", Name: "ShortcutsActions", AppIntentIdentifier: intent });
 const quantity = (magnitude: Plist, unit: string): Plist => ({ Value: { Unit: unit, Magnitude: magnitude }, WFSerializationType: "WFQuantityFieldValue" });
 const decimals = (n: string | undefined) => (!n || n === "0" ? "a whole number" : `${n} decimal${n === "1" ? "" : "s"}`);
 const plural = (n: string | undefined, unit: string) => (n?.trim() === "1" ? unit.replace(/s$/, "") : unit);
@@ -371,6 +382,25 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => { const [type, unit] = HEALTH[(s.type ?? "water") as keyof typeof HEALTH]; b.add(`${A}health.quantity.log`, { WFQuantitySampleType: type, WFQuantitySampleQuantity: quantity(b.loose(s.amount!, true), unit) }); },
   },
 
+  health_today: {
+    group: "Plans", may: ["type"], one: { type: Object.keys(COUNTED) }, gives: "number",
+    say: (s, w) => `Get the sum of my ${(s.type ?? "steps").replace("_", " ")} of today from Health, as a whole number${w.keep(s)}`,
+    make: (s, b) => {
+      const [type, unit] = COUNTED[(s.type ?? "steps") as keyof typeof COUNTED] as readonly [string, string?];
+      const only = (Property: string, Operator: number, Values: Plist, Removable = false) => ({ Property, Operator, Values, Removable, Bounded: true });
+      const found = b.out({}, `${A}filter.health.quantity`, {
+        WFContentItemFilter: {
+          Value: { WFActionParameterFilterPrefix: 1, WFContentPredicateBoundedDate: false, WFActionParameterFilterTemplates: [only("Type", 4, { Enumeration: { Value: type, WFSerializationType: "WFStringSubstitutableState" } }), only("Start Date", 1002, { Unit: 16, Number: "7" })] },
+          WFSerializationType: "WFContentPredicateTableTemplate",
+        },
+        // An iPhone and a watch both count: Health puts them together when it groups, and a plain sum has every step twice.
+        WFHKSampleFilteringGroupBy: "Day", WFHKSampleFilteringFillMissing: false, ...(unit ? { WFHKSampleFilteringUnit: unit } : {}),
+      }, "Health Samples", "any", { many: true });
+      const sum = b.out({}, `${A}statistics`, { Input: b.attach(found.token), WFStatisticsOperation: "Sum" }, "Statistics", "number");
+      b.out(s, `${A}round`, { WFInput: b.attach(sum.token), WFRoundTo: DECIMALS[0], WFRoundMode: "Normal" }, "Rounded Number", "number");
+    },
+  },
+
   // ---- People ----
   pick_contact: {
     group: "People", may: ["amount"], hint: { amount: "many" }, gives: "contact", present: true,
@@ -490,17 +520,42 @@ export const KINDS: Record<string, Kind> = {
   wifi: radio("Wi-Fi", `${A}wifi.set`),
   bluetooth: radio("Bluetooth", `${A}bluetooth.set`),
   mobile_data: radio("mobile data", `${A}cellulardata.set`),
+  orientation_lock: {
+    group: "Phone", may: ["on"], one: onOff, acts: true, say: switchWords("the orientation lock"),
+    make: (s, b) => b.add(`${A}orientationlock.set`, s.on === "toggle" ? {} : { ...(s.on === "off" ? { OnValue: 0 } : {}), operation: "set" }),
+  },
+  silent_mode: {
+    group: "Phone", may: ["on"], one: onOff, acts: true, say: switchWords("Silent Mode"),
+    make: (s, b) => b.add("com.apple.ShortcutsActions.SetSilentModeAction", { ...(s.on === "toggle" ? { operation: "toggle" } : s.on === "off" ? { state: 0 } : {}), AppIntentDescriptor: shortcutsApp("SetSilentModeAction") }),
+  },
+  night_shift: plainSwitch("Night Shift", `${A}nightshift.set`),
+  hotspot: plainSwitch("the Personal Hotspot", `${A}personalhotspot.set`),
   music: {
-    group: "Phone", may: ["on", "title"], one: { on: ["play", "pause", "toggle"] }, hint: { on: "play carries on with what was playing", title: "a playlist in Apple Music by its exact name" }, acts: true,
-    say: (s, w) => (s.on === "toggle" ? "Play or pause the music" : s.on === "pause" ? "Pause the music" : s.title ? `Play the playlist ${w.q(s.title)} in Apple Music` : "Play the music"),
+    group: "Phone", may: ["on", "title"], one: { on: ["play", "pause", "toggle", "next", "previous"] }, hint: { on: "play carries on with what was playing", title: "a playlist in Apple Music by its exact name" }, acts: true,
+    say: (s, w) => (s.on === "toggle" ? "Play or pause the music" : s.on === "pause" ? "Pause the music" : s.on === "next" || s.on === "previous" ? `Skip to the ${s.on} song` : s.title ? `Play the playlist ${w.q(s.title)} in Apple Music` : "Play the music"),
     make: (s, b) => {
+      if (s.on === "next") return b.add(`${A}skipforward`, {});
+      if (s.on === "previous") return b.add(`${A}skipback`, { WFSkipBackBehavior: "Previous Song" });
       if (!s.title || s.on === "pause" || s.on === "toggle") return b.add(`${A}pausemusic`, { WFPlayPauseBehavior: { toggle: "Play/Pause", pause: "Pause" }[s.on ?? ""] ?? "Play" });
       const list = b.out({}, `${A}get.playlist`, { WFPlaylistName: b.isRef(s.title) ? b.whole(s.title) : s.title }, "Playlist", "any");
       return b.add(`${A}playmusic`, { WFMediaItems: b.attach(list.token) });
     },
   },
+  current_song: {
+    group: "Phone", about: "what plays in Apple's Music app", gives: "song",
+    say: (s, w) => `Get the song that is playing in the Music app${w.keep(s)}`,
+    make: (s, b) => b.out(s, `${A}getcurrentsong`, {}, "Current Song", "song"),
+  },
+  recognize_song: {
+    group: "Phone", about: "listens like Shazam", gives: "heard",
+    say: (s, w) => `Recognize the music that is playing around me${w.keep(s)}`,
+    make: (s, b) => b.out(s, "com.apple.musicrecognition.RecognizeMusicIntent", {
+      AppIntentDescriptor: { TeamIdentifier: "4GWDBCF5A4", BundleIdentifier: "com.apple.musicrecognition", Name: "Music Recognition", AppIntentIdentifier: "RecognizeMusicIntent" }, addToLibrary: false, errorIfNotRecognized: true,
+    }, "Shazam Media", "heard"),
+  },
+  home_screen: { group: "Phone", about: "leaves the open app", acts: true, say: () => "Go to the Home Screen", make: (_s, b) => b.add(`${A}returntohomescreen`, {}) },
   battery: {
-    group: "Phone", gives: "number", hint: {},
+    group: "Phone", gives: "number",
     say: (s, w) => `Get the battery level${w.keep(s)}`,
     make: (s, b) => b.out(s, `${A}getbatterylevel`, {}, "Battery Level", "number"),
   },
@@ -514,19 +569,23 @@ export const KINDS: Record<string, Kind> = {
 
   // ---- Photos and files ----
   take_photo: {
-    group: "Photos", gives: "photo", present: true,
-    say: (s, w) => `Take a photo${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}takephoto`, {}, "Photo", "photo"),
+    group: "Photos", may: ["to", "type"], one: { to: ["back", "front"], type: ["photo", "video"] }, gives: "photo", present: true,
+    say: (s, w) => `Take a ${s.type ?? "photo"}${s.to ? ` with the ${s.to} camera` : ""}${w.keep(s)}`,
+    make: (s, b) => b.out(s, `${A}${s.type === "video" ? "takevideo" : "takephoto"}`, s.to ? { WFCameraCaptureDevice: s.to === "front" ? "Front" : "Back" } : {}, s.type === "video" ? "Taken Video" : "Photo", "photo"),
   },
   pick_photo: {
-    group: "Photos", may: ["amount"], hint: { amount: "many" }, gives: "photo", present: true,
-    say: (s, w) => `Let me pick ${s.amount === "many" ? "photos" : "a photo"}${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}selectphoto`, s.amount === "many" ? { WFSelectMultiplePhotos: true } : {}, "Photos", "photo", { many: s.amount === "many" }),
+    group: "Photos", may: ["amount", "type"], one: { type: ["photo", "video"] }, hint: { amount: "many" }, gives: "photo", present: true,
+    say: (s, w) => `Let me pick ${s.amount === "many" ? `${s.type ?? "photo"}s` : `a ${s.type ?? "photo"}`}${w.keep(s)}`,
+    make: (s, b) => b.out(s, `${A}selectphoto`, { ...(s.amount === "many" ? { WFSelectMultiplePhotos: true } : {}), ...(s.type ? { WFPhotoPickerTypes: s.type === "video" ? ["Videos"] : ["Images", "Live Photos"] } : {}) }, "Photos", "photo", { many: s.amount === "many" }),
   },
   last_photo: {
-    group: "Photos", may: ["amount"], hint: { amount: "how many" }, gives: "photo",
-    say: (s, w) => `Get my ${s.amount && s.amount !== "1" ? `last ${w.v(s.amount)} photos` : "last photo"}${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}getlastphoto`, s.amount && s.amount !== "1" ? { WFGetLatestPhotoCount: b.loose(s.amount) } : {}, "Latest Photos", "photo", { many: !!s.amount && s.amount !== "1" }),
+    group: "Photos", may: ["amount", "type"], one: { type: ["photo", "screenshot", "video"] }, hint: { amount: "how many" }, gives: "photo",
+    say: (s, w) => `Get my last ${s.amount && s.amount !== "1" ? `${w.v(s.amount)} ${s.type ?? "photo"}s` : s.type ?? "photo"}${w.keep(s)}`,
+    make: (s, b) => {
+      const [id, name] = ({ screenshot: ["getlastscreenshot", "Latest Screenshots"], video: ["getlastvideo", "Latest Videos"] } as const)[s.type ?? ""] ?? ["getlastphoto", "Latest Photos"];
+      const several = !!s.amount && s.amount !== "1";
+      return b.out(s, `${A}${id}`, several ? { WFGetLatestPhotoCount: b.loose(s.amount!) } : {}, name, "photo", { many: several });
+    },
   },
   screenshot: {
     group: "Photos", gives: "photo",
@@ -534,9 +593,14 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}takescreenshot`, {}, "Screenshot", "photo"),
   },
   save_photo: {
-    group: "Photos", needs: ["value"], acts: true,
-    say: (s, w) => `Save ${w.v(s.value)} to Photos`,
-    make: (s, b) => b.add(`${A}savetocameraroll`, { WFInput: b.whole(s.value) }),
+    group: "Photos", needs: ["value"], may: ["to"], hint: { to: "an album that is in Photos already" }, acts: true,
+    say: (s, w) => `Save ${w.v(s.value)} to ${s.to ? `the album ${w.q(s.to)} in ` : ""}Photos`,
+    make: (s, b) => b.add(`${A}savetocameraroll`, { WFInput: b.whole(s.value), ...(s.to ? { WFCameraRollSelectedGroup: s.to } : {}) }),
+  },
+  delete_photos: {
+    group: "Photos", needs: ["value"], acts: true, present: true,
+    say: (s, w) => `Delete ${w.v(s.value)} from Photos`,
+    make: (s, b) => b.add(`${A}deletephotos`, { photos: b.whole(s.value) }),
   },
   resize_photo: {
     group: "Photos", needs: ["value", "amount"], hint: { amount: "width in pixels, or 50%" }, gives: "photo",
@@ -552,6 +616,11 @@ export const KINDS: Record<string, Kind> = {
     group: "Photos", needs: ["value"], may: ["to"], one: { to: ["side_by_side", "stacked", "grid"] }, gives: "photo",
     say: (s, w) => `Combine ${w.v(s.value)} into one picture, ${{ stacked: "one below the other", grid: "in a grid" }[s.to ?? ""] ?? "side by side"}${w.keep(s)}`,
     make: (s, b) => b.out(s, `${A}image.combine`, { WFInput: b.whole(s.value), WFImageCombineMode: { stacked: "Vertically", grid: "In a Grid" }[s.to ?? ""] ?? "Horizontally" }, "Combined Image", "photo"),
+  },
+  make_gif: {
+    group: "Photos", needs: ["value"], gives: "photo",
+    say: (s, w) => `Make a GIF of ${w.v(s.value)}${w.keep(s)}`,
+    make: (s, b) => b.out(s, `${A}makegif`, { WFInput: b.whole(s.value), WFMakeGIFActionLoopEnabled: true, WFMakeGIFActionAutoSize: true }, "GIF", "photo"),
   },
   remove_background: {
     group: "Photos", needs: ["value"], gives: "photo",
@@ -577,6 +646,11 @@ export const KINDS: Record<string, Kind> = {
     group: "Photos", gives: "file", present: true,
     say: (s, w) => `Record sound until I tap stop${w.keep(s)}`,
     make: (s, b) => b.out(s, `${A}recordaudio`, { WFRecordingStart: "Immediately" }, "Recorded Audio", "file"),
+  },
+  transcribe: {
+    group: "Photos", needs: ["value"], hint: { value: "a recording" }, gives: "text",
+    say: (s, w) => `Turn the speech in ${w.v(s.value)} into text${w.keep(s)}`,
+    make: (s, b) => b.out(s, "com.apple.ShortcutsActions.TranscribeAudioAction", { audioFile: b.whole(s.value), AppIntentDescriptor: shortcutsApp("TranscribeAudioAction") }, "Transcribe Audio", "text"),
   },
   qr_code: {
     group: "Photos", needs: ["text"], hint: { text: "the link or words in it" }, gives: "photo",
@@ -673,7 +747,7 @@ function written(name: string): string {
     return `${f}${optional ? "?" : ""}${values ? ` = ${values}${extra}` : ""}`;
   };
   const fields = [...(k.needs ?? []).map((f) => field(f, false)), ...(k.may ?? []).map((f) => field(f, true))].join(", ");
-  return `${fields ? `(${fields})` : ""}${k.gives ? "→" : ""}`;
+  return `${fields || k.about ? `(${fields || k.about})` : ""}${k.gives ? "→" : ""}`;
 }
 /** Steps in a row that take the same stand together: "share,copy(value)". */
 function together(names: string[], takes: (name: string) => string, comma: string, between: string): string {
@@ -687,7 +761,7 @@ function together(names: string[], takes: (name: string) => string, comma: strin
 /** Where the bare names of the fields told small models too little, or more than they need. */
 const SHORT: Record<string, string> = {
   ask: "question,type? = number|date|time,value?", choose: "question,options or value", show: "text", alert: "text", notify: "text", speak: "text", math: "value", round: "value", count: "value", pick_contact: "", for_each: "value",
-  travel_time: "to", directions: "to,app?", timer: "amount,unit?; nothing waits for it", search_web: "text; only opens Safari", get_data: "url of JSON,value?", news: "text?,amount?", message: "text,to?,value? = photo or file", reminders: "to? = a list,amount?", save_file: "value", setup: "question,save_as",
+  travel_time: "to", directions: "to,app?", timer: "amount,unit?; nothing waits for it", search_web: "text; only opens Safari", get_data: "url of JSON,value?", news: "text?,amount?", message: "text,to?,value? = photo or file", health_today: "type? = steps|active_calories", take_photo: "to? = front", last_photo: "amount?,type? = screenshot", save_photo: "value,to? = album", reminders: "to? = a list,amount?", save_file: "value", setup: "question,save_as",
 };
 /** All of them in the fewest words, for a model with a small window. */
 export function shortCatalogue(): string {

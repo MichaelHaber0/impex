@@ -5,8 +5,8 @@
 import { RELATIVE, SPECIAL, dataPath, detailKey, isClock, nameKey, onlyRef, refs, sortOfDetail, type Ref } from "./build.ts";
 import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, sameValue, stepFor, type Line, type Problems } from "./draft.ts";
 import { isEnglish } from "./names.ts";
-import { DAYS, everyIn, everySaid, onlyIn, partOfDay, runsByItself, timesIn, timesPromised, type Start } from "./starts.ts";
-import { FIELDS, KINDS, type Field, type Sort, type Step } from "./steps.ts";
+import { DAYS, everyIn, everySaid, fillsUp, onlyIn, partOfDay, runsByItself, timesIn, timesPromised, type Start } from "./starts.ts";
+import { FIELDS, KINDS, MAP_APPS, type Field, type Sort, type Step } from "./steps.ts";
 import { phoneTime } from "./times.ts";
 
 /** A name nothing has yet: "end", then "end 2". */
@@ -15,12 +15,13 @@ export const gives = (step: Step): boolean => !!KINDS[step.do]!.gives || step.do
 /** What a result is called when the plan gives it no name. */
 export const RESULT: Record<string, string> = {
   ask: "answer", choose: "choice", dictate: "words", take_photo: "photo", pick_photo: "photo", last_photo: "photo", resize_photo: "picture", convert_photo: "picture", combine_photos: "picture", remove_background: "picture", screenshot: "screenshot",
+  current_song: "song", recognize_song: "song", health_today: "total", transcribe: "words", make_gif: "gif",
   weather: "weather", location: "place", make_pdf: "pdf", qr_code: "code", scan_code: "code", translate: "translation", record: "recording", pick_file: "file", battery: "battery", photo_text: "words", pdf_text: "words", page_text: "page", get_data: "data", news: "news", pick_contact: "person",
 };
 
 // ---- Names nobody gave ----
 /** Results that can hold anything, so their name says nothing: an answer, a sum, a part of what was loaded. */
-const OPEN = new Set(["load_value", "ask", "choose", "dictate", "text", "list", "math", "round", "random", "count", "replace", "change_case", "split", "join", "pick_item", "find", "translate", "add_time", "page_text", "get_data", "ai", "photo_text", "pdf_text", "scan_code", "setup"]);
+const OPEN = new Set(["load_value", "ask", "choose", "dictate", "text", "list", "math", "round", "random", "count", "replace", "change_case", "split", "join", "pick_item", "find", "translate", "add_time", "page_text", "get_data", "ai", "photo_text", "pdf_text", "scan_code", "transcribe", "setup"]);
 const PHOTO = /photo|picture|image|\bpics?\b|shot|selfie|collage|sticker|code|receipt|scan/;
 const FILE = /file|pdf|doc|scan|report|receipt/;
 /** What the others are called, beside their own words. */
@@ -29,6 +30,7 @@ const CALLED: Record<string, RegExp> = {
   location: /place|address|city|town|here|where|spot|position|street|country/, battery: /level|charge|percent|power/,
   weather: /forecast|today|condition|temp|rain|outside/, forecast: /weather|day|tomorrow|week|rain/,
   events: /meeting|calendar|agenda|schedule|appointment|next|today|day|plan/, reminders: /to ?do|task|list|due|open/, pick_contact: /contact|name|\bwho\b|friend|recipient|someone|people/,
+  current_song: /song|track|music|playing|tune/, recognize_song: /song|track|music|playing|tune|shazam/, health_today: /step|walk|calorie|burn|water|activ|health|energy/, make_gif: /gif|animation|picture|image/,
   news: /headline|article|stor(?:y|ies)|feed|rss|top/, record: /audio|voice|memo|note|sound|file/, make_pdf: FILE, pick_file: FILE, rename: FILE, resize_photo: PHOTO, convert_photo: PHOTO, combine_photos: PHOTO, remove_background: PHOTO, take_photo: PHOTO, pick_photo: PHOTO, last_photo: PHOTO, screenshot: PHOTO, qr_code: PHOTO,
 };
 const ANY_NAME = /^(?:results?|outputs?|values?|data|it|answers?|info|information|details?|response)$/;
@@ -38,7 +40,7 @@ const said = (s: Step) => FIELDS.flatMap((f) => (f === "options" ? s.options ?? 
 const isAbout = (s: Step, name: string) => ANY_NAME.test(name) || !!CALLED[s.do]?.test(name) || wordsOf(name).some((w) => wordsOf(s.do).includes(w) || said(s).includes(w));
 const isOwn = (s: Step, name: string) => [s.do, RESULT[s.do]].some((x) => x && [x, `${x}s`, `${x} result`].includes(name.replace(/ /g, "_")));
 /** The step that gives what a name says, when only the phone can know it: the weather, the way home. */
-const stepNamed = (name: string): string | undefined => { const kind = stepFor(name)?.do; return kind && !OPEN.has(kind) && gives({ do: kind }) ? kind : undefined; };
+const stepNamed = (name: string): string | undefined => { const kind = /^(?:my )?steps?(?: today| count)?$/.test(name) ? "health_today" : stepFor(name)?.do; return kind && !OPEN.has(kind) && gives({ do: kind }) ? kind : undefined; };
 const sortOf = (kind: string): Sort => { const g = KINDS[kind]!.gives ?? "text"; return typeof g === "string" ? g : g.each; };
 
 /** {"do":"weather"} and later {weather.high}: the result has no name, but everybody sees whose it is. */
@@ -342,6 +344,11 @@ export function sameHours(start: Start, lines: Line[], description: string, chan
   if (between && !start.between && !looks(/^(?:hour|hhmm|minute|time)$/)) { start.between = between; changes.add(`it runs only from ${between[0]} to ${between[1]}, as the description says`); }
 }
 
+/** "Tells you to unplug when your battery reaches 80%", and the start says only "battery 80%". */
+export function batteryWay(start: Start, description: string) {
+  if (start.when === "battery" && /\bbattery\b|\bcharged\b/i.test(description) && fillsUp(description, parseInt(start.what!, 10))) start.rises = true;
+}
+
 const MINUTES_IT_WAITS = 10;
 /** Six waits of two hours: a shortcut is no clock, the phone ends it in the first one. */
 export function waits(lines: Line[], problems: Problems) {
@@ -537,6 +544,91 @@ export function passwords(lines: Line[], about: string, changes: Set<string>) {
   }
 }
 
+// ---- Songs ----
+const SONGS = new Set(["current_song", "recognize_song"]);
+/** A song in a sentence is its title and who plays it. Nothing playing gives an empty one, and " by " is no line for a note. */
+export function songs(lines: Line[], description: string): Line[] {
+  const english = isEnglish(description);
+  const isSong = (i: number, r: Ref) => !r.detail && SONGS.has(source(lines, i, r.name)?.do ?? "");
+  lines.forEach(({ step }, i) => {
+    if (step.do === "if") return;
+    for (const f of FIELDS) {
+      if (f === "options" || f === "save_as" || !step[f]) continue;
+      const all = refs(step[f]);
+      step[f] = all.reduceRight((t, r) => {
+        if (!isSong(i, r)) return t;
+        const own = r.name.replace(/ /g, "_"), named = all.some((x) => x.name === r.name && x.detail && detailKey("song", x.detail) === "artist");
+        return `${t.slice(0, r.at)}{${own}.title}${named ? "" : `${f === "url" ? "%20" : english ? " by " : " - "}{${own}.artist}`}${t.slice(r.at + r.length)}`;
+      }, step[f]!);
+    }
+  });
+  return lines.flatMap((line) => {
+    const { step, n } = line, own = nameKey(step.save_as ?? "");
+    if (step.do !== "current_song" || !own || !english || lines.some((l) => l.step.do === "if" && onlyRef(l.step.value)?.name === own)) return [line];
+    const none: Step[] = [{ do: "if", value: `{${own.replace(/ /g, "_")}}`, is: "empty" }, { do: "show", text: "No song is playing in the Music app." }, { do: "stop" }, { do: "end" }];
+    return [line, ...none.map((s) => ({ step: s, n }))];
+  });
+}
+
+// ---- Camera and albums ----
+/** "Opens the front camera": the photo step can do that, opening the Camera app cannot. */
+export function cameras(lines: Line[], about: string) {
+  if (!/\bfront(?:[- ]facing)? camera\b|\bselfies?\b|\bmirror\b/i.test(about)) return;
+  const app = lines.find((l) => l.step.do === "open_app" && /^camera$/i.test(l.step.app ?? ""));
+  if (app && !lines.some((l) => l.step.do === "take_photo")) { app.step.do = "take_photo"; delete app.step.app; }
+  for (const { step } of lines) if (step.do === "take_photo") step.to ??= "front";
+}
+const LIBRARY = /^(?:(?:the|my|your|all) )?(?:recents?|camera ?roll|photos?(?: ?(?:library|app|album|roll))?|library|gallery|all photos)$/i;
+const TITLED = "[\"“'‘]?(\\p{Lu}[\\p{L}\\p{N}'’&-]*(?:\\s+\\p{Lu}[\\p{L}\\p{N}'’&-]*){0,3})[\"”'’]?";
+const ALBUM = new RegExp(`\\balbum\\s+(?:(?:called|named|titled)\\s+)?${TITLED}|(?<!^)${TITLED}\\s+album\\b`, "u");
+/** "Saves it to the Receipts album", and the step puts it among all the others. */
+export function albums(lines: Line[], description: string, problems: Problems) {
+  const m = ALBUM.exec(description), named = m && (m[1] ?? m[2]);
+  for (const line of lines) {
+    const { step } = line;
+    if (step.do !== "save_photo") continue;
+    if (named) step.to ??= named;
+    if (step.to && LIBRARY.test(step.to.trim())) delete step.to;
+    if (refs(step.to).length) problems.at(line, "to is an album by its own name, like Receipts: one that is picked while it runs is not possible");
+  }
+}
+
+// ---- "Only you can do that on the phone" ----
+const LAST_SHOTS = '{"do":"last_photo","type":"screenshot","save_as":"shot"} and {"do":"delete_photos","value":"{shot}"}';
+/** What was written as a step for the person, and the step there is. */
+const THERE_IS: [RegExp, string][] = [
+  [/\bfront(?:[- ]facing)? camera\b|\bselfie\b/i, '{"do":"take_photo","to":"front"}'],
+  [/\b(?:go|goes|return|back|exit|leave|close)\b.{0,40}\bhome ?screen\b|\b(?:close|quit|exit) (?:the|that|this) app\b/i, '{"do":"home_screen"}'],
+  [/\b(?:song|track|music)\b.{0,30}\bplaying\b|\b(?:current(?:ly playing)?|now playing) (?:song|track|music)\b/i, '{"do":"current_song","save_as":"song"}'],
+  [/\bshazam\b|\b(?:recogni[sz]e|identify)\b.{0,20}\b(?:song|music|track)\b/i, '{"do":"recognize_song","save_as":"song"}'],
+  [/\bsilent mode\b|\bmute (?:the |my |your )?(?:phone|iphone|ringer)\b/i, '{"do":"silent_mode","on":"on"}'],
+  [/\bhotspot\b/i, '{"do":"hotspot","on":"on"}'], [/\bnight shift\b/i, '{"do":"night_shift","on":"on"}'], [/\b(?:orientation|rotation)\b.{0,20}\block\b|\block\b.{0,30}\b(?:orientation|rotation)\b/i, '{"do":"orientation_lock","on":"on"}'],
+  [/\bstep count\b|\bsteps\b.{0,40}\b(?:today|walked|health)\b/i, '{"do":"health_today","type":"steps","save_as":"steps"}'],
+  [/\bdelete\b.{0,40}\b(?:photos?|screenshots?|pictures?)\b/i, LAST_SHOTS], [/\bgifs?\b/i, '{"do":"make_gif","value":"{photos}","save_as":"gif"}'], [/\btranscri\p{L}+/iu, '{"do":"transcribe","value":"{recording}","save_as":"words"}'],
+];
+/** One step like this and there is no file at all, only words to paste, which many iPhones cannot use. */
+export function notOther(lines: Line[], problems: Problems) {
+  for (const line of lines) {
+    if (line.step.do !== "other") continue;
+    const text = (line.step.text ?? "").trim().replace(/[.!]+$/, ""), same = stepFor(text.replace(/\b(?:the|an?|my|your)\s+/gi, ""));
+    const how = same && same.do !== "other" ? JSON.stringify({ ...same, ...(KINDS[same.do]!.gives ? { save_as: RESULT[same.do] ?? "result" } : {}) }) : THERE_IS.find(([says]) => says.test(text))?.[1];
+    if (how) problems.at(line, `there is a step for that: ${how}`);
+  }
+}
+
+// ---- What to know before it works ----
+/** What the person has to have, or should know, for the reply. */
+const TO_KNOW: Record<string, (s: Step) => string | undefined> = {
+  ai: () => "It uses Apple Intelligence, so it needs an iPhone 15 Pro or newer with Apple Intelligence turned on.",
+  if: (s) => (onlyRef(s.value)?.detail === "condition" ? "It compares the weather's name in words, which works on an iPhone set to English." : undefined),
+  music: (s) => s.title && `The playlist${refs(s.title).length ? "" : ` "${s.title}"`} has to be in your Apple Music library under exactly that name.`,
+  directions: (s) => (s.app && s.app !== "apple_maps" ? `It opens the ${MAP_APPS[s.app] ?? "map"} app, so that has to be on your iPhone.` : undefined),
+  save_photo: (s) => s.to && `The album "${s.to}" has to be in Photos already, under exactly that name.`,
+  current_song: () => "It sees what plays in Apple's Music app, not in Spotify or another app.",
+  silent_mode: () => "A shortcut can switch Silent Mode only on an iPhone with an Action button (15 Pro or newer).",
+};
+export const toKnow = (steps: Step[]): string[] => steps.flatMap((s) => TO_KNOW[s.do]?.(s) ?? []);
+
 // ---- The way back ----
 const SAYS_APP: [RegExp, string][] = [[/\bgoogle ?maps\b/i, "google_maps"], [/\bwaze\b/i, "waze"]];
 /** "Opens Google Maps with directions to work", and the step that opens the way does not say in which app. */
@@ -653,7 +745,7 @@ export function searches(lines: Line[], changes: Set<string>, problems: Problems
   });
 }
 
-const SWITCHES = new Set(["do_not_disturb", "dark_mode", "low_power", "airplane", "wifi", "bluetooth", "mobile_data", "flashlight", "music"]);
+const SWITCHES = new Set(["do_not_disturb", "dark_mode", "low_power", "airplane", "wifi", "bluetooth", "mobile_data", "orientation_lock", "silent_mode", "night_shift", "hotspot", "flashlight", "music"]);
 const OVER = /\btime(?:['’]s| is)\s+(?:up|over)\b|\btimer\s+(?:is\s+)?(?:done|over|up|finished|ended|complete)\b|\b(?:is|are)\s+(?:over|up|done|finished|complete)\b/i;
 const isOff = (s: Step) => /^(?:off|false|no|pause|stop)$/i.test(s.on ?? "");
 /** The timer runs in the Clock app and the shortcut goes on at once, so what stands after it comes too early. */

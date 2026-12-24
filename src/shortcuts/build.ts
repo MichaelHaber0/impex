@@ -70,11 +70,13 @@ const pattern = (p: string): Keyed => ({ Type: "WFDateFormatVariableAggrandizeme
 /** How a date reads: the day alone, the time alone, or both. */
 export const AS = { day: shown("Long", "None"), time: shown("None", "Short"), both: shown("Medium", "Short"), date: shown("Medium", "None") };
 
-interface Part { name: string; sort: Sort | "measure"; time?: Keyed; info?: string | number; as?: "degrees" | "percent" | "minutes" }
-const text = (name: string, info?: string | number): Part => ({ name, sort: "text", ...(info === undefined ? {} : { info }) });
+interface Part { name: string; sort: Sort | "measure"; time?: Keyed; info?: string | number | Keyed; as?: "degrees" | "percent" | "minutes" }
+const text = (name: string, info?: string | number | Keyed): Part => ({ name, sort: "text", ...(info === undefined ? {} : { info }) });
 const date = (name: string, time: Keyed): Part => ({ name, sort: "date", time });
 const degrees = (name: string): Part => ({ name, sort: "measure", as: "degrees" });
 const percent = (name: string): Part => ({ name, sort: "number", as: "percent" });
+/** A part of what one of Apple's newer actions gives, which calls it by its own name. */
+const newer = (name: string): Part => text(name, { WFLinkEntityContentPropertyUserInfoPropertyIdentifier: name });
 const PARTS: Partial<Record<Sort, Record<string, Part>>> = {
   weather: {
     temperature: degrees("Temperature"), feels_like: degrees("Feels Like"), high: degrees("High"), low: degrees("Low"), condition: text("Condition"), rain_chance: percent("Precipitation Chance"), rain: text("Precipitation Amount"),
@@ -88,6 +90,8 @@ const PARTS: Partial<Record<Sort, Record<string, Part>>> = {
   contact: { name: text("Name", "WFItemName"), first_name: text("First Name", 0), last_name: text("Last Name", 1), company: text("Company", 10), phone: text("Phone Numbers", 3) },
   photo: { width: { name: "Width", sort: "number" }, height: { name: "Height", sort: "number" }, date: date("Date Taken", AS.day), name: text("Name", "WFItemName"), type: text("File Extension") },
   article: { title: text("Title"), link: { name: "URL", sort: "link" }, summary: text("Body"), author: text("Author"), date: date("Published Date", AS.both) },
+  song: { title: text("Title", "title"), artist: text("Artist", "artist"), album: text("Album", "albumTitle") },
+  heard: { title: newer("title"), artist: newer("artist") },
   file: { name: text("Name", "WFItemName"), size: text("File Size"), type: text("File Extension"), created: date("Creation Date", AS.day), changed: date("Last Modified Date", AS.day) },
 };
 /** Parts of a date. Those with a pattern can be compared: they are written out in English on every phone. */
@@ -101,6 +105,7 @@ const OTHER_WORDS: Record<string, string> = {
   temp: "temperature", chance_of_rain: "rain_chance", precipitation: "rain_chance", precipitation_chance: "rain_chance", conditions: "condition", description: "condition", summary: "title", location: "place", name: "title", start_time: "start", end_time: "end",
   due_date: "due", address: "street", town: "city", zip_code: "zip", uv_index: "uv", wind_speed: "wind", day_of_week: "weekday", day_name: "weekday",
 };
+const SONG_WORDS: Record<string, string> = { song: "title", track: "title", song_name: "title", track_name: "title", artist_name: "artist", singer: "artist", band: "artist", by: "artist", album_name: "album", album_title: "album" };
 const NEWS_WORDS: Record<string, string> = { headline: "title", url: "link", guid: "link", description: "summary", body: "summary", content: "summary", text: "summary", creator: "author", source: "author", published: "date", pubdate: "date", pub_date: "date", published_at: "date", published_date: "date", time: "date" };
 /** The details a sort of value has, for the message that corrects a wrong one. */
 export const detailsOf = (sort: Sort): string[] => Object.keys(sort === "date" ? DATE_PARTS : PARTS[sort] ?? {});
@@ -108,7 +113,7 @@ export const detailsOf = (sort: Sort): string[] => Object.keys(sort === "date" ?
 export function detailKey(sort: Sort, detail: string): string | undefined {
   const all = detailsOf(sort);
   const k = nameKey(detail).replace(/ /g, "_");
-  return [k, sort === "article" ? NEWS_WORDS[k] : undefined, OTHER_WORDS[k]].find((x) => x && all.includes(x)) ?? Object.entries(PARTS[sort] ?? {}).find(([, part]) => nameKey(part.name).replace(/ /g, "_") === k)?.[0];
+  return [k, sort === "article" ? NEWS_WORDS[k] : sort === "song" || sort === "heard" ? SONG_WORDS[k] : undefined, OTHER_WORDS[k]].find((x) => x && all.includes(x)) ?? Object.entries(PARTS[sort] ?? {}).find(([, part]) => nameKey(part.name).replace(/ /g, "_") === k)?.[0];
 }
 /** What `{x.detail}` is. A key of fetched data can be anything. */
 export function sortOfDetail(sort: Sort, detail: string): Sort | "measure" {

@@ -13,6 +13,15 @@ const problem = (steps: unknown[], more: Partial<Draft> = {}): string => { try {
 const WORKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 const card = (p: Plan) => readyCard(p, true);
 
+test("getting out of the car is a start of its own", () => {
+  for (const said of ["carplay disconnects", "CarPlay disconnected", "leave car", "leaving the car", "when I get out of the car"]) assert.deepEqual(readStart(said), { when: "carplay_disconnects" }, said);
+  for (const said of ["carplay", "arrive car", "CarPlay connects", "when I get in the car"]) assert.deepEqual(readStart(said), { when: "carplay" }, said);
+  const parked = plan([{ do: "location", save_as: "spot" }, { do: "save_value", title: "Parking", value: "{spot}" }], { name: "Park Here", description: "Saves where you parked when you leave the car.", start: "leave car" });
+  assert.match(card(parked), /choose CarPlay, then Disconnects/);
+  assert.match(describePrompt(parked), /CarPlay disconnects/i);
+  assert.deepEqual(triggerFor(parked.start, "UTC", 0), [], "how it is written in a file was never seen, so the person sets it up");
+});
+
 test("several times a day are several times, however they are written", () => {
   const two = ["08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00"];
   for (const [said, times] of [

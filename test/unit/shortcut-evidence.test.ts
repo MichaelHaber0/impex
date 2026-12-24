@@ -18,6 +18,8 @@ const ASSUMED = [
   'image.combine WFImageCombineMode "Vertically"', // seen: "Horizontally"
   'image.combine WFImageCombineMode "In a Grid"', // Apple's name for the third way, as appleinsider.com shows it on the Mac
   "unit mph", // seen: km/h
+  'filter.health.quantity WFHKSampleFilteringGroupBy "Day"', // seen: "Minute"; matthewcassinelli.com/actions/find-health-samples lists Day among the choices
+  "getlastscreenshot WFGetLatestPhotoCount as number", // the setting of "Get Latest Photos"; the open library shortcuts-js 0.6.0 writes it here too
   // Of an article only the title was seen behind a pointer; "Get Details of Articles" was seen with Body and URL, a sort by Published Date. Author stands beside them.
   ...["Author", "Body", "Published Date", "URL"].map((name) => `property ${name} null`),
   "1 WFMeasurement", // seen: 0, 2, 3 and 4

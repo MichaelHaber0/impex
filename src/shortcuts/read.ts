@@ -88,7 +88,7 @@ vibrate: vibrate
 choosefromlist: choose from {WFInput}<, {WFChooseFromListActionPrompt}>
 dictatetext: write down what is said #reads:the microphone
 recordaudio: record sound #reads:the microphone
-takephoto: take a photo #reads:the camera
+takephoto: take a photo< with the {=WFCameraCaptureDevice} camera> #reads:the camera
 takevideo: take a video #reads:the camera
 scanbarcode: scan a code #reads:the camera
 takescreenshot|getonscreencontent: look at the screen #reads:the screen
@@ -175,10 +175,15 @@ setvolume: set the volume to {WFVolume} #changes:the volume
 setbrightness: set the brightness to {WFBrightness} #changes:the brightness
 wallpaper.set: change the wallpaper #changes:the wallpaper
 reboot|shutdown: restart the phone or turn it off #changes:whether the phone is on
-orientationlock.set: change the rotation lock #changes:the rotation lock
+orientationlock.set: turn the rotation lock {?OnValue} #changes:the rotation lock
+nightshift.set: turn Night Shift {?OnValue} #changes:Night Shift
+personalhotspot.set: turn the Personal Hotspot {?OnValue} #changes:the Personal Hotspot
+com.apple.ShortcutsActions.SetSilentModeAction: turn Silent Mode {?state} #changes:Silent Mode
 getwifi: the network the phone is on #reads:the network
 getipaddress: the IP address #reads:the IP address
 getcurrentsong: the song that is playing #reads:the song that is playing
+com.apple.musicrecognition.RecognizeMusicIntent: find out which song is playing around you #reads:the microphone
+com.apple.ShortcutsActions.TranscribeAudioAction: write down what is said in {audioFile}
 playmusic: play {WFMediaItems}
 pausemusic: play or pause
 skipforward: skip to the next song
@@ -365,7 +370,7 @@ class Reader {
   private condition(c: Keyed): string {
     const code = typeof c.WFCondition === "number" ? String(c.WFCondition) : str(c.WFCondition) || "100";
     const is = Object.hasOwn(COMPARES, code) ? COMPARES[code]! : plain(code.toLowerCase(), 40);
-    const than = code === "100" || code === "101" ? "" : this.quoted(this.words(c.WFConditionalActionString) || this.words(c.WFNumberValue) || this.words(c.WFDate) || this.words(c.WFDuration), 40) || "empty";
+    const than = code === "100" || code === "101" ? "" : this.quoted(this.words(c.WFConditionalActionString) || this.words(c.WFNumberValue) || this.words(c.WFMeasurement) || this.words(c.WFDate) || this.words(c.WFDuration), 40) || "empty";
     const and = code === "1003" ? ` and ${this.quoted(this.words(c.WFAnotherNumber), 40)}` : "";
     return `${this.quoted(this.words(c.WFInput), 40) || "what came before"} ${is}${than ? ` ${than}` : ""}${and}`;
   }
@@ -394,7 +399,8 @@ class Reader {
     if (id === "setters.reminders" && p.WFContentItemPropertyName === "Is Completed") return `mark ${this.quoted(this.words(p.WFInput), 40) || "what came before"} as ${this.words(p.WFReminderContentItemIsCompleted) === "0" ? "not " : ""}completed`;
     if (id === "comment") return `note ${this.quoted(this.words(p.WFCommentActionText), first ? 200 : 80)}`;
     const known = KNOWN.get(id);
-    if (known) return this.filledIn(known.say, id === "openapp" ? { ...p, WFSelectedApp: this.app(act)?.name ?? "" } : p) + called;
+    // Left as it comes, Apple's rotation lock step changes to the other way.
+    if (known) return this.filledIn(known.say, id === "openapp" ? { ...p, WFSelectedApp: this.app(act)?.name ?? "" } : id === "orientationlock.set" ? { operation: "toggle", ...p } : p) + called;
     const app = this.app(act);
     if (!app) return (plain(id.replace(/^(get|set|open|add|remove|make|show|search|play|find|filter|format|convert|extract)(?=[a-z])/, "$1 ").replace(/\./g, " "), 50) || "a step without a name") + called;
     const told = Object.entries(p).slice(0, 40).filter(([k, v]) => k.length < 100 && !/^(?:UUID|CustomOutputName|GroupingIdentifier|AppIntentDescriptor|IntentApp\w*|Show\w*|\w*Identifier)$/.test(k) && (typeof v === "string" || keyed(v)?.WFSerializationType)).map(([k, v]) => [k, this.quoted(this.words(v), 60)]).filter(([, v]) => v).slice(0, 2);

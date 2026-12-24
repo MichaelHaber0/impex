@@ -9,10 +9,10 @@ import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey,
 import { LANGUAGE_NAMES, languageCode, languageSaid, voice } from "./languages.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
 import { clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
-import { COMPARE, FIELDS, KINDS, MAP_APPS, howWritten, newsAbout, type Field, type Kind, type Step } from "./steps.ts";
+import { COMPARE, FIELDS, KINDS, howWritten, newsAbout, type Field, type Kind, type Step } from "./steps.ts";
 import { phoneTime } from "./times.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, startInSteps, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, askedDates, clockUnits, collages, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, oneValue, ownScreenshot, passwords, phoneLists, rainToday, randomOnes, remindNow, sameDays, sameHours, samePerson, samePlace, searches, shared, stopIfNothing, timers, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
+import { RESULT, albums, askedDates, batteryWay, cameras, clockUnits, collages, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, notOther, oneValue, ownScreenshot, passwords, phoneLists, rainToday, randomOnes, remindNow, sameDays, sameHours, samePerson, samePlace, searches, shared, songs, stopIfNothing, timers, toKnow, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -50,12 +50,16 @@ export function readPlan(draft: Draft): Plan {
   if (place) problems.add(place);
   sameDays(start, says, changes);
   sameHours(start, lines, says, changes);
+  batteryWay(start, says);
   ownScreenshot(lines, start, says, changes);
   const about = `${typeof draft.name === "string" ? draft.name : ""}\n${says}`;
   phoneLists(lines, changes, problems);
   lines = searches(lines, changes, problems);
   feeds(lines, changes);
   passwords(lines, about, changes);
+  cameras(lines, about);
+  albums(lines, says, problems);
+  notOther(lines, problems);
   wording(lines, problems);
 
   /** A name nothing has yet: "end", then "end 2". */
@@ -64,6 +68,7 @@ export function readPlan(draft: Draft): Plan {
   nameResults(lines, names);
   passOn(lines, names, fresh, problems);
   oneValue(lines);
+  lines = songs(lines, says);
   lines = keptByName(lines, about, fresh, changes);
   lines = randomOnes(lines, fresh, changes, problems);
   lines = shared(lines, start, says, changes, problems);
@@ -102,11 +107,7 @@ export function readPlan(draft: Draft): Plan {
   if ("problem" in name) problems.add(name.problem);
   const description = shortcutDescription(draft.description, "name" in name ? name.name : "", used, start);
   if ("problem" in description) problems.add(description.problem);
-  if (used.has("ai")) limits.add("It uses Apple Intelligence, so it needs an iPhone 15 Pro or newer with Apple Intelligence turned on.");
-  if (lines.some((l) => l.step.do === "if" && onlyRef(l.step.value)?.detail === "condition")) limits.add("It compares the weather's name in words, which works on an iPhone set to English.");
-  for (const { step } of lines) if (step.do === "music" && step.title) limits.add(`The playlist${refs(step.title).length ? "" : ` "${step.title}"`} has to be in your Apple Music library under exactly that name.`);
-
-  for (const { step } of lines) if (step.do === "directions" && step.app && step.app !== "apple_maps") limits.add(`It opens the ${MAP_APPS[step.app] ?? "map"} app, so that has to be on your iPhone.`);
+  for (const know of toKnow(lines.map((l) => l.step))) limits.add(know);
 
   const b = new Build({ variables: needVariables(lines), input: sharedSort(start.what) });
   if ("description" in description) b.add("is.workflow.actions.comment", { WFCommentActionText: description.description });
@@ -278,7 +279,7 @@ function byItself(lines: Line[], changes: Set<string>, limits: Set<string>) {
   if (lines.some(({ step }) => KINDS[step.do]!.present)) limits.add("It runs by itself, but one of its steps needs you at the phone, so that part waits until you unlock it.");
 }
 
-const PICTURES = new Set(["take_photo", "pick_photo", "last_photo", "resize_photo", "convert_photo", "combine_photos", "remove_background", "screenshot", "qr_code", "make_pdf", "pick_file", "record", "rename"]);
+const PICTURES = new Set(["take_photo", "pick_photo", "last_photo", "resize_photo", "convert_photo", "combine_photos", "remove_background", "screenshot", "qr_code", "make_pdf", "make_gif", "pick_file", "record", "rename"]);
 /** The last step worked something out and nothing shows it: show it. */
 function showResult(lines: Line[], auto: boolean, fresh: Fresh, changes: Set<string>) {
   const i = lines.findLastIndex((l) => l.step.do !== "end");

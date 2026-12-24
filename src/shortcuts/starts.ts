@@ -9,7 +9,7 @@ import type { Sort, Step } from "./steps.ts";
 
 type Keyed = { [key: string]: Plist };
 /** `times`: several a day, in place of `time`. `days`, `between`: it holds only then; "21:00" to "06:00" goes over midnight. */
-export interface Start { when: When; time?: string; times?: string[]; days?: string[]; between?: [from: string, until: string]; what?: string; /** More than one photo or file is shared at once. */ several?: true }
+export interface Start { when: When; time?: string; times?: string[]; days?: string[]; between?: [from: string, until: string]; what?: string; /** More than one photo or file is shared at once. */ several?: true; /** The battery gets up to `what`, in place of down to it. */ rises?: true }
 
 interface Kind {
   /** What it needs to know: a time, or `what` (with what that is, for the model). */
@@ -19,6 +19,8 @@ interface Kind {
   say(s: Start): string;
   /** Apple's name in the list of automations. By hand and by Share have none. */
   pick?: string;
+  /** What is chosen there after it, when that is not `what` as it stands. */
+  then?(s: Start): string;
   file?(s: Start, zone: string, now: number): { id: string; params: Keyed };
 }
 /** "car" as people say it: "when my car connects". AirPods and "the kitchen speaker" stay. */
@@ -86,6 +88,7 @@ export const STARTS = {
   unplugged: { say: () => "When I disconnect my iPhone from the charger", pick: "Charger, Is Disconnected", file: oneWay("WFPlugInTrigger", "WFConnectionType", "disconnect") },
   wifi: { say: (s) => `When my iPhone joins ${s.what ? `the Wi-Fi network ${s.what}` : "a Wi-Fi network"}`, pick: "Wi-Fi" },
   carplay: { say: () => "When CarPlay connects", pick: "CarPlay, Connects", file: oneWay("WFCarPlayConnectionTrigger", "WFCarPlayConnectionType", "connect") },
+  carplay_disconnects: { say: () => "When CarPlay disconnects", pick: "CarPlay", then: () => "Disconnects" }, // only "connect" was seen in a file
   low_power: { say: () => "When Low Power Mode turns on", pick: "Low Power Mode, Is Turned On", file: oneWay("WFLowPowerModeTrigger", "WFLowPowerModeType", "on") },
   airplane: { say: () => "When Airplane Mode turns on", pick: "Airplane Mode, Is Turned On", file: oneWay("WFAirplaneModeTrigger", "WFAirplaneModeType", "on") },
   screenshot: { say: () => "When I take a screenshot", pick: "Screenshot", file: () => ({ id: "WFScreenshotTrigger", params: {} }) },
@@ -94,7 +97,7 @@ export const STARTS = {
   app: { needs: "what", what: "the app", say: (s) => `When I open ${s.what}`, pick: "App" },
   message: { needs: "what", what: "who from or which words", say: (s) => `When I get a message: ${s.what}`, pick: "Message" },
   email: { needs: "what", what: "who from or which words", say: (s) => `When I get an email: ${s.what}`, pick: "Email" },
-  battery: { needs: "what", what: "percent", say: (s) => `When my battery falls below ${s.what}`, pick: "Battery Level" },
+  battery: { needs: "what", what: "percent", say: (s) => `When my battery ${s.rises ? "reaches" : "falls below"} ${s.what}`, pick: "Battery Level", then: (s) => (!s.rises ? `Falls Below ${s.what}` : s.what === "100%" ? "Equals 100%" : `Rises Above ${s.what}`) },
   bluetooth: { needs: "what", what: "the device", say: (s) => `When ${mine(s.what!)} connects`, pick: "Bluetooth" },
   nfc: { needs: "what", what: "the tag", say: (s) => `When I tap ${s.what}`, pick: "NFC" },
   focus: { needs: "what", what: "which Focus", say: (s) => `When ${s.what} turns on`, pick: "Focus" },
@@ -130,7 +133,7 @@ export function howToStart(s: Start, name: string): string[] {
   if (s.when === "share") return [`Start it from the Share button: share ${s.several ? `the ${s.what}s` : `a ${s.what}`} and pick "${name}" at the bottom of the list.${s.several ? "" : s.what === "link" ? " Or copy a link and tap it." : s.what === "text" ? " Or tap it and type the text." : ` Or tap it and pick a ${s.what}.`}`];
   const when = toYou(startWords(s)).replace(/^(?:When|Every)/, (w) => w.toLowerCase());
   const pick = k.pick!.split(", ")[0]!;
-  const place = s.what ? `, then ${s.when === "bluetooth" ? toYou(mine(s.what)) : s.what}` : "";
+  const place = k.then ? `, then ${k.then(s)}` : s.what ? `, then ${s.when === "bluetooth" ? toYou(mine(s.what)) : s.what}` : "";
   const each = s.times ? ", once for each time" : "";
   const switchOn = !s.times ? `check ${s.time ? "the time" : "it"} and switch it on` : `check the times and switch ${s.times.length === 2 ? "both times" : `each of the ${s.times.length} times`} on`;
   const other = s.when === "time" ? (s.days ? " It shows as daily: the shortcut stops by itself on the other days." : "") : s.days || s.between ? " At other times it stops by itself, also when you tap it to try it." : "";
@@ -150,15 +153,16 @@ const OTHER_NAMES: Record<string, When> = {
   arriving: "arrive", arrival: "arrive", location: "arrive", arrives: "arrive", leaving: "leave", leaves: "leave", departure: "leave",
   alarm: "alarm_stopped", alarm_off: "alarm_stopped", wake_up: "alarm_stopped", waking_up: "alarm_stopped", wakeup: "alarm_stopped", sleep: "bedtime", wind_down: "bedtime",
   plugged_in: "charger", charging: "charger", power: "charger", power_connected: "charger", charger_connected: "charger", charger_disconnected: "unplugged", power_disconnected: "unplugged",
-  wi_fi: "wifi", wifi_connected: "wifi", car: "carplay", car_play: "carplay", low_power_mode: "low_power", airplane_mode: "airplane", take_screenshot: "screenshot",
+  wi_fi: "wifi", wifi_connected: "wifi", car: "carplay", car_play: "carplay", carplay_connects: "carplay", carplay_connected: "carplay", enter_car: "carplay", carplay_disconnect: "carplay_disconnects", carplay_disconnected: "carplay_disconnects", car_disconnects: "carplay_disconnects", car_disconnected: "carplay_disconnects", exit_car: "carplay_disconnects", low_power_mode: "low_power", airplane_mode: "airplane", take_screenshot: "screenshot",
   open_app: "app", app_opened: "app", app_open: "app", receive_message: "message", message_received: "message", text_message: "message", sms: "message", email_received: "email", mail: "email",
   battery_level: "battery", low_battery: "battery", bluetooth_connected: "bluetooth", nfc_tag: "nfc", tag: "nfc", focus_mode: "focus",
 };
 /** A start said as a sentence: "when I get to the gym". What comes after is the place, the app or the sender. */
 const SAID: [RegExp, When][] = [
   [/\bsunrise\b/i, "sunrise"], [/\bsunset\b/i, "sunset"], [/\b(?:stop|stops|turn off|dismiss)\w* (?:my |the )?alarm\b|\balarm (?:is |goes )?(?:stopped|off)\b|\bwake up\b/i, "alarm_stopped"], [/\bbed ?time\b|\bgo to (?:bed|sleep)\b/i, "bedtime"],
-  [/\b(?:unplug|disconnect)\w*\b.*\b(?:charger|power|iphone|phone)\b/i, "unplugged"], [/\b(?:plug|charg)\w*\b/i, "charger"], [/\bcar ?play\b|\bget in(?:to)? (?:the|my) car\b/i, "carplay"], [/\blow power\b/i, "low_power"], [/\bairplane mode\b/i, "airplane"], [/\bscreenshot\b/i, "screenshot"],
-  [/\bbattery\b.*?(\d{1,2}) ?%?/i, "battery"], [/wi-?fi\b/i, "wifi"], [/\b(?:arriv\w+ (?:at|in|to|home)|get(?:ting)? (?:to|home)|reach|come home)\b ?(.*)/i, "arrive"], [/\bleav(?:e|es|ing) (.+)/i, "leave"],
+  [/\b(?:unplug|disconnect)\w*\b.*\b(?:charger|power|iphone|phone)\b/i, "unplugged"], [/\b(?:fully charged|charge[sd]? (?:up )?to \d|battery\b.*\b(?:full|\d{1,3})\b)/i, "battery"], [/\b(?:plug|charg)\w*\b/i, "charger"],
+  [/\b(?:car|car ?play)\b.*\bdisconnect|\bget(?:s|ting)? out of (?:the |my |your )?car\b/i, "carplay_disconnects"], [/\bcar ?play\b|\bget(?:s|ting)? in(?:to)? (?:the |my |your )?car\b/i, "carplay"], [/\blow power\b/i, "low_power"], [/\bairplane mode\b/i, "airplane"], [/\bscreenshot\b/i, "screenshot"],
+  [/wi-?fi\b/i, "wifi"], [/\b(?:arriv\w+ (?:at|in|to|home)|get(?:ting)? (?:to|home)|reach|come home)\b ?(.*)/i, "arrive"], [/\bleav(?:e|es|ing) (.+)/i, "leave"],
   [/\bopen(?:s|ing)? (?:the )?(.+?)(?: app)?$/i, "app"], [/\be-?mails? (?:from|about|with|containing) (.+)/i, "email"], [/\b(?:message|text)s? (?:from|with|containing|that says) (.+)/i, "message"], [/\bconnect(?:s|ed)? to (.+)/i, "bluetooth"], [/^(?:when )?(.+?) (?:bluetooth|connects?)\b/i, "bluetooth"], [/^(?!when\b)(.+) app$/i, "app"], [/\b(?:tap|scan) (?:an? |the )?(.*\bnfc\b.*|.*\btag\b.*)/i, "nfc"],
   [/\bshar(?:e|ed|ing)\b/i, "share"], [/\b(?:tap|manual|siri|button|widget|launch|shortcut (?:is )?opened)/i, "tap"],
 ];
@@ -269,6 +273,11 @@ const WRITE: Partial<Record<When, string>> = { share: "share text", time: "every
 /** "leave app" is two starts pasted together, "arrive <place>" is the guide itself: neither names anything. */
 const NO_NAME = /^(?:<[^<>]*>|(?:the |an? |my |your )?(?:place|location|somewhere|name|app|device|thing|connect(?:s|ed)?|arriv(?:es?|ing)|leav(?:es?|ing)|bluetooth|tap|share))$/i;
 
+const UP = /\b(?:above|over|ris(?:es?|ing)|exceeds?|more than|at least|charge[sd]? (?:up )?to|full(?:y)?|up to)\b|[>≥]/i, DOWN = /\b(?:below|under|falls?|falling|drops?|less than|down to|low)\b|[<≤]/i;
+/** Whether these words mean a battery that fills up to `level`: "reaches 80%" does, "reaches 20%" does not. */
+export const fillsUp = (text: string, level: number): boolean => !DOWN.test(text) && (UP.test(text) || (level >= 50 && /\b(?:reach(?:es)?|hits?|gets? to|is at)\b/i.test(text)));
+const CAR = /^(?:(?:the|my|your|our) )?car$/i;
+
 /** The start as the model wrote it, as one text or as fields. A string answer says what to write instead. */
 export function readStart(raw: unknown): Start | string {
   if (raw === undefined || raw === null || raw === "") return { when: "tap" };
@@ -290,7 +299,7 @@ export function readStart(raw: unknown): Start | string {
   const when = whenOf(bare) ?? (pair && ["message", "email"].includes(pair.w) ? pair.w : times.length ? "time" : pair?.w ?? said?.w);
   if (!when) return `start "${text.slice(0, 40)}" is not a way to start. Write it like one of these: tap, ${[...Object.values(WRITE), SEVERAL].map((w) => `"${w}"`).join(", ")}, ${Object.entries(STARTS as Record<string, Kind>).filter(([k, s]) => s.pick && !s.needs && k !== "time").map(([k]) => k).join(", ")}`;
   const home = when === "arrive" && /\bhome\b/i.test(bare) ? "home" : undefined;
-  let what = (say("what", "place", "location", "app", "device", "contains", "from", "sender", "name", "input", "level", "percent", "network", "focus", "tag") ?? (whenOf(bare) ? undefined : home ?? pair?.what ?? said?.m?.[1]))?.trim().replace(/[.!]$/, "");
+  const what = (say("what", "place", "location", "app", "device", "contains", "from", "sender", "name", "input", "level", "percent", "network", "focus", "tag") ?? (whenOf(bare) ? undefined : home ?? pair?.what ?? said?.m?.[1]))?.trim().replace(/[.!]$/, "");
   if (when === "time") {
     if (!times.length) return `start needs a time: write it like "${WRITE.time}", "weekdays at 07:00" or "${SEVERAL}"`;
     if (times.length > MOST_TIMES) return `start would run it ${times.length} times a day, and each time is an automation of its own that somebody switches on: at most ${MOST_TIMES}. Write it like "every hour from 08:00 to 20:00"`;
@@ -304,7 +313,12 @@ export function readStart(raw: unknown): Start | string {
     return { when, ...(sort ? { what: sort } : {}) }; // the steps say it when the start does not
   }
   if (when === "tap") return { when };
-  if (when === "battery") { const level = /\d{1,2}/.exec(what ?? text)?.[0]; what = level && `${level}%`; }
+  if ((when === "arrive" || when === "leave") && CAR.test(what ?? "")) return { when: when === "arrive" ? "carplay" : "carplay_disconnects" };
+  if (when === "battery") {
+    const all = typeof raw === "string" ? raw : JSON.stringify(raw), level = Number(/\d+/.exec(what ?? "")?.[0] ?? /\d+/.exec(all)?.[0] ?? (/\bfull/i.test(all) ? 100 : 0));
+    if (level < 1 || level > 100) return `start needs ${STARTS.battery.what}: write it like "${WRITE.battery}"`;
+    return { when, what: `${level}%`, ...(level === 100 || fillsUp(all, level) ? { rises: true } : {}) };
+  }
   if ((STARTS[when] as Kind).needs === "what" && (!what || NO_NAME.test(what))) return `start needs ${(STARTS[when] as Kind).what}: write it like "${WRITE[when]}"`;
   const { rest: _, ...then } = only;
   return { when, ...(what && ((STARTS[when] as Kind).needs || when === "wifi") ? { what: what.slice(0, 60) } : {}), ...then };

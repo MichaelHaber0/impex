@@ -61,7 +61,7 @@ test("a wrong start is answered with what to write", () => {
   for (const [start, says] of [["when I sneeze", /"share text"/], ["arrive", /"arrive gym"/], ["battery", /"battery 20"/], ["app", /"app Maps"/], ["every day", /"every day at 07:00"/]] as const) assert.match(readStart(start) as string, says, start);
   assert.deepEqual(readStart("Battery level drops to 20% or lower"), { when: "battery", what: "20%" });
   assert.deepEqual(readStart("battery 15"), { when: "battery", what: "15%" });
-  assert.match(readyCard(plan([{ do: "low_power" }], { start: "Battery level drops to 20% or lower" }), true), /choose Battery Level, then 20%\./);
+  assert.match(readyCard(plan([{ do: "low_power" }], { start: "Battery level drops to 20% or lower" }), true), /choose Battery Level, then Falls Below 20%\./);
 });
 
 test("the place it starts at is the one it speaks of", () => {

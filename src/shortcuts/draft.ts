@@ -28,6 +28,7 @@ const table = (text: string) => new Map(text.trim().split("\n").flatMap((line) =
 }));
 
 // ---- Other words for a step ----
+/** "music on=next": the word says one of the step's fields too. */
 const STEPS = table(`
   ask_for_input input prompt question ask_user ask_for_text ask_for_number get_input: ask
   choose_from_list select pick select_from_list pick_one: choose
@@ -37,7 +38,7 @@ const STEPS = table(`
   show_alert popup show_popup confirm: alert
   notification show_notification send_notification push_notification: notify
   say speak_text read_aloud read_out tts text_to_speech: speak
-  dictate_text voice_input listen: dictate
+  dictate_text voice_input listen speech_to_text voice_to_text: dictate
   compose make_text write_text get_text: text
   make_list create_list: list
   calculate calculation compute formula sum calculate_expression: math
@@ -72,6 +73,8 @@ const STEPS = table(`
   remember store store_value save_text save_data save_to_file write_file write_to_file keep keep_value persist: save_value
   recall retrieve load load_text load_data load_from_file read_file read_from_file get_file_contents get_saved get_saved_value recall_value read_value get_stored_value: load_value
   log_water health log_to_health log_health_sample: log_health
+  steps_today get_steps get_steps_today todays_steps daily_steps count_steps steps_walked step_count get_step_count get_health read_health health_data get_health_data get_health_samples find_health_samples: health_today
+  active_calories get_active_calories calories_burned calories_today: health_today type=active_calories
   send_message text_message sms send_text send_sms imessage: message
   select_contact select_contacts choose_contact get_contact pick_person: pick_contact
   phone_call call_contact dial: call
@@ -95,24 +98,46 @@ const STEPS = table(`
   wi_fi set_wifi set_wi_fi: wifi
   set_bluetooth: bluetooth
   cellular_data cellular set_cellular_data: mobile_data
-  play_music media play_pause pause_music play_playlist: music
+  rotation_lock lock_rotation lock_orientation portrait_lock portrait_orientation_lock set_orientation_lock: orientation_lock
+  silent mute mute_phone set_silent_mode: silent_mode
+  unmute unmute_phone: silent_mode on=off
+  set_night_shift: night_shift
+  personal_hotspot set_personal_hotspot set_hotspot mobile_hotspot: hotspot
+  play_music media play_playlist: music
+  pause_music stop_music: music on=pause
+  play_pause toggle_music: music on=toggle
+  next_song next_track play_next skip_song skip_track skip_forward: music on=next
+  previous_song previous_track play_previous skip_back: music on=previous
+  song get_song get_current_song current_track get_current_track now_playing get_now_playing currently_playing what_is_playing playing_song song_playing: current_song
+  shazam recognize_music recognise_song recognise_music identify_song identify_music detect_song detect_music listen_for_song listen_for_music music_recognition: recognize_song
+  go_home_screen go_to_home_screen return_to_home_screen show_home_screen homescreen close_app exit_app quit_app leave_app: home_screen
   battery_level get_battery_level get_battery: battery
   sound beep: play_sound
   lock_screen: lock
   delay pause sleep: wait
   camera capture_photo take_picture: take_photo
+  selfie take_selfie front_camera open_front_camera mirror: take_photo to=front
+  take_video record_video film_video capture_video shoot_video: take_photo type=video
+  open_camera: open_app app=Camera
   select_photo select_photos choose_photo get_photo pick_photos: pick_photo
+  pick_video pick_videos select_video select_videos choose_video: pick_photo type=video
   latest_photo get_last_photo get_latest_photo latest_photos last_photos: last_photo
+  last_video latest_video get_last_video get_latest_video last_videos latest_videos: last_photo type=video
+  last_screenshot last_screenshots latest_screenshot latest_screenshots get_last_screenshot get_last_screenshots get_latest_screenshot get_latest_screenshots get_screenshots find_screenshots: last_photo type=screenshot
+  delete_photo delete_image delete_images delete_screenshot delete_screenshots remove_photos: delete_photos
+  gif create_gif convert_to_gif photos_to_gif: make_gif
   take_screenshot: screenshot
   save_to_photos save_image save_photos: save_photo
   resize_image resize: resize_photo
   convert_image: convert_photo
-  combine_images stitch make_collage create_collage collage photo_collage make_grid photo_grid: combine_photos
+  combine_images stitch: combine_photos
+  make_collage create_collage collage photo_collage make_grid photo_grid: combine_photos to=grid
   remove_bg: remove_background
   extract_text extract_text_from_image ocr text_from_image: photo_text
   create_pdf pdf convert_to_pdf: make_pdf
   get_text_from_pdf: pdf_text
   record_audio record_voice: record
+  transcribe_audio audio_to_text transcription get_transcript: transcribe
   generate_qr_code make_qr_code qr generate_qr create_qr_code: qr_code
   scan_qr_code scan scan_barcode scan_qr: scan_code
   select_file choose_file get_file: pick_file
@@ -129,14 +154,14 @@ const STEPS = table(`
   custom unknown: other`);
 const TURNS = /^(?:turn|switch|set)_(on|off)_(?:the_)?(.+)$|^(enable|disable|toggle)_(?:the_)?(.+)$|^(?:turn|switch)_(?:the_)?(.+)_(on|off)$/;
 
-/** The step a word means, with "on" or "off" when the word says that too ("turn_on_flashlight"). */
-export function stepFor(word: string): { do: string; on?: string } | undefined {
+/** The step a word means, with what the word says beside it: "turn_on_flashlight", "next_song", "take_selfie". */
+export function stepFor(word: string): Step | undefined {
   const k = wordKey(word);
-  const known = (x: string) => (Object.hasOwn(KINDS, x) ? x : STEPS.get(x)?.[0]);
+  const known = (x: string) => (Object.hasOwn(KINDS, x) ? [x] : STEPS.get(x));
   const own = known(k);
-  if (own) return { do: own };
+  if (own) return { do: own[0]!, ...Object.fromEntries(own.slice(1).map((w) => w.split("="))) };
   const m = TURNS.exec(k);
-  const thing = m && known((m[2] ?? m[4] ?? m[5])!);
+  const thing = m && known((m[2] ?? m[4] ?? m[5])!)?.[0];
   const way = m && (m[1] ?? m[6] ?? { enable: "on", disable: "off", toggle: "toggle" }[m[3]!]);
   return thing && way && KINDS[thing]!.may?.includes("on") ? { do: thing, on: way } : undefined;
 }
@@ -149,8 +174,10 @@ const OTHER_FIELD = table(`
   subject heading: title
   name filename file_name new_name label: title app save_as to
   title: question text save_as
-  file folder: title value
-  playlist song album: title
+  file folder: title value to
+  camera lens facing side: to
+  playlist song: title
+  album: title to
   input source expression formula variable photo image picture data left first attachment attachments media video audio: value text options url
   value: text amount url to than app question until options title
   options choices cases values menu items: options value text url
@@ -195,6 +222,11 @@ const OTHER_FIELD = table(`
 /** Words for something that goes with a message; any other word means its text or who it is for. */
 const THINGS = /^(?:attachments?|photos?|images?|pictures?|files?|media|video|audio|input|source|data|url|link)$/;
 const TELLS_SOMEONE = new Set(["message", "email"]);
+/** What a step has or does by itself, so that nobody misses it. */
+const ANYWAY: Record<string, RegExp> = {
+  password: /^(?:symbols?|signs?|numbers?|digits|letters|upper_?case|lower_?case|special\w*|include\w*|use\w*)$/, news: /^(?:lang|language|country|locale|region|format)$/,
+  home_screen: /^(?:app|name|to|value|target|screen)$/, current_song: /^(?:app|from|source|service)$/, recognize_song: /^(?:app|from|source|service|duration|add_to_library)$/,
+};
 /** Said about a step, not part of it. */
 const REMARKS = new Set(["step", "comment", "reason", "explanation", "why", "uuid", "icon", "color", "purpose", "description", "note", "notes", "id", "label", "order", "voice", "rate", "pitch", "speed", "sound", "style", "subtitle"]);
 const LENGTHS = ["seconds", "minutes", "hours", "days", "weeks", "months", "years"];
@@ -219,7 +251,9 @@ const SAME = Object.fromEntries(Object.entries({
     false no disable disabled deactivate 0 turn_off turned_off switch_off switched_off stop: off pause
     on: play
     off: pause
-    switch flip opposite play_pause invert: toggle`,
+    switch flip opposite play_pause invert: toggle
+    next_song next_track skip forward: next
+    previous_song previous_track back last: previous`,
   unit: `
     minute min mins m: minutes
     hour hr hrs h: hours
@@ -244,7 +278,10 @@ const SAME = Object.fromEntries(Object.entries({
     calorie energy dietary_calories kcal: calories
     carbs: carbohydrates
     fibre: fiber
-    total_fat: fat`,
+    total_fat: fat
+    step step_count walking walked: steps
+    calories calories_burned active_energy burned: active_calories
+    screen_shot screen_capture: screenshot`,
   to: `
     uppercase caps all_caps upper_case: upper
     lowercase lower_case: lower
@@ -252,7 +289,9 @@ const SAME = Object.fromEntries(Object.entries({
     jpg: jpeg
     horizontal horizontally side: side_by_side
     vertical vertically stack: stacked
-    collage tiled tile tiles mosaic in_a_grid: grid`,
+    collage tiled tile tiles mosaic in_a_grid: grid
+    front_camera front_facing selfie user: front
+    back_camera rear rear_camera main: back`,
   app: `
     maps apple apple_map: apple_maps
     google gmaps google_map: google_maps`,
@@ -341,8 +380,8 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
       problems.unknown = true;
       return problems.add(said ? `step ${n}: there is no step "${said.slice(0, 40)}"${near.length ? `; did you mean ${near.join(" or ")}?` : ""}` : `step ${n} has no "do"; write it like ${EXAMPLE}`);
     }
-    const kind = stepFor(fields[word] as string)!;
-    const grid = kind.do === "combine_photos" && /collage|grid/i.test(fields[word] as string);
+    const { do: name, on, ...more } = stepFor(fields[word] as string)!;
+    const kind = { do: name, ...(on ? { on } : {}) };
     delete fields[word];
     for (const k of HOLDS_FIELDS) if (isLoose(fields[k])) { fields = { ...fields, ...(fields[k] as Loose) }; delete fields[k]; }
     /** Steps written inside this one, under any of these names. */
@@ -356,7 +395,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     const inside = ["if", "repeat", "for_each"].includes(kind.do) ? nested("then", "steps", "body", "do", "actions", "true") : undefined;
     const other = kind.do === "if" ? nested("else", "otherwise", "false") : undefined;
     const step = ownFields(kind, fields, n);
-    if (grid) step.to ??= "grid"; // "make_collage" says it in its name
+    for (const [f, v] of Object.entries(more) as [Exclude<Field, "options">, string][]) step[f] ??= v; // "make_collage" says "grid" in its name
     push(step, n);
     if (inside) list(inside);
     if (other) { push({ do: "else" }, n); list(other); }
@@ -392,8 +431,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     const free = (f: Field) => takes.includes(f) && step[f] === undefined;
     const extra: string[] = [];
     for (const [f, v] of later) {
-      if (kind.do === "password" && /^(?:symbols?|signs?|numbers?|digits|letters|upper_?case|lower_?case|special\w*|include\w*|use\w*)$/.test(f) && !/^\d+$/.test(str(v))) continue; // it has them all
-      if (kind.do === "news" && /^(?:lang|language|country|locale|region|format)$/.test(f)) continue; // the phone's own
+      if (ANYWAY[kind.do]?.test(f) && !/^\d+$/.test(str(v))) continue;
       const turned = k.one?.on && free("on") ? sameValue("on", k.one.on, str(v)) : undefined;
       if (turned) { step.on = turned; continue; } // "value": "turn on"
       if (LENGTHS.includes(f) && free("amount")) { put("amount", v); if (free("unit")) step.unit = f; continue; }

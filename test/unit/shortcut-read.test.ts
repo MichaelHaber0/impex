@@ -92,6 +92,30 @@ test("what is done to a picture, a video or a file is named, with the picture it
   assert.doesNotMatch(said, /change or combine/);
 });
 
+test("a switch is said with the way it goes, and what listens is named", () => {
+  const memo = () => ref(out("M", "Recorded Audio"));
+  const said = explain(shortcut([
+    act("nightshift.set"), act("nightshift.set", { OnValue: 0 }), act("personalhotspot.set", { OnValue: 0 }),
+    act("orientationlock.set"), act("orientationlock.set", { operation: "set" }), act("orientationlock.set", { operation: "set", OnValue: 0 }),
+    act("com.apple.ShortcutsActions.SetSilentModeAction"), act("com.apple.ShortcutsActions.SetSilentModeAction", { state: 0 }), act("com.apple.ShortcutsActions.SetSilentModeAction", { operation: "toggle" }),
+    act("com.apple.musicrecognition.RecognizeMusicIntent", { errorIfNotRecognized: true }),
+    act("com.apple.ShortcutsActions.TranscribeAudioAction", { audioFile: memo() }),
+    act("takephoto", { WFCameraCaptureDevice: "Front" }),
+  ]), "Switches");
+  assert.deepEqual(said.split("\n").filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^\d+\. /, "")), [
+    "turn Night Shift on", "turn Night Shift off", "turn the Personal Hotspot off", "turn the rotation lock the other way", "turn the rotation lock on", "turn the rotation lock off",
+    "turn Silent Mode on", "turn Silent Mode off", "turn Silent Mode the other way", "find out which song is playing around you", "write down what is said in [Recorded Audio]", "take a photo with the Front camera",
+  ]);
+  assert.equal(line(said, "Changes:"), "Changes: Night Shift, the Personal Hotspot, the rotation lock, Silent Mode.");
+  assert.equal(line(said, "Reads:"), "Reads: the microphone, the camera.");
+});
+
+test("a comparison with a measure names the measure", () => {
+  const degrees = { Value: { Unit: "°C", Magnitude: "15" }, WFSerializationType: "WFQuantityFieldValue" };
+  const block = (mode: number, more: Keyed = {}) => act("conditional", { GroupingIdentifier: "G", WFControlFlowMode: mode, ...more });
+  assert.match(explain(shortcut([block(0, { WFInput: { Type: "Variable", Variable: ref(out("T", "Temperature")) }, WFCondition: 0, WFMeasurement: degrees }), act("showresult", { Text: "Cold" }), block(2)]), "Cold"), /if \[Temperature\] is less than 15 °C:/);
+});
+
 test("it says where data goes, also when the address comes from an earlier step, and never shows a key", () => {
   const said = explain(shortcut([
     act("gettext", { UUID: "U", WFTextActionText: "https://api.openai.com/v1/chat" }),

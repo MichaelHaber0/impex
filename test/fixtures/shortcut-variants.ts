@@ -8,9 +8,9 @@ import { COMPARE, KINDS, type Sort, type Step } from "../../src/shortcuts/steps.
 const SOURCES: Step[] = [
   { do: "dictate", save_as: "words" }, { do: "ask", question: "How many?", type: "number", save_as: "number" }, { do: "ask", question: "When?", type: "date_time", save_as: "date" }, { do: "list", options: ["one", "two"], save_as: "list" },
   { do: "weather", save_as: "weather" }, { do: "weather", at: "today", save_as: "day" }, { do: "location", save_as: "place" }, { do: "take_photo", save_as: "photo" }, { do: "pick_file", save_as: "file" },
-  { do: "pick_contact", save_as: "contact" }, { do: "get_data", url: "https://api.example.com/rates", save_as: "data" }, { do: "events", save_as: "events" }, { do: "reminders", save_as: "reminders" }, { do: "news", url: "https://example.com/feed.xml", save_as: "news" },
+  { do: "pick_contact", save_as: "contact" }, { do: "get_data", url: "https://api.example.com/rates", save_as: "data" }, { do: "events", save_as: "events" }, { do: "reminders", save_as: "reminders" }, { do: "news", url: "https://example.com/feed.xml", save_as: "news" }, { do: "current_song", save_as: "song" }, { do: "recognize_song", save_as: "heard" },
 ];
-const NAMED: [Sort, string][] = [["weather", "weather"], ["weather", "day"], ["place", "place"], ["contact", "contact"], ["photo", "photo"], ["file", "file"], ["date", "date"]];
+const NAMED: [Sort, string][] = [["weather", "weather"], ["weather", "day"], ["place", "place"], ["contact", "contact"], ["photo", "photo"], ["file", "file"], ["date", "date"], ["song", "song"], ["heard", "heard"]];
 /** What the needed fields hold, where a kind does not say so by its allowed values. */
 const FILL: Partial<Record<string, Partial<Step>>> = {
   ask: { question: "Which one?", value: "5" }, choose: { question: "Which one?", options: ["one", "two"] }, math: { value: "({number} + 2) * 3 / {number} - 15%" }, random: { value: "1-6" }, replace: { find: "a", with: "b" }, split: { with: "," }, join: { with: ", " },
@@ -19,7 +19,7 @@ const FILL: Partial<Record<string, Partial<Step>>> = {
   open_app: { app: "Maps" }, open_link: { url: "https://example.com" }, page_text: { url: "https://example.com" }, get_data: { url: "https://api.example.com/rates", value: "rates.EUR" }, volume: { amount: "50" }, brightness: { amount: "50" }, wait: { amount: "2" },
   resize_photo: { value: "{photo}", amount: "800" }, setup: { question: "Which one?", save_as: "mine" }, translate: { to: "Spanish" }, count: { value: "{list}" }, pick_item: { value: "{list}", at: "2" }, find: { value: "{words}" }, notify: { title: "Hello" }, alert: { title: "Hello" }, note: { title: "Hello" }, log: { title: "Log" }, news: { url: "https://example.com/feed.xml" },
 };
-const PICTURE = new Set(["save_photo", "convert_photo", "combine_photos", "remove_background", "photo_text", "make_pdf", "pdf_text", "rename", "save_file", "preview", "share", "copy"]);
+const PICTURE = new Set(["save_photo", "convert_photo", "combine_photos", "remove_background", "photo_text", "make_pdf", "pdf_text", "rename", "save_file", "preview", "share", "copy", "make_gif", "delete_photos", "transcribe"]);
 const fill = (kind: string): Step => ({
   do: kind,
   ...Object.fromEntries((KINDS[kind]!.needs ?? []).map((f) => [f, KINDS[kind]!.one?.[f]?.[0] ?? (f === "options" ? ["one", "two"] : f === "value" ? (PICTURE.has(kind) ? "{photo}" : "{words}") : f === "title" ? "Title" : "Say {words} now")])),
@@ -50,7 +50,7 @@ export function everyVariant(): Action[] {
   for (const to of ["Hebrew", "Greek", "Swedish", "Danish", "Norwegian", "Finnish", "Czech", "Hungarian", "Romanian", "Slovak"]) out.push(...make({ do: "speak", text: "{words}", to }));
   for (const at of ["first", "last", "random", "3"]) out.push(...make({ do: "pick_item", value: "{list}", at }));
   for (const by of ["lines", "words", ","]) out.push(...make({ do: "split", text: "{words}", with: by }), ...make({ do: "join", value: "{list}", with: by }));
-  out.push(...make({ do: "choose", question: "Which?", value: "{list}", amount: "many" }), ...make({ do: "pick_contact", amount: "many" }), ...make({ do: "pick_photo", amount: "many" }), ...make({ do: "last_photo", amount: "3" }), ...make({ do: "resize_photo", value: "{photo}", amount: "50%" }));
+  out.push(...make({ do: "choose", question: "Which?", value: "{list}", amount: "many" }), ...make({ do: "pick_contact", amount: "many" }), ...make({ do: "pick_photo", amount: "many" }), ...make({ do: "last_photo", amount: "3" }), ...make({ do: "last_photo", type: "screenshot", amount: "3" }), ...make({ do: "take_photo", type: "video", to: "front" }), ...make({ do: "save_photo", value: "{photo}", to: "Receipts" }), ...make({ do: "resize_photo", value: "{photo}", amount: "50%" }));
   out.push(...make({ do: "add_time", amount: "-2", unit: "days" }), ...make({ do: "time_between", until: "December 25" }), ...make({ do: "time_between", until: "6:00 PM", unit: "minutes" }), ...make({ do: "time_between", until: "6:00 PM", unit: "total" }), ...make({ do: "music", on: "play", title: "Road Trip" }), ...make({ do: "weather", to: "Paris" }), ...make({ do: "message", text: "Hi", to: "Sam" }), ...make({ do: "call", to: "Sam" }), ...make({ do: "open_app", app: "Unheard Of" }), ...make({ do: "do_not_disturb", on: "on", until: "{date}" }), ...make({ do: "alert", text: "Stop?", amount: "cancel" }));
   out.push(...make({ do: "load_value", title: "Count", value: "0" }));
   out.push(...make(show("$ {number}")), ...make(show("{today} {now} {clipboard} {input}")));

@@ -53,7 +53,7 @@ export interface SignOptions { signer?: string; fetch: (url: URL, init: { method
  * When one more request goes out, and when all of them are given up (milliseconds). Alone it answers in 3 to 6 seconds, with six
  * at once in up to 17, and now and then it hangs (2026-12-24): a slow request keeps its place in the line.
  */
-const AGAIN = [12_000, 26_000], LIMIT_MS = 45_000;
+const AGAIN = [12_000, 26_000], LIMIT_MS = 60_000;
 /** Signs a shortcut and checks the file. Throws in words when there is no file to hand on. */
 export async function signed(sent: Keyed, name: string, o: SignOptions): Promise<Buffer> {
   const address = new URL(o.signer ?? SIGNER);
