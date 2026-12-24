@@ -9,7 +9,7 @@
 // - ask (default): the rules above.
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
 // - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
-import { refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
+import { ASKS_UPLOAD, refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
 import { inventedRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
@@ -82,6 +82,8 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
     const text = v.trim();
     if (!text) return true;
     const k = key.toLowerCase();
+    // A file he only mentions ("what is a .env file for?") is not one he wants uploaded (E-1754).
+    if (ui && k === "paths" && !ASKS_UPLOAD.test(words)) return false;
     if (ui && REF_LIKE.test(text)) return true;
     if (ui && CONTROL_KEYS.has(k) && text.length <= 24) return true;
     if (ui?.descriptive.some((d) => d.toLowerCase() === k)) {
