@@ -25,7 +25,7 @@ export interface FakeSong {
   texts: number;
   /** False: the music searches do not find it, only the library knows it. */
   searchable?: boolean;
-  /** How much it is played, as Deezer counts it. */
+  /** How much it is played, as Deezer counts it: when nothing is said, a song many people know. */
   plays?: number;
 }
 export interface Services { fetch: typeof fetch; asked: string[]; songs: FakeSong[] }
@@ -39,11 +39,12 @@ export function musicServices(o: { songs: FakeSong[]; down?: string[]; /** The s
     const url = new URL(input instanceof Request ? input.url : String(input));
     asked.push(url.href);
     if (o.down?.includes(url.hostname)) return json({ error: "refused" }, 403);
-    const found = o.only && !o.only.test(url.searchParams.get("term") ?? url.searchParams.get("q") ?? "") ? [] : o.songs.filter((s) => s.searchable !== false);
+    const q = url.searchParams.get("term") ?? url.searchParams.get("q") ?? "";
+    const found = o.only && !o.only.test(q) && !o.songs.some((s) => letters(s.title) === letters(q)) ? [] : o.songs.filter((s) => s.searchable !== false);
     // Asked for titles only, Apple looks at nothing else, and finds what the search by any words did not.
     const titled = url.searchParams.get("attribute") === "songTerm" ? o.songs.filter((s) => letters(s.title).includes(letters(url.searchParams.get("term") ?? ""))) : undefined;
     if (url.hostname === "itunes.apple.com") return json({ results: (titled ?? found).map((s) => ({ trackName: s.title, artistName: s.artist, releaseDate: `${s.year}-01-01T00:00:00Z` })) });
-    if (url.hostname === "api.deezer.com") return json({ data: found.map((s) => ({ title: s.title, artist: { name: s.artist }, rank: s.plays ?? 0 })) });
+    if (url.hostname === "api.deezer.com") return json({ data: found.map((s) => ({ title: s.title, artist: { name: s.artist }, rank: s.plays ?? 500_000 })) });
     if (url.hostname === "lrclib.net") {
       const title = letters(url.searchParams.get("track_name") ?? ""), artist = letters(url.searchParams.get("artist_name") ?? "");
       return json(o.songs.filter((s) => letters(s.title).includes(title) && (!artist || letters(s.artist).includes(artist))).flatMap((s) => Array.from({ length: s.texts }, () => ({ trackName: s.title, artistName: s.artist, plainLyrics: s.words }))));

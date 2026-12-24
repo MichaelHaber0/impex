@@ -253,8 +253,11 @@ export interface FirstCall {
   /** What is said when neither the call nor the model came to a finished reply. */
   otherwise: string;
 }
-/** `nudge`: what is sent back to the model, once; `note`: what he is told when the answer still says it. */
-export interface CheckedAnswer { text: string; nudge?: string; note?: string }
+/**
+ * `look`: a read-only call the runtime makes, then the answer is checked again; `nudge`: what is sent back to the model, once; `note`: what he is told
+ * when the answer still says it. Asked about "" (no model answered), `text` is what a tool's finished reply says to him already, or "".
+ */
+export interface CheckedAnswer { text: string; look?: { name: string; input: Record<string, unknown> }; nudge?: string; note?: string }
 /** Model calls such a task may take when the first call did not settle it. */
 const FIRST_CALL_TRIES = 3;
 
@@ -1219,29 +1222,34 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     finish("done");
     return { text, messages: withoutPictures(newMessages), record, notices, ...(last ? { last } : {}), stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
   };
+  /** A call the runtime makes unasked: only one that changes nothing, and never against one of his rules. */
+  const ownCall = async (name: string, input: Record<string, unknown>): Promise<ToolResult | undefined> => {
+    signal.throwIfAborted();
+    const t0 = now(), call: ToolCall = { id: randomUUID(), name, input }, tool = opts.tools.get(name);
+    if (tool?.risk !== "read_only" || opts.directives?.check({ tool: name, input, risk: "read_only", earlier: record.steps })) return undefined;
+    activate(call); // a model that goes on from here needs its description
+    const result = await opts.tools.execute(call, toolCtx);
+    const step: StepRecord = { tool: name, input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0, risk: "read_only" };
+    addStep(step);
+    if (step.ok) okSteps += 1;
+    if (tool.untrustedOutput) { tainted = true; record.tainted = true; }
+    if (tool.vouchesForUrls && step.ok) for (const u of result.urls ?? []) knownUrls.add(u);
+    opts.onStep?.(step);
+    opts.logger.info("tool_call", { tool: name, ok: step.ok, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
+    newMessages.push(
+      { role: "assistant", text: "", toolCalls: [call], internal: true },
+      { role: "tool", text: result.text, toolCallId: call.id, untrusted: tool.untrustedOutput === true, ...(result.isError ? { isError: true } : {}) },
+    );
+    return result;
+  };
+  let looked = false; // the one call an answer's check may ask for was made
   try {
     if (only) {
-      signal.throwIfAborted();
-      const t0 = now();
-      const call: ToolCall = { id: randomUUID(), name: only.name, input: only.input };
-      const tool = opts.tools.get(call.name);
-      // Only a call that changes nothing is ever made unasked, and never against one of his rules.
-      if (tool?.risk !== "read_only" || opts.directives?.check({ tool: call.name, input: call.input, risk: "read_only", earlier: [] })) only = undefined;
-      else {
-        activate(call); // a model that goes on from here needs its description
-        const result = await opts.tools.execute(call, toolCtx);
-        const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0, risk: "read_only" };
-        addStep(step);
-        if (step.ok) okSteps += 1;
-        if (tool.untrustedOutput) { tainted = true; record.tainted = true; }
-        if (tool.vouchesForUrls && step.ok) for (const u of result.urls ?? []) knownUrls.add(u);
-        opts.onStep?.(step);
-        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
-        newMessages.push(
-          { role: "assistant", text: "", toolCalls: [call], internal: true },
-          { role: "tool", text: result.text, toolCallId: call.id, untrusted: tool.untrustedOutput === true, ...(result.isError ? { isError: true } : {}) },
-        );
-        if (step.ok && result.answer) return endWith(result.answer);
+      const result = await ownCall(only.name, only.input);
+      if (!result) only = undefined;
+      else if (!result.isError && result.answer) {
+        if (!result.unsure) return endWith(result.answer);
+        only = { ...only, otherwise: result.answer };
       }
     }
     if (localClock) {
@@ -1308,7 +1316,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       try {
         r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
       } catch (e) {
-        if (only && !signal.aborted && !(e instanceof ModelError && e.kind === "CANCELLED")) return endWith(only.otherwise);
+        if (!signal.aborted && !(e instanceof ModelError && e.kind === "CANCELLED")) {
+          const ready = only ? only.otherwise : draft === undefined ? opts.checkAnswer?.("").text : undefined; // what a tool already found out for him
+          if (ready) return endWith(ready);
+        }
         // No model could answer inside what this task has left to spend: that is the cost limit, reported as one (E-524).
         if (stoppedByTaskCap(e) && last) { costCapped = true; continue; } // with no answer yet there is nothing to return: the error says why
         throw e;
@@ -1371,7 +1382,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
         const partial = pieces.join("") + (keep ? r.text : "");
         const wrote = unfinished && partial.trim() ? UNFINISHED + partial : partial;
-        const quoted = keep ? opts.checkAnswer?.(wrote) : undefined;
+        let quoted = keep ? opts.checkAnswer?.(wrote) : undefined;
+        if (quoted?.look && !looked && !limitReached()) {
+          looked = true;
+          if (await ownCall(quoted.look.name, quoted.look.input)) quoted = opts.checkAnswer?.(wrote);
+        }
         const answer = quoted?.text ?? wrote;
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
@@ -1868,7 +1883,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;
-        if (only && call.name === only.name && !result.isError && result.answer) foundAnswer = result.answer;
+        if (only && call.name === only.name && !result.isError && result.answer) {
+          if (result.unsure) only = { ...only, otherwise: result.answer };
+          else foundAnswer = result.answer;
+        }
       }
       checkpoint();
       if (foundAnswer !== undefined) return endWith(foundAnswer);

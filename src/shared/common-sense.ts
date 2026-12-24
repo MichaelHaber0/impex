@@ -71,6 +71,6 @@ export function asksMore(text: string): boolean {
 
 /** The reply before it asked something or offered to do something: then "no" answers that, and nothing was wrong. */
 export function askedSomething(reply: string): boolean {
-  const t = reply.trim().replace(/[\s"”')\]*_\p{Extended_Pictographic}\u{FE0F}\u{200D}]+$/u, "");
+  const t = reply.trim().slice(-2_000).replace(/[\s"”')\]*_\p{Extended_Pictographic}\u{FE0F}\u{200D}]+$/u, "");
   return /\?$/.test(t) || /\b(?:want me to|shall I|should I|would you like|do you want|let me know if)\b[^\n]*$/i.test(t);
 }

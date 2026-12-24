@@ -279,8 +279,8 @@ export interface OrchestratorOptions {
    * his own words by code (ADR-0378). `said`: what he wrote before it, oldest first; `answered`: IMPEX's last reply.
    */
   firstCall?: (m: { sessionId: string; text: string; said: readonly string[]; answered: string }) => FirstCall | undefined;
-  /** Holds the lines of a song in an answer against the song (ADR-0378). `since`: when he wrote. */
-  checkAnswer?: (m: { sessionId: string; asked: string; answer: string; since: number }) => CheckedAnswer;
+  /** Holds the lines of a song in an answer against the song (ADR-0378). `since`: when he wrote; `said`, `answered`: as for `firstCall`. */
+  checkAnswer?: (m: { sessionId: string; asked: string; answer: string; since: number; said: readonly string[]; answered: string }) => CheckedAnswer;
   now?: () => number;
 }
 
@@ -542,7 +542,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(firstCall ? { firstCall } : {}),
-          ...(opts.checkAnswer ? { checkAnswer: (answer: string) => opts.checkAnswer!({ sessionId: h.talk ?? session.id, asked: continuing ? `${objective}\n${text}` : text, answer, since }) } : {}),
+          ...(opts.checkAnswer ? { checkAnswer: (answer: string) => opts.checkAnswer!({ sessionId: h.talk ?? session.id, asked: continuing ? `${objective}\n${text}` : text, answer, since, said: saidBefore, answered: lastAnswer }) } : {}),
           ...(afterStop ? { afterStop: true } : {}),
           ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
           ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : {}),

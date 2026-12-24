@@ -172,6 +172,8 @@ export interface ToolOutput {
    * the message asks for exactly this (`firstCall`), the reply is these words and no model is asked (ADR-0378).
    */
   answer?: string;
+  /** The answer is only likely. A model is asked for a better one first, with this same tool; without one these words are the reply. */
+  unsure?: boolean;
 }
 
 export interface ToolResult {
@@ -188,6 +190,7 @@ export interface ToolResult {
   artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
   answer?: string;
+  unsure?: boolean;
 }
 
 export interface ToolGroup {
@@ -614,7 +617,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer } : {}) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer, ...(out.unsure ? { unsure: true } : {}) } : {}) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

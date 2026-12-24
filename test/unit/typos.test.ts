@@ -4,6 +4,7 @@
 // is deleted or whether something was a yes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { askedSomething } from "../../src/shared/common-sense.ts";
 import { readable } from "../../src/shared/typos.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { askedFor } from "../../src/brain/initiative.ts";
@@ -63,4 +64,17 @@ test("public line: a mistyped request is offered the tools it is about", () => {
   assert.ok(offered("reserch the best laptops").includes("start_job"));
   assert.ok(aboutMail("chek my emial"));
   assert.ok(!aboutMail("tell me about Emil Zola"));
+});
+
+test("E-1888: public line: what a long message is about is seen in a moment, whatever stands in it", () => {
+  const all = ["web_search", "remember", "find_song", "iphone_do", "schedule_job", "forget_memory", "email_list", "set_timezone"].map((name) => ({ name, description: name, inputSchema: {} }));
+  for (const part of ["\n", "\n\n\n\nAbc", "Abcdef ", " ", "A ", "remnid me tommorow. ", "!"]) {
+    const text = `${part.repeat(Math.ceil(40_000 / part.length))} Bob Bob`, from = performance.now();
+    offerTools(all, text, [text, text], 16, false);
+    askedSomething(text);
+    assert.ok(performance.now() - from < 600, `${JSON.stringify(part)}: ${Math.round(performance.now() - from)} ms`);
+  }
+  // A name keeps its letters in the middle of a sentence, not at the beginning of one or of a line.
+  assert.equal(readable("ask Emial"), "ask Emial");
+  for (const text of ["Emial dan", "ok.  Emial dan", "ok\n \n  Emial dan"]) assert.match(readable(text), /email dan$/, text);
 });

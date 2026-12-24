@@ -126,7 +126,7 @@ test("a song that quotes another one does not get its credit, and the title is s
   // Live, 2026-12-23: a rap song that takes two lines of "Danny Boy" was named as the singer of it, with 19 texts of 20.
   const quoting = "Daisy, Daisy, your answer, do\nI'm half crazy all for the love of you\nThat's what my grandma used to say\nBack when we lived down by the bay\nNow I am grown and on my own\nI count the bricks, I count the stones\nNobody rides with me today\nI pawned the bicycle anyway";
   const services = musicServices({ songs: [
-    { title: "Daisy Bell (Daisy, Daisy)", artist: "The Bicycles", year: 1965, words: DAISY, texts: 1, plays: 300_000 },
+    { title: "Daisy Bell (Daisy, Daisy)", artist: "The Bicycles", year: 1965, words: DAISY, texts: 1, plays: 500_000 },
     { title: "Daisy Bell (Daisy, Daisy)", artist: "Street Crew", year: 1992, words: quoting, texts: 9, plays: 100_000, searchable: false },
   ] });
   assert.match((await run(songTool(new SongDesk()), services, { words: "daisy daisy give me your answer do", want: "next" })).answer!, /^That's “Daisy Bell \(Daisy, Daisy\)” by The Bicycles\. It goes on: “I'm half crazy all for the love of you”/);
@@ -243,6 +243,44 @@ test("a line with too many typos for the search is found by its right spelling, 
   assert.doesNotMatch(other.text, /`spelled`/);
 });
 
+// Live, 2026-12-24: "oh say can you see by the dawns erly light" was told as a rap song with those words in it. The anthem was
+// among what the search found, but so far down that it was not read, and under a name the lyrics library does not have.
+test("an old song is found behind newer ones that have its words, also when a store adds its first line to the title", async () => {
+  const newer = [["Ball Park Nights", "Neon over every seat\nNobody goes home before the last bus\nPaper cups and thunder in our hands"], ["Peanut Money", "Counting coins behind the stand\nMama said to save the green ones\nI spent mine on a radio"], ["Nobody Out", "Running from the third to first\nDust all over these white shoes\nSomebody shouts and I just fly"]]
+    .map(([title, rest], i) => ({ title: title!, artist: `Rapper ${"ABC"[i]}`, year: 2015 + i, words: `Take me out to the ball game\n${rest}`, texts: 1, plays: 700_000 }));
+  const old = { title: "Take Me Out to the Ball Game", words: BALL_GAME, texts: 1 };
+  const listed = { ...old, title: 'Take Me Out to the Ball Game, "Take me out to the ball game ..." (USA)', artist: "National Brass Band", year: 1998, texts: 0 };
+  const services = musicServices({ songs: [...newer, listed, ...["A", "B", "C", "D", "E"].map((a, i) => ({ ...old, artist: `Singer ${a}`, year: 1990 + i, searchable: false }))] });
+  assert.match((await run(songTool(new SongDesk()), services, { words: "take me out to the ball game", want: "next" })).answer!, /^That's “Take Me Out to the Ball Game”\. It goes on: “Take me out with the crowd”/);
+  assert.equal(plainTitle(listed.title), "Take Me Out to the Ball Game");
+  assert.equal(plainTitle('Say "Hello" to Her'), 'Say "Hello" to Her', "a quote in the middle belongs to the title");
+});
+
+// "Oh say can you see" alone is also the name of a song that was never released; both of the search's first answers were that one.
+test("a song hardly anybody plays is only likely: a well-known one with the same words is asked for, and checked", async () => {
+  // Live, 2026-12-24: a mix of two famous songs that some people play (335,545) was told for "look if you had one shot".
+  const rare = { title: "Out to the Ball Game", artist: "Basement Tapes", year: 2012, words: "Take me out to the ball game\nI will wait here in the car\nTurn the radio way down low", texts: 2, plays: 336_000 };
+  const services = musicServices({ songs: [rare, { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6, searchable: false }] });
+  const words = "take me out to the ball game", tool = songTool(new SongDesk());
+  const first = await run(tool, services, { words, want: "next" });
+  assert.equal(first.unsure, true);
+  assert.match(first.answer!, /^I think that's “Out to the Ball Game” by Basement Tapes\. It goes on: “I will wait here in the car”/);
+  assert.match(first.text, /call find_song once more with the same `words` and that song as `guess`/i);
+  const better = await run(tool, services, { words, guess: "The Bleachers - Take Me Out to the Ball Game", want: "next" });
+  assert.equal(better.unsure, undefined);
+  assert.match(better.answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “Take me out with the crowd”/);
+  // An idea that does not have the words changes nothing, and it is not asked for a second one.
+  const wrong = await run(songTool(new SongDesk()), services, { words, guess: "The Bicycles - Daisy Bell", want: "next" });
+  assert.match(wrong.answer!, /“Out to the Ball Game” by Basement Tapes/);
+  assert.equal(wrong.unsure, undefined);
+  // Played a lot, or sung by many: that is the song they mean.
+  for (const known of [[{ ...rare, plays: 600_000 }], ["A", "B", "C", "D", "E"].map((a) => ({ ...rare, artist: `Singer ${a}`, texts: 1 }))]) {
+    const sure = await run(songTool(new SongDesk()), musicServices({ songs: known }), { words, want: "next" });
+    assert.equal(sure.unsure, undefined);
+    assert.match(sure.answer!, /^That's “Out to the Ball Game”/);
+  }
+});
+
 test("a title with its singer, and a title with a slip in it", async () => {
   const services = musicServices({ songs: [{ title: "Daisy Bell", artist: "Harry Dacre Band", year: 1999, words: DAISY, texts: 7 }] });
   for (const words of ["daisy bell by harry dacre band", "daisy bell", "daysy bell"]) {
@@ -318,6 +356,9 @@ test("the registry passes the finished reply on, and never one of a failed call"
   const registry = createToolRegistry([songTool(new SongDesk())]);
   const ok = await registry.execute({ id: "1", name: "find_song", input: { words: "daisy daisy give me your answer do", want: "which" } }, ctx(services));
   assert.match(ok.answer!, /^That's “Daisy Bell”/);
+  assert.equal(ok.unsure, undefined);
+  const rare = await registry.execute({ id: "3", name: "find_song", input: { words: "daisy daisy give me your answer do" } }, ctx(musicServices({ songs: [{ ...services.songs[0]!, plays: 900 }] })));
+  assert.equal(rare.unsure, true);
   const none = await registry.execute({ id: "2", name: "find_song", input: { words: "nobody ever sang these words anywhere" } }, ctx(services));
   assert.equal(none.isError, true);
   assert.equal(none.answer, undefined);

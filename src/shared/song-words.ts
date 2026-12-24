@@ -62,10 +62,13 @@ export function aboutSong(text: string): boolean {
   return couldBeSung(text, 5);
 }
 
-/** A bare line that could be out of a song: it asks for nothing, and there is no number, address or word of work in it. */
-function couldBeSung(text: string, least: number): boolean {
+/**
+ * A bare line that could be out of a song: it asks for nothing, and there is no number, address or word of work in it. `known`: an
+ * answer said that it is one, so it may read like a question too: "is this the real life", "how many roads must a man walk down".
+ */
+export function couldBeSung(text: string, least: number, known = false): boolean {
   const t = text.trim(), words = t.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)?.length ?? 0;
-  return words >= least && words <= 60 && t.length <= 400 && !/[?@\d#]|https?:|www\./i.test(t) && !A_REQUEST.test(t) && !WORK.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
+  return words >= least && words <= 60 && t.length <= 400 && !/[@\d#]|https?:|www\./i.test(t) && (known ? !SONG.test(t) : !t.includes("?") && !A_REQUEST.test(t)) && !WORK.test(t) && !NOT_A_LOOKUP.test(t) && !isBanter(t);
 }
 
 interface Token { word: string; from: number; to: number }
@@ -86,8 +89,9 @@ export const enough = (s: string): boolean => (s.match(/[\p{L}\p{N}]+/gu)?.lengt
  * `earlier`: what the person wrote before it, oldest first. "Finish the lyrics" on its own is about the line they typed a
  * moment ago, and it is that line that is looked up, never what a model made of it. Only the last thing they said is that line:
  * after "write me a song about my dog" the song IMPEX wrote is meant, and what stands before it is nobody else's business.
+ * `known`: the last answer said which song that line is out of.
  */
-export function songAsk(text: string, earlier: readonly string[] = []): SongAsk | undefined {
+export function songAsk(text: string, earlier: readonly string[] = [], known = false): SongAsk | undefined {
   const found = read(text);
   if (!found || AND_MORE.test(found.words)) return undefined;
   const { named, ...ask } = found;
@@ -96,7 +100,7 @@ export function songAsk(text: string, earlier: readonly string[] = []): SongAsk 
   if (!stray(ask.words)) return undefined;
   const line = earlier.slice(-4).findLast((m) => !standsBetween(m));
   if (line === undefined) return undefined;
-  const words = read(line)?.words ?? (couldBeSung(line, 2) ? trim(line) : "");
+  const words = read(line)?.words ?? (couldBeSung(line, 2, known) ? trim(line) : "");
   return enough(words) && words.length <= 400 ? { want: ask.want, words } : undefined;
 }
 
@@ -239,6 +243,8 @@ function laidOut(lines: readonly string[]) {
   return { row, words };
 }
 
+/** What a crowd sings behind a line, and no text has: "sweet caroline ba ba ba". */
+const CROWD = /(?:[\s,!.]+(?:b[ao]+h?|d[aou]+h?|l[ae]+h?|na+h?|o+h+|a+h+|bum|dum|hey|yeah|woah?|who+a+)){2,}[\s,!.]*$/i;
 /** Where in a song the words are, however they were spelled; undefined when there is nothing to compare. */
 export function hear(words: string, lines: readonly string[]): Heard | undefined {
   const asked = letters(words).slice(0, LONGEST_ASKED);
@@ -250,7 +256,8 @@ export function hear(words: string, lines: readonly string[]): Heard | undefined
     const last = all.find((w) => w.to >= c.end - 1) ?? all[all.length - 1]!;
     return { score: 1 - c.slips / part.length, line: last.line, rest: lines[last.line]!.slice(last.end).replace(/^[\s,;:.\-–—!?"”)]+/, "") };
   };
-  const whole = place(asked);
+  const whole = place(asked), line = letters(words.replace(CROWD, ""));
+  if (whole.score < 0.85 && line.length >= 10 && line.length < asked.length) { const h = place(line.slice(0, LONGEST_ASKED)); if (h.score > whole.score) return h; }
   // Two halves in the wrong order, or a line left out in between: each part on its own, the last one says where we are.
   const parts = words.split(/[,;/\n]+|\.{2,}|…/).map((p) => letters(p).slice(0, LONGEST_ASKED)).filter((p) => p.length >= 10);
   if (parts.length < 2 || whole.score >= 0.85) return whole;
@@ -258,6 +265,20 @@ export function hear(words: string, lines: readonly string[]): Heard | undefined
   const total = each.reduce((n, e) => n + e.p.length, 0);
   const score = each.reduce((n, e) => n + e.h.score * e.p.length, 0) / total;
   return score > whole.score ? { ...each[each.length - 1]!.h, score } : whole;
+}
+
+/** Whether `given` is what comes next, wherever `words` stand in the song: it starts with that line, behind the words, or with the line after. */
+export function comesNext(given: string, words: string, lines: readonly string[]): boolean {
+  const at = hear(words, lines), asked = letters(given).slice(0, LONGEST_ASKED);
+  if (!at || !asked) return true;
+  const line = lines[at.line]!, tail = letters(line.slice(0, line.length - at.rest.length)).slice(-24), long = asked.length + 6;
+  const from = (i: number) => letters(lines.slice(i, i + 12).join(" ")).slice(0, long);
+  const starts = lines.flatMap((l, i) => {
+    const row = letters(l), end = tail ? row.lastIndexOf(tail) + tail.length : 0;
+    if (!tail || end < tail.length) return [];
+    return [from(i), (row.slice(end) + from(i + 1)).slice(0, long), from(i + 1), ...(letters(lines[i + 1] ?? "").length < 10 ? [from(i + 2)] : [])]; // "Ooh, ooh" is often left out
+  });
+  return starts.some((s) => fits(given, 1 - closest(asked, s).slips / asked.length));
 }
 
 const backwards = (s: string) => s.split("").reverse().join("");

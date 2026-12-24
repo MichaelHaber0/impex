@@ -445,18 +445,24 @@ export class PlatformChat {
       };
       const only = bg || images.length || fileTexts.length || !aboutLast ? undefined
         : songCall(this.songs, `${account}:${conversation}`, { text, said: saidBefore, answered: answeredBefore }, Date.now());
+      let otherwise = only?.otherwise ?? ""; // said when no better reply comes: that nothing was found, or a song that is only likely
       if (only) {
         const call: ToolCall = { id: "first", name: only.name, input: only.input };
         messages.push({ role: "assistant", text: "", toolCalls: [call] });
         const out = await lookup(call);
         usedTools = true;
-        if (!out.isError && out.answer) reply = spoken(out.answer);
+        if (!out.isError && out.answer) { if (out.unsure) otherwise = spoken(out.answer); else reply = spoken(out.answer); }
       }
       // Lines of a song a model quotes are held against the song (E-1539); one that is not in it goes back to the model once.
       const since = Date.now();
-      const checked = (answer: string) => songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since }, Date.now());
+      const checked = (answer: string) => {
+        const c = songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since, said: saidBefore, answered: answeredBefore }, Date.now());
+        return { ...c, text: spoken(c.text) };
+      };
+      let looked = Boolean(bg); // the one lookup such a check may ask for: never for a step of a job
       let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
       let answered = false; // a model answered in this turn: the message's one request is spent
+      let early = false; // the last thing a model wrote came with a tool call: "Let me look that up."
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
       let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
@@ -490,7 +496,7 @@ export class PlatformChat {
             continue;
           }
         }
-        if (!choice.ok && only) break;
+        if (!choice.ok && (only || (usedTools && checked("").text))) break; // what a tool found out is the answer then
         if (!choice.ok) {
           store("assistant", choice.message);
           const note = thanks();
@@ -566,6 +572,14 @@ export class PlatformChat {
         if (!calls.length) {
           if (only) break;
           reply = res.text.trim();
+          early = false;
+          const { look } = checked(reply);
+          if (look && !looked) {
+            looked = true;
+            const call: ToolCall = { id: "check", name: look.name, input: look.input };
+            messages.push({ role: "assistant", text: "", toolCalls: [call] });
+            await lookup(call);
+          }
           const back = held ? undefined : checked(reply).nudge;
           if (!back) break;
           held = reply;
@@ -574,16 +588,18 @@ export class PlatformChat {
           continue;
         }
         usedTools = true;
+        early = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
         let found = "";
         for (const call of calls.slice(0, 3)) {
           const out = await lookup(call);
-          if (only && call.name === only.name && !out.isError && out.answer) found = spoken(out.answer);
+          if (only && call.name === only.name && !out.isError && out.answer) { if (out.unsure) otherwise = spoken(out.answer); else found = spoken(out.answer); }
         }
         reply = only ? found : res.text.trim();
       }
-      if (only && !reply) reply = only.otherwise;
+      if (only && !reply) reply = otherwise;
       if (!only) {
+        if (early) reply = checked("").text || reply;
         const last = checked(reply.length < held.length / 3 ? held : reply); // no answer came to that, or only an excuse
         reply = last.text;
         if (last.note) notes.push(last.note);
