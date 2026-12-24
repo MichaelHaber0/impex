@@ -122,6 +122,15 @@ test("the sealed store finds what the engine finds in memory, message for messag
   }
 });
 
+test("what must not be forgotten is found at the end of a very long message, and about somebody they speak of every day", () => {
+  const r = rig(), syllables = ["ba", "cor", "dil", "fem", "gon", "hup", "jas", "kel", "lom", "nub"], word = (i: number) => String(1000 + i).slice(1).split("").map((d) => syllables[Number(d)]).join("");
+  r.both(r.A, `${Array.from({ length: 400 }, (_, i) => word(i)).join(" ")}. I am allergic to shellfish.`, "Noted.", 250 * DAY);
+  r.both(r.A, "Leo has asthma and carries an inhaler", "I'll keep that in mind.", 240 * DAY);
+  for (let i = 0; i < 90; i++) r.both(r.A, `Leo scored ${i} points at basketball practice`, "Nice!", (200 - 2 * i) * DAY);
+  assert.ok(r.said(r.A, "plan a dinner for tonight").some((t) => t.endsWith("I am allergic to shellfish.")));
+  assert.ok(r.said(r.A, "what should Leo pack for the field trip").includes("Leo has asthma and carries an inhaler"));
+});
+
 test("a slip of the finger still finds it, though the message with the slip is stored already", () => {
   const r = rig();
   r.both(r.A, "the chiropractor is Dr. Feldman on Main Street", "Okay.", 9 * DAY);
@@ -183,6 +192,13 @@ test("what shares no word is found by its meaning, and only among their own mess
   r.both(r.B, "find me a plumber", "Sure! Which part of town?", 2 * MIN);
   r.both(r.B, "the old harbor", "Harbor Plumbing has good reviews.", MIN);
   assert.ok(r.said(r.B, "who did you say can fix our leaking sink").includes("the old harbor"));
+});
+
+test("among hundreds of requests, what they told is still found by its meaning", () => {
+  const r = rig();
+  r.both(r.A, "Burn is 85k a month", "Noted.", 90 * DAY);
+  for (let i = 0; i < 300; i++) r.both(r.A, [`how much does a used laptop cost in ${2000 + i}`, `how much money does a pilot make in month ${i}`, `remind me to pay bill ${i} at 3pm`][i % 3]!, "Here you go.", (70 - i / 5) * DAY);
+  assert.ok(r.said(r.A, "how much money do we spend each month").includes("Burn is 85k a month"));
 });
 
 test("what messages mean is kept in memory only, and goes with them", () => {

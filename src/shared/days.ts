@@ -85,7 +85,7 @@ const RANGE = `\\b${DAY_NAME} ?(?:to|thru|through|until|till|-|–) ?${DAY_NAME}
 /** Every weekday from one to another: "wed thru sat". */
 const between = (from: string, to: string): number[] => { const [a, b] = [from, to].map((d) => LONG[d.slice(0, 3) as keyof typeof LONG]) as [number, number]; return Array.from({ length: (b - a + 7) % 7 + 1 }, (_, i) => (a + i) % 7); };
 /** The names of the weekdays a text means without writing them, as `stem` spells them. */
-export const daysBetween = (text: string): string[] => [...text.slice(0, 1_500).toLowerCase().matchAll(new RegExp(RANGE, "g"))].flatMap((m) => between(m[1]!, m[3]!)).map((d) => stem(WEEKDAYS[d]!));
+export const daysBetween = (text: string): string[] => [...text.slice(0, 2_000).toLowerCase().matchAll(new RegExp(RANGE, "g"))].flatMap((m) => between(m[1]!, m[3]!)).map((d) => stem(WEEKDAYS[d]!));
 /** What somebody does on some weekdays, they do every week: "i bartend wed thru sat", "we park there friday and saturday". */
 const HABIT = /\b(?:(?:work|bartend|coach|park|deliver|train|volunteer|swim|play|sell)s?|teach(?:es)?|practi[cs]es?|open|closed|serves?|rehearses?|shifts?|classes|hours)\b/;
 
@@ -98,7 +98,7 @@ export function daysNamed(text: string, at: number, zone: string): Days {
   /** The next such date from about now on. */
   const next = (m: number, d: number) => (day(m, d) < today - 7 ? day(m, d, year + 1) : day(m, d));
   const sunday = today + (7 - weekday) % 7;
-  for (let t of text.slice(0, 1_500).toLowerCase().replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
+  for (let t of text.slice(0, 2_000).toLowerCase().replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/)) {
     const over = OVER.test(t) && !MOVED.test(t), every = weekly.length;
     // "The 24th and 25th", "Jan 3, 4 and 6": each of them is a day.
     for (let i = 0; i < 4; i++) t = t.replace(/\b(the \d{1,2}(?:st|nd|rd|th),? (?:(?:and|or|&) )?)(?=\d{1,2}(?:st|nd|rd|th)\b)/g, "$1the ").replace(new RegExp(`\\b(${MONTH} \\d{1,2}(?:st|nd|rd|th)?)(,? (?:(?:and|or|&) )?)(?=\\d{1,2}(?:st|nd|rd|th)?\\b(?! ?(?:[:/%$]|am\\b|pm\\b|\\d|people\\b|guests?\\b)))`, "g"), "$1$3$2 ");

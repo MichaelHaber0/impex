@@ -35,7 +35,8 @@ const MATTERS: Record<Topic, Matter> = {
   },
   age: {
     asked: /\bhow old (?:am i|i am)\b|\bmy (?:age|birthday|birth ?date|date of birth)\b|\bwhen (?:was|were) i born\b/i,
-    fact: /\bi(?:'?m| am) (?:now |already |almost |only )?\d{1,3}(?: years? old| y\/?o)?(?=\s*(?:$|[.,!;]|(?:and|now|but|years?|with)\b))|\bi (?:just )?turn(?:ed)? \d{1,3}\b|\bmy (?:birthday|age|birth ?date|date of birth)(?:'s| is| was)\b|\bi was born\b/i,
+    // "Explain it like I'm 5" is nobody's age.
+    fact: /(?<!\blike )\bi(?:'?m| am) (?:now |already |almost |only )?\d{1,3}(?: years? old| y\/?o)?(?=\s*(?:$|[.,!;]|(?:and|now|but|years?|with)\b))|\bi (?:just )?turn(?:ed)? \d{1,3}\b|\bmy (?:birthday|age|birth ?date|date of birth)(?:'s| is| was)\b|\bi was born\b/i,
   },
   place: { asks: "weather forecast nearby local delivery neighborhood", fact: /\b(?:i|we)(?:'?m|'?re| am| are)? (?:just |recently )?(?:live|living|moved|moving|based|staying) (?:in|to|at|near|on)\b|\b(?:my|our) (?:new |home )?address\b|\bhometown\b|\bhome base\b/i },
   work: {
@@ -43,21 +44,21 @@ const MATTERS: Record<Topic, Matter> = {
     fact: new RegExp(`\\bi(?:'ve| have)? (?:also |currently |still |now )?work(?:ed)? (?!best|better|hard)(?:[\\w-]+ ){0,3}(?:as|at|for|in|with)\\b|\\b(?:it'?s|we'?re|there'?s) (?:just |only )?(?:me and|(?:two|three|four|five|six|seven|\\d+) (?:of us|people))\\b|\\bi(?:'?m| am) (?:building|launching) (?!muscle|up\\b)\\w|\\b(?:my|our) (?:team|crew|staff|employees|workers|guys)\\b|\\bi(?:'?m| am) (?:currently |now )?working (?:as|at|for)\\b|\\bmy (?:job|profession|occupation|company|business|employer) (?:is|makes|sells|does)\\b|\\bi(?:'?m| am) (?:an? |the |head |in )?(?:[\\w-]+ ){0,2}${TRADE}\\b|\\bi (?:teach|study)\\b|\\b(?:i|we) (?:run|own|founded|manage|opened|started|have) (?:an?|the|my|our|two|three) (?:[\\w'-]+ ){0,3}${FIRM}\\b|\\b(?:i|we) (?:run|own|offer|give|sell) (?:[\\w'-]+ ){0,2}(?:charters|tours|classes|lessons|workshops|rentals|camps|trips)\\b|\\bi do (?!not\\b)(?:[\\w-]+ ){0,2}(?:\\w{3,}ing|design|repairs?|hair|nails|lashes|make-?up) (?:for|at|in|out of)\\b|\\bi(?:'?m| am) (?:self[- ]employed|retired|unemployed|studying)\\b|\\bi(?:'ve| have)? (?:just )?(?:got|found|started|landed|took|have) (?:an?|my|the) (?:[\\w-]+ ){0,3}(?:job|gig|internship)\\b`, "i"),
   },
   family: {
-    asked: /\b(?:my|our|the) (?:family|relatives|kids|children|twins|girls|boys)\b/i,
+    asked: /\b(?:my|our|the) (?:family|relatives|kids|children|twins|girls|boys)\b|\bwho (?:am i|are we) (?:married|engaged) to\b/i,
     fact: new RegExp(`\\b(?:my|our) (?:[\\w-]+ )?${KIN}\\b[^.!?]{0,20}\\b(?:is|are|was|called|named|turns?|turned)\\b|\\b(?:i|we)(?:'ve| have)(?: got)? (?:[\\w-]+ ){0,2}(?:${KIN}|siblings|dogs?|cats?)\\b|\\b(?:i|we)(?: just)? (?:got|adopted) (?:an?|two) (?:[\\w-]+ ){0,2}(?:dog|puppy|cat|kitten)s?\\b|\\b(?:mom|mum|mother|dad|father|parent) (?:of|to) (?:an?|one|two|three|four|five|six|\\d|twins|triplets)\\b|\\bi(?:'?m| am) (?:married|engaged|single|divorced|widowed|an? (?:dad|father|mom|mum|mother|parent|grand\\w+))\\b`, "i"),
   },
   food: {
     asks: "dinner lunch breakfast brunch supper snack recipe cook cooking meal menu restaurant takeout groceries bake baking dessert eat hungry potluck catering cocktail barbecue bbq picnic",
     // A party and an evening out are about food and drink as well.
-    asked: /\b(?:throw|plan|host|hav(?:e|ing)|organi[sz]e|birthday|dinner|holiday|christmas|office|pool|graduation|engagement|retirement) (?:an?|the|my|our|his|her)? ?(?:[\w-]+ ){0,2}part(?:y|ies)\b|\b(?:suggest|recommend|find|pick|know|any|which|what|good|nice|cool|best) (?:(?:me|us|an?|the|some|good|nice|cool|new|local) )*(?:bars?|pubs?|brewery|winery)\b|\bhappy hour\b|\bnight out\b|\bpick[- ]me[- ]up\b|\b(?:ok(?:ay)?|safe|good|bad|healthy|allowed) for (?:me|us)\b/i,
+    asked: /\b(?:throw|plan|host|hav(?:e|ing)|organi[sz]e|birthday|dinner|holiday|christmas|office|pool|graduation|engagement|retirement) (?:an?|the|my|our|his|her)? ?(?:[\w-]+ ){0,2}part(?:y|ies)\b|\b(?:suggest|recommend|find|pick|know|any|which|what|good|nice|cool|best) (?:(?:me|us|an?|the|some|good|nice|cool|new|local) )*(?:bars?|pubs?|brewery|winery)\b|\bhappy hour\b|\bnight out\b|\bpick[- ]me[- ]up\b|\b(?:ok(?:ay)?|safe|good|bad|healthy|allowed) for (?:me|us|my [\w-]+|the (?:kids?|children|family|baby|girls|boys|twins))\b/i,
     things: "food taste flavor cheese fish seafood shrimp shellfish meat beef pork chicken lamb egg mushroom olive onion garlic tomato cilantro coriander spinach broccoli kale tofu nut peanut almond spicy vegetable fruit chocolate coffee tea wine beer pasta rice pizza sushi burger salad soup curry bread cake pineapple banana avocado coconut mayo mustard pickle bacon oyster sugar salt caffeine alcohol carb dairy sandwich milk butter yogurt cereal juice soda noodle steak turkey bean cupcake cookie pie snack treat",
-    fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|diabet\w+|blood (?:pressure|sugar)|hypertension|pregnan\w+|ivf|breastfeeding|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|sober|alcoholic|(?:quit|stopped|gave up) (?:drinking|alcohol|booze)|(?:don'?t|do not|doesn'?t|can'?t|cannot|won'?t|refuses to|never|stopped) (?:eat|eating|drink|drinking)|i fast|fasting|ramadan|(?:can'?t|cannot|can not|shouldn'?t|not allowed to) have (?:anything with |any |much |too much )?(?:grapefruit|dairy|gluten|(?:pea)?nuts?|eggs?|milk|cheese|sugar|salt|shellfish|fish|soy|wheat|alcohol|caffeine|meat|pork|beef|chocolate|spicy))\b/i,
+    fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|epi-?pens?|anaphyl\w+|dialysis|diabet\w+|blood (?:pressure|sugar)|hypertension|pregnan\w+|ivf|breastfeeding|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|sober|alcoholic|(?:quit|stopped|gave up) (?:drinking|alcohol|booze)|(?:don'?t|do not|doesn'?t|can'?t|cannot|won'?t|refuses to|never|stopped) (?:eat|eating|drink|drinking)|i fast|fasting|ramadan|(?:can'?t|cannot|can not|shouldn'?t|not allowed to) have (?:anything with |any |much |too much )?(?:grapefruit|dairy|gluten|(?:pea)?nuts?|eggs?|milk|cheese|sugar|salt|shellfish|fish|soy|wheat|alcohol|caffeine|meat|pork|beef|chocolate|spicy))\b/i,
   },
   health: {
     asks: "medicine medication pill drug dose supplement vitamin melatonin painkiller ibuprofen aspirin advil tylenol aleve naproxen acetaminophen paracetamol antibiotic prescription headache migraine fever flu cough nausea emergency",
-    asked: /\bfirst[- ]aid\b|\b(?:ok(?:ay)?|safe|good|bad|healthy|allowed) for (?:me|us)\b|\bcan i take\b|\bwhat i(?:'?m)? tak(?:e|ing)\b/i,
+    asked: /\bfirst[- ]aid\b|\b(?:ok(?:ay)?|safe|good|bad|healthy|allowed) for (?:me|us|my [\w-]+|the (?:kids?|children|family|baby|girls|boys|twins))\b|\bcan i take\b|\bwhat i(?:'?m)? tak(?:e|ing)\b/i,
     told: /\b(?:my|his|her) (?:head|stomach|tummy|throat|chest)(?:'?s| is)? (?:hurts?|hurting|aches?|aching|pounding|killing)\b|\b(?:headache|migraine|fever|nause\w+)\b|\b(?:i|he|she)(?:'?m| am|'?s| is)? (?:feel(?:s|ing)? )?(?:so |really |kinda |a bit )?(?:sick|ill|dizzy|nauseous|unwell)\b(?! of\b)/i,
-    fact: /\b(?:allerg(?:y|ic|ies)|blood (?:thinners?|pressure|sugar)|medications?|meds|prescri\w+|pacemaker|insulin|epilep\w+|seizures?|kidney|liver|thyroid|heart (?:condition|disease|attack|failure|problems?)|asthma\w*|pregnan\w+|ivf|breastfeeding|diabet\w+|hypertension|migraines)\b|\bmy (?:[\w-]+ )?(?:pills?|medicine|tablets?|inhaler|injections?)\b|\b(?:i|he|she)(?:'?m| am|'?s| is)? (?:take|takes|taking|on) (?:my |a |his |her )?(?:[\w-]+ )?(?:\d+ ?mg|pills?|metoprolol|warfarin|eliquis|xarelto|lisinopril|metformin|statins?|prednisone|ssris?|antidepressants?|birth control|antibiotics)\b/i,
+    fact: /\b(?:allerg(?:y|ic|ies)|blood (?:thinners?|pressure|sugar)|medications?|meds|prescri\w+|pacemaker|insulin|epilep\w+|seizures?|kidney|liver|thyroid|heart (?:condition|disease|attack|failure|problems?)|asthma\w*|pregnan\w+|ivf|breastfeeding|diabet\w+|hypertension|migraines|epi-?pens?|anaphyl\w+|dialysis|chemo\w*|transplant|inhaler)\b|\bmy (?:[\w-]+ )?(?:pills?|medicine|tablets?|injections?)\b|\b(?:i|he|she)(?:'?m| am|'?s| is)? (?:take|takes|taking|on) (?:my |a |his |her )?(?:[\w-]+ )?(?:\d+ ?mg|pills?|metoprolol|warfarin|eliquis|xarelto|lisinopril|metformin|statins?|prednisone|ssris?|antidepressants?|birth control|antibiotics)\b/i,
   },
   body: {
     asks: "workout exercise gym run jog yoga stretch marathon hike lift fitness swim pilates",
@@ -104,6 +105,8 @@ const MATTERS: Record<Topic, Matter> = {
   },
 };
 export const TOPICS = Object.keys(MATTERS) as Topic[];
+/** What can do harm when it is forgotten. */
+export const MUST_KNOW = ["health", "food", "body", "access"] as const satisfies readonly Topic[];
 /** They ask for all of it: "what do you know about me", "who am I", "write a bio for me". */
 const ALL_OF_THEM = new RegExp([
   "^\\W*(?:(?:all |facts |info |things )?(?:about|on) )?(?:me|myself)\\W*$", "^\\W*(?:(?:you|u) )?(?:still )?remember me\\W*$", "^\\W*my (?:personal )?(?:info(?:rmation)?|details|facts|background)\\W*$",
@@ -131,19 +134,41 @@ const LEFT_OUT: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${BEFORE_IT}(?=(?:(?:proud|single|busy|working|new) )?(?:mom|mum|mother|dad|father|parent) (?:of|to)\\b)`, "i"), "$1i'm a "],
   [new RegExp(`${BEFORE_IT}(?=(?:have|had|got|gotta|adopted|moved|started|finished|quit|stopped|gave up|cut|watched|saw|binged|read|played|love|hate|prefer|enjoy|can'?t|cannot|don'?t|never|hurt|broke|sprained|tore|twisted|pulled|turned|wear|need|want|been)\\b)`, "i"), "$1i "],
   [new RegExp(`${BEFORE_IT}(?=${PRICED})`, "i"), "$1our "],
+  [new RegExp(`${BEFORE_IT}(?=(?:[\\w-]+ ){1,2}allerg(?:y|ies) here\\b)`, "i"), "$1i have a "],
   [new RegExp(`${BEFORE_IT}(?=${PART}(?:'s| is| are| has| have| still)? (?:\\w+ )?${HURT}\\b)`, "i"), "$1my "],
 ];
 /** The sentences of a text; one of more than 400 characters is no remark about oneself but something pasted. */
 const sentencesOf = (said: string): string[] => said.slice(0, 4_000).replace(/[’`]/g, "'").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => s.length <= 400);
 const withWho = (sentence: string): string => { const by = LEFT_OUT.find(([left]) => left.test(sentence)); return by ? sentence.replace(...by) : sentence; };
 
+const ANYBODY = "(?:the|an?|this|that|these|those|some|any|every|all|no|one|there|here|it|what|which|who|people|kids|babies|toddlers|children|adults|men|women|boys|girls|humans|animals|dogs|cats|vegans|vegetarians|diabetics|celiacs|everyone|everybody|nobody|someone|somebody|nothing|something|everything)";
+const ONE = `(?!${ANYBODY}\\b)(?:(?:mr|mrs|ms|miss|dr|coach|uncle|aunt|auntie|cousin|little|baby)\\.? )?(\\p{L}[\\p{L}-]*)(?:'?s \\p{L}[\\p{L}-]*)?`;
+/**
+ * "Leo is allergic", "simones dad has", "the kids can't", "Aunt Rosa takes": somebody, though nothing says whose. Only what must
+ * not be forgotten is taken from that. Not "the place has", "cats are", "people with ... can't", "salt is bad for".
+ */
+const SOMEONE = new RegExp(`${BEFORE_IT}(?:(?:the|our) (?:${KIN}|boys?|girls?|little ones?|dogs?|cats?|puppy)|${ONE} and ${ONE}|${ONE}(?! (?:are|have)\\b))`
+  + "(?=(?:'s| is| are| has| have| got| can'?t| cannot| can not| doesn'?t| don'?t| does not| do not| won'?t| never| takes?| needs?) (?!(?:an? )?(?:good|great|bad|healthy|unhealthy|ok|okay|safe|better|worse|best|worst)\\b))", "iu");
+/** What a sentence says of him, of his people or of somebody it names: the part to read, and who that somebody is. */
+function tellsOf(sentence: string): { text: string; who?: string } | undefined {
+  if (/\?\s*$/.test(sentence) || ASKING.test(sentence)) return undefined;
+  if (OWN.test(sentence)) return { text: sentence };
+  const by = SOMEONE.exec(sentence), who = by?.[0].slice(by[1]!.length), text = sentence.slice(by?.[0].length ?? 0);
+  // "Pizza has gluten" is about no person, and what "has vegan options" is a place.
+  return !who || by!.slice(2).some((name) => name && THINGS.get("food")!.has(stem(name))) || /^ (?:has|have|got)\b/i.test(text) && !text.match(LIMIT) ? undefined : { text, who };
+}
+
+/** "Hey im Tessa", "it's Marcus, I do IT", "Dana here": only the large letter tells it from "im tired"; not "it's Monday again". */
+const INTRODUCES = /^(?:(?:hey|hi|hello|yo|ok|so|Hey|Hi|Hello|Yo|Ok|So)[\s,!]+)*(?:[Ii]'?m|[Ii] am|[Ii]t'?s|[Tt]his is) (?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December|Christmas|Easter|Halloween|Thanksgiving|English|Spanish|French|German|Italian|American|Jewish|Muslim|Catholic|Christian)\p{Lu}\p{Ll}+(?=\s*(?:$|[.,!]|(?:and|here|from|btw|again|your)\b))|^\p{Lu}\p{Ll}+ here\b/u;
 /** The lasting things somebody says about themselves or their people here, by what they matter for. Questions say none. */
 export function lastingIn(said: string): Topic[] {
   const found = new Set<Topic>();
   for (const sentence of sentencesOf(said).map(withWho)) {
-    if (/\?\s*$/.test(sentence) || ASKING.test(sentence) || !OWN.test(sentence)) continue;
-    const words = TASTE.test(sentence) ? wordsOf(sentence) : [];
-    for (const t of TOPICS) if (MATTERS[t].fact?.test(sentence) || words.some((w) => THINGS.get(t)!.has(w.stem))) found.add(t);
+    if (INTRODUCES.test(sentence)) found.add("name");
+    const told = tellsOf(sentence);
+    if (!told) continue;
+    const words = !told.who && TASTE.test(sentence) ? wordsOf(sentence) : [];
+    for (const t of told.who ? MUST_KNOW : TOPICS) if (MATTERS[t].fact?.test(told.text) || words.some((w) => THINGS.get(t)!.has(w.stem))) found.add(t);
   }
   return [...found];
 }
@@ -226,7 +251,27 @@ export function namesIn(said: string, question = ""): string[] {
 
 /** A limit that can do harm when it is forgotten comes before a taste. */
 export const mustKnow = (said: string): boolean => sentencesOf(said).map(withWho).some((s) => MUST_KNOW.some((t) => MATTERS[t].fact!.test(s)));
-export const MUST_KNOW = ["health", "food", "body", "access"] as const satisfies readonly Topic[];
+/** No thing that somebody is allergic to: "my allergies", "seasonal allergies", "allergic to mornings". */
+const NOT_TO = "(?:my|his|her|their|our|your|the|these|those|this|bad|seasonal|spring|summer|fall|winter|have|has|had|got|any|some|no|and|or|of|with|terrible|awful|severe|mild|own|weird|horrible|from|for|to|about|new|old|crazy|stupid|dumb|worst|food|skin|damn|fucking|mornings?|mondays?|work|bull\\w*|people|exercise|commitment|effort|drama)";
+const CONDITION = "(?:anaphyl\\w+|epi-?pens?|c(?:o)?eliac|asthma\\w*|inhaler|epilep\\w+|seizures?|diabet\\w+|insulin|pregnan\\w+|breastfeeding|blood thinners?|warfarin|eliquis|xarelto|pacemaker|dialysis|chemo\\w*|(?:kidney|liver) (?:disease|failure|problems?|transplant|condition|damage)|heart (?:condition|disease|attack|failure|problems?)|(?:high|low) blood (?:pressure|sugar)|hypertension|wheelchair|lactose[- ]intolerant)";
+const LIMIT = new RegExp([
+  `\\ballerg(?:ic|y|ies) to (?:the |any |all |some |most )*(?!${NOT_TO}\\b)[\\w-]+`, `\\b(?!${NOT_TO}\\b)[a-z-]{3,} allerg(?:y|ies)\\b`, `\\b(?:(?:my|his|her|their|our|the) )?${CONDITION}\\b`,
+  // Not "a vegan lasagna".
+  "\\b(?:(?:i|he|she|they|we)'?(?:m|s|re)|am|is|are|been|went|going|gone|became|turned|keeps?|eats?|strictly|a|now|still|also) (?:vegetarian|vegan|pescatarian|kosher|halal)(?=\\s*(?:$|[.,;!)]|(?:here|and|or|so|now|but|since|for|too|as|btw|because)\\b))",
+].join("|"), "gi");
+/**
+ * What somebody can never have or do: an allergy to something, a condition and what is taken for it, a diet. `what`: whose it
+ * is and what, "son: milk", so that it is the same when it is said again in other words. `told`: it says that they have it, "I
+ * have asthma", and not only something about it, "my asthma is bad today". "My allergies are killing me" names none.
+ */
+export const limitsIn = (said: string): { what: string; told: boolean }[] => sentencesOf(said).map(withWho).flatMap((s) => {
+  const about = tellsOf(s);
+  if (!about) return [];
+  const who = wordsOf(about.who ?? s).filter((w) => about.who || SOMEBODY.has(w.stem)).map((w) => w.stem).join(" ");
+  return (s.match(LIMIT) ?? []).map((m) => ({ what: `${who}: ${limitOf(m)}`, told: !/^(?:my|his|her|their|our|the) /i.test(m) }));
+});
+/** "Nut" of "a nut allergy" and of "allergic to nuts". */
+export const limitOf = (text: string): string => wordsOf(text.replace(/\ballerg(?:ic|y|ies)\b/gi, " ")).filter((w) => !w.weak).map((w) => w.stem).join(" ");
 
 /**
  * A note about the person the way they would say it: "The user's sister is Noa" is "my sister is Noa". What names nobody is

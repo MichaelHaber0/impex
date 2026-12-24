@@ -381,6 +381,131 @@ test("what can do harm when it is forgotten comes before what only shares words"
   assert.ok(recall(list, "suggest a menu for the wedding").includes(list[1]!.said));
 });
 
+test("what must not be forgotten about somebody is found however often they were spoken of since", () => {
+  const often = (said: (i: number) => string): Array<[number, string, string]> => Array.from({ length: 90 }, (_, i) => [200 - 2 * i, said(i), "Nice!"]);
+  const asthma = "Leo has asthma and carries an inhaler";
+  const one = chat([[300, asthma, "I'll keep that in mind."], ...often((i) => `Leo scored ${i} points at basketball practice`)]);
+  assert.ok(recall(one, "what should Leo pack for the field trip").includes(asthma), recall(one, "what should Leo pack for the field trip").join(" | "));
+  // Who the kids are was said long ago too.
+  const all = chat([[320, "my kids are Leo and Mia", "Lovely names."], [300, asthma, "I'll keep that in mind."], ...often((i) => `took the kids to the park, lap ${i}`)]);
+  assert.ok(recall(all, "plan a weekend trip for the kids").includes(asthma), recall(all, "plan a weekend trip for the kids").join(" | "));
+});
+
+test("the worst comes first and all of it, however much was said about food since", () => {
+  const daily = (said: (i: number) => string): Array<[number, string, string]> => Array.from({ length: 90 }, (_, i) => [200 - 2 * i, said(i), "Nice!"]);
+  const worst = ["I am allergic to shellfish", "my wife has celiac", "my son can't have dairy, he's allergic to milk"];
+  const long = (said: (i: number) => string) => chat([[300, worst[0]!, "Noted."], [299, worst[1]!, "Noted."], [298, worst[2]!, "Noted."], ...daily(said)]);
+  for (const said of [(i: number) => `had ramen number ${i} for lunch, love it`, (i: number) => `i don't eat sugar today, day ${i}`, (i: number) => `my allergies are killing me today, day ${i}`]) {
+    const got = recall(long(said), "plan a dinner for tonight");
+    for (const w of worst) assert.ok(got.includes(w), `${w}: ${got.join(" | ")}`);
+    assert.ok(got.length <= 6, got.join(" | "));
+  }
+  // One condition said again and again is one line.
+  const asthma = chat([[300, "i'm on blood thinners", "Noted."], ...daily((i) => `my asthma is acting up again, day ${i}`)]);
+  assert.ok(recall(asthma, "what can i take for a headache").includes("i'm on blood thinners"), recall(asthma, "what can i take for a headache").join(" | "));
+});
+
+test("what somebody close cannot have is known by their name, without a my or a he", () => {
+  for (const [said, ask] of [["Leo is allergic to peanuts", "plan a dinner for tonight"], ["leo's allergic to peanuts", "snack ideas for the class"], ["Dana has celiac", "find a restaurant for saturday"], ["simones dad is diabetic", "dessert ideas"], ["Vera is vegetarian now", "what should i cook tonight"], ["Grandma can't do stairs", "find us an airbnb for the family trip"], ["shellfish allergy here", "order sushi for me"]] as const)
+    assert.deepEqual(recall(talks([[30, said, "Noted."]]), ask), [said], said);
+  for (const said of ["cats are allergic to lilies", "people with celiac can't eat bread", "the new place has vegan options", "a kid allergic to nuts on tv lol"]) assert.deepEqual(recall(talks([[30, said, "Interesting."]]), "plan a dinner for tonight"), [], said);
+});
+
+test("a request texted short is a request: what matters for it comes along", () => {
+  const list = talks([[30, "my daughter Mia has a peanut allergy", "Noted."], [20, "we moved to Austin in june", "Welcome."]]);
+  for (const ask of ["bake a cake for the kids", "bake cookies", "cookie recipe", "trail mix recipe", "cook something for the kids", "kid friendly restaurants near me", "thai takeout for tonight", "meal prep for the week", "grocery list for the week", "is pad thai ok for the family", "is sushi safe for my wife"]) assert.ok(recall(list, ask).includes(list[0]!.said), ask);
+  for (const ask of ["great recipe thanks", "love this recipe", "no more recipes please", "coffee for two was 14 dollars", "had lunch with sam", "dinner with sam was fun", "this place has good takeout"]) assert.deepEqual(recall(list, ask), [], ask);
+});
+
+test("a remark that leaves out the I is no question", () => {
+  const list = talks([[3, "have a dentist appointment on friday at 3", "Okay."], [2, "have to pick up mom from the airport on friday", "Okay."], [1, "will be in Boston saturday to monday", "Enjoy."], [9, "had to pay 1200 for the transmission", "Ouch."], [8, "do you think friday is a good day for a party", "Sure."]]);
+  assert.deepEqual(recall(list, "what do i have on friday"), [list[0]!.said, list[1]!.said]);
+  assert.deepEqual(recall(list, "where am i on sunday"), [list[2]!.said]);
+  assert.deepEqual(recall(list, "how much was the transmission"), [list[3]!.said]);
+  assert.ok(!shown(list, "how much was the transmission").includes("Ouch"), "what he said is the answer, not what IMPEX said to it");
+  for (const ask of ["have we met", "has the package come", "had i told you about the transmission", "isn't friday a holiday", "are the kids off on friday", "could the dentist see me on friday"]) assert.equal(readAsk(ask, { now: NOW, zone: ZONE })?.question ?? true, true, ask);
+});
+
+test("the days ahead: this weekend, today and this week are not over yet", () => {
+  // Asked on Tuesday, December 22.
+  const list = talks([[1, "taking the kids to the zoo on saturday", "They'll love it."], [9, "went bowling with the team on saturday", "Fun!"], [2, "my mom lands sunday at 4pm", "Exciting."], [3, "exam on the 30th", "You got this."], [0.9, "dentist tomorrow at 9, ugh", "Good luck."], [4, "we painted the fence last weekend", "Looks good I bet."]]);
+  const [zoo, , mom, exam, dentist] = list.map((t) => t.said);
+  for (const ask of ["what am i doing this weekend", "am i free this weekend", "what do i have this weekend", "where are we this weekend", "what are we doing on the weekend", "any plans this weekend"]) assert.deepEqual(recall(list, ask).sort(), [mom, zoo].sort(), ask);
+  assert.deepEqual(recall(list, "do i have anything today"), [dentist], "it was said yesterday");
+  assert.deepEqual(recall(list, "what do i have this week").sort(), [dentist, mom, zoo].sort());
+  for (const ask of ["what do i have coming up", "whats my schedule", "whats my week look like"]) { const got = recall(list, ask); for (const x of [zoo, mom, dentist]) assert.ok(got.includes(x!), `${ask}: ${got.join(" | ")}`); }
+  assert.ok(recall(list, "what do i have coming up").includes(exam!));
+  // Said to be over, it is over.
+  assert.deepEqual(recall(talks([[2, "finally cleaned out the garage", "Well done."], [1, "zoo on saturday", "Fun."]]), "what did i do this weekend"), ["finally cleaned out the garage"]);
+});
+
+test("a thing on a day is also found by the day", () => {
+  const list = chat([[14, "the Okafor family wants a quote for a sweet 16, 4 hours", "Your usual rate?"], [7, "Okafors said yes, it's march 14", "Congrats!"], [5, "gig at the Marlowe hotel on new years eve", "Big night!"]]);
+  assert.ok(recall(list, "any gigs in march").includes(list[1]!.said));
+  assert.ok(recall(list, "do i have any gigs in march").includes(list[1]!.said));
+  assert.deepEqual(recall(list, "whats the weather like in march"), []);
+});
+
+test("a heavy user's days are found too: those that name one are marked", () => {
+  const said = talks([[20, "the movers come in 17 days, no wait, on the 26th", "Okay."], [2, "picking up the cake saturday", "Yum."], ...Array.from({ length: 400 }, (_, i): [number, string, string] => [5 - i / 100, `what is ${i} times 3`, `${3 * i}`])]);
+  assert.deepEqual(recall(said, "what do i have on saturday").sort(), [said[0]!.said, said[1]!.said].sort());
+});
+
+test("explain it like I'm 5 says nobody's age", () => {
+  const list = talks([[60, "I am 34 years old", "Noted."], [5, "explain compound interest like im 13", "Money grows on money."], [4, "explain blockchain like i'm 5", "A shared notebook."], [3, "tell me about black holes like i am 9", "They pull hard."]]);
+  assert.deepEqual(recall(list, "how old am i"), [list[0]!.said]);
+});
+
+test("among hundreds of requests, what they told is still found by its meaning", () => {
+  const list = talks([[90, "Burn is 85k a month", "Noted."], [80, "I quilt every morning after breakfast", "Lovely."], ...Array.from({ length: 300 }, (_, i): [number, string, string] => [70 - i / 5, [`how much does a used laptop cost in ${2000 + i}`, `what time is it in city ${i}`, `how much money does a pilot make in month ${i}`, `remind me to pay bill ${i} at 3pm`][i % 4]!, "Here you go."])]);
+  assert.ok(recall(list, "how much money do we spend each month").includes(list[0]!.said), recall(list, "how much money do we spend each month").join(" | "));
+  assert.ok(recall(list, "what time of day do I usually sew").includes(list[1]!.said), recall(list, "what time of day do I usually sew").join(" | "));
+});
+
+test("a fact that answers it is not pushed out by lines that share only a small word", () => {
+  const list = talks([[90, "i work best at night, dont suggest morning stuff", "Got it."], ...Array.from({ length: 30 }, (_, i): [number, string, string] => [60 - i, `had a ${["great", "slow", "weird"][i % 3]} day at the lake, day ${i}`, "Okay."])]);
+  assert.ok(recall(list, "can you plan my day").includes(list[0]!.said), recall(list, "can you plan my day").join(" | "));
+  const job = talks([[90, "I'm a freelance graphic designer", "Nice."], ...Array.from({ length: 30 }, (_, i): [number, string, string] => [60 - i, `summarize this: tide ${i} matters because it shapes how we live`, "In short: tides."])]);
+  assert.deepEqual(recall(job, "what do i do for a living"), [job[0]!.said]);
+});
+
+test("a question left out: flight number?, mold cost", () => {
+  const list = talks([[86, "flying to Phoenix on jan 8, delta 1183, seat 14C", "Have a great trip!"], [63, "dermatologist is Dr. Osei on Pine st", "Noted."], [38, "the plumber found mold behind the wall, 2200 to fix", "That's a lot."], [20, "we painted the wall green", "Fresh."]]);
+  for (const [ask, i] of [["flight number?", 0], ["skin doctor?", 1], ["mold cost", 2], ["mold cost?", 2]] as const) assert.deepEqual(recall(list, ask), [list[i]!.said], ask);
+  for (const ask of ["really?", "why?", "capital of peru?", "pizza?", "best time to visit japan?", "population of ohio", "stock price"]) assert.deepEqual(recall(list, ask), [], ask);
+});
+
+test("the name IMPEX found for that place is in its answer", () => {
+  const list = talks([[26, "can you find a good italian place near the library", "Trattoria Lucca, 0.3 miles away, 4.7 stars."], [25, "we went to that italian place, loved the gnocchi", "Yum!"]]);
+  for (const ask of ["name of that italian restaurant", "whats that italian place called"]) assert.ok(shown(list, ask).includes("Trattoria Lucca"), shown(list, ask));
+  assert.equal(readAsk("what is the name of the longest river", { now: NOW, zone: ZONE })?.past ?? false, false);
+});
+
+test("hey im Tessa is a name, i'm tired is none", () => {
+  for (const said of ["hey im Tessa", "Yo this is Kwame", "it's Marcus, I do IT support", "Dana here", "Hi, I'm Priya and I run a bakery"]) assert.deepEqual(recall(talks([[90, said, "Hi!"], [3, "my ring size is 6", "Okay."]]), "whats my name"), [said], said);
+  for (const said of ["im tired", "it's Monday again", "I'm Christmas shopping", "it's raining here", "This is great"]) assert.ok(!recall(talks([[90, said, "Okay."], [3, "my husbands name is Raul", "Okay."]]), "whats my name").includes(said), said);
+  const list = talks([[84, "my husbands name is Raul and our kids are Nico and Vera", "Lovely."]]);
+  assert.deepEqual(recall(list, "who am i married to"), [list[0]!.said]);
+});
+
+test("found them! goes with what was lost, and sold it with what was sold", () => {
+  const list = chat([[5, "lost my good headphones at the Foxglove site visit", "Call them."], [4, "found them! they were in the van", "Phew."], [3, "listed my old mixer online", "Good luck."], [2, "sold it for 300", "Nice!"]]);
+  for (const ask of ["did i ever find my headphones", "where were my headphones"]) assert.ok(recall(list, ask).includes(list[1]!.said), `${ask}: ${recall(list, ask).join(" | ")}`);
+  assert.ok(recall(list, "how much did i get for the mixer").includes(list[3]!.said));
+  assert.ok(shown(chat([[81, "can you write a contract for my dj gigs", "Here is a one-page DJ contract: fee, deposit, cancellation."]]), "pull up my contract").includes("one-page DJ contract"));
+});
+
+test("of a long message the part is shown for which it came up", () => {
+  const filler = "We talked about the garden for a while and then about the roof and the neighbors and how the summer went by so fast. ".repeat(4);
+  const list = talks([[30, `${filler}Oh and I am allergic to shellfish by the way. ${filler}`, "Good to know."], [3, `${filler}The dentist moved me to friday at 3. ${filler}`, "Okay."], [40, `${filler}Leo has asthma, so the inhaler comes along everywhere. ${filler}`, "Okay."]]);
+  assert.match(shown(list, "plan a dinner for tonight"), /allergic to shellfish/);
+  assert.match(shown(list, "what do i have on friday"), /dentist moved me to friday at 3/);
+  assert.match(shown(list, "what should Leo take to camp"), /Leo has asthma/);
+  // Without a full stop anywhere, as people text.
+  const run = "so today we went to the market with everybody and it was so much fun and then we walked all the way home along the river and at the stand i told them that i am allergic to shellfish and they were really nice about it and gave us extra bread and we sat there until it got dark";
+  assert.match(shown(talks([[30, run, "Sounds lovely."]]), "plan a dinner for tonight"), /allergic to shellfish/);
+});
+
 test("what they answered when IMPEX asked back belongs to what they had asked for", () => {
   const list = chat([[40, "help me write a toast for my dad", "Of course. What do you admire most about him?"], [40, "that he never missed one of my games", "That is a perfect opening."], [20, "can you find me a plumber", "Sure! Which part of town?"], [20, "the old harbor", "Harbor Plumbing has good reviews."]]);
   assert.ok(recall(list, "continue the toast").includes(list[1]!.said));

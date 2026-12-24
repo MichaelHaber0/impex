@@ -8,7 +8,7 @@ import { createHmac } from "node:crypto";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { Span } from "../shared/days.ts";
 import { Meanings } from "../shared/meaning.ts";
-import { aboutOf, keysOf, leadOf, type Index, type Talk } from "../shared/recall.ts";
+import { aboutOf, keysOf, leadOf, tells, type Index, type Talk } from "../shared/recall.ts";
 import { ASKED } from "./forget.ts";
 import { immediate } from "./sqlite-tx.ts";
 import type { StoredMessage } from "./tenant-store.ts";
@@ -40,8 +40,8 @@ const words = (text: string) => (NOTHING.has(text) ? "" : text.replace(/\[Voice 
 /** How far back is looked for what a message is about. */
 const BACK = 8;
 
-/** What the messages of one account mean. Read are those from number `from` to number `to`; `at`: the time of each, by which it is known again. */
-interface Known { meanings: Meanings; at: Map<number, number>; from: number; to: number }
+/** What the messages of one account mean. Read are those from number `from` to number `to`; `at`: the time of each, by which it is known again; `told`: those that tell something. */
+interface Known { meanings: Meanings; at: Map<number, number>; told: Set<number>; from: number; to: number }
 /** Messages whose meaning is read before one answer, besides the new ones: some 30 milliseconds, until all are read. */
 const PART = 1_000;
 /** The meanings of those who wrote last, so that a talk is not read anew for every message: 250 bytes for an exchange. */
@@ -51,7 +51,7 @@ export class KeptMeanings {
   constructor(most = 10_000) { this.most = most; }
 
   of(account: string): Known {
-    const known = this.accounts.get(account) ?? { meanings: new Meanings(), at: new Map(), from: Infinity, to: 0 };
+    const known = this.accounts.get(account) ?? { meanings: new Meanings(), at: new Map(), told: new Set(), from: Infinity, to: 0 };
     this.accounts.delete(account);
     // Those who asked longest ago stand first, and make room.
     let all = known.meanings.size + [...this.accounts.values()].reduce((n, k) => n + k.meanings.size, 0);
@@ -168,10 +168,10 @@ export class TalkIndex implements Index<StoredTalk> {
       .all(this.account, span.from, span.to, Math.min(most, OPENED)).flatMap((r) => (this.mine !== undefined && Number(r.message) >= this.mine ? [] : this.load(Number(r.message)) ?? []));
   }
 
-  like(text: string, most: number): { id: string; near: number }[] {
+  like(text: string, most: number, told = false): { id: string; near: number }[] {
     const known = this.meanings.of(this.account);
     this.learn(known);
-    return known.meanings.nearest(text, most + 5).filter((x) => this.mine === undefined || x.key < this.mine).slice(0, most).map(({ key, near }) => ({ id: String(key), near }));
+    return known.meanings.nearest(text, most, (id) => (this.mine === undefined || id < this.mine) && (!told || known.told.has(id))).map(({ key, near }) => ({ id: String(key), near }));
   }
   get(id: string): StoredTalk | undefined {
     const talk = this.load(Number(id));
@@ -199,8 +199,9 @@ export class TalkIndex implements Index<StoredTalk> {
       known.to = Math.max(known.to, m.id);
       if (m.role === "assistant" && before.at(-1)?.role === "user") continue;
       try {
-        const said = m.role === "user" ? words(m.text) : "", lead = leadFrom(said, before);
-        known.meanings.put(m.id, aboutOf({ said, ...(m.role === "user" ? {} : { answer: m.text }), ...(lead ? { lead } : {}) }));
+        const said = m.role === "user" ? words(m.text) : "", lead = leadFrom(said, before), talk = { said, ...(m.role === "user" ? {} : { answer: m.text }), ...(lead ? { lead } : {}) };
+        known.meanings.put(m.id, aboutOf(talk));
+        if (tells(talk)) known.told.add(m.id);
         known.at.set(m.id, m.at);
       } catch { /* it does not open: nobody's earlier talk */ }
     }

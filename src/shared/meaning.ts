@@ -89,12 +89,12 @@ export class Meanings {
     this.keys[row] = undefined;
     this.free.push(row);
   }
-  /** The texts nearest to this one, the nearest first. */
-  nearest(text: string, most: number): { key: number; near: number }[] {
+  /** The texts nearest to this one, the nearest first; `among`: only of those. */
+  nearest(text: string, most: number, among?: (key: number) => boolean): { key: number; near: number }[] {
     const meaning = meaningOf(text), best: { key: number; near: number }[] = [];
     if (!meaning) return best;
     for (const [row, key] of this.keys.entries()) {
-      if (key === undefined) continue;
+      if (key === undefined || among && !among(key)) continue;
       const near = nearness(meaning, this.numbers.subarray(row * SIZE, (row + 1) * SIZE));
       if (best.length >= most && near <= best.at(-1)!.near) continue;
       let at = best.length;
