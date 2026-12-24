@@ -20,7 +20,7 @@ import type { JobQueue } from "./jobs.ts";
 import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
-import { offerAgain, offerTools } from "./tool-offer.ts";
+import { directNote, offerAgain, offerTools } from "./tool-offer.ts";
 import type { MailService } from "./mail/service.ts";
 import { reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
@@ -476,6 +476,7 @@ export class PlatformChat {
       // comes of the second look is better; `by`: the model that gave it, so another one is asked first.
       let no: { reply: string; sentence: string; by: string; done: number } | undefined;
       const called = new Set<string>(); // tools called in this turn, whether or not they worked
+      let told = false; // directNote is said once
       const recent = history.map((m) => m.text), asks = [text, ...history.filter((m) => m.role === "user").map((m) => m.text)];
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
@@ -601,7 +602,9 @@ export class PlatformChat {
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
           // Looking at a list puts nothing on it.
           if (!out.isError) did.add(call.name === "lists" && (call.input as { do?: unknown }).do === "show" ? "lists_seen" : call.name);
-          messages.push({ role: "tool", toolCallId: call.id, text: out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
+          const direct = call.name === "web_search" && !told ? directNote(text, offered, new Set([...called, ...calls.map((c) => c.name)])) : "";
+          if (direct) told = true;
+          messages.push({ role: "tool", toolCallId: call.id, text: `${out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000)}${direct}`, ...(out.isError ? { isError: true } : {}) });
         }
         reply = res.text.trim();
       }
@@ -612,6 +615,8 @@ export class PlatformChat {
         if (did.size > no.done) reply = nothing ? "" : reply;
         else if (nothing || outsideClaim(reply, asks, did) || unbacked(reply).length) reply = no.reply;
       }
+      // A model's own way of naming a file it made ("sandbox:/tune.mp3") opens nowhere; the file itself is attached.
+      reply = reply.replace(/!?\[([^\]\n]{1,200})\]\(sandbox:[^)\n]{0,300}\)/g, "$1").replace(/[ \t]*\(?\bsandbox:[^\s)]{1,300}\)?/g, "");
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };
       reply = (reply || "I couldn't produce an answer. Try again.").slice(0, 6000);

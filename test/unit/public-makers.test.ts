@@ -118,6 +118,11 @@ function platform(t: TestContext, script: (req: AdapterRequest, n: number) => St
 }
 const names = (req: AdapterRequest | undefined) => (req?.tools ?? []).map((x) => x.name);
 
+test("a file's made-up address (\"sandbox:/qr.png\", seen live) is taken out of the answer", async (t) => {
+  const p = platform(t, (_, n) => n === 1 ? { tools: [["make_qr", { text: "https://example.com" }]] } : { text: "Here: [code.png](sandbox:/code.png). Again: sandbox:/code%201.png" });
+  assert.equal((await p.say("make a qr code for example.com")).reply, "Here: code.png. Again:");
+});
+
 test("on the public number: 'make me a qr code' is offered the tool, and the picture goes out with the answer", async (t) => {
   const p = platform(t, (_, n) => n === 1 ? { tools: [["make_qr", { text: "https://example.com" }]] } : { text: "Here is your QR code." });
   const r = await p.say("make me a qr code for https://example.com");

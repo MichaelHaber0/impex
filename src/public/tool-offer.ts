@@ -98,6 +98,17 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   return list.slice(0, max);
 }
 
+/** Tools that answer straight away what a web search only finds pages about. */
+const DIRECT: ReadonlySet<string> = new Set(["find_places", "directions", "one_tap_link", "exchange_rate", "news", "world_clock"]);
+/**
+ * Said once under a search's result when the message has a tool of its own that was not used: in the live round six searches in a
+ * row for a flight's status or a shop's hours ended without an answer, with that tool on offer all the time.
+ */
+export function directNote(text: string, offered: readonly ToolSpec[], called: ReadonlySet<string>): string {
+  const on = onTopic(text, [], true), fit = offered.filter((s) => DIRECT.has(s.name) && on.has(s.name));
+  return fit.length && !fit.some((s) => called.has(s.name)) ? `\n\nThere is a tool for exactly this: ${fit.map((s) => s.name).join(", ")}. Use it before you search again.` : "";
+}
+
 /** What does most things there is no tool of its own for, with what it is for (a second look at a "no", ADR-0399). */
 const WIDE: readonly [string, string][] = [
   ["web_search and read_page", "anything on the web"], ["run_program", "anything a small program works out or converts"], ["make_document", "a Word or PDF file"], ["make_spreadsheet", "a table as a file"], ["make_file", "a web page, CSV, code or any text file"],

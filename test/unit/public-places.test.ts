@@ -131,6 +131,15 @@ test("a flight's status is read from the page the link opens", async (t) => {
   assert.match(p.asked[1]!.messages.map((m) => m.text).join("\n"), /read_page/); assert.match(p.asked[2]!.messages.map((m) => m.text).join("\n"), /25 minutes late/);
 });
 
+test("a search for what has a tool of its own is told so, once: six searches for a flight or a shop's hours ended without an answer", async (t) => {
+  const search = (query: string): Step => ({ tools: [["web_search", { query }]] });
+  const p = platform(t, (n) => [search("target hours"), search("target christmas eve"), { text: "x" }, search("poems"), { text: "y" }, { tools: [["one_tap_link", { kind: "flight_status", what: "UA100" }]] }, search("UA100"), { text: "z" }][n - 1] as Step);
+  const told = () => p.asked.at(-1)!.messages.filter((m) => m.role === "tool").map((m) => /There is a tool for exactly this: ([\w ,]+)\. Use it before you search again\./.exec(m.text)?.[1]);
+  await p.say("what time does target close today"); assert.deepEqual(told(), ["find_places, directions", undefined]);
+  await p.say("search the web for poems about autumn"); assert.deepEqual(told(), [undefined]);
+  await p.say("is flight UA100 on time today"); assert.deepEqual(told(), [undefined, undefined], "it was used already");
+});
+
 test("the privacy page says where the words of a place, a way, a currency and a picture go", () => {
   const page = readFileSync(new URL("../../src/public/web/privacy.html", import.meta.url), "utf8");
   for (const named of [/openstreetmap\.org\/copyright/, /© OpenStreetMap contributors/, /routing\.openstreetmap\.de/, /frankfurter\.dev/, /pollinations\.ai/, /link (?:that )?opens/i]) assert.match(page, named);
