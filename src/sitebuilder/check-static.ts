@@ -107,8 +107,8 @@ const classed = (el: El, name: string): boolean => (el.attrs.class ?? "").split(
 /**
  * What a page itself says: the text of its main part, without the frame it shares with the others (E-1981: a page of three names
  * passed on the words of its footer). Undefined where few words are no fault: the page is a form, a map, a video, a table, an
- * address, a way to call or write, several pictures, an index of other pages, or it holds what a visitor came for: a price, or who
- * somebody is.
+ * address, a way to call or write, several pictures or one with its caption, an index of other pages, or it holds what a visitor came
+ * for: a price, or who somebody is.
  */
 export function ownText(doc: Doc): string | undefined {
   const main = doc.all.find((e) => e.tag === "main" || e.attrs.role === "main"), top = main ?? doc.all.find((e) => e.tag === "body");
@@ -121,7 +121,7 @@ export function ownText(doc: Doc): string | undefined {
       if (/^(?:script|style|noscript|template)$/.test(c.tag) || c.attrs.hidden !== undefined || c.attrs["aria-hidden"] === "true" || (!main && /^(?:header|nav|footer|aside)$/.test(c.tag)) || (c.tag === "p" && BUILDERS_NOTE.test(textOf(c)))) continue;
       if (c.tag === "img") pictures++;
       if (c.tag === "a" && c.attrs.href && !classed(c, "btn")) links++;
-      if ((NOT_TEXT.has(c.tag) && (c.attrs.type ?? "").toLowerCase() !== "hidden") || (c.tag === "a" && /^(?:mailto|tel|sms):/i.test(c.attrs.href ?? "")) || classed(c, "price") || (classed(c, "person") && c.children.some((x) => typeof x !== "string" && x.tag === "p"))) enough = true;
+      if ((NOT_TEXT.has(c.tag) && (c.attrs.type ?? "").toLowerCase() !== "hidden") || (c.tag === "a" && /^(?:mailto|tel|sms):/i.test(c.attrs.href ?? "")) || classed(c, "price") || (c.tag === "figcaption" && textOf(c).length > 11 && el.children.some((x) => typeof x !== "string" && /^(?:img|picture|a)$/.test(x.tag))) || (classed(c, "person") && c.children.some((x) => typeof x !== "string" && x.tag === "p"))) enough = true;
       parts.push(" "); read(c); parts.push(" ");
     }
   };
@@ -129,13 +129,15 @@ export function ownText(doc: Doc): string | undefined {
   const says = parts.join("").replace(/\s+/g, " ").trim();
   return enough || pictures > 1 || links > 2 || /\p{Sc}\s?\d|\d\s?\p{Sc}/u.test(says) ? undefined : says;
 }
+/** How much a text says, counted in Latin letters: a character of Chinese, Japanese or Korean says about three, and a figure ("7 to 16") is a fact (E-2056). */
+const weight = (t: string): number => t.length + 2 * (t.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0) + 9 * (t.match(/\d+(?:[.:,]\d+)*/g)?.length ?? 0);
 /**
  * What such a page says when a visitor learns nothing from it: fewer than 120 characters. Real pages of five built sites had 450 and
  * more, the empty ones 50 and 115. The front page may be a line and a button.
  */
 function thinText(rel: string, doc: Doc): string | undefined {
   const says = ownText(doc);
-  return says !== undefined && says.length < (rel === "index.html" ? 60 : 120) ? says : undefined;
+  return says !== undefined && weight(says) < (rel === "index.html" ? 60 : 120) ? says : undefined;
 }
 /** The pages that say too little, of those a visitor finds (not the one for a wrong address, or a word of thanks). */
 export function thinPages(files: ReadonlyMap<string, string>): string[] {
@@ -352,8 +354,10 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       let marked = false;
       for (let e: El | null = f; e; e = e.parent) if (e.attrs["data-impex-sample"] !== undefined) marked = true;
       // An address on the site itself: a model wrote /api/wholesale into its form (E-1979).
-      const lost = !isApp && siteTakes(page, { to: (action ?? "").trim(), post: f.attrs.method?.trim().toLowerCase() === "post", hosted: f.attrs["data-netlify"] !== undefined || f.attrs.netlify !== undefined }, site.files) === false;
-      if (lost && isSearch) here({ id: "search-no-page", severity: ownSubmit ? "minor" : "major", category: "functional", message: `A search box opens ${action!.trim().slice(0, 120)}, a page this site does not have: ${ownSubmit ? "unless the site's own script answers first (this check does not try it), " : ""}whoever presses Enter sees an error page.`, where: describe(f), fix: `Let it open the page with what is searched, for example action="${site.pages.find((p) => p !== "index.html" && !/^(?:404|credits)\.html?$/i.test(p)) ?? "index.html"}", and show only what fits in assets/main.js; or take the search box out.` });
+      const target = { to: (action ?? "").trim(), post: f.attrs.method?.trim().toLowerCase() === "post", hosted: f.attrs["data-netlify"] !== undefined || f.attrs.netlify !== undefined }, lost = !isApp && siteTakes(page, target, site.files) === false;
+      // The page is there and takes what a search box puts into its address, not what it posts (E-2060).
+      if (lost && isSearch && siteTakes(page, { ...target, post: false }, site.files)) here({ id: "search-method", severity: ownSubmit ? "minor" : "major", category: "functional", message: `A search box sends to ${target.to.slice(0, 120)} with method="post", which a page of a static site does not take: ${ownSubmit ? "unless the site's own script answers first (this check does not try it), " : ""}whoever presses Enter sees an error page.`, where: describe(f), fix: 'Write method="get" there, or leave the method out: the page then opens with what is searched in its address.' });
+      else if (lost && isSearch) here({ id: "search-no-page", severity: ownSubmit ? "minor" : "major", category: "functional", message: `A search box opens ${action!.trim().slice(0, 120)}, a page this site does not have: ${ownSubmit ? "unless the site's own script answers first (this check does not try it), " : ""}whoever presses Enter sees an error page.`, where: describe(f), fix: `Let it open the page with what is searched, for example action="${site.pages.find((p) => p !== "index.html" && !/^(?:404|credits)\.html?$/i.test(p)) ?? "index.html"}", and show only what fits in assets/main.js; or take the search box out.` });
       else if (lost) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, an address on this site itself, where no program takes a message: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
       if (!marked && (mail !== undefined ? nobodysEmail(mail) : posts && exampleEndpoint(action!))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, which looks made up: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
       else if (posts) here({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `A form sends to ${action!.slice(0, 120)}. This check stops the message before it leaves this computer, so nobody has seen one arrive.`, where: describe(f), fix: "Once the site is published, send one real message and look where it arrives." });

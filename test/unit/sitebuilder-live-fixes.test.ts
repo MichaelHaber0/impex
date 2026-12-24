@@ -64,7 +64,7 @@ test("E-1987: what nobody asked for may go with a reason; a form the owner asked
   const extra = () => { const s = withForm(); s.pages.push({ slug: "why-us", title: "Why us", sections: [{ type: "text", body: "Two cooks, one oven and a short menu that changes with the season. Nothing on it travels far." }] }); return s; };
   const ws = wsOf((await k.call("site_build", { spec: extra() })).text);
   const less = await k.call("site_build", { workspace: ws, spec: withForm() });
-  assert.match(less.text, /WARNING: this build LOST what the last build had: the page why-us\.html\. If the owner asked for it, put it back\. If it was your own idea or a mistake, call site_build with nothing but removed: "why it went"/, less.text);
+  assert.match(less.text, /WARNING: this build LOST what the last build had: the page why-us\.html\. If the owner asked for it, put it back\. If it was your own idea, call site_build with nothing but removed: "why it went"/, less.text);
   assert.match((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-dropped[^\n]*If the owner asked for it, put it back/);
   const said1 = await k.call("site_build", { workspace: ws, removed: "a page of my own that says nothing new" });
   assert.doesNotMatch(said1.text, /LOST/);
@@ -90,7 +90,9 @@ test("E-2051: two forms made one lose nothing while the form they asked for is s
   const one = await k.call("site_build", { workspace: ws, spec: roaster([ask("Wholesale inquiry")]) });
   assert.doesNotMatch(one.text, /LOST/, one.text);
   assert.match(one.text, /One form fewer than before \(it was on contact\.html, contact\.html; the new build has 1 on contact\.html\)\. The one the owner asked for is there, so nothing has to be put back\./);
-  assert.doesNotMatch((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-dropped|feature-removed/);
+  const check = (await k.call("site_check", { workspace: ws, staticOnly: true })).text;
+  assert.doesNotMatch(check, /feature-dropped/);
+  assert.match(check, /feature-removed: Taken out/, "not silent either (E-2055)");
   // What was let go is not held against the next build either.
   assert.doesNotMatch((await k.call("site_build", { workspace: ws, spec: roaster([ask("Wholesale inquiry")]) })).text, /LOST|One form fewer/);
 });
@@ -112,6 +114,55 @@ test("E-2051: the form they asked for is a loss in every other case, whatever is
     const u = kit(said ? { said } : {}), id = wsOf((await u.call("site_build", { spec: roaster([ask("Get in touch"), ask("Wholesale inquiry")]) })).text);
     assert.match((await u.call("site_build", { workspace: id, spec: roaster([ask("Wholesale inquiry")]) })).text, /LOST what the last build had: a form/, String(said));
   }
+});
+
+// Fourth review (2026-12-24): owners ask for what visitors do, not for "a form". Eight such requests lost what they had asked for, and the
+// build said that nothing had to be put back.
+test("E-2055: something else visitors were to do is a loss, however it was asked for", async () => {
+  const start = "Build me a website for my coffee roastery with a wholesale inquiry form for cafes", extra = ask("Say hello");
+  for (const wish of [
+    ". Visitors should also be able to leave their email to hear about new coffees.", " and a newsletter box where people leave their email.", ", and collect email addresses for our monthly letter.", ". Guests must be able to put their name down for our Saturday tastings.",
+    ", plus sign-up for the Saturday tasting.", ", and a way for everybody else to write to us.", ". Visitors should be able to contact us from the site.", ". People who want their grinder repaired should be able to describe the problem on the site.", " and a contact page.", ". People can also message me there.",
+  ]) {
+    const k = kit({ said: start + wish }), ws = wsOf((await k.call("site_build", { spec: roaster([extra, ask("Wholesale inquiry")]) })).text);
+    const less = (await k.call("site_build", { workspace: ws, spec: roaster([ask("Wholesale inquiry")]) })).text;
+    assert.match(less, /LOST what the last build had: a form/, wish);
+    assert.doesNotMatch(less, /One form fewer|nothing has to be put back/, wish);
+  }
+  // Nothing of the kind: one form fewer needs no step more, but it is on record and the check says so.
+  for (const more of ["", ". Test it properly and tell me honestly what is still wrong.", ". Show our prices, the opening hours and where to find us.", ". Use the photos I send you and write the texts yourself."]) {
+    const k = kit({ said: start + more }), ws = wsOf((await k.call("site_build", { spec: roaster([extra, ask("Wholesale inquiry")]) })).text);
+    assert.match((await k.call("site_build", { workspace: ws, spec: roaster([ask("Wholesale inquiry")]) })).text, /One form fewer than before/, more);
+    const check = (await k.call("site_check", { workspace: ws, staticOnly: true })).text;
+    assert.doesNotMatch(check, /feature-dropped/, more);
+    assert.match(check, /^feature-removed: Taken out[^\n]*a form \(it was on contact\.html, contact\.html/m, more);
+    // It came back: nothing is called removed any more.
+    await k.call("site_build", { workspace: ws, spec: roaster([extra, ask("Wholesale inquiry")]) });
+    assert.doesNotMatch((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-removed|feature-dropped/, more);
+  }
+});
+
+test("E-2055: a reason for a form the owner asked for is refused in words that end the circle", async () => {
+  const k = kit({ said: "Build a one page site for my bakery with a contact form and a newsletter form." });
+  const news = ask("Newsletter", { fields: [{ label: "Email", type: "email", required: true }] }), both = roaster([{ type: "contact", title: "Write to us" }, news]);
+  const ws = wsOf((await k.call("site_build", { spec: both })).text), less = (await k.call("site_build", { workspace: ws, spec: roaster([{ type: "contact", title: "Write to us" }]) })).text;
+  assert.match(less, /LOST what the last build had: a form/);
+  assert.doesNotMatch(less, /or a mistake/, "what went by mistake comes back");
+  assert.match(less, /The owner asked for the "Newsletter" form: put it back/, less);
+  const why = (await k.call("site_build", { workspace: ws, removed: "It was a mistake" })).text;
+  assert.match(why, /The owner asked for the "Newsletter" form: put it back/, why);
+  assert.match(why, /so no reason lets it go/);
+  assert.doesNotMatch(why, /nothing but removed/, "not the same advice once more");
+  const check = (await k.call("site_check", { workspace: ws, staticOnly: true })).text;
+  assert.match(check, /feature-dropped[^\n]*The owner asked for the "Newsletter" form: put it back/, check);
+  // The correction it prints adds that form and leaves the other one alone.
+  const fix = /for example fix: (\[.*\])/.exec(why)?.[1];
+  assert.ok(fix, why);
+  const back = (await k.call("site_build", { workspace: ws, fix: JSON.parse(fix) })).text;
+  assert.doesNotMatch(back, /LOST|asked for/, back);
+  const html = fs.readFileSync(path.join(k.store.forTenant("owner").get(ws)!.filesDir, "site/contact.html"), "utf8");
+  assert.equal(html.match(/<form\b/g)!.length, 2);
+  assert.match(html, /<textarea/);
 });
 
 test("E-883: a form the model wrote and no flow ever filled in fails the check (major); the generated contact form is only a minor note", async () => {

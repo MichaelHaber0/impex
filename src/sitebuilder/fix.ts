@@ -168,6 +168,26 @@ function sameField(at: string[], type: string, part: string, probes: unknown[]):
 const opened = (v: unknown): unknown => { if (typeof v !== "string" || !/^\s*[[{]/.test(v)) return v; const r = parseLooseJson(v); return r.ok && typeof r.value === "object" ? r.value : v; };
 
 type Got = { value: unknown; note?: string; join?: boolean; contact?: Obj } | { bad: string };
+const NO_BLANKS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+/** Whether two characters that stand side by side belong to one word or figure: "$4" is not in "$45", nor "13" in "13.50" (E-2058). */
+const oneWord = (left: string, right: string, over: string): boolean => /[\p{L}\p{N}]/u.test(left) && !NO_BLANKS.test(left) && ((/[\p{L}\p{N}]/u.test(right) && !NO_BLANKS.test(right)) || (/\d/.test(left) && /[.,:]/.test(right) && /\d/.test(over)));
+/** Where words stand in a text, as whole words and figures; else, unless a figure would be cut, as part of a word. -1: nowhere. */
+function placeOf(text: string, words: string, parts = true): number {
+  let part = -1;
+  for (let i = text.indexOf(words); i >= 0; i = text.indexOf(words, i + 1)) {
+    const end = i + words.length, before = oneWord(text[i - 1] ?? "", words[0]!, "") || (/[.,:]/.test(text[i - 1] ?? "") && /\d/.test(text[i - 2] ?? "") && /\d/.test(words[0]!)), after = oneWord(words.at(-1)!, text[end] ?? "", text[end + 1] ?? "");
+    if (!before && !after) return i;
+    if (part < 0 && !(before && /\d/.test(words[0]!)) && !(after && /\d/.test(words.at(-1)!))) part = i;
+  }
+  return parts ? part : -1;
+}
+/** What a text holds, for an answer: all of a short one, of a long one the sentence that comes closest to the words that were looked for. */
+function heldNear(text: string, words: string): string {
+  if (text.length <= 100) return text;
+  const wanted = new Set(plain(words).split(" ")), parts = text.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean).slice(0, 2_000);
+  const [best, n] = parts.reduce<[string, number]>((b, x) => { const has = new Set(plain(x).split(" ").filter((w) => wanted.has(w))).size; return has > b[1] ? [x, has] : b; }, ["", 0]);
+  return n * 2 < wanted.size ? `${text.slice(0, 99)}\u2026` : `\u2026${best.length > 300 ? best.slice(0, 299) : best}\u2026`;
+}
 /** What the place gets. A whole section, page or record is never lost to a part of one. */
 function placed(f: Fix, was: unknown, at: string[], type: string): Got {
   const beside = f.beside, only = beside && Object.keys(beside).length === 1 ? Object.values(beside)[0] : undefined;
@@ -179,11 +199,12 @@ function placed(f: Fix, was: unknown, at: string[], type: string): Got {
     // The old words may come as the page has them ("&amp;"). Where they do not stand, another place is meant, or another description:
     // one that waits to be corrected has the same places with other texts (review of E-1978).
     if (typeof v === "string" && f.old !== undefined && f.old.trim() && plain(f.old) !== plain(was)) {
-      const part = [f.old, plainText(f.old, 200_000)].find((o) => o && was.includes(o));
-      if (part !== undefined) return { value: was.replace(part, () => v as string) };
-      if (was.includes(v)) return { value: was, note: "says so already." };
-      return { bad: `holds "${was.length > 100 ? `${was.slice(0, 99)}…` : was}", not "${f.old.length > 100 ? `${f.old.slice(0, 99)}…` : f.old}": name the place that holds it, or leave the old words out to put the new ones over all of this.` };
+      for (const o of [f.old, plainText(f.old, 200_000)]) { const i = o ? placeOf(was, o) : -1; if (i >= 0) return { value: `${was.slice(0, i)}${v}${was.slice(i + o.length)}` }; }
+      if (!/^\d{0,3}$/.test(v.trim()) && placeOf(was, v, false) >= 0) return { value: was, note: "says so already." };
+      return { bad: `holds "${heldNear(was, f.old)}", not "${f.old.length > 100 ? `${f.old.slice(0, 99)}…` : f.old}": copy the words as they stand there, name the place that holds them, or leave the old words out to put the new ones over all of this.` };
     }
+    // The way out above, taken for a few words of a long text: done, and said, as the rest of it is gone.
+    if (typeof v === "string" && f.old === undefined && was.length > 120 && v.trim().length * 4 < was.length) return { value: v, note: `held ${was.length} characters and now holds these ${v.trim().length} alone: "${v.trim().slice(0, 100)}".` };
     return { value: v };
   }
   if (Array.isArray(was)) {

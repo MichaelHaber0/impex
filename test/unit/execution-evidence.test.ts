@@ -514,3 +514,40 @@ test("E-1978 review: a change that was asked for, or that the answer says was ma
   assert.deepEqual(open([first, check, refused({ find: "Open 8 to 4.", replace: "Open 8 to 4." }, "find and replace are the same: there is nothing to change.")], "Open 8 to 4."), []);
   assert.deepEqual(open([first, check, refused({ find: "<strong>Sample content.</strong>", replace: "" }, "the note that says what is not real stays until the owner has given the real information")], undefined, "The sample content has to be replaced or removed."), []);
 });
+
+// Fourth review (2026-12-24): twelve ways to end a task after a refused edit, of which one was noticed. Something taken out counted as gone
+// after any whole description, also one that still had it; and only English words said what was asked for.
+test("E-2059: a refused edit stays open until the site's description holds it, for what was to go and in any language", () => {
+  const W = "w-aaaaaaaaaaaa", site = (body: string) => ({ name: "Elm Bakery", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh bread", text: "Baked at five." }, { type: "text", title: "Good to know", body }] }] });
+  const build = (input: object) => step({ tool: "site_build", input: { workspace: W, dir: "site", ...input }, risk: "reversible" });
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: "Result: PASS (0 blocker, 0 major, 1 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768", risk: "read_only" });
+  const refused = (find: string, replace: string) => step({ tool: "workspace_edit", input: { workspace: W, path: "site/index.html", find, replace }, ok: false, output: "site/index.html was not changed: site_build writes this page, and its next build writes it anew.", risk: "reversible" });
+  const open = (steps: StepRecord[], asked: string, answer = "The site is ready.") => taskEvidence(steps, answer, undefined, [], asked).unsettled.length;
+  const dogs = "We bake with local flour. Dogs are welcome on the terrace.", first = build({ spec: site(dogs) }), cut = refused("Dogs are welcome on the terrace.", ""), ask = "Please remove the sentence about dogs.", told = "I removed the sentence about dogs.";
+  assert.equal(open([first, check, cut, build({ spec: site(dogs) }), check], ask, told), 1, "the same description once more still has it");
+  assert.equal(open([first, check, cut, build({ spec: JSON.stringify(site(dogs)) }), check], ask, told), 1, "sent as text as well");
+  for (const at of ["pages.0.sections.0.text", "pages.0.sections.0.image"]) assert.equal(open([first, check, cut, build({ fix: [{ at }] }), check], ask, told), 1, `${at}: something else was taken out`);
+  for (const made of [{ spec: site("We bake with local flour.") }, { fix: [{ at: "pages.0.sections.1.body", value: "We bake with local flour." }] }, { fix: [{ at: "pages.0.sections.1.body", old: "Dogs are welcome on the terrace.", value: "" }] }, { fix: [{ at: "pages.0.sections.1" }] }, { fix: [{ at: "pages.0.sections.1.text" }] }])
+    assert.equal(open([first, check, cut, build(made), check], ask, told), 0, JSON.stringify(made));
+  // A description in other words than the builder's: its places are not known here, so the correction is believed.
+  assert.equal(open([build({ spec: { name: "Elm Bakery", home: [{ about: dogs }] } }), check, cut, build({ fix: [{ at: "pages.0.sections.1" }] }), check], ask, told), 0);
+  // Nothing was done: however it was asked for, and in whatever language.
+  assert.equal(open([first, check, cut], "Please cut the bit about the dogs."), 1);
+  assert.equal(open([first, check, cut], "Leave the line about dogs out, please."), 1);
+  assert.equal(open([first, check, cut], "Is the terrace fine?", "Done: the sentence about dogs is gone."), 1);
+  assert.equal(open([build({ spec: site("Hunde sind willkommen.") }), check, refused("Hunde sind willkommen.", "")], "Entferne bitte den Satz \u00fcber die Hunde."), 1);
+  assert.equal(open([build({ spec: site("Los perros son bienvenidos.") }), check, refused("Los perros son bienvenidos.", "")], "Quita la frase sobre los perros, por favor."), 1);
+  const four = "\u8425\u4e1a\u65f6\u95f4\uff1a\u65e9\u4e0a\u516b\u70b9\u5230\u4e0b\u5348\u56db\u70b9\u3002", five = four.replace("\u56db", "\u4e94"), hours = [build({ spec: site(four) }), check, refused(four, five)], wish = "\u628a\u8425\u4e1a\u65f6\u95f4\u6539\u6210\u65e9\u4e0a\u516b\u70b9\u5230\u4e0b\u5348\u4e94\u70b9\u3002";
+  assert.equal(open(hours, wish), 1, "Chinese writes no blanks");
+  assert.equal(open([...hours, build({ fix: [{ at: "pages.0.sections.1.body", value: five }] }), check], wish), 0);
+  // A figure that came to another place of the site is not this one.
+  const close = [build({ spec: site("Open 8 to 4.") }), check, refused("Open 8 to 4.", "Open 8 to 5.")], later = "We now close at 5, not at 4.";
+  assert.equal(open([...close, build({ fix: [{ at: "pages.0.sections.2", value: { type: "list", title: "Bread", items: [{ name: "Roll", price: "$5" }] } }] }), check], later), 1);
+  assert.equal(open([...close, build({ fix: [{ at: "pages.0.sections.1.body", value: "Open from 8 until 5." }] }), check], later), 0);
+  // A price asked for in words, and one put right by its figure alone.
+  const loaf = [build({ spec: site("Rye loaf $6.") }), check, refused("Rye loaf $6.", "Rye loaf $7.")];
+  assert.equal(open(loaf, "Make the rye loaf cost seven."), 1);
+  assert.equal(open([...loaf, build({ fix: [{ at: "pages.0.sections.1.items.0.price", value: "$7" }] }), check], "Make the rye loaf cost $7."), 0);
+  assert.equal(open([...loaf, build({ fix: [{ at: "pages.0.sections.1.items.0", value: { price: "$7" } }] }), check], "Make the rye loaf cost $7."), 0);
+  assert.equal(open(loaf, "Build a site for my bakery. The rye loaf is $6."), 0, "they said what it costs");
+});

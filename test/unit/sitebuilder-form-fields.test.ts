@@ -269,3 +269,20 @@ test("E-1413: a form service from the description passes the browser check; one 
   assert.match(bad.text, /form-blocked[^\n]*_headers[^\n]*formspree\.io[^\n]*contact\.formEndpoint/);
   assert.doesNotMatch(bad.text, /Open the page, repeat the steps/, "one finding, with a way out");
 });
+
+test("E-2060: a search box that posts to a page the site has is told of its method, not that the page is missing", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "search-post-")), box = (attrs: string) => {
+    for (const f of ["index.html", "shop.html"]) fs.writeFileSync(path.join(root, f), `<!doctype html><html lang="en"><head><title>${f}</title></head><body><main><h1>Shop</h1><form role="search" ${attrs}><label for="s">Find</label><input id="s" type="search" name="q"><button type="submit">Go</button></form></main></body></html>`);
+    const f = new Findings();
+    checkStatic(scanSite(root), f, {});
+    return f.list.filter((x) => x.id.startsWith("search-") && x.page === "index.html").map((x) => `${x.severity} ${x.id}: ${x.message} ${x.fix}`).join("\n");
+  };
+  try {
+    const posts = box('action="shop.html" method="post"');
+    assert.match(posts, /^major search-method: A search box sends to shop\.html with method="post"[^\n]*method="get"/);
+    assert.doesNotMatch(posts, /does not have/);
+    assert.equal(box('action="shop.html" method="get"'), "", "its advice followed");
+    assert.equal(box('action="shop.html"'), "");
+    assert.match(box('action="/find" method="post"'), /^major search-no-page: [^\n]*a page this site does not have/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

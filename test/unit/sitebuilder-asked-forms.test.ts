@@ -7,10 +7,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { formsAskedFor } from "../../src/sitebuilder/asked-forms.ts";
+import { askedFormsStay, formsAskedFor, owedForm } from "../../src/sitebuilder/asked-forms.ts";
 import { describePlan, planSite } from "../../src/sitebuilder/kinds.ts";
 import { siteTools } from "../../src/sitebuilder/tools.ts";
-import { sectionSchema } from "../../src/sitebuilder/spec.ts";
+import { readSpec } from "../../src/sitebuilder/spec-read.ts";
+import { sectionSchema, type Spec } from "../../src/sitebuilder/spec.ts";
 import type { Tool, ToolContext } from "../../src/tools/registry.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
 
@@ -117,6 +118,37 @@ test("E-1416: a site without any form is told of the one they asked for, too, an
   assert.equal((JSON.parse(there?.[1] ?? "[{}]") as Array<{ at?: string }>)[0]!.at, "pages.2.sections.+", page.text);
   // Nobody asked for one: nothing is said.
   assert.doesNotMatch((await kit("A site for Alder Physio, hello@alder-physio.test, with a page about us")({ spec: { ...home, pages: [...home.pages, about] } })).text, /they asked for/);
+});
+
+test("E-2055: a contact form beside another one is owed like that one, and is not turned into it", async () => {
+  const said = "A site for Alder Physio, hello@alder-physio.test, with a contact form and a newsletter form", usual = { type: "contact", title: "Write to us" }, news = { type: "contact", title: "Newsletter", fields: ["Email"] };
+  const follow = async (first: unknown, name: string) => {
+    const build = kit(said), one = await build({ spec: pages(first) }), fix = new RegExp(`"${name}"[^\\n]*fix: (\\[.*\\])`).exec(one.text);
+    assert.ok(fix, one.text);
+    assert.match(fix[1]!, /"at": "pages\.0\.sections\.\+"/, "added, not put in place of the other one");
+    const both = await build({ fix: JSON.parse(fix[1]!) });
+    assert.doesNotMatch(both.text, /they asked for/, both.text);
+  };
+  await follow(usual, "Newsletter");
+  await follow(news, "Contact");
+  // One of its own with a message is the contact form; one form named with its use is one form.
+  const owes = (text: string, ...sections: unknown[]) => owedForm(readSpec(pages(...sections), "").spec!, text)?.name;
+  const wholesale = { type: "contact", title: "Wholesale", fields: ["Business name", "Email", "What do you need"] };
+  assert.equal(owes(said, news, { type: "contact", title: "Say hello", fields: ["Name", "Email", { label: "Message", type: "textarea" }] }), undefined);
+  assert.equal(owes("a site with a contact form for wholesale orders", wholesale), undefined);
+  assert.equal(owes("a site with a contact form where cafes can ask for a quote", { type: "contact", title: "Ask for a quote", fields: ["Name", "Email", "What do you need"] }), undefined);
+  assert.equal(owes("a site with a wholesale form, no contact form", wholesale), undefined);
+  // Nobody asked for the usual one: it is turned into the one they want, as before.
+  assert.match(owedForm(readSpec(pages(usual), "").spec!, "a site with a wholesale form")!.fix[0]!.at, /^pages\.0\.sections\.1\.fields$/);
+});
+
+test("E-2055: reading a long request for other wishes takes no time", () => {
+  const one: Spec = readSpec(pages({ type: "contact", title: "Wholesale", fields: ["Email"] }), "").spec!;
+  for (const s of ["a", "a ", "can ", "collect ", "let a ", "contact ", "their ", "newsletter ", "contact form ", "wholesale form ", "\u05d0"]) {
+    const long = `Make a website with a wholesale form ${s.repeat(Math.ceil(100_000 / s.length))}`, from = performance.now();
+    askedFormsStay(one, one, long); owedForm(one, long);
+    assert.ok(performance.now() - from < 2_500, `${JSON.stringify(s)}: ${Math.round(performance.now() - from)} ms`);
+  }
 });
 
 test("E-1416: the plan hands over every form that was asked for", () => {

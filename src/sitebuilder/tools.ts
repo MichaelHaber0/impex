@@ -90,7 +90,10 @@ const holdsPages = (v: unknown): boolean => {
 /** What a description says and the site does not have, or has in another way: the model must know, in a refusal too. */
 const differently = (read: Reading): string[] => (read.notes.length ? [`Read differently from what you sent:\n${read.notes.map((n) => `- ${n}`).join("\n")}`] : []);
 /** What to do about a page or a form that is gone (E-1987): "only if the owner asked for it to go" made a model put back what nobody had asked for. */
-const LET_GO = 'If the owner asked for it, put it back. If it was your own idea or a mistake, call site_build with nothing but removed: "why it went".';
+const LET_GO = 'If the owner asked for it, put it back. If it was your own idea, call site_build with nothing but removed: "why it went".';
+const aForm = (lost: string): boolean => lost.startsWith("a form ");
+/** What to do about it. A form the owner asked for comes back; the same advice once more would send a model round in circles (E-2055). */
+const wayBack = (lost: readonly string[], owed?: string, reason = false): string => [...(!owed || lost.some((x) => !aForm(x)) ? [LET_GO] : []), ...(owed && lost.some(aForm) ? [`The owner asked for the "${owed}" form: put it back${reason ? ". They want it, so no reason lets it go" : ""}.`] : [])].join(" ");
 const dirIn = z.string().min(1).max(100).default("site").describe("The folder in the workspace that holds the site (default site).");
 const tail = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[...cut]` : s);
 
@@ -272,7 +275,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     risk: "reversible",
     contained: true,
     group: SITE_GROUP,
-    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().optional().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }."), fix: z.unknown().optional().describe("Instead of spec: the changes to the spec just refused or to the site built last, everything else stays: [{ \"at\": \"pages.1.sections.0.title\", \"value\": \"New title\" }]. No value removes the place; \"pages.1.sections.+\" adds one at the end."), removed: z.string().max(300).optional().describe("Why a page or a form the last build had is gone, in a sentence: the owner asked for that, or it was your own idea or a mistake. Without it such a build is flagged and site_check fails it until it is back; a form the owner asked for stays owed.")}).strict(),
+    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().optional().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }."), fix: z.unknown().optional().describe("Instead of spec: the changes to the spec just refused or to the site built last, everything else stays: [{ \"at\": \"pages.1.sections.0.title\", \"value\": \"New title\" }]. No value removes the place; \"pages.1.sections.+\" adds one at the end."), removed: z.string().max(300).optional().describe("Why a page or a form the last build had is gone, in a sentence: the owner asked for that, or it was your own idea. Without it such a build is flagged and site_check fails it until it is back; a form the owner asked for stays owed.")}).strict(),
     async run(i, ctx): Promise<string | ToolOutput> {
       const dir = siteDir(i.dir), here = `${ctx.sessionId ?? ""}\n${dir}`;
       const sent = described(i, dir, here, ctx.sessionId);
@@ -369,18 +372,25 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       let before: Features | undefined;
       try { before = JSON.parse(ws.read(`${dir}/.site/features.json`).toString("utf8")) as Features; } catch { /* first build */ }
       // A reason lets go of what nobody asked for. A form the owner asked for goes on their word alone, and that is in `theirs` (E-1987).
-      const all = before ? lostFeatures(before, nowFeatures) : [], aForm = (x: string) => x.startsWith("a form ");
+      const all = before ? lostFeatures(before, nowFeatures) : [];
       // Two forms made one, and the one they asked for is there: nothing is lost. A loss that is still open stays one.
       const old = was && specSchema.safeParse(was), spare = theirs && old?.success && !ws.exists(`${dir}/.site/dropped.json`) && askedFormsStay(old.data as Spec, spec, theirs.said) ? all.filter(aForm) : [];
       const went = all.filter((x) => !spare.includes(x)), lost = i.removed ? went.filter((x) => owed && aForm(x)) : went, gone = went.filter((x) => !lost.includes(x));
       ws.write(`${dir}/.site/features.json`, JSON.stringify({ pages: i.removed || !before ? nowFeatures.pages : [...new Set([...before.pages, ...nowFeatures.pages])], forms: before && lost.some(aForm) ? before.forms : nowFeatures.forms }));
-      if (lost.length) ws.write(`${dir}/.site/dropped.json`, JSON.stringify({ lost, at: now().toISOString() }));
+      if (lost.length) ws.write(`${dir}/.site/dropped.json`, JSON.stringify({ lost, ...(owed ? { owed: owed.name } : {}), at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/dropped.json`)) ws.remove(`${dir}/.site/dropped.json`);
       // What went for a reason is not silent: it stays on record and site_check lists it in every report.
       // What worked with the part that went is not owed any more; a flow that never worked keeps its say.
       if (i.removed && !lost.length) rememberFlows(ws, dir, rememberedFlows(ws, dir).map((f) => ({ ...f, passed: false })));
-      if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
-      else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
+      const record = `${dir}/.site/removed.json`;
+      if (gone.length || spare.length) ws.write(record, JSON.stringify({ removed: [...gone, ...spare], said: i.removed ?? "the form the owner asked for is still there", forms: nowFeatures.forms.length, at: now().toISOString() }));
+      else if (ws.exists(record)) {
+        // What came back is not gone.
+        let still: { removed?: string[]; forms?: number } = {};
+        try { still = JSON.parse(ws.read(record).toString("utf8")) as typeof still; } catch { /* unreadable: nothing to say */ }
+        const left = before ? (still.removed ?? []).filter((x) => (aForm(x) ? nowFeatures.forms.length <= (still.forms ?? 0) : !nowFeatures.pages.includes(x.replace(/^the page /, "")))) : [];
+        if (!left.length) ws.remove(record); else if (left.length < still.removed!.length) ws.write(record, JSON.stringify({ ...still, removed: left }));
+      }
       // One without an address may be answered by the page itself (a calculator); it needs one when it asks who is writing (E-2054).
       const loose = spec.kind === "site" ? [...markupTargets(spec, asksSomebody).filter((t) => t.to === ""), ...markupTargets(spec).filter((t) => t.to !== "" && (reachesNobody(t.to) || siteTakes(t.file, t, { has: (f) => out.files.has(f) || ws.exists(`${dir}/${f}`) }) === false))].map((t) => t.file) : [];
       const nobody = spec.kind === "site" ? [...new Set([...spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)), ...loose])] : [];
@@ -392,7 +402,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const lines = [
         `Built ${spec.kind === "app" ? "the app" : `${out.pages.length} page(s)`} of "${spec.name}" in workspace ${ws.id}, folder ${dir}/ (${out.files.size} files): ${out.pages.map((p) => p.file).join(", ")}.`,
         `Design: ${out.tokens.mood}, ${out.tokens.scheme === "auto" ? "light and dark" : out.tokens.scheme} (every text colour pair meets WCAG AA).`,
-        ...(lost.length ? [`WARNING: this build LOST what the last build had: ${lost.join("; ")}. ${LET_GO} site_check fails the site until then, and it must not be described as having it.`] : []),
+        ...(lost.length ? [`WARNING: this build LOST what the last build had: ${lost.join("; ")}. ${wayBack(lost, owed?.name, i.removed !== undefined)} site_check fails the site until then, and it must not be described as having it.`] : []),
         ...spare.map((x) => `One form fewer than before ${x.slice(7)}. The one the owner asked for is there, so nothing has to be put back.`),
         ...(unproven.length ? [`Taken out with their hand-written credits, because the site no longer shows them and site_image never recorded their licence: ${unproven.join(", ")}.`] : []),
         ...(i.removed && before && !lost.length ? [`Removed on purpose, as you said: ${i.removed}.`] : []),
@@ -506,7 +516,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const altered = sealProblems(ws, dir);
         const byHand = handWrittenCredits(ws, dir);
         if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: `${byHand.length ? `Not saved by site_image: ${byHand.slice(0, 6).join(", ")}. Editing credits.json cannot fix that. Run site_build again with a spec that leaves these pictures out (it then removes them), or that uses a picture site_image saves now.` : ""}${altered.length > byHand.length ? `${byHand.length ? " For the others: put" : "Put"} assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image.` : ""}` });
-        try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: LET_GO }]; } catch { /* nothing dropped */ }
+        try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[]; owed?: string }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: wayBack(d.lost, d.owed) }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose: ${d.removed.join("; ")}. The reason given: "${String(d.said ?? "").slice(0, 120)}". Nobody has asked the owner.`, fix: "Say in your answer that it went, and why." }]; } catch { /* nothing removed */ }
         const silent = notesTakenOff(ws, dir);
         if (silent.length) known = [...known, { id: "notice-removed", severity: "major", category: "content", message: `Since the build these pages no longer say what is not real on them: ${silent.slice(0, 8).join("; ")}. A visitor would take it for real.`, fix: `Call site_build with workspace "${ws.id}", dir "${dir}" and nothing else: it writes them as they were. Such a note goes only when the owner has given the real information; until then say in your answer what they have to send.` }];

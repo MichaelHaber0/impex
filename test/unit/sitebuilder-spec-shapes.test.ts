@@ -256,6 +256,42 @@ test("E-1985, live 2026-12-24: a section that stands among the pages belongs to 
   assert.deepEqual(pages([{ slug: "", title: "Home", sections: [hero] }, { type: "contact", slug: "contact", title: "Contact", sections: [{ type: "contact" }] }, { type: "text", path: "/story", title: "Story", body: "Two cooks and a grill." }]).pages, [["", ["hero"]], ["contact", ["contact"]], ["story", ["text"]]]);
 });
 
+// Fourth review (2026-12-24): a site of three pages whose pages were written as { type: "about", title, body } was built as one page, and
+// passed its check. The rule above had read every such entry as a section.
+test("E-2057: an entry among the pages that is named like a page, or that somebody names as one, is a page", () => {
+  const home = { slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh bread every day", text: "Baked at five." }] };
+  const about = { type: "about", title: "About us", body: "Two sisters have baked here since the spring of last year." }, menu = { type: "menu", title: "Our menu", items: [{ name: "Rye loaf", price: "$6" }, { name: "Seeded roll", price: "$2" }] }, contact = { type: "contact", title: "Contact", text: "Come by." };
+  const pages = (given: unknown[], more: Record<string, unknown> = {}, said = NAMED) => { const r = readSpec({ name: "Casa Lumbre", ...OWN, pages: given, ...more }, said); assert.ok(r.spec?.kind === "site", JSON.stringify([r.problems, r.notes])); assert.deepEqual(readSpec(r.value, said).value, r.value, "read once more it is the same"); return { pages: r.spec.pages.map((p) => [p.slug, p.title, p.sections.map((x) => x.type)]), notes: r.notes.join("\n"), spec: r.spec }; };
+  const four = pages([home, about, menu, contact]);
+  assert.deepEqual(four.pages, [["", "Home", ["hero"]], ["about-us", "About us", ["text"]], ["our-menu", "Our menu", ["list"]], ["contact", "Contact", ["contact"]]]);
+  assert.match(four.notes, /pages\.1 to pages\.3 \(about, menu, contact\) are pages of one section each; what they say stands in its sections\.0/);
+  // One name for the page and for its only section would be the same line twice.
+  assert.equal((four.spec.pages[2]!.sections[0] as { title?: string }).title, undefined);
+  // Its address is the one the links use, and a name or a heading is a title as well.
+  const linked = { ...home, sections: [{ ...home.sections[0], actions: [{ label: "Who we are", href: "about.html" }, { label: "Write", href: "/contact" }] }] };
+  assert.deepEqual(pages([linked, { type: "about", heading: "Two sisters, one oven", body: about.body }, { type: "contact", name: "Say hello", text: "Come by." }]).pages.map((p) => p[0]), ["", "about", "contact"]);
+  // A menu of the site, or the owner, names it: then it is a page among sections, too.
+  const call = { type: "cta", title: "Come by", action: { label: "Call us", href: "tel:+15550001111" } }, story = { type: "story", title: "Two sisters, one oven", body: about.body };
+  assert.deepEqual(pages([home, call, story], { nav: [{ label: "Home", href: "index.html" }, { label: "Two sisters, one oven" }] }).pages.map((p) => [p[0], p[2]]), [["", ["hero", "cta"]], ["two-sisters-one-oven", ["text"]]]);
+  assert.deepEqual(pages([home, call, story], {}, `${NAMED} It has a home page, a story page and nothing else.`).pages.map((p) => p[2]), [["hero", "cta"], ["text"]]);
+  // Nobody names it and its title is a headline: a section, as before. So is everything on a site of one page.
+  assert.deepEqual(pages([home, call, story]).pages.map((p) => p[2]), [["hero", "cta", "text"]]);
+  assert.deepEqual(pages([home, { ...menu, title: "Tonight" }]).pages.map((p) => p[2]), [["hero", "list"]]);
+  assert.deepEqual(pages([home, about, contact], {}, `${NAMED} A one-page site please, with an about part.`).pages.map((p) => p[2]), [["hero", "text", "contact"]]);
+  assert.deepEqual(pages([{ slug: "", title: "Home" }, about, contact]).pages.map((p) => p[2]), [["text", "contact"]], "a home page with nothing on it takes them");
+});
+
+test("E-2057: sections that stand on a page under their own names are read as its sections", () => {
+  const pages = (given: unknown[]) => { const r = readSpec({ name: "Casa Lumbre", ...OWN, pages: given }, NAMED); assert.ok(r.spec?.kind === "site", JSON.stringify([r.problems, r.notes])); assert.deepEqual(readSpec(r.value, NAMED).value, r.value, "read once more it is the same"); return { pages: r.spec.pages.map((p) => [p.slug, p.sections.map((x) => x.type)]), notes: r.notes.join("\n"), spec: r.spec }; };
+  const hero = { title: "Cooked over embers", text: "Four plates over oak, every evening but Monday." }, call = { title: "Come by", action: { label: "Call us", href: "tel:+15550001111" } };
+  const home = pages([{ type: "home", title: "Home", hero, features: [{ title: "Oak", text: "We burn nothing else." }, { title: "Four plates", text: "They change with the market." }], cta: call }, { title: "About", hero: { title: "Two cooks" }, sections: [{ type: "text", body: "Two cooks and a grill." }], faq: [{ q: "Do you take cards?", a: "Yes." }] }]);
+  assert.deepEqual(home.pages, [["", ["hero", "features", "cta"]], ["about", ["hero", "text", "faq"]]]);
+  assert.doesNotMatch(home.notes, /Not used/);
+  assert.equal((home.spec.pages[0]!.sections[1] as { items: unknown[] }).items.length, 2);
+  // A word on its own is no section, and a page keeps what it says about itself.
+  assert.deepEqual(pages([{ title: "Home", hero: "Cooked over embers", text: "Four plates over oak, every evening but Monday." }]).pages, [["", ["text"]]]);
+});
+
 test("E-1989, live 2026-12-24: a page sent without a title and an address goes by its headline", () => {
   const home = { slug: "", title: "Home", sections: [{ type: "hero", title: "Cooked over embers" }] };
   const pages = (given: unknown[]) => { const r = readSpec({ name: "Casa Lumbre", ...OWN, pages: given }, NAMED); assert.ok(r.spec?.kind === "site", JSON.stringify([r.problems, r.notes])); return { pages: r.spec.pages.map((p) => [p.slug, p.title]), notes: r.notes.join("\n") }; };

@@ -407,7 +407,7 @@ function contactSection(o: Obj, note: (text: string) => void): void {
 
 // ------------------------------------------------------------------ sections, pages, the whole
 
-interface Found { left: string[]; changed: string[]; contact: Obj; /** Sections whose words came with HTML tags. */ tagged: string[]; /** One part of a description: its words are read with the whole. */ part?: boolean; /** The site's own script. */ code?: string }
+interface Found { left: string[]; changed: string[]; contact: Obj; /** The owner's words. */ said?: string; /** Sections whose words came with HTML tags. */ tagged: string[]; /** One part of a description: its words are read with the whole. */ part?: boolean; /** The site's own script. */ code?: string }
 
 /** Fields of a section that are shown as they are, without bold or links. */
 const PLAIN = new Set(list("name title eyebrow label value price period role q caption alt formTitle submitLabel options group icon email phone hours"));
@@ -692,6 +692,8 @@ function pageTitle(title: string, site: string, home: boolean): string {
   return home ? "Home" : rest.length ? rest.join(" - ") : title;
 }
 
+/** The fields of a page that are sections under their own names. */
+const ownSections = (p: Obj): string[] => Object.keys(p).filter((k) => { const type = typeOf(k), v = p[k]; return type !== undefined && !/^(?:content|body|text|images|details|info)$/.test(flat(k)) && (isObj(v) || (Array.isArray(v) && LISTS[type] !== undefined && v.some(isObj))); });
 function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
   if (!isObj(x)) return x;
   const o: Obj = { ...x };
@@ -701,6 +703,9 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
   asPlain(o, "title", "description");
   take(o, "nav", "showinnav innav inmenu"); mark(o, "nav");
   if (!Array.isArray(o.sections)) take(o, "sections", "content blocks components body", Array.isArray);
+  // { title: "Home", hero: {...}, features: [...] }: the headline first, the others behind what stands there (E-2057).
+  const named = ownSections(o).map((k) => { const v = o[k], type = typeOf(k)!; delete o[k]; return Array.isArray(v) ? { type, [LISTS[type]!]: v } : { type, ...(v as Obj) }; });
+  if (named.length) o.sections = [...named.filter((s) => s.type === "hero"), ...(Array.isArray(o.sections) ? o.sections as unknown[] : []), ...named.filter((s) => s.type !== "hero")];
   sampled(o);
   const marked = yes(o.sample) ?? sample;
   drop(o, "sample type kind id layout order template");
@@ -723,23 +728,77 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
 }
 /** What makes an entry of `pages` a page: an address or sections of its own. */
 const PAGE_FIELD = /^(?:slug|path|url|file|filename|href|route|sections|blocks|components)$/;
-/** Sections among the pages (E-1985: a bracket closed the home page behind its first section) belong to the page before them. */
-function strays(given: unknown[], found: Found): unknown[] {
-  const out: unknown[] = [], runs: Array<{ from: number; types: string[]; to: Obj }> = [];
+/** What a page is called as well; a hero, a call to action or a list is only ever a part of one. */
+const PAGE_TYPE = /^(?:about|story|contact(?:us)?|menu|gallery|photos|team|people|staff|services|products?|catalog(?:ue)?|pricelist|pricing|faqs?|questions|info|information|hours|openinghours|location)$/;
+const TITLE_WORDS = list("title name heading headline label pagetitle"), LINK_WORDS = /^(?:href|url|link|to|target)$/, MENU = /^(?:nav|navigation|navbar|navlinks|navitems|menu|menuitems)$/;
+const ONE_PAGE = /\b(?:one|single|1)[ -]pager?\b|\blanding[ -]page\b/i, SAYS_PAGE = /\b(?:pages?|seiten?|p[\u00e1a]ginas?|pagine)\b/i;
+/** Who names an entry of `pages` that looks like a section: a link to its page or to its place on one, the site's menu, the owner. */
+function whoNames(o: Obj, said: string): (p: Obj, title: string) => { link?: string; page: boolean; part: boolean } {
+  const files = new Set<string>(), parts = new Set<string>(), menu = new Set<string>();
+  const words = (v: unknown): void => { if (says(v)) menu.add(slugify(v)); else if (Array.isArray(v)) v.forEach(words); else if (isObj(v)) Object.values(v).forEach(words); };
+  const walk = (v: unknown, top: boolean): void => {
+    if (Array.isArray(v)) { for (const x of v) walk(x, false); return; }
+    if (!isObj(v)) return;
+    for (const [k, x] of Object.entries(v)) {
+      if (LINK_WORDS.test(flat(k)) && says(x) && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(x)) { const [file = "", part = ""] = x.trim().split("#", 2) as [string, string?]; if (slugOf(file)) files.add(slugOf(file)); else if (part) parts.add(slugify(part)); }
+      if (MENU.test(flat(k)) && (top || Array.isArray(x)) && !isObj(x)) words(x);
+      walk(x, top && /^(?:header|site|layout)$/.test(flat(k)));
+    }
+  };
+  walk(o, true);
+  const one = ONE_PAGE.test(said), theirs = one ? "" : said.split(/[.!?\n]+/).filter((x) => SAYS_PAGE.test(x)).map((x) => ` ${fold(x)} `).join("\n"), linked = [...files];
+  return (p, title) => {
+    const type = slugify(String(p.type)), name = slugify(title), called = [type, name, ...(says(p.id) ? [slugify(p.id)] : [])].filter(Boolean), kind = type.replace(/s$/, "");
+    const link = called.find((c) => files.has(c)) ?? linked.find((f) => name.startsWith(`${f}-`));
+    return { ...(link ? { link } : {}), page: link !== undefined || (!one && called.some((c) => menu.has(c))) || [kind, `${kind}s`, fold(title)].some((w) => w && theirs.includes(` ${w} `)), part: called.some((c) => parts.has(c)) };
+  };
+}
+/**
+ * Entries of `pages` that are written like a section. They are pages where a link, the site's menu or the owner names them so, and where
+ * all that stand together are called what pages are called (E-2057: "about, menu, contact"). Others are sections, put there by a bracket
+ * that closed the page before them too early (E-1985), and belong to that page.
+ */
+function strays(o: Obj, given: unknown[], found: Found): unknown[] {
+  const names = whoNames(o, found.said ?? ""), out: unknown[] = [], runs: Array<{ from: number; types: string[]; to: Obj }> = [], alone: number[] = [];
+  const looks = given.map((p) => isObj(p) && says(p.type) && typeOf(p.type) !== undefined && !Object.keys(p).some((k) => PAGE_FIELD.test(flat(k))) && !Array.isArray(p.content) && !Array.isArray(p.body));
+  const titleOf = (p: Obj): string | undefined => TITLE_WORDS.map((w) => Object.keys(p).find((k) => flat(k) === w && says(p[k]))).find((k) => k !== undefined);
+  const holds = (p: Obj): string | undefined => ["sections", "content", "blocks", "components", "body"].find((k) => Array.isArray(p[k]) && (p[k] as unknown[]).length > 0) ?? (ownSections(p).length ? "sections" : undefined);
+  const manyPages = !ONE_PAGE.test(found.said ?? "");
+  /** Whether those that stand together from here on are all called what pages are called, and one of them by its own title. */
+  const allPages = (from: number): boolean => {
+    let named = false;
+    for (let i = from; looks[i]; i++) {
+      const x = given[i] as Obj, k = titleOf(x), type = flat(String(x.type));
+      if (k === undefined || !PAGE_TYPE.test(type) || names(x, String(x[k])).part) return false;
+      named ||= slugify(String(x[k])).split("-").some((w) => w.replace(/s$/, "") === type.replace(/(?<=t)us$|s$/, ""));
+    }
+    return named;
+  };
+  let together = false;
   given.forEach((p, i) => {
-    const stray = isObj(p) && says(p.type) && typeOf(p.type) !== undefined && !Object.keys(p).some((k) => PAGE_FIELD.test(flat(k))) && !Array.isArray(p.content) && !Array.isArray(p.body);
-    if (!stray) { out.push(isObj(p) ? { ...p } : p); return; }
+    if (!looks[i]) { out.push(isObj(p) ? { ...p } : p); return; }
+    const before = given[i - 1];
+    if (!looks[i - 1]) together = manyPages && isObj(before) && holds(before) !== undefined && allPages(i);
+    const entry = p as Obj, key = PAGE_TYPE.test(flat(String(entry.type))) ? titleOf(entry) : undefined, who = key ? names(entry, String(entry[key])) : undefined;
+    if (key && who && (together || (who.page && !who.part))) {
+      const { [key]: title, ...rest } = entry;
+      out.push({ ...(who.link ? { slug: who.link } : {}), title, sections: [rest] });
+      alone.push(i);
+      return;
+    }
     let to = out.at(-1);
     if (!isObj(to)) out.push(to = { slug: "", title: "Home" } as Obj);
-    const page = to as Obj, held = ["sections", "content", "blocks", "components", "body"].find((k) => Array.isArray(page[k])) ?? "sections", run = runs.at(-1);
-    if (run && run.to === page) run.types.push(String((p as Obj).type));
-    else { runs.push({ from: i, types: [String((p as Obj).type)], to: page }); page[held] = Array.isArray(page[held]) ? [...page[held]] : []; }
-    (page[held] as unknown[]).push(p);
+    const page = to as Obj, held = holds(page) ?? "sections", was = runs.at(-1);
+    if (was && was.to === page) was.types.push(String(entry.type));
+    else { runs.push({ from: i, types: [String(entry.type)], to: page }); page[held] = Array.isArray(page[held]) ? [...page[held]] : []; }
+    (page[held] as unknown[]).push(entry);
   });
+  const places = (from: number, n: number): string => (n === 1 ? `pages.${from}` : n === 2 ? `pages.${from} and pages.${from + 1}` : `pages.${from} to pages.${from + n - 1}`);
   for (const r of runs) {
-    const n = r.types.length, places = n === 1 ? `pages.${r.from}` : n === 2 ? `pages.${r.from} and pages.${r.from + 1}` : `pages.${r.from} to pages.${r.from + n - 1}`;
-    found.changed.push(`${places} (${r.types.map((t) => short(t, 20)).join(", ")}) ${n === 1 ? "is a section, not a page: it stands" : "are sections, not pages: they stand"} on "${short(String(r.to.title ?? r.to.name ?? r.to.slug ?? "Home"))}", the page before ${n === 1 ? "it" : "them"}, and the pages after ${n === 1 ? "it" : "them"} move up by ${n}.`);
+    const n = r.types.length;
+    found.changed.push(`${places(r.from, n)} (${r.types.map((t) => short(t, 20)).join(", ")}) ${n === 1 ? "is a section, not a page: it stands" : "are sections, not pages: they stand"} on "${short(String(r.to.title ?? r.to.name ?? r.to.slug ?? "Home"))}", the page before ${n === 1 ? "it" : "them"}, and the pages after ${n === 1 ? "it" : "them"} move up by ${n}.`);
   }
+  if (alone.length) found.changed.push(`${alone.length === alone.at(-1)! - alone[0]! + 1 ? places(alone[0]!, alone.length) : alone.map((i) => `pages.${i}`).join(", ")} (${alone.map((i) => short(String((given[i] as Obj).type), 20)).join(", ")}) ${alone.length === 1 ? "is a page of one section: what it says stands in its sections.0" : "are pages of one section each; what they say stands in its sections.0"}.`);
   return out;
 }
 /** A text section that has a title and nothing else is the title of the section after it, where that has none (E-1972). */
@@ -992,7 +1051,7 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   if (isObj(o.pages)) o.pages = Object.entries(o.pages).map(([slug, p]) => (isObj(p) ? { slug, ...p } : p));
   if (o.pages === undefined && Array.isArray(o.sections)) { o.pages = [{ slug: "", title: "Home", sections: o.sections }]; delete o.sections; }
   if (!Array.isArray(o.pages)) return o;
-  o.pages = strays(o.pages, found).map((p, i) => page(p, `pages.${i}`, found, sample));
+  o.pages = strays(o, o.pages, found).map((p, i) => page(p, `pages.${i}`, found, sample));
   const pages = (o.pages as unknown[]).filter(isObj);
   if (look) pictures(pages, (src) => look(src, String(o.name ?? "")), found);
   const names = slugs(pages, String(o.name ?? ""), found.changed);
@@ -1131,7 +1190,7 @@ function factIn(v: unknown, owner?: OwnersWords): { what: string; text: string }
  * wrote or forgot about their source. `look` finds the pictures of the site folder, `code` the site's own script.
  */
 export function readSpec(given: unknown, said = "", look?: Pictures, code?: (site: string) => string): Reading {
-  const found: Found = { left: [], changed: [], contact: {}, tagged: [] };
+  const found: Found = { left: [], changed: [], contact: {}, tagged: [], said };
   if (code && isObj(given) && /<form\b/i.test(JSON.stringify(given))) found.code = code(String(given.name ?? ""));
   const { value, parsed } = withoutUnknown(inOurWords(given, found, look), found.left);
   const gone = [...new Set(found.left)]; // contact details are read twice: alone, and with what the sections add

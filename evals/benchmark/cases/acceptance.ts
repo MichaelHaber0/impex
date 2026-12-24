@@ -513,7 +513,9 @@ const idle: NativeCase = {
       const hub = channel<number>(r, "idle");
       try {
         await ask(r.app, "warm up"); // lazy initialisation happens on the first request, not while idle
-        await sleep(300);
+        // What the first request leaves to do is start-up work, not idling (E-1203: two bursts in the first second on a Windows
+        // runner, then nothing). Something that polls hard never gets quiet and is measured all the same.
+        for (let quiet = 0, i = 0; quiet < 4 && i < 24; i++) { const was = process.cpuUsage(); await sleep(250); const u = process.cpuUsage(was); quiet = (u.user + u.system) / 1000 <= 16 ? quiet + 1 : 0; }
         global.gc?.();
         const c0 = process.cpuUsage(), m0 = process.memoryUsage().rss, t0 = performance.now();
         // Kept for a failure only (E-1203): work spread over the slices is polling, one busy slice is a burst.

@@ -274,6 +274,34 @@ test("E-1978 review: a correction that names the words standing there now change
   assert.match(k.words("index.html"), /The story of Casa Lumbre\./);
 });
 
+// Fourth review (2026-12-24): "$3" was to become "$4" and the model named the entry before, a cake for $45. The answer was "says so
+// already", because "$45" holds the letters "$4": the tart still cost $3 and the search ended there.
+test("E-2058: the words a correction names are compared as words and figures, not letter by letter", async () => {
+  const k = kit(), spec = site(), story = "We are two cooks. The kitchen is open from 7 to 18 on weekdays and from 8 to 14 on Saturdays. Everything on the table comes from farms we visit, and the oven has been burning since the first evening we opened the door.";
+  spec.pages[0].sections.push({ type: "list", title: "To take home", items: [{ name: "Wedding cake", price: "$45" }, { name: "Apple tart", price: "$3" }, { name: "Loaves", price: "2 for $13, $3 each" }] }, { type: "text", title: "Hours", body: story });
+  ok(await k.build({ spec }));
+  const item = (n: number, old: string, value: string) => k.build({ fix: [{ at: `pages.0.sections.2.items.${n}.price`, old, value }] }), text = (old: string | undefined, value: string) => k.build({ fix: [{ at: "pages.0.sections.3.body", ...(old ? { old } : {}), value }] });
+  const wrong = no(await item(0, "$3", "$4"));
+  assert.match(wrong.text, /items\.0\.price holds "\$45", not "\$3"/); assert.doesNotMatch(wrong.text, /already/);
+  assert.match(no(await text("from 6", "8 to 1")).text, /not "from 6"/, "\"8 to 14\" does not say \"8 to 1\"");
+  assert.match(ok(await text("from 9 to 14", "from 8 to 14")).text, /says so already/, "that one it does say");
+  // A bare number stands in many places of a text: that one of them is there does not say that the wanted one is.
+  const bare = no(await text("7 am", "8"));
+  assert.match(bare.text, /not "7 am"/); assert.doesNotMatch(bare.text, /already/);
+  // The old words are not the first letters of another figure either.
+  ok(await item(2, "$3", "$4")); assert.match(k.words("index.html"), /2 for \$13, \$4 each/);
+  assert.match(no(await item(2, "$1", "$2")).text, /holds "2 for \$13, \$4 each", not "\$1"/);
+  // Part of a word may still be meant.
+  ok(await text("cook", "baker")); assert.match(k.words("index.html"), /We are two bakers\./);
+  // A long text is not shown whole: the answer quotes the sentence that comes closest, to copy the words from.
+  const near = no(await text("open 7 to 18", "open 6 to 18"));
+  assert.match(near.text, /holds "\u2026The kitchen is open from 7 to 18 on weekdays and from 8 to 14 on Saturdays\.\u2026", not "open 7 to 18": copy the words as they stand there/, near.text);
+  // New words over all of a long text: done, as asked, and said, because the way out of a refusal leads here.
+  const all = ok(await text(undefined, "open from 6 to 18"));
+  assert.match(all.text, /pages\.0\.sections\.3\.body held 2\d\d characters and now holds these 17 alone: "open from 6 to 18"\./, all.text);
+  assert.doesNotMatch(ok(await text(undefined, story)).text, /and now holds/);
+});
+
 test("E-1989, live 2026-12-24: a refused correction is told where in its own value the fault is, not a place the site does not have", async () => {
   const k = kit();
   ok(await k.build({ spec: site() }));

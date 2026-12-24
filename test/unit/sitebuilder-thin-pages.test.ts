@@ -70,6 +70,23 @@ test("E-1981: a page is judged by its own part: three names or one sentence fail
   for (const other of ["<iframe title='Map' src='https://maps.test/x'></iframe>", "<video src='a.mp4'></video>", "<canvas></canvas>", "<table><tr><th>Mon</th><td>9-5</td></tr></table>", "<label>Kilos <input name='k'></label>", "<a href='tel:+15550001111'>Call us</a>", "<address>12 Net Loft Lane</address>", "<img src='a.jpg' alt='The loft'><img src='b.jpg' alt='The roaster'>", "<ul><li>Soup £4.50</li><li>Bread 2 €</li></ul>"]) assert.equal(page(`<main><h1>Hello</h1>${other}</main>`), 0, other);
 });
 
+// Fourth review (2026-12-24): the same About text passed in English and failed in Chinese, Japanese and Korean, which say it in a third
+// of the characters; a page of opening hours in one sentence failed as well.
+test("E-2056: a page is judged by what it says, in any script, and a figure or a captioned picture says something", async () => {
+  const k = kit(), judge = async (section: unknown) => { const out = await k.call("site_build", { spec: site({ ...FULL, about: [section] }) }); assert.match(out, /^Built /); return thin(path.join(k.ws().filesDir, "site")).length; };
+  const text = (title: string, body: string) => judge({ type: "text", title, body });
+  assert.equal(await text("\u5173\u4e8e\u6211\u4eec", "\u6211\u4eec\u662f\u6e2f\u53e3\u8fb9\u7684\u4e00\u5bb6\u5c0f\u578b\u5496\u5561\u70d8\u7119\u574a\uff0c\u6bcf\u5468\u4e8c\u7528\u5341\u4e8c\u516c\u65a4\u7684\u6eda\u7b52\u70d8\u7119\u5496\u5561\u8c46\uff0c\u6b21\u65e5\u6e05\u6668\u53d1\u8d27\u3002\u6b22\u8fce\u5468\u516d\u4e0a\u5348\u6765\u5e97\u91cc\u53c2\u89c2\u3002"), 0, "Chinese, 60 characters");
+  assert.equal(await text("\u79c1\u305f\u3061", "\u6e2f\u306e\u305d\u3070\u306e\u5c0f\u3055\u306a\u7119\u714e\u6240\u3067\u3059\u3002\u6bce\u9031\u706b\u66dc\u65e5\u306b\u8c46\u3092\u713c\u304d\u3001\u7fcc\u671d\u304a\u5c4a\u3051\u3057\u3066\u3044\u307e\u3059\u3002\u571f\u66dc\u306e\u5348\u524d\u306f\u8a66\u98f2\u304c\u3067\u304d\u307e\u3059\u3002"), 0, "Japanese");
+  assert.equal(await text("\uc18c\uac1c", "\ud56d\uad6c \uc606 \uc791\uc740 \ub85c\uc2a4\ud130\ub9ac\uc785\ub2c8\ub2e4. \ub9e4\uc8fc \ud654\uc694\uc77c\uc5d0 \ubcf6\uc544 \ub2e4\uc74c \ub0a0 \uc544\uce68\uc5d0 \ubcf4\ub0c5\ub2c8\ub2e4. \ud1a0\uc694\uc77c \uc624\uc804\uc5d0\ub294 \uc2dc\uc74c\uc744 \ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4."), 0, "Korean");
+  assert.equal(await text("\u5546\u5e97", "\u5496\u5561\u3001\u62fc\u914d\u3001\u8ba2\u9605\u3002"), 1, "three names are three names in any script");
+  assert.equal(await text("Opening hours", "Monday to Friday 7 to 16, Saturday 8 to 14, closed on Sundays and public holidays."), 0);
+  assert.equal(await text("Rooms", "- Room 1\n- Room 2\n- Room 3"), 1, "a number in a name does not make it more");
+  k.ws().write("site/assets/img/a.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const picture = (caption?: string) => judge({ type: "gallery", title: "Harbour at dawn", images: [{ src: "assets/img/a.jpg", alt: "The harbour at dawn", width: 1600, height: 900, ...(caption ? { caption } : {}) }] });
+  assert.equal(await picture("Oil on canvas, 120 x 80 cm, 2024"), 0, "a picture and what it is");
+  assert.equal(await picture(), 1);
+});
+
 test("E-1981: the build names the pages that say too little and the places that hold a name alone, before a check has to fail them", async () => {
   const k = kit(), out = await k.call("site_build", { spec: site() }), line = /^Too little on [^\n]*/m.exec(out)?.[0] ?? "";
   assert.match(line, /shop\.html \(pages\.1: "Single origin coffee", "Blends", "Subscriptions" are names alone; each entry of pages\.1\.sections\.0\.items takes a text and a price\)/);
