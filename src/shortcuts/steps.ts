@@ -7,7 +7,7 @@ import { appId } from "./apps.ts";
 import { AS, isNumber, label, refs, type Build } from "./build.ts";
 
 /** What a value is; decides which details it has and how it is compared. */
-export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "travel" | "photo" | "file" | "link" | "contact" | "data" | "any";
+export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "travel" | "photo" | "file" | "link" | "contact" | "article" | "data" | "any";
 
 export const FIELDS = ["text", "title", "value", "question", "options", "type", "is", "than", "to", "at", "until", "amount", "unit", "on", "url", "app", "find", "with", "save_as"] as const;
 export type Field = typeof FIELDS[number];
@@ -60,6 +60,9 @@ export const LANGUAGE_NAMES = Object.keys(LANGUAGES).map((l) => l[0]!.toUpperCas
 const VOICES: Record<string, string> = { arabic: "ar-001", hebrew: "he-IL", greek: "el-GR", swedish: "sv-SE", danish: "da-DK", norwegian: "nb-NO", finnish: "fi-FI", czech: "cs-CZ", hungarian: "hu-HU", romanian: "ro-RO", slovak: "sk-SK" };
 export const voice = (name: string | undefined): string | undefined => VOICES[(name ?? "").trim().toLowerCase()] ?? languageCode(name)?.replace("_", "-");
 
+/** The apps that show a way, as Apple's action names them. */
+export const MAP_APPS: Record<string, string> = { apple_maps: "Maps", google_maps: "Google Maps", waze: "Waze" };
+
 const switchWords = (thing: string) => (s: Step) => (s.on === "toggle" ? `Switch ${thing} on or off, whichever it is not` : `Turn ${thing} ${s.on ?? "on"}`);
 const onOff = { on: ["on", "off", "toggle"] } as const;
 /** Wi-Fi, Bluetooth and their like: the same three settings on each. */
@@ -83,7 +86,7 @@ export const KINDS: Record<string, Kind> = {
     },
   },
   choose: {
-    group: "Talk", needs: ["question"], may: ["options", "value", "amount"], hint: { value: "a list to choose from, instead of options", amount: "many: more than one may be picked" }, present: true,
+    group: "Talk", needs: ["question"], may: ["options", "value", "amount"], hint: { value: "a list, instead of options", amount: "many" }, present: true,
     say: (s, w) => `Let me choose ${s.amount === "many" ? "one or more" : "one"} of ${s.options?.length ? s.options.map((o) => w.q(o)).join(", ") : w.v(s.value)} with the question ${w.q(s.question)}${w.keep(s)}`,
     make: (s, b) => {
       const from = s.options?.length ? b.list(s.options) : b.whole(s.value);
@@ -107,7 +110,7 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.add(`${A}showresult`, { Text: b.text(s.title ? `${s.title}\n${s.text}` : s.text) }),
   },
   alert: {
-    group: "Talk", needs: ["text"], may: ["title", "amount"], hint: { amount: "cancel: adds a Cancel button that stops the shortcut" }, acts: true, present: true,
+    group: "Talk", needs: ["text"], may: ["title", "amount"], hint: { amount: "cancel: adds a Cancel button that stops it" }, acts: true, present: true,
     say: (s, w) => `Show an alert ${s.title ? `titled ${w.q(s.title)} ` : ""}that says ${w.q(s.text)}${s.amount === "cancel" ? ", with a Cancel button that stops here" : ""}`,
     make: (s, b) => b.add(`${A}alert`, { WFAlertActionMessage: b.text(s.text), ...(s.title ? { WFAlertActionTitle: b.text(s.title) } : {}), WFAlertActionCancelButtonShown: s.amount === "cancel" }),
   },
@@ -117,7 +120,7 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.add(`${A}notification`, { WFNotificationActionBody: b.text(s.text), ...(s.title ? { WFNotificationActionTitle: b.text(s.title) } : {}) }),
   },
   speak: {
-    group: "Talk", needs: ["text"], may: ["to"], hint: { to: "the language of the text, when it is not the phone's own" }, acts: true,
+    group: "Talk", needs: ["text"], may: ["to"], hint: { to: "its language, when it is not the phone's" }, acts: true,
     say: (s, w) => `Say ${w.q(s.text)} out loud${s.to ? ` in ${s.to}` : ""}`,
     make: (s, b) => b.add(`${A}speaktext`, { WFText: b.text(s.text), WFSpeakTextWait: true, ...(s.to ? { WFSpeakTextLanguage: voice(s.to)! } : {}) }),
   },
@@ -154,6 +157,11 @@ export const KINDS: Record<string, Kind> = {
     say: (s, w) => `Pick a random number from ${(s.value ?? "").replace(/\s*(?:-|to)\s*/, " to ")}${w.keep(s)}`,
     make: (s, b) => { const [from = "1", to = "10"] = (s.value ?? "").split(/\s*(?:-|to)\s*/); b.out(s, `${A}number.random`, { WFRandomNumberMinimum: b.loose(from, false, true), WFRandomNumberMaximum: b.loose(to, false, true) }, "Random Number", "number"); },
   },
+  password: {
+    group: "Work out", may: ["amount"], hint: { amount: "how long; default 16" }, gives: "text",
+    say: (s, w) => `Make a random password of ${w.v(s.amount ?? "16")} letters, digits and signs${w.keep(s)}`,
+    make: (s, b) => b.password(s),
+  },
   count: {
     group: "Work out", needs: ["value"], may: ["unit"], one: { unit: ["items", "words", "characters", "lines"] }, gives: "number",
     say: (s, w) => `Count the ${s.unit ?? "items"} in ${w.v(s.value)}${w.keep(s)}`,
@@ -177,7 +185,7 @@ export const KINDS: Record<string, Kind> = {
   join: {
     group: "Work out", needs: ["value"], may: ["with"], hint: { with: "lines, words or a separator" }, gives: "text",
     say: (s, w) => `Join ${w.v(s.value)} ${!s.with || s.with === "lines" ? "with each on its own line" : s.with === "words" ? "with spaces" : `with ${w.q(s.with)} between`}${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}text.combine`, { text: b.whole(s.value), ...separator(s.with) }, "Combined Text", "text"),
+    make: (s, b) => b.out(s, `${A}text.combine`, { text: b.inWords(s.value), ...separator(s.with) }, "Combined Text", "text"),
   },
   pick_item: {
     group: "Work out", needs: ["value"], may: ["at"], hint: { at: "first, last, random or a number" }, gives: "any",
@@ -234,9 +242,9 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}gettraveltime`, { WFDestination: b.whole(s.to), WFGetDirectionsActionMode: travel(s.type) }, "Travel Time", "travel"),
   },
   directions: {
-    group: "Places", needs: ["to"], may: ["type"], one: { type: ["driving", "walking", "transit"] }, acts: true, present: true,
-    say: (s, w) => `Open ${s.type ?? "driving"} directions to ${w.v(s.to)}`,
-    make: (s, b) => b.add(`${A}getdirections`, { WFDestination: b.whole(s.to), WFGetDirectionsActionMode: travel(s.type) }),
+    group: "Places", needs: ["to"], may: ["type", "app"], one: { type: ["driving", "walking", "transit"], app: Object.keys(MAP_APPS) }, acts: true, present: true,
+    say: (s, w) => `Open ${s.type ?? "driving"} directions to ${w.v(s.to)}${s.app && s.app !== "apple_maps" ? ` in ${MAP_APPS[s.app]}` : ""}`,
+    make: (s, b) => b.add(`${A}getdirections`, { WFDestination: b.whole(s.to), WFGetDirectionsActionMode: travel(s.type), ...(s.app && s.app !== "apple_maps" ? { WFGetDirectionsActionApp: MAP_APPS[s.app]! } : {}) }),
   },
   search_maps: {
     group: "Places", needs: ["text"], acts: true, present: true,
@@ -288,9 +296,32 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}getupcomingevents`, { WFGetUpcomingItemCount: b.loose(s.amount ?? "10"), WFGetUpcomingItemCalendar: { IsAllCalendar: true }, ...(s.at === "any" ? {} : { WFDateSpecifier: s.at === "tomorrow" ? "Tomorrow" : "Today" }) }, "Upcoming Events", "event", { many: true }),
   },
   reminders: {
-    group: "Plans", may: ["amount"], hint: { amount: "how many" }, gives: { each: "reminder" },
-    say: (s, w) => `Get my next ${s.amount ?? "10"} reminders${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}getupcomingreminders`, { WFGetUpcomingItemCount: b.loose(s.amount ?? "10") }, "Upcoming Reminders", "reminder", { many: true }),
+    group: "Plans", may: ["to", "amount"], hint: { to: "a list by its name: what is open in it", amount: "how many" }, gives: { each: "reminder" },
+    say: (s, w) => (s.to ? `Get the ${s.amount === undefined ? "" : s.amount === "1" ? "next " : `next ${w.v(s.amount)} `}open reminder${s.amount === "1" ? "" : "s"} of my list ${w.q(s.to)}${w.keep(s)}` : `Get my next ${s.amount ?? "10"} reminders${w.keep(s)}`),
+    make: (s, b) => {
+      if (!s.to) return b.out(s, `${A}getupcomingreminders`, { WFGetUpcomingItemCount: b.loose(s.amount ?? "10") }, "Upcoming Reminders", "reminder", { many: true });
+      // "Get Upcoming Reminders" goes by due dates, which a shopping list has none of.
+      const only = (Property: string, Values: Plist) => ({ Operator: 4, Values, Removable: true, Property });
+      const list = { Enumeration: { Value: b.isRef(s.to) ? b.whole(s.to) : s.to, WFSerializationType: "WFStringSubstitutableState" } };
+      const open = b.out(s.amount === undefined ? s : {}, `${A}filter.reminders`, {
+        WFContentItemFilter: { Value: { WFActionParameterFilterPrefix: 1, WFContentPredicateBoundedDate: false, WFActionParameterFilterTemplates: [only("List", list), only("Is Completed", { Bool: false })] }, WFSerializationType: "WFContentPredicateTableTemplate" },
+        ...(s.amount === undefined ? {} : { WFContentItemSortProperty: "Due Date", WFContentItemSortOrder: "Oldest First" }),
+      }, "Reminders", "reminder", { many: true });
+      if (s.amount === undefined) return open;
+      const first = s.amount === "1";
+      return b.out(s, `${A}getitemfromlist`, { WFInput: b.attach(open.token), ...(first ? { WFItemSpecifier: "First Item" } : { WFItemSpecifier: "Items in Range", WFItemRangeStart: "1", WFItemRangeEnd: b.loose(s.amount, false, true) }) }, "Item from List", "reminder", { many: !first });
+    },
+  },
+  complete_reminder: {
+    group: "Plans", needs: ["value"], hint: { value: "one or more of reminders, ticked off" }, acts: true,
+    say: (s, w) => `Mark ${w.v(s.value)} as completed`,
+    make: (s, b) => {
+      const tick = (one: Plist) => b.add(`${A}setters.reminders`, { Mode: "Set", WFContentItemPropertyName: "Is Completed", WFInput: one, WFReminderContentItemIsCompleted: 1 });
+      if (!b.sourceOf(s.value)?.many) return tick(b.whole(s.value));
+      b.open("each", `${A}repeat.each`, { WFInput: b.whole(s.value) }, "reminder");
+      tick(b.whole("{item}"));
+      return b.close();
+    },
   },
   note: {
     group: "Plans", needs: ["text"], may: ["title"], hint: { title: "adds to the note of that name, or makes it" }, acts: true,
@@ -355,11 +386,11 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}selectcontacts`, s.amount === "many" ? { WFSelectMultiple: true } : {}, "Contacts", "contact", { many: s.amount === "many" }),
   },
   message: {
-    group: "People", needs: ["text"], may: ["to"], hint: { to: "a name, asked once when it is added, or {a picked contact}; never a number" }, acts: true, sends: true,
-    say: (s, w) => `Send the message ${w.q(s.text)}${s.to ? ` to ${w.v(s.to)}` : ", asking me who it is for"}`,
+    group: "People", needs: ["text"], may: ["to", "value"], hint: { to: "a name, asked once when it is added, or {a picked contact}; never a number", value: "a photo or file to go with it" }, acts: true, sends: true,
+    say: (s, w) => `Send the message ${w.q(s.text)}${s.value ? ` with ${w.v(s.value)}` : ""}${s.to ? ` to ${w.v(s.to)}` : ", asking me who it is for"}`,
     make: (s, b) => {
       const at = b.add(`${A}sendmessage`, {
-        WFSendMessageContent: b.text(s.text), ...(b.isRef(s.to) ? { WFSendMessageActionRecipients: b.whole(s.to) } : {}),
+        WFSendMessageContent: b.text(withThing(s)), ...(b.isRef(s.to) ? { WFSendMessageActionRecipients: b.whole(s.to) } : {}),
         IntentAppDefinition: { BundleIdentifier: "com.apple.MobileSMS", Name: "Messages", TeamIdentifier: "0000000000" }, ShowWhenRun: false,
       });
       if (s.to && !b.isRef(s.to)) b.askWho(at, "WFSendMessageActionRecipients", s.to, `the message "${plainStart(s.text)}"`);
@@ -377,9 +408,9 @@ export const KINDS: Record<string, Kind> = {
     },
   },
   email: {
-    group: "People", needs: ["text"], may: ["title", "to"], hint: { title: "subject", to: "whose address, asked once when it is added; it opens ready to send" }, acts: true, sends: true, present: true,
-    say: (s, w) => `Write an email${s.to ? ` to ${w.v(s.to)}` : ""}${s.title ? ` with the subject ${w.q(s.title)}` : ""} that says ${w.q(s.text)} and show it to me before it is sent`,
-    make: (s, b) => b.add(`${A}sendemail`, { WFSendEmailActionInputAttachments: b.token(s.text), ...(b.isRef(s.to) ? { WFSendEmailActionToRecipients: b.whole(s.to) } : {}), ...(s.title ? { WFSendEmailActionSubject: b.text(s.title) } : {}), WFSendEmailActionShowComposeSheet: true }),
+    group: "People", needs: ["text"], may: ["title", "to", "value"], hint: { title: "subject", to: "whose address, asked once when it is added; it opens ready to send", value: "a photo or file" }, acts: true, sends: true, present: true,
+    say: (s, w) => `Write an email${s.to ? ` to ${w.v(s.to)}` : ""}${s.title ? ` with the subject ${w.q(s.title)}` : ""} that says ${w.q(s.text)}${s.value ? ` with ${w.v(s.value)}` : ""} and show it to me before it is sent`,
+    make: (s, b) => b.add(`${A}sendemail`, { WFSendEmailActionInputAttachments: b.token(withThing(s)), ...(b.isRef(s.to) ? { WFSendEmailActionToRecipients: b.whole(s.to) } : {}), ...(s.title ? { WFSendEmailActionSubject: b.text(s.title) } : {}), WFSendEmailActionShowComposeSheet: true }),
   },
   share: {
     group: "People", needs: ["value"], acts: true, sends: true, present: true,
@@ -418,7 +449,7 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}getwebpagecontents`, { WFInput: refs(s.url).length ? b.address(s.url) : b.token(s.url) }, "Contents of Web Page", "text"),
   },
   get_data: {
-    group: "Apps", needs: ["url"], may: ["value"], hint: { url: "a web address that answers JSON, one you know works", value: "which part, like rates.EUR, or results.1.name for the first of a list" }, gives: "data", sends: true,
+    group: "Apps", needs: ["url"], may: ["value"], hint: { url: "an address you know works and answers JSON", value: "which part, like rates.EUR, or results.1.name for the first of a list" }, gives: "data", sends: true,
     say: (s, w) => `Get the data at ${w.v(s.url)}${s.value ? ` and take ${w.q(s.value)} from it` : ""}${w.keep(s)}`,
     make: (s, b) => {
       const url = b.address(s.url);
@@ -426,6 +457,11 @@ export const KINDS: Record<string, Kind> = {
       const from = b.out({}, `${A}downloadurl`, { WFURL: url }, "Contents of URL", "data");
       return b.out(s, `${A}getvalueforkey`, { WFInput: b.attach(from.token), WFDictionaryKey: b.text(s.value) }, "Dictionary Value", "any");
     },
+  },
+  news: {
+    group: "Apps", may: ["text", "url", "amount"], hint: { text: "a topic; without one the top headlines", url: "or an RSS feed", amount: "how many; default 5" }, gives: { each: "article" }, sends: true,
+    say: (s, w) => `Get the ${s.amount === undefined || s.amount === "5" ? "5" : w.v(s.amount)} latest articles from the RSS feed ${w.v(s.url)}${w.keep(s)}`,
+    make: (s, b) => b.out(s, `${A}rss`, { WFRSSFeedURL: b.address(s.url), WFRSSItemQuantity: b.loose(s.amount ?? "5") }, "Items from RSS Feed", "article", { many: true }),
   },
   ai: {
     group: "Apps", needs: ["text"], hint: { text: "what Apple Intelligence should write, with the values it needs" }, gives: "text",
@@ -444,14 +480,14 @@ export const KINDS: Record<string, Kind> = {
     say: (s, w) => `Set the brightness to ${w.v(s.amount)} percent`,
     make: (s, b) => b.add(`${A}setbrightness`, { WFBrightness: b.percent(s.amount!) }),
   },
-  flashlight: {
-    group: "Phone", may: ["on"], one: onOff, acts: true, say: switchWords("the flashlight"),
-    make: (s, b) => b.add(`${A}flashlight`, s.on === "toggle" ? { operation: "toggle" } : { state: s.on === "off" ? 0 : 1 }),
-  },
   do_not_disturb: {
     group: "Phone", may: ["on", "until"], one: { on: ["on", "off"] }, hint: { until: "a time" }, acts: true,
     say: (s, w) => `${switchWords("Do Not Disturb")(s)}${s.until && s.on !== "off" ? ` until ${w.v(s.until)}` : ""}`,
     make: (s, b) => b.add(`${A}dnd.set`, { Enabled: s.on === "off" ? 0 : 1, ...(s.until && s.on !== "off" ? { AssertionType: "Time", Time: b.token(s.until) } : {}) }),
+  },
+  flashlight: {
+    group: "Phone", may: ["on"], one: onOff, acts: true, say: switchWords("the flashlight"),
+    make: (s, b) => b.add(`${A}flashlight`, s.on === "toggle" ? { operation: "toggle" } : { state: s.on === "off" ? 0 : 1 }),
   },
   dark_mode: {
     group: "Phone", may: ["on"], one: onOff, acts: true, say: switchWords("Dark Mode"),
@@ -601,7 +637,7 @@ export const KINDS: Record<string, Kind> = {
   end: { group: "Flow", acts: true, say: () => "End", make: (_s, b) => b.close() },
   stop: { group: "Flow", acts: true, say: () => "Stop the shortcut", make: (_s, b) => b.add(`${A}exit`, {}) },
   other: {
-    group: "Flow", needs: ["text"], hint: { text: "only for something no step here can do, in one plain sentence; then no file is made, only words to paste" }, acts: true,
+    group: "Flow", needs: ["text"], hint: { text: "only for something no step here can do; then no file is made, only words to paste" }, acts: true,
     say: (s, w) => w.q(s.text).replace(/^["“]|["”.]+$/g, ""),
     make: () => { throw new Error("no file can hold this step"); },
   },
@@ -618,6 +654,9 @@ export const KINDS: Record<string, Kind> = {
 KINDS.ask!.gives = "text";
 KINDS.choose!.gives = "any";
 
+/** Headlines that open without an account, and a search over all papers for a topic. */
+export const HEADLINES = "https://feeds.bbci.co.uk/news/rss.xml";
+export const newsAbout = (topic: string | undefined): string => (topic ? `https://news.google.com/rss/search?q=${topic.split(/(\{[^{}]+\})/).map((t) => (t.startsWith("{") ? t : encodeURIComponent(t))).join("")}` : HEADLINES);
 /** Lines, words, or a separator of its own. */
 function separator(by: string | undefined): { [key: string]: Plist } {
   if (!by || by === "lines") return { WFTextSeparator: "New Lines" };
@@ -628,10 +667,13 @@ const weatherPlace = (s: Step, b: Build): { [key: string]: Plist } => ({ WFWeath
 const travel = (type: string | undefined) => ({ walking: "Walking", transit: "Transit" }[type ?? ""] ?? "Driving");
 const clockApp = (intent: string): Plist => ({ TeamIdentifier: "0000000000", BundleIdentifier: "com.apple.mobiletimer", AppIntentIdentifier: intent, Name: "Clock" });
 const textFile = (name: string | undefined) => `${(name ?? "Log").replace(/\.txt$/i, "").replace(/[/\\:]+/g, " ").trim() || "Log"}.txt`;
+/** What goes with a message stands on a line below its words, as in shared shortcuts. */
+const withThing = (s: Step) => (s.value ? `${s.text}\n${s.value}` : s.text);
 const plainStart = (text: string | undefined) => { const t = (text ?? "").replace(/\{[^{}]*\}/g, "…").replace(/\s+/g, " ").trim(); return t.length > 40 ? `${t.slice(0, 38)}…` : t; };
 
 /** One step as the model reads it: "ask(question, type? = text|number)→", the arrow for a result save_as can name. */
-export function howWritten(name: string): string {
+export const howWritten = (name: string): string => name + written(name);
+function written(name: string): string {
   const k = KINDS[name]!;
   const field = (f: Field, optional: boolean) => {
     const values = k.one?.[f]?.length ? k.one[f]!.join("|") : k.hint?.[f];
@@ -639,23 +681,32 @@ export function howWritten(name: string): string {
     return `${f}${optional ? "?" : ""}${values ? ` = ${values}${extra}` : ""}`;
   };
   const fields = [...(k.needs ?? []).map((f) => field(f, false)), ...(k.may ?? []).map((f) => field(f, true))].join(", ");
-  return `${name}${fields ? `(${fields})` : ""}${k.gives ? "→" : ""}`;
+  return `${fields ? `(${fields})` : ""}${k.gives ? "→" : ""}`;
+}
+/** Steps in a row that take the same stand together: "share,copy(value)". */
+function together(names: string[], takes: (name: string) => string, comma: string, between: string): string {
+  const out: { names: string[]; takes: string }[] = [];
+  for (const name of names) {
+    const own = takes(name), last = out.at(-1);
+    if (last && own.startsWith("(") && last.takes === own) last.names.push(name); else out.push({ names: [name], takes: own });
+  }
+  return out.map((o) => o.names.join(comma) + o.takes).join(between);
 }
 /** Where the bare names of the fields told small models too little, or more than they need. */
 const SHORT: Record<string, string> = {
-  choose: "question,options or value", show: "text", alert: "text", notify: "text", speak: "text", math: "value", round: "value", pick_contact: "", for_each: "value",
-  timer: "amount,unit?; nothing waits for it", search_web: "text; only opens Safari", get_data: "url of JSON,value?", save_file: "value",
+  ask: "question,type? = number|date|time,value?", choose: "question,options or value", show: "text", alert: "text", notify: "text", speak: "text", math: "value", round: "value", count: "value", pick_contact: "", for_each: "value",
+  travel_time: "to", directions: "to,app?", timer: "amount,unit?; nothing waits for it", search_web: "text; only opens Safari", get_data: "url of JSON,value?", news: "text?,amount?", message: "text,to?,value? = photo or file", reminders: "to? = a list,amount?", save_file: "value", setup: "question,save_as",
 };
 /** All of them in the fewest words, for a model with a small window. */
 export function shortCatalogue(): string {
-  return Object.entries(KINDS).map(([name, k]) => {
-    const fields = SHORT[name] ?? [...(k.needs ?? []), ...(k.may ?? []).map((f) => `${f}?`)].join(",");
-    return fields ? `${name}(${fields})` : name;
-  }).join(" ");
+  return together(Object.keys(KINDS), (name) => {
+    const fields = SHORT[name] ?? [...(KINDS[name]!.needs ?? []), ...(KINDS[name]!.may ?? []).map((f) => `${f}?`)].join(",");
+    return fields && `(${fields})`;
+  }, ",", " ");
 }
 /** All of them, one line per group. */
 export function catalogue(): string {
   const groups = new Map<string, string[]>();
-  for (const [name, k] of Object.entries(KINDS)) groups.set(k.group, [...(groups.get(k.group) ?? []), howWritten(name)]);
-  return [...groups].map(([g, list]) => `${g}: ${list.join(" · ")}`).join("\n");
+  for (const [name, k] of Object.entries(KINDS)) groups.set(k.group, [...(groups.get(k.group) ?? []), name]);
+  return [...groups].map(([g, names]) => `${g}: ${together(names, written, ", ", " · ")}`).join("\n");
 }

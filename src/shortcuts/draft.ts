@@ -3,7 +3,7 @@
 // {bill}, a forgotten "end". The rest is reported with the step's number and what it takes.
 import { suggest } from "../tools/registry.ts";
 import { nameKey, onlyRef, refs, type Ref } from "./build.ts";
-import { FIELDS, KINDS, voice, type Field, type Step } from "./steps.ts";
+import { COMPARE, FIELDS, KINDS, voice, type Field, type Step } from "./steps.ts";
 
 /** One step, its number in what the model wrote, and whether something is wrong with it. */
 export interface Line { step: Step; n: number; bad?: true }
@@ -42,6 +42,7 @@ const STEPS = table(`
   calculate calculation compute formula sum calculate_expression: math
   round_number: round
   random_number random_item random_choice random_element pick_random choose_random random_from_list: random
+  generate_password random_password make_password create_password password_generator new_password random_string generate_random_string: password
   replace_text: replace
   split_text: split
   combine_text join_text combine: join
@@ -63,7 +64,8 @@ const STEPS = table(`
   add_reminder create_reminder new_reminder remind: reminder
   add_event create_event calendar_event add_calendar_event new_event: event
   get_events upcoming_events calendar_events get_calendar_events get_upcoming_events: events
-  get_reminders upcoming_reminders get_upcoming_reminders: reminders
+  get_reminders upcoming_reminders get_upcoming_reminders find_reminders reminder_list get_reminder_list: reminders
+  complete_reminders mark_reminder_complete mark_reminder_as_complete mark_reminder_completed mark_reminder_as_completed mark_reminder_done mark_as_completed mark_as_complete mark_complete mark_completed mark_as_done mark_done check_off tick_off cross_off finish_reminder set_reminder_completed complete: complete_reminder
   create_note add_note make_note new_note: note
   append_to_file log_to_file append_file add_line: log
   remember store store_value save_text save_data save_to_file write_file write_to_file keep keep_value persist: save_value
@@ -80,6 +82,7 @@ const STEPS = table(`
   web_search google: search_web
   get_web_page read_web_page get_contents_of_web_page read_page: page_text
   get_contents_of_url fetch http_request api api_request get_url: get_data
+  rss rss_feed read_rss get_rss feed get_feed read_feed news_feed get_news read_news top_news headlines get_headlines top_headlines news_headlines get_articles articles get_items_from_rss_feed: news
   apple_intelligence use_model ask_ai ask_model generate_text summarize use_ai: ai
   set_volume: volume
   set_brightness: brightness
@@ -147,16 +150,19 @@ const OTHER_FIELD = table(`
   title: question text save_as
   file folder: title value
   playlist song album: title
-  input source expression formula variable photo image picture data left first: value text options url
+  input source expression formula variable photo image picture data left first attachment attachments media video audio: value text options url
   value: text amount url to than app question until options
   options choices cases values menu items: options value text url
   list: options value to text
+  list_name reminder_list calendar_list: to title value
+  reminder reminders: value title
   kind input_type category transport travel_mode what of: type unit value
   type: to unit
   mode format: type to on
   condition operator op sign comparison compare test: is
   compare_to target against equals threshold compare_with value2 second right: than to
   recipient recipients contact person who destination place location address city target_language language phone into: to text
+  characters chars: amount value
   number count times quantity size width level percent percentage limit decimals precision: amount value to
   duration length: amount until value
   when date day due due_date time alert_time: at until value amount
@@ -173,9 +179,10 @@ const OTHER_FIELD = table(`
   on: at
   link website web_address page site href endpoint: url value text
   url: value text
-  application app_name: app
+  application app_name map_app maps_app: app
   app: value
   search old pattern look_for: find text
+  topic subject_matter category keyword keywords section: text find question
   query q: text find question
   replacement new replace_with separator delimiter: with
   default default_value default_answer placeholder suggestion: value
@@ -184,6 +191,9 @@ const OTHER_FIELD = table(`
   saveas as store_as variable_name var output result save output_name result_name assign_to id out returns: save_as
   variable: save_as value text
   description notes note: text`) as Map<string, Field[]>;
+/** Words for something that goes with a message; any other word means its text or who it is for. */
+const THINGS = /^(?:attachments?|photos?|images?|pictures?|files?|media|video|audio|input|source|data|url|link)$/;
+const TELLS_SOMEONE = new Set(["message", "email"]);
 /** Said about a step, not part of it. */
 const REMARKS = new Set(["step", "comment", "reason", "explanation", "why", "uuid", "icon", "color", "purpose", "description", "note", "notes", "id", "label", "order", "voice", "rate", "pitch", "speed", "sound", "style", "subtitle"]);
 const LENGTHS = ["seconds", "minutes", "hours", "days", "weeks", "months", "years"];
@@ -241,6 +251,9 @@ const SAME = Object.fromEntries(Object.entries({
     jpg: jpeg
     horizontal horizontally side: side_by_side
     vertical vertically stack: stacked`,
+  app: `
+    maps apple apple_map: apple_maps
+    google gmaps google_map: google_maps`,
   at: "current currently right_now: now",
 }).map(([f, t]) => [f, table(t)])) as Partial<Record<Field, Map<string, string[]>>>;
 
@@ -374,10 +387,13 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     const free = (f: Field) => takes.includes(f) && step[f] === undefined;
     const extra: string[] = [];
     for (const [f, v] of later) {
+      if (kind.do === "password" && /^(?:symbols?|signs?|numbers?|digits|letters|upper_?case|lower_?case|special\w*|include\w*|use\w*)$/.test(f) && !/^\d+$/.test(str(v))) continue; // it has them all
+      if (kind.do === "news" && /^(?:lang|language|country|locale|region|format)$/.test(f)) continue; // the phone's own
       if (LENGTHS.includes(f) && free("amount")) { put("amount", v); if (free("unit")) step.unit = f; continue; }
       if (/multiple|many/.test(f) && free("amount")) { if (v === true || v === "true") step.amount = "many"; continue; }
       if (kind.do === "random" && /^(?:min|max|minimum|maximum|from|to|low|high)/.test(f)) { const [a = "1", b = "10"] = (step.value ?? "").split("-"); step.value = /^(?:max|to|high)/.test(f) ? `${a}-${str(v)}` : `${str(v)}-${b}`; continue; }
-      const place = (OTHER_FIELD.get(f) ?? []).find((x) => free(x) && (x !== "options" || Array.isArray(v) || (typeof v === "string" && !onlyRef(v) && /[,|\n]/.test(v))));
+      // "file": "{pdf}" is the thing itself, "file": "Ideas" its name.
+      const place = /^(?:file|folder)$/.test(f) && onlyRef(str(v)) && free("value") ? "value" : (OTHER_FIELD.get(f) ?? []).find((x) => free(x) && (x !== "value" || !TELLS_SOMEONE.has(kind.do) || THINGS.test(f)) && (x !== "options" || Array.isArray(v) || (typeof v === "string" && !onlyRef(v) && /[,|\n]/.test(v))));
       if (place) put(place, v);
       else if (!REMARKS.has(f)) extra.push(f);
     }
@@ -385,8 +401,9 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     const missing = (k.needs ?? []).filter((f) => free(f) && f !== "options");
     if (missing.length === 1 && extra.length === 1) { put(missing[0]!, later.find(([f]) => f === extra[0])![1]); extra.pop(); }
     else if (missing.length === 1 && missing[0] === "title" && step.text && kind.do !== "log") { step.title = step.text; delete step.text; } // a reminder's words, called its text
+    if (TELLS_SOMEONE.has(kind.do) && step.text === undefined && step.value) { step.text = step.value; delete step.value; } // the picture is the message
     for (const f of extra) problems.about(n, kind.do, kind.do === "search_web" ? SEARCH_GIVES_NOTHING : `it has no "${f}"; it takes ${takes.length ? takes.join(", ") : "nothing"}`);
-    if (kind.do === "if") wholeCondition(step);
+    if (kind.do === "if") { wholeCondition(step); bareCondition(step); }
     const length = k.one?.unit && step.amount ? lengthOf(step.amount) : undefined;
     if (length) Object.assign(step, length);
     // Photos turned "to pdf": that is a step of its own.
@@ -395,7 +412,35 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
   };
   list(raw);
   tidyRefs(out);
+  countFromZero(out);
+  casesOfChoice(out);
   return out;
+}
+
+/** A question to choose from, and then a case for each answer: that is a menu. */
+function casesOfChoice(all: Line[]) {
+  all.forEach(({ step }, i) => {
+    if (step.do !== "choose" || !step.options?.length || all[i + 1]?.step.do !== "case") return;
+    const name = nameKey(step.save_as ?? "");
+    if (name && all.some((l) => refsOf(l.step).some((r) => r.name === name))) return;
+    step.do = "menu";
+    for (const f of ["save_as", "amount", "value"] as const) delete step[f];
+  });
+}
+
+const PATH = /(\{\s*([\p{L}][\p{L}\p{N}_ -]*?)\s*\.\s*)([^{}]+?)(\s*\})/gu;
+const HAS_ZERO = /(?:^|\.)0(?=\.|$)/;
+/** {data.items.0.title} beside {data.items.1.title}: who counts one entry from 0 counts them all so. "[1]" is always counted from 0. */
+function countFromZero(all: Line[]) {
+  const zero = new Set<string>();
+  const inBrackets = (path: string) => path.replace(/(?:^|\.)(\d+)(?=\.|$)/g, "[$1]");
+  const loads = all.map((l) => l.step).filter((s) => s.do === "get_data" && s.value);
+  for (const s of loads) if (HAS_ZERO.test(s.value!)) zero.add(s.url ?? "");
+  for (const s of loads) if (zero.has(s.url ?? "")) s.value = inBrackets(s.value!);
+  const paths = (to: (name: string, path: string) => string) => { for (const { step } of all) for (const f of FIELDS) if (f !== "options" && f !== "save_as" && step[f]) step[f] = step[f]!.replace(PATH, (_m, open: string, name: string, path: string, close: string) => open + to(nameKey(name), path) + close); };
+  const names = new Set<string>();
+  paths((name, path) => { if (HAS_ZERO.test(path)) names.add(name); return path; });
+  if (names.size) paths((name, path) => (names.has(name) ? inBrackets(path) : path));
 }
 
 /** {"do":"save_file","title":"Expenses.txt","mode":"append"}: a file that grows. Says so and takes that field out. */
@@ -421,6 +466,13 @@ function wholeCondition(step: Step) {
   step.value = m[1] ?? m[4]!;
   step.is = (m[2] ?? m[5]!).toLowerCase();
   step.than = (m[3] ?? m[6]!).replace(/^["'“]|["'”]$/g, "");
+}
+
+/** {"value":"{answer}","is":"Yes"} and {"value":"{battery}","is":"< 20"}: what it is compared with stands in the wrong field. */
+function bareCondition(step: Step) {
+  if (!step.value || !step.is || step.than !== undefined || sameValue("is", Object.keys(COMPARE), step.is)) return;
+  const m = CONDITION.exec(`${step.value} ${step.is}`);
+  if (m) { step.is = (m[2] ?? m[5]!).toLowerCase(); step.than = m[3] ?? m[6]!; } else { step.than = step.is; step.is = "is"; }
 }
 
 /** "{round({euros}, 2)}" and "{euros:.2f}": how it should look. Money gets its two decimals anyway. */
@@ -466,6 +518,11 @@ export function closeBlocks(all: Line[], problems: Problems): Line[] {
   for (const line of all) {
     const { step, n } = line;
     if (step.do === "end") { if (open.length) close(n); continue; }
+    if (step.do === "else" && open.at(-1)?.at.step.do === "menu") {
+      // "Otherwise" in a menu is the one answer that has no case yet.
+      const { at, cases } = open.at(-1)!, rest = (at.step.options ?? []).filter((o) => !cases.has(nameKey(o)));
+      if (rest.length === 1) { step.do = "case"; step.value = rest[0]!; }
+    }
     if (step.do === "case" || step.do === "else") {
       const wants = step.do === "case" ? "menu" : "if";
       if (!open.some((b) => b.at.step.do === wants)) { problems.at(line, `it belongs inside ${wants === "menu" ? "a menu" : "an if"}`); continue; }

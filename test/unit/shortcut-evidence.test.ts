@@ -17,6 +17,8 @@ const ASSUMED = [
   'getdirections WFGetDirectionsActionMode "Transit"', 'gettraveltime WFGetDirectionsActionMode "Walking"', // each seen on the other of the two
   'image.combine WFImageCombineMode "Vertically"', // seen: "Horizontally"
   "unit mph", // seen: km/h
+  // Of an article only the title was seen behind a pointer; "Get Details of Articles" was seen with Body and URL, a sort by Published Date. Author stands beside them.
+  ...["Author", "Body", "Published Date", "URL"].map((name) => `property ${name} null`),
   "1 WFMeasurement", // seen: 0, 2, 3 and 4
   // Seen: en_US for translations; en-US, en-GB, de-DE, fr-FR, it-IT, es-MX, pt-PT, ja-JP, ko-KR and ar-001 for voices.
   ...["ar_AE", "de_DE", "es_ES", "fr_FR", "hi_IN", "id_ID", "it_IT", "ja_JP", "ko_KR", "nl_NL", "pl_PL", "pt_BR", "ru_RU", "th_TH", "tr_TR", "uk_UA", "vi_VN", "zh_CN"].map((l) => `text.translate WFSelectedLanguage "${l}"`),

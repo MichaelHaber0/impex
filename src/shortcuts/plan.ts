@@ -8,9 +8,9 @@ import { phoneClock } from "../iphone/jobs.ts";
 import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, yearlyDay, type Action, type Question, type Ref } from "./build.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
-import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
+import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, MAP_APPS, howWritten, languageCode, newsAbout, voice, type Field, type Kind, type Step } from "./steps.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, startInSteps, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, askedDates, dateSums, emptyBranches, gives, howToGet, keptByName, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, phoneLists, randomOnes, remindNow, sameDays, sameHours, samePlace, searches, shared, stopIfNothing, timers, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
+import { RESULT, askedDates, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, ownScreenshot, passwords, phoneLists, randomOnes, remindNow, sameDays, sameHours, samePerson, samePlace, searches, shared, stopIfNothing, timers, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -48,9 +48,12 @@ export function readPlan(draft: Draft): Plan {
   if (place) problems.add(place);
   sameDays(start, says, changes);
   sameHours(start, lines, says, changes);
+  ownScreenshot(lines, start, says, changes);
   const about = `${typeof draft.name === "string" ? draft.name : ""}\n${says}`;
   phoneLists(lines, changes, problems);
   lines = searches(lines, changes, problems);
+  feeds(lines, changes);
+  passwords(lines, changes);
   wording(lines, problems);
 
   /** A name nothing has yet: "end", then "end 2". */
@@ -61,6 +64,7 @@ export function readPlan(draft: Draft): Plan {
   lines = keptByName(lines, about, fresh, changes);
   lines = randomOnes(lines, fresh, changes, problems);
   lines = shared(lines, start, says, changes, problems);
+  lines = samePerson(lines, says, changes);
   namedPerson(lines, says);
   recipients(lines, changes, problems);
   dateSums(lines, changes, problems);
@@ -68,6 +72,7 @@ export function readPlan(draft: Draft): Plan {
   notHere(lines);
   askedDates(lines);
   lines = remindNow(lines, runsByItself(start), says, changes);
+  mapApp(lines, about);
   lines = wayBack(lines, fresh);
   nextEvents(lines, about);
   travelTimes(lines);
@@ -94,6 +99,8 @@ export function readPlan(draft: Draft): Plan {
   if (used.has("ai")) limits.add("It uses Apple Intelligence, so it needs an iPhone 15 Pro or newer with Apple Intelligence turned on.");
   if (lines.some((l) => l.step.do === "if" && onlyRef(l.step.value)?.detail === "condition")) limits.add("It compares the weather's name in words, which works on an iPhone set to English.");
   for (const { step } of lines) if (step.do === "music" && step.title) limits.add(`The playlist${refs(step.title).length ? "" : ` "${step.title}"`} has to be in your Apple Music library under exactly that name.`);
+
+  for (const { step } of lines) if (step.do === "directions" && step.app && step.app !== "apple_maps") limits.add(`It opens the ${MAP_APPS[step.app] ?? "map"} app, so that has to be on your iPhone.`);
 
   const b = new Build({ variables: needVariables(lines), input: sharedSort(start.what) });
   if ("description" in description) b.add("is.workflow.actions.comment", { WFCommentActionText: description.description });
@@ -169,9 +176,11 @@ function values(line: Line, fresh: Fresh, problems: Problems): Line[] {
   if (step.do === "menu" && step.options && (new Set(step.options.map(nameKey)).size !== step.options.length || step.options.some((o) => refs(o).length))) wrong("each option is a different plain word or two; for options that come from a value use choose");
   if (step.do === "translate" && step.to && !languageCode(step.to)) wrong(`Apple translates into ${LANGUAGE_NAMES.join(", ")}. For another language use ai with "Translate this into ${step.to.slice(0, 20)}: {text}"`);
   if (step.do === "speak" && step.to && !voice(step.to)) delete step.to;
+  if (step.do === "password") step.amount ??= "16";
+  if (step.do === "news") { step.url ??= newsAbout(step.text); delete step.text; }
   if (step.url && !refs(step.url).length && !/^[a-z][a-z0-9+.-]*:/i.test(step.url)) step.url = `https://${step.url}`;
   if (step.do === "get_data" && step.value) step.value = dataPath(step.value);
-  if ((step.do === "get_data" || step.do === "page_text") && step.url && !/^(?:https?:\/\/|\{)/i.test(step.url)) wrong("url must be a web address that begins with https://");
+  if (["get_data", "page_text", "news"].includes(step.do) && step.url && !/^(?:https?:\/\/|\{)/i.test(step.url)) wrong("url must be a web address that begins with https://");
   amount(step, k, wrong);
   return [...times(step, n, fresh, wrong), line];
 }
@@ -190,6 +199,7 @@ function amount(step: Step, k: Kind, wrong: (text: string) => void) {
   const plain = value.startsWith("{") ? undefined : Number(value.replace(/,(?=\d{3}(?:\D|$))/g, "").replace(",", "."));
   const unit = word.toLowerCase();
   if (step.do === "resize_photo") { if (unit === "%" || unit === "percent") step.amount = `${value}%`; return; }
+  if (step.do === "password") { if (plain !== undefined && (plain < 8 || plain > 64 || plain % 1)) wrong(`amount is ${value}; a password has 8 to 64 characters`); return; }
   if (step.do === "volume" || step.do === "brightness") { if (plain !== undefined && (plain < 0 || plain > 100)) wrong(`amount is ${value}; it is a percentage from 0 to 100`); return; }
   if (!unit) return;
   if (k.one?.unit) { const u = sameUnit(unit, k.one.unit); if (u) step.unit = u; else wrong(`unit is "${word}"; it can be ${k.one.unit.join(", ")}`); return; }
@@ -293,7 +303,7 @@ function entries(lines: Line[], fresh: Fresh) {
   const split = (path = "") => /^(\d+)(?:\.(.+))?$/.exec(path) ?? [];
   for (let i = 0; i < lines.length; i++) {
     const { step, n } = lines[i]!;
-    if (step.do !== "get_data" || !step.save_as) continue;
+    if (!["get_data", "news"].includes(step.do) || !step.save_as) continue;
     const own = step.save_as;
     const again = lines.findIndex((l, j) => j > i && nameKey(l.step.save_as ?? "") === nameKey(own));
     const later = lines.slice(i + 1, again < 0 ? undefined : again + 1);

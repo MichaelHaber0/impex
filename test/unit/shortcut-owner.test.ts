@@ -191,7 +191,7 @@ test("a model with a small window gets every step in a short form that fits, and
     // What the adapter of such a model sends (the scripted model shows the request before that).
     const sent = fitToBudget(req.system, req.messages, req.tools, room ?? Infinity);
     const { description } = specOf(sent);
-    for (const step of Object.keys(KINDS)) assert.match(description, new RegExp(`(?:^|[ :])${step}(?:[(→ ,.\n]|$)`, "m"), `${step} at ${room}`);
+    for (const step of Object.keys(KINDS)) assert.match(description, new RegExp(`(?:^|[ ,:])${step}(?:[(→ ,.\n]|$)`, "m"), `${step} at ${room}`);
     if (room) assert.ok(sent.chars <= room - 1_200, `${sent.chars} characters for a model that takes ${room}`); // room left for its next steps
     const example = JSON.parse(/^Example: (.+)$/m.exec(description)![1]!) as Draft;
     const plan = readPlan(example);

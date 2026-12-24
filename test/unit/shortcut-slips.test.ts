@@ -379,7 +379,7 @@ test("whatever the guides show is taken exactly as it stands there", () => {
     const either = /^(\w+)\|(\w+) (.+)$/.exec(filled); // "arrive|leave <place>"
     for (const one of filled.startsWith("share ") ? filled.slice(6).split("|").map((k) => `share ${k}`) : either ? [`${either[1]} ${either[3]}`, `${either[2]} ${either[3]}`] : [filled]) {
       const start = readStart(one);
-      assert.equal(typeof start === "string" ? start : start.when, /^(?:weekdays|every day) /.test(one) ? "time" : one.split(" ")[0], one);
+      assert.equal(typeof start === "string" ? start : start.when, /^(?:weekdays|every) /.test(one) ? "time" : one.split(" ")[0], one);
     }
   }
 });

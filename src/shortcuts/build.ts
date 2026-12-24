@@ -18,6 +18,8 @@ const A = "is.workflow.actions.";
 const REF = /\{\s*([\p{L}][\p{L}\p{N}_ -]{0,40}?)\s*(?:(?:\.\s*|(?=\[))([\p{L}\p{N}_ .$'"[\]-]{1,80}?)\s*)?\}/gu;
 const PLACEHOLDER = "\ufffc"; // Apple's mark for "a value goes here"
 
+const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"; // without I, O, l, 0 and 1
+
 /** Names are compared without case and with spaces and underscores alike. */
 export const nameKey = (name: string): string => name.trim().toLowerCase().replace(/[\s_-]+/g, " ");
 export const label = (name: string): string => nameKey(name).replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase()).replace(/\b(?:Pdf|Qr|Url|Eta|Id|Ai)\b/g, (w) => w.toUpperCase());
@@ -83,6 +85,7 @@ const PARTS: Partial<Record<Sort, Record<string, Part>>> = {
   place: { city: text("City", "city"), street: text("Street", "street"), state: text("State", "state"), zip: text("ZIP Code", "postalCode"), country: text("Country", "country"), name: text("Name", "WFItemName"), latitude: { name: "Latitude", sort: "number" }, longitude: { name: "Longitude", sort: "number" } },
   contact: { name: text("Name", "WFItemName"), first_name: text("First Name", 0), last_name: text("Last Name", 1), company: text("Company", 10), phone: text("Phone Numbers", 3) },
   photo: { width: { name: "Width", sort: "number" }, height: { name: "Height", sort: "number" }, date: date("Date Taken", AS.day), name: text("Name", "WFItemName"), type: text("File Extension") },
+  article: { title: text("Title"), link: { name: "URL", sort: "link" }, summary: text("Body"), author: text("Author"), date: date("Published Date", AS.both) },
   file: { name: text("Name", "WFItemName"), size: text("File Size"), type: text("File Extension"), created: date("Creation Date", AS.day), changed: date("Last Modified Date", AS.day) },
 };
 /** Parts of a date. Those with a pattern can be compared: they are written out in English on every phone. */
@@ -96,13 +99,14 @@ const OTHER_WORDS: Record<string, string> = {
   temp: "temperature", chance_of_rain: "rain_chance", precipitation: "rain_chance", precipitation_chance: "rain_chance", conditions: "condition", description: "condition", summary: "title", location: "place", name: "title", start_time: "start", end_time: "end",
   due_date: "due", address: "street", town: "city", zip_code: "zip", uv_index: "uv", wind_speed: "wind", day_of_week: "weekday", day_name: "weekday",
 };
+const NEWS_WORDS: Record<string, string> = { headline: "title", url: "link", guid: "link", description: "summary", body: "summary", content: "summary", text: "summary", creator: "author", source: "author", published: "date", pubdate: "date", pub_date: "date", published_at: "date", published_date: "date", time: "date" };
 /** The details a sort of value has, for the message that corrects a wrong one. */
 export const detailsOf = (sort: Sort): string[] => Object.keys(sort === "date" ? DATE_PARTS : PARTS[sort] ?? {});
 /** The detail as this list knows it; undefined when the value has no such detail. */
 export function detailKey(sort: Sort, detail: string): string | undefined {
   const all = detailsOf(sort);
   const k = nameKey(detail).replace(/ /g, "_");
-  return [k, OTHER_WORDS[k]].find((x) => x && all.includes(x)) ?? Object.entries(PARTS[sort] ?? {}).find(([, part]) => nameKey(part.name).replace(/ /g, "_") === k)?.[0];
+  return [k, sort === "article" ? NEWS_WORDS[k] : undefined, OTHER_WORDS[k]].find((x) => x && all.includes(x)) ?? Object.entries(PARTS[sort] ?? {}).find(([, part]) => nameKey(part.name).replace(/ /g, "_") === k)?.[0];
 }
 /** What `{x.detail}` is. A key of fetched data can be anything. */
 export function sortOfDetail(sort: Sort, detail: string): Sort | "measure" {
@@ -110,6 +114,8 @@ export function sortOfDetail(sort: Sort, detail: string): Sort | "measure" {
   return !key ? "any" : sort === "date" ? DATE_PARTS[key]!.sort : PARTS[sort]![key]!.sort;
 }
 
+/** An article in a sentence is its headline; whole, it is the page behind it. */
+const HEADLINE: Keyed = { Type: "WFPropertyVariableAggrandizement", PropertyName: "Title" };
 const attached = (token: Keyed): Keyed => ({ Value: token, WFSerializationType: "WFTextTokenAttachment" });
 const tokenOf = (p: Keyed): Keyed => p.Value as Keyed;
 const withMore = (token: Keyed, ...more: Keyed[]): Keyed => ({ ...token, Aggrandizements: [...((token.Aggrandizements as Keyed[] | undefined) ?? []), ...more] });
@@ -232,6 +238,7 @@ export class Build {
     if (part?.as === "degrees") return { token: this.shape(r, () => this.round(attached(this.point(r)))), ...(/^\s*(?:°|º|degrees)/i.test(after) ? {} : { sign: "°" }) };
     if (part?.as === "minutes") return { token: tokenOf(this.inMinutes(r)) };
     if (part?.as === "percent") return { token: tokenOf(this.asPercent(r)), ...(/^\s*(?:%|percent)/i.test(after) ? {} : { sign: "%" }) };
+    if (!r.detail && source.sort === "article") return { token: withMore(source.token, HEADLINE) };
     if (!r.detail && source.sort === "date" && !source.many) return { token: withMore(source.token, source.show ?? AS.both) };
     if (!r.detail && source.sort === "number" && (/[$€£¥₹₪₩₺]\s?$/.test(before) || /^\s?(?:[$€£¥₹₪₩₺]|(?:USD|EUR|GBP|ILS|JPY|CHF|CAD|AUD)\b)/.test(after))) {
       return { token: this.shape(r, () => attached(this.out({}, `${A}format.number`, { WFNumber: attached(source.token), WFNumberFormatDecimalPlaces: 2 }, "Formatted Number", "text").token)) };
@@ -270,7 +277,7 @@ export class Build {
       out += input.slice(from, r.at);
       from = r.at + r.length;
       const encoded = inAddress ? this.encoded(r, input.slice(0, r.at)) : undefined;
-      const { token, sign }: { token: Keyed; sign?: string } = encoded ? { token: encoded } : whole && !forPeople ? { token: this.point(r) } : this.pointInText(r, input.slice(0, r.at), input.slice(from));
+      const { token, sign }: { token: Keyed; sign?: string } = encoded ? { token: encoded } : whole && !forPeople && this.find(r.name)?.sort !== "article" ? { token: this.point(r) } : this.pointInText(r, input.slice(0, r.at), input.slice(from));
       at[`{${out.length}, 1}`] = token;
       out += PLACEHOLDER + (sign ?? "");
     }
@@ -293,6 +300,8 @@ export class Build {
     if (isNumber(value)) return this.number(plain(value!));
     return attached(this.out({}, `${A}gettext`, { WFTextActionText: this.text(value) }, "Text", "text").token);
   }
+  /** The same for words: of an article its headline. */
+  inWords(value: string | undefined): Keyed { const from = this.sourceOf(value); return from?.sort === "article" ? attached(withMore(from.token, HEADLINE)) : this.whole(value); }
   private number(value: Plist): Keyed { return attached(this.out({}, `${A}number`, { WFNumberActionNumber: value }, "Number", "number").token); }
   private round(value: Keyed, to: number = 0, s: Named = {}): Keyed { return attached(this.out(s, `${A}round`, { WFInput: value, WFRoundTo: DECIMALS[to]!, WFRoundMode: "Normal" }, "Rounded Number", "number").token); }
   /** The hour or the weekday of a date, to compare or count with: in English on every phone. */
@@ -403,8 +412,24 @@ export class Build {
   }
   middle(id: string, params: Keyed) { this.shaped.splice(-1, 1, new Map(this.shaped.at(-2))); this.add(id, { ...params, GroupingIdentifier: this.blocks.at(-1)!.group, WFControlFlowMode: 1 }); }
   close() { this.shaped.pop(); const b = this.blocks.pop()!; this.add(b.id, { GroupingIdentifier: b.group, WFControlFlowMode: 2, UUID: this.uuid() }); }
-  /** Ends an If whose branches each gave a value, under one name for both. */
-  closeAs(s: Named, sort: Sort, more: Pick<Source, "digits"> = {}) { this.shaped.pop(); const b = this.blocks.pop()!; this.out(s, b.id, { GroupingIdentifier: b.group, WFControlFlowMode: 2 }, "If Result", sort, more); }
+  /** Ends an If whose branches each gave a value, under one name for both; or a loop, with what each round gave. */
+  closeAs(s: Named, sort: Sort, more: Pick<Source, "digits" | "many"> = {}): Source { this.shaped.pop(); const b = this.blocks.pop()!; return this.out(s, b.id, { GroupingIdentifier: b.group, WFControlFlowMode: 2 }, b.kind === "if" ? "If Result" : "Repeat Results", sort, more); }
+
+  /** Letters and digits nobody mistakes for others, one by one; then a digit and a sign, because many sites ask for both. */
+  password(s: Step) {
+    const size = s.amount ?? "16";
+    const from = attached(this.out({}, `${A}gettext`, { WFTextActionText: LETTERS }, "Text", "text").token);
+    const all = attached(this.out({}, `${A}text.split`, { text: from, WFTextSeparator: "Every Character" }, "Split Text", "text", { many: true }).token);
+    this.open("loop", `${A}repeat.count`, { WFRepeatCount: this.isRef(size) ? attached(this.calculate(this.whole(size), "-", "2").token) : Number(size) - 2 });
+    this.out({}, `${A}getitemfromlist`, { WFInput: all, WFItemSpecifier: "Random Item" }, "Item from List", "text");
+    const each = this.closeAs({}, "text", { many: true });
+    const parts = [
+      this.out({}, `${A}text.combine`, { text: attached(each.token), WFTextSeparator: "Custom" }, "Combined Text", "text"),
+      this.out({}, `${A}number.random`, { WFRandomNumberMinimum: "2", WFRandomNumberMaximum: "9" }, "Random Number", "number"),
+      this.out({}, `${A}getitemfromlist`, { WFInput: this.list([..."!#%*+-=?@"]), WFItemSpecifier: "Random Item" }, "Item from List", "text"),
+    ];
+    this.out(s, `${A}gettext`, { WFTextActionText: { Value: { string: PLACEHOLDER.repeat(3), attachmentsByRange: Object.fromEntries(parts.map((p, i) => [`{${i}, 1}`, p.token])) }, WFSerializationType: "WFTextTokenString" } }, "Text", "text");
+  }
 
   /** If. Numbers are compared as numbers, a temperature or a speed with its unit, everything else as text. */
   when(s: Step) {

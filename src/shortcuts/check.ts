@@ -5,7 +5,7 @@ import { suggest } from "../tools/registry.ts";
 import { fetchPublicFollowing, isBlockedHost, readCapped } from "../tools/builtin/fetch-url.ts";
 import { nameKey, onlyRef, refs, type Ref } from "./build.ts";
 import { OPENS, refsOf } from "./draft.ts";
-import type { Step } from "./steps.ts";
+import { HEADLINES, type Step } from "./steps.ts";
 
 export interface Checked {
   /** What must be put right before the shortcut is made. */
@@ -161,6 +161,9 @@ async function dataAt(res: Response): Promise<unknown> {
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
 }
 
+/** A news feed says so in its first lines. */
+const isFeed = (text: string) => /<(?:rss|feed|rdf:RDF)[\s>]/i.test(text.slice(0, 3_000));
+
 // ---- Asking ----
 const KEY_WORDS = /\b(?:api|access|app|auth|subscription)[ _-]?(?:key|id|token)|unauthori[sz]ed|authenticat|\bcredentials?\b|invalid[ _]key/i;
 const NEEDS_KEY = "it needs a key, so it would not work on the phone. Use another address you know answers without one";
@@ -175,7 +178,7 @@ async function ask(load: Load, { address, sure }: Filled, fetch: typeof globalTh
   if (!res.ok) return sure ? { problems: [`it answered ${res.status}, so there is nothing to load there. Use another address you know works`] } : { untried: `it answered ${res.status}${said}` };
   if (cut) return { untried: "its answer is very long" };
   let answer: unknown;
-  try { answer = JSON.parse(text); } catch { return { problems: ["its answer is not JSON. For the words of a page use page_text; for data use another address you know answers JSON"] }; }
+  try { answer = JSON.parse(text); } catch { return { problems: [isFeed(text) ? `it is a news feed, no JSON. Read it with ${JSON.stringify({ do: "news", url: load.step.url, ...(load.step.save_as ? { save_as: load.step.save_as } : {}) })}` : "its answer is not JSON. For the words of a page use page_text; for data use another address you know answers JSON"] }; }
   const wrong = [...new Set(load.wants.flatMap((w) => unfit(answer, w) ?? []))];
   if (!wrong.length) return "fine";
   // An error dressed as an answer: {"success": false, "error": {"type": "missing_access_key"}}.
@@ -190,8 +193,8 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
   const add = (list: string[], text: string) => { if (!list.includes(text)) list.push(text); };
   const loads = loadsOf(steps);
   const pages = steps.flatMap((step, i) => {
-    if ((step.do !== "page_text" && step.do !== "open_link") || !/^https?:/i.test(step.url!)) return [];
-    const real = refs(step.url).length ? (step.do === "page_text" ? filled(step.url!, steps.slice(0, i), o.now) : undefined) : { address: step.url!, sure: true };
+    if (!["page_text", "open_link", "news"].includes(step.do) || step.url === HEADLINES || !/^https?:/i.test(step.url!)) return [];
+    const real = refs(step.url).length ? (step.do !== "open_link" ? filled(step.url!, steps.slice(0, i), o.now) : undefined) : { address: step.url!, sure: true };
     return real ? [{ step, url: step.url!, ...real }] : [];
   });
   const failed = (url: string, err: unknown, page?: boolean) => {
@@ -199,6 +202,15 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
     const text = String((err as Error)?.message ?? err);
     if (signal.aborted || (err as Error)?.name === "TimeoutError" || /Only https pages/.test(text)) { if (!page) add(out.untried, `${url} (${signal.aborted || !/Only https/.test(text) ? "no answer in time" : "it has no https"})`); }
     else add(out.problems, `${url} could not be reached. Use another address you know works`);
+  };
+  const isNews = async (page: URL, url: string, sure: boolean) => {
+    try {
+      const { res } = await fetchPublicFollowing(page, { fetch: o.fetch, signal, headers: { accept: "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5" } });
+      const { text } = await readCapped(res, MAX_ANSWER);
+      if (res.ok && isFeed(text)) return;
+      if (!sure || res.status === 429 || res.status >= 500 || res.status === 403) add(out.untried, `${url} (it answered ${res.status} just now)`);
+      else add(out.problems, `${url} is no news feed. Leave url out for the top headlines, or write a topic in text`);
+    } catch (err) { failed(url, err); }
   };
   await Promise.all([
     ...loads.map(async (load, i) => {
@@ -218,6 +230,7 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
     ...pages.slice(0, MOST).map(async ({ step, url, address, sure }) => {
       const page = URL.parse(address);
       if (!page || isBlockedHost(page.hostname) || o.may?.(address) === false) return;
+      if (step.do === "news") return isNews(page, url, sure);
       try {
         const { res } = await fetchPublicFollowing(page, { fetch: o.fetch, signal });
         const data = step.do === "page_text" ? await dataAt(res) : void (await res.body?.cancel().catch(() => {}));
@@ -234,4 +247,4 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
 }
 
 /** The sites a shortcut loads something from, for the person: the phone asks before the first time. */
-export const hostsOf = (steps: readonly Step[]): string[] => [...new Set(steps.flatMap((s) => ((s.do === "get_data" || s.do === "page_text") && /^https?:\/\/([^/?#{}:]+)(?=[/?#:]|$)/i.exec(s.url ?? "")?.[1]?.toLowerCase().replace(/^www\./, "")) || []))];
+export const hostsOf = (steps: readonly Step[]): string[] => [...new Set(steps.flatMap((s) => ((s.do === "get_data" || s.do === "page_text" || s.do === "news") && /^https?:\/\/([^/?#{}:]+)(?=[/?#:]|$)/i.exec(s.url ?? "")?.[1]?.toLowerCase().replace(/^www\./, "")) || []))];

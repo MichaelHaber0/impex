@@ -105,6 +105,12 @@ export const DRAFTS: Draft[] = [
   D("Search for This", "Searches the web for what you share.", [{ do: "text", text: "{input} review", save_as: "query" }, { do: "search_web", text: "{query}" }], { when: "share", what: "text" }),
   D("Countdown", "Counts down from three and stops when you say so.", [{ do: "repeat", amount: "3" }, { do: "math", value: "4 - {index}", save_as: "left" }, { do: "speak", text: "{left}" }, { do: "end" }, { do: "screenshot", save_as: "shot" }, { do: "if", value: "{shot}", is: "empty" }, { do: "stop" }, { do: "end" }, { do: "save_photo", value: "{shot}" }]),
   D("Round It", "Rounds a number to one decimal and works out its tenth.", [{ do: "ask", question: "Which number?", type: "number", save_as: "number" }, { do: "round", value: "{number}", amount: "1", save_as: "short" }, { do: "math", value: "{number} / 10", amount: "3", save_as: "tenth" }, { do: "show", text: "{short}, a tenth is {tenth}" }]),
+  D("Morning Headlines", "Reads you the top headlines and opens the one you pick.", [{ do: "news", amount: "3", save_as: "news" }, { do: "for_each", value: "{news}" }, { do: "speak", text: "{item.title}" }, { do: "end" }, { do: "choose", question: "Open one?", value: "{news}", save_as: "story" }, { do: "open_link", url: "{story.link}" }]),
+  D("Grocery Check", "Shows your grocery list and ticks off what you bought.", [{ do: "reminders", to: "Groceries", save_as: "todo" }, { do: "choose", question: "What did you buy?", value: "{todo}", amount: "many", save_as: "bought" }, { do: "complete_reminder", value: "{bought}" }]),
+  D("New Password", "Makes a strong random password and copies it.", [{ do: "password", amount: "20", save_as: "secret" }, { do: "copy", value: "{secret}" }, { do: "notify", text: "Copied a new password" }]),
+  D("Photo to Mom", "Takes a photo and sends it to Mom.", [{ do: "take_photo", save_as: "photo" }, { do: "message", to: "Mom", text: "Look at this", value: "{photo}" }]),
+  D("Drive to Work", "Opens the way to work in Google Maps.", [{ do: "directions", to: "work", app: "google_maps" }]),
+  D("Water Break", "Reminds you to drink every 2 hours.", [{ do: "notify", title: "Water", text: "Time for a glass of water" }], "every 2 hours from 08:00 to 20:00"),
 ];
 
 /** One draft per start, so each form of an automation is built once. */

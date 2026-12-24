@@ -2,8 +2,8 @@
 // file went out, and on the phone it did something else than the person had asked for: "about {address} minutes" to his wife,
 // Do Not Disturb that ended in the second it began, a day of the week minus today. What can only be meant one way is put
 // right, and `changes` says so; the rest goes back with the way to do it.
-import { detailKey, nameKey, onlyRef, refs, sortOfDetail, SPECIAL, type Ref } from "./build.ts";
-import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, stepFor, type Line, type Problems } from "./draft.ts";
+import { dataPath, detailKey, nameKey, onlyRef, refs, sortOfDetail, SPECIAL, type Ref } from "./build.ts";
+import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, sameValue, stepFor, type Line, type Problems } from "./draft.ts";
 import { isEnglish } from "./names.ts";
 import { DAYS, everyIn, everySaid, onlyIn, partOfDay, runsByItself, timesIn, type Start } from "./starts.ts";
 import { FIELDS, KINDS, type Field, type Sort, type Step } from "./steps.ts";
@@ -14,7 +14,7 @@ export const gives = (step: Step): boolean => !!KINDS[step.do]!.gives || step.do
 /** What a result is called when the plan gives it no name. */
 export const RESULT: Record<string, string> = {
   ask: "answer", choose: "choice", dictate: "words", take_photo: "photo", pick_photo: "photo", last_photo: "photo", resize_photo: "picture", convert_photo: "picture", combine_photos: "picture", remove_background: "picture", screenshot: "screenshot",
-  weather: "weather", location: "place", make_pdf: "pdf", qr_code: "code", scan_code: "code", translate: "translation", record: "recording", pick_file: "file", battery: "battery", photo_text: "words", pdf_text: "words", page_text: "page", get_data: "data", pick_contact: "person",
+  weather: "weather", location: "place", make_pdf: "pdf", qr_code: "code", scan_code: "code", translate: "translation", record: "recording", pick_file: "file", battery: "battery", photo_text: "words", pdf_text: "words", page_text: "page", get_data: "data", news: "news", pick_contact: "person",
 };
 
 // ---- Names nobody gave ----
@@ -28,7 +28,7 @@ const CALLED: Record<string, RegExp> = {
   location: /place|address|city|town|here|where|spot|position|street|country/, battery: /level|charge|percent|power/,
   weather: /forecast|today|condition|temp|rain|outside/, forecast: /weather|day|tomorrow|week|rain/,
   events: /meeting|calendar|agenda|schedule|appointment|next|today|day|plan/, reminders: /to ?do|task|list|due|open/, pick_contact: /contact|name|\bwho\b|friend|recipient|someone|people/,
-  record: /audio|voice|memo|note|sound|file/, make_pdf: FILE, pick_file: FILE, rename: FILE, resize_photo: PHOTO, convert_photo: PHOTO, combine_photos: PHOTO, remove_background: PHOTO, take_photo: PHOTO, pick_photo: PHOTO, last_photo: PHOTO, screenshot: PHOTO, qr_code: PHOTO,
+  news: /headline|article|stor(?:y|ies)|feed|rss|top/, record: /audio|voice|memo|note|sound|file/, make_pdf: FILE, pick_file: FILE, rename: FILE, resize_photo: PHOTO, convert_photo: PHOTO, combine_photos: PHOTO, remove_background: PHOTO, take_photo: PHOTO, pick_photo: PHOTO, last_photo: PHOTO, screenshot: PHOTO, qr_code: PHOTO,
 };
 const ANY_NAME = /^(?:results?|outputs?|values?|data|it|answers?|info|information|details?|response)$/;
 const wordsOf = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
@@ -62,6 +62,37 @@ export function howToGet(name: string): string {
   const kind = stepNamed(name);
   const needs = kind ? KINDS[kind]!.needs ?? [] : [];
   return !kind ? "" : needs.every((f) => NEEDED[f]) ? `: put ${JSON.stringify({ do: kind, ...Object.fromEntries(needs.map((f) => [f, NEEDED[f]])), save_as: name.replace(/ /g, "_") })} before it` : `: put a ${kind} step with "save_as":"${name.replace(/ /g, "_")}" before it`;
+}
+
+// ---- News ----
+/** An address of a news feed. A service that makes JSON of one is data, as before. */
+const FEED = /(?:^|[/.?=&_-])(?:rss|atom|feeds?)(?:[/.?=&_\d-]|$)|\.(?:rss|atom|rdf)\b/i;
+const isFeed = (url = "") => { const bare = url.replace(/^[a-z]+:\/\//i, "/").replace(/\{[^{}]*\}/g, "x"); return FEED.test(bare) && !/json|\/api[./]/i.test(bare); };
+const BOXES = new Set(["rss", "channel", "feed", "items", "item", "entries", "entry", "articles", "article", "stories", "results", "data", "news"]);
+/** "rss.channel.item.1.title" is the first article's title; what is around the articles has no name here. */
+function inFeed(path: string | undefined): { nth?: string; part?: string } {
+  const own = path ? dataPath(path).split(".").filter((w) => w && !BOXES.has(w.toLowerCase())) : [];
+  const nth = own.find((w) => /^\d+$/.test(w)), part = own.find((w) => !/^\d+$/.test(w));
+  return { ...(nth ? { nth } : {}), ...(part ? { part } : {}) };
+}
+/** "Get the data" at a news feed gives nothing on the phone: a feed is no JSON. The news step reads it. */
+export function feeds(lines: Line[], changes: Set<string>) {
+  lines.forEach(({ step }, i) => {
+    if ((step.do !== "get_data" && step.do !== "page_text") || !isFeed(step.url)) return;
+    const all = inFeed(step.value), own = nameKey(step.save_as ?? "");
+    step.do = "news";
+    delete step.value;
+    changes.add("that address is a news feed, so the news step reads it");
+    if (!own) return;
+    let most = 5;
+    for (const l of lines.slice(i + 1)) renameRefs(l.step, (r) => {
+      if (r.name !== own) return undefined;
+      const one = inFeed(r.detail), nth = one.nth ?? all.nth, part = one.part ?? (all.part && detailKey("article", all.part) !== "title" ? all.part : undefined);
+      most = Math.max(most, Number(nth ?? 0));
+      return [step.save_as!, ...(nth ? [nth] : []), ...(part ? [part] : [])].join(".");
+    });
+    if (most > 5) step.amount ??= String(Math.min(most, 50));
+  });
 }
 
 // ---- What was shared ----
@@ -351,9 +382,20 @@ export function askedDates(lines: Line[]) {
 const HAS: [RegExp, string][] = [
   [/\b(?:contacts?|friends?|people|address book)$/i, "pick_contact"], [/\b(?:photos?|pictures?|images?|camera roll|photo library)$/i, "pick_photo"], [/\b(?:events?|calendar|appointments?|meetings?)$/i, "events"], [/\b(?:reminders?|to-?dos?)$/i, "reminders"], [/\b(?:files?|documents?)$/i, "pick_file"],
 ];
+/** {"do":"find","type":"reminders","value":"Groceries"}: find looks into a text; what the phone keeps has steps of its own. */
+function lookedFor(step: Step, type: string) {
+  const kind = HAS.find(([words]) => words.test(type.trim()))?.[1];
+  if (!kind) return;
+  const where = step.value ?? "";
+  step.do = kind;
+  for (const f of ["type", "value"] as const) delete step[f];
+  if (kind === "reminders" && where && !/^(?:all|my|the|open|today|incomplete|not completed|uncompleted|\s)*(?:reminders?|today|open|incomplete)$/i.test(where)) step.to = where.replace(/^(?:my |the )?(.+?) (?:list|reminders)$/i, "$1");
+  if (kind === "events") step.at = /tomorrow/i.test(where) ? "tomorrow" : /today/i.test(where) ? "today" : "any";
+}
 /** {"do":"list","options":"contacts"} made a list with one word in it, and the shortcut called "contacts". */
 export function phoneLists(lines: Line[], changes: Set<string>, problems: Problems) {
   for (const line of lines) {
+    if (line.step.do === "find" && line.step.type) lookedFor(line.step, line.step.type.replace(/\(s\)/gi, "s"));
     const { step } = line, one = step.options?.length === 1 ? step.options[0]! : undefined;
     if (!one || refs(one).length || (step.do !== "list" && step.do !== "choose")) continue;
     const kind = one.split(/\s+/).length <= 4 ? HAS.find(([words]) => words.test(one.trim()))?.[1] : undefined;
@@ -395,7 +437,31 @@ export function keptByName(lines: Line[], about: string, fresh: Fresh, changes: 
 }
 const fileKey = (title: string | undefined) => nameKey((title ?? "").replace(/\.(?:txt|json|text)$/i, ""));
 
+// ---- Passwords ----
+/** Apple Intelligence makes up what looks random, on a few new iPhones; the phone's own chance is random on every one. */
+export function passwords(lines: Line[], changes: Set<string>) {
+  for (const { step } of lines) {
+    if (step.do !== "ai" || refs(step.text).length || !/\bpass(?:word|code)s?\b/i.test(step.text ?? "") || !/\b(?:random|strong|secure|generate|create|make|new)\b/i.test(step.text!)) continue;
+    const size = /(\d{1,2})[\s-]*(?:characters?|chars?|letters?|digits?|signs?|symbols?|long)\b/i.exec(step.text!)?.[1];
+    delete step.text;
+    Object.assign(step, { do: "password", ...(size ? { amount: size } : {}) });
+    changes.add("the password is drawn at random by the phone itself, without Apple Intelligence");
+  }
+}
+
 // ---- The way back ----
+const SAYS_APP: [RegExp, string][] = [[/\bgoogle ?maps\b/i, "google_maps"], [/\bwaze\b/i, "waze"]];
+/** "Opens Google Maps with directions to work", and the step that opens the way does not say in which app. */
+export function mapApp(lines: Line[], about: string) {
+  const app = SAYS_APP.find(([says]) => says.test(about))?.[1];
+  if (app) for (const { step } of lines) if (step.do === "directions") step.app ??= app;
+}
+/** A link that leads to a place given as "25.79,-80.13". */
+const WAY: Record<string, (to: string, mode: string) => string> = {
+  apple_maps: (to, mode) => `https://maps.apple.com/directions?destination=${to}&mode=${mode}`,
+  google_maps: (to, mode) => `https://www.google.com/maps/dir/?api=1&destination=${to}&travelmode=${mode}`,
+  waze: (to) => `https://waze.com/ul?ll=${to}&navigate=yes`,
+};
 /**
  * A place kept for later reads as an address, which can be a whole mall. When all it is for is the way back, its coordinates are
  * kept, with a point on every phone ("25,79" where a comma is usual), and Apple's own map link leads there: "Directions" would
@@ -411,9 +477,9 @@ export function wayBack(lines: Line[], fresh: Fresh): Line[] {
     const used = lines.filter((l) => l.step.do !== "if" && refsOf(l.step).some((r) => names.has(r.name)));
     if (!used.length || !used.every((l) => l.step.do === "directions")) return [line];
     for (const { step: way } of used) {
-      const mode = way.type ?? "driving", to = way.to!;
-      for (const f of ["to", "type"] as const) delete way[f];
-      Object.assign(way, { do: "open_link", url: `https://maps.apple.com/directions?destination=${to}&mode=${mode}` });
+      const mode = way.type ?? "driving", to = way.to!, app = sameValue("app", Object.keys(WAY), way.app ?? "") ?? "apple_maps";
+      for (const f of ["to", "type", "app"] as const) delete way[f];
+      Object.assign(way, { do: "open_link", url: WAY[app]!(to, mode) });
     }
     const [lat, long] = ["latitude", "longitude"].map((detail) => ({ do: "replace", text: `{${place!.name}.${detail}}`, find: ",", with: ".", save_as: fresh(detail) }));
     step.value = `{${lat!.save_as}},{${long!.save_as}}`;
@@ -537,6 +603,39 @@ export function namedPerson(lines: Line[], description: string) {
     const m = step.to === undefined ? REACHES[step.do]?.exec(description) : undefined;
     const who = m && (m[1] ?? m[2]);
     if (who) step.to = who;
+  }
+}
+
+/** Nobody has two of them; a friend or a colleague may be another one each time. */
+const ONE_PERSON = /^(?:(?:my|your) )?(wife|husband|partner|spouse|fianc[ée]e?|girlfriend|boyfriend|mom|mum|mother|dad|father|parents|son|daughter|brother|sister|grandma|grandmother|grandpa|grandfather|boss|manager|roommate|landlord|babysitter)(?: contact| s contact)?$/i;
+const ANYBODY = /\b(?:pick|choose|select)\b|\b(?:friends?|colleagues?|team|kids|children|neighbou?rs?)$/i;
+/** "Sends it to your mom", and it lets them pick her from the contacts each time: she is picked while the shortcut is added. */
+export function samePerson(lines: Line[], description: string, changes: Set<string>): Line[] {
+  return lines.filter(({ step }) => {
+    const name = nameKey(step.save_as ?? "");
+    if (step.do !== "pick_contact" || !name || (step.amount && !/^(?:1|one|single|false|no)$/i.test(step.amount))) return true;
+    const used = lines.map((l) => l.step).filter((s) => refsOf(s).some((r) => r.name === name));
+    const only = used.every((s) => { const to = onlyRef(s.to); return REACHES[s.do] && to?.name === name && !to.detail && refsOf(s).filter((r) => r.name === name).length === 1; });
+    const m = used[0] && REACHES[used[0].do]?.exec(description), named = m && (m[1] ?? m[2]);
+    const who = ONE_PERSON.exec(name)?.[1] ?? (named && !ANYBODY.test(description) && !ANYBODY.test(named) ? named : undefined);
+    if (!used.length || !only || !who) return true;
+    for (const s of used) s.to = who;
+    changes.add(`${who} is picked once, while the shortcut is added, and not every time`);
+    return false;
+  });
+}
+
+const FOLLOWS_ONE = /\b(?:when(?:ever)?|after|once|as soon as|(?:every|each) time)\s+(?:you|i)\b[^.]*\bscreenshots?\b|\b(?:each|every|any|new|latest) screenshots?\b|\bscreenshots? (?:that )?(?:you|i) (?:take|took|make|just took)\b/i;
+/** Started by every screenshot, and then it takes one itself: either it works on the one just taken, or it is started by hand. */
+export function ownScreenshot(lines: Line[], start: Start, description: string, changes: Set<string>) {
+  const own = lines.filter((l) => l.step.do === "screenshot");
+  if (start.when !== "screenshot" || !own.length) return;
+  if (FOLLOWS_ONE.test(description)) {
+    for (const { step } of own) step.do = "last_photo";
+    changes.add("the screenshot just taken is the last photo, so it does not take a second one");
+  } else {
+    start.when = "tap";
+    changes.add("it takes the screenshot itself, so it starts with a tap and not with every screenshot");
   }
 }
 
