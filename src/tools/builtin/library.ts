@@ -9,6 +9,7 @@ import path from "node:path";
 import { readChecked } from "../../shell/opened.ts";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { marksOf } from "../../memory/talk.ts";
 import type { Tool } from "../registry.ts";
 
 export const LIBRARY_GROUP = "library";
@@ -55,6 +56,8 @@ export interface LibraryOptions {
   /** IMPEX's data folder: sessions/ and tasks.jsonl. */
   dataDir: string;
   now?: () => number;
+  /** Did Michael ask for an exchange with these marks to be forgotten (E-1687)? */
+  forgotten?: (marks: readonly string[]) => boolean;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,8 +87,8 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
   const pastDb = (): DatabaseSync => {
     if (past && now() - past.at < 120_000) return past.db;
     const db = new DatabaseSync(":memory:");
-    db.exec("CREATE VIRTUAL TABLE p USING fts5(text, kind UNINDEXED, ref UNINDEXED, at UNINDEXED)");
-    const add = db.prepare("INSERT INTO p VALUES (?, ?, ?, ?)");
+    db.exec("CREATE VIRTUAL TABLE p USING fts5(text, kind UNINDEXED, ref UNINDEXED, at UNINDEXED, marks UNINDEXED)");
+    const add = db.prepare("INSERT INTO p VALUES (?, ?, ?, ?, ?)");
     const dirs = [path.join(opts.dataDir, "sessions"), path.join(opts.dataDir, "sessions", "archive")];
     for (const dir of dirs) {
       let files: string[] = [];
@@ -96,10 +99,16 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
       }
       for (const f of files) {
         try {
-          const s = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as { id?: string; messages?: Array<{ role: string; text?: string; internal?: boolean }> };
+          const s = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as { id?: string; messages?: Array<{ role: string; text?: string; internal?: boolean; at?: string; toolCalls?: Array<{ name: string }> }> };
           const at = fs.statSync(path.join(dir, f)).mtime.toISOString().slice(0, 10);
-          for (const m of s.messages ?? []) {
-            if ((m.role === "user" || m.role === "assistant") && !m.internal && m.text?.trim()) add.run(m.text.slice(0, 4_000), m.role === "user" ? "Michael" : "IMPEX", s.id ?? f, at);
+          let marks = "";
+          for (const [n, m] of (s.messages ?? []).entries()) {
+            if (m.role !== "user" && m.role !== "assistant" || m.internal || !m.text?.trim()) continue;
+            if (m.role === "user") {
+              const rest = s.messages!.slice(n + 1), next = rest.findIndex((x) => x.role === "user" && !x.internal);
+              marks = marksOf(m.text, m.at, rest.slice(0, next < 0 ? undefined : next).flatMap((x) => x.toolCalls?.map((c) => c.name) ?? [])).join(" ");
+            }
+            add.run(m.text.slice(0, 4_000), m.role === "user" ? "Michael" : "IMPEX", s.id ?? f, at, marks);
           }
         } catch {
           // an unreadable conversation is skipped
@@ -111,7 +120,7 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
         if (!line.trim()) continue;
         try {
           const t = JSON.parse(line) as { objective?: string; status?: string; startedAt?: string; steps?: Array<{ tool: string }> };
-          if (t.objective) add.run(`${t.objective} [${t.status}; tools: ${[...new Set((t.steps ?? []).map((x) => x.tool))].join(", ")}]`, "task", "", (t.startedAt ?? "").slice(0, 10));
+          if (t.objective) add.run(`${t.objective} [${t.status}; tools: ${[...new Set((t.steps ?? []).map((x) => x.tool))].join(", ")}]`, "task", "", (t.startedAt ?? "").slice(0, 10), marksOf(t.objective, undefined, (t.steps ?? []).map((x) => x.tool)).join(" "));
         } catch {
           // skip a broken line
         }
@@ -169,7 +178,8 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
     async run(i) {
       const q = ftsQuery(i.query);
       if (!q) return "Give a few words to search for.";
-      const rows = pastDb().prepare("SELECT kind, at, snippet(p, 0, '[', ']', '…', 28) AS text FROM p WHERE p MATCH ? ORDER BY bm25(p) LIMIT ?").all(q, i.max_results ?? 8) as Array<{ kind: string; at: string; text: string }>;
+      const most = i.max_results ?? 8, hits = pastDb().prepare("SELECT kind, at, marks, snippet(p, 0, '[', ']', '…', 28) AS text FROM p WHERE p MATCH ? ORDER BY bm25(p) LIMIT ?").all(q, most + 50) as Array<{ kind: string; at: string; marks: string; text: string }>;
+      const rows = hits.filter((r) => !opts.forgotten?.(r.marks.split(" "))).slice(0, most);
       return rows.length ? rows.map((r) => `- ${r.at} ${r.kind}: ${r.text.replace(/\s+/g, " ")}`).join("\n") : `Nothing in past conversations matches "${i.query}".`;
     },
   };

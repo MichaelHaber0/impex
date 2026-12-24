@@ -845,7 +845,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const earlierTalk = (chat: string | undefined, request: string, asked: Asked | undefined, small = false): string[] => {
     const blocks: string[] = [];
     try {
-      if (!small) blocks.push(recentElsewhere(sessions, asked?.talk ?? chat, now(), request, asked?.messages));
+      if (!small) blocks.push(recentElsewhere(sessions, asked?.talk ?? chat, now(), request, asked?.messages, talk.forgotten));
       // Private talk is quoted only where the conversation goes to providers that keep it private, or when he switched that rule off.
       const open = settings.get().privateRouting === "off" || asked?.messages.some((m) => m.privateData === true) === true;
       if (asked) blocks.push(talk.block(asked.said, { messages: asked.messages, ...(asked.pointsAt ? { pointsAt: asked.pointsAt } : {}), small, private: open, shown: blocks[0] ?? "" }));
@@ -1156,7 +1156,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }),
     ...dataTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir }), ...playbookTools({ workspace: path.resolve("workspace") }),
     ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
-    ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
+    ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now, forgotten: talk.forgotten }),
     ...(config.selfImprove ? insightTools(insights) : []),
     ...legacyGoogleTools,
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),

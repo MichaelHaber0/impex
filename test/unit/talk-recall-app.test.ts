@@ -16,9 +16,9 @@ function saved(dataDir: string, id: string, days: number, messages: ChatMessage[
 }
 const both = (said: string, answer: string, tool?: Partial<ChatMessage>): ChatMessage[] => [{ role: "user", text: said },
   ...(tool ? [{ role: "assistant" as const, text: "", toolCalls: [{ id: "c1", name: "fetch_url", input: {} }] }, { role: "tool" as const, text: "a page", toolCallId: "c1", ...tool }] : []), { role: "assistant", text: answer }];
-function world(script: Script = () => say("Okay."), chats: Record<string, ChatMessage[]> = {}) {
+function world(script: Script = () => say("Okay."), chats: Record<string, ChatMessage[]> = {}, days = 9) {
   const dataDir = tmp("impex-talk-app-");
-  for (const [id, messages] of Object.entries(chats)) saved(dataDir, id, 9, messages);
+  for (const [id, messages] of Object.entries(chats)) saved(dataDir, id, days, messages);
   return rig(script, { dataDir });
 }
 const FLIGHT = { trip: both("my flight to Denver is on the 14th at 7:40 with United", "Have a good trip!") };
@@ -168,6 +168,31 @@ test("forget ends an exchange by its id, and a forgotten note is not brought bac
     assert.doesNotMatch(r.model.lastSystem, /7:40/);
     await ask(r.app, "do i like cilantro");
     assert.doesNotMatch(r.model.lastSystem, /tastes like soap/);
+  } finally { r.close(); }
+});
+
+test("E-1687: what he asked to be forgotten is not told as the last thing he said elsewhere, and recall_past does not find it", async () => {
+  let line = "";
+  const r = world(({ n, req }) => {
+    line ||= /\[(c_[0-9a-f]{10})\][^\n]*knee/.exec(req.system)?.[1] ?? "";
+    return n === 0 ? call("forget", { id: line }) : say("Okay.");
+  }, { an_hour_ago: [...both("my knee surgery is on the 4th at Mercy", "I hope it goes well!"), ...both("my locker number at the gym is 88", "Noted.")] }, 1 / 24);
+  const past = async (query: string) => String(await r.app.tools.get("recall_past")!.run({ query }, { now: () => Date.now(), signal: new AbortController().signal } as never));
+  try {
+    await ask(r.app, "good morning");
+    assert.match(r.model.lastSystem, /knee surgery/, "said an hour ago in another chat");
+    assert.match(await past("knee surgery"), /Mercy/);
+    r.model.calls = 0;
+    const s = r.app.orchestrator.createSession();
+    await ask(r.app, "forget my knee surgery", s);
+    assert.match(s.messages.find((m) => m.role === "tool")!.text, /^Forgot/);
+    await ask(r.app, "good morning");
+    assert.doesNotMatch(r.model.lastSystem, /Mercy|goes well/);
+    assert.match(r.model.lastSystem, /locker number at the gym is 88/, "the rest of that chat stays");
+    assert.match(await past("knee surgery"), /^Nothing/);
+    assert.match(await past("locker number"), /88/);
+    await ask(r.app, "when is my surgery again");
+    assert.doesNotMatch(r.model.lastSystem, /knee/, "nor by what he said to have it forgotten");
   } finally { r.close(); }
 });
 
