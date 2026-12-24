@@ -206,6 +206,8 @@ export interface HandleOptions {
   carriedOn?: boolean;
   /** Never carry this task on by itself after a restart: its limits live only as long as the process (a scoped PC job). */
   noResume?: boolean;
+  /** Free models only: the request comes from another program or a test, not from Michael (ADR-0402). */
+  freeOnly?: boolean;
 }
 
 export interface Orchestrator {
@@ -481,7 +483,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
           ...(h.unattended ? { unattended: h.unattended } : {}),
-          ...(opts.paid && !h.onlyProvider && (!h.unattended || (h.unattended === GOAL_RUN && h.mission)) ? { paid: { lane: opts.paid, ...(h.unattended ? { goal: h.mission! } : {}) } } : {}),
+          ...(opts.paid && !h.freeOnly && !h.onlyProvider && (!h.unattended || (h.unattended === GOAL_RUN && h.mission)) ? { paid: { lane: opts.paid, ...(h.unattended ? { goal: h.mission! } : {}) } } : {}),
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
           ...(opts.standing ? { standing: opts.standing } : {}),

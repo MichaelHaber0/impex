@@ -26,6 +26,8 @@ const fresh = (over: Partial<SpendOptions> = {}) => {
 };
 const ask = (over: Partial<Parameters<ReturnType<typeof createSpend>["reserve"]>[0]> = {}) =>
   ({ model: SONNET, worst: $(0.5), likely: $(0.05), task: "t1", taskCap: $(0.5), why: "checks", ...over });
+/** A clock that stands still, for tests that compare two exports: each carries the time it was made. */
+const noon = () => Date.parse("2026-12-24T12:00:00.000Z");
 const refused = (why: SpendRefusal) => (e: unknown) => e instanceof SpendRefused && e.why === why;
 const lines = (file: string) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
 
@@ -329,7 +331,7 @@ test("paid spend: a server set up anew does not spend before its PC has brought 
 });
 
 test("paid spend: only what the other machine lacks is handed over", () => {
-  const pc = fresh();
+  const pc = fresh({ now: noon });
   const server = fresh({ role: "server", needsPeer: () => true });
   const there = () => { try { return fs.readFileSync(server.file, "utf8"); } catch { return ""; } };
   assert.equal(pc.spend.export(there()), "", "no count here: nothing to hand over");
@@ -411,7 +413,7 @@ test("paid spend: a copy that cannot be written never stops the count", () => {
 });
 
 test("paid spend: text that is not a count is not taken in from the other machine", () => {
-  const { spend } = fresh();
+  const { spend } = fresh({ now: noon });
   spend.begin();
   const before = spend.export();
   for (const text of ["", "bash: data/claude-spend.jsonl: No such file or directory\n", "{}\n", '{"t":"call","id":"a","max":-5}\n']) assert.equal(spend.merge(text), false);

@@ -242,7 +242,9 @@ test("paid claude: one line for the reports, with what was spent and the limits"
   const m = machine();
   await m.claude.enter(KEY, ORG);
   await m.ask();
-  assert.match(m.claude.line()!, /^Claude \(paid, on\): \$0\.\d\d today of \$2\.00, \$0\.\d\d of \$89\.00 in all\.$/);
+  assert.equal(m.claude.line(), "Claude (paid, on): $0.0040 today of $2.00, $0.0040 of $89.00 in all.", "less than a cent is not nothing");
+  m.claude.turnOff();
+  assert.match(m.claude.line()!, /^Claude \(paid, off\): /);
 });
 
 // ---------- the PC and the server ----------

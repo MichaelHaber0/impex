@@ -57,6 +57,8 @@ export const CLAUDE_HELPERS: Readonly<Record<ClaudeHelper, ClaudeModel>> = {
   sonnet: { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", price: { input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 } },
   opus: { id: "claude-opus-5-6", name: "Claude Opus 5.6", price: { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 } },
 };
+/** One of the two, by the name the usage and task records give a model: provider/model. */
+export const isClaudeHelper = (key: string): boolean => Object.values(CLAUDE_HELPERS).some((h) => key === `anthropic/${h.id}`);
 export const CLAUDE_PRICES_CHECKED = "2026-12-23";
 /** Prices nobody has looked at for half a year (or a clock that is far off) count double: more is written down, never less. */
 export function claudePriceFactor(nowMs: number): number {

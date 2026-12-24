@@ -175,7 +175,7 @@ export function createLane(o: LaneOptions): Lane {
       const latencyMs = now() - started;
       const { native: _thinking, ...reply } = res;
       const response: ModelResponse = {
-        ...reply, native: undefined, provider: "anthropic", costUsd: microToUsd(call.cost ?? 0), priceEstimated: false, latencyMs,
+        ...reply, native: undefined, provider: "anthropic", model: id, costUsd: microToUsd(call.cost ?? 0), priceEstimated: false, latencyMs,
         attempts: [{ provider: "anthropic", model: id, outcome: "ok", latencyMs }],
       };
       try { o.usage.record(response, r.sessionId); } catch { /* the spending count is what holds; this record is for the reports */ }

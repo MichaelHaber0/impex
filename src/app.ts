@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
-import { paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
+import { isClaudeHelper, paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
@@ -19,6 +19,7 @@ import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardToo
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
+import { createPaidClaude, type PaidClaude } from "./models/paid/claude.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
@@ -228,6 +229,8 @@ export interface App {
    * `sweep` spends the larger test budgets (the one-time big sweep).
    */
   runModelScout(opts?: { sweep?: boolean; trial?: "skip" | "keep" }): Promise<ScoutReport & { summary: string }>;
+  /** The two paid Claude models on his organization's key (ADR-0401): the key, the switch, what was spent. Off until he enters a key. */
+  claude: PaidClaude;
   /** What IMPEX has learned about each model's allowance (data/model-limits.json). */
   ledger: Ledger;
   /** Every model in the rotation with its state, limits and use, in the order they are tried. */
@@ -908,6 +911,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     try { cloudRunner = sshCloudRunner(linkedServer); } catch (e) { logger.warn("cloud_link_unusable", { detail: (e as Error).message }); }
   }
   const pcLinkToken = onServerHere ? process.env.IMPEX_PC_TOKEN?.trim() : undefined;
+  // The one exception to $0 (ADR-0401): Claude Opus 5.6 and Sonnet 5.6 on the key of his organization. Only the task loop may
+  // ask for them; the router never sees them. A PC keeps a second copy of the count outside the project; the server may
+  // write only in its data folder.
+  const claude = createPaidClaude({
+    dataDir: config.dataDir, role: linkedServer ? "pc" : "server", linked: Boolean(linkedServer || pcLinkToken),
+    ...(onServerHere ? {} : { copyDir: process.env.IMPEX_LOCK_DIR?.trim() || path.join(os.homedir(), ".impex") }),
+    usage, logger, now, ...(overrides.fetch ? { fetch: overrides.fetch } : {}), taskUsd: config.limits.maxCostUsd,
+    secret: (key) => void secrets.push(key),
+    tell: (text) => void notifier.notify(text, { title: "IMPEX: Claude", kind: "alert", category: "problem" }).catch(() => {}),
+  });
   let hereSeen: { m: Machine; at: number } | undefined;
   const machines = overrides.machines ?? new Machines({
     here: () => {
@@ -1447,7 +1460,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   let inFlight = 0;
   const inner = createOrchestrator({
-    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
+    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane,
     tasksFile,
     standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
     // Whom "me" and a name he writes are, and the addresses every task may write to besides what it read (E-256, E-131).
@@ -1473,15 +1486,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
     },
     onTaskRecord: (r) => {
-      strategy.record(r); // never throws
+      // Where a paid Claude model helped (ADR-0402), how it ended says nothing about the free models: none is rated by it.
+      const rated = r.models?.some(isClaudeHelper) ? [] : (r.models ?? []);
+      strategy.record({ ...r, models: rated }); // never throws
       try {
         hooks.taskEnded({ id: r.id, sessionId: r.sessionId, status: r.status, objective: r.objective, tools: r.steps.map((s) => s.tool) });
       } catch { /* a hook never fails a task */ }
-      if (r.models?.length && r.steps.some((s) => s.tool === "run_checks" || s.tool === "self_check" || s.tool === "edit_code")) {
+      if (rated.length && r.steps.some((s) => s.tool === "run_checks" || s.tool === "self_check" || s.tool === "edit_code")) {
         const passed = r.steps.some((s) => (s.tool === "run_checks" || s.tool === "self_check") && s.ok && /^PASSED/.test(s.output));
         const delta = r.status === "done" && passed ? 1 : r.status === "failed" || r.status === "limit" ? -1 : 0;
         if (delta) {
-          for (const m of r.models) codeScores[m] = Math.max(-20, Math.min(20, (codeScores[m] ?? 0) + delta));
+          for (const m of rated) codeScores[m] = Math.max(-20, Math.min(20, (codeScores[m] ?? 0) + delta));
           try {
             fs.writeFileSync(scoresFile, JSON.stringify(codeScores, null, 1), "utf8");
           } catch {
@@ -1708,7 +1723,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return account ? (account.calendar ? account.client.token : undefined) : legacyGmail ? (signal?: AbortSignal) => legacyGmail.token(signal) : undefined;
     },
     ...(customTools ? { customTools } : {}),
-    ledger,
+    ledger, claude,
     modelOf: (provider) =>
       provider === "groq" ? (groqChain[0]?.id ?? config.groq.model) : provider === "custom" ? (custom[0]?.id ?? "") : (freeChosen.get(provider)?.[0] ?? ""),
     async discoverModels() {

@@ -69,7 +69,7 @@ export interface PaidClaudeOptions {
 
 const HELPERS = Object.entries(CLAUDE_HELPERS) as Array<[ClaudeHelper, (typeof CLAUDE_HELPERS)[ClaudeHelper]]>;
 const BOTH = HELPERS.map(([, h]) => h.name.replace("Claude ", "")).reverse().join(" and "); // "Opus 5.6 and Sonnet 5.6"
-const usd = (n: number) => `$${n.toFixed(2)}`;
+const usd = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`; // less than a cent is not nothing
 const GO_ON = "I go on with the free models.";
 
 const OFF: Record<GateAlarm, string> = {

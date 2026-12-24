@@ -543,7 +543,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/costs" && get) {
         const asked = Number(url.searchParams.get("days"));
         const days = Number.isInteger(asked) && asked >= 1 && asked <= 90 ? asked : 7;
-        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices }));
+        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices, claude: app.claude.line() }));
       }
       // Everything the owner's memory holds, notes the model no longer sees included, as a file to keep (ADR-0212).
       if (route === "/v1/memory/export" && get) {

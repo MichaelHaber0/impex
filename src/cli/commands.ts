@@ -128,9 +128,13 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+/** What the paid Claude models cost, apart from the free models' budget (ADR-0401); nothing while there is no key. */
+const claudeLine = (app: App): string[] => [app.claude.line()].filter((l) => l !== undefined);
+
 function usageReport(app: App, state: CliState): string {
   const s = app.usage.session(state.session.id);
-  const t = app.usage.today();
+  const spent = app.usage.todaySpentUsd();
+  const t = { ...app.usage.today(), costUsd: spent };
   const budget = app.config.dailyBudgetUsd;
   const line = (x: typeof s) => `${plural(x.calls, "call")} | ${x.inputTokens} in / ${x.outputTokens} out tokens | $${x.costUsd.toFixed(4)}`;
   const health = Object.entries(app.router.providerStatus())
@@ -138,7 +142,8 @@ function usageReport(app: App, state: CliState): string {
     .join(", ");
   return [
     `Session: ${line(s)}`,
-    `Today: ${line(t)} of $${budget.toFixed(2)} budget ($${Math.max(0, budget - t.costUsd).toFixed(4)} left)`,
+    `Today: ${line(t)} of $${budget.toFixed(2)} budget ($${Math.max(0, budget - spent).toFixed(4)} left)`,
+    ...claudeLine(app),
     `Providers: ${health}`,
     `Mode: ${state.only ? `${PROVIDER_NAMES[state.only]} only` : "auto (configured providers)"}`,
   ].join("\n");
@@ -158,6 +163,7 @@ export function statusReport(app: App): string {
     `Providers: ${providers.join(", ") || "none"}`,
     `Effort: ${plan.effort}`,
     `Budget: $${spent.toFixed(4)} of $${config.dailyBudgetUsd.toFixed(2)} spent today (${Math.round(plan.budgetLeft * 100)}% left); $${config.limits.maxCostUsd.toFixed(2)} per task`,
+    ...claudeLine(app),
     `Autonomy: ${app.autonomy()}${app.autonomy() !== config.autonomy ? " (set in the IMPEX window)" : ""}`,
     `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
     `Tools: ${specs.length}${mcpTools ? ` (${mcpTools} from MCP servers)` : ""}`,
