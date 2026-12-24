@@ -20,6 +20,19 @@ export function clockLine(now: number, zone: string | undefined, likely?: string
   return job ? time : `${time} ${likely ? "Their time zone is not known for sure. It is a guess" : "The user's time zone is not known"}: before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
 }
 
+const ONES = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, ninety: 90 };
+const NUMBER = `\\d{1,3}(?:[.,]\\d)?|(?:${Object.keys(TENS).join("|")})(?:[ -](?:${ONES.slice(0, 9).join("|")}))?|${ONES.join("|")}|an?`;
+const MINUTES = "(?:minutes?|mins?|m)";
+/** A length of time in words, "half an hour" or "1 h 20 min"; `minutesIn` reads it. */
+export const SPAN = `(?:half an? hour|(?:${NUMBER})(?: and a half)?[ -]?(?:hours?|hrs?|h|${MINUTES})(?: and a half)?(?:,? (?:and )?(?:${NUMBER})[ -]?${MINUTES})?)`;
+const PARTS = new RegExp(`(${NUMBER})( and a half)?[ -]?(h|${MINUTES})[a-z]*( and a half)?`, "gi");
+const amount = (w: string): number => {
+  const [a = "", b] = w.toLowerCase().split(/[ -]/);
+  return /^\d/.test(a) ? Number(a.replace(",", ".")) : /^an?$/.test(a) ? 1 : (TENS[a] ?? ONES.indexOf(a) + 1) + (b ? ONES.indexOf(b) + 1 : 0);
+};
+export const minutesIn = (span: string): number => /^half/i.test(span) ? 30 : [...span.matchAll(PARTS)].reduce((sum, p) => sum + (amount(p[1]!) + (p[2] || p[4] ? 0.5 : 0)) * (/^h/i.test(p[3]!) ? 60 : 1), 0);
+
 const CLOCK = /(?:\b(at|by|around|for)|@)? ?\b(\d{1,2})(?:[:.](\d\d))?(?: ?([ap])\.?m\b)?(?![\d:%]|[.,]\d)(?! ?(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|times?|of)\b)|\b(noon|midnight)\b/gi;
 /** The clock times a sentence names, each as the minutes of the day it can mean: "at 5" is five in the morning or in the afternoon. */
 export const clocksIn = (said: string): number[][] => [...said.matchAll(CLOCK)].filter((m) => m[5] || m[4] || m[3] || m[1] || m[0].startsWith("@")).map((m) => {
@@ -28,16 +41,34 @@ export const clocksIn = (said: string): number[][] => [...said.matchAll(CLOCK)].
   return (half ? [early + (half === "p" ? 720 : 0)] : hour > 12 ? [hour * 60 + minutes] : [early, early + 720]).filter((x) => x < 1_440);
 }).filter((c) => c.length);
 const ANOTHER_PLACE = /\b(?:utc|gmt|[ecmp][sd]t|bst|cet|cest|ist|jst|aest)\b|\b(?!(?:my|own|the|this|that|same|every|each|next|first|any|one) )\p{L}+ time\b|\btime in\b/iu; // "10 PM London time"
+/** "Remind me 3 hours before": counted from a time that is named. "A few hours" cannot be counted. */
+const APART = new RegExp(`(${SPAN})(?![\\p{L}\\p{N}])`, "giu"), BEFORE_IT = new RegExp(`(?:${SPAN})(?![\\p{L}\\p{N}])[^.!?\\n]{0,20}\\b(?:before|after|earlier|prior|ahead|later|early)\\b`, "iu"), SOME_TIME = /\b(?:few|couple(?: of)?|some|several) (?:minutes?|mins?|hours?|hrs?)\b/i;
+const TELLS_WHEN = /\b(?:(?:remind|wake|text|message|msg|ping|nudge|buzz|notify|alert|call|tell|bug) (?:me|us)|reminders?|alarms?|timers?|(?:make|move|change|push|switch|shift|set) (?:it|that|this|them))\b/gi;
+/** Between the order and a clock time: that time is another thing's, "remind me that the bus leaves at 9", "about the dentist at 3", "for my 9 am flight". */
+const ANOTHERS = /[.!?]\s|\n|['’]s\b|\b(?:is|are|was|were|be|starts?|begins?|leaves?|departs?|boards?|lands?|arrives?|opens?|closes?|ends?|finish(?:es)?|due|have|has|got|about|for (?:my|the|an?|our|his|her|their)|that|because|cause|since|when|if|from|until|till?|between|before|after|early|earlier|later|beforehand|ahead)\b|\b(?:my|the|an?|our|his|her|their|this|that)\W*$/i;
+const PART_OF_DAY = /,|\b(?:morning|afternoon|evening|night|tonight)\b/i;
+const WHEN = "today tonight tomorrow on this next in the at by around morning afternoon evening night", SMALL_TALK = "hey hi ok okay oh yes yeah no wait actually sorry please pls and also then so maybe instead lets say can could would you u i need want to a an just is fine works good thanks thx sharp";
+const onlyWords = (text: string, words: ReadonlySet<string>): boolean => (text.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => words.has(w) || w.endsWith("day"));
+const WHENS = new Set(WHEN.split(" ")), FILLERS = new Set(`${WHEN} ${SMALL_TALK}`.split(" "));
+/** The clock times an order gives for itself: "remind me at 9", "tomorrow at 8 wake me", "actually 6 pm". */
+const itsOwn = (said: string): number[] => [...said.matchAll(CLOCK)].flatMap((m) => {
+  const before = said.slice(0, m.index), after = said.slice(m.index + m[0].length), order = [...before.matchAll(TELLS_WHEN)].at(-1);
+  if (!order) return onlyWords(before, FILLERS) && onlyWords(after.slice(0, [...after.matchAll(TELLS_WHEN)][0]?.index), FILLERS) ? clocksIn(m[0]).flat() : [];
+  const between = before.slice(order.index + order[0].length), stop = between.search(PART_OF_DAY); // "in the morning about the dentist at 3"
+  return !ANOTHERS.test(between) && (stop < 0 || onlyWords(between.slice(stop), WHENS)) ? clocksIn(m[0]).flat() : [];
+});
 /**
  * The moment a model wrote. Small models write the person's own clock with another zone's sign, "21:00Z" for nine in the evening
- * in New York, and the reminder came at four in the afternoon (E-2035). Where only the clock as written is a time the person
- * named, it is read as theirs.
+ * in New York, and the reminder came at four in the afternoon (E-2035). It is read as theirs only where the clock as written is
+ * the very time they ordered, or is counted from one ("my flight is at 9, remind me 3 hours before"). A time that is another
+ * thing's says nothing: "dentist at 3, remind me in the morning" at nine in Chicago is written 15:00Z, and right.
  */
 export function momentOf(iso: string, said: string, zone: string | undefined): number {
   const at = Date.parse(iso), wall = /T(\d\d):(\d\d)/.exec(iso);
-  if (!zone || !wall || ANOTHER_PLACE.test(said)) return at;
-  const named = clocksIn(said).flat(), local = (((Math.floor(at / 60_000) + zoneOffsetMin(zone, at)) % 1_440) + 1_440) % 1_440, written = Number(wall[1]) * 60 + Number(wall[2]);
-  if (named.includes(local) || !named.includes(written)) return at;
+  if (!zone || !wall || ANOTHER_PLACE.test(said) || SOME_TIME.test(said)) return at;
+  const day = (x: number) => ((x % 1_440) + 1_440) % 1_440, named = clocksIn(said).flat(), spans = [...said.matchAll(APART)].map((m) => minutesIn(m[1]!)), around = named.flatMap((x) => spans.flatMap((s) => [day(x - s), day(x + s)]));
+  const local = day(Math.floor(at / 60_000) + zoneOffsetMin(zone, at)), written = Number(wall[1]) * 60 + Number(wall[2]);
+  if (named.includes(local) || around.includes(local) || !(BEFORE_IT.test(said) ? around : itsOwn(said)).includes(written)) return at;
   const asIfUtc = Date.parse(`${iso.slice(0, 10)}T${wall[1]}:${wall[2]}:00Z`), first = asIfUtc - zoneOffsetMin(zone, asIfUtc) * 60_000;
   return asIfUtc - zoneOffsetMin(zone, first) * 60_000;
 }

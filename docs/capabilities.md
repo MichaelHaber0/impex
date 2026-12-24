@@ -110,7 +110,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   English word lists. Mocked, and nine live talks with free models in a container; not deployed.
 - "I've fixed it" without a step behind it (E-1531, `src/brain/{word-work,kept-elsewhere,past-claims,own-words}.ts`): words written in this talk are changed by writing
   them again; whatever is kept elsewhere ("the title of my YouTube video") is not, and IMPEX then says that nothing outside the chat was changed. A text he asked for that
-  itself says "I sent" is no claim. Measured on random requests, code only (`docs/evals/song-lookup-2026-12-22.md`); mocked, not deployed.
+  itself says "I sent" is no claim. A plain question gets its answer: "was sent" is a fact about the world, and about his own things it needs a lookup or his own words
+  (`src/shared/asks.ts`, both lines, E-1917). Measured on random requests, code only (`docs/evals/song-lookup-2026-12-22.md`); mocked, not deployed.
 - Forwarded chat text (ADR-0286, E-456): a message forwarded into Telegram or WhatsApp is held in `inbox/attachments/` and never read as a command, an approval answer or Michael's request; the sandbox runs only on a patched Node (24.13.0 or 25.3.0+, E-454); a plan step that sends or posts something needs a successful non-read-only tool step before the model may mark it done (E-194). Mocked tests only.
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
@@ -174,7 +175,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Songs (ADR-0378, E-1520, E-1539, `find_song` in `src/tools/builtin/song.ts`, both lines): names a song from words in it, misspelled or half remembered, and
   gives the next line out of the song's own text (Apple's and Deezer's search, LRCLIB; free, no key). The runtime looks it up before any model when
   the message asks for just that; "continue" and "no" stay on the song. Six lines a song and conversation at most, then a link. Never a line from
-  memory: not found is said, and a line a model quotes in a longer answer (a card, a caption) is held against the song (`src/shared/song-quotes.ts`). Measured live from a container (`docs/evals/song-lookup-2026-12-22.md`); not deployed.
+  memory: not found is said, and a line a model quotes in a longer answer (a card, a caption) is held against the song (`src/shared/song-quotes.ts`). A line somebody only
+  typed never goes out by code: a song an answer names for it is looked up by title and singer, and the line is compared here (`src/shared/song-named.ts`, E-1912). Measured live from a container (`docs/evals/song-lookup-2026-12-22.md`); not deployed.
 - Capability registry, adapters, teams, strategy, PC scopes (ADR-0250..0253, mocked): `capabilities about "<need>"` ranks what exists and says use / connect / build an adapter / ask Michael (a need that names a known service goes to that service, connected or not, E-763); an adapter is a reviewed `node:`-only script tested in a Node permission sandbox and registered restricted (asks every run, revocable; only where self-written tools are allowed); `team` runs up to 8 owned parts in waves with a shared findings board and says "unproven" until 5 + 5 measured tasks; `data/strategy.jsonl` (counts only) nudges free-model order and gives estimates; the PC worker has six scopes (files, apps, input, screen, shell, browser) the owner turns off or on for a time by plain words.
 - Tool failures and prompt size (ADR-0215, mocked): anything a tool throws becomes its own words (never `[object Object]`, never a crash) cut at the answer cap; the always-sent tool specs are 13.8K characters (lists load with `schedule`, `delegate`/`team` with `delegation`), held by `test/unit/prompt-size.test.ts`; a booted server's first request for a plain question is 18.1K characters, about 5,600 tokens (E-419).
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.
@@ -199,9 +201,17 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
   server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
   refs (`uiControl` in `impex.mcp.json`, ADR-0087).
+  A named picture and every PDF from the browser go to `workspace/downloads`, never over another file, and the answer names the path; page
+  text goes to `.playwright-mcp/saved`; a place outside IMPEX's folder is refused (E-1940, E-1941). With full access, once a page was read:
+  only the file or folder he named or called by its kind ("my resume", "the beach photo") is uploaded, never one with secrets
+  (`src/governor-uploads.ts`, E-1945); no page script, no script or file address; only his own words are typed; a control is pressed by the
+  name the page gives it, read again right before, and one without a name is refused (E-1754, E-1942, E-1943, E-1946, ADR-0087).
+  `npm run check:browser` lets a bad page and ordinary jobs loose on the real browser server and IMPEX's own Chrome, with made-up
+  files, on Windows in CI too.
 - The `code` tools (`src/tools/builtin/code.ts`) and coding prompt (ADR-0028 to 0030).
 - Exact calculators in the `data` group (`receivables_aging`, `compare_periods`, `plan_dates`, and a `categorize` step in
-  `data_table`, ADR-0101).
+  `data_table`, ADR-0101). A table is read up to 300,000 rows and to what fits in memory: a longer one says so, and a join or a
+  playbook refuses it (E-2040, E-2043). Pages, feeds and files from elsewhere are read up to 2 MB (E-2041).
 
 ## Safety, autonomy and owner rules
 - Governor (`src/governor.ts`): allow/ask, taint tracking, configurable grants (ADR-0011); autonomy `ask` (default) | `auto` |
@@ -295,7 +305,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Proactive missions and smart notifications (ADR-0240..0244, E-700..E-729, mocked and real-SIGKILL tests, not deployed, not live-verified): the notification courier keeps every message (`data/notify-history.json`), drops repeats, honours per-kind preferences (`notification_preferences`), rate-limits pushes (`IMPEX_NOTIFY_RATE`), retries one a phone did not take (1, 5, 15, 60, 240 min, one timer), sends daily and weekly summaries (`IMPEX_DAILY_SUMMARY`, `IMPEX_WEEKLY_SUMMARY`) and ties "Continue." to the mission of the latest notice; a mission has twelve derived states, can be paused, and a cancel or pause stops a running session at once; unrelated missions can run together (`IMPEX_GOAL_CONCURRENCY`); a repeating task that fails for a passing reason is retried quietly and he hears once, with the exact error, when it gives up and once when it is back (`data/recovery.json`); the proactive engine (`IMPEX_PROACTIVE`) scores deadlines, stalled missions and source events against what he already has, tells him the worthwhile ones through the courier, never starts work, and answers "what else can you improve?" (`improvements`); standing authorizations (`authorize`, `revoke_authorization`, `authorizations_list`, `data/authorizations.json`) let a named mission run covered actions without asking, never spending, deleting or bulk sends, and never after the task read outside text. `/ops` shows all of it.
 - The owner's iPhone with no computer (ADR-0316, `src/iphone/`, `docs/iphone-control.md`, mocked, never on a real iPhone: E-1204): a job is a text to his own iMessage line, a shortcut he adds by pasting one text does it and texts "done" back. Alarms, timers, reminders, events, notes, Do Not Disturb, volume, brightness, flashlight, Low Power Mode, battery, location, texts from his number, opening a link. A contact's number read on a page, in a mail or off a picture, or given by nobody, is marked, and the first text to it asks him with the number shown (E-1205). It cannot see the screen or tap inside other apps.
 - iMessage as the only home (ADR-0222..0224, E-620..E-625, mocked, not deployed, not live-verified): the progress text and "status" name the step and "n of m steps done" from the live plan (`src/chat/progress.ts`; tool names and plan titles only); a finished goal or scheduled job sends the files it made to the phone through the same gate as chat files (`NotifyOptions.files`); a goal that keeps working texts a short progress line every `IMPEX_GOAL_PING_HOURS` (6); quiet hours (`IMPEX_QUIET_HOURS` or "quiet hours 10pm to 7am", `src/notify/quiet.ts`) hold background texts and send one summary in the morning, never reminders, alerts, approvals or replies; "emergency stop", "all clear" and "what's running" work as `/halt`, `/unhalt`, `/ops`; `/ops` shows the iMessage line's reply states and held texts. A newly paired owner phone gets one welcome text (ADR-0225). A kind of inbound message the line does not list (a contact card, a link, an album) gets one honest note instead of silence (E-625; the owner line only).
-- What became of a text (ADR-0383, `src/photon/delivery.ts`, `outbox.ts`, mocked, not deployed): Photon is asked about every text it took, ever
+- What became of a text (ADR-0383, `src/photon/delivery.ts`, `outbox.ts`, mocked; on `main` since 1c32542): Photon is asked about every text it took, ever
   more rarely, until it says delivered or failed or that it cannot confirm it, and its reason is kept (both lines). "Dispatched" and
   "accepted" are not confirmations. The owner hears at once about a text that failed, and once, at most one notice a day, about texts nobody
   could confirm; "no iMessage delivery notices" switches those off. A line on which nothing arrives any more is told on another channel.
@@ -312,7 +322,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   told once at the third failure in a row. The window follows a changed port or sign-in code in `.env`. `%APPDATA%\IMPEX\impex-output.log`
   keeps what IMPEX printed, and every end leaves a line in `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the
   window itself running. `npm run check:window` drives the real window and its tray with a real IMPEX, on Windows in CI too
-  (`.github/workflows/windows.yml`); not yet on the owner's PC.
+  (`.github/workflows/windows.yml`). On the owner's PC since 2026-12-24: ended by force twice, back after 28 s and 23 s.
 - Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes). ADR-0176: free Cloudflare Aura voice for spoken replies (`src/voice/cloudflare-tts.ts`, after Piper/ElevenLabs, 30% of the day's free Neurons, rests when Cloudflare refuses); mocked only.
   Words made with private data are spoken only on this computer or by a service whose terms keep them (`src/voice/private-words.ts`, E-1481);
   a spoken Telegram answer is spoken whole (E-1482); the doctor names the installed Piper voice and says when its licence rules out
@@ -504,6 +514,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   The owner's PC, mail, contacts and admin words are not there. `IMPEX_PUBLIC_CALLS=off` switches calls off. On the server since 2026-12-22 (7f00cdb2); tests are mocked, no real phone yet.
   Security review 2026-12-23 (ADR-0375, 0376, E-1500..E-1517): strangers' files open with small limits, the last quarter of each free day is kept
   for people who used little, about 90 spoken sentences or voice notes a day for all users together, HEIC pictures do not open (E-1694).
+- Conversations a new person has with the public line (ADR-0366, `src/public/`: `closing.ts` a turn ends with an answer, `limits.ts` a message is kept at a limit, `kept-files.ts`,
+  `forget.ts` + `told.ts` + `own-words.ts` what is kept and deleted, `promises.ts` + `claims.ts` what IMPEX says is so, `help-line.ts`, `clock.ts`; `src/shared/phone-zone.ts`,
+  `acting-links.ts`, `weekdays.ts`): 70 findings with invented people on live free models and from an independent review; every fix has a test that failed before. Live: 570 of 578 checks in
+  seven runs (`docs/evals/public-talk-2026-12-23.md`, `npm run eval:talk:live`; a sample, no rate). Not checked: a real iPhone, real Photon, the server's Groq and Gemini, a model that sees pictures.
+- The public line's weather (ADR-0367, `src/public/weather.ts`, `src/shared/places.ts`): MET Norway for 64,743 towns, live. A small free search engine behind the big ones for both
+  lines (ADR-0368, `web-search.ts`), live from a refused address.
 - Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
   IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
   (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a

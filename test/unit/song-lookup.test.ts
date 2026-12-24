@@ -1,7 +1,7 @@
 // find_song (ADR-0378) against stand-ins for its three services. Every song text here is in the public domain; the singers are made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linkIn, NO_SONG, plainTitle, songCall, songCheck, SongDesk, songTool, withoutLink } from "../../src/tools/builtin/song.ts";
+import { findSong, linkIn, NO_SONG, plainTitle, songCall, songCheck, SongDesk, songTool, withoutLink } from "../../src/tools/builtin/song.ts";
 import { createToolRegistry, type ToolOutput } from "../../src/tools/registry.ts";
 import { BALL_GAME, DAISY, musicServices, VALLEY, type Services } from "./song-services.ts";
 
@@ -220,11 +220,12 @@ test("no more than six lines of a song are quoted in a conversation, whichever w
 test("what counts as quoted is what they got to read, also a line a model knew by itself", async () => {
   const services = musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }] });
   const lines = BALL_GAME.split("\n"), desk = new SongDesk(), tool = songTool(desk), typed = "take me out to the ball game";
-  const answered = async (answer: string) => { const since = Date.now(); await run(tool, services, { words: typed }); songCheck(desk, "s1", { asked: typed, answer, since }, Date.now()); return desk.get("s1", Date.now())!.quoted; };
+  const found = async () => { songCall(desk, "s1", { text: typed, said: [], answered: "" }, Date.now()); return run(tool, services, { words: typed }); }; // each time a new message
+  const answered = async (answer: string) => { const since = Date.now(); await found(); songCheck(desk, "s1", { asked: typed, answer, since }, Date.now()); return desk.get("s1", Date.now())!.quoted; };
   assert.equal(await answered(`That's "Take Me Out to the Ball Game", the old waltz.`), 0, "named, and no line of it");
   assert.equal(await answered(`"Take Me Out to the Ball Game"! It goes on: "${lines[1]}".`), 1);
   assert.equal(await answered(`"Take Me Out to the Ball Game"! "${lines[1]} / ${lines[2]} / ${lines[3]} / ${lines[4]}"`), 5);
-  assert.match((await run(tool, services, { words: typed })).answer!, /It goes on: “Take me out with the crowd”/);
+  assert.match((await found()).answer!, /It goes on: “Take me out with the crowd”/);
   assert.match((await run(tool, services, { then: "next_line" })).answer!, /as much of “Take Me Out to the Ball Game” by The Bleachers as I can quote/);
 });
 
@@ -237,6 +238,66 @@ test("a song somebody thinks it is counts only when its text has the words", asy
   assert.equal((await run(tool, services, { words: "take me out with the crowd" })).failed, true);
   assert.equal((await run(tool, services, { words: "take me out with the crowd", guess: "Harry Dacre Band - Daisy Bell" })).failed, true, "a wrong guess is not believed");
   assert.match((await run(tool, services, { words: "take me out with the crowd", guess: "The Bleachers - Take Me Out to the Ball Game" })).answer!, /It goes on: “Buy me some peanuts and Cracker Jack”/);
+});
+
+// Found in review, 2026-12-24 (202-9): what somebody typed may be about their life. A song an answer names is looked up by its name.
+test("words that stay here are held against a song that is asked for by its name alone, however the name is put", async () => {
+  const RIVER = "Gonna lay down my burden\nDown by the riverside\nDown by the riverside\nDown by the riverside\nAin't gonna study war no more\nAin't gonna study war no more";
+  const all = [
+    { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 },
+    { title: "Down by the Riverside", artist: "The Hills", year: 1918, words: RIVER, texts: 6 },
+    { title: "Down", artist: "Sampler", year: 2009, words: "Nothing here is what they said\nAnd nobody is coming down", texts: 5 },
+  ];
+  const look = async (words: string, guess: string, songs = all) => { const services = musicServices({ songs }); return { services, found: await findSong(words, ctx(services), { guess, here: true, want: "next" }) }; };
+  for (const [words, guess, song] of [
+    ["take me out with the crowd", "The Bleachers - Take Me Out to the Ball Game", "Take Me Out to the Ball Game | The Bleachers"],
+    ["take me out with the crowd", "Take Me Out to the Ball Game – The Bleachers", "Take Me Out to the Ball Game | The Bleachers"],
+    ["take me out with the crowd", "Take Me Out to the Ball Game by The Bleachers", "Take Me Out to the Ball Game | The Bleachers"],
+    ["take me out with the crowd", "“Take Me Out to the Ball Game”", "Take Me Out to the Ball Game | The Bleachers"],
+    ["gonna lay down my burden", "Down by the Riverside", "Down by the Riverside | The Hills"],
+    ["gonna lay down my burden", "The Hills - Down by the Riverside", "Down by the Riverside | The Hills"],
+  ] as const) {
+    const { services, found } = await look(words, guess), [m] = found.matches;
+    assert.equal(m && `${m.title} | ${m.artist}`, song, guess);
+    assert.equal(found.notBy, undefined, guess);
+    assert.ok(services.asked.every((u) => !/burden|crowd/i.test(decodeURIComponent(u))), services.asked.join("\n"));
+  }
+  // Not in it: that is only said of a text that was read, and once the song has the words but another singer, that is said too.
+  assert.deepEqual((await look("my wife left me and took the kids", "The Bleachers - Take Me Out to the Ball Game")).found, { matches: [], without: { title: "Take Me Out to the Ball Game", artist: "The Bleachers", theirs: true } });
+  assert.deepEqual((await look("my wife left me and took the kids", "The Hills - Take Me Out to the Ball Game")).found, { matches: [], without: { title: "Take Me Out to the Ball Game", artist: "The Hills", theirs: false } });
+  assert.deepEqual((await look("my wife left me and took the kids", "The Hills - Nobody Home")).found, { matches: [] });
+  for (const guess of ["The Hills - Take Me Out to the Ball Game", "Take Me Out to the Ball Game by The Hills"]) assert.equal((await look("take me out with the crowd", guess)).found.notBy, "The Hills", guess);
+  // A line they misheard, or typed in other letters than the text has: neither the song's nor not the song's.
+  assert.deepEqual((await look("nobody cares if i never go home", "The Bleachers - Take Me Out to the Ball Game")).found.matches, []);
+  assert.deepEqual((await look("tum hi ho ab tum hi ho", "The Hills - Tum Hi Ho", [{ title: "Tum Hi Ho", artist: "The Hills", year: 2013, words: "तुम ही हो अब तुम ही हो\nज़िन्दगी अब तुम ही हो\nचैन भी मेरा दर्द भी", texts: 4 }])).found, { matches: [] });
+  // The library does not answer: an answer that is waiting for it asks once.
+  const down = musicServices({ songs: all, down: ["lrclib.net"] });
+  const none = await findSong("take me out with the crowd", ctx(down), { guess: "The Bleachers - Take Me Out to the Ball Game", here: true });
+  assert.deepEqual([none.matches, none.unchecked?.title, down.asked.length], [[], "Take Me Out to the Ball Game", 1]);
+});
+
+test("words that may be private, or that somebody only told, reach no music service through the tool either", async () => {
+  const songs = [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }], told = "my wife left me and took the kids", now = Date.now();
+  // Words out of his mail (E-93): held against the song a model takes them for.
+  const services = musicServices({ songs }), tool = songTool(new SongDesk(), { keepsHere: (words) => /crowd|wife/.test(words) });
+  assert.match((await run(tool, services, { words: "take me out with the crowd" })).text, /^Not looked up: these words may be private.*only `guess`/s);
+  assert.deepEqual(services.asked, []);
+  assert.match((await run(tool, services, { words: "take me out with the crowd", guess: "The Bleachers - Take Me Out to the Ball Game" })).answer!, /It goes on: “Buy me some peanuts and Cracker Jack”/);
+  assert.match((await run(tool, services, { words: told, guess: "The Bleachers - Take Me Out to the Ball Game" }, "s2")).text, /^The words they typed are not in “Take Me Out to the Ball Game”\./);
+  assert.ok(services.asked.length > 0 && services.asked.every((u) => !/crowd|wife/i.test(u)));
+  // "Which song?" after "there's a song for exactly this feeling" (202-11): about that song, and what was told before it is no line.
+  for (const text of ["which song?", "finish the lyrics", "next"]) {
+    const desk = new SongDesk(), music = musicServices({ songs }), asks = songTool(desk);
+    assert.equal(songCall(desk, "s1", { text, said: [told], answered: "I'm so sorry. There's a song for exactly this feeling. Do you want to talk?" }, now), undefined, text);
+    const r = await run(asks, music, { words: told, want: "which" });
+    assert.deepEqual([r.failed, music.asked], [true, []], text);
+    assert.match(r.text, /^Not looked up: with these words they told you something\./);
+    assert.match((await run(asks, music, { guess: "Take Me Out to the Ball Game" })).answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\./, "the song it meant can still be looked up");
+  }
+  // A guess alone is held against the words they asked about.
+  const desk = new SongDesk(), music = musicServices({ songs, only: /nothing/ });
+  assert.ok(songCall(desk, "s1", { text: "what song goes take me out with the crowd", said: [], answered: "" }, now));
+  assert.match((await run(songTool(desk), music, { guess: "The Bleachers - Take Me Out to the Ball Game", want: "next" })).answer!, /It goes on: “Buy me some peanuts and Cracker Jack”/);
 });
 
 test("a song that shares only a phrase with the line is said to be a guess, and \"no\" stays one", async () => {

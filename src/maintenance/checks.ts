@@ -5,6 +5,7 @@
 // outage (a 503, a dropped connection) is waited out and never handed to a repair.
 import fs, { realpathSync } from "node:fs";
 import path from "node:path";
+import { readStart } from "../shared/read-start.ts";
 import { execFile, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -103,8 +104,9 @@ export function fenceArgv(argv: string[], cwd: string): string[] {
   let scripts: Record<string, unknown> = {};
   try {
     const file = path.join(cwd, "package.json");
-    if (fs.statSync(file).size > 200_000) return refuse("package.json is too large.");
-    scripts = (JSON.parse(fs.readFileSync(file, "utf8")) as { scripts?: Record<string, unknown> }).scripts ?? {};
+    const { data, more } = readStart(file, 200_000);
+    if (more) return refuse("package.json is too large.");
+    scripts = (JSON.parse(data.toString("utf8")) as { scripts?: Record<string, unknown> }).scripts ?? {};
   } catch { return refuse("package.json is missing or unreadable."); }
   const text = scripts[name];
   if (typeof text !== "string") return refuse(`package.json has no script "${name}".`);

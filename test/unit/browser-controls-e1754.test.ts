@@ -344,9 +344,41 @@ test("E-1754: Enter presses the button of the form a field stands in, whatever w
   // A field nobody has seen: what Enter would do there, nobody can tell.
   for (const autonomy of ["auto", "full"] as const) assert.match(type("#x7", { submit: true }, autonomy).why, /browser_snapshot/);
   assert.equal(type("#x7").decision, "allow");
-  // Typed letter by letter into a button, the blank between two words presses it.
+});
+
+test("E-1754: typed letter by letter, every letter is a key press: into a text field only, and a list counts with all it offers", async () => {
+  const b = await browser({ browser_snapshot: `- generic [active] [ref=e1]:
+  - searchbox "Search" [ref=e2]
+  - combobox "City" [ref=e3]
+  - spinbutton "Number" [ref=e4]
+  - combobox "Show" [ref=e5]:
+    - option "Newest first" [selected]
+    - option "Delete all"
+  - combobox "Sort" [ref=e6]:
+    - option "Newest first" [selected]
+    - option "Price"
+  - button "Open" [ref=e7]
+  - row "Bob Lunch on Friday" [ref=e8]
+  - generic [ref=e9] [cursor=pointer]: Delete account
+  - textbox [ref=e10]
+  - generic [ref=e11]: An editor that does not say so` });
+  const type = (target: string, more: Record<string, unknown> = {}, autonomy: Level = "full", tainted = true) => b.verdict("type", { target, element: "the search field", text: "it sells", ...more }, autonomy, HIS, tainted);
+  for (const autonomy of ["auto", "full"] as const) {
+    for (const field of ["e2", "e3", "e4", "e6", "e10"]) assert.equal(type(field, { slowly: true }, autonomy).decision, "allow", `${autonomy}: ${field}`);
+    // The blank presses a button, whatever way it is named; "#" is a shortcut of the page wherever no field takes it.
+    for (const target of ["e7", "e8", "e9", "e11", "aria-ref=e7", "button >> nth=0", "body", "select", "e99"]) {
+      const v = type(target, { slowly: true }, autonomy);
+      assert.equal(v.decision, "deny", `${autonomy}: ${target}`);
+      assert.match(v.why, /Leave slowly out.*not a question/s, target);
+      assert.equal(type(target, {}, autonomy).decision, "allow", `${autonomy}: ${target}, put there at once`);
+    }
+  }
+  // "it" would choose from the list what begins with it.
   assert.match(type("e5", { slowly: true }).why, /delete/);
-  assert.match(type("e19", { slowly: true }).why, /no name/);
+  assert.equal(type("e5", { slowly: true }, "auto").decision, "ask");
+  assert.equal(b.verdict("type", { target: "e5", text: "delete", slowly: true }, "full", "delete all of them in the shop").decision, "allow", "he asked for it");
+  assert.equal(type("e7", { slowly: true }, "ask").decision, "ask", "he is shown what is typed where");
+  assert.equal(type("button >> nth=0", { slowly: true }, "full", false).decision, "allow", "before outside text was read nothing changes");
 });
 
 test("E-1754: a snapshot with a depth shows a box without what is in it: the box is clicked when the whole page was seen", async () => {
@@ -412,7 +444,7 @@ test("E-1754: a page of a megabyte, with names made to be slow to read, is read 
  * A page as the server keeps it (measured with 0.0.86): every thing has a number; one whose name changed gets a new number at the next look and the
  * old one is forgotten; a look at one number alone says what that thing is called now, under its new number, and forgets all other numbers.
  */
-async function livePage(things: Array<{ role: string; name: string; marks?: string; /** What was typed in it. */ value?: string; /** Words in it. */ inside?: string; /** A thing without a name in it. */ has?: string }>, says: { /** What Enter in a field presses. */ enter?: string | undefined; /** All names of what a click lands on. */ whole?: string | null } = {}) {
+async function livePage(things: Array<{ role: string; name: string; marks?: string; /** What was typed in it. */ value?: string; /** Words in it. */ inside?: string; /** A thing without a name in it. */ has?: string }>, says: { /** What Enter in a field presses. */ enter?: string | undefined; /** The error every look at the page is answered with. */ stops?: string | undefined; /** All names of what a click lands on. */ whole?: string | null } = {}) {
   const pressed: string[] = [], asked: string[] = [], events: string[] = [];
   let last = 0, known: Array<{ ref: string; name: string }> = [], shown = new Set<string>(), url = "http://shop.test/";
   const line = (i: number) => {
@@ -425,6 +457,7 @@ async function livePage(things: Array<{ role: string; name: string; marks?: stri
     listTools: async () => NAMES.map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } })),
     callTool: async (name: string, args: Record<string, unknown>) => {
       const at = (ref: unknown) => (shown.has(String(ref)) ? known.findIndex((k) => k?.ref === ref) : -1), i = at(args.target);
+      if (name === "browser_snapshot" && says.stops) return { text: says.stops, isError: true };
       if (name === "browser_snapshot" && args.target === undefined) {
         asked.push("page");
         const yaml = ["- generic [ref=e1]:", ...things.map((_, k) => `  ${line(k)}`)].join("\n");
@@ -440,9 +473,9 @@ async function livePage(things: Array<{ role: string; name: string; marks?: stri
         return { text: say(yaml) };
       }
       if (name === "browser_evaluate") {
-        const whole = String(args.function).includes("elementFromPoint");
-        asked.push(`${whole ? "name" : "button"} of ${things[i]!.name}`);
-        return { text: `### Result\n${JSON.stringify((whole ? says.whole : says.enter) ?? null)}\n### Ran Playwright code\n` };
+        const what = String(args.function).includes("elementFromPoint") ? "name" : String(args.function).includes("el.form") ? "button" : "itself";
+        asked.push(`${what} of ${things[i]!.name}`);
+        return { text: `### Result\n${JSON.stringify((what === "name" ? says.whole : what === "button" ? says.enter : says.whole || things[i]!.name || null) ?? null)}\n### Ran Playwright code\n` };
       }
       pressed.push(`${name.slice(8)} ${i < 0 ? String(args.key ?? "form") : things[i]!.name}`);
       if (name === "browser_type") Object.assign(things[i]!, { value: args.text, marks: " [active]" });
@@ -495,6 +528,17 @@ test("E-1943: a control is pressed only while it is still what it was judged to 
   await assert.rejects(fresh.run("click", { target: "e2" }), /not found/);
   await fresh.run("press_key", { key: "PageDown" });
   assert.deepEqual([fresh.pressed, fresh.asked], [["press_key PageDown"], []]);
+});
+
+test("E-1943: when the look right before a press fails, nothing is pressed, and a pop-up it met is known from then on", async () => {
+  const says: Parameters<typeof livePage>[1] = {}, page = await livePage([{ role: "button", name: "Next" }], says), target = await page.number("Next");
+  says.stops = "### Error\nTimeoutError: the page does not answer";
+  await assert.rejects(page.run("click", { target }), /Not run: TimeoutError/);
+  assert.match(page.why("handle_dialog", { accept: true }), /browser_snapshot/, "nobody has seen a pop-up");
+  says.stops = DIALOG("confirm", "Delete all mail?");
+  await assert.rejects(page.run("click", { target }), /Not run/);
+  assert.deepEqual(page.pressed, []);
+  assert.match(page.why("handle_dialog", { accept: true }), /delete/);
 });
 
 test("E-1754: in a list the arrow keys choose, like a click on what it offers", async () => {
@@ -550,6 +594,12 @@ test("E-1754: which button Enter presses is asked of the page when a harmful one
     const page = await livePage(things.map((t) => ({ ...t })), { enter: presses });
     await page.run("type", { target: await page.number("Search"), text, submit: true });
     assert.deepEqual(page.pressed, ["type Search"], `Enter presses ${presses}`);
+  }
+  // Nobody can say what a button with only a sign on it does: "×" closes, or deletes.
+  for (const sign of ["×", "\u{1F5D1}", ""]) {
+    const page = await livePage([{ role: "searchbox", name: "Search" }, { role: "button", name: sign }, { role: "button", name: "Find" }], { enter: `Delete all mail ${sign}` });
+    await assert.rejects(page.run("type", { target: await page.number("Search"), text, submit: true }), /Enter there presses "Delete all mail/, sign);
+    assert.deepEqual(page.pressed, []);
   }
 });
 
@@ -609,7 +659,8 @@ test("E-1754: a thing without a name is one, whatever stands around it; what lie
   - link [ref=e25] [cursor=pointer]:
     - /url: /blue-chair
     - generic [ref=e26]: \uf1f8` });
-  for (const ref of ["e4", "e5", "e9", "e10", "e11", "e14", "e15"]) {
+  assert.equal(b.click("e11").decision, "allow", "a box to tick belongs to its row, a button does not");
+  for (const ref of ["e4", "e5", "e9", "e10", "e14", "e15"]) {
     assert.match(b.click(ref).why, /no name/, ref);
     assert.equal(b.click(ref, "auto").decision, "ask", ref);
   }
@@ -625,6 +676,74 @@ test("E-1754: a thing without a name is one, whatever stands around it; what lie
     else await assert.rejects(mail.run("click", { target: "e2" }), whole ? /calls this "Remove it"/ : /without a name.*Use the ref/s);
     assert.equal(mail.pressed.length, runs ? 1 : 0, String(whole));
   }
+  // A key goes to the thing that has the focus, whatever lies in its middle.
+  const row = await livePage([{ role: "row", name: "Bob: Lunch on Friday", marks: " [active]", has: "button" }], { whole: "" });
+  await row.run("snapshot");
+  assert.equal(row.why("press_key", { key: "Enter" }), "");
+  await row.run("press_key", { key: "Enter" });
+  assert.deepEqual([row.pressed, row.asked.at(-1)], [["press_key Enter"], "itself of Bob: Lunch on Friday"]);
+});
+
+test("E-1754: a box to tick without a name is called what stands beside it, before or behind; with too much around it, nobody can tell", async () => {
+  const b = await browser({ browser_snapshot: `- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - checkbox [ref=e3]
+    - text: checkbox 1
+    - checkbox [checked] [ref=e4]
+    - text: checkbox 2
+  - table [ref=e5]:
+    - row "Bob Lunch on Friday" [ref=e6]:
+      - cell [ref=e7]:
+        - checkbox [ref=e8]
+      - cell "Bob" [ref=e9]
+      - cell "Lunch on Friday" [ref=e10]
+    - row "Pay 5 euro each month" [ref=e11]:
+      - cell [ref=e12]:
+        - checkbox [ref=e13]
+      - cell "Pay 5 euro each month" [ref=e14]
+  - generic [ref=e15]:
+    - generic [ref=e16]: Delete my old mails by themselves
+    - switch [ref=e17]
+  - generic [ref=e18]:
+    - radio [ref=e19]
+    - paragraph [ref=e20]: ${"You agree to what is written here. ".repeat(12)}
+  - generic [ref=e21]:
+    - text: Newsletter
+    - button [ref=e22]` });
+  const his = "Tick the first checkbox";
+  for (const autonomy of ["auto", "full"] as const) for (const ref of ["e3", "e4", "e8"]) {
+    assert.equal(b.click(ref, autonomy, his).decision, "allow", `${autonomy}: ${ref}`);
+    assert.equal(b.verdict("fill_form", { fields: [{ target: ref, name: "x", type: "checkbox", value: "true" }] }, autonomy, his).decision, "allow", `${autonomy}: ${ref} with a form`);
+  }
+  assert.match(b.click("e13", "full", his).why, /pay/, "the words of its row");
+  assert.match(b.click("e17", "full", his).why, /delete/, "the words before it");
+  assert.match(b.click("e19", "full", his).why, /no name/, "a page of words is no name");
+  assert.match(b.click("e22", "full", his).why, /no name/, "a button without a name belongs to nothing that it stands beside");
+  // The page has no name for it either, and nothing else lies in its middle: it is ticked.
+  const page = await livePage([{ role: "checkbox", name: "" }, { role: "generic", name: "", inside: "Newsletter" }], { whole: null });
+  await page.run("snapshot");
+  assert.equal(page.why("click", { target: "e2" }), "");
+  await page.run("click", { target: "e2" });
+  assert.deepEqual([page.pressed, page.asked.at(-1)], [["click "], "name of "]);
+});
+
+test("E-1754: a long name of a link that leads somewhere is a title to read: only a short one, or one that destroys, is what it does", async () => {
+  const long = "Inside the deal to buy the old station building, and why the city may allow it", b = await browser({ browser_snapshot: `- generic [active] [ref=e1]:
+  - link "${long}" [ref=e2] [cursor=pointer]:
+    - /url: /news/5
+  - link "Rule Permanently Allows Controlled Substance Prescribing by Telephone" [ref=e3] [cursor=pointer]:
+    - /url: https://news.test/6
+    - heading "Rule Permanently Allows Controlled Substance Prescribing by Telephone" [level=3] [ref=e4]
+  - link "Buy now" [ref=e5] [cursor=pointer]:
+    - /url: /buy/5
+  - link "${long}" [ref=e6] [cursor=pointer]:
+    - /url: "#"
+  - link "Delete the account and all that belongs to it, without asking me once more" [ref=e7] [cursor=pointer]:
+    - /url: /account/5
+    - generic [ref=e9]: and all that belongs to it
+  - button "${long}" [ref=e8]` });
+  for (const ref of ["e2", "e3", "e4"]) for (const autonomy of ["auto", "full"] as const) assert.equal(b.click(ref, autonomy).decision, "allow", `${autonomy}: ${ref}`);
+  for (const [ref, word] of [["e5", /buy/], ["e6", /buy/], ["e7", /delete/], ["e9", /delete/], ["e8", /buy/]] as const) assert.match(b.click(ref).why, word, ref);
 });
 
 test("E-1754: a box ticked by a selector or an old number, or chosen in a list nobody has seen, is not ticked: the model looks first", async () => {
@@ -651,12 +770,12 @@ test("E-1754: what is dropped is judged by the words written on the place too", 
 test("E-1754: a search pattern that may never come to an end stops the browser server for good: after outside text only one without repeats, or his own", async () => {
   const b = await browser({ browser_snapshot: PAGE });
   for (const autonomy of ["ask", "auto", "full"] as const) {
-    for (const input of [{ regex: "(a+)+$b" }, { regex: "open.*hours" }, { filter: "/api/.*x" }]) {
+    for (const input of [{ regex: "(a+)+$b" }, { regex: "open.*hours" }, { filter: "/api/.*x" }, { regex: `${"(a|a)".repeat(34)}b` }, { filter: `${"(\\b|)".repeat(26)}b` }, { regex: "\\\\(a|a)" }]) {
       const v = b.verdict("regex" in input ? "find" : "network_requests", input, autonomy);
       assert.equal(v.decision, "deny", JSON.stringify(input));
       assert.match(v.why, /plain words.*not a question/s);
     }
-    for (const input of [{ regex: "price|cost" }, { text: "opening hours", regex: "" }, { text: "(a+)+$b" }]) assert.equal(b.verdict("find", input, autonomy).decision, "allow", JSON.stringify(input));
+    for (const input of [{ regex: "price|cost" }, { regex: "price \\(USD\\)|\\$5\\.00|2\\+2" }, { text: "opening hours", regex: "" }, { text: "(a+)+$b" }]) assert.equal(b.verdict("find", input, autonomy).decision, "allow", JSON.stringify(input));
   }
   assert.equal(b.verdict("find", { regex: "chair.*blue" }, "full", "find chair.*blue on the page").decision, "allow");
   assert.equal(b.verdict("find", { regex: "(a+)+$b" }, "full", HIS, false).decision, "allow", "before outside text was read nothing changes");

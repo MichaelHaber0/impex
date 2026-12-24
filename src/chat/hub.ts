@@ -622,7 +622,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     // counts for all of it, as it does when the conversation itself goes on (S-02).
     const mark = all.some((m) => m.privateData === true) || now.some((j) => saysPrivate(j.text)) ? { privateData: true } : {};
     const saved = all.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim())
-      .map((m) => ({ role: m.role, text: withoutSteer(m.text).slice(0, TALK.chars), ...(m.at ? { at: m.at } : {}), ...mark }));
+      // What IMPEX wrote to start a run keeps its marks: only `request` of it is his (ADR-0377).
+      .map((m) => ({ role: m.role, text: withoutSteer(m.text).slice(0, TALK.chars), ...(m.request !== undefined ? { request: m.request } : {}), ...(m.untrusted ? { untrusted: true } : {}), ...(m.at ? { at: m.at } : {}), ...mark }));
     const running = now.filter((j) => !saved.some((m) => m.role === "user" && m.text.startsWith(j.text))).map((j) => ({ role: "user" as const, text: j.text, at: new Date(j.at).toISOString(), ...mark }));
     const note = now.length ? `This message came while you were still answering his message before it (${now.map((j) => `"${brief(j.text)}"`).join(", ")}). That one is being answered separately: answer only the message below, and use the talk above for what it refers to.` : "";
     return { messages: [...saved, ...running].slice(-TALK.messages), note };

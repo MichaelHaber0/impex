@@ -92,8 +92,8 @@ test("write_document reads the file back and says so, so that nobody looks for a
   // A character that no Word file can hold is dropped on purpose and is no loss.
   assert.match(await write("bell.docx", "Ring\u0007 the  bell & <go>"), /all of your text is in it \(5 words\)/);
   // The file on the disk decides, not the text that was handed in: here a table and more did not arrive.
-  const real = fs.readFileSync;
-  t.mock.method(fs, "readFileSync", ((f: never, o: never) => (String(f).endsWith("lost.html") ? Buffer.from("<html><body><h1>Saunders Wholesale: Price List</h1></body></html>") : real(f, o))) as never);
+  const real = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", ((f: never, data: never, o: never) => real(f, (String(f).endsWith("lost.html") ? "<html><body><h1>Saunders Wholesale: Price List</h1></body></html>" : data) as never, o)) as never);
   const lost = await write("lost.html");
   assert.match(lost, /Read back from the file: not all of your text is in it, for example "Prices for bulk orders as of November 2026/);
   assert.doesNotMatch(lost, /needs no opening/);

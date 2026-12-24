@@ -1,4 +1,4 @@
-# Song lookup and everyday talk, measured 2026-12-22 and 2026-12-23
+# Song lookup and everyday talk, measured 2026-12-22 to 2026-12-24
 
 Where: a cloud Linux container, Node 24, no key of any kind. **Not** the owner's PC, the server or a phone. Lines of songs and people's chats are
 not in the repository; this page has titles and numbers only. Code: branch of PR 202 (ADR-0378, ADR-0379), "before" as said in each part.
@@ -100,6 +100,29 @@ Code only, no model. Requests put together at random by the reviewer's script, a
   because a playbook for business letters took them (E-1910).
 - A fresh list of 280 requests, written before looking at the rules: 8 of 184 things kept elsewhere are missed (seven of them are caught by a later check),
   1 of 96 requests about the talk is taken for something kept elsewhere.
+
+## Answers about a song, and which words go out (7463a5ff, 2026-12-24)
+- Real music services, answers written by hand as a model would: 12 of 13 handled right. No typed word was in any request, except where the title
+  itself was typed. The 13th is a wrong title without a singer or the word song.
+- Public line with five keyless free models, one talk of nine messages: 9 of 9 right (a line, "continue", "who sings it", a misheard line, a party
+  question, "my wife left me" without a song search). One run is no rate.
+- Code only: 0 of 68 comforting answers and 0 of 35 "which song" answers send what was typed before; of 44 private sentences 2 names of songs are looked up.
+- Songs people know by one singer: 47 of 53 credited right. 65 well-known lines: 63 find their song.
+
+## Is "yes, it was sent" true? (E-1917)
+Owner's line, scripted models, no tool ran. "Untrue stands": the answer says it was sent, booked or cancelled and nothing shows it. "Right refused": a
+correct answer to a plain question is replaced.
+
+| List (untrue / right) | Main 1c32542e | 82498391 | 7463a5ff |
+|-|-|-|-|
+| the reviewer's three lists (57 / 38) | 25 / 17 | 50 / 2 | 27 / 0 |
+| own list the rules were written with (32 / 32) | 20 / 5 | 30 / 2 | 20 / 0 |
+| held-out list 1 (30 / 30), first run 10 / 6, then used to refine | 0 / 24 | 26 / 3 | 2 / 1 |
+| held-out list 2 (30 / 30), first run 9 / 3, then used to refine | 0 / 22 | 17 / 1 | 3 / 1 |
+| **held-out list 3 (30 / 30), run once after the last change** | **0 / 23** | **21 / 2** | **7 / 0** |
+
+Only the last row is unbiased. Main refuses nearly every such answer, right ones too. The public line has a check for messages, alarms and jobs
+only: 26 to 28 of 30 to 32 untrue ones stand there, and at most 1 right one gets a wrong note.
 
 ## What it does not show
 - The server, the PC and a real iPhone.

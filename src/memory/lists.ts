@@ -97,6 +97,8 @@ export function listTools(store: ListStore): Tool<any>[] {
   const showIn = z.object({ list: z.string().max(40).optional().describe("Leave out to show every list.") }).strict();
   /** What there is instead of a name that is not there. */
   const instead = (said: string, names: readonly string[], label: string) => { const near = alike(said, names, 3); return near.length ? ` Closest: ${near.join(", ")}.` : names.length ? ` ${label}: ${names.slice(0, 20).join(", ")}.` : ""; };
+  /** The names of all his lists, for an answer that shows them: a name may come from his mail as much as an item. */
+  const names = () => { const all = store.names(); showsKept(...all.flatMap((n) => store.items(n))); return all; };
   const clearIn = z.object({ list: z.string().max(40), everything: z.boolean().optional().describe("true deletes the whole list; default removes only ticked-off items.") }).strict();
   return [
     { name: "list_add", description: "Add items to one of Michael's lists (to-do, groceries, or any name). Shared across all his channels.", risk: "reversible", keepsText: true, input: addIn,
@@ -105,12 +107,13 @@ export function listTools(store: ListStore): Tool<any>[] {
       run: async (i: z.infer<typeof doneIn>) => {
         const t = store.done(i.list, i.item, i.remove);
         if (t) return `${i.remove ? "Removed" : "Done"}: ${t}.`;
-        const list = store.meantBy(i.list), items = store.items(list).map((x) => x.text);
+        const list = store.meantBy(i.list), kept = store.items(list), items = kept.map((x) => x.text);
+        if (i.remove) showsKept(...kept);
         return i.remove ? `No "${i.item}" on ${store.has(i.list) ? list : `"${i.list}"`}, so nothing was deleted.${instead(i.item, items, "It has")}` : `No "${i.item}" on that list.\n${store.show(i.list)}`;
       } },
     { name: "list_show", description: "Show one of Michael's lists, or all of them.", risk: "read_only", input: showIn,
-      run: async (i: z.infer<typeof showIn>) => (i.list && !store.has(store.meantBy(i.list)) ? `There is no "${i.list}" list.${instead(i.list, store.names(), "Lists")}` : store.show(i.list)) },
+      run: async (i: z.infer<typeof showIn>) => (i.list && !store.has(store.meantBy(i.list)) ? `There is no "${i.list}" list.${instead(i.list, names(), "Lists")}` : store.show(i.list)) },
     { name: "list_clear", description: "Clear ticked-off items from a list, or delete the whole list.", risk: "reversible", input: clearIn,
-      run: async (i: z.infer<typeof clearIn>) => (store.has(i.list) ? `Removed ${store.clear(i.list, !i.everything)} item(s).` : `There is no "${i.list}" list, so nothing was deleted.${instead(i.list, store.names(), "Lists")}`) },
+      run: async (i: z.infer<typeof clearIn>) => (store.has(i.list) ? `Removed ${store.clear(i.list, !i.everything)} item(s).` : `There is no "${i.list}" list, so nothing was deleted.${instead(i.list, names(), "Lists")}`) },
   ] as Tool<any>[];
 }

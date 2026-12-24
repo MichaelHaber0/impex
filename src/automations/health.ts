@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { readStart } from "../shared/read-start.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export interface Health { problems: string[]; fixed: string[]; lines: string[] }
@@ -139,8 +140,8 @@ export function findLeakedKeys(dirs: string[], maxFiles = 3000): string[] {
       try { st = fs.statSync(p); } catch { continue; }
       if (st.isDirectory()) { if (depth < 4) walk(p, depth + 1); continue; }
       seen++;
-      if (st.size > 2 * 1024 * 1024 || !/\.(txt|md|html?|js|mjs|ts|json|csv|env|ya?ml|ini|cfg|conf|log|py|sh|xml)$/i.test(n)) continue;
-      try { if (KEY_LIKE.test(fs.readFileSync(p, "utf8"))) found.push(p); } catch { /* unreadable */ }
+      if (!st.isFile() || st.size > 2 * 1024 * 1024 || !/\.(txt|md|html?|js|mjs|ts|json|csv|env|ya?ml|ini|cfg|conf|log|py|sh|xml)$/i.test(n)) continue;
+      try { if (KEY_LIKE.test(readStart(p, 2 * 1024 * 1024).data.toString("utf8"))) found.push(p); } catch { /* unreadable */ }
     }
   };
   for (const d of [...new Set(dirs)]) walk(d, 0);

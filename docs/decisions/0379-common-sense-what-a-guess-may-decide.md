@@ -1,6 +1,6 @@
 # ADR-0379: common sense, and what a guess may decide
 
-Date: 2026-12-23. Status: accepted (draft PR 202). Issues: E-1521 to E-1538. Both lines. The owner, 2026-12-22: "Give IMPEX
+Date: 2026-12-23, last change 2026-12-24. Status: accepted (draft PR 202). Issues: E-1521 to E-1538, E-1914, E-1915, E-1917. Both lines. The owner, 2026-12-22: "Give IMPEX
 common sense so it could know what somone is talking about if they mess up when talking about it".
 
 ## What was wrong
@@ -52,6 +52,14 @@ is changed by writing it again. Code decides which of the two it is, in four sma
 - **"Did you ...?"** (`past-claims.ts`) is answered from this talk or from a lookup that shows the thing itself: an appointment that is
   still in the calendar does not prove that it was cancelled.
 
+- **Beside a text he wants worded, only a tool shows that it went out** (E-1914, E-1915): "I've sent it" or "Ron has been notified" next to
+  a text that nothing sent is taken out, and he reads that it is only written here.
+- **A plain question gets its answer** (`src/shared/asks.ts`, both lines, E-1917). "Who sent the first email?" was answered with "nothing was
+  sent". Now "was sent" in the answer to a question about the world is a fact. In a question about his own things ("has everyone been told
+  about the party") it needs a lookup in this task or his own words. What he tells in the same message, and what an answer only supposes
+  ("once the email was sent"), is no claim. Without anything that shows it IMPEX says that it has no record of it, and the model is
+  not told to do the thing now.
+
 ## Private words (E-1525)
 A question that is asked while a task runs gets a copy of the talk. What came from his mail, or what he called confidential, keeps its
 mark in the copy, so it reaches no provider that may train on it.
@@ -66,4 +74,7 @@ mark in the copy, so it reaches no provider that may train on it.
 - A slip that makes another real word ("form" for "from") is not seen by code.
 - What is kept elsewhere is judged by words. Of 1,528 random requests one was still read as an edit in the talk ("rewrite the family tree
   so it sounds friendlier"), and "update the text of my email footer" right after a letter is taken for that letter.
+- Whether a question is about his own things is judged by words. On a list written after the rules 7 of 30 untrue "yes, it was sent" still stand
+  (none on main, which refused 23 of 30 right answers for it); this branch refuses none of the 30.
+- On the owner's line a weak model may ask in a pop-up what a typo means instead of working it out (E-1919, next pull request).
 - Whether a model follows the paragraph is up to the model. Seen in nine live talks, one run each: no rate.

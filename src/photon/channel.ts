@@ -1,3 +1,4 @@
+import { readStart } from "../shared/read-start.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fsSync from "node:fs";
@@ -187,8 +188,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     }
     const stat = await fs.stat(resolved);
     if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("The file is too large for iMessage.");
+    const { data, more } = readStart(resolved, MAX_FILE);
+    if (more) throw new Error("The file is too large for iMessage.");
     const ext = path.extname(resolved).toLowerCase();
-    await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
+    await upload(chat, data, path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
   }
   // Requests to be answered out loud (ADR-0321), by request number; the standing wish is in its own file.
   const voiceMode = createVoiceMode(path.join(app.config.dataDir, "voice-replies.json"));

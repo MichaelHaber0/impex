@@ -4,8 +4,8 @@
 import { zoneOffsetMin } from "../shared/local-time.ts";
 import { readable, says } from "../shared/typos.ts";
 import { calendarSays } from "../shared/weekdays.ts";
-import { clocksIn } from "./clock.ts";
-import { CORRECTS, minutesIn, NAMES_TIME, SPAN } from "./reminders.ts";
+import { clocksIn, minutesIn, SPAN } from "./clock.ts";
+import { CORRECTS, NAMES_TIME } from "./reminders.ts";
 
 /** A reminder or a repeating job that waits: when it comes next, its own words, and whether this very message set it. */
 export interface Waiting { at: number; text?: string; fresh?: boolean }
@@ -120,11 +120,11 @@ const SMALL_WORDS = new Set(("i ll ve re m s t d you u ya it its is that this on
   + "ok okay k sure yes yep yup yeah got gotcha get will do does can on done noted note set absolutely definitely certainly course bet roger copy understood consider considered good all great perfect awesome cool deal count anytime alright right aye gladly happy say more love let lets go going won back ready have has had want wanted "
   + "scheduled sorry thing things problem prob worries sweat know anything else need help covered time pm o clock noon midnight today tomorrow tonight morning evening afternoon night day sleep well sweet dreams luck enjoy haha ha remind reminder reminders reminding alarm timer call text ping nudge "
   + "listo claro que hecho vale perfecto entendido por supuesto si sí anotado te lo la a las de y d accord bien sûr erledigt klar gerne").split(" "));
-/** "Will do! 👍", "5 PM, call mom. Noted!": after an order it says as much as a promise. "Harrison Ford." does not. */
-function agrees(reply: string, order: string): boolean {
+/** "Will do! 👍", "5 PM, call mom. Noted!": after an order it says as much as a promise. "Harrison Ford." does not. `refused`: a tool did, and their own words said back hide it. */
+function agrees(reply: string, order: string, refused = false): boolean {
   if (reply.replace(QUOTES, " ").split(/(?<=[.!?])\s+|\n+/).some((s) => COMMITS.test(s))) return true;
   const own = new Set(order.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []), words = reply.toLowerCase().match(/\p{L}+/gu) ?? [];
-  return reply.length <= 200 && (!/[\p{L}\d]/u.test(reply) || AGREES.test(reply)) && words.filter((w) => !SMALL_WORDS.has(w) && !own.has(w)).length <= 1;
+  return reply.length <= 200 && (!/[\p{L}\d]/u.test(reply) || AGREES.test(reply) || (refused && !SAYS_NO.test(reply))) && words.filter((w) => !SMALL_WORDS.has(w) && !own.has(w)).length <= 1;
 }
 
 /** The sentences of an answer that say a reminder is set or will come. */
@@ -184,11 +184,18 @@ export function standsBehind(said: string, o: { waiting: readonly Waiting[]; now
     return fits(Math.floor(here(w.at) / 1_440) - Math.floor(here(o.now) / 1_440)) && (!clocks.length || clocks.some((c) => Math.min(Math.abs(local - c), 1_440 - Math.abs(local - c)) <= NEAR / 60_000));
   });
 }
-/** "At 5 PM to call mom and at 6 PM to feed the cat" says two things, and each must be so. */
-const eachOf = (said: string): string[] => said.split(/(?<!\bbetween [^,.!?\n]{0,12})(?:,? and |, )(?=(?:(?:then|also|again|another|one more) )*(?:(?:at|@|around) ?)?\d{1,2}(?::\d\d)?(?: ?[ap]\.?m\b|(?= (?:to|for|that)\b)|\W*$)|(?:(?:then|also|again) )*(?:at|@) ?\d)/i);
-const ONE_MORE = /\band (?:\p{L}+ ){0,2}(?:at |@ ?)\d/giu;
-/** How many reminders an order asks for: "at 5 to call mom and at 6 to feed the cat". */
-const howMany = (order: string): number => new Set(clocksIn(order).map((c) => c[0]! % 720)).size < 2 ? 1 : 1 + (order.match(ONE_MORE) ?? []).length;
+const ITS_DAY = `(?:(?:on |this |next )?(?:today|tonight|tomorrow|${DAY})(?: (?:morning|afternoon|evening|night))?,? )?`;
+const NEXT_ONE = new RegExp(`(?<!\\bbetween [^,.!?\\n]{0,12})(?:,? and |, )(?=(?:(?:then|also|again|another|one more) )*${ITS_DAY}(?:(?:(?:at|@|around) ?)?(?:\\d{1,2}(?::\\d\\d)?(?: ?[ap]\\.?m\\b|(?= (?:to|for|that)\\b)|\\W*$)|noon\\b|midnight\\b)|(?:at|@) ?\\d))`, "i");
+/** "At 5 PM to call mom and at 6 PM to feed the cat" says two things, and each must be so. After "at 5 that dinner is at 7" what follows is what it is about. */
+function eachOf(said: string): string[] {
+  const each: string[] = [];
+  for (const part of said.split(NEXT_ONE)) {
+    if (each.length && clocksIn(each.at(-1)!).length > 1) each.push(`${each.pop()} and ${part}`);
+    else each.push(part);
+  }
+  return each;
+}
+const howManyTimes = (order: string): number => new Set(clocksIn(order).map((c) => c[0]! % 720)).size;
 
 export interface ReminderFacts {
   text: string;
@@ -234,15 +241,18 @@ export function untrueReminder(reply: string, f: ReminderFacts): { nudge: string
   }
   // An order, the answer to what IMPEX asked about one ("Chicago"), or a new time for one ("actually 30 min").
   const answersIt = short && asksToBeReminded(asked) && ((answered.includes("?") && !/^\W*(?:no|nope|nah|never ?mind|nvm|thanks?|thx|ty)\b/i.test(text)) || (CORRECTS.test(text) && NAMES_TIME.test(text)));
-  const order = asksToBeReminded(text) ? text : answersIt ? `${asked}\n${text}` : undefined, said = promisesReminder(reply);
+  // Where the tool was called and refused, the model took it for one as well: "every morning at 8 say good morning".
+  const order = asksToBeReminded(text) ? text : answersIt ? `${asked}\n${text}` : f.ran.refused && !f.ran.set ? text : undefined, said = promisesReminder(reply);
   if (f.ran.set) {
+    if (f.ran.phone) return undefined;
+    const fresh = facts.waiting.filter((w) => w.fresh), is = `his is what is set: ${list(fresh.length ? fresh : facts.waiting) || "nothing yet"}.`;
     // One was set, and it is known for when: an answer that names another time or one more is as wrong as one with nothing behind it (E-2035).
-    if (f.ran.phone || (said.flatMap(eachOf).every((s) => standsBehind(s, facts)) && (!order || reply.includes("?") || SAYS_NO.test(reply) || howMany(order) <= f.ran.set))) return undefined;
-    const fresh = facts.waiting.filter((w) => w.fresh);
-    return { nudge: `[IMPEX check, not from the user] Your reply says more, or another time, than what is set. ${listed} Set what is missing; if one is wrong, set the right one and cancel the wrong one. Then answer again with what is so. ${NO_CHECK}`, note: `To be clear: this is what is set: ${list(fresh.length ? fresh : facts.waiting) || "nothing yet"}.` };
+    if (!said.flatMap(eachOf).every((s) => standsBehind(s, facts))) return { nudge: `[IMPEX check, not from the user] Your reply says more, or another time, than what is set. ${listed} Set what is missing; if one is wrong, set the right one and cancel the wrong one. Then answer again with what is so. ${NO_CHECK}`, note: `To be clear: t${is}` };
+    // "All set!" to a message with more times than were set: is the other one more, or what it is about ("at 5 that dinner is at 7")? The person sees it.
+    return order && !namesATime(reply) && howManyTimes(CORRECTS.test(text) ? text : order) > f.ran.set ? { nudge: "", note: `T${is}` } : undefined;
   }
   if (!order && (says(text, WRITES) || (short && says(asked, WRITES)) || said.every((s) => f.elsewhere?.(s)))) return undefined;
-  const rest = reply.replace(ANYTHING_ELSE, ""), nod = !said.length && agrees(rest, order!);
+  const rest = reply.replace(ANYTHING_ELSE, ""), nod = !said.length && agrees(rest, order!, f.ran.refused);
   if (!said.length && (rest.includes("?") || (nod ? f.ran.noted && !AN_HOUR.test(order!) : f.ran.noted || f.ran.refused || SAYS_NO.test(reply) || !ordersOne(answersIt ? asked : order!)))) return undefined;
   const wanted = CORRECTS.test(text) ? text : order ?? "", about = order && { about: `${order}\n${reply}` };
   if (said.length ? said.flatMap(eachOf).every((s) => standsBehind(s, { ...facts, ...about }) && (!order || namesATime(s) || standsBehind(wanted, { ...facts, ...about }))) : standsBehind(wanted, { ...facts, about: order! })) return undefined;
