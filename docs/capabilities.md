@@ -265,7 +265,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
   $0 stays: the paid-model allowance per goal is unchanged.
 - Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390 to 0392; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
-  E-1764, E-1790 to E-1799, E-1950 to E-1955; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): three goals finished in a cloud container, two of them after hours,
+  E-1764, E-1790 to E-1799, E-1950 to E-1956; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): three goals finished in a cloud container, two of them after hours,
   across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838 and 803 answered calls). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
   session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist and what of the request no line of it covers, owes one verdict per
   item ("HOLDS" or "FAIL"), and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
