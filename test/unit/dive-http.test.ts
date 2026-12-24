@@ -1,0 +1,102 @@
+// IMPEX Dive over the local server (ADR-0393): the whole way from the window's requests to the live brain and back, with a pretend
+// Google on this computer. Not on Windows, so without the mouse and keyboard.
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { startHttpServer } from "../../src/http/server.ts";
+import { startFakeLive } from "../../scripts/fake-live.ts";
+import { FAKE_GEMINI_KEY, testApp } from "./helpers.ts";
+
+const TOKEN = "test-token-that-is-long-enough-123";
+async function start(t: TestContext, env: Record<string, string> = {}) {
+  const ta = testApp({}, env, { platform: "linux" });
+  const http = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
+  const srv = { url: `http://127.0.0.1:${http.port}` };
+  t.after(async () => { ta.app.close(); await http.close(); });
+  const post = (route: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${srv.url}${route}`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  return { ta, srv, post };
+}
+
+test("only the window on this computer may use it", async (t) => {
+  const { srv, post } = await start(t);
+  assert.equal((await fetch(`${srv.url}/v1/dive`)).status, 401);
+  assert.equal((await post("/v1/dive/open", {}, { "x-forwarded-for": "203.0.113.9" })).status, 403);
+  assert.equal((await post("/v1/dive/open", {}, { "cf-connecting-ip": "203.0.113.9" })).status, 403);
+  assert.equal((await post("/v1/dive/nothing", {})).status, 404);
+});
+
+test("status, settings and forgetting", async (t) => {
+  const { srv, post, ta } = await start(t);
+  const status = await (await fetch(`${srv.url}/v1/dive`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as Record<string, any>;
+  assert.equal(status.settings.mode, undefined);
+  assert.equal(status.live, true);
+  assert.equal(status.hands, false);
+  assert.equal(JSON.stringify(status).includes(FAKE_GEMINI_KEY), false);
+  const bare = await start(t, { GEMINI_API_KEY: "" });
+  assert.match(bare.ta.app.dive.status().liveWhy!, /no Gemini key/);
+  ta.app.dive.store.remember("likes blue");
+  const changed = await (await post("/v1/dive/settings", { mode: "private", mouseSpeed: "fast" })).json() as Record<string, any>;
+  assert.deepEqual([changed.settings.mode, changed.settings.mouseSpeed, changed.notes], ["private", "fast", ["likes blue"]]);
+  assert.equal((await post("/v1/dive/settings", { shortcut: "x" })).status, 400);
+  assert.deepEqual((await (await post("/v1/dive/forget", {})).json() as Record<string, any>).notes, []);
+});
+
+type Post = Awaited<ReturnType<typeof start>>["post"];
+async function open(post: Post) {
+  const res = await post("/v1/dive/open", { screen: { x: 0, y: 0, w: 1920, h: 1080 }, screens: 1, own: [123] });
+  assert.equal(res.status, 200);
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  const next = async (kind: string): Promise<Record<string, any>> => {
+    for (;;) {
+      for (let nl = rest.indexOf("\n"); nl >= 0; nl = rest.indexOf("\n")) { const m = JSON.parse(rest.slice(0, nl)) as Record<string, any>; rest = rest.slice(nl + 1); if (m.t === kind) return m; }
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`ended before ${kind}`);
+      rest += value;
+    }
+  };
+  const id = (await next("open")).id as string;
+  return { next, id, send: (...events: object[]) => post("/v1/dive/in", { id, events }), leave: () => reader.cancel() };
+}
+
+test("a session streams line by line, takes what the window sends, and a second one ends the first", async (t) => {
+  const { post } = await start(t);
+  const first = await open(post);
+  assert.equal((await first.next("mode")).mode, "private", "nobody chose Google's live model yet");
+  assert.equal((await first.send({ t: "text", text: "stop" })).status, 200);
+  assert.equal((await first.next("heard")).text, "stop");
+  assert.equal((await first.send({ t: "explode" })).status, 400);
+  const second = await open(post);
+  assert.equal((await first.next("end")).why, "Opened again.");
+  assert.equal((await first.send({ t: "stop" })).status, 410);
+  assert.equal((await second.send({ t: "stop" })).status, 200);
+});
+
+test("the whole way: sound and a picture in, words and a drawing out, over a real WebSocket to a pretend Google", async (t) => {
+  const live = await startFakeLive((m, talk) => {
+    if (m.setup) talk.say({ setupComplete: {} });
+    if (m.realtimeInput?.text === "where is save?") {
+      talk.say({ serverContent: { outputTranscription: { text: "Up here." } } });
+      talk.say({ toolCall: { functionCalls: [{ id: "1", name: "show", args: { marks: [{ kind: "circle", x: 100, y: 50, text: "Save" }] } }] } });
+    }
+    if (m.toolResponse) talk.say({ serverContent: { turnComplete: true }, usageMetadata: { totalTokenCount: 10 } });
+  });
+  t.after(() => live.close());
+  const { post, ta } = await start(t, { IMPEX_GEMINI_BASE_URL: `${live.url}/v1beta/openai` });
+  ta.app.dive.store.change({ mode: "live" });
+  const s = await open(post);
+  assert.equal((await s.next("mode")).mode, "live");
+  const look = await s.next("look"); // it listens now and wants to see
+  await s.send({ t: "frame", d: Buffer.from("a picture").toString("base64"), look: look.look }, { t: "audio", d: Buffer.alloc(3200).toString("base64") });
+  await s.send({ t: "text", text: "where is save?" });
+  const again = await s.next("look"); // a fresh one for the question
+  await s.send({ t: "frame", d: Buffer.from("picture two").toString("base64"), look: again.look });
+  assert.equal((await s.next("said")).text, "Up here.");
+  const draw = await s.next("draw");
+  assert.deepEqual([draw.marks[0].kind, draw.marks[0].x, draw.marks[0].text], ["circle", 100, "Save"]);
+  const talk = live.talks[0]!;
+  assert.deepEqual([talk.sounds, talk.pictures, talk.lastPicture!.toString()], [1, 2, "picture two"]);
+  assert.match(talk.got[0]!.setup.systemInstruction.parts[0].text, /cannot use the mouse or keyboard here/);
+  await s.leave();
+  for (let i = 0; i < 100 && ta.app.dive.session(s.id); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ta.app.dive.session(s.id), undefined, "leaving ends it");
+});

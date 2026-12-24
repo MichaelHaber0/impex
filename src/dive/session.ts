@@ -171,7 +171,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const first = utterance === "";
     utterance += text;
     say({ t: "heard", text: utterance, done: !more });
-    if (reviews.size && saysNo(utterance)) { for (const answer of reviews.values()) answer("no"); return; }
+    if (reviews.size && saysNo(utterance)) { utterance = ""; for (const answer of reviews.values()) answer("no"); return; }
     // "Stop" halts at the first word; if it goes on as "stop the music" the next words wake it again.
     if (saysStop(utterance)) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return stop(); }
     if (!utterance.trim()) return;

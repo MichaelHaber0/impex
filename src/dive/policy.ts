@@ -59,7 +59,7 @@ const PAY = /^(?:pay|buy|purchase|donate)\b|\b(?:place|complete|confirm|submit|f
 const SENDS = /^(?:send|post|publish|tweet|submit)\b(?!.*\b(?:settings|options|later|history|office|code)\b)|\b(?:send|post|publish|share|reply|submit) (?:now|all|message|email|invitation|post|reply|comment)$/i;
 /** Controls that open something at one time and send what was written at another. */
 const SENDS_WHAT_WAS_WRITTEN = /^(?:reply|reply all|comment|share|forward|message|done|invite|answer|respond)\b/i;
-const DELETES = /\b(?:delete|erase|wipe|uninstall|format|shred|factory reset|reset this pc)\b|\bempty (?:the )?(?:trash|bin|recycle bin|folder)|\bremove (?:the )?(?:account|user|member|device|everyone|all)\b|\b(?:clear|discard) (?:all|history|draft|changes|browsing)|\bdon'?t save\b|\b(?:close|deactivate|cancel) (?:my |your )?(?:account|subscription|membership|plan)\b|\bunsubscribe\b/i;
+const DELETES = /\b(?:delete|erase|wipe|uninstall|shred|factory reset|reset this pc)\b|^format$|\bformat (?:disk|drive|volume|usb)\b|\bformat\b.*\([a-z]:\)|\bempty (?:the )?(?:trash|bin|recycle bin|folder)|\bremove (?:the )?(?:account|user|member|device|everyone|all)\b|\b(?:clear|discard) (?:all|history|draft|changes|browsing)|\bdon'?t save\b|\b(?:close|deactivate|cancel) (?:my |your )?(?:account|subscription|membership|plan)\b|\bunsubscribe\b/i;
 const GRANTS = /^(?:allow|grant|authori[sz]e|install|run|run anyway|trust)\b|\b(?:install now|run anyway|allow access|grant access|turn off (?:firewall|protection|real-time protection))\b/i;
 
 const DELETE_WORDS: ReadonlySet<string> = new Set(["delete", "remove", "erase", "wipe", "trash", "uninstall", "empty", "clear", "discard", "unsubscribe", "cancel", "format", "reset", "close"]);
@@ -151,7 +151,7 @@ export function judge(s: Situation): Decision {
     if (GRANTS.test(name)) return review("grant", what, GRANT_WORDS.test(words));
     // "Yes" says nothing by itself: the question it answers does.
     const question = [front?.title ?? "", ...(control?.around ?? [])].join(" ");
-    if (/^(?:yes|ok|okay|continue|confirm|proceed)\b/i.test(name) && (DELETES.test(question) || /\bpermanently\b/i.test(question))) return review("delete", what, askedForDeleting(words));
+    if (/^(?:yes|ok|okay|continue|confirm|proceed|start)\b/i.test(name) && (DELETES.test(question) || /\bpermanently\b/i.test(question))) return review("delete", what, askedForDeleting(words));
     return { do: "allow" };
   }
 }
