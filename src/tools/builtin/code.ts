@@ -16,6 +16,7 @@ import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { readStart } from "../../shared/read-start.ts";
+import { inTurns } from "../../shared/turns.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
 import { childEnv, hostExec, hostShell, isInside, isSensitivePath, PRETEND_FILES, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
@@ -119,7 +120,19 @@ interface Found {
 }
 
 /** Source files under `root`, in a stable order, without dependency, build and state folders. */
-export function walk(root: string, opts: { glob?: string; selfRoot?: string } = {}): { files: Found[]; capped: boolean } {
+interface WalkOptions { glob?: string; selfRoot?: string }
+interface Walked { files: Found[]; capped: boolean }
+export function walk(root: string, opts: WalkOptions = {}): Walked {
+  const steps = walkSteps(root, opts);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; }
+}
+/** The same for a folder that may be big: what else IMPEX has to do goes on in between (E-1965). */
+async function walkInTurns(root: string, opts: WalkOptions, turn: () => Promise<void>): Promise<Walked> {
+  const steps = walkSteps(root, opts);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; await turn(); }
+}
+/** One step is one folder. */
+function* walkSteps(root: string, opts: WalkOptions): Generator<undefined, Walked> {
   const base = path.resolve(root);
   const matcher = opts.glob ? globToRegex(opts.glob) : undefined;
   const wholePath = Boolean(opts.glob?.includes("/"));
@@ -127,6 +140,7 @@ export function walk(root: string, opts: { glob?: string; selfRoot?: string } = 
   const stack = [base];
   let capped = false;
   while (stack.length) {
+    yield;
     const dir = stack.pop()!;
     let entries: fs.Dirent[];
     try {
@@ -389,11 +403,11 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     // A folder walk skips secret files; naming one file bypassed that (E-432), so it asks like read_code.
     riskFor: (i): Risk => (i.path !== undefined && isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: searchInput,
-    async run(i) {
+    async run(i, { signal }) {
       const root = path.resolve(i.path ?? ".");
       if (!fs.existsSync(root)) throw new Error(`No such file or folder: ${root}`);
-      const single = fs.statSync(root).isFile();
-      const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : walk(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) });
+      const single = fs.statSync(root).isFile(), turn = inTurns(signal);
+      const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : await walkInTurns(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) }, turn);
       let re: RegExp;
       try {
         re = new RegExp(i.pattern, i.ignore_case ? "i" : "");
@@ -407,6 +421,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       let hits = 0;
       let more = false;
       outer: for (const f of files) {
+        await turn();
         const text = readText(f.abs);
         if (text === undefined) continue;
         const lines = text.split(/\r?\n/);
@@ -445,7 +460,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
     riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: outlineInput,
-    async run(i) {
+    async run(i, { signal }) {
       const target = path.resolve(i.path);
       const stat = fs.statSync(target);
       if (stat.isFile()) {
@@ -456,9 +471,11 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
         return symbols.length ? `${target} (${lines} lines):\n${symbols.join("\n")}` : `${target} (${lines} lines): no declarations recognised. Read it with read_code.`;
       }
       const depth = i.depth ?? 2;
-      const { files, capped } = walk(target, opts.selfRoot ? { selfRoot: opts.selfRoot } : {});
+      const turn = inTurns(signal);
+      const { files, capped } = await walkInTurns(target, opts.selfRoot ? { selfRoot: opts.selfRoot } : {}, turn);
       const dirs = new Map<string, { files: string[]; deeper: number }>();
       for (const f of files) {
+        await turn();
         const parts = f.rel.split("/");
         const dir = parts.slice(0, Math.min(parts.length - 1, depth)).join("/");
         const slot = dirs.get(dir) ?? { files: [], deeper: 0 };

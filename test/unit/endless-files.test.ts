@@ -10,7 +10,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { findFilesIn } from "../../src/tools/builtin/pc.ts";
-import { walk } from "../../src/tools/builtin/code.ts";
+import { codeTools, walk } from "../../src/tools/builtin/code.ts";
+import { headsUpText } from "../../src/automations/index.ts";
+import { htmlFindings } from "../../src/brain/deliverables.ts";
+import { summarizeRows } from "../../src/observer/presets.ts";
+import { plainText } from "../../src/sitebuilder/images.ts";
 import { readChecked } from "../../src/shell/opened.ts";
 
 const only = process.platform === "linux" && fs.existsSync("/proc/self/pagemap") ? false : "needs Linux's /proc";
@@ -175,6 +179,56 @@ test("E-1963: during a long search everything else goes on, and a stop ends it",
   setTimeout(() => stop.abort(), 60);
   await assert.rejects(findFilesIn(dir, { contains: "no such words", max: 5, signal: stop.signal, now: Date.now }), /cancelled/);
   assert.ok(looked < 300, `${looked} of 400 files looked at after the stop`);
+});
+
+test("E-1965: looking through source files lets everything else go on, in the files and in the folders, and a stop ends it", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-code-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (let i = 0; i < 400; i++) { fs.mkdirSync(path.join(dir, `d${i}`)); fs.writeFileSync(path.join(dir, `${i}.ts`), "x"); }
+  // A slow disk: opening a file or a folder takes a millisecond.
+  let looked = 0;
+  const slowly = (name: "openSync" | "readdirSync") => {
+    const real = fs[name] as (...a: unknown[]) => unknown;
+    t.mock.method(fs, name, ((...a: unknown[]) => {
+      looked++;
+      for (const until = performance.now() + 1; performance.now() < until;);
+      return real(...a);
+    }) as never);
+  };
+  slowly("openSync");
+  slowly("readdirSync");
+  const tools = codeTools({ workspace: dir, exec: async () => ({ stdout: "", stderr: "", code: 0 }) });
+  const run = (name: string, input: object, stop = signal) => (async () => String(await tools.find((x) => x.name === name)!.run(input, { signal: stop, now: Date.now, fetch })))();
+  let others = 0;
+  const other = setInterval(() => { others++; }, 1);
+  t.after(() => clearInterval(other));
+  for (const [name, input, answer] of [["code_search", { path: dir, pattern: "no such words" }, /^No match for/], ["code_outline", { path: dir }, /400 source files/]] as const) {
+    looked = others = 0;
+    assert.match(await run(name, input), answer);
+    assert.ok(looked >= 800, `${name}: ${looked} of 400 files and 401 folders looked at`);
+    assert.ok(others >= 8, `${name}: ${others} turns for the rest of IMPEX in 0.8 seconds`);
+    looked = 0;
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 60);
+    await assert.rejects(run(name, input, stop.signal), /cancelled/);
+    assert.ok(looked < 300, `${name}: ${looked} of 801 looked at after the stop`);
+  }
+});
+
+test("E-1965: 200,000 '<' in a text from outside are read in a moment", () => {
+  const text = "<".repeat(200_000); // without a ">" after them: from every one the search for it went to the end of the text
+  const start = { dateTime: "2026-12-24T18:00:00Z" };
+  for (const [what, read] of [
+    ["an event in the calendar", () => headsUpText({ id: "1", summary: "Lunch", description: `<b>Bring</b> the plan ${text}`, start } as never, Date.parse("2026-12-24T17:50:00Z"))],
+    ["a watched app", () => summarizeRows([{ title: `<b>Essay</b> due ${text}` }], { pick: ["title"] } as never)],
+    ["the caption of a picture", () => plainText(`<b>A</b> cat ${text}`)],
+    ["a web page", () => htmlFindings(`<body>${text}`).join()],
+  ] as const) {
+    const since = performance.now();
+    assert.ok(read().length > 0);
+    assert.ok(performance.now() - since < 1000, `${what}: ${Math.round(performance.now() - since)} ms`);
+  }
+  assert.equal(plainText("<b>Bold</b> and 2 < 3, <i>so</i> it goes"), "Bold and 2 < 3, so it goes");
 });
 
 test("E-1767: a search of the whole computer leaves out what the system only pretends to have as files", { skip: only }, async (t) => {

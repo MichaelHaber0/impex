@@ -6,6 +6,7 @@ import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, startChecked, writeChecked } from "../../shell/opened.ts";
 import { readStart } from "../../shared/read-start.ts";
+import { inTurns } from "../../shared/turns.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -588,7 +589,7 @@ export async function findFilesIn(
   let scanned = 0;
   let stopped = "";
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-  let turn = performance.now();
+  const turn = inTurns(o.signal);
   if (!fs.existsSync(root)) throw new Error(`No such folder: ${root}`);
   while (queue.length && !stopped) {
     const { dir, depth } = queue.shift()!;
@@ -599,9 +600,7 @@ export async function findFilesIn(
       continue; // no permission, or off limits: skip the folder
     }
     for (const e of entries) {
-      // The rest of IMPEX goes on in between: messages are taken, and a stop gets through.
-      if (performance.now() - turn > 50) { await new Promise((next) => setImmediate(next)); turn = performance.now(); }
-      if (o.signal.aborted) throw new Error("cancelled");
+      await turn();
       if (o.now() - started > (o.maxMs ?? 15_000)) stopped = "the time limit";
       else if (hits.length >= o.max * 5) stopped = "enough matches";
       if (stopped) break;
