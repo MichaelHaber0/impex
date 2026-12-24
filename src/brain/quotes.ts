@@ -78,9 +78,9 @@ const shown = (quotes: readonly string[]): string => quotes.slice(0, NAMED).map(
  */
 export function unreadQuotes(o: QuoteRecord & { input: unknown; request: string }): string {
   if (!isPlainObject(o.input)) return "";
-  const { path, file_path, file, content, replace } = o.input, first = (...of: unknown[]) => of.find((v) => typeof v === "string") as string | undefined;
+  const { path, file_path, file, content, replace, markdown } = o.input, first = (...of: unknown[]) => of.find((v) => typeof v === "string") as string | undefined;
   if (!DOCUMENT.test(first(path, file_path, file) ?? "")) return "";
-  const text = first(content, replace);
+  const text = first(content, replace, markdown);
   if (!text || !(EXACT.test(o.request) || EXACT.test(text))) return "";
   const quotes = quotedIn(text);
   if (!quotes.length || hasPictures(o)) return "";

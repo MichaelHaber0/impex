@@ -24,6 +24,7 @@ import type { Attempt, ChatMessage } from "../models/types.ts";
 import { inTaskScope } from "../models/private-data.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
 import type { Category, Priority } from "../notify/courier.ts";
+import { officeWords } from "../shared/office-text.ts";
 import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { readSessionArchive, sessionArchiveDir } from "../sessionlog/archive.ts";
@@ -276,14 +277,15 @@ const verdictOf = (items: readonly string[], more?: readonly string[]) => (answe
 };
 
 const MAX_UNREAD_CHARS = 1_500;
-const TEXT_DOC = /\.(?:md|markdown|txt)$/i;
+const TEXT_DOC = /\.(?:md|markdown|txt|docx)$/i;
 const MAX_DOC_BYTES = 200_000;
+const wordsIn = (docx: Buffer): string => { try { return officeWords(docx); } catch { return ""; } };
 /** What the goal's own record says about the words in quotation marks in its documents (E-1764), looked up also in what its conversation held before a summary. */
 function quotesFor(app: App, goal: Goal, projects: readonly Workspace[]): QuotesLooked {
   try {
     const session = goal.sessionId ? app.sessions.load(goal.sessionId) : undefined;
     if (!session) return { missing: [] };
-    const docs = projects.flatMap((ws) => ws.list().filter((f) => TEXT_DOC.test(f.path) && !SCRATCH.test(f.path) && f.bytes <= MAX_DOC_BYTES).map((f) => ({ file: f.path, text: ws.read(f.path).toString("utf8") })));
+    const docs = projects.flatMap((ws) => ws.list().filter((f) => TEXT_DOC.test(f.path) && !SCRATCH.test(f.path) && f.bytes <= MAX_DOC_BYTES).map((f) => ({ file: f.path, text: /\.docx$/i.test(f.path) ? wordsIn(ws.read(f.path)) : ws.read(f.path).toString("utf8") })));
     const all = [...readSessionArchive(sessionArchiveDir(app.config.dataDir), session.id), ...session.messages];
     return quotesOnRecord(docs, { request: goal.objective, his: [...new Set([requestOf(goal), briefOf(goal)])].join("\n"), messages: () => all, tools: app.tools });
   } catch (e) {

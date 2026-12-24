@@ -5,6 +5,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { officeWords } from "../shared/office-text.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, readZip, validateFile } from "./artifacts.ts";
@@ -16,6 +17,10 @@ import { PROGRESS_STATES, type TenantWorkspaces, type Workspace, type WorkspaceS
 
 export const WORKSPACE_GROUP = "workspace";
 export const WORKSPACE_DESCRIPTION = "project workspaces: files, sandboxed JavaScript/TypeScript runs, Word, Excel, PowerPoint, PDF, CSV, HTML and ZIP downloads, restart-safe progress";
+
+const OFFICE: ReadonlySet<string> = new Set(["docx", "xlsx", "pptx"]);
+/** A paragraph of a document as lines short enough to be shown whole, cut between words. */
+const inParts = (line: string): string[] => line.match(/.{1,1000}(?=\s|$)|.{1,1000}/gu)?.map((s) => s.trim()) ?? [""];
 
 export interface WorkspaceToolOptions {
   store: WorkspaceStore;
@@ -155,7 +160,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
 
   const read: Tool<{ workspace: string; path: string; start_line?: number | undefined; end_line?: number | undefined }> = {
     name: "workspace_read",
-    description: "Read a text file of a workspace with line numbers (use line ranges for long files). A binary file (docx, xlsx, pdf, zip, image) is described and checked instead.",
+    description: "Read a text file of a workspace with line numbers (use line ranges for long files). Of a docx, xlsx or pptx it gives the text and the number of words; a pdf, zip or image is described and checked.",
     risk: "read_only",
     untrustedOutput: true,
     untrustedFor: (i) => untrustedFile(i),
@@ -165,11 +170,19 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const ws = get(i.workspace);
       const bytes = ws.read(i.path);
       const ext = extOf(i.path);
+      let lines: string[], about = "";
       if (["docx", "xlsx", "pptx", "pdf", "zip", "png", "jpg", "jpeg"].includes(ext)) {
-        const v = validateFile(i.path, bytes);
-        return `${ws.rel(i.path)}: ${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
-      }
-      const lines = bytes.toString("utf8").split(/\r?\n/);
+        const v = validateFile(i.path, bytes), is = `${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
+        const only = (more = "") => `${ws.rel(i.path)}: ${is}${more}`;
+        if (!v.ok) return only();
+        if (ext === "pdf") return only(". Its words cannot be read here: read the file it was made from.");
+        if (ext === "zip") return only(`\n${[...readZip(bytes).keys()].slice(0, 200).join("\n")}`);
+        // A plan of one page passed for the three it had to have, because nobody could read a Word file here (E-1999).
+        const text = OFFICE.has(ext) ? officeWords(bytes).replace(/^== word\/document\.xml\n/, "").trim() : "";
+        if (!text) return only();
+        lines = text.split("\n").flatMap(inParts);
+        about = `, ${text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length} words, ${is}`;
+      } else lines = bytes.toString("utf8").split(/\r?\n/);
       const start = i.start_line ?? 1;
       if (start > lines.length) return `${ws.rel(i.path)} has ${lines.length} line${lines.length === 1 ? "" : "s"}, all of them before line ${start}. The file is complete.`;
       const end = Math.min(Math.max(start, i.end_line ?? start + 199), start + 399, lines.length);
@@ -179,7 +192,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         if (out.length + row.length > 18_000) break;
         out += row;
       }
-      return `${ws.rel(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length})\n${out}`;
+      return `${ws.rel(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length}${about})\n${out}`;
     },
   };
 

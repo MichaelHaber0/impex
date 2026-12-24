@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
-import { decodeXml, officeText, xmlPieces, zipEntries } from "../shared/office-text.ts";
+import { officeWords } from "../shared/office-text.ts";
 import { checkWav } from "./call.ts";
 
 /** `shared`: a sound file passed on, not a voice note the person just spoke: what is said in it is somebody's, like a file's text (E-1511). */
@@ -178,75 +178,13 @@ export async function documentText(a: TurnAttachment, run: typeof spawn = spawn)
   const name = a.name ? `“${a.name.slice(0, 60)}”` : "that file";
   if (!isDocument(a)) return undefined;
   let text: string | undefined;
-  if (isOffice(a)) { try { text = zipEntries(a.bytes).has("xl/workbook.xml") ? sheetText(a.bytes) : officeText(a.bytes, OFFICE_BYTES); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
+  if (isOffice(a)) { try { text = officeWords(a.bytes, OFFICE_BYTES, MEDIA_LIMITS.textFileChars); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
   else text = await pdfText(a.bytes, run);
   if (text === undefined) return { error: `I can't read PDFs right now; send ${name} as text or a picture of the page.` };
   text = text.replace(/[ \t]{3,}/g, "  ").replace(/\n{3,}/g, "\n\n").trim();
   // Only sheet or slide headings, or nothing: a scan has no text layer.
   if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.` };
   return { text: cutFile(text) };
-}
-
-/**
- * An Excel file's cells, row by row with " | " between them, as far as a message can carry them. Most text cells hold only a
- * number into a list of shared words: only the words those cells name are kept, however long the list is. A stranger's file
- * must not hold up the line or use up its memory (E-1500).
- */
-function sheetText(bytes: Buffer): string {
-  const files = zipEntries(bytes, OFFICE_BYTES), most = MEDIA_LIMITS.textFileChars, lastCol = 200;
-  let left = OFFICE_BYTES;
-  const pieces = (name: string) => {
-    const b = files.get(name)?.();
-    if (b && (left -= b.length) < 0) throw new Error("too large");
-    return xmlPieces(b?.toString("utf8") ?? "");
-  };
-  /** "row", "/row" or "c", whatever else the tag says; `<c/>` is a "c" too. */
-  const kindOf = (tag: string) => { const end = tag.search(/\s|\/$/); return end < 0 ? tag : tag.slice(0, end); };
-  const sheets = [...files.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
-  const names: string[] = [];
-  for (const [, tag] of pieces("xl/workbook.xml")) {
-    if (names.length >= sheets.length) break;
-    if (kindOf(tag) === "sheet") names.push(decodeXml(/\bname="([^"]*)"/.exec(tag)?.[1] ?? "", 100));
-  }
-  const rows: (string | number)[][] = [];
-  const wanted = new Set<number>();
-  let room: number = most;
-  for (const [i, file] of sheets.entries()) {
-    if (room <= 0) break;
-    rows.push([`== ${names[i] || file}`]);
-    let row: (string | number)[] = [], type = "", col = 0, on = false;
-    for (const [text, tag] of pieces(file)) {
-      if (on && text && type === "s") wanted.add(row[col] = Number(text));
-      else if (on && text) { const words = decodeXml(text, room); row[col] = `${row[col] ?? ""}${words}`; room -= words.length; }
-      const kind = kindOf(tag), empty = tag.endsWith("/");
-      if (kind === "/row" || room <= 0) { rows.push(row); if ((room -= 1) <= 0) break; }
-      else if (kind === "row") { row = []; col = 0; }
-      else if (kind === "c") {
-        const ref = /\br="([A-Z]{1,3})\d+"/.exec(tag)?.[1];
-        if (ref) col = Math.min(lastCol, [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1);
-        type = /\bt="(\w+)"/.exec(tag)?.[1] ?? "";
-        row[col] = "";
-      }
-      if (kind === "/c" || (kind === "c" && empty)) { col = Math.min(lastCol, col + 1); room -= 3; }
-      else if (kind === "v" || kind === "t" || kind === "/v" || kind === "/t") on = kind[0] !== "/" && !empty;
-    }
-  }
-  const words = new Map<number, string>(), last = Math.max(...[...wanted].filter(Number.isFinite), -1);
-  let n = 0, on = false;
-  if (last >= 0) for (const [text, tag] of pieces("xl/sharedStrings.xml")) {
-    const word = words.get(n) ?? "";
-    if (on && wanted.has(n) && word.length < most) words.set(n, word + decodeXml(text, most));
-    const kind = kindOf(tag), empty = tag.endsWith("/");
-    if (kind === "t" || kind === "/t") on = kind === "t" && !empty;
-    else if ((kind === "/si" || (kind === "si" && empty)) && ++n > last) break;
-  }
-  const out: string[] = [];
-  let size = 0;
-  for (const row of rows) {
-    out.push(Array.from(row, (c) => typeof c === "number" ? words.get(c) ?? "" : c ?? "").join(" | "));
-    if ((size += out.at(-1)!.length + 1) > most) break;
-  }
-  return out.join("\n");
 }
 
 const pdfText = (bytes: Buffer, run: typeof spawn): Promise<string | undefined> => inTurn(async () => {
