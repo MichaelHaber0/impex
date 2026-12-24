@@ -42,6 +42,8 @@ export function paidRefusal(tool: string, service: PaidService): string {
 /** Money here is counted in whole millionths of a dollar, so that no rounding can hide a cent. */
 export const usdToMicro = (usd: number): number => Math.round(usd * 1_000_000);
 export const microToUsd = (micro: number): number => micro / 1_000_000;
+/** "$0.41"; less than a cent is not nothing: "$0.0041". */
+export const showUsd = (usd: number): string => `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`;
 
 export type ClaudeHelper = "sonnet" | "opus";
 

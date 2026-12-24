@@ -20,6 +20,7 @@ import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
 import { createPaidClaude, type PaidClaude } from "./models/paid/claude.ts";
+import { keepClaudeKeysOut } from "./chat/claude-key.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
@@ -1553,13 +1554,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
+  const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(redactValue(s, (t) => logger.redact(t))), logger, now });
   // Counted so a restart can wait for the task that asked for it to finish its reply.
   const orchestrator: Orchestrator = {
     createSession: () => inner.createSession(),
     async handle(session, text, h) {
       inFlight++;
       try {
-        return await inner.handle(session, text, h);
+        return await handle(session, text, h);
       } finally {
         inFlight--;
       }
@@ -1606,6 +1608,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       logger.info("image_provider_key_added", { provider: "pollinations" });
       return { ok: true, models: ["image generation"] };
     }
+    if (providerId === "anthropic" || providerId === "claude") return { ok: false, error: 'A Claude key costs money, so it has its own box: IMPEX window, Models page, "Paid help from Claude". There it is checked against the organization you name.' };
     const meta = freeProvider(providerId);
     const keyEnv = providerId === "groq" ? "GROQ_API_KEY" : meta?.keyEnv;
     if (!keyEnv || !KEY_NAMES.includes(keyEnv)) return { ok: false, error: "That provider takes no key here." };
@@ -1859,7 +1862,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   })]);
   tools.add(dashboardTools(app));
-  tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
+  tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs, claude: () => claude.line() }));
   return app;
 }
 

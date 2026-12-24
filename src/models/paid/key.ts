@@ -12,6 +12,8 @@ import type { LaneProblem } from "./lane.ts";
 
 /** An API key of the Claude Console. A sign-in (sk-ant-oat) or an admin key is not one. */
 export const isClaudeKey = (s: string): boolean => /^sk-ant-api[\w-]{20,400}$/.test(s);
+/** A text without the keys, sign-ins and admin keys of Claude in it. One that is only an example (sk-ant-your-key-here) stays. */
+export const hideClaudeKeys = (text: string): string => text.replace(/sk-ant-(?:api|admin|oat|ort)\d*-[\w-]{40,}/g, "[REDACTED]");
 export const isOrganizationId = (s: string): boolean => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 
 export interface KeyRecord {

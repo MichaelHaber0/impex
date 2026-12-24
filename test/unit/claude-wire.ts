@@ -108,3 +108,9 @@ export function claudeWire(script: WireReply | WireReply[] = { text: "ok" }, fre
 /** A failure of `fetch` as Node reports it, with the code that says how far the request got. */
 export const netError = (code: string, message = code): Error => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(message), { code }) });
 export { APIError };
+
+/** `fetch` for a whole IMPEX: only what goes to Claude reaches the stand-in; everything else fails, as without a network. */
+export const onlyClaude = (wire: Wire): typeof globalThis.fetch => (async (url: string | URL | Request, init?: RequestInit) => {
+  if (String(url).startsWith("https://api.anthropic.com/")) return wire.fetch(url as string, init);
+  throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+}) as typeof globalThis.fetch;

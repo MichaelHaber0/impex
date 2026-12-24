@@ -238,6 +238,31 @@ test("paid claude: a count that cannot be read is shown as that, not as zero", a
   assert.match(s.note!, /count/);
 });
 
+test("paid claude: a count that is gone does not begin again at zero with a press of the switch", async () => {
+  const m = machine();
+  await m.claude.enter(KEY, ORG);
+  await m.ask();
+  fs.rmSync(path.join(m.dir, "claude-spend.jsonl"));
+  for (const c of [m.claude, m.again()]) { // the program that still knows what was there, and one started after it was lost
+    assert.equal(c.status().state, "blocked");
+    c.turnOff();
+    assert.deepEqual(await c.turnOn(), { ok: true });
+    assert.equal(c.status().state, "blocked");
+    assert.equal(await m.ask({ task: "t2" }, c), undefined);
+  }
+  assert.equal(m.wire.paid.length, 1);
+});
+
+test("paid claude: a count that cannot be begun is said in words, and nothing is switched on", { skip: process.platform === "win32" ? "making links needs special rights on Windows" : false }, async () => {
+  const m = machine();
+  fs.symlinkSync(path.join(m.dir, "no such folder", "x"), path.join(m.dir, "claude-spend.jsonl")); // as good as a full disk, for every user
+  const r = await m.claude.enter(KEY, ORG);
+  assert.equal(r.ok, false);
+  assert.match((r as { error: string }).error, /could not save/);
+  assert.equal(m.claude.status().state, "none");
+  assert.equal(await m.ask(), undefined);
+});
+
 test("paid claude: one line for the reports, with what was spent and the limits", async () => {
   const m = machine();
   await m.claude.enter(KEY, ORG);

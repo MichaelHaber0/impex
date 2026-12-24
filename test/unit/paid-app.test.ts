@@ -15,22 +15,16 @@ import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { ToolCall } from "../../src/models/types.ts";
 import { describeOps, opsSnapshot } from "../../src/ops/snapshot.ts";
 import type { Tool } from "../../src/tools/registry.ts";
-import { KEY, ORG, OTHER_ORG, claudeWire, type Wire, type WireReply } from "./claude-wire.ts";
+import { KEY, ORG, OTHER_ORG, claudeWire, onlyClaude, type WireReply } from "./claude-wire.ts";
 import { testApp } from "./helpers.ts";
 
 const SONNET = `anthropic/${CLAUDE_HELPERS.sonnet.id}`;
-
-/** Only what goes to Claude reaches the stand-in; everything else is refused, as without a network. */
-const only = (wire: Wire): typeof globalThis.fetch => (async (url: string | URL | Request, init?: RequestInit) => {
-  if (String(url).startsWith("https://api.anthropic.com/")) return wire.fetch(url as string, init);
-  throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
-}) as typeof globalThis.fetch;
 
 function setup(free: FakeStep[], o: { claude?: WireReply | WireReply[]; key?: boolean; env?: Record<string, string>; tools?: Tool<any>[]; clock?: { t: number } } = {}) {
   const wire = claudeWire(o.claude ?? { text: "Sonnet's answer." });
   // The second copy of the count lies outside the data folder: one folder for each app, never the real home folder.
   const copies = process.env.IMPEX_LOCK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "impex-locks-"));
-  const t = testApp({ gemini: free }, o.env ?? {}, { fetch: only(wire), extraTools: o.tools ?? [], ...(o.clock ? { now: () => o.clock!.t } : {}) });
+  const t = testApp({ gemini: free }, o.env ?? {}, { fetch: onlyClaude(wire), extraTools: o.tools ?? [], ...(o.clock ? { now: () => o.clock!.t } : {}) });
   const read = (n: string) => { try { return fs.readFileSync(path.join(t.dataDir, n), "utf8"); } catch { return ""; } };
   return { ...t, wire, copies, read, enter: () => t.app.claude.enter(KEY, ORG) };
 }
@@ -123,8 +117,8 @@ test("app: the free budget stays at $0 in every report, and Claude's cost has a 
   const k = setup([{ reply: "The free answer." }]);
   const state = { session: k.app.orchestrator.createSession() };
   const report = (name: string) => { const out: string[] = []; runCommand(k.app, state, { name }, { out: (s) => void out.push(s), err: (s) => void out.push(s) }); return out.join("\n"); };
-  const tool = async () => k.app.tools.get("cost_report")!.run({}, { now: Date.now } as never) as Promise<string>;
-  for (const said of [statusReport(k.app), report("usage"), describeOps(opsSnapshot(k.app)), await tool()]) assert.doesNotMatch(said, /Claude/, "nothing to say while there is no key");
+  const tool = async (name = "cost_report") => k.app.tools.get(name)!.run({}, { now: Date.now } as never) as Promise<string>;
+  for (const said of [statusReport(k.app), report("usage"), describeOps(opsSnapshot(k.app)), await tool(), await tool("model_status")]) assert.doesNotMatch(said, /Claude/, "nothing to say while there is no key");
   await k.enter();
   const r = await k.app.orchestrator.handle(k.app.orchestrator.createSession(), ASKED);
   assert.equal(k.app.usage.todaySpentUsd(), 0, "what the free models' budget is held against");
@@ -144,6 +138,9 @@ test("app: the free budget stays at $0 in every report, and Claude's cost has a 
   assert.doesNotMatch(cost, /BREACH/);
   assert.match(cost, /went to the Claude models you allowed/);
   assert.ok(cost.includes(line));
+  const models = await tool("model_status");
+  assert.ok(models.includes(line), "asked which models it has, IMPEX knows of the two");
+  assert.match(models, /only when/);
 });
 
 test("app: a key that answers for another organization is switched off, and he is told where he reads", async () => {

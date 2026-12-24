@@ -3,7 +3,7 @@
 // Michael sees of it; and what the PC and the server hand each other. Nothing here can raise a limit.
 import fs from "node:fs";
 import path from "node:path";
-import { CLAUDE_HELPERS, microToUsd, type ClaudeHelper, type SpendRole } from "../../config/paid.ts";
+import { CLAUDE_HELPERS, microToUsd, showUsd, type ClaudeHelper, type SpendRole } from "../../config/paid.ts";
 import type { Logger } from "../../shared/logger.ts";
 import type { UsageTracker } from "../usage.ts";
 import { createGate, type GateAlarm, type KeyCheck } from "./gate.ts";
@@ -69,7 +69,6 @@ export interface PaidClaudeOptions {
 
 const HELPERS = Object.entries(CLAUDE_HELPERS) as Array<[ClaudeHelper, (typeof CLAUDE_HELPERS)[ClaudeHelper]]>;
 const BOTH = HELPERS.map(([, h]) => h.name.replace("Claude ", "")).reverse().join(" and "); // "Opus 5.6 and Sonnet 5.6"
-const usd = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`; // less than a cent is not nothing
 const GO_ON = "I go on with the free models.";
 
 const OFF: Record<GateAlarm, string> = {
@@ -85,7 +84,7 @@ const ALARM: Record<GateAlarm, string> = {
 const PROBLEM: Record<LaneProblem, (limit: number) => string> = {
   credit: () => `The Claude credit of your organization is used up, so ${BOTH} rest. ${GO_ON} To have them help again, buy credit at platform.claude.com/spending/billing (a small amount, with auto-reload off).`,
   "console-limit": () => `The spending limit you set for your organization at Claude is reached, so ${BOTH} rest. ${GO_ON} You find it at platform.claude.com/spending/spend-limits.`,
-  lifetime: (limit) => `The lifetime limit for ${BOTH} (${usd(limit)}, so that it never comes to $100) is used up. They stay off for good. ${GO_ON}`,
+  lifetime: (limit) => `The lifetime limit for ${BOTH} (${showUsd(limit)}, so that it never comes to $100) is used up. They stay off for good. ${GO_ON}`,
   count: () => `I cannot read my count of what ${BOTH} have cost so far, so I don't use them until I can. ${GO_ON}`,
 };
 /** Why nothing is asked just now, for the Models page. */
@@ -187,6 +186,18 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     };
   };
 
+  /** Written down, switched on and told to the other machine; or nothing of it, in words. */
+  const kept = (save: () => void): ClaudeAnswer => {
+    try {
+      save();
+    } catch (e) {
+      return failure(`IMPEX could not save this on the computer (${o.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 160)}), so nothing was switched on.`);
+    }
+    lane.wake();
+    changed();
+    return { ok: true };
+  };
+
   return {
     lane,
     status,
@@ -195,7 +206,7 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
       const s = status();
       if (s.state === "none" && !s.spent.totalUsd && s.counted) return undefined;
       const how = { none: "no key", off: "off", on: "on", waiting: "waiting for the other computer", resting: "resting", blocked: "stopped" }[s.state];
-      return s.counted ? `Claude (paid, ${how}): ${usd(s.spent.todayUsd)} today of ${usd(s.spent.dayLimitUsd)}, ${usd(s.spent.totalUsd)} of ${usd(s.spent.limitUsd)} in all.` : `Claude (paid, ${how}): the count of what it cost cannot be read, so nothing is spent.`;
+      return s.counted ? `Claude (paid, ${how}): ${showUsd(s.spent.todayUsd)} today of ${showUsd(s.spent.dayLimitUsd)}, ${showUsd(s.spent.totalUsd)} of ${showUsd(s.spent.limitUsd)} in all.` : `Claude (paid, ${how}): the count of what it cost cannot be read, so nothing is spent.`;
     },
 
     async enter(first, second) {
@@ -207,12 +218,12 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
       if (!isOrganizationId(organization)) return failure("The Organization ID is missing or not whole. You find it at platform.claude.com/settings/organization; it looks like 12345678-1234-1234-1234-123456789012.");
       const said = await check(key, organization);
       if (typeof said === "string") return failure(said);
-      spend.begin();
-      keys.enter({ key, organization: said.organization, models: said.models });
-      lane.wake();
-      o.logger.info("paid_claude_key_entered", { sonnet: said.models.sonnet, opus: said.models.opus });
-      changed();
-      return { ok: true };
+      const done = kept(() => {
+        spend.begin(); // only here: a count that is lost does not begin again with a press of the switch
+        keys.enter({ key, organization: said.organization, models: said.models });
+      });
+      if (done.ok) o.logger.info("paid_claude_key_entered", { sonnet: said.models.sonnet, opus: said.models.opus });
+      return done;
     },
 
     async turnOn() {
@@ -220,11 +231,9 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
       if (!r?.key || !r.organization) return failure("There is no key yet. Enter one first.");
       const said = await check(r.key, r.organization);
       if (typeof said === "string") return failure(said);
-      keys.enter({ key: r.key, organization: said.organization, models: said.models });
-      lane.wake();
-      o.logger.info("paid_claude_on", {});
-      changed();
-      return { ok: true };
+      const done = kept(() => keys.enter({ key: r.key!, organization: said.organization, models: said.models }));
+      if (done.ok) o.logger.info("paid_claude_on", {});
+      return done;
     },
 
     turnOff() {

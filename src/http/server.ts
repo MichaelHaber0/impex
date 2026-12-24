@@ -19,6 +19,7 @@
 //   GET  /v1/status               what works, what is missing, verified or assumed; POST also runs the live checks
 //   POST /v1/status/fix {id, apply}   a setup chore IMPEX does itself (S-06); without apply only what it would do
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
+//   GET  /v1/models/claude         the paid Claude help (ADR-0401), never its key; POST {action: "enter", key, organization} | {action: "on" | "off" | "remove"}
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
@@ -99,8 +100,15 @@ const body = z
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
     /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
     private: z.literal(true).optional(),
+    /** A test run (npm run live:verify): never the paid Claude help, whatever it asks for (ADR-0401). */
+    freeOnly: z.literal(true).optional(),
   })
   .strict();
+// His key of the Claude Console and its switch (ADR-0401). No limit can be sent along: the limits are code.
+const claudeAct = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("enter"), key: z.string().min(1).max(600), organization: z.string().max(100) }).strict(),
+  z.object({ action: z.enum(["on", "off", "remove"]) }).strict(),
+]);
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
 const scheduleAdd = z.object({
   message: z.string().trim().min(1).max(1000).optional(),
@@ -835,6 +843,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const r = await app.addKey(b.provider, b.key); // the key itself is never sent back or logged
         return send(res, r.ok ? 200 : 400, r.ok ? { ok: true, models: r.models } : { error: r.error });
       }
+      if (route === "/v1/models/claude") {
+        if (!get && !post) return send(res, 405, { error: "Use GET or POST." });
+        if (post) {
+          const b = await json(claudeAct, 'Body must be JSON: {"action": "enter", "key": "...", "organization": "..."} or {"action": "on" | "off" | "remove"}.');
+          if (!b) return;
+          if (b.action === "off") app.claude.turnOff();
+          else if (b.action === "remove") app.claude.remove();
+          else {
+            const r = b.action === "enter" ? await app.claude.enter(b.key, b.organization) : await app.claude.turnOn();
+            if (!r.ok) return send(res, 400, { error: r.error });
+          }
+        }
+        return send(res, 200, app.claude.status());
+      }
       if (route === "/v1/manage") {
         if (!post) return send(res, 405, { error: "Use POST." });
         const m = await json(manage, 'Body must be JSON: {"kind": "...", "action": "...", "id"?: "..."}.');
@@ -1011,7 +1033,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           signal: ac.signal,
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
-          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),
+          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream || parsed.freeOnly ? { noResume: true } : {}),
+          ...(parsed.freeOnly ? { freeOnly: true } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
