@@ -4,8 +4,9 @@
 // without an environment and with Node's permission model, so it can read this file and the engine and nothing else, write
 // nothing and start nothing. The job comes in as one JSON text and the answer goes out as one, which program.ts checks again.
 import { readFileSync, writeSync } from "node:fs";
-import { createRequire } from "node:module";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
+import { pathToFileURL } from "node:url";
 
 export interface BoxJob { code: string; message: string; ms: number; bytes: number; out: number; files: number; fileChars: number; west: number; seed: number[]; random: string }
 export interface BoxResult { out: string; cut: boolean; value?: string; error?: string; files: { name: string; text: string }[] }
@@ -64,8 +65,9 @@ const PRELUDE = `((o) => {
 const NOTHING_HERE = " The box has only the language itself: no modules, files, network, page or timers.";
 const MISSING = /\b(?:require|process|fetch|module|exports|window|document|XMLHttpRequest|setTimeout|setInterval|Buffer|Intl|alert|prompt|navigator)\b'? is not defined/;
 
-async function run(job: BoxJob): Promise<BoxResult> {
-  const wasm = readFileSync(createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm")), engine = await import("quickjs-wasi");
+/** `folder`: where the engine lies (program.ts found it). */
+async function run(job: BoxJob, folder: string): Promise<BoxResult> {
+  const wasm = readFileSync(join(folder, "quickjs.wasm")), engine = await import(pathToFileURL(join(folder, "dist", "index.js")).href) as typeof import("quickjs-wasi");
   let end = Infinity;
   const vm = await engine.QuickJS.create({ wasm: new Uint8Array(wasm), memoryLimit: job.bytes, maxStackSize: engine.MAX_STACK_SIZE, timezoneOffset: job.west, interruptHandler: () => Date.now() > end });
   const { code, message, out, files, fileChars, seed, random } = job;
@@ -98,6 +100,6 @@ async function run(job: BoxJob): Promise<BoxResult> {
 
 if (import.meta.main) {
   const job = JSON.parse(await text(process.stdin)) as BoxJob;
-  const answer = await run(job).catch((e: unknown) => ({ failed: e instanceof Error ? e.message : String(e) }));
+  const answer = await run(job, process.argv[2]!).catch((e: unknown) => ({ failed: e instanceof Error ? e.message : String(e) }));
   process.stdout.write(JSON.stringify(answer));
 }

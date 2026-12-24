@@ -171,7 +171,7 @@ export const SEED_LESSONS: ReadonlyArray<{ when: string; advice: string }> = [
 ];
 
 export const LEARNING_GROUP = "learning";
-export const LEARNING_DESCRIPTION = "save, list and delete your lessons learned and skills";
+export const LEARNING_DESCRIPTION = "save, list, delete your lessons and skills";
 
 export function insightTools(store: InsightStore): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const learnInput = z

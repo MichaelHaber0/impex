@@ -1,7 +1,7 @@
 // The sealed box for small programs (ADR-0400, E-1847). Nothing is mocked: every test runs the real engine in its real process.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -104,8 +104,8 @@ test("the process around the engine is walled in too: it reads its own file and 
       t(() => process.getBuiltinModule("node:child_process").spawnSync("id")), t(() => new (process.getBuiltinModule("node:worker_threads").Worker)("1", { eval: true })), Object.keys(process.env)]));`;
   writeFileSync(script, tries);
   try {
-    const { flags, env } = boxProcess(script, join(process.cwd(), "node_modules", "quickjs-wasi"));
-    const r = spawnSync(process.execPath, [...flags, script], { env, encoding: "utf8" });
+    const { args, env } = boxProcess(script, join(process.cwd(), "node_modules", "quickjs-wasi"));
+    const r = spawnSync(process.execPath, args, { env, encoding: "utf8" });
     const [readRepo, listRepo, write, start, thread, names] = JSON.parse(r.stdout) as [string, string, string, string, string, string[]];
     assert.deepEqual([readRepo, listRepo, write, start, thread], Array(5).fill("ERR_ACCESS_DENIED"), r.stderr);
     assert.deepEqual(names.filter((n) => n !== "SystemRoot"), []);
@@ -135,6 +135,17 @@ test("one program at a time, a few wait, more are turned away; a stopped turn en
   setTimeout(() => stop.abort(), 200);
   await assert.rejects(long, /stopped/);
   assert.ok(Date.now() - t0 < 2500);
+});
+
+test("the engine is taken from the folder it is found in, also when IMPEX's own folder only links to it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "impex-box-")), box = join(realpathSync(dir), "program-box.ts");
+  try {
+    copyFileSync(join(process.cwd(), "src/tools/builtin/program-box.ts"), box); // no node_modules near it
+    const { args, env } = boxProcess(box, realpathSync(join(process.cwd(), "node_modules", "quickjs-wasi")));
+    const job = { code: "6 * 7", message: "", ms: 2000, bytes: 16 * 1024 * 1024, out: 100, files: 1, fileChars: 100, west: 0, seed: [1, 2, 3, 4], random: "00" };
+    const r = spawnSync(process.execPath, args, { env, encoding: "utf8", input: JSON.stringify(job) });
+    assert.equal((JSON.parse(r.stdout) as { value?: string }).value, "42", r.stdout + r.stderr);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("the tool: result in words, files handed on, no room on the server, an engine that is not installed", async () => {

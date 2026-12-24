@@ -58,7 +58,7 @@ export interface ContactStore {
 }
 
 export const CONTACTS_GROUP = "contacts";
-export const CONTACTS_DESCRIPTION = "people and companies Michael deals with: emails and phones, notes, last contact";
+export const CONTACTS_DESCRIPTION = "people and companies he knows: emails, phones, notes, last contact";
 
 const NOTES_MAX = 40;
 const low = (s: string) => s.trim().toLowerCase();
