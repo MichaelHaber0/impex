@@ -79,6 +79,9 @@ test("“which song?” is about the typed line only when the last answer took i
     assert.equal(takesForSong(reply), false, reply);
     assert.equal(hasItsOwnSong(reply), true, reply);
   }
+  // A title of one word in single asterisks, in front of its singer (review of PR 202): the song is the answer's own.
+  for (const reply of ["Some people put on *Daisy* by The Bicycles on days like this.", "I'd put on *Hush* by Ada Lee and make tea."]) assert.deepEqual([takesForSong(reply), hasItsOwnSong(reply)], [false, true], reply);
+  assert.deepEqual([takesForSong("That is *Really* hard."), hasItsOwnSong("That is *Really* hard.")], [false, false]);
   for (const reply of ["", "What can I do for you?", "That's a cruel line to hear from a parent. It says more about her than about you."]) assert.deepEqual([takesForSong(reply), hasItsOwnSong(reply)], [false, false], reply);
 });
 
