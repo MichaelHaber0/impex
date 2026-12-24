@@ -56,6 +56,8 @@ export interface ChatHubOptions<K extends string | number> {
    * has heard the word before a message gets this far. Everywhere else the hub itself takes the word out, and it opens nothing.
    */
   fullAccess?: () => FullAccessTask;
+  /** Delete one of Michael's own messages from the chat: it held his safeword (ADR-0404). */
+  unsend?: (chat: K, messageId: number) => Promise<void>;
   /** Put an emoji reaction on one of Michael's messages (a reply's [react:EMOJI] marker). */
   react?: (chat: K, messageId: number, emoji: string) => Promise<void>;
   /**
@@ -646,7 +648,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         // His safeword opens nothing here: it goes out before the message is kept, recorded or read by a model.
         const heard = app.safeword.hear(text, "elsewhere");
         const answer = heard.act?.();
-        if (answer) void send(chat, answer);
+        if (answer) void (async () => {
+          const gone = !heard.secret || (messageId !== undefined && opts.unsend !== undefined && await opts.unsend(chat, messageId).then(() => true, () => false));
+          await send(chat, gone ? answer : `${answer} Delete that message as well, so that nobody reads the word there.`);
+        })();
         text = heard.text;
         if (heard.act && !text && !attachments) return;
       }

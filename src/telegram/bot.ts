@@ -253,6 +253,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const id = await sendText(chat, text);
       if (typeof id === "number") remember(chat, id, text);
     },
+    ...(opts.api.deleteMessage ? { unsend: (chat: number, messageId: number) => opts.api.deleteMessage!(chat, messageId) } : {}),
     ...(opts.api.setReaction ? { react: (chat: number, messageId: number, emoji: string) => opts.api.setReaction!(chat, messageId, emoji) } : {}),
     ...(opts.api.sendFile ? { sendFile: (chat: number, file: string, caption?: string) => opts.api.sendFile!(chat, file, caption) } : {}),
     ...(opts.api.typing ? { typing: (chat: number) => opts.api.typing!(chat) } : {}),
@@ -294,7 +295,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const image = /^image\/(png|jpeg|webp|gif)$/.test(mime) && file.data.length < 5 * 1024 * 1024
         ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: file.data.toString("base64") } : undefined;
       // A forwarded file's caption is someone else's words: held in a file, never the request (E-456).
-      const held = isForwarded(m) && m.caption?.trim() ? holdForwarded(inbox, m.caption.trim()) : undefined;
+      const held = isForwarded(m) && m.caption?.trim() ? holdForwarded(inbox, app.safeword.clean(m.caption.trim())) : undefined;
       hub.onMessage(chat, held?.text ?? m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] }, m.message_id);
     } catch (e) {
       logErr("telegram_file_failed", e);
@@ -486,10 +487,10 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const text = await app.voice.transcribe(file.data, type, opts.signal);
       if (!text) return void (await send(chat, "I could not make out any words in that recording."));
       if (forwarded) { // someone else's voice note: what was said is held, not Michael's request (E-456)
-        const held = holdForwarded(inbox, text);
+        const held = holdForwarded(inbox, app.safeword.clean(text));
         return hub.onMessage(chat, held.text, held.attachments, messageId);
       }
-      if (!(opts.api.sendVoice && app.voice.speechEngine())) await send(chat, `Heard: ${text}`);
+      if (!(opts.api.sendVoice && app.voice.speechEngine())) await send(chat, `Heard: ${app.safeword.clean(text) || "your safeword"}`);
       spokenChats.add(chat);
       voiceTalk.set(chat, Date.now());
       hub.onMessage(chat, text, undefined, messageId);
@@ -602,7 +603,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     if (isForwarded(m)) {
       if (text) {
         app.logger.info("telegram_forwarded_held", { chat });
-        const held = holdForwarded(inbox, text);
+        const held = holdForwarded(inbox, app.safeword.clean(text));
         hub.onMessage(chat, held.text, held.attachments, m.message_id);
         return;
       }
