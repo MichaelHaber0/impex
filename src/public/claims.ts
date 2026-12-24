@@ -13,6 +13,8 @@ const CLAIMS: { says: RegExp; needs: readonly string[]; note: string; anywhere?:
     needs: ["start_job", "schedule_job", "list_jobs"], note: "To be clear: no background job was started." },
   { says: /\bI(?:'ve| have)? (?:just |now |also )?(?:attached|made|created|built|prepared|generated|sent)\b[^.!?\n]{0,40}\b(?:pdfs?|spreadsheets?|docx|xlsx|word (?:document|doc|file)|excel (?:file|sheet))\b|\b(?:pdf|spreadsheet|document|file|report) (?:is|has been|was) attached\b|\bhere(?:'s| is) (?:your|the) (?:[\w-]+ ){0,3}(?:pdf|spreadsheet|word (?:document|file)|excel (?:file|sheet))\b/i,
     needs: ["make_document", "make_spreadsheet", "make_file", "run_program"], note: "To be clear: no file was made. Text “make the file” and I'll make it.", anywhere: true },
+  { says: /(?:\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|drawn|drew|designed|generated|attached)|\bhere(?:['’]s| is) (?:your|the))\b[^.!?\n]{0,40}?\b(?:pictures?|images?|drawings?|illustrations?|logos?|wallpapers?|qr codes?|calendar (?:files?|events?|invites?)|contact cards?)\b(?! (?:ideas?|prompts?|descriptions?|concepts?|suggestions?|you|that you|i (?:see|saw)))/i,
+    needs: ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "run_program", "iphone_do"], note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
 ];
 
 /** He asks for something out in the world: an order, a booking, a payment, a call, a post, a switch. */

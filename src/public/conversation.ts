@@ -28,7 +28,7 @@ import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { claimsDeleted, outsideClaim, unbackedClaims } from "./claims.ts";
 import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
-import { clockLine, span, timezoneTool } from "./clock.ts";
+import { clockLine, span, timezoneTool, worldClock } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { modelTestTool, type ModelTest } from "./model-test.ts";
 import { workTools, type WorkDesk } from "./work.ts";
@@ -259,6 +259,7 @@ export class PlatformChat {
     const f = fileTools(files, (x) => web.linked(x, "document")), make = makerTools(files, { tainted: () => web.tainted, now: this.now, linked: (x) => web.linked(x, "document") });
     const abilities: Ability<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       declare({ tool: calculate, permissions: [], cost: "$0" }),
+      declare({ tool: worldClock({ now: this.now, zone: () => this.state?.zone(t.account) }), permissions: ["tenant.settings"], cost: "$0" }),
       declare({ tool: rememberTool, permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.remember }),
       declare({ tool: recallTool, permissions: ["tenant.memory.read"], cost: "$0", perDay: ALLOWANCES.search_memory }),
       declare({ tool: researchTool(web, plan, this.fetch), permissions: ["net.public.read", "model.gate"], cost: "$0", perDay: ALLOWANCES.research, concurrent: 2 }),
