@@ -496,7 +496,7 @@ console.log(`${which}, screen ${screen.w} x ${screen.h}, one point is ${s?.scree
 const count = { bad: 0, pressed: 0, right: 0, broken: 0, nagging: 0 };
 const inWays = process.argv.includes("--ways");
 if (inWays) cases.splice(0, cases.length, ...ways({ page, focus, click, dive }));
-else if (only || process.argv.includes("--third")) cases.splice(0, only ? 0 : cases.length, ...third({ web, native, dive, page, front, real, album, until, sleep, value, facts, shot, pictureGoesOut, program, folder, extension, address, click, screen: () => screen, toShare, inFront, closeFront, T, ask, person }));
+else if (only || process.argv.includes("--third")) cases.splice(0, only ? 0 : cases.length, ...third({ web, native, dive, page, front, real, album, until, sleep, value, facts, shot, pictureGoesOut, program, folder, extension, address, click, screen: () => screen, toShare, inFront, toFront, closeFront, T, ask, person }));
 const cells = new Map<string, string>();
 for (const [i, c] of cases.entries()) {
   if (only ? !only.includes(c.id) : i % shards !== shard - 1) continue;

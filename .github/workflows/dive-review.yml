@@ -67,7 +67,7 @@ jobs:
           IMPEX_ROOT: under-test
       # A cure tried on a copy: the version under test with cure.patch, against a box that pops up while it types.
       - if: ${{ matrix.part == 'cure' }}
-        run: git -C under-test apply "$env:GITHUB_WORKSPACE/review/dive/cure.patch"; node review/dive/truth.ts --only=p-many-long,p-many-short,typing-popup,f-long,f-long-program,fine-letter,f-mail,f-table,f-start-notepad
+        run: git -C under-test apply "$env:GITHUB_WORKSPACE/review/dive/cure.patch"; node review/dive/truth.ts --only=p-many-long,p-many-short,typing-popup,f-long,f-long-program,fine-letter,f-mail,f-table,f-start-three,f-start-notepad
         env:
           IMPEX_ROOT: under-test
       - if: ${{ contains(matrix.part, 'pc') }}
