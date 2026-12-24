@@ -1,0 +1,142 @@
+// The hands of IMPEX Dive on Windows (ADR-0393): one small helper that stays open while Dive is, because starting PowerShell for
+// every click (as the PC tools do) takes about a second. Hands.cs moves the mouse, types, reads the controls and notices at once when
+// the user takes over or presses Esc twice; this file starts it and speaks JSON lines with it. It holds no key and sees no words of the user.
+import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
+import { childEnv } from "../tools/builtin/pc.ts";
+import type { Rect } from "./actions.ts";
+import type { Control, Front } from "./policy.ts";
+
+const SOURCE = path.join(import.meta.dirname, "windows", "Hands.cs");
+const REFERENCES = ["System", "System.Core", "System.Web.Extensions", "WindowsBase", "UIAutomationClient", "UIAutomationTypes"];
+
+/** Why a step did not run: `taken` the user moved the mouse or typed, `stopped` they pressed Esc twice or Stop, `own` it would hit IMPEX's own window. */
+export type HandsCode = "taken" | "stopped" | "own" | "elevated" | "failed" | "gone";
+export class HandsError extends Error {
+  readonly code: HandsCode;
+  constructor(message: string, code: HandsCode) {
+    super(message);
+    this.name = "HandsError";
+    this.code = code;
+  }
+}
+
+export interface Found extends Control { x: number; y: number; w: number; h: number; front: Front }
+export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
+
+export type HandsEvent = { ev: "taken" | "idle" | "stop" } | { ev: "gone"; why: string };
+
+export interface Hands {
+  /** From now on: whose windows are never touched, how fast, and which screen. Ends an earlier stop. */
+  arm(o: { own: number[]; speed: "deliberate" | "balanced" | "fast" }): Promise<void>;
+  /** Nothing moves any more until the next arm. Returns at once. */
+  stop(): void;
+  /** Whether the user's own mouse and keys count as taking over (not while they answer a question of IMPEX). */
+  watch(on: boolean): void;
+  click(at: { x: number; y: number }, button: "left" | "right", count: number): Promise<void>;
+  move(at: { x: number; y: number }): Promise<void>;
+  drag(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>;
+  scroll(at: { x: number; y: number } | undefined, notches: number): Promise<void>;
+  type(text: string, newline: "enter" | "shift"): Promise<number>;
+  keys(chords: string[][]): Promise<void>;
+  /** What is under a point; `near`: what the model aims at, looked for a little around the point. */
+  at(at: { x: number; y: number }, near?: string): Promise<Found>;
+  focus(): Promise<{ control?: Control; front: Front }>;
+  front(): Promise<Front>;
+  controls(screen: Rect, find?: string): Promise<{ front: Front; items: Listed[] }>;
+  open(what: string): Promise<string>;
+  close(): void;
+}
+
+export interface HandsOptions {
+  onEvent(e: HandsEvent): void;
+  spawn?: () => ChildProcess;
+}
+
+const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+/** Windows' own PowerShell compiles the helper from its source each time: nothing to install, no program file to trust. */
+export function handsCommand(source = SOURCE): [string, string[]] {
+  const script = `$ErrorActionPreference='Stop'; Add-Type -TypeDefinition ([IO.File]::ReadAllText(${quote(source)})) -ReferencedAssemblies ${REFERENCES.map(quote).join(",")}; [ImpexHands]::Run()`;
+  return ["powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]];
+}
+
+export function startHands(o: HandsOptions): Hands {
+  const [program, args] = handsCommand();
+  const child = (o.spawn ?? (() => spawn(program, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() })))();
+  const waiting = new Map<number, { resolve(v: Record<string, unknown>): void; reject(e: Error): void; timer: NodeJS.Timeout }>();
+  let id = 0;
+  let rest = "";
+  let gone: string | undefined;
+  let errors = "";
+
+  const end = (why: string) => {
+    if (gone !== undefined) return;
+    gone = why;
+    for (const w of waiting.values()) { clearTimeout(w.timer); w.reject(new HandsError(why, "gone")); }
+    waiting.clear();
+    o.onEvent({ ev: "gone", why });
+  };
+  child.on("error", (e) => end(`The Windows helper did not start: ${e.message}`));
+  child.on("exit", (code) => end(`The Windows helper ended (${code ?? "stopped"}).${errors ? ` ${errors.trim().slice(-300)}` : ""}`));
+  child.stdin!.on("error", () => {}); // it ended: "exit" says so
+  child.stderr!.setEncoding("utf8").on("data", (d: string) => { errors = (errors + d).slice(-2000); });
+  child.stdout!.setEncoding("utf8").on("data", (d: string) => {
+    rest += d;
+    for (let nl = rest.indexOf("\n"); nl >= 0; nl = rest.indexOf("\n")) {
+      const line = rest.slice(0, nl).trim();
+      rest = rest.slice(nl + 1);
+      if (!line.startsWith("{")) continue;
+      let m: Record<string, unknown>;
+      try { m = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      if (m.ev === "taken" || m.ev === "idle" || m.ev === "stop") { o.onEvent({ ev: m.ev }); continue; }
+      const w = waiting.get(Number(m.id));
+      if (!w) continue;
+      waiting.delete(Number(m.id));
+      clearTimeout(w.timer);
+      if (m.ok) w.resolve(m); else w.reject(new HandsError(String(m.error ?? "It did not work."), (m.code as HandsCode) ?? "failed"));
+    }
+  });
+
+  /** The first request also waits for the helper to be compiled. */
+  const ask = (op: string, more: object = {}, ms = 20_000): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
+    if (gone !== undefined) return reject(new HandsError(gone, "gone"));
+    const n = ++id;
+    const timer = setTimeout(() => { waiting.delete(n); reject(new HandsError("Windows did not answer in time.", "failed")); }, ms);
+    waiting.set(n, { resolve, reject, timer });
+    child.stdin!.write(`${JSON.stringify({ id: n, op, ...more })}\n`);
+  });
+  const later = (op: string, more: object = {}) => { if (gone === undefined) child.stdin!.write(`${JSON.stringify({ id: 0, op, ...more })}\n`); };
+
+  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
+  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: Array.isArray(m.around) ? m.around.map(String) : [] });
+
+  return {
+    arm: async (a) => void (await ask("arm", a, 45_000)),
+    stop: () => later("stop"),
+    watch: (on) => later("watch", { on }),
+    click: async (at, button, count) => void (await ask("click", { ...at, button, count })),
+    move: async (at) => void (await ask("move", at)),
+    drag: async (from, to) => void (await ask("drag", { ...from, to_x: to.x, to_y: to.y })),
+    scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
+    type: async (text, newline) => Number((await ask("type", { text, newline }, 30_000 + text.length * 60)).typed ?? 0),
+    keys: async (chords) => void (await ask("keys", { chords })),
+    async at(at, near) {
+      const m = await ask("at", { ...at, ...(near ? { near } : {}) });
+      return { ...control(m), x: Number(m.x), y: Number(m.y), w: Number(m.w ?? 0), h: Number(m.h ?? 0), front: front(m) };
+    },
+    async focus() {
+      const m = await ask("focus");
+      return { ...(m.type ? { control: control(m) } : {}), front: front(m) };
+    },
+    front: async () => front(await ask("front")),
+    async controls(screen, find) {
+      const m = await ask("controls", { ...screen, ...(find ? { find } : {}) }, 15_000);
+      return { front: front(m), items: (m.items as Listed[] | undefined) ?? [] };
+    },
+    open: async (what) => String((await ask("open", { what }, 30_000)).opened ?? what),
+    close() {
+      child.stdin!.end(); // the helper ends with its input
+      setTimeout(() => { if (child.exitCode === null) child.kill(); }, 2000).unref();
+    },
+  };
+}

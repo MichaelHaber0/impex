@@ -122,6 +122,11 @@ import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./ema
 import { peopleBook } from "./governor-recipients.ts";
 import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
+import { createDive, type Dive } from "./dive/dive.ts";
+import { startHands } from "./dive/hands.ts";
+import { createLiveBrain } from "./dive/live.ts";
+import { createPrivateBrain } from "./dive/private.ts";
+import { createDiveStore } from "./dive/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
@@ -159,7 +164,7 @@ import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
-import { createVoice, type Voice } from "./voice/voice.ts";
+import { createVoice, isPhantom, type Voice } from "./voice/voice.ts";
 import { type CallDesk, createCallDesk } from "./call/desk.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
 import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
@@ -293,6 +298,8 @@ export interface App {
   voice: Voice;
   /** Live voice calls opened from the owner's iMessage chat (ADR-0320). */
   calls: CallDesk;
+  /** IMPEX Dive: works on this computer's screen while the user talks or types (ADR-0393). */
+  dive: Dive;
   /** IMPEX's own Chrome (ADR-0063): shown live in the app's Browser panel, driven by its browser tools. */
   browser: InternalBrowser;
   /** Hosted services IMPEX is connected to (data/connections.json). */
@@ -1576,7 +1583,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
+  const closers: Array<() => void> = [() => dive.close(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
@@ -1693,8 +1700,30 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return { ...report, summary };
   }
 
+  // IMPEX Dive (ADR-0393). Its live model is no chat completion, so it is asked directly; every other model goes through the router.
+  const liveKey = () => (registry.has("gemini") ? freeOn.find((p) => p.id === "gemini" && p.apiKey) : undefined);
+  const noHands = pcOn ? undefined : platform === "win32" ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : "the mouse and keyboard work only on Windows";
+  const dive = createDive({
+    store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
+    logger, now, autonomy, halted: () => halt.refusal("tool"),
+    rules: () => directives.active().filter((d) => !d.business).map((d) => d.said),
+    rule: (kind, front) => (kind === "send" ? ["messages", "email", "posting"] as const : kind === "delete" ? ["deleting"] as const : [])
+      .map((action) => gate.check({ tool: "dive", input: { app: front?.app }, risk: "consequential", kind: action })?.text).find(Boolean),
+    noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
+    noHands, hears: voice.canTranscribe(),
+    live(setup, tools, events) {
+      const on = liveKey();
+      return on ? createLiveBrain({ key: on.apiKey!, baseUrl: on.baseUrl, setup, tools, events, redact: (t) => logger.redact(t) }) : "there is no Gemini key, so I read the window's controls instead of looking.";
+    },
+    private: (setup, tools, events) => createPrivateBrain({
+      setup, tools, events, isPhantom, redact: (t) => logger.redact(t), complete: (req) => router.complete(req),
+      ...(voice.canTranscribe() ? { transcribe: (wav: Buffer, signal: AbortSignal) => voice.transcribe(wav, "audio/wav", signal) } : {}),
+    }),
+    hands: (onEvent) => noHands ?? startHands({ onEvent }),
+  });
+
   const app: App = {
-    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
+    dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, contactNamed: (name) => contacts.resolve(name),
     ...(pcControl ? { pcControl } : {}),

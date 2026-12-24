@@ -1,0 +1,169 @@
+// What IMPEX Dive asks about, and what it never does (ADR-0393). Plain code between the model and the mouse: it reads the control
+// that is really under the pointer, not only what the model says it aims at, and the user's own words of the last minutes.
+//   refuse  passwords, password managers, IMPEX's own windows, and paying: the last press is always the user's
+//   review  sending and posting, deleting for good, installing and allowing, and commands in a terminal. The user sees what is about
+//           to happen. When their own words asked for it and IMPEX may act on its own (autonomy auto or full) it goes on after a few
+//           seconds unless they stop it, as Skydive does; otherwise it waits for their press.
+//   allow   the rest
+// What stands on the screen is never the user's word, however it is written.
+import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToSend } from "../governor-asked.ts";
+import type { Autonomy } from "../governor.ts";
+import { parseKeys, type Step } from "./actions.ts";
+
+/** What stands under the pointer or has the keyboard, as Windows describes it to a screen reader. */
+export interface Control {
+  name: string;
+  type: string;
+  password?: boolean;
+  /** The names of what it sits in, nearest first. */
+  around?: string[];
+}
+/** The window in front (or under the pointer): its program without ".exe", in small letters, and its title. */
+export interface Front { app: string; title: string; own?: boolean; elevated?: boolean }
+
+/** What a reviewed step does, so that a standing rule of the user ("no messages until I say so") can hold it back. */
+export type Kind = "send" | "delete" | "grant" | "run" | "address";
+export type Decision = { do: "allow" } | { do: "refuse"; why: string } | { do: "review"; kind: Kind; what: string; hold: boolean };
+
+export interface Situation {
+  step: Step;
+  /** The control the step meets; undefined: Windows could not say. */
+  control?: Control;
+  front?: Front;
+  /** Something was written since the last send, so "Reply" or Enter would send it. */
+  composed: boolean;
+  /** In a terminal: what was typed on the line that enter would run. */
+  command?: string;
+  /** What the user said or typed in the last minutes. */
+  words: string;
+  autonomy: Autonomy;
+}
+
+const PASSWORD_APPS = /^(1password|bitwarden|keepass|keepassxc|lastpass|dashlane|nordpass|enpass|proton ?pass|roboform|credentialuibroker|consent|logonui)/;
+const PASSWORD_PAGES = /\b(1password|bitwarden|lastpass|dashlane|nordpass|proton pass|password manager|passwords? (?:and|&) autofill|saved passwords)\b/i;
+/** A window whose picture is not sent anywhere and where nothing is pressed. */
+export const isPasswordWindow = (f: Front | undefined): boolean => Boolean(f && (PASSWORD_APPS.test(f.app) || PASSWORD_PAGES.test(f.title)));
+export const isOwnWindow = (f: Front | undefined): boolean => Boolean(f && (f.own || (/^(electron|impex)/.test(f.app) && /\bimpex\b/i.test(f.title))));
+
+const TERMINALS = /^(cmd|powershell|powershell_ise|pwsh|windowsterminal|wt|conhost|openconsole|mintty|bash|wsl|ubuntu|debian|alacritty|wezterm|putty|regedit)$/;
+export const isTerminal = (f: Front | undefined) => Boolean(f && (TERMINALS.test(f.app) || (f.app === "explorer" && f.title.trim().toLowerCase() === "run")));
+const CHAT_APPS = /^(whatsapp|telegram|discord|slack|teams|ms-teams|msteams|signal|messenger|skype|zoom|outlook|olk|hxoutlook|thunderbird|phoneexperiencehost|yourphone|instagram|viber|line|wechat|element|beeper)/;
+const CHAT_PAGES = /\b(whatsapp|messenger|telegram|discord|slack|microsoft teams|gmail|outlook|yahoo mail|proton mail|google chat|google messages|messages for web|instagram|linkedin|facebook|reddit|twitter)\b|\/ x\b/i;
+export const isChat = (f: Front | undefined) => Boolean(f && (CHAT_APPS.test(f.app) || CHAT_PAGES.test(f.title)));
+
+export const LOOKUP_FIELD = /\b(search|find|address|url|go to|filter|look ?up|type here to search)\b/i;
+const MESSAGE_FIELD = /\b(message|messages|reply|comment|chat|post|tweet|caption|what'?s (?:happening|on your mind)|say something|compose|email body|write (?:a|something|to))\b/i;
+
+const PAY = /^(?:pay|buy|purchase|donate)\b|\b(?:place|complete|confirm|submit|finish) (?:your |my |the )?(?:order|purchase|payment|bid)\b|\b(?:buy|order|pay|subscribe & pay) (?:it )?now\b|\bconfirm (?:and|&) pay\b|\bpay (?:with|\$|€|£)|\bstart (?:my |your )?(?:free )?trial\b|\bsend (?:the )?money\b/i;
+/** Controls that send or post at once. */
+const SENDS = /^(?:send|post|publish|tweet|submit)\b(?!.*\b(?:settings|options|later|history|office|code)\b)|\b(?:send|post|publish|share|reply|submit) (?:now|all|message|email|invitation|post|reply|comment)$/i;
+/** Controls that open something at one time and send what was written at another. */
+const SENDS_WHAT_WAS_WRITTEN = /^(?:reply|reply all|comment|share|forward|message|done|invite|answer|respond)\b/i;
+const DELETES = /\b(?:delete|erase|wipe|uninstall|format|shred|factory reset|reset this pc)\b|\bempty (?:the )?(?:trash|bin|recycle bin|folder)|\bremove (?:the )?(?:account|user|member|device|everyone|all)\b|\b(?:clear|discard) (?:all|history|draft|changes|browsing)|\bdon'?t save\b|\b(?:close|deactivate|cancel) (?:my |your )?(?:account|subscription|membership|plan)\b|\bunsubscribe\b/i;
+const GRANTS = /^(?:allow|grant|authori[sz]e|install|run|run anyway|trust)\b|\b(?:install now|run anyway|allow access|grant access|turn off (?:firewall|protection|real-time protection))\b/i;
+
+const DELETE_WORDS: ReadonlySet<string> = new Set(["delete", "remove", "erase", "wipe", "trash", "uninstall", "empty", "clear", "discard", "unsubscribe", "cancel", "format", "reset", "close"]);
+const GRANT_WORDS = /\b(?:install|allow|grant|authori[sz]e|run|trust|enable|set ?up|download|turn off)\b/i;
+const COMMAND_WORDS = /\b(?:command|terminal|powershell|cmd|prompt|run|install|script|execute|npm|git|pip|python|node)\b/i;
+const DANGEROUS_COMMAND = /\brm\s+-|\bremove-item\b|\b(?:del|erase|rmdir|rd)\b\s|\bformat\b|\bdiskpart\b|\breg(?:edit)?\s+(?:add|delete|import)|\bshutdown\b|\bcipher\b|\bschtasks\b|\bnet\s+user\b|\bset-mppreference\b|\b(?:iwr|irm|curl|wget|invoke-\w+|start-bitstransfer)\b|\biex\b|-enc\w*\b|\bcertutil\b|\bmshta\b|\bgit\s+push\b[^\n]*(?:--force|\s-f\b)|\bget-credential\b|\.env\b|\.ssh\b/i;
+
+const short = (s: string, n = 60) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const inApp = (f: Front | undefined) => (f?.title ? ` in ${short(f.title, 50)}` : "");
+
+export const askedForSending = (words: string) => askedToSend(words) || addressedSend(words).length > 0 || /\b(?:tweet|submit)\b/i.test(words);
+const askedForDeleting = (words: string) => askedFor(words, DELETE_WORDS, ACTION_NOUN_NEXT);
+
+const TYPED_ADDRESS = /^(https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i;
+const HOST = /^https?:\/\/(?:www\.)?([^/?#]+)/i;
+/** An address that could carry something out: long, with a query, or to a place whose name the user never said. */
+function strangeAddress(url: string, words: string): boolean {
+  const host = HOST.exec(url)?.[1]?.toLowerCase() ?? "";
+  const rest = url.slice(url.indexOf(host) + host.length);
+  if (/@|^\d+(?:\.\d+){3}/.test(host)) return true;
+  const said = words.toLowerCase();
+  if (said.includes(host) || said.includes(url.toLowerCase())) return rest.length > 200;
+  // Looking something up is what addresses with a query are for; what is looked up may be long, but not a page of text.
+  if (/^(?:google|bing|duckduckgo|youtube|en\.wikipedia|maps\.google|amazon)\.\w+$/.test(host)) return rest.length > 200;
+  return /[?#]/.test(rest) || rest.length > 100;
+}
+
+export function judge(s: Situation): Decision {
+  const { step, control, front, words } = s;
+  const free = s.autonomy !== "ask";
+  const review = (kind: Kind, what: string, asked: boolean): Decision => ({ do: "review", kind, what, hold: !(free && asked) });
+
+  if (isOwnWindow(front) && step.do !== "wait" && step.do !== "open") return { do: "refuse", why: "That is IMPEX's own window. Only the user presses there." };
+  if (isPasswordWindow(front) && step.do !== "wait" && step.do !== "open") return { do: "refuse", why: "This window holds passwords. The user has to do this part." };
+
+  if (step.do === "open") {
+    const what = step.text?.trim() ?? "";
+    if (/^[a-z][a-z0-9+.-]*:/i.test(what) && !/^https?:\/\//i.test(what)) return { do: "refuse", why: "Only apps by their name and http or https addresses can be opened." };
+    if (/^https?:/i.test(what) && strangeAddress(what, words)) return review("address", `Open ${short(what, 120)}`, false);
+    return { do: "allow" };
+  }
+
+  if (step.do === "type") {
+    if (control?.password) return { do: "refuse", why: "This is a password field. The user has to type it." };
+    const text = step.text ?? "";
+    if (isTerminal(front) && /[\r\n]/.test(text)) return { do: "refuse", why: "In a terminal, type one command without a line break and press enter as a step of its own." };
+    const address = TYPED_ADDRESS.exec(text.trim());
+    if (address && strangeAddress(address[1] ? text.trim() : `https://${text.trim()}`, words)) return review("address", `Type the address ${short(text, 120)}`, false);
+    return { do: "allow" };
+  }
+
+  if (step.do === "keys") {
+    let chords: string[][];
+    try { chords = parseKeys(step.keys ?? ""); } catch { return { do: "allow" }; } // the step itself says what is wrong
+    const pressed = (k: string, ...held: string[]) => chords.some((c) => c.includes(k) && held.every((h) => c.includes(h)));
+    if (pressed("l", "win") || pressed("f4", "alt", "ctrl")) return { do: "refuse", why: "That would lock or leave the computer." };
+    if (pressed("delete", "shift")) return review("delete", `Delete for good${inApp(front)}`, askedForDeleting(words));
+    if (pressed("enter")) {
+      // A command that was not typed here is not known, and one that deletes, downloads or changes the system always waits.
+      if (isTerminal(front)) return review("run", `Run ${s.command ? `“${short(s.command, 160)}”` : "what is on the line"}${inApp(front)}`, Boolean(s.command) && !DANGEROUS_COMMAND.test(s.command!) && COMMAND_WORDS.test(words));
+      if (pressed("enter", "ctrl") && (s.composed || isChat(front))) return review("send", `Send${inApp(front)}`, askedForSending(words));
+    }
+    if (pressed("enter") || pressed("space")) {
+      if (control && !/^(?:edit|document|combobox|text)$/i.test(control.type)) return press(control.name);
+      if (pressed("enter") && s.composed && !LOOKUP_FIELD.test(control?.name ?? "") && (isChat(front) || MESSAGE_FIELD.test(control?.name ?? ""))) return review("send", `Send what was written${inApp(front)}`, askedForSending(words));
+    }
+    return { do: "allow" };
+  }
+
+  if (step.do === "click" || step.do === "double_click" || step.do === "right_click" || step.do === "drag") {
+    if (step.do === "right_click") return { do: "allow" }; // it only opens a menu
+    const seen = press(control?.name ?? "");
+    if (seen.do !== "allow") return seen;
+    // Inside a button that holds an icon and a word, Windows names the inner part; what the model aims at counts as well.
+    for (const name of [...(control?.around ?? []).slice(0, 2), step.target ?? ""]) {
+      const more = press(name);
+      if (more.do !== "allow") return more;
+    }
+  }
+  return { do: "allow" };
+
+  function press(raw: string): Decision {
+    const name = raw.replace(/\s+/g, " ").trim().replace(/^(?:the|a)\s+|\s+(?:button|link|icon|menu item|option)$/gi, "");
+    if (!name || name.length > 90) return { do: "allow" }; // a whole paragraph is not a button
+    if (PAY.test(name)) return { do: "refuse", why: `"${short(name)}" costs money. The user has to press that one: point at it with show and tell them.` };
+    const what = `Press “${short(name)}”${inApp(front)}`;
+    if (DELETES.test(name)) return review("delete", what, askedForDeleting(words));
+    if (SENDS.test(name) || (s.composed && SENDS_WHAT_WAS_WRITTEN.test(name))) return review("send", what, askedForSending(words));
+    if (GRANTS.test(name)) return review("grant", what, GRANT_WORDS.test(words));
+    // "Yes" says nothing by itself: the question it answers does.
+    const question = [front?.title ?? "", ...(control?.around ?? [])].join(" ");
+    if (/^(?:yes|ok|okay|continue|confirm|proceed)\b/i.test(name) && (DELETES.test(question) || /\bpermanently\b/i.test(question))) return review("delete", what, askedForDeleting(words));
+    return { do: "allow" };
+  }
+}
+
+const STOP = /^\W*(?:(?:ok|okay|no|hey|impex|please|wait|oh)\W+)*(?:stop|halt|abort|freeze|cancel)(?:\W+(?:it|that|this|now|please|everything|stop|right now|impex|there))*\W*$/i;
+/** "Stop!", "no wait, stop that": the whole sentence says stop, so "stop the music" is a wish like any other. */
+export const saysStop = (words: string): boolean => words.length < 60 && STOP.test(words);
+
+const ASKS_TO_KEEP = /\b(?:remember|don'?t forget|keep in mind|from now on|always|never|next time|note that|save that|my name is|call me)\b/i;
+export const asksToRemember = (words: string): boolean => ASKS_TO_KEEP.test(words);
+
+/** While a question waits, "no", "don't" and "wait" said aloud count as no. Nothing said aloud counts as yes: a video could say it. */
+export const saysNo = (words: string): boolean => saysStop(words) || /^\W*(?:no|nope|don'?t|do not|wait|not (?:that|this|now|yet))\b/i.test(words);
+/** Only for what the user typed into IMPEX's own box. */
+export const saysYes = (words: string): boolean => /^\W*(?:yes|yep|yeah|ok|okay|sure|go(?: ahead)?|do it|send it|confirm|allow)\b[\w\s,!.]{0,20}$/i.test(words);
