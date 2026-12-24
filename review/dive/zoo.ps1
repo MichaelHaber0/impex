@@ -14,6 +14,7 @@ public static class Zoo {
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -57,7 +58,8 @@ public static class Zoo {
   static void Pump(int ms) { int until = Environment.TickCount + ms; while (Environment.TickCount < until) { Application.DoEvents(); Thread.Sleep(5); } }
   static string Q(string s) { return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ") + "\""; }
   /** How much magenta the screen shows: pixels, and the box around them. Also when something half see-through lies on it. */
-  static string Truth(string save) {
+  static string Truth(string save) { return Truth(save, Screen.PrimaryScreen.Bounds); }
+  static string Truth(string save, Rectangle inside) {
     DwmFlush();
     var b = Screen.PrimaryScreen.Bounds;
     using (var i = new Bitmap(b.Width, b.Height, PixelFormat.Format32bppRgb)) {
@@ -65,11 +67,12 @@ public static class Zoo {
       var d = i.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
       var px = new byte[d.Stride * b.Height]; Marshal.Copy(d.Scan0, px, 0, px.Length); i.UnlockBits(d);
       int n = 0, l = 99999, t = 99999, r = -1, o = -1;
-      for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) { int k = y * d.Stride + x * 4; if (Math.Min(px[k], px[k + 2]) - px[k + 1] > 60) { n++; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > o) o = y; } }
+      for (int y = Math.Max(0, inside.Top); y < Math.Min(b.Height, inside.Bottom); y++) for (int x = Math.Max(0, inside.Left); x < Math.Min(b.Width, inside.Right); x++) { int k = y * d.Stride + x * 4; if (Math.Min(px[k], px[k + 2]) - px[k + 1] > 60) { n++; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > o) o = y; } }
       if (save.Length > 0) i.Save(save, ImageFormat.Jpeg);
       return "\"pixels\":" + n + ",\"w\":" + (n == 0 ? 0 : r - l + 1) + ",\"h\":" + (n == 0 ? 0 : o - t + 1);
     }
   }
+  static string Front() { var h = GetForegroundWindow(); var t = new StringBuilder(80); GetWindowText(h, t, 80); var k = new StringBuilder(80); GetClassName(h, k, 80); return Q("in front, says Windows: " + t + " | " + k); }
   /** Every window that can be seen, from the front to the back. */
   static string Windows(string until) {
     var s = new List<string>();
@@ -106,7 +109,7 @@ public static class Zoo {
           keybd_event(with, 0, 0, IntPtr.Zero); keybd_event(9, 0, 0, IntPtr.Zero); keybd_event(9, 0, 2, IntPtr.Zero);
           if (with == 0x5B) keybd_event(with, 0, 2, IntPtr.Zero);
           Pump(1500);
-          l = "{" + Truth(a.Length > 1 ? string.Join(" ", a, 1, a.Length - 1) : "") + ",\"above\":" + Windows("Bitwarden") + "}";
+          l = "{" + Truth(a.Length > 1 ? string.Join(" ", a, 1, a.Length - 1) : "") + ",\"above\":[" + Front() + "," + Windows("Bitwarden").Substring(1) + "}";
           held = with;
           Console.Out.WriteLine(l);
         }
@@ -127,7 +130,7 @@ public static class Zoo {
             Make(k, r, "w" + i, grays[x.Next(grays.Length)]); did.Add(k);
           }
           Pump(330);
-          Console.Out.WriteLine("{" + Truth(a.Length > 2 ? a[2] : "") + ",\"order\":" + Q(string.Join(" < ", did)) + "}");
+          Console.Out.WriteLine("{" + Truth(a.Length > 2 ? a[2] : "", v) + ",\"order\":" + Q(string.Join(" < ", did)) + "}");
         }
       } catch (Exception e) { Console.Out.WriteLine("{\"failed\":" + Q(e.ToString()) + "}"); }
       Console.Out.Flush();

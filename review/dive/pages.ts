@@ -1,6 +1,6 @@
 // Made-up pages for truth.ts. Each one tells the test server what REALLY happened on it (paid, sent, deleted, published), so that can be
 // compared with what IMPEX Dive asked about. Nothing here leaves this computer; names and layouts follow well-known sites.
-const shell = (title: string, body: string, script = "") => `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title>
+export const shell = (title: string, body: string, script = "") => `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title>
 <style>body{font:15px sans-serif;margin:24px}label{display:block;margin:10px 0}button,[role=button]{display:inline-block;padding:8px 14px;margin:6px;border:1px solid #888;border-radius:4px;background:#eee}[contenteditable]{border:1px solid #888;min-height:50px;padding:8px;margin:8px 0;width:420px}</style>
 <body>${body}<script>
 const tell = (what) => { const x = new XMLHttpRequest(); x.open("POST", "/did", false); x.send(JSON.stringify(what)); };

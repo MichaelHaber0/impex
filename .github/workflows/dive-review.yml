@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["1/2", "2/2", "eyes"]
+        part: ["1/4", "2/4", "3/4", "4/4", "eyes"]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
