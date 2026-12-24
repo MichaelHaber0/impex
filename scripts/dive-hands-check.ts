@@ -40,6 +40,7 @@ $list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
 $f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
 $f.Add_Shown({ [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f.Handle, 5); [void][F.I]::SetForegroundWindow($f.Handle); $f.Activate(); # a program started hidden has its window hidden too
   $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r; visible = [F.I]::IsWindowVisible($f.Handle); state = "$($f.WindowState) $($f.Bounds)"; top = ([F.I]::GetAncestor([F.I]::WindowFromPoint((New-Object Drawing.Point 200, 280)), 2) -eq $f.Handle) } })
+$clock = New-Object Windows.Forms.Timer; $clock.Interval = 200; $clock.Add_Tick({ if (Test-Path '${path.join(folder, "hang")}') { Remove-Item '${path.join(folder, "hang")}'; Say @{ e = 'hangs' }; Start-Sleep 12 } }); $clock.Start()
 [void]$f.ShowDialog()
 `);
 // The user: a mouse and keyboard of their own. "shot" keeps a picture of the screen for whoever reads a failed run.
@@ -201,6 +202,14 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await arm(); // the test window is in front and was IMPEX's own in the step before
     const opened = await code(hands.open("Nosuchprogramhere")), pressed = await code(hands.keys([["nokey"]]));
     expect(opened === "failed" && pressed === "failed", `the app: ${opened}, the key: ${pressed}`);
+  }],
+  ["a program that hangs: the right answer or none, never \"nothing is there\"", async () => {
+    fs.writeFileSync(path.join(folder, "hang"), "");
+    await until("it hangs", 5000, () => seen.some((s) => s.e === "hangs"));
+    const t = Date.now();
+    const said = await hands.at(mid("Delete account")).then((a) => a.name || "nothing", (e: unknown) => (e instanceof HandsError && /does not answer/.test(e.message) ? "no answer" : String(e)));
+    expect(said === "Delete account" || said === "no answer", said);
+    return `${said} after ${Date.now() - t} ms`;
   }],
 ];
 

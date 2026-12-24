@@ -408,12 +408,17 @@ public static class ImpexHands
         ControlType.RadioButton, ControlType.ComboBox, ControlType.ListItem, ControlType.TreeItem, ControlType.Edit, ControlType.DataItem, ControlType.HeaderItem, ControlType.Slider, ControlType.Spinner };
     static readonly ControlType[] worthListing = pressable.Concat(new[] { ControlType.Document }).ToArray();
 
-    static T Within<T>(int ms, Func<T> f) where T : class
+    static T Within<T>(int ms, Func<T> f, bool must = false) where T : class
     {
         // A program that hangs must not hang the hands.
         var t = Task.Run(delegate() { PerMonitor(false); try { return f(); } catch (Exception) { return null; } });
-        return t.Wait(ms) ? t.Result : null;
+        if (t.Wait(ms)) return t.Result;
+        // "No answer yet" is not "nothing there": what may be pressed is decided by what stands there, so nothing is pressed.
+        if (must) throw new HandsProblem("The program there does not answer Windows at the moment, so it is not known what would be pressed. Wait a second and look again.", "failed");
+        return null;
     }
+    /** The first question to Windows about a control takes seconds on a slow computer, so it is asked before anyone waits for it. */
+    static void WarmUp() { ThreadPool.QueueUserWorkItem(delegate(object o) { try { PerMonitor(false); Read(AutomationElement.FocusedElement); } catch (Exception) { } }); }
     static string Clean(string s) { return s == null ? "" : string.Join(" ", s.Split(new[] { ' ', '\t', '\r', '\n', '\u00a0' }, StringSplitOptions.RemoveEmptyEntries)); }
     static string Cut(string s, int n) { return s.Length > n ? s.Substring(0, n) : s; }
     static string TypeName(ControlType t) { string n = t.ProgrammaticName; int dot = n.IndexOf('.'); return dot < 0 ? n : n.Substring(dot + 1); }
@@ -455,7 +460,7 @@ public static class ImpexHands
 
     static Dictionary<string, object> At(int x, int y, string near)
     {
-        var here = Within(1200, delegate() { return Read(AutomationElement.FromPoint(new System.Windows.Point(x, y))); });
+        var here = Within(5000, delegate() { return Read(AutomationElement.FromPoint(new System.Windows.Point(x, y))); }, true);
         var m = here ?? Map("name", "", "type", "", "around", new List<string>(), "pressable", false);
         m["x"] = x; m["y"] = y;
         // The model points a few pixels beside a small thing now and then: look for what it named, close by.
@@ -600,6 +605,7 @@ public static class ImpexHands
                 own = mine;
                 speed = Str(m, "speed") == "deliberate" ? 0 : Str(m, "speed") == "fast" ? 2 : 1;
                 taken = false; stopped = false; armed = true;
+                if (apps == null) WarmUp();
                 if (apps == null) { apps = new List<KeyValuePair<string, string>>(); ThreadPool.QueueUserWorkItem(delegate(object o) { apps = StartMenu(); }); }
                 return null;
             case "front":
@@ -613,7 +619,7 @@ public static class ImpexHands
                 IntPtr f = GetForegroundWindow();
                 bool outside = f != IntPtr.Zero && !IsOwn(PidOf(f));
                 if (!outside) { Check(); outside = Bring(Outside()); f = GetForegroundWindow(); }
-                var a = (outside ? Within(1200, delegate() { return Read(AutomationElement.FocusedElement); }) : null) ?? new Dictionary<string, object>();
+                var a = (outside ? Within(5000, delegate() { return Read(AutomationElement.FocusedElement); }, true) : null) ?? new Dictionary<string, object>();
                 a.Remove("left"); a.Remove("top");
                 Describe(a, f);
                 return a;
