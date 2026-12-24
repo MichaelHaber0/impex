@@ -16,6 +16,10 @@ export type Place = "imessage" | "window" | "terminal" | "elsewhere";
 export interface Heard {
   /** The message without the word; "" when nothing is left to do with it. */
   text: string;
+  /** The word was in it and counts here: once `act` ran, full access is open, unless it was locked or closed in the same breath. */
+  said?: true;
+  /** It held the word, or one meant as it: a chat that can delete his message deletes this one. */
+  secret?: true;
   /** Call it once the message counts (a webhook may come twice): it changes the state and returns what to tell him. */
   act?: () => string | undefined;
 }
@@ -280,19 +284,20 @@ export function createSafeword(o: SafewordOptions): Safeword {
     const said = safewordCommand(raw);
     if (place !== "elsewhere" && waiting(place) && !said && !/^\s*\//.test(raw)) {
       if (CALLED_OFF.test(raw)) return { text: "", act: () => { wait(undefined); return "OK, nothing changed."; } };
-      return { text: "", act: () => newWord(raw, place) };
+      return { text: "", secret: true, act: () => newWord(raw, place) };
     }
     const print = current();
     const found = print ? finder.takeOut(raw, print) : { text: raw, said: false };
     const command = found.word === undefined ? said : safewordCommand(found.text);
     if (place === "elsewhere") {
       const harmless = command && ["close", "access", "ask", "status", "help", "show", "forgot"].includes(command.kind);
-      if (found.said) return { text: command ? "" : found.text, act: () => ONLY };
-      return command ? { text: "", act: () => (harmless ? answer(command, place, false) : ONLY) } : { text: found.text };
+      if (found.said) return { text: command ? "" : found.text, secret: true, act: () => ONLY };
+      const names = found.word !== undefined || Boolean(command && "word" in command && command.word);
+      return { text: command ? "" : found.text, ...(names ? { secret: true } : {}), ...(command ? { act: () => (harmless ? answer(command, place, false) : ONLY) } : {}) };
     }
     if (found.said) {
       return {
-        text: command ? "" : found.text,
+        text: command ? "" : found.text, said: true, secret: true,
         act: () => {
           const shut = lockedUntil(place);
           if (shut) return lockedLine(shut);

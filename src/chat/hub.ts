@@ -8,6 +8,7 @@ import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
+import type { FullAccessTask } from "../override/gate.ts";
 import { approvalQuestion, isYes } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
@@ -50,6 +51,11 @@ export interface ChatHubOptions<K extends string | number> {
    * Returns the answer, or undefined when the text is not one of them. A question waiting for his answer is declined.
    */
   control?: (text: string) => string | Promise<string> | undefined;
+  /**
+   * Only for his own iMessage line (ADR-0404): the full access his safeword opens counts for what he writes here, and the line
+   * has heard the word before a message gets this far. Everywhere else the hub itself takes the word out, and it opens nothing.
+   */
+  fullAccess?: () => FullAccessTask;
   /** Put an emoji reaction on one of Michael's messages (a reply's [react:EMOJI] marker). */
   react?: (chat: K, messageId: number, emoji: string) => Promise<void>;
   /**
@@ -128,6 +134,8 @@ export interface ChatHub<K extends string | number> {
   busy(chat: K): boolean;
   /** An approval question is waiting for this chat's answer. */
   asking(chat: K): boolean;
+  /** He opened full access (ADR-0404): that answers the question waiting here, unless it is one that always needs his own yes. */
+  opened(chat: K): "answered" | "stays" | undefined;
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -218,6 +226,8 @@ interface ChatState {
   /** Stops the task now running (/stop). */
   abort: AbortController | undefined;
   waiter: ((text: string) => void) | undefined;
+  /** What the waiting question is about. */
+  asked?: ApprovalRequest | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -349,7 +359,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (signal.aborted) return false;
       state.call?.say("I need a yes or no from you for that. I texted you the question.", "command");
       await sendChat(chat, approvalQuestion(req));
+      state.asked = req;
       const said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      state.asked = undefined;
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : isYes(said) ? "yes" : "no" });
       return isYes(said);
     });
@@ -494,6 +506,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         // The follow-up note is out of band: code that reads his words (rules, authorizations) never sees it as his text.
         ...(instructions || followNote ? { systemHint: [instructions, followNote].filter(Boolean).join("\n\n") } : {}),
         ...(item.call ? { spoken: true, inbox: () => item.call!.added.splice(0) } : {}),
+        ...(opts.fullAccess && !item.call ? { fullAccess: opts.fullAccess() } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       }).then((reply) => ({ reply }));
@@ -574,8 +587,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     attachCall(chat, call) { stateOf(chat).call = call; },
     onSpoken(chat, text, o = {}) {
       const state = stateOf(chat);
-      const words = text.trim().replace(/^\/+/, "");
       const tell = (line: string) => { state.call?.say(line, "command"); };
+      const words = app.safeword.clean(text).trim().replace(/^\/+/, "");
+      if (!words && text.trim()) { tell("I don't take your safeword on a call. Type it in our chat."); return "command"; }
       const running = Boolean(state.abort) || state.side.size > 0;
       const bareStop = STOP_WORDS.test(words);
       if (o.barge && bareStop) { tell("Okay."); return "command"; }
@@ -607,6 +621,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     asking(chat) {
       return Boolean(chats.get(chat)?.waiter);
     },
+    opened(chat) {
+      const state = chats.get(chat);
+      if (!state?.waiter) return undefined;
+      if (state.asked?.stays) return "stays";
+      state.waiter("yes");
+      return "answered";
+    },
     async idle() {
       for (;;) {
         await Promise.all([...chats.values()].map((s) => s.running));
@@ -621,6 +642,14 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const state = stateOf(chat);
       const send = async (to: K, line: string) => { if (!spoken || !state.call?.say(line, "command")) await sendChat(to, line); };
       const call = spoken ? { call: { added: [] } } : {};
+      if (!opts.fullAccess && !spoken) {
+        // His safeword opens nothing here: it goes out before the message is kept, recorded or read by a model.
+        const heard = app.safeword.hear(text, "elsewhere");
+        const answer = heard.act?.();
+        if (answer) void send(chat, answer);
+        text = heard.text;
+        if (heard.act && !text && !attachments) return;
+      }
       const word = text.trim();
       const running = Boolean(state.abort) || state.side.size > 0;
       const controlled = opts.control && !attachments && !spoken ? opts.control(word) : undefined;

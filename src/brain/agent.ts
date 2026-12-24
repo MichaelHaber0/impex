@@ -59,6 +59,8 @@ export interface ApprovalRequest {
   reason: string;
   /** What speaks against it, for him to read before he answers: his own rule, a made-up address, outside text (ADR-0404). */
   against?: string;
+  /** Full access does not answer it: it moves money or touches a stored secret (ADR-0404). */
+  stays?: true;
 }
 
 export interface StepRecord {
@@ -1534,7 +1536,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
-            approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, ...(verdict.why ? { against: verdict.why } : {}) });
+            approved = await opts.approve({
+              tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, ...(verdict.why ? { against: verdict.why } : {}),
+              ...(!valid.ok || staysShut(tool, valid.input, risk, userText) ? { stays: true } : {}),
+            });
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
             if (approved && aside && !tainted) agreed.add(aside);
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };

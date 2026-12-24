@@ -203,6 +203,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     callInvite: () => app.calls.invite(),
     // The PC kill switch and its status, only from the owner's own chat (ADR-0181).
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
+    // His own line: full access counts for what he asks here (ADR-0404). The connector heard the word before anything was kept.
+    fullAccess: () => app.safeword.access.forTask(),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
     sendText: (chat: string, text, answers) => sendReply(chat, text, answers),
     sendFile: (chat, file) => sendOwnerFile(chat, file),
@@ -363,6 +365,15 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           await hub.send(chat, "I got something I cannot read here (" + work.content.kind.replace(/[._-]+/g, " ") + "). On this line I can read text, voice notes, photos and files. Send what you need as one of those.").catch(() => {});
           continue;
         }
+        if (work.safeword) {
+          const answer = connector.safewordAnswer(work.messageId);
+          // The word alone also answers the question that waits here, unless it is one that always needs his own yes.
+          const asked = answer?.opened && app.safeword.access.until() ? hub.opened(chat) : undefined;
+          const line = !answer ? "I restarted just then, so full access is closed. Say it again if you still need it."
+            : [answer.text, asked === "answered" ? "I took it as your yes." : asked === "stays" ? "My question above still needs your own yes or no." : ""].filter(Boolean).join(" ");
+          await hub.send(chat, line).catch(() => {});
+          if (work.content.type === "text" && !work.content.text) { ackPhotonWork(receiptFile, [rowId]); continue; }
+        }
         // "/background silver": the owner's own exact command, handled here without a model call (ADR-0145 addendum).
         const backgroundAsk = work.content.type === "text" ? parseBackgroundCommand(work.content.text) : undefined;
         if (backgroundAsk) {
@@ -401,8 +412,11 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
             if (work.content.type === "voice") {
               const transcript = await app.voice.transcribe(bytes, file.type || info.contentType, stop.signal);
               if (!transcript) throw new Error("Voice transcription unavailable.");
+              const words = app.safeword.clean(transcript);
+              if (words !== transcript) await hub.send(chat, "I took your safeword out of that voice note. It only counts when you type it.").catch(() => {});
+              if (!words.trim()) { ackPhotonWork(receiptFile, [rowId]); continue; }
               // Transcription is quoted as data so a misheard slash command cannot run directly.
-              text = VOICE_NOTE_PREFIX + transcript;
+              text = VOICE_NOTE_PREFIX + words;
             } else {
               // Untrusted: typed by its bytes, programs and unsafe archives refused, never run (ADR-0145).
               const inspected = inspectAttachment(bytes, info.filename ?? "attachment", info.contentType);

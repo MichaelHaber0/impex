@@ -338,7 +338,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
 
 
   const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
-  const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
+  const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile), undefined, undefined, (text) => app.safeword.hear(text, "imessage"));
   const photonChannel = startPhotonChannel(app, photon, receiptFile, undefined, { welcome: true });
   const callRoutes = createCallRoutes({ desk: app.calls, voice: app.voice, readBody, logger: app.logger });
   const server = http.createServer(async (req, res) => {
