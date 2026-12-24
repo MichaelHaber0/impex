@@ -481,13 +481,13 @@ test("E-1456: what the person said long ago in the same chat is found again when
   const s = chat(t, () => ({ text: "ok" }));
   await s.say("my dog rex is a 9 year old beagle");
   await s.say("rex sleeps a lot lately");
-  const context = () => { const m = s.asked.at(-1)!.messages[0]!.text; return m.startsWith("Saved context") ? m : ""; };
+  const context = () => s.asked.at(-1)!.messages.filter((m) => m.role === "user" && m.text.startsWith("Saved context")).map((m) => m.text).join("\n");
   await s.say("what food is good for rex");
   assert.doesNotMatch(context(), /beagle/, "still in the talk itself");
   for (const n of ["one", "two", "three", "four", "five", "six"]) await s.say(`tell me a joke number ${n}`);
   assert.doesNotMatch(context(), /rex/i, "not what this message is about");
   await s.say("and what food is good for rex now");
-  assert.ok(!s.asked.at(-1)!.messages.slice(2).some((m) => /beagle/.test(m.text)), "no longer in the talk");
+  assert.ok(!s.asked.at(-1)!.messages.some((m) => /beagle/.test(m.text) && !m.text.startsWith("Saved context")), "no longer in the talk");
   assert.match(context(), /\[earlier\] \(.*my dog rex is a 9 year old beagle/);
   assert.equal(context().match(/and what food is good/g), null, "not the question itself");
 });
