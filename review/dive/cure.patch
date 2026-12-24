@@ -1,0 +1,36 @@
+--- a/src/dive/windows/Hands.cs
++++ b/src/dive/windows/Hands.cs
+@@ -64,6 +64,9 @@
+     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+     [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr h, IntPtr rgn);
+     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
++    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretAt; }
++    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO i);
++    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+     [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint size, time; }
+     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
+     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+@@ -765,6 +768,15 @@
+         var said = Within(3000, delegate() { var e = AutomationElement.FocusedElement; return e == null || !(e.Current.IsPassword || Array.IndexOf(pressed, e.Current.ControlType) >= 0) ? "yes" : "no"; }, true);
+         return said == "yes";
+     }
++    /** Whether the program is waiting for the next letter. While it opens a box it does not answer, and letters sent meanwhile would press the
++     *  buttons of that box: so each letter waits until the program has dealt with what came before. */
++    static bool Follows(IntPtr window)
++    {
++        uint pid; IntPtr r;
++        var g = new GUITHREADINFO(); g.size = Marshal.SizeOf(typeof(GUITHREADINFO));
++        IntPtr to = GetGUIThreadInfo(GetWindowThreadProcessId(window, out pid), ref g) && g.focus != IntPtr.Zero ? g.focus : window;
++        return SendMessageTimeout(to, 0, IntPtr.Zero, IntPtr.Zero, 2, 3000, out r) != IntPtr.Zero;
++    }
+     /** What was judged must be what is there when the key or the button goes down. */
+     static void StillThere(Dictionary<string, object> m, Func<AutomationElement> look, IntPtr window)
+     {
+@@ -1054,6 +1066,7 @@
+                 {
+                     Check();
+                     // A box that pops up in the middle would take the rest of the words for its buttons.
++                    if (!Follows(start)) throw new HandsProblem("The program does not answer after " + done + " characters, so the rest was not written.", done == 0 ? "changed" : "moved");
+                     IntPtr f = GetForegroundWindow();
+                     for (int i = 0; i < 15 && f == IntPtr.Zero; i++) { Thread.Sleep(10); f = GetForegroundWindow(); }
+                     if (f != start && !(StartMenu.IsMatch(NameOf(PidOf(start))) && StartMenu.IsMatch(NameOf(PidOf(f)))))
