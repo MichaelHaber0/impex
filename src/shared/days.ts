@@ -81,6 +81,14 @@ const DAY_NAME = "(sun|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?)(day)?";
 /** What is told of a day that is over: "the dentist on Wednesday was awful". */
 const OVER = /\b(?:was|were|did|didn'?t|had|went|came|been|saw|last|ago|yesterday)\b/i, MOVED = /\b(?:moved|changed|rescheduled|postponed|pushed|switched)\b/i;
 
+const RANGE = `\\b${DAY_NAME} ?(?:to|thru|through|until|till|-|–) ?${DAY_NAME}\\b`;
+/** Every weekday from one to another: "wed thru sat". */
+const between = (from: string, to: string): number[] => { const [a, b] = [from, to].map((d) => LONG[d.slice(0, 3) as keyof typeof LONG]) as [number, number]; return Array.from({ length: (b - a + 7) % 7 + 1 }, (_, i) => (a + i) % 7); };
+/** The names of the weekdays a text means without writing them, as `stem` spells them. */
+export const daysBetween = (text: string): string[] => [...text.slice(0, 1_500).toLowerCase().matchAll(new RegExp(RANGE, "g"))].flatMap((m) => between(m[1]!, m[3]!)).map((d) => stem(WEEKDAYS[d]!));
+/** What somebody does on some weekdays, they do every week: "i bartend wed thru sat", "we park there friday and saturday". */
+const HABIT = /\b(?:(?:work|bartend|coach|park|deliver|train|volunteer|swim|play|sell)s?|teach(?:es)?|practi[cs]es?|open|closed|serves?|rehearses?|shifts?|classes|hours)\b/;
+
 /** The days a text is about, read on the day `at`: a bare "Friday" is the next one, "the 24th" and "Jan 5" the next there is. */
 export function daysNamed(text: string, at: number, zone: string): Days {
   const today = Math.floor((at + zoneOffsetMin(zone, at) * 60_000) / DAY), now = new Date(today * DAY), weekday = now.getUTCDay(), year = now.getUTCFullYear(), month = now.getUTCMonth();
@@ -113,7 +121,10 @@ export function daysNamed(text: string, at: number, zone: string): Days {
     each(/\b(?:on|by|until|till|from|for|due|is) (1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])\b/g, (m) => add(next(Number(m[1]) - 1, Number(m[2]))));
     each(/\bthe (\d{1,2})(?:st|nd|rd|th)(?: ?(?:to|-|–|through|until|till) ?(?:the )?(\d{1,2})(?:st|nd|rd|th)?)?\b/g, (m) => { const d = Number(m[1]), n = d < now.getUTCDate() ? month + 1 : month; add(day(n, d), day(n, Math.max(d, Number(m[2] ?? d)))); });
     each(new RegExp(`\\b(?:(?:in|this|next|early|mid|late|by|until|during) ${MONTH}|(?!may\\b|march\\b)${MONTH})\\b`, "g"), (m) => { const n = monthOf(m[1] ?? m[2]!), y = n < month ? year + 1 : year; add(Math.max(today, day(n, 1, y)), day(n + 1, 1, y) - 1); weekly.length = every; }); // "fridays off in January" are no others
+    const weeks = HABIT.test(t) && (t.match(new RegExp(`\\b${DAY_NAME}\\b`, "g"))?.length ?? 0) > 1 && !/\b(?:this|next|coming)\b/.test(t);
+    each(new RegExp(RANGE, "g"), (m) => { const all = between(m[1]!, m[3]!), first = today + (all[0]! - weekday + 7) % 7; if (weeks) weekly.push(...all); else add(first, first + all.length - 1); });
     each(new RegExp(`\\b(next )?${DAY_NAME}\\b`, "g"), (m) => {
+      if (weeks) { weekly.push(LONG[m[2]!.slice(0, 3) as keyof typeof LONG]); return; }
       if (!m[3] && /^(?:sat|sun)$/.test(m[2]!)) return; // words of their own
       const first = today + (LONG[m[2]!.slice(0, 3) as keyof typeof LONG] - weekday + 7) % 7;
       add(first);

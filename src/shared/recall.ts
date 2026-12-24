@@ -5,7 +5,7 @@
 import { needsTalk } from "./common-sense.ts";
 import { askedOf, asksAboutThem, inTheirWords, lastingIn, mattersFor, mattersForTold, MUST_KNOW, mustKnow, namesIn, SOMEBODY, speaksOf, TOPICS, WHO_THEY_ARE, type Topic } from "./lasting.ts";
 import { localWhen, zoneOffsetMin } from "./local-time.ts";
-import { CALENDAR, daysNamed, HOLIDAYS, namesOf, pastSpan, sameDay, TIME_WORDS, type Days, type Span } from "./days.ts";
+import { CALENDAR, daysBetween, daysNamed, HOLIDAYS, namesOf, pastSpan, sameDay, TIME_WORDS, type Days, type Span } from "./days.ts";
 import { Meanings } from "./meaning.ts";
 import { isBanter, isSmallTalk } from "./small-talk.ts";
 import { near, slipsOf, stem, wordsOf, type Word } from "./words.ts";
@@ -51,7 +51,7 @@ const keyOf = (w: Pick<Word, "stem" | "weak">) => (w.weak ? `~${w.stem}` : w.ste
 export function keysOf(talk: Omit<Talk, "id" | "at">): string[] {
   const own = wordsOf(talk.said), asked = wordsOf(talk.lead?.question ?? ""), rest = wordsOf(`${talk.answer ?? ""}\n${talk.lead?.said ?? ""}`);
   const short = own.filter((w) => !w.weak).length < 3;
-  return [...new Set([...own.filter((w) => short || !w.weak || CALENDAR.has(w.stem)), ...asked, ...rest.filter((w) => !w.weak)].map(keyOf)), ...kindsOf(talk).map(topicKey), ...namesIn(talk.said, answers(talk)).map(nameKey)];
+  return [...new Set([...own.filter((w) => short || !w.weak || CALENDAR.has(w.stem)), ...asked, ...rest.filter((w) => !w.weak)].map(keyOf)), ...daysBetween(talk.said).map((d) => `~${d}`), ...kindsOf(talk).map(topicKey), ...namesIn(talk.said, answers(talk)).map(nameKey)];
 }
 /** What an exchange is about, for its meaning: what they said and what they said it in reply to; of what IMPEX wrote by itself, the beginning. */
 export const aboutOf = ({ said, answer, lead }: Omit<Talk, "id" | "at">): string => [lead?.question, lead?.said, said || answer?.slice(0, 300)].filter(Boolean).join("\n");
@@ -106,6 +106,8 @@ export interface Ask {
   past: boolean;
   /** It is a question about the person's own things: "when do I fly", "whats my size". */
   mine: boolean;
+  /** It asks for something particular that may be theirs: "what was the complaint about". */
+  particular?: true;
   /** It asks for what IMPEX said, found or wrote. */
   yours: boolean;
   question: boolean;
@@ -155,6 +157,8 @@ const ABOUT_ME = /\b(?:my|our|ours|mine)\b|\b(?:do|does|did|am|are|is|was|were|w
 const GENERAL = /\bhow (?:do|can|could|should|would|to|does|long|many|much|often)\b(?!.*\b(?:my|our)\b)(?!.*\b(?:am|are|was|were|did|have|had|will) (?:i|we)\b)/i;
 /** It asks for a way to do something: only words of theirs bring up more, "how do I pay the baker". */
 const HOW_TO = /^how (?:do|can|could|should|would) (?:i|we|you)\b|^how to\b/i;
+/** It asks for something particular, as if both knew of it: "what was the complaint about", "which hive lost its bees", "how much do I send home". It may still be about the world. */
+const PARTICULAR = /^which (?!is\b|are\b|of\b)|\bthe (?!\p{L}+est\b|most\b|best\b|world\b|difference\b|meaning\b|weather\b)\p{L}|\b(?:did|was|were)\b|\bdo (?:i|we)\b/iu, A_YEAR = /\b(?:1[5-9]|20)\d\d\b/;
 /** Work on words that are right there, or sums: nothing earlier belongs to it. */
 const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
 const GIVEN_TEXT = /^(?:summari[sz]e|translate|rewrite|rephrase|paraphrase|proofread|correct|shorten|improve|edit|fix|check|explain|read|what does|make this|turn this)\b/i;
@@ -246,7 +250,7 @@ export function topicsOf(text: string, before: readonly string[] = []): Topic[] 
   if (asksAboutThem(t)) return [...TOPICS];
   const own = isAbout(t) ? mattersFor(t) : mattersForTold(t);
   // What they cannot eat matters for a dish as well: "suggest a cake", not "how much sugar is in a banana".
-  if (!own.includes("food") && (ORDER.test(t) || WISH.test(t) || /\b(?:should|can|could) (?:i|we)\b/i.test(t)) && speaksOf(t, "food")) own.push("food");
+  if (!own.includes("food") && (ORDER.test(t) || WISH.test(t) || /\b(?:should|can|could) (?:i|we)\b|\b(?:bring|serve)\b/i.test(t)) && speaksOf(t, "food")) own.push("food");
   if (LOOKS_UP.test(t)) return own.filter((x) => WHO_THEY_ARE.has(x));
   const last = before.slice(-2).flatMap((said) => topicsOf(said)), on = last.length > 0 && readsOnFrom(text, before);
   return [...new Set([...own, ...last.filter((topic) => on || speaksOf(t, topic))])];
@@ -262,7 +266,9 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   const t = request(o.searching ? inTheirWords(text, o.name) : text), question = QUESTION.test(t), order = ORDER.test(t);
   const told = question || order ? [] : mattersForTold(t), past = o.searching || !told.length && REFERS.test(t) || (question || order || WISH.test(t)) && THEIR_OWN.test(t);
   if (asksAboutThem(t)) return { text: t, terms: [], past: false, mine: true, yours: false, question, order, minds: false, topics: [...TOPICS], all: true };
-  const mine = question && ABOUT_ME.test(t) && !GENERAL.test(t);
+  const mine = question && ABOUT_ME.test(t) && !GENERAL.test(t), particular = !mine && /^(?:who|what|when|where|which|how)/i.test(t) && !HOW_TO.test(t) && PARTICULAR.test(t) && !A_YEAR.test(t);
+  // "How much do I send home", "what time is the closing": a fact is wanted, and the small words may be all there is to say.
+  const fact = (mine || particular) && (LOOKS_UP.test(t) || WANTS_DAY.test(t) || WANTS_NUMBER.test(t)) && !STANDS_ALONE.test(t);
   if (!past && !/\b(?:my|our)\b/i.test(t) && ON_THE_SPOT.test(t)) return undefined;
   let span = past || mine ? pastSpan(t, o.now, o.zone ?? "UTC", past || /\b(?:was|were|did|had)\b/i.test(t)) : undefined;
   if (span && !o.zone) span = { from: span.from - DAY / 2, to: Math.min(o.now, span.to + DAY / 2) }; // their day may begin up to half a day off
@@ -272,7 +278,7 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
     return {
       key: keyOf(w), weak: w.weak, own: theirs?.how ?? (name ? 1 : 0), weight: (w.weak ? WEAK : w.name ? 1.2 : 1) * share,
       ways: new Map<string, number>([...(w.weak || w.number ? [] : [...near(w.stem)].map((n) => [n, NEAR] as const)), [keyOf(w), 1]]),
-      ...(name || theirs?.how === 2 && SOMEBODY.has(w.stem) ? { who: true as const } : {}), ...(theirs?.how === 1 && !name && theirs.beside.length ? { beside: theirs.beside } : {}),
+      ...(name || theirs && SOMEBODY.has(w.stem) ? { who: true as const } : {}), ...(theirs?.how === 1 && !name && theirs.beside.length ? { beside: theirs.beside } : {}),
     };
   };
   const words = wordsOf(span ? t.replace(TIME_WORDS, " ") : t);
@@ -301,9 +307,9 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   const on = leans ? readAsk(before.at(-1)!, { now: o.now, zone: o.zone, before: before.slice(0, -1) }) : undefined;
   if (on?.days) { const other = daysNamed(t, o.now, on.days.zone); if (other.spans.length) return { ...on, days: { ...other, zone: on.days.zone } }; } // "and on Thursday?"
   const topics = past ? who : topicsOf(text, before);
-  if (!terms.some((x) => !x.weak) && !span && !topics.length && !past && !on && !days && !busy) return undefined;
+  if (!terms.some((x) => !x.weak) && !span && !topics.length && !past && !on && !days && !busy && !(fact && terms.length)) return undefined;
   const wants = !question ? undefined : WANTS_DAY.test(t) ? A_DAY : WANTS_NUMBER.test(t) ? A_NUMBER : undefined;
-  return { text: t, terms, past, mine, yours: YOURS.test(t), question, order, minds: isAbout(t) && !past && !LOOKS_UP.test(t), topics, ...(wants ? { wants } : {}), ...(wants && /\bshould (?:i|we)\b/i.test(t) ? { advice: true as const } : {}), ...(span ? { span } : {}), ...(days ? { days } : {}), ...(busy ? { busy } : {}), ...(on ? { on, points } : {}) };
+  return { text: t, terms, past, mine, ...(particular ? { particular: true as const } : {}), yours: YOURS.test(t), question, order, minds: isAbout(t) && !past && !LOOKS_UP.test(t), topics, ...(wants ? { wants } : {}), ...(wants && /\bshould (?:i|we)\b/i.test(t) ? { advice: true as const } : {}), ...(span ? { span } : {}), ...(days ? { days } : {}), ...(busy ? { busy } : {}), ...(on ? { on, points } : {}) };
 }
 
 // ---- finding it --------------------------------------------------------------------------------------------------------
@@ -392,11 +398,14 @@ export function search<T extends Talk>(ask: Ask, index: Index<T>, o: Limits): Fo
 
 const found0 = <T extends Talk>(talk: T): Found<T> => ({ talk, score: 0, by: new Set<string>(), answer: false });
 
-/** What must not be forgotten about somebody they name: "Leo has asthma" for "what does Leo need for the field trip". */
+const DREADS = /\b(?:scared|afraid|terrified|frightened) of\b|\b(?:hates?|can'?t stand)\b|\bkeep (?:that|this|it) in mind\b/i;
+/** What must not be forgotten about somebody they name: "Leo has asthma" for "what does Leo need for the field trip", and for "the kids" when he is one of them. */
 function aboutWhom<T extends Talk>(ask: Ask, index: Index<T>): Found<T>[] {
   const strong = ask.terms.filter((t) => !t.weak), named = index.count(strong.map((t) => nameKey(t.key)));
   const whom = strong.filter((t) => t.who || named.get(nameKey(t.key))).map((t) => t.key);
-  return whom.flatMap((key) => index.holding([key], 60).filter((t) => vital(t) && wordsOf(`${t.said}\n${t.lead?.said ?? ""}`).some((w) => w.stem === key))).sort((a, b) => b.at - a.at).slice(0, 2).map(found0);
+  const about = (key: string) => index.holding([key], 60).filter((t) => wordsOf(`${t.said}\n${t.lead?.said ?? ""}`).some((w) => w.stem === key));
+  const all = [...new Set([...whom, ...whom.filter((k) => SOMEBODY.has(k)).flatMap(about).flatMap((t) => namesIn(t.said, answers(t)))])].slice(0, 8);
+  return all.flatMap(about).filter((t) => vital(t) || DREADS.test(t.said)).sort((a, b) => Number(vital(b)) - Number(vital(a)) || b.at - a.at).filter((t, i, list) => list.indexOf(t) === i).slice(0, 2).map(found0);
 }
 
 /** What was said for these days, however it was put: "tomorrow at 9", "friday", "the 25th", "every wednesday". */
@@ -421,8 +430,8 @@ function matters<T extends Talk>(ask: Ask, index: Index<T>, most: number): Found
   return picked.map(found0);
 }
 
-/** How near in meaning an exchange has to be to come up for a question about their own things, beside a word in common for another one, and how many come up by that alone (measured, ADR-0387). */
-const ALIKE = 0.25, ALIKE_TOO = 0.35, ALIKE_MOST = 2;
+/** How near in meaning an exchange has to be to come up for a question about their own things, for one about something particular, beside a word in common for any other or without a telling one, and how many come up by that alone (measured, ADR-0387). */
+const ALIKE = 0.25, ALIKE_MAYBE = 0.3, ALIKE_TOO = 0.35, ALIKE_MOST = 2;
 /** The exchanges that share its words, its day or its meaning, the best first. */
 function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = false }: Limits): Found<T>[] {
   let strong = ask.terms.filter((t) => !t.weak);
@@ -463,11 +472,12 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   // "What do we feed the cat": they spoke of a kibble. Other questions and orders need a word of theirs besides: "who is playing
   // at the reception", "order new strings"; and for one about the world the meaning only settles which line comes first.
   const inSpan = (t: Talk) => !ask.span || t.at >= ask.span.from && t.at < ask.span.to;
-  const alike = ask.past || ask.mine && !HOW_TO.test(ask.text), near = new Map<string, number>(), stranger = strong.some((t) => t.who && known(t) === Infinity);
+  const near = new Map<string, number>(), stranger = strong.some((t) => t.who && known(t) === Infinity), surely = ask.past || ask.mine && !HOW_TO.test(ask.text);
+  const alike = surely || ask.particular === true && !stranger, least = !strong.length ? ALIKE_TOO : surely ? ALIKE : ALIKE_MAYBE;
   const besides = LIFE.test(ask.text) || !stranger && LOOKS_UP.test(ask.text) && strong.some((t) => t.own);
   if (alike || pool.size) for (const { id, near: n } of index.like(ask.text, 40)) {
     near.set(id, n);
-    const talk = alike && n >= ALIKE && !pool.has(id) && (wide || near.size <= 12) ? index.get(id) : undefined;
+    const talk = alike && n >= least && !pool.has(id) && (wide || near.size <= 12) ? index.get(id) : undefined;
     if (talk && inSpan(talk)) pool.set(id, talk);
   }
 
@@ -490,7 +500,7 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
     }
     const cover = whole ? Math.min(1, got / used) : 0, holds = ask.wants?.test(asked ? answer : talk.said) ?? false;
     const fits = wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover + Math.max(0, means) >= (exact ? 0.2 : 0.4) : ask.mine || own || holds ? hits >= 1 && got >= used * 0.3 : hits >= 2 && got >= whole * 0.55 || got >= whole * 0.75;
-    if (!fits && !((alike && means >= ALIKE || besides && hits > 0 && means >= ALIKE_TOO) && inSpan(talk) && (ask.past || !asked))) continue;
+    if (!fits && !((alike && means >= least || besides && hits > 0 && means >= ALIKE_TOO) && inSpan(talk) && (ask.past || !asked))) continue;
     const kind = asked && !ask.past ? 0.55 : 1, fresh = 1 + 0.2 * 2 ** (-(now - talk.at) / (30 * DAY));
     const words = cover + (light ? 0.5 * extra / light : 0), by = kind * fresh * (inSpan(talk) ? 1 : 0.4) * (holds ? 1.3 : 1), score = (words + Math.max(0, means)) * by;
     if (!wide && fits && !alike && words * by < 0.3) continue;
@@ -506,7 +516,7 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   const best = found[0]?.score ?? 0, nearest = Math.max(0, ...near.values()), kept: Found<T>[] = [], said = new Set<string>();
   for (const f of found) {
     if (kept.length >= max || (strong.length || !ask.span) && f.score < best * (wide ? 0.2 : alike || besides ? 0.4 : 0.6)) break;
-    if (f.alike && (near.get(f.talk.id)! < nearest * (wide ? 0.4 : 0.7) || !wide && kept.filter((k) => k.alike).length >= ALIKE_MOST)) continue;
+    if (f.alike && (near.get(f.talk.id)! < nearest * (wide ? 0.4 : 0.7) || !wide && kept.filter((k) => k.alike).length >= (surely ? ALIKE_MOST : 1))) continue;
     const text = same(f.talk);
     if (said.has(text)) continue;
     said.add(text);
