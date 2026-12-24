@@ -1,0 +1,190 @@
+// ADR-0402: one call to a paid Claude model, for a task that needs it. What it is sent is made for Claude (nothing it
+// would refuse, and the same beginning every time, so the cache makes it cheap); whatever goes wrong, the free models go on.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { CLAUDE_CAPS, CLAUDE_HELPERS, usdToMicro } from "../../src/config/paid.ts";
+import { createGate, type PaidAccount } from "../../src/models/paid/gate.ts";
+import { createLane, wireMessages, type LaneProblem, type PaidRequest } from "../../src/models/paid/lane.ts";
+import { createSpend, type SpendCaps } from "../../src/models/paid/spend.ts";
+import { createUsageTracker } from "../../src/models/usage.ts";
+import { createLogger } from "../../src/shared/logger.ts";
+import type { ChatMessage } from "../../src/models/types.ts";
+import { KEY, ORG, claudeWire, netError, type WireReply } from "./claude-wire.ts";
+
+const SONNET = CLAUDE_HELPERS.sonnet.id;
+const TOOLS = [{ name: "read_code", description: "Read a file.", inputSchema: { type: "object", properties: { path: { type: "string" } } } }];
+
+function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { caps?: Partial<SpendCaps>; free?: WireReply } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-lane-"));
+  const wire = claudeWire(script, o.free);
+  let at = Date.parse("2026-12-24T12:00:00Z");
+  const now = () => at;
+  const account: { now: PaidAccount | undefined } = { now: { key: KEY, organization: ORG } };
+  const logs: string[] = [];
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [KEY], stderr: { write: (s: string) => logs.push(s) } });
+  const spend = createSpend({ file: path.join(dir, "claude-spend.jsonl"), role: "pc", caps: { ...CLAUDE_CAPS, ...o.caps }, now });
+  spend.begin();
+  const problems: LaneProblem[] = [];
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger, now });
+  const gate = createGate({ account: () => account.now, spend, fetch: wire.fetch, now, onAlarm: () => { account.now = undefined; } });
+  const lane = createLane({ account: () => account.now, gate, usage, logger, now, onProblem: (p) => problems.push(p) });
+  const ask = (over: Partial<PaidRequest> = {}) => lane.ask({ helper: "sonnet", task: "t1", capUsd: 0.5, why: "checks", system: "You are IMPEX.", tools: TOOLS, messages: [{ role: "user", text: "Fix the tests." }], effort: "medium", sessionId: "s1", ...over });
+  return { dir, wire, spend, usage, lane, ask, problems, account, wait: (ms: number) => { at += ms; }, file: (n: string) => fs.readFileSync(path.join(dir, n), "utf8") };
+}
+
+test("paid lane: a reply comes back as any model's reply, with its real cost, and stands in the usage record", async () => {
+  const k = kit({ text: "looking", toolCalls: [{ id: "toolu_9", name: "read_code", input: { path: "a.ts" } }], usage: { input_tokens: 100, cache_creation_input_tokens: 2000, output_tokens: 300 } });
+  const r = (await k.ask())!;
+  assert.deepEqual([r.text, r.provider, r.model, r.stopReason, r.priceEstimated], ["looking", "anthropic", SONNET, "tool_use", false]);
+  assert.deepEqual(r.toolCalls, [{ id: "toolu_9", name: "read_code", input: { path: "a.ts" } }]);
+  assert.equal(r.costUsd, (100 * 2 + 2000 * 2.5 + 300 * 10) / 1e6);
+  assert.deepEqual(r.attempts.map((a) => [a.provider, a.outcome]), [["anthropic", "ok"]]);
+  assert.equal(k.usage.today().costUsd, r.costUsd);
+  assert.equal(k.usage.session("s1").calls, 1);
+  const sent = k.wire.paid[0]!.body!;
+  assert.deepEqual([sent.model, sent.max_tokens, sent.output_config], [SONNET, 16_000, { effort: "medium" }]);
+  assert.equal(r.native, undefined, "Claude's thinking is not kept: it would have to be paid again on every later call");
+});
+
+test("paid lane: what is sent is what Claude accepts, whatever the free models left behind", () => {
+  const messages: ChatMessage[] = [
+    { role: "assistant", text: "Hello" }, // a conversation has to begin with him
+    { role: "user", text: "Fix it" },
+    { role: "assistant", text: "   ", native: { provider: "groq", content: { odd: 1 } }, toolCalls: [{ id: "call:1/odd id", name: "read_code", input: { path: "a" } }, { id: "call:1/odd id2", name: "read_code", input: "not json" }] },
+    { role: "tool", text: "", toolCallId: "call:1/odd id" },
+    { role: "user", text: "a note from the program", internal: true },
+    { role: "tool", text: "result of a call nobody made", toolCallId: "ghost" },
+    { role: "assistant", text: "  " },
+    { role: "user", text: " " },
+    { role: "assistant", text: "Done?" },
+    { role: "user", text: "go on" },
+  ];
+  assert.deepEqual(wireMessages(messages), [
+    { role: "user", text: "Fix it" },
+    { role: "assistant", text: "", toolCalls: [{ id: "t1", name: "read_code", input: { path: "a" } }, { id: "t2", name: "read_code", input: {} }] },
+    { role: "tool", text: "(empty)", toolCallId: "t1" },
+    { role: "tool", text: "(no result)", toolCallId: "t2", isError: true },
+    { role: "user", text: "a note from the program" },
+    { role: "assistant", text: "Done?" },
+    { role: "user", text: "go on" },
+  ]);
+  assert.equal(wireMessages([{ role: "user", text: "a" }, { role: "assistant", text: "b" }]), undefined, "nothing is asked of Claude when the last word is a model's");
+  assert.equal(wireMessages([]), undefined);
+});
+
+test("paid lane: a later call of a task repeats the earlier one byte for byte, so its beginning is read from the cache", async () => {
+  const k = kit();
+  const first: ChatMessage[] = [{ role: "user", text: "Fix it" }, { role: "assistant", text: "", toolCalls: [{ id: "x", name: "read_code", input: { path: "a" } }] }, { role: "tool", text: "one", toolCallId: "x" }];
+  await k.ask({ messages: first });
+  await k.ask({ messages: [...first, { role: "assistant", text: "", toolCalls: [{ id: "x", name: "read_code", input: { path: "b" } }] }, { role: "tool", text: "two", toolCallId: "x" }] });
+  const [a, b] = k.wire.paid.map((s) => s.body!);
+  assert.deepEqual([b!.system, b!.tools], [a!.system, a!.tools]);
+  assert.ok(JSON.stringify(b!.messages).startsWith(JSON.stringify(a!.messages).slice(0, -1)));
+  assert.equal(new Set(JSON.stringify(b!.messages).match(/"t\d+"/g)).size, 2, "one name for one call, also when a model used the same name twice");
+});
+
+test("paid lane: nothing to ask, no key or switched off: no call, and nothing goes wrong", async () => {
+  const k = kit();
+  assert.equal(await k.ask({ messages: [{ role: "assistant", text: "hi" }] }), undefined);
+  k.account.now = undefined;
+  assert.equal(k.lane.open("sonnet", "t1"), false);
+  assert.equal(await k.ask(), undefined);
+  assert.equal(k.wire.sent.length, 0);
+});
+
+test("paid lane: his own stop ends the task; every other failure only means that the free models go on", async () => {
+  const stop = new AbortController();
+  const k = kit({ text: "ok", during: () => stop.abort() });
+  await assert.rejects(k.ask({ signal: stop.signal }), (e: { kind?: string }) => e.kind === "CANCELLED");
+  for (const r of [{ throws: netError("ECONNRESET") }, { cut: "at once" as const }, { cut: "error event" as const }, { error: { status: 500, type: "api_error" } }, { error: { status: 400, type: "invalid_request_error" } }]) assert.equal(await kit(r).ask(), undefined, JSON.stringify(r));
+});
+
+const MIN = 60_000;
+test("paid lane: out of credit, his own limit at Claude, busy: not asked again for a while, and he is told what is his to do", async () => {
+  const cases: Array<[WireReply, number, LaneProblem[]]> = [
+    [{ error: { status: 400, type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, 6 * 60 * MIN, ["credit"]],
+    [{ error: { status: 402, type: "billing_error" } }, 6 * 60 * MIN, ["credit"]],
+    [{ error: { status: 400, type: "invalid_request_error", message: "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01." } }, 24 * 60 * MIN, ["console-limit"]],
+    [{ error: { status: 429, type: "rate_limit_error", code: "enforced_spend_limit_reached" } }, 24 * 60 * MIN, ["console-limit"]],
+    [{ error: { status: 429, type: "rate_limit_error", headers: { "retry-after": "300" } } }, 5 * MIN, []],
+    [{ error: { status: 429, type: "rate_limit_error" } }, MIN, []],
+    [{ error: { status: 529, type: "overloaded_error" } }, 2 * MIN, []],
+    [{ throws: netError("ENOTFOUND") }, 2 * MIN, []],
+  ];
+  for (const [r, ms, problems] of cases) {
+    const k = kit([r, { text: "ok" }]);
+    assert.equal(await k.ask(), undefined);
+    assert.deepEqual(k.problems, problems, JSON.stringify(r));
+    const sent = k.wire.sent.length;
+    k.wait(ms - 1000);
+    assert.deepEqual([k.lane.open("sonnet", "t2"), k.lane.open("opus", "t2")], [false, false]);
+    assert.equal(await k.ask({ task: "t2" }), undefined);
+    assert.equal(k.wire.sent.length, sent, "nothing is sent meanwhile");
+    k.wait(2000);
+    assert.equal(k.lane.open("sonnet", "t2"), true);
+    assert.equal((await k.ask({ task: "t2" }))?.text, "ok");
+  }
+});
+
+test("paid lane: a request Claude does not accept, or declines, is not paid for a second time in that task", async () => {
+  for (const r of [{ error: { status: 400, type: "invalid_request_error", message: "messages: something is wrong" } }, { error: { status: 413, type: "request_too_large" } }, { text: "", stop: "refusal" }]) {
+    const k = kit([r, { text: "ok" }]);
+    assert.equal(await k.ask(), undefined, "a declined request is the free models' again");
+    assert.equal(k.lane.open("sonnet", "t1"), false);
+    assert.equal(k.lane.open("sonnet", "t2"), true, "another task may ask");
+    assert.equal((await k.ask({ task: "t2" }))?.text, "ok");
+    assert.deepEqual(k.problems, []);
+  }
+});
+
+test("paid lane: a model this organization does not have is left out, the other one still helps", async () => {
+  const k = kit([{ error: { status: 404, type: "not_found_error" } }, { text: "ok" }]);
+  assert.equal(await k.ask({ helper: "opus" }), undefined);
+  assert.deepEqual([k.lane.open("opus", "t2"), k.lane.open("sonnet", "t1")], [false, true]);
+  assert.equal((await k.ask())?.text, "ok");
+});
+
+test("paid lane: a used-up task, day or lifetime share says no without sending, and only the lifetime one is told", async () => {
+  const day = 86_400_000;
+  const task = kit();
+  assert.equal(await task.ask({ capUsd: 0.001 }), undefined);
+  assert.deepEqual([task.lane.open("sonnet", "t1"), task.lane.open("sonnet", "t2"), task.lane.open("opus", "t1"), task.problems], [false, true, true, []]);
+  const today = kit({ text: "ok" }, { caps: { day: 1000 } });
+  assert.equal(await today.ask(), undefined);
+  assert.deepEqual([today.lane.open("sonnet", "t2"), today.problems], [false, []]);
+  today.wait(day);
+  assert.equal(today.lane.open("sonnet", "t2"), true);
+  const all = kit({ text: "ok" }, { caps: { share: { pc: 1000, server: 1000 } } });
+  assert.equal(await all.ask(), undefined);
+  assert.deepEqual([all.lane.open("sonnet", "t2"), all.problems], [false, ["lifetime"]]);
+  all.wait(30 * day);
+  await all.ask();
+  for (const k of [task, today, all]) assert.equal(k.wire.paid.length, 0);
+});
+
+test("paid lane: a count that cannot be read stops the help and is told", async () => {
+  const k = kit();
+  fs.writeFileSync(path.join(k.dir, "claude-spend.jsonl"), "");
+  assert.equal(await k.ask(), undefined);
+  assert.deepEqual([k.wire.paid.length, k.problems], [0, ["count"]]);
+});
+
+test("paid lane: neither the log nor the usage record holds the key, the request or the reply", async () => {
+  const k = kit([{ text: "a secret answer" }, { error: { status: 400, type: "invalid_request_error", message: "messages.0: a secret request" } }]);
+  await k.ask({ messages: [{ role: "user", text: "a secret request" }] });
+  await k.ask({ messages: [{ role: "user", text: "a secret request" }] });
+  const all = k.file("log.jsonl") + k.file("usage.jsonl") + k.file("claude-spend.jsonl");
+  assert.match(all, /paid_call/);
+  assert.ok(!all.includes("secret") && !all.includes(KEY), all);
+});
+
+test("paid lane: what one task may spend comes from the caller, in dollars", async () => {
+  const k = kit({ text: "ok", usage: { input_tokens: 0, output_tokens: 12_000 } }); // $0.12 a call
+  for (let i = 0; i < 6; i++) await k.ask({ capUsd: 0.5 });
+  assert.deepEqual([k.wire.paid.length, k.spend.state().total], [4, usdToMicro(0.48)], "a fifth would most likely pass $0.50");
+  await k.ask({ task: "t2", capUsd: 0.02 });
+  assert.equal(k.wire.paid.length, 4, "not even one usual call fits into $0.02");
+});

@@ -33,3 +33,52 @@ export function paidRefusal(tool: string, service: PaidService): string {
   return `${tool} bills ${service} per use (${WHAT[service]}), and IMPEX spends nothing, so it did not run and nothing was charged. ` +
     "Do not retry it; use a free tool or model instead.";
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The owner's one exception to $0 (2026-12-23, ADR-0401): Claude Opus 5.6 and Claude Sonnet 5.6, on his organization's
+// own API key, for coding and very hard work only, and never $100 in total, ever. Everything that bounds the money is in
+// this file, which IMPEX's own tools may not change (`SAFETY_CODE` in tools/builtin/protected.ts). No setting raises it.
+
+/** Money here is counted in whole millionths of a dollar, so that no rounding can hide a cent. */
+export const usdToMicro = (usd: number): number => Math.round(usd * 1_000_000);
+export const microToUsd = (micro: number): number => micro / 1_000_000;
+
+export type ClaudeHelper = "sonnet" | "opus";
+
+interface ClaudeModel {
+  id: string;
+  name: string;
+  /** USD per million tokens (platform.claude.com/docs/en/about-claude/pricing): fresh input, a 5-minute cache write, a cache read, output. */
+  price: { input: number; cacheWrite: number; cacheRead: number; output: number };
+}
+
+/** The two models he named, and no other. */
+export const CLAUDE_HELPERS: Readonly<Record<ClaudeHelper, ClaudeModel>> = {
+  sonnet: { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", price: { input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 } },
+  opus: { id: "claude-opus-5-6", name: "Claude Opus 5.6", price: { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 } },
+};
+export const CLAUDE_PRICES_CHECKED = "2026-12-23";
+/** Prices nobody has looked at for half a year (or a clock that is far off) count double: more is written down, never less. */
+export function claudePriceFactor(nowMs: number): number {
+  const age = nowMs - Date.parse(CLAUDE_PRICES_CHECKED);
+  return age >= -86_400_000 && age <= 180 * 86_400_000 ? 1 : 2;
+}
+/** The longest reply a call may ask for, thinking included. A smaller cap saves nothing: a reply cut off is paid and useless. */
+export const CLAUDE_MAX_REPLY = 16_000;
+
+/** Which share a machine spends from: the PC that reaches a server (it has a sync host), or the other one. */
+export type SpendRole = "pc" | "server";
+
+/**
+ * The limits, in millionths of a dollar. Each machine has a share of its own, so the total holds even while the PC and the
+ * server cannot reach each other; two machines that both took the bigger share would still stay under $100. What is left
+ * to $100 is room for what no program can count (another program using the key, a change of prices on the day itself).
+ */
+export const CLAUDE_CAPS = {
+  share: { pc: usdToMicro(49), server: usdToMicro(40) } as Readonly<Record<SpendRole, number>>,
+  total: usdToMicro(89),
+  /** What one machine may spend in a day. */
+  day: usdToMicro(2),
+  /** The most a single call may cost at worst; a request that could cost more is not sent. */
+  call: usdToMicro(1.6),
+} as const;
