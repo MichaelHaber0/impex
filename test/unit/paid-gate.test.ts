@@ -379,7 +379,8 @@ test("paid gate: a call that cost more than its worst case is written down as it
 
 test("paid gate: the task's limit looks at what a call will likely cost, which the cache makes small from the second call on", async () => {
   const text = "The quick brown fox jumps over the lazy dog. ".repeat(2000); // 90,000 characters, about 30,000 tokens
-  const k = kit({ text: "ok", usage: { input_tokens: 10, cache_creation_input_tokens: 30_000, output_tokens: 1000 } });
+  let clock = AT;
+  const k = kit({ text: "ok", usage: { input_tokens: 10, cache_creation_input_tokens: 30_000, output_tokens: 1000 } }, { gate: { now: () => clock } });
   await k.complete({ messages: [{ role: "user", text }] });
   assert.ok(k.call.likely! > $(0.08) && k.call.likely! < $(0.15), String(k.call.likely));
   const more: ChatMessage[] = [{ role: "user", text }, { role: "assistant", text: "ok" }, { role: "user", text: "next" }];
@@ -388,6 +389,12 @@ test("paid gate: the task's limit looks at what a call will likely cost, which t
   const other: PaidCall = { ...k.call, task: "t2" };
   await k.complete({ messages: more }, other);
   assert.ok(other.likely! > $(0.08), "another task has nothing in the cache yet");
+  clock += 5 * 60_000;
+  await k.complete({ messages: more });
+  assert.ok(k.call.likely! > $(0.08), "after five minutes Claude has forgotten the prompt");
+  const half = text.slice(0, text.length * 0.8);
+  await k.complete({ messages: [{ role: "user", text: half }] });
+  assert.ok(k.call.likely! > $(0.08), `a shorter prompt is a new one, not the old one read again: ${k.call.likely}`);
 });
 
 test("paid gate: neither an error nor the count ever holds the key or words of the task", async () => {

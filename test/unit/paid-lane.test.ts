@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { CLAUDE_CAPS, CLAUDE_HELPERS, usdToMicro } from "../../src/config/paid.ts";
 import { createGate, type PaidAccount } from "../../src/models/paid/gate.ts";
-import { createLane, wireMessages, type LaneProblem, type PaidRequest } from "../../src/models/paid/lane.ts";
+import { createLane, wireMessages, type LaneClosed, type LaneProblem, type PaidRequest } from "../../src/models/paid/lane.ts";
 import { createSpend, type SpendCaps } from "../../src/models/paid/spend.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
@@ -90,7 +90,7 @@ test("paid lane: nothing to ask, no key or switched off: no call, and nothing go
   const k = kit();
   assert.equal(await k.ask({ messages: [{ role: "assistant", text: "hi" }] }), undefined);
   k.account.now = undefined;
-  assert.equal(k.lane.open("sonnet", "t1"), false);
+  assert.equal(k.lane.closed("sonnet", "t1"), "off");
   assert.equal(await k.ask(), undefined);
   assert.equal(k.wire.sent.length, 0);
 });
@@ -104,27 +104,27 @@ test("paid lane: his own stop ends the task; every other failure only means that
 
 const MIN = 60_000;
 test("paid lane: out of credit, his own limit at Claude, busy: not asked again for a while, and he is told what is his to do", async () => {
-  const cases: Array<[WireReply, number, LaneProblem[]]> = [
-    [{ error: { status: 400, type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, 6 * 60 * MIN, ["credit"]],
-    [{ error: { status: 402, type: "billing_error" } }, 6 * 60 * MIN, ["credit"]],
-    [{ error: { status: 400, type: "invalid_request_error", message: "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01." } }, 24 * 60 * MIN, ["console-limit"]],
-    [{ error: { status: 429, type: "rate_limit_error", code: "enforced_spend_limit_reached" } }, 24 * 60 * MIN, ["console-limit"]],
-    [{ error: { status: 429, type: "rate_limit_error", headers: { "retry-after": "300" } } }, 5 * MIN, []],
-    [{ error: { status: 429, type: "rate_limit_error" } }, MIN, []],
-    [{ error: { status: 529, type: "overloaded_error" } }, 2 * MIN, []],
-    [{ throws: netError("ENOTFOUND") }, 2 * MIN, []],
+  const cases: Array<[WireReply, number, LaneClosed, LaneProblem[]]> = [
+    [{ error: { status: 400, type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, 6 * 60 * MIN, "credit", ["credit"]],
+    [{ error: { status: 402, type: "billing_error" } }, 6 * 60 * MIN, "credit", ["credit"]],
+    [{ error: { status: 400, type: "invalid_request_error", message: "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01." } }, 24 * 60 * MIN, "console-limit", ["console-limit"]],
+    [{ error: { status: 429, type: "rate_limit_error", code: "enforced_spend_limit_reached" } }, 24 * 60 * MIN, "console-limit", ["console-limit"]],
+    [{ error: { status: 429, type: "rate_limit_error", headers: { "retry-after": "300" } } }, 5 * MIN, "busy", []],
+    [{ error: { status: 429, type: "rate_limit_error" } }, MIN, "busy", []],
+    [{ error: { status: 529, type: "overloaded_error" } }, 2 * MIN, "busy", []],
+    [{ throws: netError("ENOTFOUND") }, 2 * MIN, "busy", []],
   ];
-  for (const [r, ms, problems] of cases) {
+  for (const [r, ms, why, problems] of cases) {
     const k = kit([r, { text: "ok" }]);
     assert.equal(await k.ask(), undefined);
     assert.deepEqual(k.problems, problems, JSON.stringify(r));
     const sent = k.wire.sent.length;
     k.wait(ms - 1000);
-    assert.deepEqual([k.lane.open("sonnet", "t2"), k.lane.open("opus", "t2")], [false, false]);
+    assert.deepEqual([k.lane.closed("sonnet", "t2"), k.lane.closed("opus", "t2")], [why, why], JSON.stringify(r));
     assert.equal(await k.ask({ task: "t2" }), undefined);
     assert.equal(k.wire.sent.length, sent, "nothing is sent meanwhile");
     k.wait(2000);
-    assert.equal(k.lane.open("sonnet", "t2"), true);
+    assert.equal(k.lane.closed("sonnet", "t2"), undefined);
     assert.equal((await k.ask({ task: "t2" }))?.text, "ok");
   }
 });
@@ -133,8 +133,8 @@ test("paid lane: a request Claude does not accept, or declines, is not paid for 
   for (const r of [{ error: { status: 400, type: "invalid_request_error", message: "messages: something is wrong" } }, { error: { status: 413, type: "request_too_large" } }, { text: "", stop: "refusal" }]) {
     const k = kit([r, { text: "ok" }]);
     assert.equal(await k.ask(), undefined, "a declined request is the free models' again");
-    assert.equal(k.lane.open("sonnet", "t1"), false);
-    assert.equal(k.lane.open("sonnet", "t2"), true, "another task may ask");
+    assert.equal(k.lane.closed("sonnet", "t1"), "declined");
+    assert.equal(k.lane.closed("sonnet", "t2"), undefined, "another task may ask");
     assert.equal((await k.ask({ task: "t2" }))?.text, "ok");
     assert.deepEqual(k.problems, []);
   }
@@ -143,7 +143,7 @@ test("paid lane: a request Claude does not accept, or declines, is not paid for 
 test("paid lane: a model this organization does not have is left out, the other one still helps", async () => {
   const k = kit([{ error: { status: 404, type: "not_found_error" } }, { text: "ok" }]);
   assert.equal(await k.ask({ helper: "opus" }), undefined);
-  assert.deepEqual([k.lane.open("opus", "t2"), k.lane.open("sonnet", "t1")], [false, true]);
+  assert.deepEqual([k.lane.closed("opus", "t2"), k.lane.closed("sonnet", "t1")], ["model", undefined]);
   assert.equal((await k.ask())?.text, "ok");
 });
 
@@ -151,15 +151,15 @@ test("paid lane: a used-up task, day or lifetime share says no without sending, 
   const day = 86_400_000;
   const task = kit();
   assert.equal(await task.ask({ capUsd: 0.001 }), undefined);
-  assert.deepEqual([task.lane.open("sonnet", "t1"), task.lane.open("sonnet", "t2"), task.lane.open("opus", "t1"), task.problems], [false, true, true, []]);
+  assert.deepEqual([task.lane.closed("sonnet", "t1"), task.lane.closed("sonnet", "t2"), task.lane.closed("opus", "t1"), task.problems], ["task", undefined, undefined, []]);
   const today = kit({ text: "ok" }, { caps: { day: 1000 } });
   assert.equal(await today.ask(), undefined);
-  assert.deepEqual([today.lane.open("sonnet", "t2"), today.problems], [false, []]);
+  assert.deepEqual([today.lane.closed("sonnet", "t2"), today.problems], ["day", []]);
   today.wait(day);
-  assert.equal(today.lane.open("sonnet", "t2"), true);
+  assert.equal(today.lane.closed("sonnet", "t2"), undefined);
   const all = kit({ text: "ok" }, { caps: { share: { pc: 1000, server: 1000 } } });
   assert.equal(await all.ask(), undefined);
-  assert.deepEqual([all.lane.open("sonnet", "t2"), all.problems], [false, ["lifetime"]]);
+  assert.deepEqual([all.lane.closed("sonnet", "t2"), all.problems], ["lifetime", ["lifetime"]]);
   all.wait(30 * day);
   await all.ask();
   for (const k of [task, today, all]) assert.equal(k.wire.paid.length, 0);
@@ -169,7 +169,7 @@ test("paid lane: a count that cannot be read stops the help and is told", async 
   const k = kit();
   fs.writeFileSync(path.join(k.dir, "claude-spend.jsonl"), "");
   assert.equal(await k.ask(), undefined);
-  assert.deepEqual([k.wire.paid.length, k.problems], [0, ["count"]]);
+  assert.deepEqual([k.wire.paid.length, k.lane.closed("opus", "t9"), k.problems], [0, "count", ["count"]]);
 });
 
 test("paid lane: neither the log nor the usage record holds the key, the request or the reply", async () => {

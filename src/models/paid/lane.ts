@@ -14,6 +14,9 @@ import type { Gate, PaidAccount, PaidCall } from "./gate.ts";
 /** What only Michael can change: no credit left, the limit he set at Claude, the lifetime share used up, the count unreadable. */
 export type LaneProblem = "credit" | "console-limit" | "lifetime" | "count";
 
+/** Why a model may not be asked now. "busy": Claude is, or it cannot be reached. "model": this key does not have it. "declined": it did not take this task's request. */
+export type LaneClosed = LaneProblem | "off" | "day" | "task" | "busy" | "model" | "declined";
+
 export interface PaidRequest {
   helper: ClaudeHelper;
   /** What the call is counted under, and what may be spent under that name on this model (USD). */
@@ -30,8 +33,8 @@ export interface PaidRequest {
 }
 
 export interface PaidLane {
-  /** Whether this model may be asked for this task now, as far as is known without asking. */
-  open(helper: ClaudeHelper, task: string): boolean;
+  /** Why this model may not be asked for this task now, as far as is known without asking; undefined when it may. */
+  closed(helper: ClaudeHelper, task: string): LaneClosed | undefined;
   /** One reply, or undefined when there is none and the free models go on. Throws only when Michael stopped the task. */
   ask(r: PaidRequest): Promise<ModelResponse | undefined>;
 }
@@ -91,50 +94,57 @@ export function wireMessages(messages: readonly ChatMessage[]): ChatMessage[] | 
 
 export function createLane(o: LaneOptions): PaidLane {
   const now = o.now ?? Date.now;
-  /** Until when a model (by id) or both ("*") are left alone. */
-  const rest = new Map<string, number>();
-  /** Tasks that get nothing more from a model: their limit is used up, or it does not take or answer their request. */
-  const closed = new Set<string>();
+  /** Until when a model, or both ("*"), are left alone, and why. */
+  const rest = new Map<ClaudeHelper | "*", { until: number; why: LaneClosed }>();
+  /** Tasks that get nothing more from a model, and why. */
+  const over = new Map<string, LaneClosed>();
   const told = new Set<LaneProblem>();
   const slot = (helper: ClaudeHelper, task: string) => `${helper} ${task}`;
-  const close = (r: PaidRequest) => {
-    if (closed.size > 5_000) closed.clear();
-    closed.add(slot(r.helper, r.task));
+  const close = (r: PaidRequest, why: LaneClosed) => {
+    if (over.size > 5_000) over.clear();
+    over.set(slot(r.helper, r.task), why);
   };
-  const hold = (ms: number, model = "*") => void rest.set(model, now() + ms);
+  const hold = (ms: number, why: LaneClosed, who: ClaudeHelper | "*" = "*") => void rest.set(who, { until: now() + ms, why });
   const tell = (p: LaneProblem) => {
     if (told.has(p)) return;
     told.add(p);
     o.onProblem?.(p);
   };
-  const open = (helper: ClaudeHelper, task: string) =>
-    o.account() !== undefined && !closed.has(slot(helper, task)) && [CLAUDE_HELPERS[helper].id, "*"].every((k) => now() >= (rest.get(k) ?? 0));
+  const closed = (helper: ClaudeHelper, task: string): LaneClosed | undefined => {
+    if (!o.account()) return "off";
+    for (const who of ["*", helper] as const) {
+      const r = rest.get(who);
+      if (r && now() < r.until) return r.why;
+    }
+    return over.get(slot(helper, task));
+  };
 
   /** The gate did not let the call out: nothing was sent. */
   const heldBack = (r: PaidRequest, why: NonNullable<PaidCall["refused"]>): void => {
-    if (why === "task" || why === "amount" || why === "shape") close(r);
-    else if (why === "day") hold(new Date(now()).setHours(24, 0, 0, 0) - now());
-    else if (why === "lifetime") { hold(24 * HOUR); tell("lifetime"); }
-    else if (why === "unreadable") { hold(10 * MINUTE); tell("count"); }
-    else if (why === "peer" || why === "offline") hold(2 * MINUTE);
+    if (why === "task") close(r, "task");
+    else if (why === "amount" || why === "shape") close(r, "declined");
+    else if (why === "day") hold(new Date(now()).setHours(24, 0, 0, 0) - now(), "day");
+    else if (why === "lifetime") { hold(24 * HOUR, "lifetime"); tell("lifetime"); }
+    else if (why === "unreadable") { hold(10 * MINUTE, "count"); tell("count"); }
+    else if (why === "peer" || why === "offline") hold(2 * MINUTE, "busy");
     // "off", "organization" and "key": there is no account any more, so nothing is asked.
   };
 
   /** Claude answered with an error, or no answer came. */
   const failed = (r: PaidRequest, e: ModelError, code: unknown): void => {
-    if (e.kind === "BILLING") { hold(6 * HOUR); tell("credit"); }
-    else if (code === "enforced_spend_limit_reached" || (e.kind === "BAD_REQUEST" && /\bAPI usage limits\b/i.test(e.message))) { hold(24 * HOUR); tell("console-limit"); }
-    else if (e.kind === "BAD_REQUEST" || e.kind === "TOO_LARGE" || e.kind === "BAD_OUTPUT") close(r);
-    else if (e.kind === "CONFIG") hold(24 * HOUR, CLAUDE_HELPERS[r.helper].id); // this key has no such model
-    else if (e.kind === "RATE_LIMIT") hold(Math.min(e.retryAfterMs ?? MINUTE, HOUR));
-    else hold(2 * MINUTE);
+    if (e.kind === "BILLING") { hold(6 * HOUR, "credit"); tell("credit"); }
+    else if (code === "enforced_spend_limit_reached" || (e.kind === "BAD_REQUEST" && /\bAPI usage limits\b/i.test(e.message))) { hold(24 * HOUR, "console-limit"); tell("console-limit"); }
+    else if (e.kind === "BAD_REQUEST" || e.kind === "TOO_LARGE" || e.kind === "BAD_OUTPUT") close(r, "declined");
+    else if (e.kind === "CONFIG") hold(24 * HOUR, "model", r.helper);
+    else if (e.kind === "RATE_LIMIT") hold(Math.min(e.retryAfterMs ?? MINUTE, HOUR), "busy");
+    else hold(2 * MINUTE, "busy");
   };
 
   return {
-    open,
+    closed,
 
     async ask(r) {
-      const messages = open(r.helper, r.task) ? wireMessages(r.messages) : undefined;
+      const messages = closed(r.helper, r.task) ? undefined : wireMessages(r.messages);
       if (!messages) return undefined;
       const { id } = CLAUDE_HELPERS[r.helper];
       const model = findModel("anthropic", id)!;
@@ -164,7 +174,7 @@ export function createLane(o: LaneOptions): PaidLane {
       };
       try { o.usage.record(response, r.sessionId); } catch { /* the spending count is what holds; this record is for the reports */ }
       o.logger.info("paid_call", { task: r.task, model: id, why: r.why, costUsd: response.costUsd, stop: res.stopReason, latencyMs });
-      if (res.stopReason === "refusal" || (!res.text.trim() && !res.toolCalls?.length)) { close(r); return undefined; }
+      if (res.stopReason === "refusal" || (!res.text.trim() && !res.toolCalls?.length)) { close(r, "declined"); return undefined; }
       return response;
     },
   };
