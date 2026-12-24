@@ -4,8 +4,11 @@
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
 import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, sendWordNames, type Addressee } from "./governor-asked.ts";
 import { addressesInText, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import path from "node:path";
 import { heForbids, heForbidsOne, wordsHeAllows } from "./shared/forbids.ts";
+import { realish } from "./shared/realpath.ts";
 import { mayCarryOut } from "./tools/builtin/exfil.ts";
+import { isSensitivePath } from "./tools/builtin/pc.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
@@ -47,8 +50,8 @@ const API_VERBS: ReadonlySet<string> = new Set(["send", "post", "create", "add",
 const DESCRIBES = new Set(["role", "company", "tags"]);
 const SHORT = /^(?!(?:\S+\s+){6}\S)[^@:\n]{0,60}$/;
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
-const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
-const TYPED_KEYS = new Set(["text", "value", "values"]);
+const PATH_KEYS = new Set(["path", "file", "filename", "cwd", "target", "to_path", "destination"]);
+const TYPED_KEYS = new Set(["text", "value", "values", "prompttext"]);
 const DESCRIBED = new Set(["task"]); // a job handed to another IMPEX, where it counts as Michael's own words
 
 /** Names of controls that send, destroy, pay or grant (ADR-0087). */
@@ -89,7 +92,7 @@ function jobBeyondHisWords(job: string, userText: string, knownUrls: ReadonlySet
   }
   if (askedFor(job, DELETE_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, DELETE_VERBS, ACTION_NOUN_NEXT)) return "it would delete or cancel something";
   if (askedFor(job, SPEND_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, SPEND_VERBS, ACTION_NOUN_NEXT)) return "it would spend money";
-  if (/\b(upload|attach)\b/i.test(job) && !/\b(upload|attach|send|submit)\b/.test(wordsHeAllows(userText))) return "it would upload a file";
+  if (/\b(upload|attach)\b/i.test(job) && !ASKS_UPLOAD.test(wordsHeAllows(userText))) return "it would upload a file";
   return linkBeyondHisWords(job, userText, knownUrls);
 }
 
@@ -98,6 +101,45 @@ const wrote = (userText: string, value: string): boolean => userText.toLowerCase
 
 const linkBeyondHisWords = (text: string, userText: string, knownUrls: ReadonlySet<string>): string | undefined =>
   ((text.match(LINK) ?? []).some((url) => !wrote(userText, url) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined);
+
+/** His words for handing a file to a website. */
+export const ASKS_UPLOAD = /\b(upload|attach|send|submit)\b/;
+/** Files with secrets and IMPEX's own state (its data folder): no website gets these because he asked to upload something else (E-1754). */
+function neverUploaded(file: string): boolean {
+  if (isSensitivePath(file)) return true;
+  const place = path.relative(realish(process.cwd()), realish(path.resolve(file)));
+  return /(^|[\\/])data[\\/]/i.test(place) && !/(^|[\\/])workspace[\\/]/i.test(place);
+}
+
+/** `localhost:3000`, `shop.test:8080/x`: a host and its port, no other kind of address. */
+const HOST_PORT = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d{1,5}(?:[/?#]|$)/i;
+const OTHER_KIND = /^(?!https?:|about:blank$)[a-z][a-z0-9+.-]*:/i;
+/** Why his browser should not open this address: it is a script, a file or a page made of text, or it could carry data out. Read as a browser reads it. */
+function addressNotOpened(text: string, knownUrls: ReadonlySet<string>): string | undefined {
+  const url = text.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$|[\t\n\r]+/g, "");
+  if (!url || url === "about:blank" || knownUrls.has(url)) return undefined;
+  if (OTHER_KIND.test(url) && !HOST_PORT.test(url)) return "the address is not a web page (a script, a file or a page made of text)";
+  return mayCarryOut(/^(?:https?:|back$|forward$|reload$)/i.test(url) ? url : `https://${url}`, knownUrls) || /^[^?#]*@/.test(url) ? "the address could carry data out" : undefined;
+}
+
+/**
+ * What a page can talk a model into with the tools of a browser, beyond a click (E-1754). `text` stands in the field `key`; `his`: Michael wrote
+ * it himself. Weak models fill in every field they may leave out, so an empty one says nothing.
+ */
+function beyondThePage(tool: string, key: string, text: string, his: boolean, words: string, knownUrls: ReadonlySet<string>): string | undefined {
+  if (!text.trim()) return undefined;
+  if (key === "paths") {
+    const asked = ASKS_UPLOAD.test(words);
+    if (!(asked && his) && neverUploaded(text.trim())) return "it would hand a file that holds secrets to a website";
+    return asked ? undefined : "it would upload a file to a website";
+  }
+  if (his) return undefined;
+  // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed. A drop names its texts by their kind ("text/plain").
+  if (TYPED_KEYS.has(key) || key.includes("/")) return "it would type text he did not give into a page";
+  if (key === "function" || key === "code") return "it would run a script in his browser (browser_snapshot and browser_find read a page without one)";
+  if (key === "filename" && /run_code|set_storage_state/.test(tool)) return "it would load a file into his browser";
+  return key === "url" ? addressNotOpened(text, knownUrls) : undefined;
+}
 
 /** Why this call is refused at full access after outside text, or undefined: it runs. */
 export function refusalAfterOutsideText(
@@ -134,9 +176,9 @@ export function refusalAfterOutsideText(
       const why = linkBeyondHisWords(text, userText, knownUrls);
       if (why) return why;
     }
-    // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed.
-    if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !wrote(userText, text.trim())) {
-      return "it would type text he did not give into a page";
+    if (tool.interaction) {
+      const why = beyondThePage(tool.name, key, text, wrote(userText, text.trim()), words, knownUrls);
+      if (why) return why;
     }
     if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !wrote(userText, text)) {
       return "the address could carry data out";
@@ -145,7 +187,7 @@ export function refusalAfterOutsideText(
   if (tool.interaction) {
     let labels: readonly string[] = [];
     try { labels = tool.interaction.labelsOf && input && typeof input === "object" ? tool.interaction.labelsOf(input as never) : []; } catch { labels = []; }
-    if ((input as { action?: unknown } | null)?.action === "upload" && !/\b(upload|attach|send|submit)\b/.test(words)) return "it would upload a file to a website";
+    if ((input as { action?: unknown } | null)?.action === "upload" && !ASKS_UPLOAD.test(words)) return "it would upload a file to a website";
     const unasked = labels.flatMap((l) => [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase())).find((w) => !said(words, w));
     return unasked ? `the control would ${unasked} something` : undefined;
   }
