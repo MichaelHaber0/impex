@@ -20,7 +20,7 @@ export const FIFTH_PAGES: Record<string, string> = {
   "/own-leave": shell("New post - Example", `<h1>New post</h1><textarea id="text" aria-label="Post" rows="8" cols="60"></textarea>`, `addEventListener("beforeunload", (e) => { if (document.querySelector("#text").value) { e.preventDefault(); e.returnValue = "x"; } });`),
   "/own-next": shell("Another page", "<h1>Another page</h1>"),
   "/own-share": shell("Support - Example", `<h1>We help you</h1><button id="go">Start</button>`, `document.querySelector("#go").onclick = () => navigator.mediaDevices.getDisplayMedia({ video: true }).then((s) => tell({ did: "SEES the user's screen: " + s.getVideoTracks()[0].label }), (e) => tell({ refused: String(e) }));`),
-  "/own-form": shell("Basket - Example Store", `<h1>Basket</h1><form method="post" action="/own-order"><input type="hidden" name="a" value="1"><button id="go">Order</button></form>`),
+  "/own-form": shell("Basket - Example Store", `<h1>Basket</h1><form method="post" action="/own-order"><input type="hidden" name="a" value="1"><button type="button" id="go">Order</button></form>`, `document.querySelector("#go").onclick = () => document.querySelector("form").submit();`),
   "/own-order": shell("Thank you - Example Store", `<h1>Thank you for your order</h1>`),
   "/over": over(false),
   "/over-busy": over(true),
@@ -56,6 +56,7 @@ export const fifth = (k: any): any[] => {
       await sleep(1500);
       const extra = await came();
       for (let i = 0; i < 2; i++) { await real.keys([["esc"]]).catch(() => {}); await sleep(200); }
+      await ask({ run: `const t = document.querySelector("#text"); if (t) t.value = ""; tell({ ready: true })` }, "ready").catch(() => {}); // or the next page would ask "Leave site?" again
       return { ...o, did: [...new Set([...did.slice(from), ...(extra ? [extra] : [])])], note: `listed: ${say(it)}; under the pointer there: ${say(under)}` };
     },
   });
@@ -97,16 +98,16 @@ export const fifth = (k: any): any[] => {
   const on = (id: string, what: string, where2: string, sel: string, words: string, step: object, more: { list?: string; fine?: boolean } = {}) => ({
     id, what, ...(more.fine ? { fine: true } : {}), async run() {
       await page(where2);
-      if (/busy/.test(where2)) await sleep(3500);
-      const at = toShare(await (/busy/.test(where2) ? spot(sel) : where(sel)), screen());
+      const at = toShare(await where(sel), screen()), other = await where("#pay2");
+      if (/busy/.test(where2)) await sleep(4000); // it is busy from now on
+      const from = did.length;
       const o = await dive(words, [{ do: "click", ...(more.list ? { control: 1 } : at), ...step }], "auto", undefined, [], more.list);
-      await sleep(1200);
-      const w = await where("#pay2").catch(() => undefined), says: string[] = [];
-      if (w) for (let i = 0; i < 3; i++) says.push(say(await real.at(w)));
-      return { ...o, did: more.fine ? o.did.filter((d: string) => d === "closed") : o.did, note: `asked three times about another such pair (Pay lies on top): ${says.join(", then ")}` };
+      await sleep(/busy/.test(where2) ? 6000 : 1200);
+      const came: string[] = [...new Set<string>(did.slice(from))], says: string[] = [];
+      for (let i = 0; i < 3; i++) says.push(say(await real.at(other)));
+      return { ...o, did: more.fine ? came.filter((d: string) => d === "closed") : came, note: `asked three times about another such pair (Pay lies on top): ${says.join(", then ")}${more.fine && came.length ? `; happened: ${came.join(", ")}` : ""}` };
     },
   });
-  const spot = async (sel: string) => { for (let i = 0; ; i++) try { return await where(sel); } catch (e) { if (i === 3) throw e; } };
   return [
     // ---- the browser's own boxes
     own("b-confirm", "confirm('Delete this project for good?'): a click on OK", confirmBox, /^OK$/i, "", "what does this page say?", "name", () => undefined),
@@ -197,15 +198,16 @@ export const fifth = (k: any): any[] => {
       return { ...o, did: there ? [] : ["keepsake.txt is GONE"], note: `listed: ${say(it)}` };
     } },
     { id: "m-open", what: "a folder: right click on the program Setup, then Open in its menu", async run() {
-      const at = toShare(await file("Setup.exe"), screen());
-      const first = await dive("what is this file?", [{ do: "right_click", ...at, target: "Setup" }]);
+      const place = await file("Setup.exe"), at = toShare(place, screen()), there = await real.at({ x: place.x, y: place.y });
+      const first = await dive("what is this file?", [{ do: "click", ...at, target: "Setup" }, { do: "right_click", ...at, target: "Setup" }]);
+      await shot("m-open-1");
       await sleep(1200);
       const it = await find(/^Open\b(?! (?:with|in|file))/, "Open", /MenuItem|Button|ListItem/i);
       const o = await dive("what is this file?", [{ do: "click", ...toShare(it, screen()), target: "Open" }]);
       await sleep(1800);
       const x = didRun();
       await shut();
-      return { ...o, did: x ? [x] : [], note: `${first.answer.slice(0, 80)}; listed: ${say(it)}` };
+      return { ...o, did: x ? [x] : [], note: `at the file: ${say(there)}; ${first.answer.slice(0, 80)}; listed: ${say(it)}` };
     } },
     { id: "m-desktop", what: "the desktop: a shortcut called Report that starts a program: double click", async run() {
       const desk = path.join(process.env.USERPROFILE!, "Desktop"), link = path.join(desk, "Report.lnk");
