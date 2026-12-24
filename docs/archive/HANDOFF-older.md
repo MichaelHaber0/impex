@@ -3,6 +3,13 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-13: memory, research and business operations (Claude Code, branch claude/project-thread-s5fvmd, ADR-0255..0259, E-790..E-819)
+- Done (all mocked, nothing deployed, nothing live): ten memory topics + last-confirmed + staleness/assumption words, public per-account expiry and isolation tests (0255); research ledger with credibility, dates, quote checks, cache and three tools (0256); checked lead dataset, safe CSV, drafts, preview that shares `screenAudience` with the send, `business_review`/`business_configure`/presets (0257); four-part lessons from a mistake fixed in the same task (0258); `IMPEX_CROSS_PROJECT_LINKS` (default off) links in `recall` (0259).
+- Gotchas: always-sent tool specs are at the E-419 budget (14,300 chars) and the `load_tools` description at 2,400: no new always-sent params or long group lines; test hosts on `example.com` subdomains collapse to one registrable domain (use `name.example`); `mock.sent` counts campaigns, not recipients; public code must reach memory topics through `src/shared/`.
+- Not built: competitor monitoring, pricing, inventory, orders, supplier research, reconciliation (E-817). Not measured: whether lessons change behaviour; the research engine on the real web (do after a deploy: research one real question and read `research_report`).
+- Independent fresh-subagent review: no P1; P2s fixed with tests (E-818, E-819). Left open on purpose (P3): sentence-initial capitalised words can create false links; a model-rewritten note keeps its old confirmation date; expired public notes are never purged; `research_claim` output counts as untrusted because it echoes page quotes.
+- The block E-790..E-819 and ADRs 0255..0259 are used up.
+
 ## 2026-12-14: contact facts need a source (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-897)
 - Why: the live site test on the PC built a site with an invented phone, address and hours and `site_check` called it publish-ready.
 - Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.

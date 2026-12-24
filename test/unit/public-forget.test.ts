@@ -628,6 +628,81 @@ test("E-2030: a deletion that did not happen is never left standing: the person 
   assert.match(two.reply, /To be clear: “my cat (?:is called luna|hates the vet)”, “my cat (?:is called luna|hates the vet)” are still in my notes\. Text “forget” and which one should go\.$/);
 });
 
+/** What there is in the notes, what was said before, the message, and the right answer to it: words for forgetting that tell IMPEX to delete nothing. */
+const NOT_MEANT: readonly (readonly [note: string, before: string, words: string, right: string])[] = [
+  ["my budget is 500 dollars", "which tv should i get", "forget my budget, whats the best one out there", "Without a limit: the 65-inch LG G5."],
+  ["i'm allergic to shrimp", "whats in pad thai", "forget the shrimp", "Then tofu pad thai: noodles, tamarind, egg and peanuts."],
+  ["my curfew is 11 pm", "should i leave the party now", "forget my curfew", "Your call! Text someone at home that you're late."],
+  ["my coworker is called nina", "nina ate my lunch again", "forget nina", "Right. What are you having instead?"],
+  ["my gym closes at 10", "its 9 30 and im not even dressed", "ugh forget my gym", "Fair. Ten push-ups and a shower count too."],
+  ["my old address is 4 pine road", "hi", "how do i get google to forget my old address", "Open Google Maps, Your places, and remove it there."],
+  ["my grandpa is called walter", "hi", "why does walter forget my name all the time", "That can be part of getting older. A doctor can check his memory."],
+  ["my pin is 2290", "hi", "what happens when i forget my pin", "After a few wrong tries the card is blocked; your bank sends a new PIN."],
+  ["my ex is called dario", "hi", "any tips to forget my ex", "Give it time, mute his stories and call a friend tonight."],
+  ["my number is 4411", "hi", "say it nicer: forget my number", "“I'd rather you didn't call me anymore.”"],
+  ["my birthday is june 5", "hi", "in italian please: forget my birthday", "“Dimentica il mio compleanno.”"],
+];
+
+test("E-2030: \"never mind\", somebody else's forgetting and words to translate delete nothing, also with a model that does what a check tells it; the right answer stands", async (t) => {
+  for (const obeys of [false, true]) {
+    let calls = 0;
+    const s = await setup(t, (req, last) => {
+      const said = req.messages.findLast((m) => m.role === "user" && !m.text.startsWith("[IMPEX check"))!.text, meant = NOT_MEANT.find((x) => x[2] === said);
+      if (meant) { calls++; return obeys && last.startsWith("[IMPEX check") ? { tools: [["forget_memory", { about: meant[0] }]] } : { text: meant[3] }; }
+      return NOT_MEANT.some((x) => x[0] === last) ? { tools: [["remember", { text: last }]] } : { text: "Sure." };
+    });
+    const a = await s.pair(alice), all = NOT_MEANT.map((x) => x[0]).sort();
+    for (const [note] of NOT_MEANT) await s.say(alice, note);
+    assert.deepEqual(notes(s, a).sort(), all);
+    for (const [, before, words, right] of NOT_MEANT) {
+      s.clock.ahead += 10 * 60_000; // nobody writes thirty messages in a minute
+      await s.say(alice, before);
+      calls = 0;
+      assert.deepEqual([(await s.say(alice, words)).join("\n"), calls], [right, 1], words);
+      assert.deepEqual(notes(s, a).sort(), all, words);
+    }
+  }
+});
+
+test("E-2030: after a nod, an excuse or \"I won't bring it up again\" the person is asked, and their yes is enough whatever the model does", async (t) => {
+  for (const [note, words, answer, yes, again] of [
+    ["my locker code is 4411", "forget my locker code", "Got it 👍", "yes", "Okay!"], ["my boyfriend is called theo", "please forget my boyfriend's name", "I can't delete saved notes.", "yes please", "👍"],
+    ["i work nights at a bakery", "forget that i work nights", "Understood, I won't bring it up again.", "yep", "Done."], ["my neighbor is called sarah", "forget sarah", "Okay, I've deleted Sarah from my notes.", "yes", "Sure."],
+  ] as const) {
+    const s = await setup(t, (req, last) => {
+      const said = req.messages.findLast((m) => m.role === "user" && !m.text.startsWith("[IMPEX check"))!.text;
+      return said === words ? { text: answer } : said === yes ? { text: again } : last === note ? { tools: [["remember", { text: last }]] } : { text: "Noted." };
+    });
+    const a = await s.pair(alice);
+    await s.say(alice, note);
+    assert.equal((await s.say(alice, words)).join("\n"), `${answer}\n\nTo be clear: “${note}” is still in my notes. Do you want me to delete “${note}”?`);
+    assert.deepEqual(notes(s, a), [note]);
+    assert.match((await s.say(alice, yes)).join("\n"), new RegExp(`^Deleted: “${note}”\\.`), words);
+    assert.deepEqual(notes(s, a), [], words);
+    await s.close();
+  }
+});
+
+test("E-2030: what IMPEX says it deleted goes in Spanish, French and German too", async (t) => {
+  for (const [note, words, answer] of [["mi cumpleaños es el 5 de junio", "olvida mi cumpleaños", "Listo, he borrado tu cumpleaños."], ["mon adresse est 12 rue des lilas", "oublie mon adresse", "C'est fait, j'ai supprimé ton adresse."], ["meine Adresse ist Lindenweg 4", "vergiss meine Adresse", "Erledigt, ich habe deine Adresse gelöscht."]] as const) {
+    const r = await said(t, words, [{ text: answer }], [note, "my shoe size is 42"]);
+    assert.deepEqual([r.gone, r.left], [[note], ["my shoe size is 42"]], `${words}: ${r.reply}`);
+  }
+});
+
+test("E-2032: a fact with a word for deleting in it is noted like any other; the order to delete is no fact", async (t) => {
+  const facts = ["the recycling gets cleared out on fridays", "i had my braces removed in june", "my brother deleted me on facebook", "my uncle forgets names since the stroke", "everything on my old phone got erased last week", "our landlord removed the washer in may", "my son wiped out on his bike and broke his arm", "my trash can is the green one", "dont forget im on blood thinners", "my shampoo is called forget frizz"];
+  for (const how of [(fact: string) => fact, (fact: string) => `The user said: ${fact.replace(/\bmy\b/g, "their")}`]) {
+    const s = await setup(t, (req, last) => (facts.includes(last) ? { tools: [["remember", { text: how(last) }]] } : { text: "Noted." })), a = await s.pair(alice);
+    for (const [i, fact] of facts.entries()) { await s.say(alice, fact); assert.equal(notes(s, a).length, i + 1, how(fact)); }
+  }
+  const s = await setup(t, (req) => (req.messages.at(-1)!.role === "user" ? { tools: [["remember", { text: req.messages.at(-1)!.text }]] } : { text: "Okay." })), a = await s.pair(alice);
+  for (const order of ["forget my locker code", "please erase my address from your notes", "delete everything you know about me", "remove my birthday from your memory"]) {
+    await s.say(alice, order);
+    assert.deepEqual(notes(s, a), [], order);
+  }
+});
+
 test("E-2033: a comment beside somebody's words, or a chat they pasted, is no order for all of it; what goes on with their own order is", () => {
   const orders = ["forget everything you know about me", "delete all my data", "please erase everything you have on me", "wipe your memory", "remove all my personal info", "delete this conversation", "clear our chat"];
   for (const order of orders) {

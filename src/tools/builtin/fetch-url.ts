@@ -5,8 +5,8 @@ import { fitting } from "../../shared/passages.ts";
 import { plainReadMayCarryOut } from "./exfil.ts";
 import { lookup } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
-import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
-import { Readable, pipeline, type Transform } from "node:stream";
+import { Agent as HttpsAgent, request as httpsRequest, type RequestOptions } from "node:https";
+import { Readable, pipeline, type Duplex, type Transform } from "node:stream";
 import { constants as zlib, createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 const input = z
@@ -79,6 +79,19 @@ export function egressProxy(env: NodeJS.ProcessEnv = process.env): string | unde
   return env.HTTPS_PROXY?.trim() || env.https_proxy?.trim() || undefined;
 }
 
+/**
+ * The way through the proxy. When that refuses a page, Node (24) says so and leaves the connection open with nobody
+ * listening: its end was an error that ended the whole process (E-2039). Here it is closed.
+ */
+class ThroughProxy extends HttpsAgent {
+  override createConnection(options: RequestOptions, done?: (err: Error | null, stream: Duplex) => void): Duplex | null | undefined {
+    return super.createConnection(options, (err, stream) => {
+      if (err) stream?.on("error", () => {}).destroy();
+      done?.(err, stream);
+    });
+  }
+}
+
 // Validate the addresses used by the socket, with no second resolution between validation and connection.
 export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string }, env: NodeJS.ProcessEnv = process.env, resolver: typeof lookup = lookup): Promise<Response> {
   if (!/^https?:$/.test(target.protocol) || target.username || target.password || isBlockedHost(target.hostname)) {
@@ -91,7 +104,7 @@ export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: s
   const request = target.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const req = request(target, {
-      ...(proxy ? { agent: new HttpsAgent({ proxyEnv: { HTTPS_PROXY: proxy } } as never) } : { agent: false, lookup: checkedLookupWith(resolver) }),
+      ...(proxy ? { agent: new ThroughProxy({ proxyEnv: { HTTPS_PROXY: proxy } } as never) } : { agent: false, lookup: checkedLookupWith(resolver) }),
       signal, method: init?.method, headers: {
         "user-agent": "IMPEX/0.1 (personal assistant)", "cache-control": "no-cache", "accept-encoding": ACCEPT_ENCODING,
         ...init?.headers, ...(init?.body !== undefined ? { "content-length": Buffer.byteLength(init.body) } : {}),

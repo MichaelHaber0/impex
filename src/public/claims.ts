@@ -51,8 +51,26 @@ const DELETED = "(?:deleted|erased|wiped|cleared|removed|forgotten)", ALL_THEIRS
 const ALL_GONE = `\\bI(?:['’]ve| have)? (?:just |now |also |already )*${DELETED} (?:${ALL_THEIRS}\\b|what you asked me to forget)|\\b${ALL_THEIRS}[^.!?\\n]{0,20}(?:is|are|was|has been|have been) (?:now |all |completely |already )*(?:${DELETED}|gone)\\b`;
 const EVERYTHING_GONE = new RegExp(`${ALL_GONE}|\\bI(?:['’]ve| have)? (?:just |now |already )*${DELETED} everything\\W*$|^\\W*everything(?:['’]s| is| was| has been) (?:now |all |already )*(?:${DELETED}|gone)\\W*$`, "i");
 export const saysAllGone = (reply: string): boolean => sentencesOf(reply).some((s) => EVERYTHING_GONE.test(s) && !DENIES.test(s));
+/** The same in the three other languages an order is understood in. */
+const I_DID = /\b(?:he|ha sido|ya est[áa]) (?:borrad|eliminad|olvidad)[oa]s?\b|\bj['’]ai (?:tout |bien )?(?:supprim|effac|oubli)é|\bich habe\b[^.!?\n]{0,60}(?:gel[öo]scht|vergessen|entfernt)\b/i;
+const sayIt = (reply: string, how: (s: string) => boolean, unless = DENIES): boolean => sentencesOf(reply.replace(/\bno (?:problem|prob|worries|sweat|biggie)\b/gi, "ok")).some((s) => how(s) && !unless.test(s) && !/\bno(?:thing)?\b/i.test(s));
 /** When nothing was deleted: does the reply say that it was, or will be (E-1782)? `there`: it is known to be there still, so "already gone" is untrue as well. */
-export const claimsDeleted = (reply: string, there = false): boolean => sentencesOf(reply).some((s) => (GONE.test(s) || WILL_GO.test(s)) && !(there ? DENIES : NOT).test(s) && !/\bno(?:thing)?\b/i.test(s));
+export const claimsDeleted = (reply: string, there = false): boolean => sayIt(reply, (s) => GONE.test(s) || WILL_GO.test(s) || I_DID.test(s), there ? DENIES : NOT);
+const FORGOTTEN = new RegExp(`\\b${DELETED}\\b`, "i");
+/** By a word for it: "done" and "gone" are said of a pizza as well. */
+export const saysForgotten = (reply: string): boolean => sayIt(reply, (s) => FORGOTTEN.test(s) || WILL_GO.test(s) || I_DID.test(s));
+/** That IMPEX itself did, not that "the card is removed from your account". */
+const BY_IMPEX = new RegExp(`\\bI\\b|\\b(?:my|our) (?:notes?|memor(?:y|ies)|records?|chats?|messages|conversation)\\b|^\\W*(?:(?:ok(?:ay)?|sure|yes|done|got it|alright|all)\\W+)*${DELETED}\\b`, "i");
+export const saysIDeleted = (reply: string): boolean => sentencesOf(reply).some((s) => BY_IMPEX.test(s) && saysForgotten(s));
+const NODS = /(?<!\p{L})(?:ok(?:ay|ey)?|k|sure(?: thing)?|yes|yep|yeah|got it|gotcha|will do|noted|no (?:problem|worries)|al(?:l )?right|of course|certainly|absolutely|understood|as you wish|(?:all )?done|you got it|consider it done|anytime|listo|hecho|vale|claro|entendido|perfecto|de acuerdo|s[ií]|d['’]accord|compris|c['’]est (?:fait|not[ée])|bien s[ûu]r|erledigt|verstanden|alles klar|klar|gemacht|gerne)(?!\p{L})/giu;
+const CANNOT = /\b(?:I (?:can(?:no|['’]?)t|can not|could ?n['’]?t|do(?: not|n['’]?t) have|have no)|I(?:['’]?m| am) (?:unable|not able)|no way for me)\b[^.!?\n]{0,60}\b(?:delet|forget|eras|remov|clear|wip)\w*|\bno puedo (?:borrar|eliminar|olvidar)|\bne peux pas (?:supprimer|effacer|oublier)|\bkann\b[^.!?\n]{0,60}\bnicht (?:l[öo]schen|vergessen|entfernen)/i;
+const NO_MORE_OF_IT = /\bI\b[^.!?\n]{0,12}\b(?:no longer|won['’]?t|will not|stop|never)\b[^.!?\n]{0,30}\b(?:remember\w*|know|keep\w*|store|us(?:e|ing)|mention\w*|bring\w*|refer\w*|sav(?:e|ing))\b/i;
+/**
+ * The answer to an order to forget something, whatever came of it: a mere nod, that it cannot be done, or that it will not be
+ * spoken of again. Any other answer took the words for something else ("forget my diet", "then go for the brownie!"), and which of
+ * the two they are only the model can tell (E-2030).
+ */
+export const tookTheOrder = (reply: string): boolean => (/\S/.test(reply) && !/[\p{L}\p{N}]/u.test(reply.replace(NODS, ""))) || sentencesOf(reply).some((s) => CANNOT.test(s) || NO_MORE_OF_IT.test(s));
 /** A question about the deletion, for the person to answer first. One in a joke is none. */
 export const asksBack = (reply: string): boolean => sentencesOf(reply).some((s) => s.includes("?")
   && /\b(?:sure|certain|delet\w*|forget|eras\w*|wipe|clear|remov\w*|confirm\w*|(?:want|like) me|(?:should|shall) i|(?:do|did) you mean|which)\b|segur|borr|elimin|olvid|s[ûu]r\b|effac|supprim|oubli|sicher|l[öo]sch|vergess/i.test(s));

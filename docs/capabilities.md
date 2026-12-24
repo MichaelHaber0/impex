@@ -502,6 +502,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   The owner's PC, mail, contacts and admin words are not there. `IMPEX_PUBLIC_CALLS=off` switches calls off. On the server since 2026-12-22 (7f00cdb2); tests are mocked, no real phone yet.
   Security review 2026-12-23 (ADR-0375, 0376, E-1500..E-1517): strangers' files open with small limits, the last quarter of each free day is kept
   for people who used little, about 90 spoken sentences or voice notes a day for all users together, HEIC pictures do not open (E-1694).
+- Conversations a new person has with the public line (ADR-0366, `src/public/`: `closing.ts` a turn ends with an answer, `limits.ts` a message is kept at a limit, `kept-files.ts`,
+  `forget.ts` + `told.ts` + `own-words.ts` what is kept and deleted, `promises.ts` + `claims.ts` what IMPEX says is so, `help-line.ts`, `clock.ts`; `src/shared/phone-zone.ts`,
+  `acting-links.ts`, `weekdays.ts`): 70 findings with invented people on live free models and from an independent review; every fix has a test that failed before. Live: 466 of 474 checks in six
+  runs (`docs/evals/public-talk-2026-12-23.md`, `npm run eval:talk:live`; a sample, no rate). Not checked: a real iPhone, real Photon, the server's Groq and Gemini, a model that sees pictures.
+- The public line's weather (ADR-0367, `src/public/weather.ts`, `src/shared/places.ts`): MET Norway for 64,743 towns, live. A small free search engine behind the big ones for both
+  lines (ADR-0368, `web-search.ts`), live from a refused address.
 - Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
   IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
   (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a

@@ -236,6 +236,8 @@ test("the planner's answer is capped, cleaned and deduplicated; a useless answer
   assert.deepEqual(parsePlan("", "what is up"), ["what is up"]);
   assert.equal(safeName("../../x.exe", "xlsx"), "x.xlsx");
   assert.equal(safeName("", "docx"), "IMPEX.docx");
+  assert.equal(safeName("compare what rover and wag charge for a 30 min dog walk and put it in a spreadsheet for me", "xlsx"), "compare what rover and wag charge for a 30 min dog walk.xlsx", "a name that is cut does not end in \"and\"");
+  assert.equal(safeName("what to pack for", "docx"), "what to pack for.docx", "one that fits stays as it is");
 });
 
 test("the system prompt no longer tells the model it cannot browse", async () => {

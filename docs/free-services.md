@@ -55,6 +55,15 @@ All in the on-demand group `lookup`, checked live with `node scripts/smoke-looku
 
 Tried and left out: Overpass (timed out), restcountries v3.1 (retired), Stooq CSV (no longer keyless).
 
+### For the public number, no key (2026-12-23, ADR-0367, ADR-0368)
+
+| What | Service | Terms |
+|---|---|---|
+| Weather | MET Norway, `api.met.no` | free for any use when credited (CC BY 4.0) and told who asks: the public address of the site goes in the User-Agent |
+| 64,743 towns, in the repository (`src/shared/places.ts`) | GeoNames | CC BY 4.0; nothing is asked at run time |
+| Search when the big engines refuse (both lines) | Mwmbl, `mwmbl.org`, non-profit | no "excessive automated queries": one at a time, once for a search, ten minutes of rest after a refusal |
+| The likely time zone of a phone number, in the repository (`src/shared/phone-zone.ts`) | libphonenumber's list | Apache 2.0; nothing is asked at run time, the number goes nowhere |
+
 ## Researched, not connected
 
 - **Supabase Free:** up to 500 MB database and 1 GB file storage, but inactive free projects pause after one week. That makes it a poor always-on store for IMPEX's live state. [Supabase pricing](https://supabase.com/pricing)

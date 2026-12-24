@@ -1246,7 +1246,16 @@
      "test/unit/public-imessage-line.test.ts",
      "test/unit/public-line-hardening.test.ts",
      "test/unit/public-line-load.test.ts",
-     "test/unit/public-line-abilities.test.ts"
+     "test/unit/public-line-abilities.test.ts",
+     "test/unit/public-line-conversations.test.ts",
+     "test/unit/public-conversations.test.ts",
+     "test/unit/public-true-words.test.ts",
+     "test/unit/public-forget.test.ts",
+     "test/unit/public-line-sealed.test.ts",
+     "test/unit/public-model-limits.test.ts",
+     "test/unit/public-weather.test.ts",
+     "test/unit/phone-zone.test.ts",
+     "test/unit/acting-links.test.ts"
     ]
    },
    "issues": [
@@ -1254,9 +1263,10 @@
     "E-930",
     "E-931",
     "E-932",
-    "E-1694"
+    "E-1694",
+    "E-1204"
    ],
-   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; calls, iPhone actions, longer jobs and file reading (ADR-0345) are mocked only."
+   "gaps": "The web service's AI is switched off; the iMessage line runs on the server with one account (2026-12-22), no second real user yet; capacity of free models decides what it can serve. Conversations were held by invented people on live free models of one provider (ADR-0366, docs/evals/public-talk-2026-12-23.md: 466 of 474 checks, a sample and no rate). Not checked: a real iPhone, real Photon on this version, the server's Groq and Gemini, a model that sees pictures. Calls and iPhone actions are mocked only."
   },
   {
    "id": "research-engine",
