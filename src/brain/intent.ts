@@ -4,6 +4,7 @@
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
+import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
@@ -97,7 +98,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   if (names.has("models") && !wanted.includes("models") && aboutModelTest(t)) wanted.push("models");
   if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
   if (!CODING_TASK.test(t)) {
-    if (names.has("world") && !wanted.includes("world") && (PICTURE_WORDS.test(t) || MONEY_WORDS.test(t))) wanted.push("world");
+    if (names.has("world") && !wanted.includes("world") && (PICTURE_WORDS.test(t) || MONEY_WORDS.test(t) || NEWS_WORDS.test(t))) wanted.push("world");
     if (names.has("lookup") && !wanted.includes("lookup") && PLACE_WORDS.test(t)) wanted.push("lookup"); // "sushi near union square" (E-1851)
   }
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and

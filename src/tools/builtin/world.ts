@@ -6,6 +6,7 @@ import { cutElements, htmlToText } from "../../shared/html.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { mayCarryOut } from "./exfil.ts";
 import { fetchPublicFollowing, isBlockedHost } from "./fetch-url.ts";
+import { NewsDesk, newsText } from "./open-news.ts";
 import { convert } from "./open-rates.ts";
 
 export const WORLD_GROUP = "world";
@@ -78,6 +79,7 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
     },
   };
 
+  const openNews = new NewsDesk({ fetch });
   const newsInput = z.object({
     topic: z.string().max(200).optional().describe("What the news should be about. Leave out for the top headlines."),
     max_results: z.number().int().min(1).max(15).optional(),
@@ -94,8 +96,9 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
       const r = region.toUpperCase();
       const tail = `hl=en-${r}&gl=${r}&ceid=${r}:en`;
       const url = topic ? `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&${tail}` : `https://news.google.com/rss?${tail}`;
-      const items = parseFeed(await (await get(ctx, url, "application/rss+xml, application/xml, text/xml")).text(), max_results);
-      if (items.length === 0) return { text: topic ? `No news found about "${topic}".` : "No headlines available right now." };
+      const items = await get(ctx, url, "application/rss+xml, application/xml, text/xml").then(async (r) => parseFeed(await r.text(), max_results)).catch(() => { ctx.signal.throwIfAborted(); return []; });
+      // Google refuses servers at times: then the sources of the public number answer (E-1854).
+      if (items.length === 0) { const open = await newsText(openNews, { topic }, ctx.signal, ctx.fetch); return { text: open.text, urls: open.urls }; }
       // Google's feed repeats the source in the title and uses its own summary markup: the headline is the content.
       return renderItems(items.map((i) => ({ ...i, title: i.source && i.title.endsWith(` - ${i.source}`) ? i.title.slice(0, -(i.source.length + 3)) : i.title, summary: "" })));
     },

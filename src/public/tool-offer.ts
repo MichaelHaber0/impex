@@ -7,6 +7,7 @@ import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
+import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
@@ -55,6 +56,7 @@ const TOPICS: { tools: readonly string[]; words: Pick<RegExp, "test"> }[] = [
   { tools: ["run_program"], words: PROGRAM_WORDS },
   { tools: ["find_places", "directions"], words: PLACE_WORDS },
   { tools: ["exchange_rate"], words: MONEY_WORDS },
+  { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: { test: aboutModelTest } },
   { tools: ["world_clock"],
     words: /\b(?:what(?:['’]?s| is)? (?:the )?(?:current |exact |local )?time(?: is it)?(?! (?:does|do|should|will|did|are|was|limit|to|for))|(?:time|clock)(?: is it| zones?| difference| now| right now)? (?:in|at|over in|between) (?!a |an |the |my |time\b|once|all\b|least)|time (?:zones?|difference)|hours? (?:ahead|behind)|(?:their|your|my|local|\w+) time,? what|(?:late|early|morning|night|awake|asleep) (?:is it )?(?:in|there|over there)|\d ?[ap]\.?m\.? (?:in|(?:[a-z]{2,4}|their) (?:time|to|in)))\b|\bawake (?:now|right now|yet)\b/i },
