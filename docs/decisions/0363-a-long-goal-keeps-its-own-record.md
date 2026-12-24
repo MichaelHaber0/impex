@@ -32,7 +32,8 @@ only when a step of the goal names it: somebody else's open box held every runni
 they are, otherwise one zip of the folder the request names with the files beside it that the request or the answer names (E-1763), as a link and
 as an attachment. Also when it ends unfinished (not accepted
 by its own check, out of sessions or hours, stopped by faults), as "As it is now"; not with a question of its own. What changed counts from the goal's
-beginning, not from the last "resume goal" (E-1952): the first goal that was resumed handed over one file of ten. The last note
+beginning, not from the last "resume goal" (E-1952): the first goal that was resumed handed over one file of ten. The goal's own list of requirements stays out
+unless he asked for a checklist or the answer names the file, and a goal is told that its working files belong in the project's `tmp/` (E-1955). The last note
 of a goal is written to him, not a protocol of checks, and IMPEX's own number of a project is left out of what he is told (E-1953).
 
 **A file repeated to a model only from its start says so** (`src/shared/only-start.ts`): cut inside a line and marked "Shortened", a good file read as damaged.

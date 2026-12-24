@@ -6,12 +6,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runGoalRound } from "../../src/goals/worker.ts";
+import { goalPrompt, runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { toPlainText } from "../../src/photon/render.ts";
 import { readArtifact } from "../../src/tools/builtin/artifacts.ts";
 import { readZip } from "../../src/workspace/artifacts.ts";
-import { withoutProjectIds } from "../../src/workspace/deliver.ts";
+import { handOver, withoutProjectIds } from "../../src/workspace/deliver.ts";
+import { WorkspaceStore } from "../../src/workspace/store.ts";
 import { testApp } from "./helpers.ts";
 
 const signal = new AbortController().signal;
@@ -151,4 +152,40 @@ test("E-1953: the message of a finished goal names no project number, and the go
   assert.equal(r.goal.status, "done", r.goal.notes);
   assert.match(r.end!.text, /^Both notes are written \(checked this session\): one on storage, one on heat\.\n\nFiles: /);
   assert.ok(!/w-[a-z0-9]{12}/.test(r.goal.notes), r.goal.notes);
+});
+
+test("E-1955: a goal's own checklist and check scripts are not part of what he gets", async () => {
+  // Live goal 3: he had asked for nine files and got an archive of thirteen, with acceptance-checklist.md, verify.mjs, verify2.mjs and dump.mjs in it.
+  const boxes = "# Acceptance checklist\n- [x] four lessons\n";
+  const look = () => calls("calculate", () => ({ expression: "1+1" }));
+  const lessons = [1, 2, 3, 4].map((n) => `coffee-course/lesson-${n}.md`);
+  const r = await finish("Write a coffee course of four short lessons in the folder coffee-course.", (ws) => [
+    open, plan, ...lessons.map((f) => write(ws, f)), write(ws, "coffee-course/acceptance_checklist.md", boxes), write(ws, "coffee-course/tmp/what-is-missing.txt"),
+    planDone, { reply: "Four lessons, and every line of my checklist is ticked.\nGOAL: done" }, look(), look(), look(), { reply: "HOLDS: 1. four lessons - all there\nAUDIT: 0 failed of 1" },
+  ]);
+  assert.equal(r.goal.status, "done", r.goal.notes);
+  assert.deepEqual([...readZip(r.links[0]!.file!.bytes).keys()].sort(), lessons);
+  // Kept in tmp/ as it is told, the list still rules the end: its open box holds "done" back, ticked it is what the final check gets.
+  const kept = (box: string, ...check: FakeStep[]) => finish("Write a coffee course of four short lessons in the folder coffee-course.", (ws) => [
+    open, plan, ...lessons.map((f) => write(ws, f)), write(ws, "coffee-course/tmp/checklist.md", `# Acceptance checklist\n- [${box}] four lessons\n`), planDone, { reply: "Four lessons.\nGOAL: done" }, ...check,
+  ]);
+  const ticked = await kept("x", look(), look(), look(), { reply: "HOLDS: 1. four lessons - all there\nAUDIT: 0 failed of 1" });
+  assert.deepEqual([ticked.goal.status, ticked.goal.audits], ["done", 1], ticked.goal.notes);
+  assert.deepEqual([...readZip(ticked.links[0]!.file!.bytes).keys()].sort(), lessons);
+  assert.equal((await kept(" ")).goal.status, "active");
+  assert.match(goalPrompt(r.goal), /What only you need \([^)]*\) goes in a folder tmp\/ of the project[^\n]*handed to him/, "it is told so, or the scripts land beside the result");
+});
+
+test("E-1955: a checklist he asked for is his, and so is one that is no list of the goal's own", () => {
+  const store = new WorkspaceStore({ root: tmp() });
+  const zipped = (objective: string, answer = "Done.") => {
+    const ws = store.forTenant("owner").create({ title: "Trip", objective });
+    for (const [f, text] of [["trip/route.md", "# Route"], ["trip/checklist.md", "- [ ] passport\n- [ ] tickets"], ["trip/acceptance.md", "The client accepts the work when it is painted."], ["trip/plan.js", "1"], ["trip/a.csv", "a"]] as const) ws.write(f, Buffer.from(text));
+    const made = handOver({ dataDir: tmp(), tenant: "owner", outputsDir: tmp() }, [ws], { title: "Trip", objective, since: 0 }, answer);
+    return [...readZip(fs.readFileSync(made.files[0]!)).keys()].map((f) => f.slice(5)).sort();
+  };
+  const all = ["a.csv", "acceptance.md", "checklist.md", "plan.js", "route.md"];
+  assert.deepEqual(zipped("Plan my trip with a checklist of what to pack, in the folder trip"), all);
+  assert.deepEqual(zipped("Plan my trip in the folder trip", "Everything is there, with checklist.md for packing."), all, "the answer hands it to him");
+  assert.deepEqual(zipped("Plan my trip in the folder trip"), all.filter((f) => f !== "checklist.md"), "prose about acceptance has no boxes");
 });

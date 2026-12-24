@@ -83,6 +83,12 @@ function carriedBy(o: HandOver, answer: string): Set<string> {
   return out;
 }
 
+/** The list of requirements a goal kept for itself, by its name and its boxes (E-1955). When he asked for a checklist, or the answer names the file, it is part of the result. */
+const OWN_LIST = /(?:^|[-_. ])(?:acceptance|checklist|criteria)/i;
+const BOXES = /^\s*[-*+]\s+\[[ xX]\]\s/m;
+const ownList = (ws: Workspace, f: string, asked: string, answer: string): boolean =>
+  OWN_LIST.test(path.posix.basename(f)) && /\.(?:md|txt)$/i.test(f) && !/check ?list|criteria/i.test(asked) && !named(`${asked}\n${answer}`, path.posix.basename(f)) && BOXES.test(ws.read(f).toString("utf8"));
+
 /**
  * What the goal made in this project: the folders it changed something in, whole (a site with two changed pages is still one
  * site), and the loose files it changed. When the request names one of the folders, that folder is the result and the rest
@@ -95,7 +101,7 @@ function madeIn(ws: Workspace, goal: { objective: string; since: number }, answe
   const folders = new Set([...changed].map(topOf).filter(Boolean));
   const asked = [...folders].filter((d) => named(goal.objective, d));
   const whole = asked.length ? new Set(asked) : folders;
-  return all.filter((f) => (topOf(f) ? whole.has(topOf(f)) : changed.has(f) && (!asked.length || named(goal.objective, f) || named(answer, f))));
+  return all.filter((f) => (topOf(f) ? whole.has(topOf(f)) : changed.has(f) && (!asked.length || named(goal.objective, f) || named(answer, f))) && !ownList(ws, f, goal.objective, answer));
 }
 
 /**
