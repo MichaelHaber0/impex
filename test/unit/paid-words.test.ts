@@ -41,7 +41,7 @@ test("paid words: what only looks like a name he gave", () => {
 
 test("paid words: his no is heard, however he says it and wherever it stands", () => {
   for (const no of [
-    "Fix the tests, but don't use opus or sonnet", "fix it with free models only", "fix it, only use free models", "never use the paid models for this", "do it without Claude Sonnet", "don't spend any Claude credit on this", "no paid models please",
+    "Fix the tests, but don't use opus or sonnet", "Please keep this one free of charge.", "Don't call Claude for that", "please never call Opus for this", "fix it with free models only", "fix it, only use free models", "never use the paid models for this", "do it without Claude Sonnet", "don't spend any Claude credit on this", "no paid models please",
     "Don't spend any money on this.", "Do this for free.", "Keep it free.", "Don't use my credits.", "Don't use my Claude credits.", "No Sonnet please.", "Without Sonnet.", "Don't use Opus or Sonnet.", "Use only free models.",
     "Only the free models, please.", "Do not use the paid ones.", "Stay at $0.", "Don't let Claude do this.", "Don’t use Opus.", "Please don't pay for this", "This must not cost anything", "It shouldn't cost me a cent", "at no cost", "without spending money",
     "free of charge please", "Use the free models", "stick to the free models", "stay with the free ones", "nothing paid", "No Claude.", "no credits for this one", "not with Opus", "leave Claude out of it", "keep Opus out of this", "skip the paid help",

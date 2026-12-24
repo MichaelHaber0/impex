@@ -37,13 +37,14 @@ const NO = [
   String.raw`\b(?:no|without|zero|avoid|at\s+no)\s+(?:any\s+)?(?:costs?|spending|expenses?|charges?)\b(?:\s+${THIS})*\s*$|\bcosts?\s+(?:at|to)\s+(?:zero|\$?0)\b`,
   String.raw`\b(?:only|just|solely|exclusively|strictly)\s+(?:\w+\s+){0,3}(?:${FREE}(?:\s+${THIS})*\s*$|free\s+(?:ones?|models?|ais?|tools?|stuff)\b|unpaid\b)|\b${FREE}\s+(?:only|alone)\b`,
   String.raw`\b(?:use|stick\s+(?:to|with)|stay\s+(?:with|on|at)|keep\s+(?:to|using|with)|go\s+on\s+with|rely\s+on)\s+(?:only\s+)?(?:the\s+|your\s+|my\s+)?(?:usual\s+|normal\s+)?free\s+(?:ones?|models?|ais?|tools?|stuff)\b(?!.{0,30}\b(?:rest|then|first)\b)`,
-  String.raw`\b(?:do|make|fix|write|build|finish|run|solve|get|keep|leave|stay|(?:must|should|(?:has|have)\s+to)\s+be)\s+(?:(?:it|this|that|everything|all|all\s+of\s+(?:it|this))\s+)?(?:for\s+|completely\s+|totally\s+|entirely\s+)*free(?:\s+of\s+charge)?(?:\s+please)?\s*$`,
+  String.raw`\b(?:do|make|fix|write|build|finish|run|solve|get|keep|leave|stay|(?:must|should|(?:has|have)\s+to)\s+be)\s+(?:(?:it|(?:this|that)(?:\s+one)?|everything|all|all\s+of\s+(?:it|this))\s+)?(?:for\s+|completely\s+|totally\s+|entirely\s+)*free(?:\s+of\s+charge)?(?:\s+please)?\s*$`,
   String.raw`^\s*(?:for\s+)?free(?:\s+of\s+charge)?(?:\s+please)?\s*$`,
   String.raw`(?:^|\s)\$\s?0(?![.,]?\d)|\b(?:0|zero)\s+(?:dollars?|cents?|usd)\b`,
   String.raw`\b(?:spend|cost|costs|pay)\s+(?:me\s+)?nothing(?:\s+${THIS})*\s*$|\bsave\s+(?:my\s+)?(?:money|credits?)\b`,
 ].map((r) => new RegExp(r, "i"));
-/** Words about a program that calls Claude, not about who works for him. */
+/** Words about a program that calls Claude, not about who works for him ("don't call Claude for that"). */
 const PROGRAM = /\b(?:calls?|called|calling)\s+(?:the\s+)?claude\b/i;
+const CALL = new RegExp(String.raw`^\s*(?:please\s+)?(?:don['’]?t|do\s+not|never)\s+call\s+(?:claude|opus|sonnet)(?:\s+${THIS})*\s*$`, "i");
 
 type Wish = ClaudeHelper | "none" | undefined;
 const helperIn = (m: RegExpExecArray | null): ClaudeHelper | undefined => m?.slice(1).find((g) => /^(?:opus|sonnet)$/i.test(g ?? ""))?.toLowerCase() as ClaudeHelper | undefined;
@@ -54,7 +55,7 @@ function read(text: string): Wish {
   let refused: ClaudeHelper | undefined; // "not Opus"
   for (const line of text.split("\n")) {
     line.split(/[!?;:,]+|\.(?!\d)|\bbut\b/i).forEach((clause, i) => {
-      const no = PROGRAM.test(clause) ? undefined : NO.map((r) => r.exec(clause)).filter((m) => m !== null).sort((a, b) => a.index - b.index)[0];
+      const no = CALL.exec(clause) ?? (PROGRAM.test(clause) ? undefined : NO.map((r) => r.exec(clause)).filter((m) => m !== null).sort((a, b) => a.index - b.index)[0]);
       const said = no ? clause.slice(0, no.index) : clause;
       const name = ABOUT_THEM.test(said) ? undefined : said.split(/\b(?:and|then|so)\b/i).filter((c) => !LATER.test(c)).map((c, n) =>
         helperIn(ORDER.exec(c)) ?? helperIn(MEANS.exec(c)) ?? helperIn(SHOULD.exec(c)) ?? (i === 0 && n === 0 && c === said ? helperIn(ADDRESSED.exec(c)) : undefined)).findLast(Boolean)

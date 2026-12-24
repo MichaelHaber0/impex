@@ -67,6 +67,8 @@ public line.
 - The count starts again only if both data folders and the copy in `~/.impex` are lost and the key is entered anew (E-1895). A
   new computer that has nothing of the old one's left, or several rare losses at once, are not noticed either. There only the prepaid
   credit stops, so it stays small.
+- On the server the lock's password stands in `.env`, above `data/`: a copy of `data/` alone does not open the key, a copy of the whole
+  IMPEX folder there does. A small prepaid credit with auto-reload off is therefore a condition before the key is entered.
 - The lock keeps the key out of whatever prints, copies or sends files. A program written for it and run as the same user can open
   it as IMPEX does; only a second user account would close that.
 - An organization linked to his own Claude plan can hold that plan's monthly credits, and Claude spends those first; no reply says
