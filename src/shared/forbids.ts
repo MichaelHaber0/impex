@@ -167,7 +167,7 @@ export function heForbids(text: string, value: string): boolean {
   let found = false;
   for (let p = 0; vs.length && p + vs.length <= ws.length; p++) {
     if (!vs.every((v, k) => ws[p + k] === v)) continue;
-    const by = no.get(p);
+    const by = no.get(p) ?? (ws[p - 1] === '"' ? no.get(p - 2) : undefined); // never write "I quit"
     if (by === undefined || by >= p || TELLS.has(ws[by] ?? "")) return false;
     found = true;
   }

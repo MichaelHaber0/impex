@@ -71,3 +71,15 @@ A destroying command needs his word for its kind: "format my text" lets nothing 
 Known misreadings, all but the first on the safe side (IMPEX says what it left out): "don't delete or, worse, forward it" still allows a
 forward; "can't you just reply to him?", "not now, but when the page changes send it" and "don't add attachments, send the text only, or
 forward it" are refused. English only, like the rest of this guard.
+
+## Addendum 2026-12-24: his signed-in browser after outside text (E-1754)
+The refusals that stand in for a question looked at the fields `path`, `file` and `text`. A page that talked a model into it got IMPEX's
+`.env` as an upload, text in a pop-up, a script of its own and `javascript:` addresses. For the tools of a browser these are refused at
+`full` once outside text was read, unless his own words ask for them:
+- typing, dropping or answering a pop-up with text he did not write. A piece of less than four letters must be a whole word of his:
+  letter by letter, anything could be typed. Typed text reaches the page's scripts even when it is never sent;
+- a script, or a file loaded into the browser. The server runs a script through the page's own `eval`, so the page reads every word of it;
+  `browser_snapshot` and `browser_find` read a page without one;
+- an address that is a script, a file or a page made of text, or that can carry data out, read as a browser reads it;
+- files, keys and controls: ADR-0087, amendment of the same day.
+What is left: which harmless link of a page is opened can still tell its site a little, and a site he chose gets what he asked to give it.
