@@ -759,7 +759,7 @@ export const without = <T extends Talk>(index: Index<T>, skip: (talk: T) => bool
 });
 
 /** How many earlier exchanges to show for a message at most. `small`: for a model with a small window. */
-export const mostOf = (ask: Ask, small = false): number => (small ? ask.all ? 4 : ask.past || ask.days ? 3 : 2 : ask.all ? 8 : ask.past || ask.mine || ask.days ? 6 : 4);
+export const mostOf = (ask: Ask): number => (ask.all ? 8 : ask.past || ask.mine || ask.days ? 6 : 4);
 
 /** How many a search for a day or another time gives at most: with less there would be no telling what else was said then. */
 export const WHOLE_DAY = 20;

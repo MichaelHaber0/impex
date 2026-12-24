@@ -590,7 +590,7 @@ test("in a turn: asked what was said on a day, the lines say when, also those of
   s.past("ordered the paint for the fence, forest green", "Nice.", DAY);
   s.past("the plumber comes on friday", "Okay.", HOUR);
   await s.say("what did we talk about yesterday");
-  assert.match(s.context(), /\[earlier\] \(yesterday [^\n]*forest green[^\n]*\nThat is all that was said in the time the user asks about; [^\n]*add nothing from them\.$/);
+  assert.match(s.context(), /\[earlier\] \(yesterday [^\n]*forest green[^\n]*\nThat is all that was said in the time the user asks about; the chat above does not say when it was written, so add nothing from it\.$/);
   assert.doesNotMatch(s.context(), /sushi|plumber/);
   for (let i = 0; i < 9; i++) s.past(`my order number ${i} is on its way`, "Okay.", DAY - i * MIN);
   await s.say("what did we talk about yesterday");

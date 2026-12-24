@@ -263,6 +263,8 @@ export interface OrchestratorOptions {
    * the small-window prompt carries `memoryBlock` as it is.
    */
   compactMemoryBlock?: (objective: string, sessionId?: string, asked?: Asked) => string;
+  /** The earlier talk that belongs to his message, or "" (ADR-0387). It stands right before the message, not in the prompt; `shown`: what the prompt says. */
+  earlierTalk?: (asked: Asked, sessionId: string, shown: string) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
   skillsBlock?: (objective: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
@@ -494,6 +496,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const memory = [opts.memoryBlock?.(query, session.id, asked) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
       const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id, asked), skillsText].filter(Boolean).join("\n\n") : memory;
+      const earlier = (asked && opts.earlierTalk?.(asked, session.id, memory)) || "";
       // A long conversation: replace its older part with a summary before going on. Failing to
       // summarize never blocks the task; the full history is simply used once more.
       let compacted = false;
@@ -548,6 +551,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           router: opts.router, tools: opts.tools, logger: opts.logger,
           system: [system, memory, turnNote].filter(Boolean).join("\n\n"),
           ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, turnNote].filter(Boolean).join("\n\n") } : {}),
+          ...(earlier ? { earlier } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,
           maxTokens: opts.maxTokens, sessionId: session.id, limits: withTime(deep ? deepLimits(opts.limits) : opts.limits, h.maxTimeMs), tasksFile: opts.tasksFile,

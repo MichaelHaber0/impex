@@ -67,13 +67,13 @@ export function learnStyle(t: Tenant, text: string): { saved: string[]; now: str
 }
 
 /** Stands before earlier talk that came up by itself; in its place when what they ask for did not; and after lines that only come near it (ADR-0387). */
-const EARLIER = "Earlier talk that may bear on this message. Use what fits as if you simply remember it; do not do again what was asked then; where two differ the later one counts, and what the user says now counts most:";
+const EARLIER = "Earlier talk that may bear on the user's next message. Use what fits as if you simply remember it; do not do again what was asked then; where two differ the later one counts, and what the user says now counts most:";
 const NOT_FOUND = "The user refers to something from before that did not turn up by itself. Look for it with search_memory (other words, or the day) before you answer. If it is not there, say so in one line; never make it up.";
 const ONLY_NEAR = "These lines only come near what the user asks for. If it is not in them, look for it with search_memory (other words, or the day) before you answer; never make it up.";
 /** After lines they asked for by their time. */
 const THEN = {
-  all: "That is all that was said in the time the user asks about; the messages below do not say when they were written, so add nothing from them.",
-  some: "That is from the time the user asks about, and there was more then (search_memory with the day finds it); the messages below do not say when they were written, so add nothing from them.",
+  all: "That is all that was said in the time the user asks about; the chat above does not say when it was written, so add nothing from it.",
+  some: "That is from the time the user asks about, and there was more then (search_memory with the day finds it); the chat above does not say when it was written, so add nothing from it.",
   none: "Nothing turned up from the time the user asks about. Say so in one line, with what was said nearest to it if that helps; never make it up.",
 };
 /** What was really said in it, without the frame it is shown in. */

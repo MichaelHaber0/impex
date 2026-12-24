@@ -82,7 +82,7 @@ async function mailing(script: FakeStep[], seen: string[] = []) {
   const sent: string[] = [], asked: string[] = [];
   const { z } = await import("zod");
   const queue = [...script];
-  const adapter = (id: "gemini" | "groq") => ({ id, complete: (req: never) => (seen.push((req as { system: string }).system), new FakeProvider(id, [queue.shift() ?? { reply: "Done." }]).complete(req)) });
+  const adapter = (id: "gemini" | "groq") => ({ id, complete: (req: never) => (seen.push([(req as { system: string }).system, ...(req as { messages: { text: string }[] }).messages.map((m) => m.text)].join("\n")), new FakeProvider(id, [queue.shift() ?? { reply: "Done." }]).complete(req)) });
   const { app, dataDir } = testApp({}, { IMPEX_AUTONOMY: "auto" }, { adapters: [adapter("gemini"), adapter("groq")] } as never);
   app.tools.add([{ name: "email_send", description: "Send a mail", risk: "consequential", input: z.object({ to: z.string(), subject: z.string(), body: z.string() }).strict(), run: async ({ to }: { to: string }) => (sent.push(to), `Sent to ${to}.`) }] as never);
   let yes = true;

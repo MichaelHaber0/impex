@@ -307,7 +307,7 @@ test("asked what was said on a day, he gets that day's, also out of the chat he 
   const r = rig();
   r.save("here", [...both("ordered the paint for the fence, forest green", "Nice.", DAY), ...both("the shop opens at 10", "Okay.", HOUR)]);
   const ask = () => r.talk.block("what did we talk about yesterday", { chat: "here" });
-  assert.match(ask(), /forest green[^\n]*\nThat is all that was said in the time he asks about; [^\n]*add nothing from them\.$/);
+  assert.match(ask(), /forest green[^\n]*\nThat is all that was said in the time he asks about; the chat above does not say when it was written, so add nothing from it\.$/);
   assert.doesNotMatch(ask(), /the shop opens/);
   for (let i = 0; i < 9; i++) r.save(`more${i}`, both(`my order number ${i} is on its way`, "Okay.", DAY - i * 1000));
   assert.match(ask(), /\nThat is from the time he asks about, and there was more then \(`recall` with the day finds it\)/);
@@ -323,13 +323,11 @@ test("one line per exchange: nothing he pasted can end the list or start a new b
 
 // ---- how it is used ------------------------------------------------------------------------------------------------------
 
-test("a model with a small window gets at most two short lines", () => {
+test("the lines stay short however much was said, so that a model with a small window can be sent them too", () => {
   const r = rig();
   r.save("shop", [1, 2, 3, 4, 5].flatMap((i) => both(`the knife supplier for store ${i} is Kirschner Steel ${i}, ${"they deliver on Mondays and take returns for thirty days ".repeat(5)}`, "Okay.", i * DAY)));
-  const full = r.talk.block("who is my knife supplier", { chat: "here" }), small = r.talk.block("who is my knife supplier", { chat: "here", small: true });
-  assert.ok(full.split("\n").length > 3 && full.length <= 2_000, `${full.length}`);
-  assert.equal(small.split("\n").length, 3, small);
-  assert.ok(small.length <= 620, `${small.length}`);
+  const b = r.talk.block("who is my knife supplier", { chat: "here" });
+  assert.ok(b.split("\n").length > 3 && b.length <= 2_000, `${b.length}`);
 });
 
 test("he refers to something that cannot be found: IMPEX is told to search, not to make it up", () => {
@@ -349,7 +347,7 @@ test("a follow-up takes its subject from what he wrote just before in this chat"
   assert.match(r.talk.block("how much did we say", { chat: "here" }), /9500/);
 });
 
-test("what do you know about me: one thing of each kind from all his chats, fewer for a small model, also when the talk before was about something else", () => {
+test("what do you know about me: one thing of each kind from all his chats, also when the talk before was about something else", () => {
   const r = rig();
   const about: [string, number][] = [["i'm 34 and i live in Leeds", 60], ["i run a knife shop with my brother", 50], ["i'm allergic to peanuts", 40], ["my wife is called Dana and we have two kids", 30], ["i love climbing and black coffee", 20], ["i wear a size 44 shoe", 10]];
   for (const [i, [said, days]] of about.entries()) r.save(`chat${i}`, both(said, "Noted.", days * DAY));
@@ -357,7 +355,6 @@ test("what do you know about me: one thing of each kind from all his chats, fewe
   const lines = (b: string) => b.split("\n").slice(1), all = r.talk.block("what do you know about me", { chat: "here" });
   assert.equal(lines(all).length, about.length, all);
   for (const [said] of about) assert.ok(all.includes(`"${said}"`), said);
-  assert.equal(lines(r.talk.block("what do you know about me", { chat: "here", small: true })).length, 4);
   assert.match(r.talk.block("where do i live", { chat: "here" }), /^[^\n]*\n[^\n]*Leeds"$/);
   // IMPEX looks it up in its own words.
   assert.match(r.talk.search("Michael's job")[0]!.line, /knife shop/);
