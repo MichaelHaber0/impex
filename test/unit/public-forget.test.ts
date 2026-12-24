@@ -683,6 +683,13 @@ test("E-2030: after a nod, an excuse or \"I won't bring it up again\" the person
   }
 });
 
+test("E-2030: \"remove my name\" about a text IMPEX wrote deletes no note, and the text arrives (205-25)", async (t) => {
+  for (const [note, words, right] of [["my name is dana", "remove my name", "I removed it: Hi, this is your neighbor from upstairs. Could you turn it down after ten?"], ["my phone number is 555 0142", "delete my phone number", "Deleted it. Blue bike, good brakes, 80 dollars. Message me here."]] as const) {
+    const r = await said(t, words, [{ text: right }], [note]);
+    assert.deepEqual([r.gone, r.left, r.reply.startsWith(right)], [[], [note], true], r.reply);
+  }
+});
+
 test("E-2030: what IMPEX says it deleted goes in Spanish, French and German too", async (t) => {
   for (const [note, words, answer] of [["mi cumpleaños es el 5 de junio", "olvida mi cumpleaños", "Listo, he borrado tu cumpleaños."], ["mon adresse est 12 rue des lilas", "oublie mon adresse", "C'est fait, j'ai supprimé ton adresse."], ["meine Adresse ist Lindenweg 4", "vergiss meine Adresse", "Erledigt, ich habe deine Adresse gelöscht."]] as const) {
     const r = await said(t, words, [{ text: answer }], [note, "my shoe size is 42"]);
