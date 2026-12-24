@@ -304,7 +304,7 @@ export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | 
   if (has("package.json")) {
     let scripts: Record<string, string> = {};
     try {
-      scripts = (JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
+      scripts = (JSON.parse(readStart(path.join(dir, "package.json"), 2_000_000).data.toString("utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
     } catch {
       return { error: "package.json is not valid JSON." };
     }

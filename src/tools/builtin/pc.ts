@@ -4,7 +4,7 @@
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
 import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
-import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { openForRead, readdirChecked, startChecked, writeChecked } from "../../shell/opened.ts";
 import { readStart } from "../../shared/read-start.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -246,12 +246,11 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
       const limit = max_chars ?? 20_000;
       const fd = openForRead(file); // the file that was opened is checked, not only its path (E-11)
       try {
-        const size = fs.fstatSync(fd).size;
-        const buf = Buffer.alloc(Math.min(size, limit * 4));
-        fs.readSync(fd, buf, 0, buf.length, 0);
+        const { data: buf, more } = readStart(fd, limit * 4);
+        const size = Math.max(fs.fstatSync(fd).size, buf.length);
         if (buf.includes(0)) return `${file} is a binary file (${size} bytes).`;
         const text = buf.toString("utf8");
-        return text.length > limit || buf.length < size ? `${text.slice(0, limit)}\n[truncated: file is ${size} bytes]` : text;
+        return text.length > limit || more ? `${text.slice(0, limit)}\n[truncated: file is ${size} bytes]` : text;
       } finally {
         fs.closeSync(fd);
       }
@@ -589,16 +588,19 @@ export async function findFilesIn(
   let scanned = 0;
   let stopped = "";
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+  let turn = performance.now();
   if (!fs.existsSync(root)) throw new Error(`No such folder: ${root}`);
   while (queue.length && !stopped) {
     const { dir, depth } = queue.shift()!;
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = readdirChecked(dir); // the folder that was opened is checked: a search from above does not go into IMPEX's state (E-11)
     } catch {
-      continue; // no permission: skip the folder
+      continue; // no permission, or off limits: skip the folder
     }
     for (const e of entries) {
+      // The rest of IMPEX goes on in between: messages are taken, and a stop gets through.
+      if (performance.now() - turn > 50) { await new Promise((next) => setImmediate(next)); turn = performance.now(); }
       if (o.signal.aborted) throw new Error("cancelled");
       if (o.now() - started > (o.maxMs ?? 15_000)) stopped = "the time limit";
       else if (hits.length >= o.max * 5) stopped = "enough matches";
@@ -622,7 +624,7 @@ export async function findFilesIn(
       }
       if (st.size > 2_000_000 || isSensitivePath(full)) continue; // big or secret files are not opened
       try {
-        const { data, more } = readStart(full, 2_000_000);
+        const { data, more } = startChecked(full, 2_000_000);
         if (more || data.includes(0)) continue; // it holds more than it says, or it is binary
         const text = data.toString("utf8");
         const at = text.toLowerCase().indexOf(needle);

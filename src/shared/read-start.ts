@@ -4,15 +4,18 @@
 import fs from "node:fs";
 
 const BLOCK = 64 * 1024;
+const MOST = 1024 ** 3; // asked for 4 GB at once, readSync takes the number for 0 and the file for an empty one
+/** Opening a pipe that nobody writes to would hold up the whole program until somebody does. (Windows has no such flag.) */
+export const NO_WAIT = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
 
 /** At most `max` bytes from the start of a file (its path, or a descriptor just opened), and whether it goes on after them. */
 export function readStart(file: string | number, max: number): { data: Buffer; more: boolean } {
-  const fd = typeof file === "number" ? file : fs.openSync(file, "r");
+  const fd = typeof file === "number" ? file : fs.openSync(file, NO_WAIT);
   try {
     const size = fs.fstatSync(fd).size;
     const parts: Buffer[] = [];
     let got = 0;
-    let ask = size > 0 ? Math.min(size, max) + 1 : BLOCK;
+    let ask = size > 0 ? Math.min(size, max, MOST) + 1 : BLOCK;
     while (got <= max) {
       const part = Buffer.allocUnsafe(ask);
       const n = fs.readSync(fd, part, 0, part.length, null);

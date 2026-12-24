@@ -7,7 +7,7 @@
 // is created or truncated before the check. With no check set (not on a fenced server) these are plain file calls.
 import fs from "node:fs";
 import path from "node:path";
-import { readStart } from "../shared/read-start.ts";
+import { NO_WAIT, readStart } from "../shared/read-start.ts";
 
 /** Whether this real path is off limits (true) for reading or writing. Set by the app when a fence is on. */
 export type OpenCheck = (realPath: string, write: boolean) => boolean;
@@ -47,7 +47,7 @@ const active = (): boolean => Boolean(check) && procWorks();
 
 /** Opens a file for reading and checks what was opened. */
 export function openForRead(file: string): number {
-  const fd = fs.openSync(file, "r");
+  const fd = fs.openSync(file, NO_WAIT);
   try {
     if (active()) verify(fd, file, false);
   } catch (e) {
@@ -69,6 +69,16 @@ export function readChecked(file: string, encoding?: BufferEncoding): Buffer | s
     const { data, more } = readStart(fd, fs.fstatSync(fd).size + MAY_GROW);
     if (more) throw new Error(`${file} holds far more than it says it does: it is not a file that can be read whole.`);
     return encoding ? data.toString(encoding) : data;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** The start of a file, checking the file that was opened. */
+export function startChecked(file: string, max: number): { data: Buffer; more: boolean } {
+  const fd = openForRead(file);
+  try {
+    return readStart(fd, max);
   } finally {
     fs.closeSync(fd);
   }

@@ -5,7 +5,7 @@
 // in a process of its own that is ended at 450 MB, so that a relapse cannot take the test run along.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,17 +15,20 @@ import { readChecked } from "../../src/shell/opened.ts";
 
 const only = process.platform === "linux" && fs.existsSync("/proc/self/pagemap") ? false : "needs Linux's /proc";
 const CAP_MB = 450;
+const CAP_S = 30;
 const signal = new AbortController().signal;
 
-/** Runs `code` in its own process; resolves with what it printed, or with "ended" when it took more than the cap. */
-function underCap(code: string): Promise<{ out: string; end: string }> {
+/** Runs `code` in its own process; resolves with what it printed, or with "ended" when it took more memory or time than it may. */
+function underCap(code: string, seconds = CAP_S): Promise<{ out: string; end: string }> {
   const src = new URL("../../src/", import.meta.url).href;
   const child = spawn(process.execPath, ["--input-type=module", "-e", `const src = ${JSON.stringify(src)};\n${code}`], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let end = "";
   child.stdout.on("data", (d: Buffer) => { out += d; });
   child.stderr.on("data", (d: Buffer) => { out += d; });
+  const since = performance.now();
   const watch = setInterval(() => {
+    if (performance.now() - since > seconds * 1000) { end ||= `ended: no answer in ${seconds} s`; child.kill("SIGKILL"); }
     let kb = 0;
     try { kb = Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${child.pid}/status`, "utf8"))?.[1] ?? 0); } catch { return; }
     if (kb / 1024 > CAP_MB) { end = `ended: more than ${CAP_MB} MB`; child.kill("SIGKILL"); }
@@ -79,6 +82,99 @@ test("E-1767: judging a command never reads a script that does not end", { skip:
     console.log(commandIsThirdParty("bash run.sh", ${JSON.stringify(dir)}));`);
   assert.equal(r.end, "exit 0", r.out);
   assert.match(r.out, /^true/); // a script that cannot be read counts as somebody else's
+});
+
+test("E-1961: a downloaded project, an unpacked archive and a file named in an answer may be links to a file that never ends", { skip: only }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-links-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, "workspace", "repos", "x");
+  fs.mkdirSync(path.join(project, "skills", "y"), { recursive: true });
+  for (const name of ["AGENTS.md", "package.json", "skills/y/SKILL.md", "../../notes.txt", "../../report.pdf"]) fs.symlinkSync("/proc/self/pagemap", path.join(project, name));
+  const at = JSON.stringify(path.join(dir, "workspace", "report.pdf"));
+  const readers: Record<string, string> = {
+    "the project's instructions": `const m = await import(src + "tools/builtin/project-instructions.ts"); m.createInstructionsTracker().take("s", ${JSON.stringify(project)});`,
+    "its package.json": `const m = await import(src + "tools/builtin/code.ts"); m.checkCommand(${JSON.stringify(project)}, "test", undefined, undefined, "linux");`,
+    "its package.json, for the checks of a product": `const m = await import(src + "maintenance/checks.ts"); try { m.fenceArgv(["npm", "test"], ${JSON.stringify(project)}); } catch { }`,
+    "a skill in it": `const m = await import(src + "tools/builtin/library.ts"); await m.libraryTools({ reposDir: ${JSON.stringify(path.dirname(project))}, dataDir: ${JSON.stringify(dir)} }).find((t) => t.name === "search_skills").run({ query: "any" }, {});`,
+    "the daily health check": `const m = await import(src + "automations/health.ts"); m.findLeakedKeys([${JSON.stringify(path.join(dir, "workspace"))}]);`,
+    "the check of a goal": `const m = await import(src + "goals/acceptance.ts"); m.diskReaders([]).read(${at});`,
+    "Telegram": `const m = await import(src + "telegram/bot.ts"); await m.createTelegramApi("1:x", async () => Response.json({ ok: true })).sendFile(1, ${at}).catch(() => {});`,
+    "iMessage": `const m = await import(src + "../test/unit/photon-kit.ts"); const { app, channel, paths } = m.setup({ after() {} }, []); await channel.kick(); await channel.idle(); await app.notifier.deliver("Ready.", { files: [${at}] }); process.exit(paths.some((p) => p.endsWith("/attachments")) ? 1 : 0);`,
+    "WhatsApp": `const m = await import(src + "whatsapp/whatsapp.ts"); await m.createWhatsAppApi({ token: "x", phoneNumberId: "1", version: "v1", fetch: async () => Response.json({ id: "1" }) }).sendFile("1", ${at}).catch(() => {});`,
+  };
+  const ends = await Promise.all(Object.entries(readers).map(async ([name, code]) => `${name}: ${(await underCap(code)).end}`));
+  assert.deepEqual(ends, Object.keys(readers).map((name) => `${name}: exit 0`));
+});
+
+test("E-1961: the start of a downloaded project's README is shown, whatever it holds", { skip: only }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-readme-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe" });
+  const project = (name: string, make: (readme: string) => void) => {
+    const origin = path.join(dir, `${name}-origin`);
+    fs.mkdirSync(origin);
+    git(origin, "init", "-q");
+    make(path.join(origin, "README.md"));
+    git(origin, "add", "-A");
+    git(origin, "commit", "-qm", "x");
+    git(dir, "clone", "-q", origin, path.join(dir, "repos", name));
+    return underCap(`
+      const { githubTools } = await import(src + "tools/builtin/github.ts");
+      const tool = githubTools({ reposDir: ${JSON.stringify(path.join(dir, "repos"))} }).find((t) => t.name === "install_repo");
+      console.log(await tool.run({ repo: "acme/${name}", install: false }, { signal: new AbortController().signal, fetch }));`, 10);
+  };
+  const plain = await project("plain", (f) => fs.writeFileSync(f, '<p align="center"><img src="logo.png"></p>\n# Plain\nIt is 3 < 4 and 5 > 4.\n'));
+  assert.equal(plain.end, "exit 0", plain.out);
+  assert.match(plain.out, /README \(start\):\n\n# Plain\n/);
+  const endless = await project("endless", (f) => fs.symlinkSync("/proc/self/pagemap", f));
+  assert.equal(endless.end, "exit 0", endless.out);
+  // Taking the tags out looked for a ">" from every "<" to the end of the text: half a minute for 200,000 of them.
+  const signs = await project("signs", (f) => fs.writeFileSync(f, "<".repeat(200_000)));
+  assert.equal(signs.end, "exit 0", signs.out);
+});
+
+test("E-1962: a pipe that nobody writes to holds nothing up, and read_file shows what a system file holds", { skip: only }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-pipe-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pipe = path.join(dir, "notes.txt");
+  execFileSync("mkfifo", [pipe]);
+  const pc = (name: string, input: object) => `
+    const { pcTools } = await import(src + "tools/builtin/pc.ts");
+    const tool = pcTools({ workspace: ${JSON.stringify(dir)}, exec: async () => ({ stdout: "", stderr: "", code: 0 }) }).find((t) => t.name === ${JSON.stringify(name)});
+    console.log(await tool.run(${JSON.stringify(input)}, { signal: new AbortController().signal, now: Date.now, fetch }));`;
+  for (const [what, code] of Object.entries({
+    read_file: pc("read_file", { path: pipe }),
+    find_files: pc("find_files", { folder: dir, contains: "any words" }),
+    read_code: codeTool("read_code", { path: pipe }),
+    code_search: codeTool("code_search", { path: pipe, pattern: "any words" }),
+  })) assert.equal((await underCap(code, 10)).end, "exit 0", what);
+  const status = await underCap(pc("read_file", { path: "/proc/self/status" })); // reports 0 bytes
+  assert.match(status.out, /^Name:\t/);
+});
+
+test("E-1963: during a long search everything else goes on, and a stop ends it", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-long-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (let i = 0; i < 400; i++) fs.writeFileSync(path.join(dir, `${i}.txt`), "x");
+  // A slow disk: every look at a file takes a millisecond.
+  const real = fs.statSync;
+  let looked = 0;
+  t.mock.method(fs, "statSync", ((...a: Parameters<typeof fs.statSync>) => {
+    looked++;
+    for (const until = performance.now() + 1; performance.now() < until;);
+    return real(...a);
+  }) as typeof fs.statSync);
+  let others = 0;
+  const other = setInterval(() => { others++; }, 1);
+  t.after(() => clearInterval(other));
+  assert.match(await findFilesIn(dir, { contains: "no such words", max: 5, signal, now: Date.now }), /^Nothing found/);
+  assert.equal(looked, 400);
+  assert.ok(others >= 4, `${others} turns for the rest of IMPEX in 0.4 seconds`);
+  looked = 0;
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 60);
+  await assert.rejects(findFilesIn(dir, { contains: "no such words", max: 5, signal: stop.signal, now: Date.now }), /cancelled/);
+  assert.ok(looked < 300, `${looked} of 400 files looked at after the stop`);
 });
 
 test("E-1767: a search of the whole computer leaves out what the system only pretends to have as files", { skip: only }, async (t) => {
