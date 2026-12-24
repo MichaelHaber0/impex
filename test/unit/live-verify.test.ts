@@ -219,6 +219,20 @@ test("site: corrections (fix) are judged together with the description they corr
   assert.equal(verdict(step("site_build", { input: whole(true) }), refused(false), tested).result, "PASS", "a refused description nobody followed up changed nothing");
 });
 
+test("site: the check's flows are read from its record, because a step's output is cut to 500 characters (E-1982, live 2026-12-24)", () => {
+  // The fourth live run had the form in its description, filled it in and sent it in the browser, and was called one without a form.
+  const whole = { dir: "site", spec: JSON.stringify({ pages: [{ slug: "contact", sections: [{ type: "contact", title: "Wholesale inquiry" }] }] }) };
+  const fix = step("site_build", { input: { dir: "site", fix: [{ at: "pages.0.title", value: "Home" }] } });
+  const head = "Result: PASS (0 blocker, 0 major, 5 minor, 2 info). Tested in headless Chrome at mobile 360, tablet 768, desktop 1280, wide 1920, dark mode, keyboard, accessibility tree and an automatic crawl, 5 page(s), 1 flow(s), 58s.";
+  const output = `${head}\nThe minor remarks below fail nothing and need no work. ${"Only the owner can settle what is not real yet. ".repeat(9)}`.slice(0, 500);
+  const flow = 'Flow "form on contact.html" (desktop, made by the check itself): ';
+  const verdict = (record?: string) => assessSite({ status: "done", text: "Built and tested.", steps: [step("site_build", { input: whole }), fix, step("site_check", { output, ...(record === undefined ? {} : { record }) })] });
+  assert.equal(verdict(`${head}\nChecked: site/ in workspace w-1.\n${flow}passed`).result, "PASS");
+  assert.match(verdict(`${head}\nChecked: site/ in workspace w-1.\n${flow}FAILED at step 3`).evidence, /no wholesale inquiry form/);
+  assert.match(verdict(`${head}\nChecked: site/ in workspace w-1.`).evidence, /no wholesale inquiry form/, "no form was met");
+  assert.match(verdict().evidence, /no wholesale inquiry form/, "a step without a record has only what is left of its output");
+});
+
 const entry = (o: Partial<{ text: string; outcome: string; missionId: string; session: string; channels: Array<{ name: string; state: string }> }> = {}) => ({
   at: "2026-12-18T17:00:00Z", text: "Goal done: the note was written and checked.", outcome: "delivered", missionId: "g_1", channels: [{ name: "photon", state: "accepted" }, { name: "webpush", state: "delivered" }], ...o,
 });

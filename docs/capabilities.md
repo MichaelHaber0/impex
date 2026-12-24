@@ -349,10 +349,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   1280 and 1920, dark mode, a keyboard walk, emulated Slow 4G, console and network errors, and click-through `flows`; PASS means
   no blocker or major finding; with no browser it reads files only and says so; the browser refuses downloads and can reach only the preview), `site_package`
   (refuses an untested, partial, files-only or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
-  The deliverable gate reads its record. Tested with a real Chrome and scripted models; no live model, no deployment (E-733, E-737).
+  The deliverable gate reads its record. Tested with a real Chrome and scripted models; live on free models a few times (E-733, below); no deployment (E-737).
   A flow step that opens another page waits for it to load, and a stop ends the check at once, not after the load time limit (ADR-0290, E-1040, E-1041).
-
-## Public service for other people (off)
   Added after the first live run (ADR-0271, ADR-0272, E-736, E-739, E-741, E-860, E-881..E-885): an automatic crawl (dead links, dead buttons, errors
   thrown by a click), Chrome's accessibility tree (not a screen reader), a fresh browser context per flow, `site_image` (free, licensed
   Wikimedia Commons pictures with credits; a busy search is waited for or answered from a category; alone it saved 2 of 3 live), a build that loses a page or form the last one had is warned about and
@@ -360,11 +358,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   does not define are a major finding, and the spec may be sent as a JSON string. A flow that names a control wrongly is told the names
   the page has, an untested form comes with a flow to copy, and other flows on unchanged files rerun without measuring the pages again (E-1299, E-1390).
   A form counts as tested only when the browser really sent it (E-1394), and only a full check after the last change lets a reply call the site verified (E-1395).
-  On free models (ADR-0360, ADR-0361, E-1298, E-1392, E-1399..E-1419, E-1970..E-1980): a description is read as it was meant and what is
+  On free models (ADR-0360, ADR-0361, E-1298, E-1392, E-1399..E-1419, E-1970..E-1982): a description is read as it was meant and what is
   not used is named; small corrections go in as `fix: [{ at, value }]`, all or nothing, and never change a site of another name; a
-  generated page is not changed by hand, the answer to such an edit is the correction. The check fills in and sends a form of the usual
-  kind by itself, answers message boxes, and fails a missing cart, search box or asked-for form, a form that sends to nobody and a page
-  that lost its "sample content" notes. A flow that failed cannot be left out. Facts the owner never gave are listed for the owner (years,
+  generated page is not changed by hand, the answer to such an edit names the place in the description. The check fills in and sends a form
+  of the usual kind by itself, answers message boxes, and fails a missing cart, search box or asked-for form, a form that sends to nobody,
+  a page that lost or hides its "sample content" notes and one that says next to nothing of its own. What the pages hold is listed for
+  whoever writes the answer; what that answer says is not checked. A flow that failed cannot be left out. Facts the owner never gave are listed for the owner (years,
   prices, people, ratings, reviews, addresses), made-up contact details are shown as samples. After outside text `site_image` runs unasked
   with plain picture words only. The record of builds and checks, also of a task that is continued or restarted, decides what is said at
   the end. Live runs: `docs/evals/live-site-2026-12-24.md`.
@@ -380,6 +379,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `maintenance_watch` / `maintenance_status`; a failure seen twice is investigated, one repair goal is created under the owner's standing
   permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying
   is the owner's. Mocked repair agent; no live run (E-874).
+
+## Public service for other people (off)
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
 - Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
   an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,

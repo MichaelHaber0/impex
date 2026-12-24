@@ -33,6 +33,8 @@ function uncommented(html: string): string {
   }
   return [...out, html.slice(at)].join("");
 }
+/** How many notes a page has that say so; one in a comment is none. */
+export const notesIn = (html: string): number => uncommented(html).match(/<strong>(?:Sample content\.|This form is not connected yet:)<\/strong>/g)?.length ?? 0;
 const notesOn = (html: string): number[] => { const seen = uncommented(html); return NOTES.map(([re]) => seen.match(re)?.length ?? 0); };
 
 interface Manifest { files: string[]; sums: Record<string, string>; notes: Record<string, number[]> }
@@ -51,6 +53,11 @@ export function lastBuild(ws: Workspace, dir: string): Manifest {
 export function changedSince(ws: Workspace, dir: string): string[] {
   const { files, sums } = lastBuild(ws, dir);
   return files.filter((rel) => sums[rel] !== undefined && (!ws.exists(`${dir}/${rel}`) || digest(ws.read(`${dir}/${rel}`)) !== sums[rel]));
+}
+/** The pages whose words the last build did not write: changed by hand since, or never its own. */
+export function handWritten(ws: Workspace, dir: string): string[] {
+  const { files } = lastBuild(ws, dir), changed = new Set(changedSince(ws, dir));
+  return ws.list(dir).map((f) => f.path.slice(dir.length + 1)).filter((rel) => /^[^.][^/]*(?:\/[^.][^/]*)*\.html?$/i.test(rel) && (changed.has(rel) || !files.includes(rel)));
 }
 /** Pages that say less about what is not real than the build wrote on them, with what is missing. */
 export function notesTakenOff(ws: Workspace, dir: string): string[] {

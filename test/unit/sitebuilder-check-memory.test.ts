@@ -58,6 +58,8 @@ test("E-1399: a flow that failed belongs to the site: left out of the next check
   later.files(ws).write("site/assets/main.js", script("Open from 8"));
   const fixed = await later.call("site_check", { workspace: ws });
   assert.match(fixed.text, /^Result: PASS \(0 blocker, 0 major/, fixed.text);
+  assert.match(fixed.text, /^For your answer, this is what the pages hold; say of nothing else that it is there: Olive and Thyme: a headline, a text of 6 words, markup of its own\./m, "the last word before an answer that is written without a package (E-1981)");
+  assert.doesNotMatch(without.text, /this is what the pages hold/, "a site that failed gets worked on first");
   assert.match(fixed.text, /Flow "opening hours" \(desktop, from an earlier check\): passed/);
   assert.match((await later.call("site_package", { workspace: ws })).text, /^Packaged/);
   assert.equal(later.files(ws).read("dist/site.zip").includes("flows.json"), false, "what the check remembers is not part of the site");

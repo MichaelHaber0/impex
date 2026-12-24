@@ -12,6 +12,7 @@ import { covers, exercisesForm, fillsOn, misnames, runFlow, UNPROVEN } from "./f
 import { DEFAULT_VIEWPORTS, SiteBrowser, viewportLabel, type Visit, type Viewport } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { axAudit, axFindings, SCREEN_READER_DISCLAIMER } from "./a11y.ts";
+import { notesIn } from "./hand-edits.ts";
 import { CrawlStopped, crawlSite, type CrawlSummary } from "./crawl.ts";
 
 export interface CheckOptions {
@@ -123,7 +124,7 @@ function browserError(e: string, fix: string): Omit<Finding, "page" | "viewport"
 }
 
 /** Audit numbers of one visit become findings. */
-export function visitFindings(v: Visit, page: string, vp: Viewport, out: Findings, o: { dark?: boolean; isHome?: boolean } = {}): void {
+export function visitFindings(v: Visit, page: string, vp: Viewport, out: Findings, o: { dark?: boolean; isHome?: boolean; notes?: number } = {}): void {
   const label = `${viewportLabel(vp)}${o.dark ? " dark" : ""}`;
   const add = (f: Omit<Finding, "page" | "viewport">) => out.add({ ...f, page, viewport: label });
   if (v.error && !v.audit) { add({ id: "page-load", severity: "blocker", category: "functional", message: v.error, fix: "Fix the error so the page loads (check the file exists and the preview server is serving it)." }); return; }
@@ -146,6 +147,7 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
     if (v.boxes?.length) add({ id: "box-on-load", severity: "minor", category: "functional", message: `The page opens a message box as soon as it is opened: "${v.boxes[0]!.slice(0, 120)}". A visitor must click it away before reading anything.`, fix: "Show it on the page instead (a banner, a section), or take it out." });
     if (a.text < 40 && a.images.total === 0) add({ id: "page-blank", severity: "blocker", category: "content", message: "The page shows no text and no picture.", fix: "Find out why it renders empty (a script error, a missing file) and fix it." });
   }
+  if (o.notes && a.notes < o.notes) add({ id: "notice-hidden", severity: "major", category: "content", message: `${o.notes - a.notes} of the ${o.notes} notes on this page that say what is not real yet (sample content, a form that is not connected) are hidden from a visitor.`, fix: "Take out what hides them (assets/custom.css, assets/main.js). They go by themselves once the site's description has the owner's real content and address." });
   const ov = a.overflow;
   if (ov.page) add({ id: "overflow-x", severity: "major", category: "layout", message: `The page scrolls sideways: its content is ${ov.scrollW}px wide in a ${ov.vw}px window.`, where: ov.offenders.slice(0, 3).map((x: any) => `${x.sel} (${x.left}..${x.right}px "${x.text}")`).join("; "), fix: "Let the wide elements shrink (max-width:100%, flex-wrap, grid with minmax(min(100%,16rem),1fr), overflow-wrap:anywhere for long words); never use fixed pixel widths wider than the screen." }); // eslint-disable-line @typescript-eslint/no-explicit-any
   else if (ov.offenders.length) add({ id: "content-cut-off", severity: "major", category: "layout", message: `Content runs past the edge of a ${ov.vw}px window but is hidden, so visitors cannot read it.`, where: ov.offenders.slice(0, 3).map((x: any) => `${x.sel} "${x.text}"`).join("; "), fix: "Remove overflow-x:hidden as a cover-up and make those elements fit." }); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -260,13 +262,13 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         halt();
         const url = `${preview.url}/${file === "index.html" ? "" : file}`;
         const pr: PageResult = { file, status: 0 };
-        const isHome = file === "index.html";
+        const isHome = file === "index.html", noted = o.spa || site.files.has("assets/app.js") ? 0 : notesIn(fs.readFileSync(path.join(root, ...file.split("/")), "utf8"));
         for (const vp of viewports) {
           halt();
           const first = vp === viewports[0];
           const v = await page.visit(url, vp, { throttle: vp.mobile && first, shots: { viewport: true, full: vp.name === "mobile" || vp.name === "desktop" } });
           pr.status ||= v.status;
-          visitFindings(v, file, vp, onPages, { isHome });
+          visitFindings(v, file, vp, onPages, { isHome, notes: noted });
           save(`${slug(file)}-${vp.name}-${vp.width}`, v.shot, file, viewportLabel(vp), "viewport");
           save(`${slug(file)}-${vp.name}-${vp.width}-full`, v.fullShot, file, viewportLabel(vp), "full");
           if (isHome && v.shot && (vp === viewports[0] || vp === viewports[viewports.length - 1] || vp.name === "desktop")) look.push({ label: `${file} at ${viewportLabel(vp)}`, png: v.shot });

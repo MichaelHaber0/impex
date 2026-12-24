@@ -242,7 +242,20 @@ export const AUDIT = String.raw`(() => {
   const text = document.body ? clip(document.body.innerText, 100000).length : 0;
   const perf = window.__impexPerf || { lcp: 0, cls: 0, lcpTag: '' };
   const lang = { dir: doc.dir, lang: doc.lang };
-  return { vw, vh, pageH: gaps.pageH, text, overflow, contrast, images, targets, tiny, headings, ctaAboveFold, ctaAny, gaps, overlaps, clipped, consistency, perf, lang, scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' };
+  // The notes that say what is not real yet, as a visitor reads them: painted, on the page and not cut away (review of E-1980).
+  const legible = (el) => {
+    if (!visible(el)) return false;
+    const r = rectOf(el);
+    if (r.right <= 0 || r.left >= Math.max(vw, doc.scrollWidth) || r.bottom + window.scrollY <= 0) return false;
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      const s = cs(n), b = rectOf(n);
+      if (/hidden|clip/.test(s.overflowX + s.overflowY) && (b.height < 2 || b.width < 2 || r.top >= b.bottom || r.bottom <= b.top || r.left >= b.right || r.right <= b.left)) return false;
+    }
+    return true;
+  };
+  const notes = all.filter((el) => el.tagName === 'STRONG' && /^(?:Sample content\.|This form is not connected yet:)$/.test(clip(el.textContent, 60)) && legible(el)).length;
+
+  return { vw, vh, notes, pageH: gaps.pageH, text, overflow, contrast, images, targets, tiny, headings, ctaAboveFold, ctaAny, gaps, overlaps, clipped, consistency, perf, lang, scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' };
 })()`;
 
 /** Before and after a Tab key press: what the focused control looks like, to see whether a keyboard user can tell where they are. */

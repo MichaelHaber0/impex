@@ -13,9 +13,10 @@ import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore 
 import { ownerFacts, type OwnerWords } from "./facts.ts";
 import { afterPass, checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, creditsOf, handWrittenCredits, readyFor, sealProblems, siteImageTool, sniffImage, takeAlong } from "./images.ts";
-import { scanSite, siteDigest, siteTakes } from "./check-static.ts";
+import { onThePages, tooLittle } from "./inventory.ts";
+import { scanSite, siteDigest, siteTakes, thinPages } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
-import { changedSince, lastBuild, manifestOf, notesTakenOff } from "./hand-edits.ts";
+import { changedSince, handWritten, lastBuild, manifestOf, notesTakenOff } from "./hand-edits.ts";
 import { applyFixes, readFixes } from "./fix.ts";
 import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
 import { formsAskedFor } from "./asked-forms.ts";
@@ -26,7 +27,7 @@ import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
 import { readSpec, type Held, type Reading } from "./spec-read.ts";
-import { featuresOf, hasForm, lostFeatures, markupTargets, pageFile, reachesNobody, sectionFields, specProblems, unconnected, type Features, type Spec } from "./spec.ts";
+import { featuresOf, hasForm, lostFeatures, markupTargets, pageFile, reachesNobody, sectionFields, specProblems, specSchema, unconnected, type Features, type Spec } from "./spec.ts";
 
 export const SITE_GROUP = "site";
 export const SITE_DESCRIPTION = "website and web app builder";
@@ -376,6 +377,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const own = forms.filter((f) => f.own), asked = theirs && forms.length ? formsAskedFor(theirs.said) : [], owed = own.length < asked.length ? asked.find((a) => !own.some((f) => a.fits(f.words))) : undefined, usual = forms.find((f) => !f.own);
       // A site of words alone looks unfinished, and a model that is not told so seldom thinks of a picture (E-1974).
       const bare = spec.kind === "site" && !credits.length && !lookedFor.has(here) && !/"images?":|<(?:img|picture|video)\b/i.test(JSON.stringify(spec.pages)) && !/\b(?:no|without|skip|don.?t (?:want|need|use|add))\s+(?:(?:any|the|stock|more)\s+){0,2}(?:pictures?|images?|photos?|photograph\w*)\b/i.test(theirs?.said ?? "");
+      const thin = tooLittle(spec, new Set(thinPages(out.files)));
       const weakest = out.tokens.pairs.filter((p) => p.ratio < p.min);
       ws.record("completed", `Built ${out.pages.length} page(s) of "${spec.name}" into ${dir}/`, { evidence: `${out.files.size} generated files, design mood ${out.tokens.mood}, ${out.tokens.pairs.length} colour pairs checked${weakest.length ? `, ${weakest.length} below AA` : ", all AA"}`, by: "tool" });
       const lines = [
@@ -394,6 +396,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(owed ? [usual ? `The form on ${usual.file} asks for name, email and message only. For the "${owed.name}" they asked for, give it its own questions, for example fix: ${spaced([{ at: `${usual.at}.fields`, value: owed.section.fields }])}` : `The "${owed.name}" form they asked for is not there yet. Add it, for example fix: ${spaced([{ at: own[0]!.next, value: owed.section }])}`] : []),
         ...differently(read),
         ...out.notes,
+        ...(thin.length ? [`Too little on ${thin.join("; ")}: besides the menu and the footer there is nothing to read, and site_check fails such a page. Say there what a visitor came for, before the check, with fix; what you make up for it is an example (sample: true on its section).`] : []),
         ...(bare ? ["No page has a picture yet: call site_image with two or three plain words for what the top of the home page should show; its answer says how to put it in. If none fits, go on without."] : []),
         spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (site_build with fix alone: only the places that change; or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,
       ];
@@ -528,6 +531,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
           ...known.filter((f) => f.id === "feature-removed" || f.id === "facts-unconfirmed").map((f) => `${f.id}: ${f.message}`),
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? `Passes, but not publish-ready yet: ${notReady(r)}.` : "Fix the blockers and majors, then run site_check again.",
           ...[afterPass(r)].filter(Boolean),
+          ...(r.ok && r.verification === "browser" && r.complete ? holds(ws, dir) : []),
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
           ...r.flows.map((f) => (f.ok ? by(f) : `${by(f)} at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`)),
           ...delivery,
@@ -587,12 +591,20 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         staged = ` The tested files are also in ${target}; to publish for free, the owner can approve site_publish (IMPEX's own address) or cloudflare_pages_publish with folder "${path.relative(rootWs, target).split(path.sep).join("/")}". Nothing was published.`;
       }
       ws.record("completed", `Packaged ${dir}/ as dist/${name}.zip`, { evidence: `${files.length} files, ${zip.length} bytes; tested ${report.verification}`, by: "tool" });
-      return `Packaged ${files.length} files (${Math.round(zip.length / 1024)} KB) as dist/${name}.zip in workspace ${ws.id}. Deliver it with workspace_deliver. It has the site, TEST-REPORT.md, screenshots and PUBLISHING.md. Nothing was published: that needs the owner's hosting account.${staged}${report.publishReady ? "" : ` Not publish-ready: ${notReady(report)}; say so when you hand it over.`}`;
+      return `Packaged ${files.length} files (${Math.round(zip.length / 1024)} KB) as dist/${name}.zip in workspace ${ws.id}. Deliver it with workspace_deliver. It has the site, TEST-REPORT.md, screenshots and PUBLISHING.md. Nothing was published: that needs the owner's hosting account.${staged}${report.publishReady ? "" : ` Not publish-ready: ${notReady(report)}; say so when you hand it over.`}${holds(ws, dir).map((l) => `\n${l}`).join("")}`;
     },
   };
 
   o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
   return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, taken: (file, ws) => ws.meta.title === PICTURES_FIRST && mine.list().some((m) => m.id !== ws.meta.id && /^Site: /.test(m.title) && mine.get(m.id)?.exists(file) === true), group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })];
+}
+
+/** For whoever writes the answer: what is on the pages, by the description they were built from (E-1981). Nothing for a site IMPEX did not build. */
+function holds(ws: Workspace, dir: string): string[] {
+  let there: string;
+  try { there = onThePages(specSchema.parse(JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")))); } catch { return []; }
+  const byHand = handWritten(ws, dir);
+  return [`For your answer, this is what the pages hold; say of nothing else that it is there: ${there}${byHand.length ? ` Written by hand since: ${byHand.slice(0, 12).join(", ")}; of those, say what you wrote there.` : ""}`];
 }
 
 /** The same for the pages a check measured: it also says which files it left out, and looks for what this kind of site needs. */

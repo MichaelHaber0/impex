@@ -1,6 +1,6 @@
 # ADR-0361: A site description is read as it was meant, kept, and corrected place by place
 
-Status: accepted (2026-12-23; "By hand" 2026-12-24). E-1403 to E-1406, E-1413, E-1414, E-1416, E-1418, E-1970 to E-1980. Replaces the rule of E-1296 that nothing is dropped
+Status: accepted (2026-12-23; "By hand" 2026-12-24). E-1403 to E-1406, E-1413, E-1414, E-1416, E-1418, E-1970 to E-1981. Replaces the rule of E-1296 that nothing is dropped
 or guessed.
 
 ## Context
@@ -25,10 +25,17 @@ two minutes), often with other parts changed on the way. Small models also resen
   `.site/edited/` before it is generated anew.
 - **By hand** nothing is changed in a page `site_build` wrote (`sitebuilder/hand-edits.ts`, wired around `workspace_edit` and
   `workspace_write` in `app.ts`). The next build would undo it, and a model took the notes that say what is not real off that way
-  (E-1978). The answer holds the finished `site_build` call when the words stand at exactly one place of the description, else the
-  places or the general way; nothing is guessed. The head of a page and other generated files have no place in a description: they are
-  edited, with the word that the next build undoes it. Each build counts the notes of every page; a page with fewer of them fails
-  `site_check`, whatever changed it, and `site_build` with nothing but the folder writes the pages anew.
+  (E-1978). The answer lists the places of the description where those words stand and shows how a `fix` looks, never a finished call:
+  the first version gave one, and a review found edits where it changed another text than the one meant. A change that was asked for and
+  refused this way stays an unfinished step until a build holds it (`brain/page-change.ts`). The head of a page and other generated
+  files have no place in a description: they are edited, with the word that the next build undoes it. Each build counts the notes of
+  every page; a page with fewer of them fails `site_check`, whatever changed it, one whose styles hide them too (`notice-hidden`), and
+  `site_build` with nothing but the folder writes the pages anew.
+- **Every page says something of its own** (E-1981). The check reads a page's main part, without its menu, its footer and the builder's
+  notes: under 120 characters (60 on the front page) fails, unless a form, a table, an address, several pictures, a price or a person
+  with a role is what the visitor came for. The build names such pages and the entries that are names alone. The answers of a passed
+  `site_check` and of `site_package` list by kind and number what the pages hold, because the model that writes the final answer is often
+  not the one that wrote the pages. What that answer says is still the model's own; no word of it is changed.
 - **Facts.** `facts.ts` compares names, prices, people, figures, years, ratings, licence numbers, hours, contact details and the
   addresses of forms with the owner's words (this task, the conversation, IMPEX's notes; only compared, never written to the site).
   What is not there is listed for the owner. `source: "owner"` from a model is no proof, and his own words win over what the model

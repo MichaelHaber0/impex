@@ -98,6 +98,47 @@ const nameOf = (el: El): string => {
   if (alt) return alt.attrs.alt!;
   return el.attrs.title?.trim() ?? "";
 };
+const NOT_TEXT = new Set(["iframe", "video", "audio", "canvas", "object", "embed", "table", "address", "dl", "time", "input", "select", "textarea"]);
+/** A note of the builder's own on what is not real yet: no content of the page. */
+const BUILDERS_NOTE = /^(?:Sample content\.|This form is not connected yet:)/;
+const classed = (el: El, name: string): boolean => (el.attrs.class ?? "").split(/\s+/).includes(name);
+/**
+ * What a page itself says: the text of its main part, without the frame it shares with the others (E-1981: a page of three names
+ * passed on the words of its footer). Undefined where few words are no fault: the page is a form, a map, a video, a table, an
+ * address, a way to call or write, several pictures, an index of other pages, or it holds what a visitor came for: a price, or who
+ * somebody is.
+ */
+export function ownText(doc: Doc): string | undefined {
+  const main = doc.all.find((e) => e.tag === "main" || e.attrs.role === "main"), top = main ?? doc.all.find((e) => e.tag === "body");
+  if (!top) return "";
+  const parts: string[] = [];
+  let pictures = 0, links = 0, enough = false;
+  const read = (el: El): void => {
+    for (const c of el.children) {
+      if (typeof c === "string") { parts.push(c); continue; }
+      if (/^(?:script|style|noscript|template)$/.test(c.tag) || c.attrs.hidden !== undefined || c.attrs["aria-hidden"] === "true" || (!main && /^(?:header|nav|footer|aside)$/.test(c.tag)) || (c.tag === "p" && BUILDERS_NOTE.test(textOf(c)))) continue;
+      if (c.tag === "img") pictures++;
+      if (c.tag === "a" && c.attrs.href && !classed(c, "btn")) links++;
+      if ((NOT_TEXT.has(c.tag) && (c.attrs.type ?? "").toLowerCase() !== "hidden") || (c.tag === "a" && /^(?:mailto|tel|sms):/i.test(c.attrs.href ?? "")) || classed(c, "price") || (classed(c, "person") && c.children.some((x) => typeof x !== "string" && x.tag === "p"))) enough = true;
+      parts.push(" "); read(c); parts.push(" ");
+    }
+  };
+  read(top);
+  const says = parts.join("").replace(/\s+/g, " ").trim();
+  return enough || pictures > 1 || links > 2 || /\p{Sc}\s?\d|\d\s?\p{Sc}/u.test(says) ? undefined : says;
+}
+/**
+ * What such a page says when a visitor learns nothing from it: fewer than 120 characters. Real pages of five built sites had 450 and
+ * more, the empty ones 50 and 115. The front page may be a line and a button.
+ */
+function thinText(rel: string, doc: Doc): string | undefined {
+  const says = ownText(doc);
+  return says !== undefined && says.length < (rel === "index.html" ? 60 : 120) ? says : undefined;
+}
+/** The pages that say too little, of those a visitor finds (not the one for a wrong address, or a word of thanks). */
+export function thinPages(files: ReadonlyMap<string, string>): string[] {
+  return [...files].filter(([rel, html]) => /\.html?$/i.test(rel) && !/<meta name="robots" content="[^"]*noindex/i.test(html) && thinText(rel, parseHtml(html)) !== undefined).map(([rel]) => rel);
+}
 function byAll(el: El): El[] { const out: El[] = []; for (const c of el.children) if (typeof c !== "string") { out.push(c, ...byAll(c)); } return out; }
 
 const HEADING = /^h([1-6])$/;
@@ -212,7 +253,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     else if (h1.length > 1) here({ id: "h1-many", severity: "minor", category: "a11y", message: `${h1.length} <h1> elements.`, fix: "Keep one <h1> per page; use <h2> for sections." });
     let prev = 0;
     for (const h of heads) { const n = Number(HEADING.exec(h.tag)![1]); if (prev && n > prev + 1) here({ id: "heading-skip", severity: "minor", category: "a11y", message: `Heading level jumps from h${prev} to h${n}.`, where: describe(h), fix: "Do not skip levels; restyle with CSS instead." }); prev = n; if (!textOf(h)) here({ id: "heading-empty", severity: "minor", category: "a11y", message: "An empty heading.", where: describe(h), fix: "Remove it or give it text." }); }
-    if (visible.length < 120 && !noindex && !isApp) here({ id: "page-thin", severity: "major", category: "content", message: `The page holds only ${visible.length} characters of text.`, fix: "Add the real content: a page nobody can read is not a page." });
+    const says = noindex || isApp ? undefined : thinText(page, doc);
+    if (says !== undefined) here({ id: "page-thin", severity: "major", category: "content", message: `Besides its menu and footer the page says only "${says}": a visitor learns nothing from it.`, fix: "Say there what a visitor came for: what each thing is and costs, the story, how it works. What you make up for it is an example (sample: true on its section)." });
     // Contact details the spec declared sample are marked by the builder; the page already says "Sample content" (E-899).
     const words = unfinished(body ? linesOf(body) : visible), ph = words.find((w) => w.kind !== "open"), open = words.find((w) => w.kind === "open");
     if (ph) here({ id: "placeholder-text", severity: "major", category: "content", message: `The page shows ${ph.what} ("${ph.words.slice(0, 80)}").`, fix: "Replace it with the real text, or remove the section." });

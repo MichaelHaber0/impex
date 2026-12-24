@@ -12,7 +12,9 @@ import type { StepRecord } from "../../src/brain/agent.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { checkSite, notReady } from "../../src/sitebuilder/check.ts";
 import type { Flow } from "../../src/sitebuilder/flows.ts";
+import { renderSite } from "../../src/sitebuilder/render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "../../src/sitebuilder/runner.ts";
+import { specSchema } from "../../src/sitebuilder/spec.ts";
 import { testApp } from "./helpers.ts";
 
 const have = SiteBrowser.available();
@@ -141,4 +143,23 @@ test("E-1401 (review): what a passed check did not test is said under the answer
   const s = deliverableStatus(ASK, [built, checked]);
   assert.ok(s[0]!.unchecked.some((u) => /other sites \(api\.test\)/.test(u)), JSON.stringify(s));
   assert.match(deliverableNote(s), /api\.test/);
+});
+
+test("E-1980 review: a note that says what is not real yet is there for its reader: hidden by a style, a script or an attribute it fails the check", opts, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "site-notes-")), spec = specSchema.parse({ name: "Harbour Lantern Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee from the harbour", text: "Roasted every Monday in small batches, and sent the same day to the cafes on our street." }, { type: "testimonials", title: "What people say", sample: true, items: [{ quote: "Warm rooms.", name: "A guest" }] }, { type: "contact", title: "Write to us" }] }] });
+  roots.push(root);
+  const { files, starters } = renderSite(spec, { now: new Date("2026-12-24T00:00:00Z") });
+  const put = (more: Record<string, string> = {}) => { for (const [f, text] of [...files, ...starters, ...Object.entries(more)]) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); } };
+  const hidden = async () => (await quick(root)).findings.filter((f) => f.id === "notice-hidden").map((f) => `${f.severity} ${f.message}`);
+  const home = files.get("index.html")!;
+  put();
+  assert.deepEqual(await hidden(), [], "as the builder writes them, they are read");
+  put({ "assets/custom.css": ".notice{display:none!important}" });
+  assert.match((await hidden()).join("\n"), /^major 1 of the 2 notes/);
+  put({ "assets/custom.css": ".notice,.hint{position:absolute;left:-9999px}" });
+  assert.match((await hidden()).join("\n"), /^major 2 of the 2 notes/);
+  put({ "assets/custom.css": "", "assets/main.js": "for (const e of document.querySelectorAll('.notice, .hint')) e.remove();" });
+  assert.match((await hidden()).join("\n"), /^major 2 of the 2 notes/);
+  put({ "assets/main.js": "", "index.html": home.replaceAll('<p class="notice"', '<p hidden class="notice"') });
+  assert.match((await hidden()).join("\n"), /^major 1 of the 2 notes/);
 });

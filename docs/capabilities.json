@@ -1241,13 +1241,17 @@
      "test/unit/sitebuilder-hand-edits.test.ts",
      "test/unit/sitebuilder-asked-forms.test.ts",
      "test/unit/sitebuilder-owner-facts.test.ts",
+     "test/unit/sitebuilder-spec-shapes.test.ts",
+     "test/unit/sitebuilder-check-honest.test.ts",
+     "test/unit/sitebuilder-check-memory.test.ts",
+     "test/unit/sitebuilder-thin-pages.test.ts",
      "test/unit/sitebuilder-e1399.test.ts",
      "test/unit/sitebuilder-fence.test.ts",
      "test/unit/site-image-words.test.ts",
      "test/unit/continued-site-e1419.test.ts"
     ]
    },
-   "gaps": "Live on free models, website only (docs/evals/live-site-2026-12-24.md): passes and failures are both on record there; a few runs are not a rate, and no app was built live. Whether a site is good to look at is judged by nobody but the owner. No generated backend or database, no deploy, no Lighthouse (E-734). Pictures come from Wikimedia Commons by their names, nobody looks at them; a busy search can leave a site without one. A form with no address of the owner's reaches nobody, and the page and the answer say so. Accessibility is automated (accessibility tree, link-purpose check and a screen-reader style readout of the first page), not a real screen reader. Picture credits are hash-sealed against model rewrites.",
+   "gaps": "Live on free models, website only (docs/evals/live-site-2026-12-24.md): passes and failures are both on record there; a few runs are not a rate, and no app was built live. Whether a site is good to look at, and whether the final answer describes it rightly, is judged by nobody but the owner. No generated backend or database, no deploy, no Lighthouse (E-734). Pictures come from Wikimedia Commons by their names, nobody looks at them; a busy search can leave a site without one. A form with no address of the owner's reaches nobody, and the page and the answer say so. Accessibility is automated (accessibility tree, link-purpose check and a screen-reader style readout of the first page), not a real screen reader. Picture credits are hash-sealed against model rewrites.",
    "issues": [
     "E-733",
     "E-735",
