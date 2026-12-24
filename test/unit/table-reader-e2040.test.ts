@@ -1,6 +1,6 @@
 // The table reader and files made to stop it (E-2040, E-1967, E-1968). A workbook names its own sheets, and the name was used as a
 // search pattern: 650 bytes from anybody held IMPEX up for good as soon as it read them. What is read runs in a process of its own
-// that is ended after some seconds or at 450 MB, so that a relapse cannot take the test run along.
+// that is ended after some seconds or when it takes too much memory, so that a relapse cannot take the test run along.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -23,7 +23,7 @@ const read = (o: Parts) => readXlsx(zipStore(parts(o))).table;
 const TABLE = '{"columns":["item","price"],"rows":[["apple",2]]}';
 
 /** Reads each of these files in a process of its own and prints its name, the milliseconds and what came out. `body` may be text that makes the parts there. */
-const readAll = (cases: Record<string, string>, before = "", seconds?: number, flags?: readonly string[]) => underCap(`
+const readAll = (cases: Record<string, string>, before = "", seconds?: number, flags?: readonly string[], mb?: number) => underCap(`
   const { readXlsx, loadTable } = await import(src + "tools/builtin/data.ts");
   const { zipStore } = await import(src + "../test/unit/zip-helper.ts");
   const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
@@ -39,7 +39,7 @@ const readAll = (cases: Record<string, string>, before = "", seconds?: number, f
     try { out = JSON.stringify(run()).slice(0, 200); } catch (e) { out = "refused: " + e.message; }
     console.log(name + " | " + Math.round(performance.now() - since) + " | " + out);
   }
-  fs.rmSync(dir, { recursive: true, force: true });`, seconds, flags);
+  fs.rmSync(dir, { recursive: true, force: true });`, seconds, flags, mb);
 const answers = (out: string) => new Map(out.trim().split("\n").map((l) => { const [name, ms, ...rest] = l.split(" | "); return [name!, { ms: Number(ms), said: rest.join(" | ") }]; }));
 
 test("E-2040: a sheet is found by its own id as it stands, never by that id as a search pattern", async () => {
@@ -99,7 +99,8 @@ test("E-2040: what unpacks to more than there is room for, or names a cell in a 
     "a line of 5 million cells": 'load("line.csv", "a,".repeat(5e6))',
     "5 million empty lists": 'load("empty.json", "[" + "[],".repeat(5e6) + "[]]")',
     "5,000 entries with 200 names of their own": 'load("names.json", "[" + Array.from({ length: 5000 }, (_, i) => "{" + Array.from({ length: 200 }, (_, k) => \'"n\' + (i * 200 + k) + \'":1\').join() + "}").join() + "]")',
-  }, "process.availableMemory = () => 300e6;", 60, ["--max-old-space-size=300"]); // both as on the server
+    // Both as on the server. The files themselves are made in there too: with them it takes up to 450 MB, a reader that builds too much ends at the 300 MB of Node's own limit.
+  }, "process.availableMemory = () => 300e6;", 60, ["--max-old-space-size=300"], 700);
   assert.equal(r.end, "exit 0", r.out);
   const said = (name: string) => answers(r.out).get(name)?.said ?? "nothing";
   for (const name of ["unpacks to 80 MB", "100,000 rows below 16,384 columns", "one far cell in each of 100,000 rows", "a list with 100,000 columns", "a line of 5 million cells", "5 million empty lists", "5,000 entries with 200 names of their own"]) {
