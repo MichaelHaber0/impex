@@ -86,6 +86,21 @@ test("E-1964: find_files, started above the private folders or behind a swapped 
   assert.doesNotMatch(String(await tool(pc(w.base), "find_files").run({ folder: w.work, contains: "a private line" }, ctx)), /memory\.json/);
 });
 
+test("E-1964: find_files opens nothing behind a link that was put there after it had listed the folder", { skip: !linux }, async (t) => {
+  const w = world();
+  fs.writeFileSync(path.join(w.folders.dataDir, "notes.txt"), "a private line");
+  const mine = path.join(w.work, "notes.txt");
+  fs.writeFileSync(mine, "my own line");
+  const real = fs.statSync;
+  let swapped = false;
+  t.mock.method(fs, "statSync", ((...a: Parameters<typeof fs.statSync>) => {
+    if (!swapped && a[0] === mine) { swapped = true; w.checkThenSwap({ folder: w.work }, "read_only"); }
+    return real(...a);
+  }) as typeof fs.statSync);
+  assert.doesNotMatch(String(await tool(pc(w.base), "find_files").run({ folder: w.work, contains: "line" }, ctx)), /private/);
+  assert.ok(swapped, "the folder was swapped while the search ran");
+});
+
 test("E-11: with the check on, ordinary files still read and write; a link to an allowed place is fine", { skip: !linux }, async () => {
   const w = world();
   const file = path.join(w.work, "plan.md");

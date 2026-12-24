@@ -26,7 +26,7 @@ function watchFolder(dir, onChange, quietMs = 1500) {
     onChange();
   };
   return fs.watch(dir, { recursive: true }, (_event, file) => {
-    if (!file || PASSING.test(String(file))) return;
+    if (file && PASSING.test(String(file))) return; // without a name: Windows' list of changes ran over, as in a big update
     clearTimeout(timer);
     timer = setTimeout(look, quietMs);
   }).on("error", () => { /* the folder is gone: nothing to watch any more */ });
