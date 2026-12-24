@@ -42,6 +42,7 @@ export function scanSite(root: string, o: { maxFiles?: number } = {}): SiteFiles
     for (const e of entries) {
       if (truncated) return;
       const r = rel ? `${rel}/${e.name}` : e.name;
+      if (rel === "dist" && e.name.endsWith(".zip")) continue; // what site_package made of a site in the workspace itself
       if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== "_headers")) { if (r !== ".site" && skipped.length < 20) skipped.push(e.isDirectory() ? `${r}/` : r); continue; }
       if (e.isDirectory()) walk(path.join(dir, e.name), r);
       else if (e.isFile()) {
@@ -100,6 +101,8 @@ const nameOf = (el: El): string => {
   if (alt) return alt.attrs.alt!;
   return el.attrs.title?.trim() ?? "";
 };
+/** Words that name what stands beside or below them: "Item name" is a label there, no stand-in (E-2062). */
+const ASKS = new Set(["label", "legend", "th", "dt"]);
 const NOT_TEXT = new Set(["iframe", "video", "audio", "canvas", "object", "embed", "table", "address", "dl", "time", "input", "select", "textarea"]);
 /** A note of the builder's own on what is not real yet: no content of the page. */
 const BUILDERS_NOTE = /^(?:Sample content\.|This form is not connected yet:)/;
@@ -272,7 +275,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     // Contact details the spec declared sample are marked by the builder; the page already says "Sample content" (E-899).
     const raw = body && spokenMarkup(body);
     if (raw) here({ id: "markup-shown", severity: "major", category: "content", message: `The visitor reads markup as text: "${raw.text}".`, where: describe(raw.el), fix: "Write the words without tags and signs: a text of the description takes \"## \", \"- \", **bold** and [label](page.html), an html section takes real tags. Code that is meant to be read goes inside <code> or <pre>." });
-    const words = unfinished(body ? linesOf(body) : visible), ph = words.find((w) => w.kind !== "open"), open = words.find((w) => w.kind === "open");
+    const words = unfinished(body ? linesOf(body) : visible), ph = (body ? unfinished(linesOf(body, ASKS)) : words).find((w) => w.kind !== "open"), open = words.find((w) => w.kind === "open");
     if (ph) here({ id: "placeholder-text", severity: "major", category: "content", message: `The page shows ${ph.what} ("${ph.words.slice(0, 80)}").`, fix: "Replace it with the real text, or remove the section." });
     if (open) here({ id: "unfinished-text", severity: "minor", category: "content", message: `The page shows ${open.what} ("${open.words.slice(0, 80)}").`, fix: "Finish it or remove the part." });
 

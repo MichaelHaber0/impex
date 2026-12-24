@@ -282,8 +282,26 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   return status;
 }
 
-/** What the task's record shows about each requested deliverable. `canMake`: whether this setup has a tool that makes files. */
-export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
+/** A test or a note beside an app: changing one does not change what was tried. */
+const BESIDE_APP = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|\.md)$/i;
+/** A web app written by hand (E-2062): live its unit tests passed, nobody ever opened it, and it was not handed over. */
+function openedApp(status: DeliverableStatus, steps: readonly StepRecord[], made: readonly number[], canOpen: boolean): void {
+  const last = made.findLast((idx) => { const p = pathsOf(steps[idx]!); return !p.length || !p.every((x) => BESIDE_APP.test(x)); }) ?? -1;
+  const told = (s: StepRecord): string => s.record ?? s.output, looks = (s: StepRecord): boolean => s.ok && (BROWSER_TOOLS.has(s.tool) || (s.tool === "site_check" && inputOf(s).staticOnly !== true && !/NOT tested in a browser|^Stopped:/m.test(told(s))));
+  const seen = steps.findLastIndex((s, idx) => idx > last && looks(s));
+  if (seen >= 0) {
+    if (steps[seen]!.tool === "site_check" && /^Result:\s*FAIL/m.test(told(steps[seen]!))) status.problems.push("the app still fails its own test (blocker or major findings): fix the cause and run site_check again");
+    else status.checked.push("it was opened in a real browser");
+    return;
+  }
+  const page = made.map((idx) => steps[idx]!).findLast((s) => pathsOf(s).some((p) => /\.html?$/i.test(p)) && workspaceOf(s));
+  if (!canOpen || !page) { status.unchecked.push("it was not opened in a browser, so nobody has seen it work"); return; }
+  const file = pathsOf(page).find((p) => /\.html?$/i.test(p))!, dir = file.replace(/^(?:\.?\/)+/, "").split("/").slice(0, -1).join("/") || ".";
+  status.fixes.push(`it was never opened in a browser${steps.some(looks) ? " after its last change" : ""}: call site_check with workspace "${workspaceOf(page)}", dir "${dir.replace(/[^\w./-]/g, "").slice(0, 80)}" and flows that use it like a person (add something, see it in the list, load the page again), mend what it reports, then hand it over with site_package and workspace_deliver`);
+}
+
+/** What the task's record shows about each requested deliverable. `canMake`: whether this setup has a tool that makes files; `canOpen`: one that tries a page in a browser. */
+export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true, canOpen: boolean = false): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).map((d): DeliverableStatus => {
     // An "app" that is a script, bot or command-line tool is not a site: the builder's record applies only to a web app.
     const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (/^Built the app of "/.test(s.output) || (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app")) || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
@@ -307,7 +325,8 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
       if (gate.ok && steps.slice(made[0]).some((s) => s.ok && /^(?:run_checks|self_check|workspace_run|shell|run_command)$/.test(s.tool))) status.checked.push("checks passed after the last code change");
       else if (!gate.ok) status.problems.push(gate.why ?? "the code was not checked after its last change");
       else status.unchecked.push("no check ran on it");
-      if (!steps.slice(last).some((s) => s.ok && s.tool === "workspace_run" && (inputOf(s).kind === "node"))) status.unchecked.push("it was not launched");
+      if (webApp) openedApp(status, steps, made, canOpen);
+      else if (!steps.slice(last).some((s) => s.ok && s.tool === "workspace_run" && (inputOf(s).kind === "node"))) status.unchecked.push("it was not launched");
       return status;
     }
     const checkedByTool = made.some((idx) => SELF_CHECKING.has(steps[idx]!.tool) && /\b(?:Check:|opens|valid|Wrote |Made |\]\(\/)/.test(steps[idx]!.output));

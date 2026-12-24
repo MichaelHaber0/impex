@@ -94,11 +94,11 @@ export function textOf(el: El, skip = new Set(["script", "style", "noscript", "t
 
 export const INLINE = new Set("a abbr b bdi bdo big cite code data del dfn em font i ins kbd mark nobr q s samp small span strike strong sub sup time tt u var wbr".split(" "));
 /** The visible text with a line for each block: a sentence stays whole, whatever is bold in it. Parts shown as samples are left out. */
-export function linesOf(el: El): string {
+export function linesOf(el: El, without?: ReadonlySet<string>): string {
   let out = "";
   for (const c of el.children) {
     if (typeof c === "string") out += c.replace(/\s+/g, " ");
-    else if (!/^(?:script|style|noscript|template|title|head)$/.test(c.tag) && c.attrs.hidden === undefined && c.attrs["aria-hidden"] !== "true" && c.attrs["data-impex-sample"] === undefined) out += INLINE.has(c.tag) ? linesOf(c) : `\n${linesOf(c)}\n`;
+    else if (!/^(?:script|style|noscript|template|title|head)$/.test(c.tag) && c.attrs.hidden === undefined && c.attrs["aria-hidden"] !== "true" && c.attrs["data-impex-sample"] === undefined) out += without?.has(c.tag) ? "\n" : INLINE.has(c.tag) ? linesOf(c, without) : `\n${linesOf(c, without)}\n`;
   }
   return out;
 }

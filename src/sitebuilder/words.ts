@@ -4,7 +4,7 @@
 // (E-2053). Reading the result again changes nothing: a description is read at every build. Words about tags stay ("The <h1> tag");
 // the check names a page that shows markup as text.
 import { decode, INLINE, parseHtml, type El } from "./html.ts";
-import { address, aside, CODE, unmark } from "./markdown.ts";
+import { address, aside, CODE, esc, unmark } from "./markdown.ts";
 import { tagsIn } from "./markup.ts";
 
 const words = (s: string): Set<string> => new Set(s.split(" "));
@@ -29,6 +29,35 @@ function closings(s: string): Map<string, number> {
   const closed = new Map<string, number>();
   for (const m of s.matchAll(/<\/([a-z][\w:.-]*)\s*>/gi)) closed.set(m[1]!.toLowerCase(), m.index);
   return closed;
+}
+/** What a frame shows, as an address that opens on its own: a player's and Google's map's answer with an error outside a frame. */
+function openly(src: string): URL | undefined {
+  let u: URL;
+  try { u = new URL(src.startsWith("//") ? `https:${src}` : src); } catch { return undefined; }
+  if (!/^https?:$/.test(u.protocol)) return undefined;
+  const host = u.hostname.replace(/^www\./, ""), last = encodeURIComponent(u.pathname.split("/").filter(Boolean).at(-1) ?? "");
+  if (/^youtube(?:-nocookie)?\.com$/.test(host) && u.pathname.startsWith("/embed/")) return new URL(last === "videoseries" ? `https://www.youtube.com/playlist?list=${encodeURIComponent(u.searchParams.get("list") ?? "")}` : `https://www.youtube.com/watch?v=${last}`);
+  if (host === "player.vimeo.com") return new URL(`https://vimeo.com/${last}`);
+  if (!/(?:^|\.)google\.[a-z.]{2,7}$/.test(host) || !u.pathname.startsWith("/maps")) return u;
+  const pb = u.searchParams.get("pb") ?? "", at = /!2d(-?\d+(?:\.\d+)?)!3d(-?\d+(?:\.\d+)?)/.exec(pb);
+  const place = u.searchParams.get("q") ?? u.searchParams.get("destination") ?? /!1m2!1s[^!]*!2s([^!]+)/.exec(pb)?.[1] ?? (at ? `${at[2]},${at[1]}` : undefined);
+  return place ? new URL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place).replace(/[()]/g, (c) => (c === "(" ? "%28" : "%29"))}`) : undefined;
+}
+/** Frames of other sites as links (E-2061): they would load from there before a visitor asked for it, and the policy blocks them. */
+export function framesAsLinks(html: string, name = ""): { html: string; links: string[] } {
+  if (!/<iframe\b/i.test(html)) return { html, links: [] };
+  const links: string[] = [];
+  let out = "", from = 0;
+  for (const t of tagsIn(html)) {
+    if (t.name !== "iframe" || t.cut) continue;
+    const attr = (n: string): string => signs(t.attrs.find((a) => a.name === n)?.value ?? "").trim(), to = openly(attr("src"));
+    if (!to) continue;
+    const host = to.hostname.replace(/^www\./, ""), label = (attr("title") || (name.trim() ? `${name.trim()} (${host})` : host)).slice(0, 100), end = /^[^<]*<\/iframe\s*>/i.exec(html.slice(t.to, t.to + 2_000));
+    out += `${html.slice(from, t.from)}<p><a href="${esc(to.href)}">${esc(label)}</a></p>`;
+    from = t.to + (end?.[0].length ?? 0);
+    links.push(`"${label}" to ${to.href}`);
+  }
+  return { html: out + html.slice(from), links };
 }
 /** Whether a text is written with tags: one that is opened and closed, a line break, a comment, or a block it starts with. "The <h1> tag" is not. */
 function tagged(text: string): boolean {

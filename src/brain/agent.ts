@@ -728,7 +728,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
   const deliverablesOf = () => {
     if (opts.unattended) return [];
-    const all = deliverableStatus(opts.askedFor ?? objective, wholeRecord(), canMakeFiles());
+    const all = deliverableStatus(opts.askedFor ?? objective, wholeRecord(), canMakeFiles(), opts.tools.get("site_check") !== undefined);
     // "ok" after a finished answer: what that answer already said of the file is not said again. What is unfinished is.
     return toldBefore && !record.steps.some((x) => x.risk && x.risk !== "read_only") ? all.filter((d) => d.problems.length || d.fixes.length) : all;
   };

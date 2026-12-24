@@ -385,7 +385,7 @@ export function changesSite(s: StepRecord, ws: string | undefined, dir: string):
   if (!CHANGES_SITE.test(s.tool) || (!s.ok && s.tool !== "workspace_run")) return false; // a run that failed halfway has changed what it had changed
   const i = inputOf(s), at = workspaceOf(s);
   if (ws !== undefined && at !== undefined && at !== ws) return false;
-  const inside = (p: string): boolean => { const n = norm(p).replace(/^(?:\.?\/)+/, "").replace(/\/+$/, ""); return n === "" || n === "." || n === dir || n.startsWith(`${dir}/`) || dir.startsWith(`${n}/`); };
+  const inside = (p: string): boolean => { const n = norm(p).replace(/^(?:\.?\/)+/, "").replace(/\/+$/, ""); return dir === "." || n === "" || n === "." || n === dir || n.startsWith(`${dir}/`) || dir.startsWith(`${n}/`); };
   if (s.tool.startsWith("site_")) return siteDirOf(s) === dir;
   if (s.tool === "workspace_checkpoint") return i.action === "restore";
   if (s.tool === "workspace_run") {

@@ -133,7 +133,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // The site each conversation built last in a folder (E-1286). A rebuild that leaves the workspace out and changes the
   // site's name opened a new, empty workspace: live one site ended up scattered over three of them, none complete.
   const lastBuilt = new Map<string, { id: string; name: string }>();
-  const siteDir = (dir: string): string => cleanRelative(dir);
+  /** The folder of a site. "." is the workspace itself, where an app written by hand mostly stands (E-2062). */
+  const siteDir = (dir: string): string => (/^\s*(?:\.?\/)*\.?\s*$/.test(dir) ? "." : cleanRelative(dir));
   /** The workspace a call means: the one it names, else the one this conversation built its last site in (E-1405). */
   const siteAt = (wid: string | undefined, dir: string, sessionId: string | undefined): Workspace => {
     const id = wid ?? lastBuilt.get(`${sessionId ?? ""}\n${dir}`)?.id, ws = id ? mine.get(id) : undefined;
@@ -488,7 +489,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const dir = siteDir(i.dir);
       const ws = siteAt(i.workspace, dir, ctx?.sessionId);
       const root = abs(ws, dir);
-      if (!scanSite(root).files.size) throw new Error(`There is nothing in ${dir}/ to check; run site_build first or write the files.`);
+      if (!scanSite(root).files.size) throw new Error(`There is nothing in ${dir}/ to check; ${ws.exists("index.html") ? 'index.html stands in the workspace itself: call it with dir ".".' : "run site_build first or write the files."}`);
       if (ctx?.signal?.aborted) return { text: "Stopped: the task was stopped before the site check began. Nothing was tested.", failed: true };
       if (busy) throw new Error("Another site check is running; wait for it to finish.");
       busy = true;
@@ -591,7 +592,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const siteFiles = [...scanned.files.keys()].map((rel) => ({ path: `${dir}/${rel}` }));
       const newer = () => Math.max(0, ...siteFiles.map((f) => mtimeOf(ws, f.path))) > mtimeOf(ws, "reports/site/site-report.json") + 1000;
       if (report.digest !== undefined ? siteDigest(abs(ws, dir)) !== report.digest : newer()) throw new Error("The site changed after its last check: run site_check again.");
-      const name = i.name ?? (path.basename(dir) || "site");
+      const name = i.name ?? (dir === "." ? "app" : path.basename(dir) || "site");
       const files: Array<[string, Buffer]> = siteFiles.map((f) => [f.path.slice(dir.length + 1), ws.read(f.path)]);
       let spec: Spec | undefined;
       try { spec = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as Spec; } catch { /* not generated */ }

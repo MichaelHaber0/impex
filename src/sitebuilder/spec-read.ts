@@ -7,7 +7,7 @@ import { fold, ownersWords, type OwnersWords } from "./owner-words.ts";
 import { tidyMarkup } from "./markup.ts";
 import { ownForm } from "./own-form.ts";
 import { inventedFact, unfinished } from "./unfinished.ts";
-import { lineWords, moreThanWords, plainWords, proseWords, richWords } from "./words.ts";
+import { framesAsLinks, lineWords, moreThanWords, plainWords, proseWords, richWords } from "./words.ts";
 import { exampleEndpoint, exampleHost, htmlProblem, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, sectionSchema, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
 
 type Obj = Record<string, unknown>;
@@ -417,13 +417,25 @@ const NAMES = /^(?:type|id|title|heading|headline|header|sectiontitle|name)$/;
  * A text section that holds more than words is built from that markup, unless the security policy would block it.
  */
 function inWords(o: Obj, at: string, found: Found): void {
-  if (found.part || o.type === "html") return;
+  if (found.part) return;
+  const named = Object.keys(o).find((k) => /^(?:title|heading|headline)$/.test(flat(k)) && says(o[k])), links: string[] = [];
+  const unframed = (v: unknown): unknown => {
+    if (typeof v === "string") { const r = framesAsLinks(v, named ? plainWords(String(o[named])) : ""); links.push(...r.links); return r.html; }
+    return Array.isArray(v) ? v.map(unframed) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, e]) => [k, unframed(e)])) : v;
+  };
+  for (const k of Object.keys(o)) o[k] = unframed(o[k]);
+  if (links.length) found.changed.push(`${at}: a frame of another site (a map, a video) would load from there before a visitor asked for it, so it is a link: ${links.slice(0, 4).join("; ")}.`);
+  if (o.type === "html") return;
   if (o.type === "text") {
     const own = Object.keys(o).find((k) => { const v = o[k]; return !NAMES.test(flat(k)) && says(v) && moreThanWords(v) && !htmlProblem(tidyMarkup(v).html); });
     if (own !== undefined) { const html = o[own]; delete o[own]; o.type = "html"; o.html = html; found.changed.push(`${at}: its text holds more than words (a table, a form, a picture or boxes), so it is an "html" section with that markup.`); }
   }
   let tags = false;
-  const said = (v: string, t: string): string => { tags ||= t !== v && /<[a-z/!]/i.test(v); return t; };
+  const said = (v: string, t: string): string => {
+    if (v.trim() && !t.trim()) found.changed.push(`${at}: "${short(v, 60)}" holds no words a visitor could read${spacer(o) ? ", so this section is left out" : ""}.`);
+    else tags ||= t !== v && /<[a-z/!]/i.test(v);
+    return t;
+  };
   const read = (v: unknown, field: string): unknown => {
     if (typeof v === "string") return said(v, PLAIN.has(field) ? plainWords(v) : o.type === "text" && field === "" ? proseWords(v) : richWords(v));
     if (Array.isArray(v)) return v.flatMap((e: unknown) => { if (typeof e !== "string") return [read(e, field || "-")]; const lines = lineWords(e); said(e, lines.join("")); return lines; });
@@ -432,6 +444,8 @@ function inWords(o: Obj, at: string, found: Found): void {
   for (const k of Object.keys(o)) if (k !== "html" && k !== "type") o[k] = read(o[k], NAMES.test(flat(k)) || PLAIN.has(k) ? k : "");
   if (tags) found.tagged.push(at);
 }
+/** A text section with nothing but a text. */
+const spacer = (o: Obj): boolean => o.type === "text" && Object.keys(o).filter((k) => !/^(?:type|id|sample)$/.test(k)).length === 1;
 const asPlain = (o: Obj, ...fields: string[]): void => { for (const f of fields) if (says(o[f])) o[f] = plainWords(o[f]); };
 function plainly(v: unknown, field = ""): unknown {
   if (typeof v === "string") return PLAIN.has(field) ? plainWords(v) : field === "address" ? plainWords(v, ", ") : v;
@@ -715,7 +729,7 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
     for (const s of entries(o.sections as unknown[], at, found.changed)) {
       const place = `${at}.sections.${out.length}`, parts = apart(s);
       if (parts.length > 1) found.changed.push(`${place}: ${parts.length} lists in one ${String((s as Obj).type)} section, so each is a section of its own and the places after it move down by ${parts.length - 1}.`);
-      for (const p of parts) { const r = section(p, `${at}.sections.${out.length}`, found, out.length === 0); out.push(marked && isObj(r) && r.sample === undefined ? { ...r, sample: true } : r); }
+      for (const p of parts) { const r = section(p, `${at}.sections.${out.length}`, found, out.length === 0); if (isObj(r) && spacer(r) && typeof r.body === "string" && !r.body.trim()) continue; out.push(marked && isObj(r) && r.sample === undefined ? { ...r, sample: true } : r); }
     }
     o.sections = titlesAlone(out, at, found);
     // Without a name of its own it goes by its headline (E-1989). The first page is the home page and needs none.
@@ -1195,7 +1209,7 @@ export function readSpec(given: unknown, said = "", look?: Pictures, code?: (sit
   const { value, parsed } = withoutUnknown(inOurWords(given, found, look), found.left);
   const gone = [...new Set(found.left)]; // contact details are read twice: alone, and with what the sections add
   const left = gone.length ? [`Not used: ${gone.slice(0, 12).join("; ")}${gone.length > 12 ? `; and ${gone.length - 12} more` : ""}.`] : [];
-  if (!parsed.success) return { value, notes: [...left, ...found.changed], problems: parsed.error.issues.map((e) => ({ at: e.path.join("."), message: e.message })) };
+  if (!parsed.success) return { value, notes: [...left, ...found.changed], problems: parsed.error.issues.map((e) => ({ at: e.path.join("."), message: e.code === "too_small" && e.origin === "string" && e.minimum === 1 ? "is empty: write what it should say." : e.message })) };
   // What is marked as an example here is decided again at every build: the description is kept without those marks (E-1406).
   const spec = structuredClone(parsed.data), facts = honest(spec, said);
   return { value: parsed.data, spec, notes: [...left, ...found.changed, ...facts], problems: [] };

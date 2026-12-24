@@ -10,6 +10,7 @@ import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
 import { Findings } from "../../src/sitebuilder/findings.ts";
 import { parseHtml, textOf } from "../../src/sitebuilder/html.ts";
 import { renderSite } from "../../src/sitebuilder/render.ts";
+import { htmlProblem } from "../../src/sitebuilder/spec.ts";
 import { readSpec } from "../../src/sitebuilder/spec-read.ts";
 import { markupShown, plainWords, proseWords, richWords } from "../../src/sitebuilder/words.ts";
 
@@ -124,4 +125,35 @@ test("E-1986: a page that shows markup as text fails its check, code samples do 
   assert.equal(check("<p>**Fresh** coffee</p>").length, 1);
   assert.equal(check("<h2>## Our story</h2>").length, 1);
   for (const fine of ["<p>The &lt;h1&gt; tag is the headline.</p>", "<pre>&lt;p&gt;x&lt;/p&gt;</pre>", "<p>Write <code>&lt;b&gt;x&lt;/b&gt;</code></p>", "<p>AT&amp;T, 5 * 3 * 2</p>", "<textarea>&lt;p&gt;x&lt;/p&gt;</textarea>", "<p>Rated 5* by guests*</p>"]) assert.deepEqual(check(fine), [], fine);
+});
+
+test("E-2061: a map or a video in a frame becomes a link that opens on its own, a spacer goes, and words that are missing are asked for", () => {
+  const read = (...sections: unknown[]) => readSpec({ name: "Elm Bakery", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh bread", text: "Baked at five." }, ...sections] }] }, "");
+  const link = (section: Record<string, unknown>): string => {
+    const r = read(section);
+    assert.ok(r.spec, JSON.stringify(r.problems));
+    assert.match(r.notes.join("\n"), /pages\.0\.sections\.1: a frame of another site[^\n]*is a link/);
+    const html = String(renderSite(r.spec, { now: new Date(0) } as never).files.get("index.html"));
+    assert.doesNotMatch(html, /<iframe/);
+    return /<a href="(https?:[^"]*)"[^>]*>[^<]*<\/a>/.exec(html)![0].replace(/&amp;/g, "&");
+  };
+  const frame = (src: string, more = "") => `<iframe src="${src}" width="600" height="400"${more}></iframe>`;
+  assert.match(link({ type: "text", title: "Find us", body: frame("https://www.openstreetmap.org/export/embed.html?bbox=1&amp;layer=mapnik") }), /^<a href="https:\/\/www\.openstreetmap\.org\/export\/embed\.html\?bbox=1&layer=mapnik"[^>]*>Find us \(openstreetmap\.org\)</);
+  // The same in own markup, which was refused, and with a name of its own.
+  assert.match(link({ type: "html", title: "Find us", html: `<p>Behind the mill.</p>${frame("https://maps.google.com/maps?q=12+Elm+Street&output=embed", ' title="Map of the way here"')}` }), /^<a href="https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=12%20Elm%20Street"[^>]*>Map of the way here</);
+  // Google's own frame address answers with an error outside a frame; the place it shows is in it.
+  assert.match(link({ type: "text", title: "Find us", body: frame("https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3022.2!2d-73.98!3d40.75!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x89c2:0x1!2sElm%20Bakery%20(Mill)!5e0") }), /query=Elm%20Bakery%20%28Mill%29"/);
+  assert.match(link({ type: "text", title: "Find us", body: frame("https://www.google.com/maps/embed?pb=!1m14!1m12!1m3!1d3022.2!2d-73.98!3d40.75!2m3!1f0") }), /query=40\.75%2C-73\.98"/);
+  assert.match(link({ type: "text", title: "Film", body: `See how we bake. ${frame("//www.youtube-nocookie.com/embed/abc123?rel=0")}` }), /^<a href="https:\/\/www\.youtube\.com\/watch\?v=abc123"[^>]*>Film \(youtube\.com\)</);
+  // One without an address is no map: refused as before, now with what to write.
+  const bad = read({ type: "html", title: "Find us", html: '<iframe srcdoc="<p>x</p>"></iframe>' });
+  assert.match(htmlProblem(String((bad.value as any).pages[0].sections[1].html))!, /may not hold iframe[^\n]*Write a link to the map or video/);
+  // A spacer holds nothing that could be missed.
+  const spacer = read({ type: "text", body: "&nbsp;" }, { type: "text", title: "Story", body: "Two sisters." });
+  assert.deepEqual((spacer.spec as any).pages[0].sections.map((s: any) => s.title), ["Fresh bread", "Story"]);
+  assert.match(spacer.notes.join("\n"), /"&nbsp;" holds no words[^\n]*left out/);
+  // Under a title something is missing. The answer says what, in words.
+  const missing = read({ type: "text", title: "Story", body: "<!-- the owner's story goes here -->" });
+  assert.deepEqual(missing.problems, [{ at: "pages.0.sections.1.body", message: "is empty: write what it should say." }]);
+  assert.match(missing.notes.join("\n"), /pages\.0\.sections\.1: "<!-- the owner's story goes here -->" holds no words/);
 });

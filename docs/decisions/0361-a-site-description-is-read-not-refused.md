@@ -1,6 +1,6 @@
 # ADR-0361: A site description is read as it was meant, kept, and corrected place by place
 
-Status: accepted (2026-12-23; "By hand" 2026-12-24). E-1403 to E-1406, E-1413, E-1414, E-1416, E-1418, E-1970 to E-1981. Replaces the rule of E-1296 that nothing is dropped
+Status: accepted (2026-12-23; "By hand" 2026-12-24). E-1403 to E-1406, E-1413, E-1414, E-1416, E-1418, E-1970 to E-1989, E-2050 to E-2061. Replaces the rule of E-1296 that nothing is dropped
 or guessed.
 
 ## Context
@@ -16,6 +16,13 @@ two minutes), often with other parts changed on the way. Small models also resen
 - **Markup** is tidied the way a browser would read it (`markup.ts`): parts of a whole document, closing tags too many or too few and
   a cut-off end stay inside their section; markup that is right is not touched. Scripts, `on…` attributes and script addresses are
   refused. An address that ends up in a header or a robots file is one plain https address or left out.
+- **Words** come with tags, Markdown and character references: they are read as what they mean (`words.ts`, `markdown.ts`), and a figure
+  keeps its value ("£4<sup>99</sup>" is £4.99). A text that holds a table or boxes becomes an html section. A form in own markup that
+  sends nowhere becomes the builder's own with every word of it (`own-form.ts`), or stays as it was. A map or video frame is a link.
+- **Pages.** An entry of `pages` that is written like a section belongs to the page before it, unless the menu, a link or the owner
+  names it as a page.
+- **Lost parts.** A build that lost a page, a form or a section says so. What nobody asked for may go with a reason; a form the owner
+  asked for is owed until it is back.
 - **Refused** is only what the model has to settle: a missing fact or word, text nobody wrote ("Lorem ipsum", "Your text here"),
   unsafe markup, a link to nowhere, a made-up detail next to a real address, another site's name in the same folder.
 - **Kept.** A refused description is kept per conversation and site (memory only), a built one in `.site/spec.json`. `site_build` with

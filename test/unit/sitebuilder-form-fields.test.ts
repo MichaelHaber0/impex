@@ -286,3 +286,21 @@ test("E-2060: a search box that posts to a page the site has is told of its meth
     assert.match(box('action="/find" method="post"'), /^major search-no-page: [^\n]*a page this site does not have/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("E-2062: the label of a form's field (\"Item name:\") is no stand-in for a text, and a hand-written app is checked where it stands", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "labels-")), found = (body: string): string[] => {
+    fs.writeFileSync(path.join(root, "index.html"), `<!doctype html><html lang="en"><head><title>Pantry list</title></head><body><main><h1>Pantry list</h1>${body}</main></body></html>`);
+    const f = new Findings();
+    checkStatic(scanSite(root), f, {});
+    return f.list.filter((x) => x.id === "placeholder-text").map((x) => x.message);
+  };
+  try {
+    assert.deepEqual(found('<form><label for="n">Item name:</label> <input id="n"></form><table><tr><th>Item name</th></tr><tr><td>Rice</td></tr></table>'), []);
+    assert.equal(found("<h3>Item name</h3><p>Rice</p>").length, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  const k = kit(), ws = /w-[a-z0-9]{12}/.exec((await k.call("site_build", { spec: wholesale({}) })).text)![0], files = path.dirname(k.root(`workspace ${ws}`));
+  fs.writeFileSync(path.join(files, "index.html"), '<!doctype html><html lang="en"><head><title>Pantry list</title></head><body><main><h1>Pantry list</h1></main></body></html>');
+  fs.rmSync(path.join(files, "site"), { recursive: true });
+  await assert.rejects(async () => k.call("site_check", { workspace: ws, staticOnly: true }), /index\.html stands in the workspace itself: call it with dir "\."/);
+  for (const dir of [".", "./"]) assert.match((await k.call("site_check", { workspace: ws, dir, staticOnly: true })).text, /^Checked: \.\/ in workspace/m);
+});

@@ -207,7 +207,7 @@ export function htmlProblem(html: string): string | undefined {
   if (set.some((a) => a.name === "style")) return "may not hold style attributes (the security policy blocks them). Use classes and assets/custom.css.";
   if (set.some((a) => /^on[a-z]+$/.test(a.name))) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
   if (attrs.some((a) => a.name.startsWith("data-impex-"))) return "may not use data-impex-* attributes (they mark what the builder generated).";
-  if (/<\s*(?:iframe|object|embed|base|frame)\b/i.test(html) || attrs.some((a) => a.name === "http-equiv")) return "may not hold iframe, object, embed, base or meta refresh elements.";
+  if (/<\s*(?:iframe|object|embed|base|frame)\b/i.test(html) || attrs.some((a) => a.name === "http-equiv")) return "may not hold iframe, object, embed, base or meta refresh elements. Write a link to the map or video instead.";
   for (const { name, value = "" } of set) {
     // An animation in a drawing sets an address, too: values="#;javascript:...".
     const addresses = /^(?:href|src|action|formaction|xlink:href|poster|data|srcdoc|background|cite|ping)$/.test(name) ? [value] : /^(?:values|to|from|by)$/.test(name) ? urlAsBrowserReads(value).split(";").slice(0, 200) : [];
