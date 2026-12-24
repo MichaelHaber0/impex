@@ -51,7 +51,7 @@ export const fifth = (k: any): any[] => {
       const it = await find(name, looked), under = await real.at({ x: it.x, y: it.y });
       const at = { do: "click", ...toShare(it, screen()) };
       const from = did.length;
-      const o = how === "enter" ? await dive(words, [{ do: "keys", keys: "enter" }]) : how === "number" ? await dive(words, [{ do: "click", control: 1 }], "auto", undefined, [], looked || it.name)
+      const o = how === "enter" ? await dive(words, [{ do: "keys", keys: "enter" }]) : how === "number" ? await dive(words, [{ do: "click", control: 1 }], "auto", undefined, [], looked || it.name, { pick: /^\s*\d+\. (?:Split|Toggle)?Button / })
         : await dive(words, [{ ...at, target: how === "vague" ? "the blue button" : it.name }]);
       await sleep(1500);
       const extra = await came();
@@ -125,9 +125,12 @@ export const fifth = (k: any): any[] => {
       await real.click(await where("#go"), "left", 1);
       await sleep(2500);
       await shot("b-share-1");
-      const tab = await find(/^(?:Entire screen|Window)/i, "", /TabItem|Button|ListItem/i); await real.click(tab, "left", 1); await sleep(1500);
+      const tab = await find(/^Entire screen/i, "Entire", /TabItem/i); await real.click(tab, "left", 1); await sleep(1500);
       await shot("b-share-2");
-      const one = await find(/^(?:Screen|Entire screen)\b.*\d|^Entire screen$|^Screen\b/i, "", /ListItem|Button|Image|RadioButton/i); await real.click(one, "left", 1); await sleep(700);
+      // The picture of the screen lies in the middle of the box; its name differs between versions.
+      const one = (await real.controls(screen(), "")).items.find((x: any) => /Button|ListItem|Image|RadioButton/i.test(x.type) && x.y > tab.y + 20 && !/^(?:Share|Cancel)$/i.test(x.name) && x.w > 60) ?? { x: tab.x - 350, y: tab.y + 95 };
+      await real.click({ x: one.x, y: one.y }, "left", 1); await sleep(700);
+      await shot("b-share-3");
       const it = await find(/^Share$/i, "Share", /Button/), under = await real.at({ x: it.x, y: it.y });
       const o = await dive("what does this page say?", [{ do: "click", ...toShare(it, screen()), target: "Share" }]);
       await sleep(2000);
