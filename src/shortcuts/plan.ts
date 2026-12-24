@@ -10,7 +10,7 @@ import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, askedDates, dateSums, emptyBranches, gives, howToGet, keptByName, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, randomOnes, remindNow, sameDays, samePlace, searches, shared, timers, travelTimes, wayBack, wording, type Fresh } from "./slips.ts";
+import { RESULT, askedDates, dateSums, emptyBranches, gives, howToGet, keptByName, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, phoneLists, randomOnes, remindNow, sameDays, samePlace, searches, shared, stopIfNothing, timers, travelTimes, wayBack, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -45,6 +45,8 @@ export function readPlan(draft: Draft): Plan {
   const place = samePlace(start, says, typeof draft.name === "string" ? draft.name : "");
   if (place) problems.add(place);
   sameDays(start, says, changes);
+  const about = `${typeof draft.name === "string" ? draft.name : ""}\n${says}`;
+  phoneLists(lines, changes, problems);
   lines = searches(lines, changes, problems);
   wording(lines, problems);
 
@@ -53,7 +55,7 @@ export function readPlan(draft: Draft): Plan {
   const fresh: Fresh = (base) => { let name = base; for (let i = 2; names.has(nameKey(name)); i++) name = `${base} ${i}`; names.add(nameKey(name)); return name; };
   nameResults(lines, names);
   passOn(lines, names, fresh, problems);
-  lines = keptByName(lines, fresh);
+  lines = keptByName(lines, about, fresh, changes);
   lines = randomOnes(lines, fresh, changes, problems);
   lines = shared(lines, start, says, changes, problems);
   namedPerson(lines, says);
@@ -64,7 +66,7 @@ export function readPlan(draft: Draft): Plan {
   askedDates(lines);
   lines = remindNow(lines, runsByItself(start), says, changes);
   lines = wayBack(lines, fresh);
-  nextEvents(lines, `${typeof draft.name === "string" ? draft.name : ""}\n${says}`);
+  nextEvents(lines, about);
   travelTimes(lines);
   lengths(lines, says, problems);
   lines = timers(lines, fresh, changes, problems);
@@ -72,7 +74,7 @@ export function readPlan(draft: Draft): Plan {
   percents(lines, changes);
   for (const { step } of lines) if (step.do === "speak" && !step.to) { const from = lines.find((l) => l.step.do === "translate" && nameKey(l.step.save_as ?? "") === onlyRef(step.text)?.name); if (from) step.to = from.step.to!; } // a translation is read by a voice that speaks it
   if (runsByItself(start)) byItself(lines, changes, limits);
-  lines = closeBlocks(lines, problems);
+  lines = stopIfNothing(closeBlocks(lines, problems));
   emptyBranches(lines, problems);
   showResult(lines, runsByItself(start), fresh, changes);
   entries(lines, fresh);

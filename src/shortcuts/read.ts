@@ -32,7 +32,7 @@ const TABLE = `
 .setvalueforkey: set {WFDictionaryKey} to {WFDictionaryValue} in {WFDictionary}
 .getitemfromlist: take <the {=WFItemSpecifier} of >{WFInput}
 .count: count {Input}
-.math: {WFInput} <{=WFMathOperation}> {WFMathOperand}
+.math: {WFInput} {=WFMathOperation~+} {WFMathOperand}
 .calculateexpression: work out {Input}
 .round: round {WFInput}
 .statistics: <{=WFStatisticsOperation} of >{Input}

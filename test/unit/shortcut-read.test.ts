@@ -63,6 +63,11 @@ test("a shared shortcut is said in plain steps, with If, menu and loop set in", 
   ].join("\n"));
 });
 
+test("a sum without a sign is a plus: Apple leaves out what is usual", () => {
+  const said = explain(shortcut([act("number", { UUID: "A", WFNumberActionNumber: "4" }), act("math", { WFInput: ref(out("A", "Number")), WFMathOperand: "1" })]), "Plus");
+  assert.match(said, /\[Number\] \+ 1/);
+});
+
 test("what is done to a picture, a video or a file is named, with the picture it is done to", () => {
   const photo = () => ref(out("P", "Photos"));
   const said = explain(shortcut([

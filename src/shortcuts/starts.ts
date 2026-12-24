@@ -129,7 +129,7 @@ const SAID: [RegExp, When][] = [
   [/\bsunrise\b/i, "sunrise"], [/\bsunset\b/i, "sunset"], [/\b(?:stop|stops|turn off|dismiss)\w* (?:my |the )?alarm\b|\balarm (?:is |goes )?(?:stopped|off)\b|\bwake up\b/i, "alarm_stopped"], [/\bbed ?time\b|\bgo to (?:bed|sleep)\b/i, "bedtime"],
   [/\b(?:unplug|disconnect)\w*\b.*\b(?:charger|power|iphone|phone)\b/i, "unplugged"], [/\b(?:plug|charg)\w*\b/i, "charger"], [/\bcar ?play\b|\bget in(?:to)? (?:the|my) car\b/i, "carplay"], [/\blow power\b/i, "low_power"], [/\bairplane mode\b/i, "airplane"], [/\bscreenshot\b/i, "screenshot"],
   [/\bbattery\b.*?(\d{1,2}) ?%?/i, "battery"], [/\bwi-?fi\b/i, "wifi"], [/\b(?:arriv\w+ (?:at|in|to|home)|get(?:ting)? (?:to|home)|reach|come home)\b ?(.*)/i, "arrive"], [/\bleav(?:e|es|ing) (.+)/i, "leave"],
-  [/\bopen(?:s|ing)? (?:the )?(.+?)(?: app)?$/i, "app"], [/\be-?mails? (?:from|about|with|containing) (.+)/i, "email"], [/\b(?:message|text)s? (?:from|with|containing|that says) (.+)/i, "message"], [/\bconnect(?:s|ed)? to (.+)/i, "bluetooth"], [/\b(?:tap|scan) (?:an? |the )?(.*\bnfc\b.*|.*\btag\b.*)/i, "nfc"],
+  [/\bopen(?:s|ing)? (?:the )?(.+?)(?: app)?$/i, "app"], [/\be-?mails? (?:from|about|with|containing) (.+)/i, "email"], [/\b(?:message|text)s? (?:from|with|containing|that says) (.+)/i, "message"], [/\bconnect(?:s|ed)? to (.+)/i, "bluetooth"], [/^(?:when )?(.+?) (?:bluetooth|connects?)\b/i, "bluetooth"], [/^(?!when\b)(.+) app$/i, "app"], [/\b(?:tap|scan) (?:an? |the )?(.*\bnfc\b.*|.*\btag\b.*)/i, "nfc"],
   [/\bshar(?:e|ed|ing)\b/i, "share"], [/\b(?:tap|manual|siri|button|widget)/i, "tap"],
 ];
 const key = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
@@ -158,6 +158,9 @@ function daysIn(text: string): string[] | undefined {
 /** How each start is written, for the answer to a wrong one. */
 const WRITE: Partial<Record<When, string>> = { share: "share text", time: "every day at 07:00", arrive: "arrive gym", leave: "leave work", app: "app Maps", message: "message Mom", email: "email invoice", battery: "battery 20", bluetooth: "bluetooth AirPods", nfc: "nfc desk tag", focus: "focus Work" };
 
+/** "leave app" is two starts pasted together, "arrive <place>" is the guide itself: neither names anything. */
+const NO_NAME = /^(?:<[^<>]*>|(?:the |an? |my |your )?(?:place|location|somewhere|name|app|device|thing|connect(?:s|ed)?|arriv(?:es?|ing)|leav(?:es?|ing)|bluetooth|tap|share))$/i;
+
 /** The start as the model wrote it, as one text or as fields. A string answer says what to write instead. */
 export function readStart(raw: unknown): Start | string {
   if (raw === undefined || raw === null || raw === "") return { when: "tap" };
@@ -169,7 +172,7 @@ export function readStart(raw: unknown): Start | string {
   // "arrive at the gym", "app Instagram", "message from Mom": the start first, then what it needs to know.
   const [, lead = "", rest = ""] = /^\s*([\p{L}_-]+)\s*[:,]?\s+(.+)$/u.exec(text) ?? [];
   const first = whenOf(lead);
-  const pair = first && (first === "wifi" || (STARTS[first] as Kind).needs === "what") ? { w: first, what: rest.replace(/^(?:at|to|in|on|from|with|containing|that says|below|under|is)\s+/i, "") } : undefined;
+  const pair = first && (first === "wifi" || (STARTS[first] as Kind).needs === "what") ? { w: first, what: rest.replace(/^(?:connect(?:s|ed)? (?:to|with)|at|to|in|on|from|with|containing|that says|below|under|is)\s+/i, "") } : undefined;
   const when = whenOf(text) ?? (time ? "time" : pair?.w ?? said?.w);
   if (!when) return `start "${text.slice(0, 40)}" is not a way to start. Write it like one of these: tap, ${Object.values(WRITE).map((w) => `"${w}"`).join(", ")}, ${Object.entries(STARTS as Record<string, Kind>).filter(([k, s]) => s.pick && !s.needs && k !== "time").map(([k]) => k).join(", ")}`;
   const home = when === "arrive" && /\bhome\b/i.test(text) ? "home" : undefined;
@@ -185,6 +188,6 @@ export function readStart(raw: unknown): Start | string {
     return { when, ...(sort ? { what: sort } : {}) }; // the steps say it when the start does not
   }
   if (when === "battery") { const level = /\d{1,2}/.exec(what ?? text)?.[0]; what = level && `${level}%`; }
-  if ((STARTS[when] as Kind).needs === "what" && !what) return `start needs ${(STARTS[when] as Kind).what}: write it like "${WRITE[when]}"`;
+  if ((STARTS[when] as Kind).needs === "what" && (!what || NO_NAME.test(what))) return `start needs ${(STARTS[when] as Kind).what}: write it like "${WRITE[when]}"`;
   return { when, ...(what && ((STARTS[when] as Kind).needs || when === "wifi") ? { what: what.slice(0, 60) } : {}) };
 }

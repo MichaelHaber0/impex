@@ -344,6 +344,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     if (cases.length) push({ do: "end" }, n);
   };
   const ownFields = (kind: { do: string; on?: string }, raw: Loose, n: number): Step => {
+    if (kind.do === "save_file" || kind.do === "save_value") kind = { do: appends(raw) ? "log" : kind.do };
     const k = KINDS[kind.do]!;
     const takes = [...(k.needs ?? []), ...(k.may ?? []), ...(k.gives ? ["save_as" as const] : [])];
     const step: Step = { do: kind.do, ...(kind.on ? { on: kind.on } : {}) };
@@ -383,6 +384,19 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
   list(raw);
   tidyRefs(out);
   return out;
+}
+
+/** {"do":"save_file","title":"Expenses.txt","mode":"append"}: a file that grows. Says so and takes that field out. */
+function appends(raw: Loose): boolean {
+  let grows = false;
+  for (const [f, v] of Object.entries(raw)) {
+    const field = wordKey(f), said = str(v).toLowerCase();
+    if (/^(?:append|overwrite|replace)$/.test(field) && /^(?:true|false|yes|no)$/.test(said)) grows ||= (field === "append") === /^(?:true|yes)$/.test(said);
+    else if (/^(?:action|mode|operation|method|write_mode|if_exists)$/.test(field) && /append|overwrite|replace|^add|write|create/.test(said)) grows ||= /append|^add/.test(said);
+    else continue;
+    delete raw[f];
+  }
+  return grows;
 }
 
 const SIGNS = "<=|>=|!=|==|=|≤|≥|≠|<|>|(?:is )?(?:not equal to|equal to|not|greater than or equal to|less than or equal to|greater than|more than|less than|at least|at most|over|under|above|below)|is|equals|contains|does not contain|starts with|ends with";

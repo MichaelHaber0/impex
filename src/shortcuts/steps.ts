@@ -414,7 +414,7 @@ export const KINDS: Record<string, Kind> = {
   },
   page_text: {
     group: "Apps", needs: ["url"], gives: "text", sends: true,
-    say: (s, w) => `Read the web page ${w.v(s.url)}${w.keep(s)}`,
+    say: (s, w) => `Get the text of the web page at ${w.v(s.url)}${w.keep(s)}`,
     make: (s, b) => b.out(s, `${A}getwebpagecontents`, { WFInput: refs(s.url).length ? b.address(s.url) : b.token(s.url) }, "Contents of Web Page", "text"),
   },
   get_data: {

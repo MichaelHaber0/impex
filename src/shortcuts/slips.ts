@@ -302,9 +302,31 @@ export function askedDates(lines: Line[]) {
   }
 }
 
+// ---- What the phone has ----
+const HAS: [RegExp, string][] = [
+  [/\b(?:contacts?|friends?|people|address book)$/i, "pick_contact"], [/\b(?:photos?|pictures?|images?|camera roll|photo library)$/i, "pick_photo"], [/\b(?:events?|calendar|appointments?|meetings?)$/i, "events"], [/\b(?:reminders?|to-?dos?)$/i, "reminders"], [/\b(?:files?|documents?)$/i, "pick_file"],
+];
+/** {"do":"list","options":"contacts"} made a list with one word in it, and the shortcut called "contacts". */
+export function phoneLists(lines: Line[], changes: Set<string>, problems: Problems) {
+  for (const line of lines) {
+    const { step } = line, one = step.options?.length === 1 ? step.options[0]! : undefined;
+    if (!one || refs(one).length || (step.do !== "list" && step.do !== "choose")) continue;
+    const kind = one.split(/\s+/).length <= 4 ? HAS.find(([words]) => words.test(one.trim()))?.[1] : undefined;
+    if (!kind) { problems.at(line, `one thing is nothing to pick from: options needs two or more, like ["Pasta","Tacos"]`); continue; }
+    changes.add(`${step.do === "list" ? "a list of" : "choosing from"} "${one}" is ${kind}, which gets them from the phone`);
+    for (const f of ["options", "question"] as const) delete step[f];
+    step.do = kind;
+  }
+}
+
 // ---- For the next time ----
-/** "Save it as Level.txt" is no question where to save it: words with a name of their own are kept by it. A PDF or a photo gets the name. */
-export function keptByName(lines: Line[], fresh: Fresh): Line[] {
+const GROWS = /\b(?:logs?|logging|append(?:s|ed)?|new line|history|journal|diary|track(?:s|er|ing)?|running list|all in one file|each (?:one|time)|every (?:one|time)|adds? .{0,40}\b(?:file|list|log))\b/i;
+/**
+ * "Save it as Level.txt" is no question where to save it: words with a name of their own are kept by it. A PDF or a photo gets the
+ * name. An expense in a new line of one file is a log: kept as a value, each one would take the place of all before it.
+ */
+export function keptByName(lines: Line[], about: string, fresh: Fresh, changes: Set<string>): Line[] {
+  const readAgain = new Set(lines.filter((l) => l.step.do === "load_value").map((l) => fileKey(l.step.title)));
   return lines.flatMap((line, i) => {
     const { step } = line, r = onlyRef(step.value), title = step.title;
     const from = r && source(lines, i, r.name);
@@ -318,10 +340,15 @@ export function keptByName(lines: Line[], fresh: Fresh): Line[] {
       }
       step.do = "save_value";
     }
-    if ((step.do === "save_value" || step.do === "load_value") && title) step.title = title.replace(/\.(?:txt|json|text)$/i, "");
+    if ((step.do === "save_value" || step.do === "load_value" || step.do === "log") && title) step.title = title.replace(/\.(?:txt|json|text)$/i, "");
+    if (step.do === "save_value" && title && !readAgain.has(fileKey(title)) && GROWS.test(`${about}\n${title}`)) {
+      changes.add(`"${step.title}" grows by a line each time (log), because save_value keeps only the last one`);
+      return [{ step: { do: "log", text: step.value!, title: step.title! }, n: line.n }];
+    }
     return [line];
   });
 }
+const fileKey = (title: string | undefined) => nameKey((title ?? "").replace(/\.(?:txt|json|text)$/i, ""));
 
 // ---- The way back ----
 /**
@@ -392,9 +419,26 @@ export function emptyBranches(lines: Line[], problems: Problems) {
   });
 }
 
+/** "If there is nothing: say so. Read it." The steps after the end run in every case, so it has to stop there. */
+export function stopIfNothing(lines: Line[]): Line[] {
+  const out = [...lines];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const { step, n } = out[i]!, name = step.do === "if" && step.is === "empty" ? onlyRef(step.value)?.name : undefined;
+    if (!name) continue;
+    const end = out.findIndex((l, j) => j > i && !SAYS_SO.has(l.step.do));
+    if (end < i + 2 || out[end]!.step.do !== "end") continue; // it has an "else", or does more than say it
+    let loop = 0;
+    for (const l of out.slice(0, i)) if (OPENS.has(l.step.do)) loop++; else if (l.step.do === "end") loop--;
+    if (!loop && out.slice(end + 1).some((l) => refsOf(l.step).some((r) => r.name === name))) out.splice(end, 0, { step: { do: "stop" }, n });
+  }
+  return out;
+}
+
 // ---- Steps that do not wait or give nothing back ----
 const LOADS = new Set(["get_data", "page_text", "ai"]);
 const TELLS = new Set(["show", "alert", "notify", "speak"]);
+const SAYS_SO = new Set([...TELLS, "vibrate", "play_sound"]);
+const OPENS = new Set(["if", "menu", "repeat", "for_each"]);
 /** A search in Safari is the end of a shortcut: its result comes back to nobody. */
 export function searches(lines: Line[], changes: Set<string>, problems: Problems): Line[] {
   return lines.filter((line, i) => {

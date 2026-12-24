@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readPlan, type Draft, type Plan } from "../../src/shortcuts/plan.ts";
-import { readyCard } from "../../src/shortcuts/describe.ts";
+import { describePrompt, readyCard } from "../../src/shortcuts/describe.ts";
 import { readStart } from "../../src/shortcuts/starts.ts";
 import type { Step } from "../../src/shortcuts/steps.ts";
 import { BRIEF, RECIPES } from "../../src/shortcuts/tools.ts";
@@ -319,6 +319,47 @@ test("something can be kept for the next time: a count, a last time, the place w
   assert.equal(plan([{ do: "location", save_as: "spot" }, { do: "save_value", title: "Parking", value: "{spot}" }, { do: "load_value", title: "Parking", save_as: "car" }, { do: "show", text: "You parked at {car}" }]).steps[1]!.value, "{spot}");
 });
 
+test("a list of \"contacts\" is no list: what the phone has comes from the step that gets it", () => {
+  for (const [option, kind] of [["contacts", "pick_contact"], ["my friends", "pick_contact"], ["photos", "pick_photo"], ["upcoming events", "events"], ["reminders", "reminders"]] as const) {
+    const p = plan([{ do: "list", options: option, save_as: "one" }, { do: "show", text: "It is {one}" }]);
+    assert.deepEqual([p.steps[0]!.do, p.steps[0]!.save_as], [kind, "one"], option);
+    assert.match(p.changes.join(), new RegExp(kind));
+  }
+  const called = plan([{ do: "list", options: "contacts", save_as: "friend" }, { do: "call", to: "{friend}" }], { name: "Call a Friend", description: "Lets you pick a friend and calls them." });
+  assert.deepEqual(called.steps, [{ do: "pick_contact", save_as: "friend" }, { do: "call", to: "{friend}" }]);
+  assert.match(problem([{ do: "list", options: ["Pasta"], save_as: "meals" }, { do: "show", text: "{meals}" }]), /list.*two or more/);
+  assert.match(problem([{ do: "choose", question: "Which?", options: ["Pasta"], save_as: "meal" }, { do: "show", text: "{meal}" }]), /choose.*two or more/);
+});
+
+test("a file that is to grow is not replaced each time", () => {
+  const expense = (step: Record<string, unknown>) => plan([{ do: "ask", question: "How much?", type: "number", save_as: "amount" }, { do: "ask", question: "What for?", save_as: "what" }, { do: "text", value: "{now.date} {now.time} - ${amount} - {what}", save_as: "line" }, step, { do: "show", text: "Logged ${amount} for {what}" }], { name: "Log an Expense", description: "Asks how much and what for, then adds it as a new line in one text file." });
+  // As the model wrote it: first with "append", then without, after that had been refused.
+  for (const step of [{ do: "save_file", value: "{line}", title: "Expenses.txt", action: "append" }, { do: "save_file", value: "{line}", title: "Expenses.txt", mode: "append" }, { do: "save_file", value: "{line}", title: "Expenses.txt", append: true }, { do: "save_file", value: "{line}", title: "Expenses.txt" }, { do: "save_value", value: "{line}", title: "Expenses" }, { do: "append_to_file", value: "{line}", title: "Expenses.txt" }]) {
+    const p = expense(step);
+    assert.deepEqual(p.steps.find((s) => s.title), { do: "log", text: "{line}", title: "Expenses" }, JSON.stringify(step));
+  }
+  // The last value alone is what these are for.
+  const last = plan([{ do: "save_value", title: "Last Watered", value: "{now.date}" }, { do: "notify", text: "Noted" }], { name: "Plants Watered", description: "Remembers when you last watered the plants." });
+  assert.equal(last.steps[0]!.do, "save_value");
+  const counted = plan([{ do: "load_value", title: "Coffees", value: "0", save_as: "old" }, { do: "math", value: "{old} + 1", save_as: "new" }, { do: "save_value", title: "Coffees", value: "{new}" }, { do: "show", text: "{new}" }], { name: "Log a Coffee", description: "Adds one coffee to the count you keep." });
+  assert.equal(counted.steps[2]!.do, "save_value", "what is read again is one value");
+});
+
+test("nothing there: after it said so, the shortcut stops", () => {
+  const p = plan([{ do: "if", value: "{input}", is: "empty" }, { do: "show", text: "Nothing to read" }, { do: "end" }, { do: "page_text", url: "{input}", save_as: "page" }, { do: "ai", text: "Sum up: {page}", save_as: "sum" }, { do: "show", text: "{sum}" }], { start: "share link", name: "Page in Short", description: "Sums up the page you share." });
+  assert.deepEqual(kinds(p).slice(0, 4), ["if", "show", "stop", "end"]);
+  // With an "else", with a new value in the branch, or when nothing below needs it, there is nothing to stop for.
+  for (const steps of [
+    [{ do: "if", value: "{input}", is: "empty" }, { do: "show", text: "None" }, { do: "else" }, { do: "show", text: "{input}" }, { do: "end" }, { do: "vibrate" }],
+    [{ do: "ask", question: "What?", save_as: "words" }, { do: "if", value: "{words}", is: "empty" }, { do: "notify", text: "Nothing typed" }, { do: "end" }, { do: "vibrate" }],
+  ]) assert.ok(!kinds(plan(steps)).includes("stop"), JSON.stringify(steps));
+});
+
+test("the words to paste read like a sentence, also about what is shared", () => {
+  const p = plan([{ do: "page_text", url: "{input}", save_as: "page" }, { do: "show", text: "{page}" }], { start: "share link", name: "Page in Short", description: "Shows the words of the page you share." });
+  assert.match(describePrompt(p), /the text of the web page at the shared link/);
+});
+
 test("whatever the guides show is taken exactly as it stands there", () => {
   // The way back to a kept place is built with its coordinates (see above); everything else stays step by step.
   const built = (steps: Step[]) => steps.flatMap(({ do: k }) => (steps.some((s) => s.do === "directions") && steps.some((s) => s.do === "load_value") ? (k === "save_value" ? ["replace", "replace", k] : k === "directions" ? ["open_link"] : [k]) : [k]));
@@ -332,9 +373,11 @@ test("whatever the guides show is taken exactly as it stands there", () => {
   const shown = line.split(/, (?![^"]*"(?:,|$))/).map((s) => s.replace(/ \(default\)$/, "").replace(/^"|"$/g, ""));
   assert.ok(shown.length >= 7, line);
   assert.ok(shown.some((s) => s.startsWith("every day")), "with weekdays alone, small models made every night a weekday night");
+  assert.ok(shown.some((s) => s.includes("leave")), "without it one wrote \"leave app\"");
   for (const s of shown) {
     const filled = s.replace("<place>", "the gym").replace("<name>", "Maps");
-    for (const one of filled.startsWith("share ") ? filled.slice(6).split("|").map((k) => `share ${k}`) : [filled]) {
+    const either = /^(\w+)\|(\w+) (.+)$/.exec(filled); // "arrive|leave <place>"
+    for (const one of filled.startsWith("share ") ? filled.slice(6).split("|").map((k) => `share ${k}`) : either ? [`${either[1]} ${either[3]}`, `${either[2]} ${either[3]}`] : [filled]) {
       const start = readStart(one);
       assert.equal(typeof start === "string" ? start : start.when, /^(?:weekdays|every day) /.test(one) ? "time" : one.split(" ")[0], one);
     }

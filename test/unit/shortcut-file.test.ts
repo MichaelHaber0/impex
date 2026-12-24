@@ -145,8 +145,25 @@ test("a signer that is busy, broken or lying gives an error in words, never a fi
   await assert.rejects(signed(SENT, "X", answer("", 503)), /error \(503\)/);
   await assert.rejects(signed(SENT, "X", answer("<html>sorry</html>")), /not a shortcut file/);
   await assert.rejects(signed(SENT, "X", answer(new Uint8Array(6_000_000))), /far more than a shortcut/);
-  await assert.rejects(signed(SENT, "X", { fetch: async (_u, init) => { init.signal.throwIfAborted(); return await new Promise<Response>((_ok, no) => init.signal.addEventListener("abort", () => no(init.signal.reason))); }, timeoutMs: 20 }), /time/i);
+  await assert.rejects(signed(SENT, "X", { fetch: async (_u, init) => { init.signal.throwIfAborted(); return await new Promise<Response>((_ok, no) => init.signal.addEventListener("abort", () => no(init.signal.reason))); }, tries: [10, 10] }), /did not answer in time/);
   await assert.rejects(signed(SENT, "X", { ...answer(""), signer: "http://sign.example/api" }), /must begin with https/);
+});
+
+test("a request that hangs is sent once more: four of twenty hung when several were signed at once", async () => {
+  const never = (signal: AbortSignal) => new Promise<never>((_ok, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
+  const signer = pretendSigner();
+  // The answer never begins, or it stops in the middle of the file.
+  const middle = (signal: AbortSignal) => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(10)); void never(signal).catch((err: unknown) => c.error(err)); } }));
+  for (const first of [never, middle]) {
+    let sent = 0;
+    const file = await signed(SENT, "X", { tries: [15, 5_000], fetch: async (url, init) => (++sent === 1 ? first(init.signal) : signer.fetch(url, init)) });
+    assert.deepEqual([sent, isShortcutFile(file)], [2, true]);
+  }
+  // Whoever ends the task ends it: no second request.
+  let sent = 0;
+  const stop = new AbortController();
+  await assert.rejects(signed(SENT, "X", { signal: stop.signal, fetch: async (_url, init) => { sent++; setTimeout(() => stop.abort(new Error("the person left")), 5); return never(init.signal); } }), /the person left/);
+  assert.equal(sent, 1);
 });
 
 test("a cut or changed container is refused in words", () => {

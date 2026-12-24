@@ -117,7 +117,7 @@ const [ASK_BILL, ASK_TIP] = EXAMPLE.steps;
 const SMALL_EXAMPLE = { name: "Add a Tip", description: "Works out the tip and the total.", steps: [ASK_BILL, ASK_TIP, { do: "math", value: "{bill} + {bill} * {tip}%", save_as: "total" }, { do: "show", text: "Total: ${total}" }] };
 export const BRIEF = {
   description: `Make an iPhone shortcut or automation. Decide the details yourself and call it at once.
-name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "every day at 22:30", "weekdays at 07:00", "arrive <place>", "app <name>", "battery 20%", "share text|link|photo|file", charger, sunset ... give: "words" only for text to paste into Describe a Shortcut.
+name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "every day at 22:30", "weekdays at 07:00", "arrive|leave <place>", "app <name>", "battery 20%", "share text|link|photo|file", charger, sunset ... give: "words" only for text to paste into Describe a Shortcut.
 Only the steps the wish needs, in order. save_as names a result, used as {bill}, {weather.temperature} or {event.title}. Always there: {now.time}, {today}, {clipboard}, {input} (what was shared). People and places by name, no number or address. if, menu, repeat and for_each close with end.
 Steps ("?" may be left out): ${shortCatalogue()}
 type of ask: text|number|date|time. is: is|is_not|contains|over|under|at_least|at_most|has_value|empty.

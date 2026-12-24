@@ -317,10 +317,13 @@ test("every start can be written as one short text", () => {
     ["arrive gym", "arrive", "gym"], ["arrive at the gym", "arrive", "the gym"], ["arrive: work", "arrive", "work"], ["leave work", "leave", "work"], ["app Instagram", "app", "Instagram"], ["message from Mom", "message", "Mom"], ["message running late", "message", "running late"],
     ["email invoice", "email", "invoice"], ["battery 20%", "battery", "20%"], ["battery 20", "battery", "20%"], ["bluetooth AirPods Pro", "bluetooth", "AirPods Pro"], ["nfc desk tag", "nfc", "desk tag"], ["focus Work", "focus", "Work"], ["wifi HomeNet", "wifi", "HomeNet"],
     ["share link", "share", "link"], ["share photo", "share", "photo"], ["share: text", "share", "text"], ["when I arrive at home", "arrive", "home"],
+    ["car bluetooth", "bluetooth", "car"], ["my car bluetooth connects", "bluetooth", "my car"], ["when my AirPods connect", "bluetooth", "my AirPods"], ["bluetooth connects to my car", "bluetooth", "my car"], ["Spotify app", "app", "Spotify"],
   ] as const;
   for (const [text, when, what] of cases) assert.deepEqual(readStart(text), { when, what }, text);
   assert.deepEqual(readStart("weekdays at 18:30"), { when: "time", time: "18:30", days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] });
   assert.deepEqual(readStart("time 07:00"), { when: "time", time: "07:00" });
+  // Two starts pasted together name no place, no app and no device.
+  for (const [text, says] of [["leave app", /leave work/], ["arrive bluetooth", /arrive gym/], ["app leave", /app Maps/], ["arrive <place>", /arrive gym/], ["app <name>", /app Maps/], ["bluetooth", /bluetooth AirPods/], ["leave place", /leave work/]] as const) assert.match(String(readStart(text)), says, text);
   for (const text of ["tap", "sunrise", "sunset", "alarm_stopped", "bedtime", "charger", "unplugged", "carplay", "low_power", "airplane", "screenshot", "wifi"]) assert.deepEqual(readStart(text), { when: text }, text);
 });
 
