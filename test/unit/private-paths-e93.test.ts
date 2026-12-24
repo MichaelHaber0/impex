@@ -20,6 +20,7 @@ import { createInsightStore } from "../../src/memory/insights.ts";
 import { inTaskScope, keepSitePrivate, privatePage, saysPrivate, taskHoldsPrivate } from "../../src/models/private-data.ts";
 import { keepPrivateFilesIn, noteFiles, readsPrivateFile } from "../../src/models/private-files.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import type { AdapterRequest } from "../../src/models/types.ts";
 import { hideContacts } from "../../src/shared/hide-contacts.ts";
 import { createSecretVault } from "../../src/secrets/vault.ts";
 import { createLogger } from "../../src/shared/logger.ts";
@@ -282,13 +283,15 @@ test("E-93: what IMPEX keeps of a private task in its own data folder is private
     [false, "run_command", command(`wc -l ${at("tasks.jsonl")}`, `(Get-Item ${at("tasks.jsonl")}).Length`), /\d/],
   ];
   for (const [isPrivate, tool, input, shows] of cases) {
-    const group = ["code_search"].includes(tool) ? [call("l1", "load_tools", { group: "code" })] : [];
-    const b = app(t, [...group, call("g2", tool, input), { reply: "It says this." }, { reply: "It says this." }], [{ reply: "It says this." }, { reply: "It says this." }], { ...full, IMPEX_DATA_DIR: data });
-    const { session } = await b.ask("Do this once and tell me what it says");
+    // Both models answer from one list: which of them is asked next depends on the words and on the step before.
+    const steps = [...(tool === "code_search" ? [call("l1", "load_tools", { group: "code" })] : []), call("g2", tool, input)], gemini: AdapterRequest[] = [];
+    const either = (id: "gemini" | "groq") => ({ id, complete(req: AdapterRequest) { if (id === "gemini") gemini.push(req); return new FakeProvider(id, [steps.shift() ?? { reply: "It says this." }]).complete(req); } });
+    const b = testApp({}, { ...full, IMPEX_DATA_DIR: data }, { adapters: [either("gemini"), either("groq")] }), session = b.app.orchestrator.createSession();
+    await b.app.orchestrator.handle(session, "Do this once and tell me what it says");
     const shown = session.messages.find((m) => m.role === "tool" && m.toolCallId === "g2")!, what = `${tool} ${JSON.stringify(input)}`;
     assert.match(shown.text, shows, what);
     assert.equal(shown.privateData === true, isPrivate, `${what}: ${shown.text.slice(0, 200)}`);
-    assert.doesNotMatch(sent(b.gemini), /4411/, what);
+    assert.doesNotMatch(sent({ calls: gemini }), /4411/, what);
     b.app.close();
   }
 });

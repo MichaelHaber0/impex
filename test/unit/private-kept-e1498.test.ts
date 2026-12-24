@@ -480,7 +480,7 @@ test("E-1498: 'Still working on that' names the step a private task is at: his r
     assert.equal(hub.onSpoken(1, "Which flour do I need for a pizza"), "task");
     await until(() => w.calls.length > spoken, "the spoken request");
     assert.match(String(w.calls[spoken]!.req.system), /Also running now, in the background: "Read the newest one and answer it"/);
-    assert.deepEqual(w.since(spoken), { asked: ["gemini"], leaked: !isPrivate });
+    assert.equal(w.since(spoken).leaked, !isPrivate, "whoever is asked");
     go();
     await hub.idle();
     stop.abort();
