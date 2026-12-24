@@ -78,7 +78,8 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
       const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
       const program = await onLine(line);
       // In the middle of its start the program does not know `require` yet, and the line that asked then never gets to know it: the next try has its own.
-      await program("return 1;");
+      // A little later it knows `require`, but Electron's own parts are not there yet.
+      if ((await program("return typeof electron?.BrowserWindow;")) !== "function") throw new Error("Electron is not ready yet");
       letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
       return program;
     } catch (e) { why = e; ws?.close(); await sleep(500); }
