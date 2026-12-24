@@ -127,9 +127,14 @@ test("independent workers cannot dispatch more than the reserved free allowance"
       let mockTransportCalls = 0;
       let ledgerBusy = 0; // refused because the ledger stayed locked for longer than its wait: nothing could be written down
       for (let i = 0; i < 20; i++) {
+        const started = performance.now();
         const decision = firewall.reserve(workerData.request);
         if (decision.allowed) mockTransportCalls++;
-        else if (decision.reason === "usage_unavailable") ledgerBusy++;
+        else if (decision.reason === "usage_unavailable") {
+          const waited = Math.round(performance.now() - started);
+          if (waited < 4_000) throw new Error("refused after " + waited + " ms, without waiting its turn at the ledger");
+          ledgerBusy++;
+        }
       }
       firewall.close();
       parentPort.postMessage({ mockTransportCalls, ledgerBusy });
