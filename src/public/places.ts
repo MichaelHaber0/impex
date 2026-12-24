@@ -3,7 +3,8 @@
 // tools/builtin/open-map.ts. Everybody writes on that map: its text comes marked as data from outside, and the turn counts as one
 // that read the web. The rates are numbers in IMPEX's own words, so they do not.
 import { z } from "zod";
-import { findPlaces, MAP_CREDIT, wayBetween, type MapDesk } from "../tools/builtin/open-map.ts";
+import { LINK_DESCRIPTION, linkFor, linkInput, type LinkWish } from "../tools/builtin/one-tap.ts";
+import { findPlaces, MAP_CREDIT, spotOf, wayBetween, type MapDesk } from "../tools/builtin/open-map.ts";
 import { convert } from "../tools/builtin/open-rates.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { WebTurn } from "./web.ts";
@@ -22,7 +23,7 @@ const rateInput = z.object({
   amount: z.number().positive().max(1e12).default(1),
 }).strict();
 
-export function placeTools(o: { desk: MapDesk; web: WebTurn }): { find: Tool<z.input<typeof findInput>>; way: Tool<z.input<typeof wayInput>> } {
+export function placeTools(o: { desk: MapDesk; web: WebTurn; now?: () => number; zone?: () => string | undefined }): { find: Tool<z.input<typeof findInput>>; way: Tool<z.input<typeof wayInput>>; link: Tool<LinkWish> } {
   /** Only the user's own request goes out: after a page was read, no words from their notes. */
   const mayAsk = (...words: (string | undefined)[]) => { const why = o.web.leaks(words.filter(Boolean).join(" ")); if (why) throw new Error(why); };
   const shown = (r: { text: string; urls: string[] }): string => {
@@ -43,6 +44,17 @@ export function placeTools(o: { desk: MapDesk; web: WebTurn }): { find: Tool<z.i
       description: "How far and how long from one place to another, by car, on foot or by bike, and a link that leads there; for trains and buses the link alone.",
       risk: "read_only", untrustedOutput: true, input: wayInput,
       async run({ from, to, by }, ctx) { mayAsk(from, to); return shown(await wayBetween(o.desk, { from, to, by }, ctx.signal)); },
+    },
+    // A link carries its words to somebody else's site once it is opened: the same guard as for a search (E-1856).
+    link: {
+      name: "one_tap_link", description: LINK_DESCRIPTION, risk: "read_only", input: linkInput,
+      async run(i, ctx) {
+        mayAsk(i.what, i.from, i.to, i.shop);
+        const r = await linkFor(i, { now: o.now ?? Date.now, ...(o.zone ? { zone: o.zone } : {}), spot: (p, s) => spotOf(o.desk, p, s), reader: "read_page" }, ctx.signal);
+        if (r.mapped) return shown({ text: `${r.text}\n${MAP_CREDIT}`, urls: r.urls });
+        for (const u of r.urls) o.web.vouched.add(new URL(u).href);
+        return r.text;
+      },
     },
   };
 }

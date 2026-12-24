@@ -14,6 +14,8 @@ const THIRD_PARTY = [
   "wikipedia", "workspace_read", "workspace_run",
   // E-1030 (E-175): other people's cells, file names and map or listing names
   "data_table", "list_dir", "directions", "air_quality", "market_price",
+  // E-1856: a ride's link prints the name the open map gives the place (untrustedFor: the other kinds print only what was asked for)
+  "one_tap_link",
 ];
 
 // E-1030 (E-175): lookups decided to stay trusted, each with the reason. A tool moves out of this list into THIRD_PARTY

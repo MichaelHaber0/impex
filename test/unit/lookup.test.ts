@@ -124,8 +124,8 @@ test("qr_code saves a PNG in the workspace for the chat to attach; air quality e
 
 test("lookup tools sit in their own on-demand group, which Michael's words preload", () => {
   const tools = lookupTools(os.tmpdir());
-  assert.equal(tools.length, 13);
-  for (const t of tools) assert.equal(t.group, LOOKUP_GROUP);
+  assert.deepEqual(tools.filter((t) => t.group !== LOOKUP_GROUP).map((t) => [t.name, t.group]), [["one_tap_link", "links"]], "the links share the map's one line and nothing else (E-1856)");
+  assert.equal(tools.length, 14);
   for (const t of tools) assert.equal(t.risk, t.name === "qr_code" ? "reversible" : "read_only");
   const groups = [{ name: LOOKUP_GROUP, description: "", tools: [] }] as unknown as Parameters<typeof groupsFor>[1];
   for (const ask of ["how far is it to Princeton", "translate this to Hebrew", "what's the bitcoin price", "make a QR code for my site", "air quality in Newark", "find research papers on bamboo", "pharmacy open late near times square", "whats the phone number of the ikea in brooklyn", "what time does target close today"]) {

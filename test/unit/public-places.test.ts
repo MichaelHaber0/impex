@@ -23,6 +23,7 @@ const pharmacy = row("Duane Reade", 40.7575, -73.9848, { extratags: { opening_ho
 const world = (asked: string[]): typeof fetch => (async (u: string | URL | Request) => {
   const url = new URL(String(u)); asked.push(url.href);
   if (url.hostname === "api.frankfurter.dev") return Response.json({ date: "2026-12-24", base: "USD", quote: "EUR", rate: 0.9357 });
+  if (url.hostname === "www.flightstats.com") return new Response("<html><title>UA100</title><p>UA 100 United Airlines</p><p>Departed, 25 minutes late, gate 34</p></html>", { headers: { "content-type": "text/html" } });
   if (url.hostname === "routing.openstreetmap.de") return Response.json({ code: "Ok", routes: [{ distance: 4_500, duration: 3_600 }] });
   return Response.json(url.searchParams.get("q")?.startsWith("[") ? [pharmacy, row("Two", 40.758, -73.986), row("Three", 40.759, -73.986), row("Four", 40.76, -73.986)] : [row(url.searchParams.get("q") ?? "", 40.7571, -73.9857)]);
 }) as typeof fetch;
@@ -58,6 +59,26 @@ test("a question about a place or a way brings the map, also in other words; eve
   assert.deepEqual(offered("nearest gas station"), ["web_search", "find_places", "directions"]); assert.deepEqual(offered("250 usd to euros"), ["web_search", "exchange_rate"]); assert.deepEqual(offered("tell me a joke"), ["web_search"]);
 });
 
+test("a filled-in link is IMPEX's own text; only a ride shows a name from the map, and is marked as such", async () => {
+  const asked: string[] = [], web = new WebTurn("where is 1Z5R89390357567127", "my doctor is Willowbrook"), t = placeTools({ desk: quick(asked), web, now: () => Date.parse("2026-12-24T20:00:00Z"), zone: () => "America/New_York" });
+  const parcel = String(await t.link.run({ kind: "parcel", what: "1Z5R89390357567127" }, ctx));
+  assert.match(parcel, /^UPS: 1Z5R89390357567127\nhttps:\/\/www\.ups\.com\/track\?tracknum=1Z5R89390357567127\n/); assert.equal(web.tainted, false); assert.equal(web.credits.size, 0); assert.deepEqual(asked, []);
+  assert.ok(web.vouched.has("https://www.ups.com/track?tracknum=1Z5R89390357567127"));
+  const ride = String(await t.link.run({ kind: "ride", to: "Penn Station" }, ctx));
+  assert.match(ride, /^<web-data id="\w+" source="OpenStreetMap">[^]*Uber: https:\/\/m\.uber\.com\/ul\/\?/); assert.equal(web.tainted, true); assert.equal(web.credits.get("OpenStreetMap"), MAP_CREDIT); assert.equal(asked.length, 1);
+  // The turn has read outside text now: nothing from his notes may stand in a link, whoever it opens at.
+  for (const kind of ["whatsapp", "shop", "video"] as const) await assert.rejects(async () => t.link.run({ kind, what: "Willowbrook" }, ctx), /saved notes/, kind);
+  await assert.rejects(async () => t.link.run({ kind: "ride", to: "Willowbrook clinic" }, ctx), /saved notes/);
+});
+
+test("the link tool is there for what only the user can finish, and nowhere else", () => {
+  const all = ["web_search", "find_places", "directions", "one_tap_link"].map((name) => ({ name, description: "", inputSchema: {} }) as unknown as ToolSpec), offered = (t: string) => offerTools(all, t).map((s) => s.name);
+  assert.deepEqual(offered("track my package 1Z5R89390357567127"), ["web_search", "one_tap_link"]);
+  assert.deepEqual(offered("find me a flight from boston to miami"), ["web_search", "one_tap_link"]);
+  assert.deepEqual(offered("book me a table for 2 at an italian place in soho"), ["web_search", "find_places", "directions", "one_tap_link"]);
+  assert.deepEqual(offered("what is 17 percent of 80"), ["web_search"]);
+});
+
 // ---- through a whole turn
 
 type Step = { text?: string; tools?: [string, object][] };
@@ -91,7 +112,20 @@ test("\"250 usd to euros\" is a sum at the central banks' rate and says so", asy
   assert.match(p.asked[1]!.messages.map((m) => m.text).join("\n"), /250 USD = 233\.93 EUR \(1 USD = 0\.9357 EUR, daily rate of 2026-12-24\)/);
 });
 
+test("\"where is my package\" ends in the carrier's page for exactly this number", async (t) => {
+  const link = "https://www.ups.com/track?tracknum=1Z5R89390357567127";
+  const p = platform(t, (n) => n === 1 ? { tools: [["one_tap_link", { kind: "parcel", what: "1Z5R89390357567127" }]] } : { text: `UPS shows where it is right now, one tap:\n${link}` });
+  assert.equal((await p.say("where is my package 1Z5R89390357567127")).reply, `UPS shows where it is right now, one tap:\n${link}`);
+  assert.deepEqual(p.urls, [], "nobody is asked for that"); assert.ok(p.asked[0]!.tools!.some((s) => s.name === "one_tap_link"));
+});
+
+test("a flight's status is read from the page the link opens", async (t) => {
+  const p = platform(t, (n) => n === 1 ? { tools: [["one_tap_link", { kind: "flight_status", what: "UA100" }]] } : n === 2 ? { tools: [["read_page", { url: "https://www.flightstats.com/v2/flight-tracker/UA/100" }]] } : { text: "UA100 left 25 minutes late from gate 34." });
+  assert.equal((await p.say("is flight ua100 on time")).reply, "UA100 left 25 minutes late from gate 34.");
+  assert.match(p.asked[1]!.messages.map((m) => m.text).join("\n"), /read_page/); assert.match(p.asked[2]!.messages.map((m) => m.text).join("\n"), /25 minutes late/);
+});
+
 test("the privacy page says where the words of a place, a way, a currency and a picture go", () => {
   const page = readFileSync(new URL("../../src/public/web/privacy.html", import.meta.url), "utf8");
-  for (const named of [/openstreetmap\.org\/copyright/, /© OpenStreetMap contributors/, /routing\.openstreetmap\.de/, /frankfurter\.dev/, /pollinations\.ai/]) assert.match(page, named);
+  for (const named of [/openstreetmap\.org\/copyright/, /© OpenStreetMap contributors/, /routing\.openstreetmap\.de/, /frankfurter\.dev/, /pollinations\.ai/, /link (?:that )?opens/i]) assert.match(page, named);
 });

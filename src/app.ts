@@ -79,7 +79,7 @@ import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
-import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
+import { LINKS_DESCRIPTION, LINKS_GROUP, LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -1212,6 +1212,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
+  tools.describeGroup(LINKS_GROUP, LINKS_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1463,7 +1464,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   let inFlight = 0;
   const inner = createOrchestrator({
-    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
+    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     tasksFile,
     standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
     // Whom "me" and a name he writes are, and the addresses every task may write to besides what it read (E-256, E-131).

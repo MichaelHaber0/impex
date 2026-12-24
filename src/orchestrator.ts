@@ -258,6 +258,8 @@ export interface OrchestratorOptions {
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
   now?: () => number;
+  /** The network the tools use; a test hands in a stand-in, so that no tool of a scripted task reaches the real one. */
+  fetch?: typeof globalThis.fetch;
 }
 
 const MEMORY_IN_PROMPT = 24; // with more than this, the standing instructions and the notes that match the request (ADR-0027)
@@ -451,7 +453,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
       if (afterStop) {
-        const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: globalThis.fetch, sessionId: session.id });
+        const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: opts.fetch ?? globalThis.fetch, sessionId: session.id });
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
       const r = await runWithOrigin(origin, () => runTask(
@@ -463,7 +465,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           autonomy,
           maxTokens: opts.maxTokens, sessionId: session.id, limits: deep ? deepLimits(opts.limits) : opts.limits, tasksFile: opts.tasksFile,
           ...(deep ? { deep: true } : {}),
-          ...(opts.now ? { now: opts.now } : {}),
+          ...(opts.now ? { now: opts.now } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(opts.preload ? { groupsFor: opts.preload } : {}),
           ...(h.images?.length ? { images: h.images } : {}),

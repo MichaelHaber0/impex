@@ -149,6 +149,11 @@ async function locate(desk: MapDesk, said: string, signal: AbortSignal, via?: ty
   // Five digits are a ZIP code: without the country the map finds one in Algeria.
   return spotsOf(await desk.search({ q: said, limit: "1", ...(/^\d{5}(?:-\d{4})?$/.test(said) ? { countrycodes: "us" } : {}) }, signal, via))[0];
 }
+/** Where a place is and which one was meant, for a link that opens there (one-tap.ts). */
+export async function spotOf(desk: MapDesk, said: string, signal: AbortSignal, via?: typeof fetch): Promise<{ name: string; lat: number; lon: number } | undefined> {
+  const s = await locate(desk, said, signal, via);
+  return s && { name: called(s), lat: s.lat, lon: s.lon };
+}
 const unknown = (place: string) => `The map does not know “${place}”. It knows addresses, stations, squares, neighbourhoods and towns, not street corners: try one of these with the town.`;
 /** Which one was meant: "Times Square, New York", "Springfield, Illinois". */
 function called(s: Spot): string {

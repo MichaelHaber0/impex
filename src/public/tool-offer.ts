@@ -5,6 +5,7 @@
 // run is untouched, but the model never sees its name).
 import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
+import { LINK_WORDS } from "../shared/link-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
 import { NEWS_WORDS } from "../shared/news-words.ts";
@@ -59,6 +60,7 @@ const TOPICS: { tools: readonly string[]; words: Pick<RegExp, "test"> }[] = [
   { tools: ["make_picture"], words: PICTURE_WORDS },
   { tools: ["run_program"], words: PROGRAM_WORDS },
   { tools: ["find_places", "directions"], words: PLACE_WORDS },
+  { tools: ["one_tap_link"], words: LINK_WORDS },
   { tools: ["exchange_rate"], words: MONEY_WORDS },
   { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: { test: aboutModelTest } },

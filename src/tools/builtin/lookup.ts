@@ -7,13 +7,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { htmlToText } from "../../shared/html.ts";
-import { findPlaces, MapDesk, wayBetween } from "./open-map.ts";
+import { localZone } from "../../shared/local-time.ts";
+import { LINK_DESCRIPTION, linkFor, linkInput, type LinkWish } from "./one-tap.ts";
+import { findPlaces, MAP_CREDIT, MapDesk, spotOf, wayBetween } from "./open-map.ts";
 import { qrPng } from "./qr-png.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 
 export const LOOKUP_GROUP = "lookup";
 export const LOOKUP_DESCRIPTION =
-  "places, directions, translate, define, holidays, papers, books, QR codes, domain owner, stock and crypto prices (information only), npm/PyPI, old web page copies, air quality";
+  "places, directions, translate, define, holidays, papers, books, QR codes, domain owner, stock/crypto prices, npm/PyPI, old web pages, air quality";
+export const LINKS_GROUP = "links";
+export const LINKS_DESCRIPTION = "a site opened filled in: parcel, ride, flight, shop";
 
 const UA = { "user-agent": "IMPEX/1.0 (personal assistant)" };
 const TIMEOUT_MS = 20_000;
@@ -318,5 +322,16 @@ export function lookupTools(workspace: string, desk = new MapDesk({ fetch: (...a
     },
   };
 
-  return [findPlace, directions, translate, defineWord, holidays, papers, books, qrCode, domainInfo, marketPrice, packageInfo, wayback, airQuality].map((t) => ({ ...t, group: LOOKUP_GROUP }));
+  // The last tap is his: the site or app opens with everything filled in (E-1856). It shares the map's one line, and is a group of its own
+  // so that "get me an Uber" does not bring thirteen lookups along. Only a ride prints a name from the map.
+  const link: Tool<LinkWish> = {
+    name: "one_tap_link", description: LINK_DESCRIPTION, risk: "read_only", input: linkInput, group: LINKS_GROUP,
+    untrustedOutput: true, untrustedFor: (i) => i.kind === "ride", vouchesForUrls: true, timeoutMs: 60_000,
+    async run(i, ctx): Promise<ToolOutput> {
+      const r = await linkFor(i, { now: ctx.now, zone: () => localZone(), spot: (p, signal) => spotOf(desk, p, signal, ctx.fetch), reader: "fetch_url" }, ctx.signal);
+      return { text: r.mapped ? `${r.text}\n${MAP_CREDIT}` : r.text, urls: r.urls };
+    },
+  };
+
+  return [link, ...[findPlace, directions, translate, defineWord, holidays, papers, books, qrCode, domainInfo, marketPrice, packageInfo, wayback, airQuality].map((t) => ({ ...t, group: LOOKUP_GROUP }))];
 }

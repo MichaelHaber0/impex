@@ -13,11 +13,11 @@ import { programTool } from "./program.ts";
 import { soundTool } from "./sounds.ts";
 
 export const PROGRAM_GROUP = "program";
-export const PROGRAM_DESCRIPTION = "small programs: puzzles, simulations, random picks";
+export const PROGRAM_DESCRIPTION = "programs: puzzles, simulations, picks";
 export const MOVING_GROUP = "moving";
-export const MOVING_DESCRIPTION = "GIFs, short videos and sounds made here";
+export const MOVING_DESCRIPTION = "GIFs, short videos, sounds";
 export const CARDS_GROUP = "cards";
-export const CARDS_DESCRIPTION = "calendar event and contact files";
+export const CARDS_DESCRIPTION = "calendar and contact files";
 
 const INSTEAD = { docx: "write_document", doc: "write_document", pdf: "write_document", xlsx: "data_table", xls: "data_table", ics: "make_event", vcf: "make_contact", gif: "make_animation", mp4: "make_animation", mp3: "make_sound", wav: "make_sound" };
 /** A wrong date or number is refused before anything is made. */
