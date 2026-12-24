@@ -82,7 +82,8 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
       const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
       const program = await onLine(line);
       // In the middle of its start the program does not know `require` yet, and the line that asked then never gets to know it: the next try has its own.
-      await program("return electron.BrowserWindow.getAllWindows().length;"); // for a moment "electron" is there and has nothing in it
+      const inside = String(await program('return electron.BrowserWindow ? "" : JSON.stringify({ electron: typeof electron === "string" ? electron : Object.keys(electron).slice(0, 5), pid: process.pid, type: process.type, upFor: process.uptime(), argv: process.argv, asNode: process.env.ELECTRON_RUN_AS_NODE, main: process.mainModule?.filename });'));
+      if (inside) throw new Error(`what answers is not the window: ${inside}`);
       letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
       return program;
     } catch (e) { why = e; ws?.close(); await sleep(500); }
@@ -295,12 +296,12 @@ const steps: Array<[string, () => Promise<string>]> = [
   }],
 ];
 
-const only = argument("only"); // the first step opens the window, so it always runs; "Dive:" stands for all of Dive's
+const only = argument("only"); // the first step opens the window, so it always runs; "Dive:" stands for all of Dive's, "a|b" for both
 let failed = false;
 try {
   copyCheckout();
   settings();
-  for (const [name, run] of steps.filter(([n], i) => i === 0 || !only || n.includes(only))) {
+  for (const [name, run] of steps.filter(([n], i) => i === 0 || !only || only.split("|").some((o) => n.includes(o)))) {
     const at = Date.now();
     try {
       console.log(`PASS  ${name}: ${await run()} (${Math.round((Date.now() - at) / 1000)} s)`);
