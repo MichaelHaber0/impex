@@ -1,5 +1,5 @@
 // The real desktop window (Electron) with a real IMPEX behind it, step by step (ADR-0381): its old process number given to
-// another program, killed, a wrong setting, its port taken, another port and sign-in code, hanging, and what the tray does: restart,
+// another program, killed, a wrong setting, its port taken, another port and sign-in code, hanging, updated, and what the tray does: restart,
 // open, quit. The unit tests cover the parts; only this sees them together, and in .github/workflows/windows.yml on Windows, the
 // system the owner uses.
 //
@@ -70,17 +70,26 @@ function openWindow(first: boolean): ChildProcess {
 
 /** The window's own program, asked over its debugging port. `code` sees `electron`. */
 async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
-  let url = "";
-  for (let i = 0; i < 120 && !url; i++) {
-    try { url = ((await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>)[0]?.webSocketDebuggerUrl ?? ""; } catch { await sleep(500); }
+  let why: unknown;
+  for (let i = 0; i < 120; i++) {
+    let ws: WebSocket | undefined;
+    try {
+      const [at] = (await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>;
+      const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
+      const program = await onLine(line);
+      // In the middle of its start the program does not know `require` yet, and the line that asked then never gets to know it: the next try has its own.
+      await program("return 1;");
+      letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
+      return program;
+    } catch (e) { why = e; ws?.close(); await sleep(500); }
   }
-  if (!url) throw new Error("the window did not start");
-  const ws = new WebSocket(url);
+  throw new Error(`the window did not start: ${why instanceof Error ? why.message : String(why)}`);
+}
+async function onLine(ws: WebSocket): Promise<(code: string) => Promise<unknown>> {
   await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no connection to the window's program")); });
   const waiting = new Map<number, (m: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
   let id = 0;
-  letGo = () => { ws.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
   return (code) => new Promise((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
     ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
@@ -128,8 +137,12 @@ async function until(what: string, seconds: number, ok: () => Promise<boolean> |
 const back = (seconds: number, not?: number) => until("IMPEX is back", seconds, async () => (await healthy()) && impex() !== not && (await screen()) === "app");
 function expect(ok: boolean, what: string): void { if (!ok) throw new Error(what); }
 
+const LAST_WEEK = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * 86_400_000);
+const READ = ["src/desktop/electron/icon.ico", "src/http/web/app.css"].map((f) => path.join(copy, f)); // of the window's folder and of its page's
+
 const steps: Array<[string, () => Promise<string>]> = [
   ["its old process number belongs to another program now", async () => {
+    for (const f of READ) fs.utimesSync(f, LAST_WEEK, LAST_WEEK);
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     fs.mkdirSync(data, { recursive: true });
     fs.writeFileSync(path.join(data, "impex.lock"), JSON.stringify({ pid: other.pid, startedAt: new Date(Date.now() - 30_000).toISOString() }));
@@ -248,10 +261,26 @@ const steps: Array<[string, () => Promise<string>]> = [
     expect(!(await on()), "a second click did not switch it off");
     return "on with a click, off with another";
   }] as [string, () => Promise<string>]] : []),
+  ["its files are only read, then its own program is updated", async () => {
+    const page = (code: string) => ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(${JSON.stringify(code)});`);
+    await page("window.stays = true");
+    for (const f of READ) fs.utimesSync(f, new Date(), LAST_WEEK); // all that Windows notes down when a file is read, and reports as a change (E-1960)
+    await sleep(6000);
+    expect(theWindow!.exitCode === null, "it restarted because its files had been read");
+    expect((await page("window.stays === true")) === true, "its page was loaded again because the files had been read");
+    const pid = impex();
+    fs.appendFileSync(path.join(copy, "src", "desktop", "electron", "keeper.cjs"), "// an update\n");
+    letGo();
+    const s = await until("the window ended to start again", 30, () => theWindow!.exitCode !== null);
+    ask = await mainProcess();
+    await until("the app is on the screen", 60, async () => (await screen()) === "app");
+    expect(impex() === pid, "IMPEX was started again as well");
+    return `nothing happened; after the update it restarted within ${s} s, IMPEX ran on`;
+  }],
   ["\"Quit the app\" in the tray", async () => {
     await ask(`setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);`);
     letGo();
-    await until("the window's program is over", 30, () => theWindow!.exitCode !== null);
+    await until("the window's program is over", 30, async () => { try { await fetch(`http://127.0.0.1:${inspect}/json/list`); return false; } catch { return true; } });
     await sleep(5000);
     expect(await healthy(), "IMPEX ended with its window");
     const pid = kill();

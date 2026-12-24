@@ -5,6 +5,7 @@
 // must have turned it into a checklist first. Deterministic: it reads files, never the model's answer.
 import fs from "node:fs";
 import path from "node:path";
+import { readStart } from "../shared/read-start.ts";
 import type { StepRecord } from "../brain/agent.ts";
 import { exercisesProgram } from "../brain/code-modes.ts";
 import { writesSource } from "../brain/evidence.ts";
@@ -189,7 +190,7 @@ export function diskReaders(roots: readonly string[]): Pick<GateInput, "read" | 
   return {
     locate: find,
     exists: (p) => find(p) !== undefined,
-    read: (p) => { const f = find(p); if (!f) return undefined; try { return fs.readFileSync(f, "utf8").slice(0, 200_000); } catch { return undefined; } },
+    read: (p) => { const f = find(p); if (!f) return undefined; try { return readStart(f, 800_000).data.toString("utf8").slice(0, 200_000); } catch { return undefined; } },
   };
 }
 

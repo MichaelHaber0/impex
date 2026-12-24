@@ -201,9 +201,17 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
   server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
   refs (`uiControl` in `impex.mcp.json`, ADR-0087).
+  A named picture and every PDF from the browser go to `workspace/downloads`, never over another file, and the answer names the path; page
+  text goes to `.playwright-mcp/saved`; a place outside IMPEX's folder is refused (E-1940, E-1941). With full access, once a page was read:
+  only the file or folder he named or called by its kind ("my resume", "the beach photo") is uploaded, never one with secrets
+  (`src/governor-uploads.ts`, E-1945); no page script, no script or file address; only his own words are typed; a control is pressed by the
+  name the page gives it, read again right before, and one without a name is refused (E-1754, E-1942, E-1943, E-1946, ADR-0087).
+  `npm run check:browser` lets a bad page and ordinary jobs loose on the real browser server and IMPEX's own Chrome, with made-up
+  files, on Windows in CI too.
 - The `code` tools (`src/tools/builtin/code.ts`) and coding prompt (ADR-0028 to 0030).
 - Exact calculators in the `data` group (`receivables_aging`, `compare_periods`, `plan_dates`, and a `categorize` step in
-  `data_table`, ADR-0101).
+  `data_table`, ADR-0101). A table is read up to 300,000 rows and to what fits in memory: a longer one says so, and a join or a
+  playbook refuses it (E-2040, E-2043). Pages, feeds and files from elsewhere are read up to 2 MB (E-2041).
 
 ## Safety, autonomy and owner rules
 - Governor (`src/governor.ts`): allow/ask, taint tracking, configurable grants (ADR-0011); autonomy `ask` (default) | `auto` |
@@ -297,7 +305,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Proactive missions and smart notifications (ADR-0240..0244, E-700..E-729, mocked and real-SIGKILL tests, not deployed, not live-verified): the notification courier keeps every message (`data/notify-history.json`), drops repeats, honours per-kind preferences (`notification_preferences`), rate-limits pushes (`IMPEX_NOTIFY_RATE`), retries one a phone did not take (1, 5, 15, 60, 240 min, one timer), sends daily and weekly summaries (`IMPEX_DAILY_SUMMARY`, `IMPEX_WEEKLY_SUMMARY`) and ties "Continue." to the mission of the latest notice; a mission has twelve derived states, can be paused, and a cancel or pause stops a running session at once; unrelated missions can run together (`IMPEX_GOAL_CONCURRENCY`); a repeating task that fails for a passing reason is retried quietly and he hears once, with the exact error, when it gives up and once when it is back (`data/recovery.json`); the proactive engine (`IMPEX_PROACTIVE`) scores deadlines, stalled missions and source events against what he already has, tells him the worthwhile ones through the courier, never starts work, and answers "what else can you improve?" (`improvements`); standing authorizations (`authorize`, `revoke_authorization`, `authorizations_list`, `data/authorizations.json`) let a named mission run covered actions without asking, never spending, deleting or bulk sends, and never after the task read outside text. `/ops` shows all of it.
 - The owner's iPhone with no computer (ADR-0316, `src/iphone/`, `docs/iphone-control.md`, mocked, never on a real iPhone: E-1204): a job is a text to his own iMessage line, a shortcut he adds by pasting one text does it and texts "done" back. Alarms, timers, reminders, events, notes, Do Not Disturb, volume, brightness, flashlight, Low Power Mode, battery, location, texts from his number, opening a link. A contact's number read on a page, in a mail or off a picture, or given by nobody, is marked, and the first text to it asks him with the number shown (E-1205). It cannot see the screen or tap inside other apps.
 - iMessage as the only home (ADR-0222..0224, E-620..E-625, mocked, not deployed, not live-verified): the progress text and "status" name the step and "n of m steps done" from the live plan (`src/chat/progress.ts`; tool names and plan titles only); a finished goal or scheduled job sends the files it made to the phone through the same gate as chat files (`NotifyOptions.files`); a goal that keeps working texts a short progress line every `IMPEX_GOAL_PING_HOURS` (6); quiet hours (`IMPEX_QUIET_HOURS` or "quiet hours 10pm to 7am", `src/notify/quiet.ts`) hold background texts and send one summary in the morning, never reminders, alerts, approvals or replies; "emergency stop", "all clear" and "what's running" work as `/halt`, `/unhalt`, `/ops`; `/ops` shows the iMessage line's reply states and held texts. A newly paired owner phone gets one welcome text (ADR-0225). A kind of inbound message the line does not list (a contact card, a link, an album) gets one honest note instead of silence (E-625; the owner line only).
-- What became of a text (ADR-0383, `src/photon/delivery.ts`, `outbox.ts`, mocked, not deployed): Photon is asked about every text it took, ever
+- What became of a text (ADR-0383, `src/photon/delivery.ts`, `outbox.ts`, mocked; on `main` since 1c32542): Photon is asked about every text it took, ever
   more rarely, until it says delivered or failed or that it cannot confirm it, and its reason is kept (both lines). "Dispatched" and
   "accepted" are not confirmations. The owner hears at once about a text that failed, and once, at most one notice a day, about texts nobody
   could confirm; "no iMessage delivery notices" switches those off. A line on which nothing arrives any more is told on another channel.
@@ -314,7 +322,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   told once at the third failure in a row. The window follows a changed port or sign-in code in `.env`. `%APPDATA%\IMPEX\impex-output.log`
   keeps what IMPEX printed, and every end leaves a line in `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the
   window itself running. `npm run check:window` drives the real window and its tray with a real IMPEX, on Windows in CI too
-  (`.github/workflows/windows.yml`); not yet on the owner's PC.
+  (`.github/workflows/windows.yml`). On the owner's PC since 2026-12-24: ended by force twice, back after 28 s and 23 s.
 - Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes). ADR-0176: free Cloudflare Aura voice for spoken replies (`src/voice/cloudflare-tts.ts`, after Piper/ElevenLabs, 30% of the day's free Neurons, rests when Cloudflare refuses); mocked only.
   Words made with private data are spoken only on this computer or by a service whose terms keep them (`src/voice/private-words.ts`, E-1481);
   a spoken Telegram answer is spoken whole (E-1482); the doctor names the installed Piper voice and says when its licence rules out

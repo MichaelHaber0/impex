@@ -338,8 +338,10 @@ test("E-1743: with the data folder outside the program folder, a wrong setting d
   const saved = process.exitCode;
   const start = async () => { process.exitCode = 1; };
   try {
-    for (const dataDir of ["data", tmp("impex-data-elsewhere-")]) {
+    // Inside the program folder, somewhere else, and inside it as a link to somewhere else (E-1769).
+    for (const [dataDir, linked] of [["data", false], [tmp("impex-data-elsewhere-"), false], ["data", true]] as const) {
       const root = tmp("impex-setting-elsewhere-");
+      if (linked) fs.symlinkSync(tmp("impex-data-linked-"), path.join(root, dataDir), "junction");
       const write = (file: string, text: string) => { const f = path.join(root, file); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
       // As IMPEX's real settings do, these need an installed package. It lies beside the program, not beside the data.
       write("node_modules/a-schema/package.json", JSON.stringify({ name: "a-schema", type: "module", exports: "./index.js" }));
@@ -356,7 +358,7 @@ export function loadConfig(env: Record<string, string | undefined>): void { if (
       const update = version(2);
       process.env.IMPEX_TEST_LEVEL = "sometimes";
       for (let i = 0; i < 2; i++) await guarded({ root, dataDir, log: () => {}, exit, start });
-      assert.equal(sourceStamp(path.join(root, "src")), update, `the update stays, with the data in ${dataDir}`);
+      assert.equal(sourceStamp(path.join(root, "src")), update, `the update stays, with the data in ${dataDir}${linked ? ", a link" : ""}`);
       assert.equal(process.exitCode, TURNED_AWAY_CODE);
     }
   } finally { process.exitCode = saved; delete process.env.IMPEX_TEST_LEVEL; }

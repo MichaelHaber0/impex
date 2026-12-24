@@ -7,6 +7,8 @@ import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { z } from "zod";
 import { htmlToText } from "../shared/html.ts";
+import { starMatcher } from "../shared/stars.ts";
+import { firstElement } from "../shared/xml.ts";
 import { ProviderError } from "./errors.ts";
 
 /** The kinds of store the bedding lead source tells apart. */
@@ -29,13 +31,13 @@ const BLOCKED_HOST = /(^|\.)(yelp|facebook|instagram|amazon|walmart|target|etsy|
 const JUNK_EMAIL = /\.(png|jpe?g|gif|webp|svg|css|js)$|@(example|domain|email|yourdomain|sentry|wixpress|sentry-next)\.|no-?reply|do-?not-?reply|user@|name@|yourname|test@|abuse@|privacy@|legal@|careers?@|jobs@|hr@|webmaster@/i;
 const domainOf = (email: string) => email.split("@")[1]?.toLowerCase() ?? "";
 
-/** Email addresses written on a page (plain or mailto:), junk removed; the site's own domain first. */
+/** Email addresses written on a page (plain or mailto:), junk removed; the site's own domain first. Blanks and names are never looked at from each of their characters on (E-1969). */
 export function extractEmails(html: string, host: string): string[] {
-  const text = html.replace(/&#64;|&#x40;|\s*\[at\]\s*|\s*\(at\)\s*/gi, "@").replace(/%40/g, "@");
+  const text = html.replace(/\s+/g, " ").replace(/&#64;|&#x40;| ?\[at\] ?| ?\(at\) ?/gi, "@").replace(/%40/g, "@");
   const found = new Set<string>();
-  for (const m of text.matchAll(/[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/gi)) {
+  for (const m of text.matchAll(/(?<![a-z0-9._%+-])[a-z0-9._%+-]{1,80}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/gi)) {
     const e = m[0].toLowerCase().replace(/^[._%+-]+/, "");
-    if (!JUNK_EMAIL.test(e) && e.length < 80) found.add(e);
+    if (!JUNK_EMAIL.test(e) && e.length < 80 && found.add(e).size >= 200) break;
   }
   const root = host.replace(/^www\./, "").toLowerCase();
   return [...found].sort((a, b) => Number(domainOf(b).endsWith(root)) - Number(domainOf(a).endsWith(root)));
@@ -95,10 +97,7 @@ function robotsAllows(robots: string, url: URL) {
   return !robots.split(/\r?\n/).some((line) => {
     const pattern = /^\s*disallow\s*:\s*([^#\s]+)/i.exec(line)?.[1];
     if (!pattern) return false;
-    const anchored = pattern.endsWith("$");
-    const body = anchored ? pattern.slice(0, -1) : pattern;
-    const expression = body.split("*").map((part) => part.replace(/[|\\{}()[\]^$+?.]/g, "\\$&")).join(".*");
-    return new RegExp("^" + expression + (anchored ? "$" : "")).test(target);
+    return starMatcher(pattern.endsWith("$") ? pattern.slice(0, -1) : `${pattern}*`)(target); // without a $ only its start counts
   });
 }
 
@@ -133,8 +132,8 @@ export function readBusinessPages(pages: Array<{ url: URL; html: string }>, quer
   }));
   const home = entries[0]!;
   const domain = canonicalHost(home.url.href);
-  const identity = htmlToText(/<meta[^>]*property=["']og:site_name["'][^>]*content=["']([^"']+)/i.exec(home.html)?.[1] ??
-    /<title[^>]*>([\s\S]*?)<\/title>/i.exec(home.html)?.[1] ?? "");
+  const named = home.html.match(/<meta\b[^>]*/gi)?.find((tag) => /property=["']og:site_name["']/i.test(tag));
+  const identity = htmlToText(/content=["']([^"']+)/i.exec(named ?? "")?.[1] ?? firstElement(home.html, "title") ?? "");
   const name = identity.split(/\s+[|–—-]\s+/)[0]?.trim().slice(0, 160);
   if (!name || name.length < 2 || /^(?:welcome|home|store|index|verify|attention|access denied|coming soon|page not found|forbidden|just a moment)(?:$|[.!])/i.test(name)) return;
   const assortment = entries.find((page) => BEDDING.test(page.text));
@@ -191,7 +190,7 @@ export function siteChecker(get: PageGet = publicGet): (value: string, query: Si
     try {
       const home = await page(new URL("/", candidate));
       if (!home) return;
-      const href = /href\s*=\s*["']([^"'#?]*(?:contact|locations|about)[^"'#?]*)["']/i.exec(home.html)?.[1];
+      const href = [...home.html.matchAll(/href\s*=\s*["']([^"'#?]*)["']/gi)].find((m) => /contact|locations|about/i.test(m[1]!))?.[1];
       const paths = [...new Set([candidate.href, ...(href ? [new URL(href, home.url).href] : [])])].filter((url) => url !== home.url.href);
       const pages = [home];
       for (const url of paths.slice(0, 2)) {
