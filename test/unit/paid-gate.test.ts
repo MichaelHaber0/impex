@@ -61,7 +61,7 @@ test("paid gate: a call goes out with his key and nothing else, and its real cos
   const [sent] = k.wire.paid;
   assert.equal(sent!.url, "https://api.anthropic.com/v1/messages");
   assert.equal(sent!.method, "POST");
-  assert.equal(sent!.init.redirect, "error");
+  for (const s of k.wire.sent) assert.ok(s.init.redirect === "error" && s.init.signal instanceof AbortSignal, `${s.method}: follows nobody elsewhere, and is given up some time`);
   assert.deepEqual(Object.keys(sent!.headers).sort(), ["accept", "anthropic-version", "content-type", "user-agent", "x-api-key"]);
   assert.equal(sent!.headers["x-api-key"], KEY);
   assert.equal(sent!.headers["anthropic-version"], "2026-10-21");
@@ -85,12 +85,13 @@ test("paid gate: the call stands in the count, on the disk, before the request l
 
 test("paid gate: the worst case holds for every reply the API could give to that request", async () => {
   for (const [model, price] of [[SONNET, CLAUDE_HELPERS.sonnet.price], [OPUS, CLAUDE_HELPERS.opus.price]] as const) {
-    const text = "x".repeat(30_000);
-    let worst = 0;
-    const k = kit({ text: "ok", during: () => { worst = k.spend.state().open; } });
-    await k.complete({ model: findModel("anthropic", model)!, messages: [{ role: "user", text }], maxTokens: 8000 });
-    // Every byte a token, all of it written to the cache, the whole reply used, run in the US at 1.1 times the price.
-    assert.ok(worst >= (30_000 * price.cacheWrite + 8000 * price.output) * 1.1);
+    for (const text of ["x".repeat(30_000), "字".repeat(10_000)]) {
+      let worst = 0;
+      const k = kit({ text: "ok", during: () => { worst = k.spend.state().open; } });
+      await k.complete({ model: findModel("anthropic", model)!, messages: [{ role: "user", text }], maxTokens: 8000 });
+      // Every byte a token, all of it written to the cache, the whole reply used, run in the US at 1.1 times the price.
+      assert.ok(worst >= (30_000 * price.cacheWrite + 8000 * price.output) * 1.1, text.slice(0, 1));
+    }
   }
 });
 
@@ -135,7 +136,16 @@ test("paid gate: a reply whose numbers make no sense leaves the call counted in 
   }
 });
 
-test("paid gate: prices nobody has checked for half a year count double", () => {
+test("paid gate: prices nobody has checked for half a year count double, before the call and after it", async () => {
+  let worst = 0;
+  const k = (at?: number) => kit({ text: "ok", during: () => { worst = one.spend.state().open; } }, at ? { gate: { now: () => at } } : {});
+  let one = k();
+  await one.complete();
+  const [now, cost, likely] = [worst, one.call.cost!, one.call.likely!];
+  one = k(Date.parse("2027-07-10"));
+  await one.complete();
+  assert.ok(Math.abs(worst - 2 * now) <= 1 && Math.abs(one.call.likely! - 2 * likely) <= 1, `${worst} for ${now}, ${one.call.likely} for ${likely}`);
+  assert.deepEqual([one.call.cost, one.spend.state().total], [2 * cost, 2 * cost]);
   assert.equal(claudePriceFactor(Date.parse("2026-12-24")), 1);
   assert.equal(claudePriceFactor(Date.parse("2027-06-10")), 1);
   assert.equal(claudePriceFactor(Date.parse("2027-07-10")), 2);
@@ -240,7 +250,7 @@ test("paid gate: whatever IMPEX's adapter makes of a real task passes", async ()
 // --- What stays counted when no reply comes ---------------------------------------------------------------------------
 
 test("paid gate: a request that never reached Claude costs nothing", async () => {
-  for (const e of [netError("ENOTFOUND"), netError("EAI_AGAIN"), netError("ECONNREFUSED"), netError("UND_ERR_CONNECT_TIMEOUT"), netError("ENETUNREACH"), netError("CERT_HAS_EXPIRED"), netError("UND_ERR_ABORTED", "Proxy response (403) !== 200 when HTTP Tunneling")]) {
+  for (const e of [netError("ENOTFOUND"), netError("EAI_AGAIN"), netError("ECONNREFUSED"), netError("UND_ERR_CONNECT_TIMEOUT"), netError("ENETUNREACH"), netError("CERT_HAS_EXPIRED"), netError("ETIMEDOUT", "connect ETIMEDOUT", "connect"), netError("EAI_FAIL", "getaddrinfo EAI_FAIL", "getaddrinfo"), netError("UND_ERR_ABORTED", "Proxy response (403) !== 200 when HTTP Tunneling")]) {
     const k = kit({ throws: e });
     await fails(k.complete());
     assert.equal(k.wire.paid.length, 1);
@@ -249,12 +259,13 @@ test("paid gate: a request that never reached Claude costs nothing", async () =>
 });
 
 test("paid gate: a request that may have reached Claude stays counted in full", async () => {
-  for (const r of [{ throws: netError("ECONNRESET") }, { throws: netError("UND_ERR_SOCKET", "other side closed") }, { throws: netError("UND_ERR_HEADERS_TIMEOUT") }, { throws: new Error("something new") }, { cut: "at once" as const }, { text: "ok", without: "usage" as const }, { error: { status: 502, type: "", plain: "<html>Bad gateway</html>" } }, { error: { status: 504, type: "gateway" }, notClaude: true }]) {
+  for (const r of [{ throws: netError("ECONNRESET") }, { throws: netError("ETIMEDOUT", "read ETIMEDOUT", "read") }, { throws: netError("UND_ERR_SOCKET", "other side closed") }, { throws: netError("UND_ERR_HEADERS_TIMEOUT") }, { throws: new Error("something new") }, { cut: "at once" as const }, { text: "ok", without: "usage" as const }, { error: { status: 502, type: "", plain: "<html>Bad gateway</html>" }, org: null }, { error: { status: 504, type: "gateway" }, notClaude: true, org: null }, { error: { status: 401, type: "", plain: "<html>Sign in to this network</html>" }, org: null }]) {
     let worst = 0;
     const k = kit({ ...r, during: () => { worst = k.spend.state().open; } });
     await k.complete().catch(() => undefined);
     assert.ok(worst > 0);
     assert.equal(k.spend.state().total, worst, JSON.stringify(r));
+    assert.deepEqual(k.alarms, [], "a proxy's error page says nothing about the key, or whose it is");
   }
 });
 
@@ -267,6 +278,20 @@ test("paid gate: a reply that breaks off counts its known prompt and the longest
     assert.equal(total, Math.ceil(700 * 2 + 16_000 * 10), JSON.stringify(r));
     assert.ok(total <= worst);
   }
+});
+
+test("paid gate: a reply that broke off goes no further, not even its beginning", async () => {
+  for (const cut of ["after the start", "error event"] as const) {
+    const k = kit({ cut });
+    const e = await fails(k.gate.fetchFor(k.call)("https://api.anthropic.com/v1/messages", { method: "POST", body: JSON.stringify(SMALL) }));
+    assert.match(e.message, /broke off/);
+  }
+});
+
+test("paid gate: a reply that is all there is used and counted as it was, also when the connection breaks right after it", async () => {
+  const k = kit({ text: "all of it", cut: "after the end", usage: { input_tokens: 700, output_tokens: 90 } });
+  assert.equal((await k.complete()).text, "all of it");
+  assert.equal(k.spend.state().total, 700 * 2 + 90 * 10);
 });
 
 test("paid gate: a whole reply that never says how long it was is counted at its full length, not at the one token it began with", async () => {
@@ -299,6 +324,14 @@ test("paid gate: Michael's stop ends the wait at once, and the call is still cou
   assert.equal(k.spend.state().total, 1000 * 2 + 200 * 10);
 });
 
+test("paid gate: a task stopped while the free question is out sends nothing for money", async () => {
+  const stop = new AbortController();
+  const k = kit({ text: "ok" }, { free: { during: () => stop.abort() } });
+  await fails(k.complete({ signal: stop.signal }));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([k.wire.free.length, k.wire.paid.length, k.spend.state().total], [1, 0, 0]);
+});
+
 test("paid gate: a task already stopped sends nothing", async () => {
   const k = kit();
   await fails(k.gate.fetchFor(k.call)("https://api.anthropic.com/v1/messages", { method: "POST", body: JSON.stringify(SMALL), signal: AbortSignal.abort() }));
@@ -329,6 +362,12 @@ test("paid gate: a key of another organization spends nothing, and the help is s
     await fails(k.complete());
     assert.equal(k.wire.sent.length, 1, "nothing more is sent");
   }
+});
+
+test("paid gate: another organization that only answers with an error is still another organization", async () => {
+  const k = kit({ text: "ok" }, { free: { org: OTHER_ORG, error: { status: 404, type: "not_found_error" } } });
+  await fails(k.complete());
+  assert.deepEqual([k.call.refused, k.alarms, k.wire.paid.length], ["organization", ["organization"], 0]);
 });
 
 test("paid gate: a reply from another organization is counted, not used, and ends the help", async () => {
@@ -426,6 +465,29 @@ test("paid gate: the task's limit looks at what a call will likely cost, which t
   assert.ok(k.call.likely! > $(0.08), `a shorter prompt is a new one, not the old one read again: ${k.call.likely}`);
 });
 
+test("paid gate: what a call will likely cost: a new prompt or one read again, its pictures, and a usual reply", async () => {
+  const k = kit({ text: "ok", usage: { input_tokens: 10, cache_creation_input_tokens: 2000, cache_read_input_tokens: 500, output_tokens: 1 } });
+  const ask = async (content: unknown, task = "t1") => {
+    const body = JSON.stringify({ ...SMALL, messages: [{ role: "user", content }] });
+    const call: PaidCall = { ...k.call, task };
+    await k.gate.fetchFor(call)("https://api.anthropic.com/v1/messages", { method: "POST", body });
+    return { likely: call.likely!, bytes: body.length };
+  };
+  const fresh = (bytes: number) => (bytes / 2.7) * 2.5; // written to the cache at $2.50 a million tokens
+  const first = await ask("hi");
+  assert.equal(first.likely, Math.ceil(fresh(first.bytes) + 3000 * 10));
+  const second = await ask("hi, once more");
+  assert.equal(second.likely, Math.ceil((10 + 2000 + 500) * 0.1 + fresh(second.bytes - first.bytes) + 3000 * 10));
+  const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(400) } };
+  const seen = await ask([picture, picture], "t2");
+  assert.equal(seen.likely, Math.ceil(fresh(seen.bytes - 800) + 2 * 1500 * 2.5 + 3000 * 10));
+});
+
+test("paid gate: a letter that arrives in two pieces is still that letter", async () => {
+  const text = "ä€😀".repeat(150);
+  assert.equal((await kit({ text }).complete()).text, text);
+});
+
 test("paid gate: neither an error nor the count ever holds the key or words of the task", async () => {
   for (const r of [{ throws: netError("ENOTFOUND") }, { error: { status: 400, type: "invalid_request_error" } }, { cut: "at once" as const }]) {
     const k = kit(r);
@@ -452,4 +514,9 @@ test("paid gate: a key that cannot be used is told apart: wrong, not for one wor
   assert.equal(await why({ throws: netError("ENOTFOUND") }), "offline");
   assert.equal(await why({ error: { status: 529, type: "overloaded_error" } }), "offline");
   assert.equal(await why({ org: null }), "unknown");
+});
+
+test("paid gate: a key that may use only Opus is his key all the same", async () => {
+  const k = kit({ text: "ok" }, { free: (m) => (m === SONNET ? { error: { status: 404, type: "not_found_error" } } : {}) });
+  assert.deepEqual(await k.gate.whose(KEY), { ok: true, organization: ORG, models: { sonnet: false, opus: true } });
 });

@@ -21,7 +21,8 @@ public line.
 3. **Counted before it is sent (`spend.ts`).** `data/claude-spend.jsonl` only grows. A call is written down at its worst cost and flushed to
    the disk, the list is read again, and only then the request leaves; the real cost from the reply's `usage` replaces the worst one
    afterwards. A crash or a lost reply leaves the worst cost counted. Two programs asking at once see each other's line, without a lock.
-   A list that is missing, shortened or unreadable allows nothing; a damaged line counts as the dearest call.
+   A list that is missing, shortened or unreadable allows nothing; a damaged line counts as the dearest call. A list that lost its
+   beginning is put together again from the other machine's lines and every line of its own that can still be read.
 4. **The limits (`src/config/paid.ts`).** No setting raises them, and IMPEX's own tools cannot change the file (`SAFETY_CODE`).
 
    | Limit | Amount |
@@ -46,7 +47,7 @@ public line.
    that stops. A machine that belongs to a pair spends nothing before it has seen the other's list once. The PC keeps a second copy in
    `~/.impex`.
 7. **Where he enters it.** IMPEX window, Models page, "Paid help from Claude". A Claude key sent in a chat goes to no model, is not
-   stored and is not taken over.
+   stored and is not taken over. The router takes one out of every text on its way to a free model, whatever printed it.
 8. **Reports.** `cost_report`, `/v1/costs`, the status page and the Models page name what the two models cost on a line of their own. It is no
    breach of the $0 budget; any other paid model still is.
 
@@ -67,6 +68,8 @@ public line.
 - After 2027-06-21 the prices count double until somebody checks them (E-1893).
 
 ## Checked
-Mocked: 250 tests against a stand-in for Claude's API in the shape of its documentation (read 2026-12-23), a real second IMPEX
-process for the exchange, a real headless Chrome for the box. The code was broken on purpose in 377 places (count and gate 83, the rest
-294); the tests notice all but NN, listed in the PR as harmless. Not verified: anything live (E-1892). No key was used, so no paid call was ever made.
+Mocked: 248 tests against a stand-in for Claude's API in the shape of its documentation (read 2026-12-23), six of them over real
+connections on one computer; a real second IMPEX process for the exchange, a real headless Chrome for the box. The code was broken on
+purpose in 469 places (count and gate 175, the rest 294). The tests notice every one but four: two wordings that only the type check
+holds, and two that change nothing he could see (the time limit of the SSH call, a variable cleared too late in `key.ts`).
+Not verified: anything live (E-1892). No key was used, so no paid call was ever made.

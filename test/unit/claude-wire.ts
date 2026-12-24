@@ -23,8 +23,8 @@ export interface WireReply {
   error?: { status: number; type: string; message?: string; code?: string; headers?: Record<string, string>; plain?: string };
   /** No `request-id` header: something between IMPEX and Claude answered. */
   notClaude?: boolean;
-  /** The stream breaks before anything came, or after its first event, or says "error" in the middle. */
-  cut?: "at once" | "after the start" | "error event";
+  /** The stream breaks before anything came, or after its first event, or says "error" in the middle; or the connection breaks when the whole reply is there. */
+  cut?: "at once" | "after the start" | "error event" | "after the end";
   /** Leaves out what the count needs. "output": the reply ends, and nothing says how long it was. */
   without?: "usage" | "output" | "end";
   /** What `fetch` throws. */
@@ -54,7 +54,7 @@ export function sse(model: string, r: WireReply): string {
   if (r.cut === "error event") return start + event("error", { error: { type: "overloaded_error", message: "Overloaded" } });
   const stop = r.stop ?? (r.toolCalls?.length ? "tool_use" : "end_turn");
   return start + event("ping", {}) + blocks.join("")
-    + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, ...(r.without === "usage" || r.without === "output" ? {} : { usage: { output_tokens: usage.output_tokens } }) })
+    + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, ...(r.without === "usage" || r.without === "output" ? {} : { usage: { input_tokens: null, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens: usage.output_tokens } }) })
     + (r.without === "end" ? "" : event("message_stop", {}));
 }
 
@@ -90,7 +90,7 @@ export function claudeWire(script: WireReply | WireReply[] = { text: "ok" }, fre
     }
     if (!isPaid) return new Response(JSON.stringify({ type: "model", id: url.split("/").at(-1), display_name: "Claude" }), { status: 200, headers: { ...headers, "content-type": "application/json" } });
     const text = r.cut === "at once" ? "" : sse(String(one.body?.model), r);
-    const broken = r.cut === "at once" || r.cut === "after the start";
+    const broken = r.cut !== undefined && r.cut !== "error event";
     const bytes = new TextEncoder().encode(text);
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
@@ -105,8 +105,8 @@ export function claudeWire(script: WireReply | WireReply[] = { text: "ok" }, fre
   return wire;
 }
 
-/** A failure of `fetch` as Node reports it, with the code that says how far the request got. */
-export const netError = (code: string, message = code): Error => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(message), { code }) });
+/** A failure of `fetch` as Node reports it, with the code (and the system call) that says how far the request got. */
+export const netError = (code: string, message = code, syscall?: string): Error => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(message), { code, ...(syscall ? { syscall } : {}) }) });
 export { APIError };
 
 /** `fetch` for a whole IMPEX: only what goes to Claude reaches the stand-in; everything else fails, as without a network. */

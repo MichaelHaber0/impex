@@ -314,7 +314,6 @@ export function createSpend(o: SpendOptions): Spend {
 
     merge(text) {
       const from = parse(text, caps.call);
-      if (!from.lines.length) return false;
       let current: string | undefined;
       try { current = load().text; } catch { try { current = read(o.file); } catch { return false; } }
       return take(from, current);

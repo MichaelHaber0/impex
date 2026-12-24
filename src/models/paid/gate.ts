@@ -95,7 +95,7 @@ function shapeOf(address: string, init: RequestInit): Shape | undefined {
   let url: URL;
   let b: unknown;
   try { url = new URL(address); b = JSON.parse(String(init.body)); } catch { return undefined; }
-  if (url.origin !== ORIGIN || url.username || url.password || url.hash || url.pathname !== "/v1/messages" || !["", "?beta=true"].includes(url.search) || init.method?.toUpperCase() !== "POST") return undefined;
+  if (url.origin !== ORIGIN || url.username || url.password || url.pathname !== "/v1/messages" || !["", "?beta=true"].includes(url.search) || init.method?.toUpperCase() !== "POST") return undefined;
   if (!isObj(b) || !only(b, ["model", "max_tokens", "system", "messages", "tools", "output_config", "cache_control", "stream"])) return undefined;
   const helper = Object.values(CLAUDE_HELPERS).find((h) => h.id === b.model);
   if (!helper || b.stream !== true || typeof b.system !== "string") return undefined;
@@ -134,6 +134,9 @@ function costOf(usage: Obj | undefined, p: Price, out: number): number | undefin
   const micro = input * p.input + Math.max(0, written - hour) * p.cacheWrite + hour * 2 * p.input + read * p.cacheRead + out * p.output;
   return micro * (usage.inference_geo === "global" ? 1 : US_FACTOR);
 }
+
+/** The prompt a `usage` object speaks of, in tokens: read from the cache, written to it, and neither. */
+const promptOf = (usage: Obj): number => (["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"] as const).reduce((n, k) => n + (amount(usage[k]) ?? 0), 0);
 
 /** What the streamed reply said it used: the prompt at its start, its own length at its end; and whether it came to its end. */
 function readStream(text: string): { usage: Obj | undefined; ended: boolean } {
@@ -226,7 +229,7 @@ export function createGate(o: GateOptions): Gate {
     call.likely = up(((goesOn ? last.tokens * p.cacheRead : 0) + fresh * p.cacheWrite + USUAL_REPLY * p.output) * factor);
     let r: Reservation;
     try {
-      r = o.spend.reserve({ model: shape.model, worst, likely: Math.min(call.likely, worst), task: call.task, taskCap: call.taskCap, why: call.why });
+      r = o.spend.reserve({ model: shape.model, worst, likely: call.likely, task: call.task, taskCap: call.taskCap, why: call.why });
     } catch (e) {
       if (e instanceof SpendRefused) return refuse(call, e.why, e.message);
       throw e;
@@ -234,7 +237,6 @@ export function createGate(o: GateOptions): Gate {
 
     let res: Response;
     let text = "";
-    let broke: unknown;
     try {
       res = await wire(address, { method: "POST", headers: headers(a.key, "text/event-stream"), body: shape.body, redirect: "error", signal: AbortSignal.timeout(DEADLINE_MS) });
     } catch (e) {
@@ -248,7 +250,7 @@ export function createGate(o: GateOptions): Gate {
         if (done) break;
         text += words.decode(value, { stream: true });
       }
-    } catch (e) { broke = e; }
+    } catch { /* the connection broke: what came so far says how far it got */ }
 
     const organization = res.headers.get("anthropic-organization-id");
     if (!res.ok) {
@@ -258,36 +260,24 @@ export function createGate(o: GateOptions): Gate {
       if (own) { r.settle(0); call.cost = 0; }
       if (own && res.status === 401) o.onAlarm("key");
       else if (organization !== null && organization !== a.organization) o.onAlarm("organization");
-      if (broke) throw broke;
-      return reply(res, text);
+      return new Response(text, { status: res.status, headers: res.headers });
     }
 
     const { usage, ended } = readStream(text);
-    const done = ended && !broke;
     // A reply that broke off, or never said how long it was: its prompt is known from its first event, and it could have run to its full length.
-    const said = costOf(usage, p, (done ? amount(usage?.output_tokens) : undefined) ?? shape.maxTokens);
+    const said = costOf(usage, p, (ended ? amount(usage?.output_tokens) : undefined) ?? shape.maxTokens);
     if (said !== undefined) {
       call.cost = up(said * factor);
       r.settle(call.cost);
-      if (done) {
-        for (const [k, v] of cached) if (now() - v.at >= CACHE_MS) cached.delete(k);
-        cached.set(slot, { bytes: shape.bytes, tokens: (amount(usage!.input_tokens) ?? 0) + (amount(usage!.cache_creation_input_tokens) ?? 0) + (amount(usage!.cache_read_input_tokens) ?? 0), at: now() });
-      }
+      cached.set(slot, { bytes: shape.bytes, tokens: promptOf(usage!), at: now() });
     }
     if (organization !== a.organization) {
       o.onAlarm("organization");
       return refuse(call, "organization", "The reply came from another organization than the one that was confirmed.");
     }
     if ((call.cost ?? 0) > worst) o.onAlarm("cost");
-    if (broke) throw broke;
-    if (!ended && !/^event: error$/m.test(text)) throw new Error("The reply broke off.");
-    return reply(res, text);
-  };
-
-  const reply = (res: Response, text: string): Response => {
-    const h = new Headers(res.headers);
-    for (const name of ["content-encoding", "content-length", "transfer-encoding"]) h.delete(name);
-    return new Response(text, { status: res.status, headers: h });
+    if (!ended) throw new Error("The reply broke off.");
+    return new Response(text, { status: res.status, headers: res.headers });
   };
 
   return {

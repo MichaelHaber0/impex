@@ -331,6 +331,9 @@ test("paid spend: where a server exists, the first call waits until its count wa
   assert.throws(() => spend.reserve(ask()), refused("peer"));
   spend.met(); // the server was asked: it has no count yet
   assert.equal(spend.state().waiting, false);
+  const once = fs.readFileSync(file, "utf8");
+  spend.met(); // and again every quarter of an hour
+  assert.equal(fs.readFileSync(file, "utf8"), once, "it is written down one time");
   spend.reserve(ask());
   make().reserve(ask({ task: "t2" }));
 });
