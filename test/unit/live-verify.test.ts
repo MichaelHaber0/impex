@@ -202,6 +202,23 @@ test("site: the 2026-12-13 failures are caught: dropped form, failing last check
   assert.match(assessSite(rejected).evidence, /2 build call\(s\) rejected on the way/);
 });
 
+test("site: corrections (fix) are judged together with the description they correct, a refused one included (live 2026-12-24)", () => {
+  // The run that delivered a tested site in 563 s was called one "without the wholesale form": its last site_build held only a correction.
+  const whole = (form: boolean) => ({ dir: "site", spec: JSON.stringify({ pages: [{ slug: "contact", sections: [form ? { type: "contact", title: "Wholesale inquiry" } : { type: "text", body: "Wholesale: call us" }] }] }) });
+  const fix = (...f: unknown[]) => step("site_build", { input: { dir: "site", fix: f } });
+  const tested = step("site_check", { output: 'Result: PASS (0 blocker, 0 major, 1 minor, 0 info)\nFlow "form on contact.html" (desktop, made by the check itself): passed' });
+  const bare = step("site_check", { output: "Result: PASS (0 blocker, 0 major, 1 minor, 0 info)" });
+  const verdict = (...steps: StepRecord[]) => assessSite({ status: "done", text: "Built and tested.", steps });
+  const title = { at: "pages.0.title", value: "Home" }, refused = (form: boolean) => step("site_build", { ok: false, input: whole(form), output: "The spec is not valid" });
+  assert.equal(verdict(refused(true), fix(title), tested).result, "PASS");
+  assert.equal(verdict(step("site_build", { input: whole(true) }), fix(title), fix(title), tested).result, "PASS");
+  assert.equal(verdict(step("site_build", { input: whole(false) }), fix({ at: "pages.0.sections.+", value: { type: "contact", title: "Wholesale inquiry" } }), tested).result, "PASS");
+  assert.match(verdict(step("site_build", { input: whole(false) }), fix(title), tested).evidence, /no wholesale inquiry form/);
+  assert.match(verdict(step("site_build", { input: whole(true) }), refused(false), fix(title), tested).evidence, /no wholesale inquiry form/, "the correction belongs to the newer description");
+  assert.match(verdict(step("site_build", { input: whole(true) }), fix({ at: "pages.0.sections.0" }), bare).evidence, /no wholesale inquiry form/, "taken out by a correction: the check met no form");
+  assert.equal(verdict(step("site_build", { input: whole(true) }), refused(false), tested).result, "PASS", "a refused description nobody followed up changed nothing");
+});
+
 const entry = (o: Partial<{ text: string; outcome: string; missionId: string; session: string; channels: Array<{ name: string; state: string }> }> = {}) => ({
   at: "2026-12-18T17:00:00Z", text: "Goal done: the note was written and checked.", outcome: "delivered", missionId: "g_1", channels: [{ name: "photon", state: "accepted" }, { name: "webpush", state: "delivered" }], ...o,
 });

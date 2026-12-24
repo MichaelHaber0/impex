@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { Tool, ToolContext } from "../tools/registry.ts";
 import type { Workspace } from "../workspace/store.ts";
 import { cleanRelative } from "../workspace/paths.ts";
-import { MAX_WORDS, phraseProblem } from "./picture-words.ts";
+import { fewerWords, MAX_WORDS, phraseProblem, thingsNamed } from "./picture-words.ts";
 import { placeholderIn } from "./unfinished.ts";
 
 export const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
@@ -325,7 +325,7 @@ const smaller = (thumb: string): string | undefined => {
 
 const pictureInfo = (width: number) => ({
   prop: "imageinfo", iiprop: "url|size|mime|extmetadata", iiurlwidth: String(width),
-  iiextmetadatafilter: "LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired|UsageTerms|NonFree|ObjectName",
+  iiextmetadatafilter: "LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired|UsageTerms|NonFree|ObjectName|ImageDescription",
 });
 export function searchUrl(query: string, width: number): string {
   // Written one way: capitals and signs change nothing for the search, but could carry a code (E-1298).
@@ -334,7 +334,7 @@ export function searchUrl(query: string, width: number): string {
 }
 
 /** The candidates of a search answer, best first, each with its licence or the reason it was left out. */
-export function candidates(api: unknown): Array<{ title: string; thumb: string; width: number; height: number; mime: string; source: string; licence?: Licence; licenceName: string; licenceUrl: string; author: string; attributionRequired: boolean; refused?: string }> {
+export function candidates(api: unknown): Array<{ title: string; /** What its page says it shows. */ about: string; thumb: string; width: number; height: number; mime: string; source: string; licence?: Licence; licenceName: string; licenceUrl: string; author: string; attributionRequired: boolean; refused?: string }> {
   const pages = ((api as { query?: { pages?: CommonsPage[] | Record<string, CommonsPage> } })?.query?.pages) ?? [];
   const list = (Array.isArray(pages) ? pages : Object.values(pages)).slice().sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
   const out: ReturnType<typeof candidates> = [];
@@ -351,7 +351,7 @@ export function candidates(api: unknown): Array<{ title: string; thumb: string; 
     if (licenceUrl.startsWith("http://")) licenceUrl = `https://${licenceUrl.slice(7)}`;
     if (!/^https:\/\/[^\s<>"']+$/.test(licenceUrl)) licenceUrl = "";
     const source = (ii.descriptionurl ?? "").startsWith("https://commons.wikimedia.org/") ? ii.descriptionurl! : "";
-    const base = { title: title || "Untitled", thumb: ii.thumburl ?? ii.url ?? "", width: ii.thumbwidth ?? ii.width ?? 0, height: ii.thumbheight ?? ii.height ?? 0, mime: ii.mime ?? "", source, licenceName: plainText(v("LicenseShortName"), 60) || ("licence" in lic ? lic.licence : ""), licenceUrl, author, attributionRequired: !/^false$/i.test(v("AttributionRequired") ?? "true") };
+    const base = { title: title || "Untitled", about: plainText(v("ImageDescription"), 200), thumb: ii.thumburl ?? ii.url ?? "", width: ii.thumbwidth ?? ii.width ?? 0, height: ii.thumbheight ?? ii.height ?? 0, mime: ii.mime ?? "", source, licenceName: plainText(v("LicenseShortName"), 60) || ("licence" in lic ? lic.licence : ""), licenceUrl, author, attributionRequired: !/^false$/i.test(v("AttributionRequired") ?? "true") };
     if ("refused" in lic) { out.push({ ...base, refused: lic.refused }); continue; }
     const needsCredit = lic.licence === "CC BY" || lic.licence === "CC BY-SA";
     if (!/^image\/(?:jpeg|png|webp)$/.test(base.mime)) { out.push({ ...base, licence: lic.licence, refused: `a ${base.mime || "unknown"} file, not a JPEG, PNG or WebP photograph` }); continue; }
@@ -399,11 +399,17 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
       const width = (i.width ?? SIZES.page) <= 1000 ? SIZES.small : SIZES.page;
       const once = now().getTime() < askOnceUntil;
       let api: unknown, category: string | undefined;
-      try { ({ api, category } = await searchCommons(ctx.fetch, i.query, width, { signal: ctx.signal, pause: o.pause ?? pauseFor, waits: once ? [] : SEARCH_WAITS })); }
-      catch (e) { if (!once && e instanceof ImageSourceError && e.message.includes("(rate limit")) askOnceUntil = now().getTime() + 120_000; throw e; }
-      // The best match first, but one that would look soft across a page only when there is no other, the widest of them first.
+      const asked: string[] = [];
+      for (const words of [i.query, ...fewerWords(i.query)]) {
+        try { ({ api, category } = await searchCommons(ctx.fetch, words, width, { signal: ctx.signal, pause: o.pause ?? pauseFor, waits: once ? [] : asked.length ? SEARCH_WAITS.slice(0, 1) : SEARCH_WAITS })); }
+        catch (e) { if (!once && e instanceof ImageSourceError && e.message.includes("(rate limit")) askOnceUntil = now().getTime() + 120_000; throw e; }
+        asked.push(words);
+        if (category !== undefined || candidates(api).some((c) => !c.refused && c.width >= 320)) break;
+      }
+      // The best match first, one named after what was asked for before one that only mentions it (live: a general store for "coffee bag
+      // beans"); one that would look soft across a page only when there is no other, the widest of them first.
       const found = candidates(api), narrow = (c: (typeof found)[number]) => !c.refused && c.width < WIDE_ENOUGH;
-      const list = [...found.filter((c) => !narrow(c)), ...found.filter(narrow).sort((a, b) => b.width - a.width)];
+      const list = [...found.filter((c) => !narrow(c)).sort((a, b) => thingsNamed(b.title, i.query) - thingsNamed(a.title, i.query)), ...found.filter(narrow).sort((a, b) => b.width - a.width)];
       const tried: string[] = [];
       let turnedAway = 0;
       for (const c of list) {
@@ -438,13 +444,14 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
           `Saved ${dir}/${file} (${kind.width}x${kind.height}, ${Math.round(got.body.length / 1024)} KB, ${kind.mime}) in workspace ${ws.id}.`,
           `Use it in the spec as { "src": "${file}", "alt": ${JSON.stringify(i.alt)}, "width": ${kind.width}, "height": ${kind.height} }.`,
           ...(kind.width < 700 ? [`It is only ${kind.width} px wide: good in a card or beside text, not as the hero or across the page.`] : []),
-          ...(category ? [`Commons' search is busy, so this came from its category "${category}": the picture is called "${c.title}". If the alt text does not fit that, leave the picture out.`] : []),
+          ...(category !== undefined ? [`Commons' search is busy, so this came from its category "${category}".`] : asked.length > 1 ? [`No usable picture has all of "${i.query}", so this is one for "${asked.at(-1)}".`] : []),
+          `The picture is called "${c.title}"${c.about ? `; its page says: "${c.about}"` : ""}. If the alt text says anything else, write what the picture shows into the spec's alt, or leave the picture out.`,
           `Licence: ${c.licenceName} (${c.licence}). Author: ${c.author || "unknown"}. Source: ${c.source}.${needsCredit ? " The licence requires credit: site_build adds a credits page and a footer link for it; keep them." : ""}`,
           `This is a STOCK picture from Wikimedia Commons, not a photograph of the owner's business, place, products or people: never caption or describe it as theirs, and never use it for a team member. It is recorded as stock in ${dir}/${CREDITS_FILE}, and site_check lists it as stock.`,
           ...(tried.length ? [`Skipped first: ${tried.slice(0, 4).join("; ")}.`] : []),
         ].join("\n");
       }
-      throw new ImageSourceError(list.length ? `No usable freely licensed picture for "${i.query}" among ${list.length} result(s): ${tried.slice(0, 6).join("; ")}. Try other words, or none: ${NO_PICTURE}` : `Wikimedia Commons found no picture for "${i.query}". Try other words (English often finds more), or none: ${NO_PICTURE}`);
+      throw new ImageSourceError(list.length ? `No usable freely licensed picture for "${i.query}" among ${list.length} result(s): ${tried.slice(0, 6).join("; ")}. Try other words, or none: ${NO_PICTURE}` : `Wikimedia Commons found no picture for ${asked.map((w) => `"${w}"`).join(", ").replace(/, ("[^"]*")$/, " or $1")}. Try other words (English often finds more), or none: ${NO_PICTURE}`);
     },
   };
 }

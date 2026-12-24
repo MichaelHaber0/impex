@@ -10,8 +10,10 @@ import { checkSite } from "../../src/sitebuilder/check.ts";
 import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
 import { Findings } from "../../src/sitebuilder/findings.ts";
 import { classifyLicence, creditsOf, fetchAllowed, parseCredits, sealEvidence, sealProblems, sniffImage, type Credit } from "../../src/sitebuilder/images.ts";
+import { fewerWords } from "../../src/sitebuilder/picture-words.ts";
 import { renderSite } from "../../src/sitebuilder/render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "../../src/sitebuilder/runner.ts";
+import { startPreview } from "../../src/sitebuilder/serve.ts";
 import { specSchema } from "../../src/sitebuilder/spec.ts";
 import { SITE_GROUP, siteTools } from "../../src/sitebuilder/tools.ts";
 import { checkTool } from "../../src/governor.ts";
@@ -396,6 +398,25 @@ test("E-736: a site with a credited stock picture passes the full browser check 
   assert.match(reportMarkdown(r), /assets\/img\/loaf\.png is a STOCK picture from Wikimedia Commons/);
 });
 
+test("live 2026-12-24: a gallery of one picture is as wide as a text, not a stamp in the corner; one of several stays a tile", { skip: have.ok ? false : `no browser here: ${have.reason}`, timeout: 120_000 }, async () => {
+  const dir = tmp(), pic = (n: number) => ({ src: `assets/img/p${n}.png`, alt: `Loaf number ${n} on a board`, width: 1200, height: 750 });
+  const out = renderSite(specSchema.parse({ name: "Casa Lumbre", pages: [{ slug: "", title: "Home", sections: [{ type: "gallery", id: "one", images: [pic(1)] }, { type: "gallery", id: "three", images: [pic(1), pic(2), pic(3)] }] }] }), { now: NOW });
+  for (const m of [out.files, out.starters]) for (const [f, c] of m) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); }
+  fs.mkdirSync(path.join(dir, "assets", "img"), { recursive: true });
+  for (const n of [1, 2, 3]) fs.writeFileSync(path.join(dir, pic(n).src), png(1200, 750));
+  const preview = await startPreview(dir), browser = await SiteBrowser.launch({ ports: [preview.port] });
+  try {
+    const p = await browser.newPage({ isolated: true });
+    const widths = async (w: number) => { await p.emulate({ ...DEFAULT_VIEWPORTS[0]!, width: w, height: 900 }); await p.navigate(`${preview.url}/`, { timeoutMs: 15_000 }); return p.evaluate<number[]>(`["#one img", "#three img"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().width))`); };
+    const [one, tile] = await widths(1280) as [number, number];
+    assert.ok(one >= 600 && one <= 900, `one picture is ${one} px wide on a desktop`);
+    assert.ok(tile >= 220 && tile < 420, `one of three is ${tile} px wide`);
+    const [phone] = await widths(360) as [number];
+    assert.ok(phone > 280 && phone <= 344, `${phone} px on a phone`);
+    await p.closeAndWait();
+  } finally { await browser.close(); await preview.close(); }
+});
+
 // ---------------------------------------------------------------- a busy Commons, and credits written by hand (E-1295)
 
 const BUSY = JSON.stringify({ error: { code: "cirrussearch-too-busy-error", info: "Search is currently too busy. Please try again later." } });
@@ -445,10 +466,62 @@ test("E-1295: while the search is busy the picture comes from the Commons catego
     return json(JSON.stringify(files))();
   }, [RYE]: image(png(1200, 750)), [PD]: image(png(1200, 750)) });
   const out = await k.call("site_image", { workspace: wid, query: "sourdough bread interior", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
-  assert.match(out.text, /^Saved site\/assets\/img\/[\s\S]*search is busy, so this came from its category "Sourdough bread": the picture is called "/);
+  assert.match(out.text, /^Saved site\/assets\/img\/[\s\S]*search is busy, so this came from its category "Sourdough bread"[\s\S]*The picture is called "/);
   assert.deepEqual(asked, ["Category:sourdough bread interior", "Category:sourdough bread"]);
   assert.deepEqual(k.waits, []);
   assert.doesNotMatch((await k.call("site_check", { workspace: wid, staticOnly: true })).text, /picture-credit-altered/, "sealed like any other");
+});
+
+/** Commons as it answers a search: only files whose page holds every word. */
+const commonsWith = (found: (words: string) => boolean, asked: string[]) => (url: string): Response => {
+  const q = new URL(url).searchParams.get("gsrsearch")!.replace(" filetype:bitmap", "");
+  asked.push(q);
+  return json(found(q) ? SEARCH : JSON.stringify({ batchcomplete: true }))();
+};
+
+test("live 2026-12-24: a search with more words than any picture's page holds is made again with fewer: the look goes first, then the last things", async () => {
+  // "coffee roasting drum roaster beans" found nothing, and the site went without its main picture: Commons wants every word.
+  assert.deepEqual(fewerWords("coffee roasting drum roaster beans"), ["coffee roasting drum", "coffee roasting"]);
+  assert.deepEqual(fewerWords("Warm, cozy bakery interior with a rustic wooden table"), ["bakery interior wooden", "bakery interior"]);
+  assert.deepEqual(fewerWords("fresh rustic sourdough bread"), ["sourdough bread"], "only the look is left out");
+  assert.deepEqual(fewerWords("coffee beans"), []);
+  assert.deepEqual(fewerWords("black and white"), [], "nothing but looks: there is nothing to shorten it to");
+  const k = kit(), { wid } = await siteWs(k), asked: string[] = [];
+  const s = stub({ [API]: commonsWith((w) => w === "sourdough bread", asked), [RYE]: image(png(1200, 750)) });
+  const out = await k.call("site_image", { workspace: wid, query: "sourdough bread basket table linen", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  assert.match(out.text, /^Saved site\/assets\/img\/sourdough-bread-basket-table-linen\.png/);
+  assert.deepEqual(asked, ["sourdough bread basket table linen", "sourdough bread basket", "sourdough bread"]);
+  assert.match(out.text, /No usable picture has all of "sourdough bread basket table linen", so this is one for "sourdough bread"/);
+  asked.length = 0;
+  await assert.rejects(k.call("site_image", { workspace: wid, query: "sourdough bread basket table", alt: "A rye sourdough loaf on a wooden board" }, stub({ [API]: commonsWith(() => false, asked) }).fetch), /found no picture for "sourdough bread basket table", "sourdough bread basket" or "sourdough bread"/);
+  assert.equal(asked.length, 3, "three searches at the most");
+  asked.length = 0;
+  await k.call("site_image", { workspace: wid, query: "sourdough bread basket table", alt: "A rye sourdough loaf on a wooden board" }, stub({ [API]: commonsWith(() => true, asked), [RYE]: image(png(1200, 750)) }).fetch);
+  assert.equal(asked.length, 1, "what was found is not searched again");
+});
+
+test("live 2026-12-24: of the pictures found, one whose name says what was asked for goes before one found by a word in its long description", async () => {
+  // For "coffee bag beans coffee shop counter" the first file found was "Ferndale, CA 1998": a general store.
+  const k = kit(), { wid } = await siteWs(k);
+  const page = (index: number, title: string, width = 1280) => ({ index, title: `File:${title}.jpg`, imageinfo: [{ thumburl: `https://upload.wikimedia.org/${index}.png`, thumbwidth: width, thumbheight: 800, mime: "image/jpeg", descriptionurl: `https://commons.wikimedia.org/wiki/File:${index}.jpg`, extmetadata: { LicenseShortName: { value: "CC0" }, License: { value: "cc0" } } }] });
+  const saved = async (...pages: unknown[]) => {
+    const s = stub({ [API]: json(JSON.stringify({ query: { pages } })), "https://upload.wikimedia.org/": image(png(1200, 750)) });
+    return /The picture is called "([^"]*)"/.exec((await k.call("site_image", { workspace: wid, query: "roasted coffee beans bag", alt: "Coffee beans in a paper bag" }, s.fetch)).text)?.[1];
+  };
+  assert.equal(await saved(page(1, "Ferndale, CA 1998"), page(2, "Roasting day"), page(3, "Coffee Beans in Bags"), page(4, "Bag of coffee beans")), "Coffee Beans in Bags", "the one that names the most of the things, the better match first");
+  assert.equal(await saved(page(1, "Ferndale, CA 1998"), page(2, "Old street")), "Ferndale, CA 1998", "with none named the best match stays first");
+  assert.equal(await saved(page(1, "Ferndale, CA 1998"), page(2, "Coffee beans", 500)), "Ferndale, CA 1998", "a picture too small for a page is still the last choice");
+});
+
+test("live 2026-12-24: the answer says what the picture is called and what its page says, so the alt text can be made true", async () => {
+  // Asked for "a bag of roasted coffee beans on a wooden counter", the site showed an old general store under exactly that alt text.
+  const k = kit(), { wid } = await siteWs(k), answer = JSON.parse(SEARCH) as { query: { pages: Array<{ title: string; imageinfo: Array<{ extmetadata: Record<string, { value: string }> }> }> } };
+  answer.query.pages.find((p) => p.title === "File:Rye sourdough loaf.jpg")!.imageinfo[0]!.extmetadata.ImageDescription = { value: "<p>A rye loaf in the <a href=\"/wiki/x\">window</a> of a shop,\n Ghent</p>" };
+  const s = stub({ [API]: json(JSON.stringify(answer)), [RYE]: image(png(1200, 750)) });
+  const out = await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "Two bakers shaping loaves by hand" }, s.fetch);
+  assert.match(out.text, /The picture is called "[^"\n]*"; its page says: "A rye loaf in the window of a shop, Ghent"\./);
+  assert.match(out.text, /If the alt text says anything else, write what the picture shows into the spec's alt/);
+  assert.match(decodeURIComponent(s.calls[0]!.url), /ImageDescription/);
 });
 
 test("E-1297: a picture on thumb.wikimedia.org, where Commons serves scaled pictures since 2026, is saved; its look-alikes are not contacted", async () => {

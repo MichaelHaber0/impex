@@ -10,6 +10,7 @@ import path from "node:path";
 import type { StepRecord } from "../../src/brain/agent.ts";
 import { deliverableNote, deliverableStatus } from "../../src/brain/deliverables.ts";
 import type { Tool, ToolContext } from "../../src/tools/registry.ts";
+import { afterPass } from "../../src/sitebuilder/check.ts";
 import { siteTools } from "../../src/sitebuilder/tools.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -53,6 +54,24 @@ test("a site for a business nobody named says so on every page, and the answer s
   const check = await k.call("site_check", { staticOnly: true });
   assert.match(check.text, /sample-content/);
   assert.match(check.text, /not publish-ready yet: [^\n]*sample content/);
+});
+
+test("E-1414, live 2026-12-24: what only the owner can give is no repair: the check says to leave the notices, name it and go on", async () => {
+  // Told "Replace each sample section with the owner's real information", a free model whose site had just passed wrote an invented
+  // founding year and invented products over the notices, by hand, and checked again.
+  const k = kit(ASK);
+  await k.call("site_build", { spec: spec() });
+  const check = await k.call("site_check", { staticOnly: true });
+  assert.match(check.text, /\[minor\] sample-content: [^\n]* Fix: Nothing for you to repair: only the owner has these facts\. Leave the notices[^\n]*make nothing up[^\n]*answer/);
+  assert.doesNotMatch(check.text, /Replace each sample/);
+  const whole = { ok: true, verification: "browser", complete: true } as const;
+  const told = afterPass({ ...whole, findings: [{ id: "sample-content" }] });
+  assert.match(told, /Only the owner can settle that[^\n]*answer/);
+  assert.match(told, /site_package, workspace_deliver/);
+  assert.match(afterPass({ ...whole, findings: [{ id: "facts-unconfirmed" }] }), /Only the owner can settle that/);
+  assert.doesNotMatch(afterPass({ ...whole, findings: [] }), /Only the owner/);
+  assert.match(afterPass({ ...whole, findings: [] }), /site_package/);
+  for (const not of [{ ...whole, ok: false }, { ...whole, complete: false }, { ...whole, verification: "static" }]) assert.doesNotMatch(afterPass({ ...not, findings: [] }), /site_package/, "nothing is packaged on a failed, partial or files-only check");
 });
 
 test("the owner's own business is not called an example: named in the request, noted earlier, or with contact details from the owner", async () => {

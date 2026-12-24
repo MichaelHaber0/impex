@@ -383,12 +383,26 @@ function contactSection(o: Obj, note: (text: string) => void): void {
 
 interface Found { left: string[]; changed: string[]; contact: Obj }
 
+const PICTURE_SECTION = /^(?:full(?:width|bleed)?|single|large|wide)?(?:image|photo|picture|img|figure)(?:section|block|area)?$/;
+/** { type: "image", src, alt } is a gallery of one; with words of its own it is a text beside its picture. */
+function pictureSection(o: Obj): void {
+  const words = Object.keys(o).some((k) => /^(?:body|text|content|paragraphs?)$/.test(flat(k)) && (says(o[k]) || Array.isArray(o[k])));
+  o.type = words ? "text" : "gallery";
+  if (!words && Array.isArray(o.images)) return;
+  take(o, "image", PICTURES);
+  const p: Obj = isObj(o.image) ? { ...o.image } : says(o.image) ? { src: o.image } : {};
+  for (const k of Object.keys(o)) if ((words ? /^(?:src|url|path|file|alt|alttext|width|height)$/ : /^(?:src|url|path|file|alt|alttext|width|height|caption|description|subtitle)$/).test(flat(k)) && p[k] === undefined) { p[k] = o[k]; delete o[k]; }
+  delete o.image;
+  if (Object.keys(p).length) o[words ? "image" : "images"] = words ? p : [p];
+}
+
 /** One section. `first`: it stands at the top of its page, where a "banner" is the hero and not a call to action. */
 function section(x: unknown, at: string, found: Found, first = false): unknown {
   if (says(x)) return { type: "text", body: x };
   if (!isObj(x)) return x;
   const o: Obj = { ...x };
   take(o, "type", "kind sectiontype component", says);
+  if (says(o.type) && PICTURE_SECTION.test(flat(o.type))) pictureSection(o);
   if (says(o.type)) {
     const known = first && /^(?:banner|header|welcome|intro)$/.test(flat(o.type)) ? "hero" : typeOf(o.type), as = known ?? nearest(o);
     if (as && !known) found.changed.push(`${at}: there is no section type "${short(o.type, 30)}", so it is built as "${as}".`);

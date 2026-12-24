@@ -12,7 +12,7 @@ import type { CapabilityRegistry } from "../workspace/capabilities.ts";
 import { cleanRelative } from "../workspace/paths.ts";
 import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
 import { ownerFacts, type OwnerWords } from "./facts.ts";
-import { checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
+import { afterPass, checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, creditsOf, handWrittenCredits, readyFor, sealProblems, siteImageTool, sniffImage, takeAlong } from "./images.ts";
 import { scanSite } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
@@ -471,7 +471,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
         const unsaid = factsOf(ws, dir).unsaid;
-        if (unsaid.length) known = [...known, { id: "facts-unconfirmed", severity: "info", category: "content", message: `Not in the owner's words: ${unsaid.slice(0, 12).join("; ")}.`, fix: "Ask the owner to confirm these facts, or take them out." }];
+        if (unsaid.length) known = [...known, { id: "facts-unconfirmed", severity: "info", category: "content", message: `Not in the owner's words: ${unsaid.slice(0, 12).join("; ")}.`, fix: "Name them in your answer for the owner to confirm; do not put other invented ones in their place." }];
         const said = o.ownerWords?.()?.said;
         const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(files !== undefined ? { digest: files } : {}), ...(said ? { said } : {}), ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         // Kept only if nothing changed while it was measured; a partial check of the same files leaves the older one alone.
@@ -500,6 +500,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
           checked,
           ...known.filter((f) => f.id === "feature-removed" || f.id === "facts-unconfirmed").map((f) => `${f.id}: ${f.message}`),
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? `Passes, but not publish-ready yet: ${notReady(r)}.` : "Fix the blockers and majors, then run site_check again.",
+          ...[afterPass(r)].filter(Boolean),
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
           ...r.flows.map((f) => (f.ok ? by(f) : `${by(f)} at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`)),
           ...delivery,

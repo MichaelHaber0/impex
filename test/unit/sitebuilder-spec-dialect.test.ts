@@ -144,6 +144,24 @@ test("a section type that does not exist is built as the nearest one, and the an
   assert.match(out.text, /newsletter-banner[^\n]*text/);
 });
 
+test("live 2026-12-24: a section that is only a picture is a gallery of one, whatever it calls itself", async () => {
+  // { "type": "image", "src": ..., "alt": ... } was the only thing a real description was refused for; the correction cost two more calls.
+  const pic = { src: "https://pics.test/beans.jpg", alt: "Coffee beans on a table", width: 800, height: 600 };
+  const saved = (src: string) => ({ src, width: 800, height: 600 }); // as the site folder answers for a picture site_image saved
+  for (const s of [{ type: "image", ...pic }, { type: "photo", title: "The beans", image: pic, caption: "Fresh from the drum" }, { type: "picture", image: pic.src, alt: pic.alt }, { type: "full-width-image", ...pic }, { type: "img", images: [pic] }]) {
+    const out = readSpec({ name: "Northfield Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "text", body: "Hello there." }, s] }] }, "", saved);
+    assert.deepEqual([...out.problems, ...out.notes], [], s.type);
+    const read = (out.spec as { pages: Array<{ sections: Array<Record<string, unknown>> }> }).pages[0]!.sections[1]!;
+    assert.equal(read.type, "gallery", s.type);
+    assert.equal((read.images as Array<Record<string, unknown>>).length, 1, s.type);
+    assert.match(JSON.stringify(read.images), /beans\.jpg.*Coffee beans on a table/, s.type);
+    assert.deepEqual(Object.keys(read).filter((k) => !["type", "title", "images"].includes(k)), [], `${s.type}: nothing is left beside the picture`);
+  }
+  const one = (s: object) => JSON.stringify(readSpec({ name: "N", pages: [{ slug: "", title: "Home", sections: [s] }] }, "", saved).spec);
+  assert.match(one({ type: "photo", image: pic, caption: "Fresh from the drum" }), /"type":"gallery".*"caption":"Fresh from the drum"/);
+  assert.match(one({ type: "image", ...pic, text: "We roast on Mondays." }), /"type":"text","body":"We roast on Mondays\.","image":\{"src":"https:\/\/pics\.test\/beans\.jpg"/, "with words of its own it is a text beside its picture");
+});
+
 test("links are read as a visitor would mean them; one that leads nowhere is still refused", async () => {
   const pages = (href: string) => ({ name: "Northfield Coffee", pages: [
     { slug: "/", title: "Home", sections: [{ type: "hero", title: "Hi", actions: [{ label: "Go", href }] }, { type: "text", body: "Some words." }] },

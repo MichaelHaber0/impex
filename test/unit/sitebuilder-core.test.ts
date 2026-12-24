@@ -44,6 +44,16 @@ test("E-1408: a page's title is whole words, never cut with dots, and names the 
   assert.equal(titles("Small-batch coffee that is roasted every single Monday for cafes across the whole valley")[0], "Northfield Coffee");
 });
 
+test("E-1408, live 2026-12-24: \"&\" in a title is one character: the builder's own title of 70 is not called too long", () => {
+  const spec = specSchema.parse({ name: "Harbour & Lantern Coffee", tagline: "Small-batch coffee, roasted by hand in Leeds", pages: [{ slug: "", title: "Home", sections: [{ type: "text", body: "We roast every Monday & pack the same day." }] }] });
+  const dir = tmp(), out = renderSite(spec, { now: NOW }); write(dir, out.files); write(dir, out.starters);
+  assert.match(out.files.get("index.html")!, /<title>Harbour &amp; Lantern Coffee: Small-batch coffee, roasted by hand in Leeds<\/title>/);
+  assert.deepEqual(ids(dir).list.filter((f) => f.id === "title-length").map((f) => f.message), []);
+  assert.equal(textOf(byTag(parseHtml("<title>Salt &amp; Vinegar</title>"), "title")[0]!, new Set()), "Salt & Vinegar");
+  assert.equal(textOf(byTag(parseHtml("<body><textarea>5 &lt; 6</textarea></body>"), "textarea")[0]!, new Set()), "5 < 6", "a browser reads both this way");
+  assert.equal(textOf(byTag(parseHtml("<script>a &amp;&amp; b</script>"), "script")[0]!, new Set()), "a &amp;&amp; b", "a script is left as it is");
+});
+
 test("every mood, with any brand colour and scheme, yields text pairs that meet WCAG AA in light and dark", () => {
   const brands = [undefined, "#ff0000", "#ffee00", "#00ff88", "#111111", "#ffffff", "#7a00ff", "#e0e0e0"];
   for (const mood of MOODS) for (const brand of brands) {

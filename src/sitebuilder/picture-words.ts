@@ -3,14 +3,18 @@
 // autonomy "auto" a picture search therefore runs unasked only when every word of it is a plain picture word from the fixed
 // list below or a word of Michael's own request. Everything else is refused, with this rule as the reason.
 
-/** Things, places, work, materials, colours and moods that photographs show. No names, no brands, nothing about a person's life. */
-const PLAIN = `
+/** How a picture looks, and the small words between: a search can do without them. */
+const LOOK = `
 a an and at by for from in into near next of on or out over the to under up with without between around behind above below beside inside outside through
 one two three four five six several many few single pair group row stack pile bunch set piece
 
 photo picture photograph image view scene close closeup shot macro detail background backdrop texture pattern aerial top side front back wide panorama portrait landscape
 black white red green blue yellow orange pink purple brown grey gray gold golden silver beige cream dark light bright warm cool cold hot colorful colourful pastel neon
 big small large little tiny tall short long round square thin thick old new modern vintage antique classic rustic traditional retro minimal simple elegant cozy cosy clean fresh dry wet empty full open closed handmade homemade craft natural organic raw soft smooth rough shiny broken folded hanging standing sitting lying floating
+busy quiet calm peaceful happy smiling laughing friendly relaxed focused professional local seasonal spacious sunlit candlelit mood moody atmosphere ambience ambient inviting
+`;
+/** Things, places, work, materials and moods that photographs show. No names, no brands, nothing about a person's life. */
+const THINGS = `
 morning noon afternoon evening night sunrise sunset dawn dusk day spring summer autumn fall winter sun sunny sunlight cloud cloudy sky rain rainy snow snowy fog foggy mist wind storm rainbow moon star shadow reflection
 
 wood wooden timber oak pine walnut bamboo stone marble granite brick concrete cement clay ceramic porcelain glass metal steel iron copper brass bronze aluminium aluminum leather linen cotton wool silk velvet denim fabric cloth textile burlap jute paper kraft cardboard plastic rubber tile plaster gravel sand soil mud water ice fire flame smoke steam oil wax foam dust
@@ -48,12 +52,12 @@ art design interior exterior architecture industry industrial business company s
 
 machine machinery equipment device hold holding carry carrying lift lifting pull pulling push pushing open opening make making maker prepare preparing knead kneading mix mixing stir stirring brew brewer weigh weighing measure measuring taste tasting smell smelling drink drinking eat eating share sharing talk talking look looking use using fix fixing install installing build building check checking pick picking picker sort sorting grow growing grower collect collecting inspect inspecting
 owner keeper shopkeeper seller vendor buyer guest host staff crew expert beginner professional
-class lesson course session batch law legal court bank mood moody atmosphere ambience ambient still life lifestyle product portion ingredient recipe variety
+class lesson course session batch law legal court bank still life lifestyle product portion ingredient recipe variety
 italian french spanish greek portuguese turkish german austrian swiss british irish scottish scandinavian nordic polish russian mediterranean european american mexican brazilian colombian peruvian argentinian caribbean african ethiopian kenyan moroccan egyptian arabic lebanese persian indian asian chinese japanese korean vietnamese thai indonesian australian tropical alpine arctic
 retriever shepherd terrier poodle beagle collie bulldog spaniel siamese persian
 
 arrangement selection assortment display collection corner surface arch column ornament sample swatch palette pour pouring spill splash drop bubble slice sliced cut chopped peeled sprinkled topped filled wrapped tied stacked arranged served freshly roasted baked grilled fried steamed smoked dried frozen melted whipped
-busy quiet calm peaceful happy smiling laughing friendly relaxed focused professional local seasonal spacious sunlit candlelit cobblestone waterfront seaside lakeside rooftop underground
+cobblestone waterfront seaside lakeside rooftop underground
 `;
 
 /** One stem for the forms of a word: roast, roasts, roasted, roasting, roaster. Rough on purpose; the same on both sides. */
@@ -64,7 +68,10 @@ export function stem(word: string): string {
   const cut = s.length > 4 ? s.replace(/(?:ing|ers?|ed)$/, "").replace(/([b-df-hj-np-tv-z])\1$/, "$1").replace(/e$/, "") : s.replace(/e$/, "");
   return cut.length >= 3 ? cut : s;
 }
-const plain = new Set(PLAIN.split(/\s+/).filter(Boolean).map(stem));
+const stems = (words: string): string[] => words.split(/\s+/).filter(Boolean).map(stem);
+const look = new Set(stems(LOOK)), things = new Set(stems(THINGS)), plain = new Set([...look, ...things]);
+/** A word only for how a picture looks, not for what is on it (an orange and ice cream are things too). */
+const isLook = (word: string): boolean => look.has(stem(word)) && !things.has(stem(word));
 /** A word for a thing, a trade or a look, not a name. */
 export const isPlainWord = (word: string): boolean => plain.has(stem(word));
 const unaccented = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u2019/g, "'");
@@ -73,6 +80,22 @@ const WORD = /^(?:[a-z]+|[A-Z][a-z]*|[A-Z]+)(?:'s)?$/;
 export const MAX_WORDS = 8;
 /** "Two cups on one table" is a picture; "four one five six two three" is a number read out. */
 const COUNTS = new Set(["one", "two", "three", "four", "five", "six"]);
+
+const thingsIn = (phrase: string): string[] => [...new Set(phrase.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean))].filter((w) => !isLook(w));
+/** How many of the things a search asks for the name of a picture says: "Coffee beans in a bag" 3, "Ferndale, CA 1998" none. */
+export function thingsNamed(title: string, phrase: string): number {
+  const said = new Set(stems(title.replace(/[^\p{L}\p{N}']+/gu, " ")));
+  return new Set(thingsIn(phrase).map(stem).filter((w) => said.has(w))).size;
+}
+
+/**
+ * A search in fewer words, for when the whole phrase finds nothing: a picture library wants every word of it on the picture's page.
+ * What says only how it looks goes first, then all but the first three things, then all but two.
+ */
+export function fewerWords(phrase: string): string[] {
+  const named = thingsIn(phrase), whole = phrase.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim();
+  return [...new Set([3, 2].map((n) => named.slice(0, n).join(" ")))].filter((s) => s.includes(" ") && s !== whole);
+}
 
 /** The words of Michael's own request, letters only: an address, a code or a password with digits in it gives none. */
 function saidWords(said: string): Set<string> {

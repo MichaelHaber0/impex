@@ -55,7 +55,7 @@ export function parseHtml(src: string): Doc {
     if (RAW.has(tag)) {
       const end = new RegExp(`</${tag}\\s*>`, "i").exec(src.slice(i));
       const body = end ? src.slice(i, i + end.index) : src.slice(i);
-      if (body) el.children.push(body);
+      if (body) el.children.push(tag === "title" || tag === "textarea" ? decode(body) : body); // as a browser reads the two: only their entities
       i += end ? end.index + end[0].length : body.length;
       continue;
     }

@@ -271,6 +271,7 @@ a:hover{text-decoration-thickness:2px}
 .person img{border-radius:50%;width:6rem;height:6rem;object-fit:cover;margin-bottom:var(--s3)}
 .gallery{display:grid;gap:var(--s4);grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))}
 .gallery figure{margin:0}
+.gallery figure:only-child{grid-column:1/-1;max-width:48rem}
 .gallery img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:var(--radius);border:1px solid var(--border)}
 .gallery figcaption{font-size:var(--t-sm);color:var(--muted);margin-top:var(--s2)}
 /* faq */

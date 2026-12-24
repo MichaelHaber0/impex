@@ -107,7 +107,8 @@ async function searches(queries: string[], run: (t: ReturnType<typeof testApp>) 
 
 test("in a task: IMPEX's own notes, a trigger's evidence and a quoted IMPEX message are not his words; his request is", async () => {
   const words = [`${PRIVATE} Birchwood`, "Casa Lumbre Valencia"];
-  const mine = ["casa lumbre valencia"]; // written one way before it leaves (E-1298)
+  // Written one way before it leaves (E-1298); it finds nothing here, so it is asked again with fewer of the same words.
+  const mine = ["casa lumbre valencia", "casa lumbre"];
   // A goal or a scheduled task: its text holds notes and evidence; the request it carries is his.
   assert.deepEqual(await searches(words, async (t) => {
     const s = t.app.orchestrator.createSession();

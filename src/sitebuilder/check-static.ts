@@ -335,7 +335,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     for (const e of kind.expects) if (!e.words.test(all)) add({ id: "expected-missing", severity: "minor", category: "completeness", message: `A visitor of a ${kind.label} expects ${e.what}; none was found in the pages' text.`, fix: `Add ${e.what} (a real fact from the owner, or a section marked sample: true).` });
   }
   const samples = info.filter((p) => p.sample).map((p) => p.file);
-  if (samples.length) add({ id: "sample-content", severity: "minor", category: "completeness", message: `Sample content is still on: ${samples.join(", ")}. The site is not publish-ready.`, fix: "Replace each sample section with the owner's real information." });
+  if (samples.length) add({ id: "sample-content", severity: "minor", category: "completeness", message: `Sample content is still on: ${samples.join(", ")}. The site is not publish-ready.`, fix: "Nothing for you to repair: only the owner has these facts. Leave the notices where they are, make nothing up, and say in your answer what the owner has to send." });
   // --- custom CSS that uses a colour token the design system does not define: its fixed fallback ignores dark mode (E-884, found live)
   const cssFiles = [...site.files.keys()].filter((f) => /\.css$/i.test(f));
   const sheets = cssFiles.map((f) => ({ f, css: (read(f) ?? "").replace(/\/\*[\s\S]*?\*\//g, "") }));
