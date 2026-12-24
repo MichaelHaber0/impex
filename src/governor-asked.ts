@@ -41,10 +41,10 @@ const LEADS = new Set(["let", "write", "reach", "get", "follow"]);
 /** Of those, the ones that also take "VERB something to someone" ("email the invoice to books@x.com"). */
 const TAKES_OBJECT = new Set(["email", "mail", "text", "txt", "dm"]);
 
-const BOUNDARY = /^[.!?;:,()[\]"\n•*—–-]$/;
-const SENTENCE_END = /^[.!?\n]$/;
+export const BOUNDARY = /^[.!?;:,()[\]"\n•*—–-]$/;
+export const SENTENCE_END = /^[.!?\n]$/;
 const ADVERBS = new Set(["just", "now", "quickly", "immediately", "directly", "simply", "right", "away", "do"]);
-const STARTS = new Set(["and", "then", "or", "but", "so", "also", "plus", "next", "finally", "first", "afterwards", "please", "kindly", "ok", "okay", "yes", "sure", "alright", "fine", "ahead", "let's", "lets"]);
+const STARTS = new Set(["and", "then", "or", "but", "so", "also", "plus", "next", "finally", "first", "afterwards", "please", "kindly", "ok", "okay", "yes", "sure", "alright", "fine", "ahead", "let's", "lets", "hey", "hi", "hello", "yo", "impex"]);
 const MODALS = new Set(["can", "could", "would", "will", "should", "must", "may"]);
 /** Words before "to" that make the next word an instruction: "I want you to reply", "make sure to send", "time to post". */
 const WANTS = new Set(["you", "want", "wanted", "need", "needs", "needed", "like", "love", "have", "has", "got", "going", "able", "sure", "forget", "remember", "try", "time", "ok", "okay", "fine", "free", "allowed", "mean", "meant", "supposed", "wish", "prefer", "decided"]);
@@ -52,21 +52,21 @@ const QUESTION = new Set(["what", "how", "whether", "when", "who", "whom", "whic
 /** A sentence that starts with one of these asks something, with or without a question mark. */
 const ASKS = new Set(["what", "how", "whether", "who", "whom", "which", "where", "why"]);
 /** Michael as the one who wants it done ("I need to reply to Bob"), and words that may come before "need to"/"sure to". */
-const ME = new Set(["i", "we", "i'd", "we'd", "i'm", "we're"]);
+export const ME = new Set(["i", "we", "i'd", "we'd", "i'm", "we're"]);
 const LEAD_IN = new Set(["really", "still", "make", "be", "it's", "is", "don't", "dont", "do", "definitely"]);
 /** A sentence that starts like this sets a condition; the instruction may follow without a comma ("if he asks reply no"). */
 const CONDITION = new Set(["if", "when", "whenever", "once", "after", "before", "until", "unless"]);
-const SUBJECTS = new Set(["i", "we", "you", "he", "she", "they", "who"]);
+export const SUBJECTS = new Set(["i", "we", "you", "he", "she", "they", "who"]);
 const OBJECT_NEXT = new Set(["it", "them", "this", "that", "these", "those", "to", "him", "her", "back", "a", "an", "the", "all", "everyone", "yes", "no", "with"]);
 const NEGATION = new Set(["don't", "dont", "not", "never", "no", "cannot", "can't", "won't", "wont", "shouldn't", "mustn't", "didn't", "doesn't"]);
 /** The word after a send word that makes it a noun: "message from Rita", "the answer is", "share price". */
-const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
-const SELF = new Set(["me", "us", "myself", "ourselves"]);
+export const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
+export const SELF = new Set(["me", "us", "myself", "ourselves"]);
 /** "to my phone", "to my inbox": the things of his that a message to him goes to (E-131). */
 const MY_OWN = new Set(["phone", "cell", "mobile", "inbox", "email", "mail", "address", "account", "gmail", "outlook", "icloud", "own", "work", "personal"]);
 const PRONOUN = new Set(["him", "her", "them"]);
 /** Words that start a description of a person: "the sender", "my accountant". Not "your": a request he quotes says that. */
-const DETERMINER = new Set(["the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "each", "every", "all", "both", "any", "a", "an"]);
+export const DETERMINER = new Set(["the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "each", "every", "all", "both", "any", "a", "an"]);
 /** Words that name a person or a group by what they are, not by name. */
 const PERSON = new Set([
   "sender", "client", "customer", "supplier", "vendor", "team", "boss", "manager", "accountant", "bookkeeper", "landlord", "tenant",
@@ -94,7 +94,7 @@ const ADDRESS = new RegExp(`^${AT}$`);
 const TOKEN = new RegExp(`${AT}|[a-z0-9]+(?:'[a-z]+)?|\\n|[.!?;:,()[\\]"•*—–+-]`, "g");
 
 /** His words as tokens, without what he quotes: text in double quotes, and what an email or page "says:". */
-function tokens(text: string): string[] {
+export function tokens(text: string): string[] {
   const t = text.toLowerCase()
     .replace(/[‘’ʼ]/g, "'")
     .replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, " , ")
@@ -107,10 +107,10 @@ function tokens(text: string): string[] {
 
 const person = (w: string | undefined) => Boolean(w && (PERSON.has(w) || PERSON.has(w.replace(/s$/, "")) || PERSON.has(w.replace(/es$/, ""))));
 /** A plain word that continues a noun: "the client list", "her tone". */
-const noun = (w: string | undefined) => Boolean(w && /^[a-z]+$/.test(w) && !NOT_A_NAME.has(w) && !person(w));
+export const noun = (w: string | undefined) => Boolean(w && /^[a-z]+$/.test(w) && !NOT_A_NAME.has(w) && !person(w));
 
 /** How far a sentence or clause is read around a word: a request is short, and the cost stays linear in his text. */
-const REACH = 60;
+export const REACH = 60;
 
 /** The sentence around `i`: its first token, and whether it ends with a question mark. */
 function sentence(ws: string[], i: number): { start: number; question: boolean } {
@@ -122,7 +122,7 @@ function sentence(ws: string[], i: number): { start: number; question: boolean }
 }
 
 /** Is the word at `i` a request: placed where an instruction starts, not negated, not a question? */
-function requested(ws: string[], i: number): boolean {
+export function requested(ws: string[], i: number): boolean {
   // A negation anywhere in the clause: "don't reply", "I don't want you to tell her anything" (not "don't forget to").
   for (let j = i - 1; j >= 0 && j >= i - REACH; j--) {
     const w = ws[j]!;
@@ -359,7 +359,7 @@ export function sendWordNames(text: string, o: Reading = {}): Addressee[] | unde
   return unique(out);
 }
 
-const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean => {
+export const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean => {
   const w = ws[i]!;
   return !nounNext.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i);
 };
