@@ -1196,7 +1196,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }),
     ...dataTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir }), ...playbookTools({ workspace: path.resolve("workspace") }),
     ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
-    ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
+    ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir }),
     ...(config.selfImprove ? insightTools(insights) : []),
     ...legacyGoogleTools,
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
