@@ -15,6 +15,7 @@ import { ApiError, Photon } from "@photon-ai/api";
 import { z } from "zod";
 import { lineHelp } from "./line-abilities.ts";
 import { photonWebhook } from "../photon/webhook.ts";
+import { zoneOfPhone } from "../shared/phone-zone.ts";
 import type { Accounts } from "./accounts.ts";
 import type { Control } from "./control.ts";
 import type { PlatformChat } from "./conversation.ts";
@@ -577,6 +578,11 @@ export function createIMessagePilot(o: {
       if (!row || row.state !== "active" || !row.account || !row.conversation) return undefined;
       if (row.phone !== s.phone || row.line !== s.linePhone || row.space !== s.spaceId || row.agent !== s.line) return undefined;
       return row.account;
+    },
+    /** The time zone the phone number of an active account suggests; the number itself stays in here (E-1883). */
+    likelyZone(account: string): string | undefined {
+      const row = read(db.prepare("SELECT * FROM imessage_lines WHERE account = ? AND state = 'active'").get(account));
+      return row && zoneOfPhone(row.phone);
     },
     /** The bound conversation of an active account. */
     conversation(account: string): string | undefined {

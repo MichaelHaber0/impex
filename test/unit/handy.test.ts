@@ -46,10 +46,10 @@ test("E-1598: round takes the number of places, as models write it", () => {
 test("E-1882: a date in a calculation is a date, as models write it: the days between two, or the day so many days on", async () => {
   const run = (expression: string) => calculate.run({ expression }, ctx()) as Promise<string>;
   const cases: [string, RegExp][] = [
-    ["2027-01-12 - 2026-12-24", /= 19 days \(2 weeks and 5 days\)$/],
-    ["2027-11-09 - 2025-05-02", /= 921 days \(131 weeks and 4 days; 2 years, 6 months and 7 days\)$/],
+    ["2027-01-12 - 2026-12-24", /= 19 days \(2 weeks and 5 days\), from Thu, Dec 24, 2026 to Tue, Jan 12, 2027$/],
+    ["2027-11-09 - 2025-05-02", /= 921 days \(131 weeks and 4 days; 2 years, 6 months and 7 days\), from Fri, May 2, 2025 to Tue, Nov 9, 2027$/],
     ["date(2027, 11, 9) - date(2025, 5, 2)", /= 921 days/], ['date("2027-11-09") - date("2025-05-02")', /= 921 days/], ["abs(date(2025,5,2) - date(2027,11,9))", /= 921 days/],
-    ["2026-12-20 - 2026-12-24", /= -4 days$/], ["2026-12-25 - 2026-12-24", /= 1 day$/], ["2026-12-24 to 2027-01-12", /= 19 days/], ["days between Dec 24, 2026 and January 12 2027", /= 19 days/],
+    ["2026-12-20 - 2026-12-24", /= -4 days, from Thu, Dec 24, 2026 to Sun, Dec 20, 2026$/], ["2026-12-25 - 2026-12-24", /= 1 day, from Thu, Dec 24, 2026 to Fri, Dec 25, 2026$/], ["2026-12-24 to 2027-01-12", /= 19 days/], ["days between Dec 24, 2026 and January 12 2027", /= 19 days/],
     ["(2027-11-09 - 2025-05-02) / 7", /= 131\.571428571$/], ["(2027-11-09 - 2025-05-02) / 365.25", /= 2\.52156057495$/],
     ["2026-12-24 + 45", /= Sunday, February 7, 2027 \(2027-02-07\)$/], ["date(2026-12-24, +45)", /= Sunday, February 7, 2027/], ["2026-12-24 + 45 days", /= Sunday, February 7, 2027/], ["2026-12-24 + 6 weeks", /= Thursday, February 4, 2027/],
     ["2026-12-24 - 90 days", /= Friday, September 25, 2026/], ["2027-01-31 + 1 month", /= Sunday, February 28, 2027/], ["2024-02-29 + 1 year", /= Friday, February 28, 2025/], ["2026-12-24T00:02:48.223Z + 1", /= Friday, December 25, 2026/],

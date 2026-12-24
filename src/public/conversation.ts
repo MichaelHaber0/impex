@@ -34,6 +34,7 @@ import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type 
 import type { Choice, ModelGate } from "./model-gate.ts";
 import { asksForNow, askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type Said } from "./own-words.ts";
 import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
+import { localWhen } from "../shared/local-time.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 
@@ -170,6 +171,8 @@ export class PlatformChat {
   work: WorkDesk | undefined;
   /** Set where "call me" gives a link. */
   calls = false;
+  /** The time zone an account's phone number suggests, for a line that knows the number (E-1883). */
+  likelyZone: (account: string) => string | undefined = () => undefined;
   /** What the last turns of a chat found and listed on the web: its next question may be about one of these pages (E-1789). In memory only. */
   private readonly shown = new Map<string, Pick<WebTurn, "vouched" | "listed">>();
   /** Told what a person had deleted, by a line that keeps notes of its own of what was said (`says`: whether a text would bring it back). */
@@ -201,14 +204,14 @@ export class PlatformChat {
   }
 
   private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot) {
-    const clock = this.now, state = this.state; // `this` inside a tool object is the tool, not the conversation
+    const clock = this.now, state = this.state, dayZone = () => this.state?.zone(t.account) ?? this.likelyZone(t.account); // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
       async run({ text, kind, expires_in_days }) {
         if (claimsPermission(text)) throw new Error("Not saved: memory never gives permission.");
         if (asksForNow(text, Boolean(asksForFile(userText)) || wantsLongText(userText))) throw new NotAttempted("Not saved: that is what the user asks for now, not a fact about them. Do it instead.");
         // After web text was read, only this message's own words may be saved: a page cannot plant a memory (ADR-0170).
-        const own = inUsersWords(text, userText) ? text : ownSentence(text, web.tainted ? said.slice(0, 1) : said, web.tainted, state?.zone(t.account));
+        const own = inUsersWords(text, userText) ? text : ownSentence(text, web.tainted ? said.slice(0, 1) : said, web.tainted, dayZone());
         if (web.tainted && !own) throw new Error("Not saved: after reading web pages I only save what the user said in their own words.");
         const known = t.memories({ limit: 500 }, clock()).find((m) => m.text === (own ?? text) && m.confirmed === Boolean(own) && !m.disabled && !m.expired);
         const m = known ?? t.remember({ layer: kind as Layer, text: own ?? text, source: own ? "user" : "assistant", ...(expires_in_days ? { expires: clock() + expires_in_days * 86_400_000 } : {}) }, clock());
@@ -367,7 +370,7 @@ export class PlatformChat {
    * `vision`: it has a picture, so a free model that cannot see one is no reason to ask (E-1781).
    */
   notBefore(account: string, since: number, vision = false): number | undefined {
-    const now = this.now(), zone = this.state?.zone(account);
+    const now = this.now(), zone = this.state?.zone(account) ?? this.likelyZone(account);
     if (now - since >= KEPT_MS) return undefined;
     const no = this.closed(account, this.store.tenant(account).isPrivate(), vision);
     if (no) return askAgain(no.reason, { now, retryAt: no.retryAt });
@@ -542,8 +545,9 @@ export class PlatformChat {
       const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
         [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot);
       // The time is IMPEX's own text, not the user's: reminders need it.
-      const zone = this.state?.zone(account);
-      const time = this.state && !bg ? clockLine(this.now(), zone) : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : ""}`;
+      const zone = this.state?.zone(account), likely = zone ? undefined : this.likelyZone(account);
+      const time = this.state && !bg ? clockLine(this.now(), zone, likely)
+        : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : likely ? ` For the user it is probably ${localWhen(this.now(), likely)}: "today" is that day.` : ""}`;
       const system = `${SYSTEM}${!bg && this.phones && this.work ? lineSystem({ calls: this.calls, voice: this.callAbilities(account).speak, phone: phoneLine(this.phones.of(account)) }) : NO_PHONE}${bg ? BACKGROUND_STYLE : `${about(this.site)}${this.mail ? MAIL_SYSTEM : ""}`}${reopen ? FILES_SYSTEM : ""}${!images.length && history.some((m) => m.role === "user" && m.text.includes("[picture]")) ? PICTURE_GONE : ""} ${time}${found.signal === "maybe" ? FEEDBACK_HINT : ""}`;
       let reply = "";
       let model: string | undefined;

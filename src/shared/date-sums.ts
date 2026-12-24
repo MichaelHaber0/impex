@@ -51,6 +51,7 @@ function monthsOn(day: number, months: number): number {
   return Date.UTC(y, m, Math.min(d.getUTCDate(), new Date(Date.UTC(y, m + 1, 0)).getUTCDate())) / DAY;
 }
 
+const named = (day: number, how: "long" | "short") => new Date(Math.round(day * 1440) * 60_000).toLocaleDateString("en-US", { timeZone: "UTC", weekday: how, year: "numeric", month: how, day: "numeric" });
 const count = (n: number, unit: string) => (n ? [`${n} ${unit}${Math.abs(n) === 1 ? "" : "s"}`] : []);
 const list = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0] ?? "");
 /** "921 days (131 weeks and 4 days; 2 years, 6 months and 7 days)", "15 hours and 30 minutes (15.5 hours)" */
@@ -83,8 +84,9 @@ export function dateSum(expression: string, evaluate: (src: string) => number, f
   if (exact && zoned && zoned < dates.length) throw new Error("Give both times in the same time zone.");
   const pair = PAIR.exec(s);
   if (pair) {
-    const a = dayOf(pair[2]!, exact), b = dayOf(pair[3]!, exact);
-    return pair[1] ? between(Math.min(a, b), Math.max(a, b), format) : between(b, a, format);
+    const a = dayOf(pair[2]!, exact), b = dayOf(pair[3]!, exact), [from, to] = pair[1] && a < b ? [a, b] : [b, a];
+    // With their weekdays: a model that has to add one makes it up ("Christmas is on Thursday", live, 2026).
+    return `${between(from, to, format)}${exact ? "" : `, from ${named(from, "short")} to ${named(to, "short")}`}`;
   }
   const at = (moved: number) => evaluate(s.replace(DATES, (d) => `(${dayOf(d, exact) + moved})`));
   let result: number;
@@ -92,7 +94,7 @@ export function dateSum(expression: string, evaluate: (src: string) => number, f
   const one = at(1) - result, far = at(1000) - result, near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
   if (near(one, 0) && near(far, 0)) return format(result);
   if (!near(one, 1) || !near(far, 1000)) throw new Error("Of two dates one can only subtract one from the other, and to one date add or subtract days.");
-  const day = new Date(Math.round(result * 1440) * 60_000), iso = day.toISOString(), words = day.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const iso = new Date(Math.round(result * 1440) * 60_000).toISOString();
   const alone = s === dates[0] && s === expression.trim(), closed = /^[\d+-]+$/.test(expression.trim());
-  return `${words}${alone ? "" : ` (${iso.slice(0, exact ? 16 : 10).replace("T", " ")})`}${closed ? `; as a subtraction ${format(evaluate(expression))}` : ""}`;
+  return `${named(result, "long")}${alone ? "" : ` (${iso.slice(0, exact ? 16 : 10).replace("T", " ")})`}${closed ? `; as a subtraction ${format(evaluate(expression))}` : ""}`;
 }

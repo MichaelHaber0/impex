@@ -135,6 +135,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   platform.hooks.deliver = (account, text) => layer.deliver(account, text);
   platform.hooks.accountDeleted = forget;
   platform.chat.forgotten = (account, says) => layer.forgot(account, says);
+  platform.chat.likelyZone = (account) => imessage.likelyZone(account);
   return {
     imessage, imessageOs: layer, work, ...(calls ? { calls } : {}), ...(callRoutes ? { callRoutes } : {}),
     /** Before the web server closes: an open call page would keep it from ever closing, and what a caller has not heard is texted. */
