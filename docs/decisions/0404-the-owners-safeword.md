@@ -43,14 +43,16 @@ word can be talked into repeating it.
    own words naming the step, or one yes, settle a rule for the whole request. After outside text every such step asks anew.
 9. **IMPEX's own code**: every file, the safety code too, by the edit tools, `write_file`, commands and git. Each file is kept as it was
    first (the undo journal), and a checkpoint is made before the first one. After outside text only the edit tools, with a question for
-   each change of the safety code. The tools to check, restart and undo come with the safeword, also where `IMPEX_SELF_IMPROVE` is off.
+   each change of the safety code. The two files that hold the spending limits (`MONEY_CODE` in `protected.ts`) change only by the edit
+   tools and only when he says yes to that very change; what a command did to them is put back. The tools to check, restart and undo
+   come with the safeword, also where `IMPEX_SELF_IMPROVE` is off.
 10. **His PC from the phone**: the job carries a proof (HMAC with the fingerprint over the job's text, five minutes, once). The PC gives
    that one job full access and takes the switch and the scopes of ADR-0181/0254 as open. "Close full access" on the phone closes the PC
    too, by `POST /v1/full-access`, which can only close. Not after outside text, and not for a job handed over the other way.
-11. **What stays, whatever he says**: the $0 rule, the spending limits and every question before money moves; files of secrets (`.env`, the
-   vault, keys) and passwords in outgoing messages; the permission files in `data/`; the controls of the business policy; the emergency
-   stop, which he lifts himself; the copy before a change, a restart only after a passing self-check, and self-heal. The word alone never
-   answers a question about money or a stored secret.
+11. **What stays, whatever he says**: the $0 rule, the spending limits, and every question before money moves or the code of a limit
+   changes; files of secrets (`.env`, the vault, keys) and passwords in outgoing messages; the permission files in `data/`; the controls
+   of the business policy; the emergency stop, which he lifts himself; the copy before a change, a restart only after a passing
+   self-check, and self-heal. The word alone never answers a question about money or a stored secret.
 12. **Wrong tries**: five in 15 minutes switch it off at that place for 15 minutes (the others still work) and he is told on his other
    channels. One word alone of about the right length and kind counts as a slip: the code answers and keeps nothing; sent again, it passes.
 13. **One word on both computers**: the sync carries the fingerprint, the newer one wins, a removal too. An audit in
@@ -75,5 +77,7 @@ word can be talked into repeating it.
   Until then, or with clocks more than five minutes apart, a job on the PC runs by the PC's ordinary rules.
 - On a screen a purchase is recognised by the name of the control or by his own words. A button without a name (a picture, a click on
   coordinates) is not.
+- The question before the code of the spending limits keeps a model from lifting a limit on its way to something else. It is no wall
+  against rebuilding the safety code around it, which he may ask for.
 - Settings that are read only at the start stay as they are; goals and scheduled jobs keep their own rules (ADR-0244); playbooks still
   draft until he says "send".

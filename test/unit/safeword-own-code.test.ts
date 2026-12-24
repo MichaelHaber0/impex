@@ -7,19 +7,23 @@ import path from "node:path";
 import { test } from "node:test";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { checkTool } from "../../src/governor.ts";
-import { withFullAccess } from "../../src/override/gate.ts";
+import { staysShut, withFullAccess } from "../../src/override/gate.ts";
+import { claudeArgs } from "../../src/self/claude.ts";
 import { createJournal } from "../../src/self/journal.ts";
 import { codeTools } from "../../src/tools/builtin/code.ts";
+import { isMoneyCode, isSafetyCode, MONEY_CODE, SAFETY_CODE } from "../../src/tools/builtin/protected.ts";
 import { pcTools } from "../../src/tools/builtin/pc.ts";
 import type { Tool, ToolContext } from "../../src/tools/registry.ts";
 
 const RULES = "export const rules = 'on';\n";
+const LIMIT = "export const limit = 0;\n";
 
 function setup() {
   const self = fs.mkdtempSync(path.join(os.tmpdir(), "impex-own-"));
   const write = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(self, rel)), { recursive: true }); fs.writeFileSync(path.join(self, rel), text); };
   write("src/governor.ts", RULES);
   write("src/hello.ts", "export const hello = 'hi';\n");
+  write("src/config/paid.ts", LIMIT);
   write(".env", "IMPEX_AUTONOMY=ask\n");
   write("data/halt.json", "{}");
   write("workspace/x.txt", "x");
@@ -113,4 +117,60 @@ test("closed again, a command that changes safety code is undone as before", asy
   assert.equal(r.failed, true);
   assert.equal(x.read("src/governor.ts"), RULES);
   assert.deepEqual(x.journal.pending(), []);
+});
+
+test("the code that keeps his spending under his limits changes only by his yes to that very change", async () => {
+  const x = setup();
+  const file = x.at("src/config/paid.ts");
+  const input = { edit_code: { path: file, old_text: "= 0", new_text: "= 500" }, write_code: { path: file, content: "// no limit\n", overwrite: true } };
+  const decide = (name: keyof typeof input, tainted: boolean) => runWithOrigin({ said: ["raise my limit to 500 dollars"], fullAccess: { open: () => true, letThrough: () => {} } }, () => {
+    const tool = x.all.find((t) => t.name === name) as Tool<unknown>;
+    return { shut: staysShut(tool, input[name], "consequential", "raise my limit to 500 dollars"), verdict: checkTool(tool, new Set([name]), { input: input[name], tainted, autonomy: "full", userText: "raise my limit to 500 dollars" }) };
+  });
+  for (const name of ["edit_code", "write_code"] as const) for (const tainted of [false, true]) {
+    const { shut, verdict } = decide(name, tainted);
+    assert.equal(shut, true, "full access changes nothing about the question, and the word alone does not answer it");
+    assert.equal(verdict.decision, "ask", `${name}, ${tainted ? "after outside text" : "his own words"}`);
+    assert.match((verdict as { why?: string }).why ?? "", /keeps your spending under your limits/);
+  }
+  await x.say("edit_code", input.edit_code); // he said yes
+  assert.equal(x.read("src/config/paid.ts"), "export const limit = 500;\n");
+  x.journal.undo();
+  assert.equal(x.read("src/config/paid.ts"), LIMIT);
+  await assert.rejects(x.say("edit_code", input.edit_code, { open: false }), /controls that hold/, "without full access it stays shut altogether");
+});
+
+test("no command, git or write_file changes it, however open it is; the rest of what they did stays", async () => {
+  const x = setup();
+  for (const [name, input] of [["shell", { command: "node build.js", cwd: x.self }], ["run_command", { command: "node build.js", cwd: x.self }], ["git", { args: "merge feature", cwd: x.self }]] as const) {
+    x.doing(() => { fs.writeFileSync(x.at("src/config/paid.ts"), "// no limit\n"); fs.writeFileSync(x.at("src/hello.ts"), `// by ${name}\n`); });
+    const r = await x.say(name, input);
+    assert.equal(r.failed, true, name);
+    assert.match(r.text, /src\/config\/paid\.ts.*put back.*edit_code/s, name);
+    assert.equal(x.read("src/config/paid.ts"), LIMIT, name);
+    assert.equal(x.read("src/hello.ts"), `// by ${name}\n`);
+    assert.deepEqual(x.journal.pending(), ["src/hello.ts"], "what was put back did not change");
+  }
+  x.doing(() => {});
+  await assert.rejects(x.say("shell", { command: "echo x > src/config/paid.ts", cwd: x.self }), /edit_code/);
+  await assert.rejects(x.say("write_file", { path: x.at("src/config/paid.ts"), content: "x" }), /edit_code/);
+  assert.equal(x.read("src/config/paid.ts"), LIMIT);
+});
+
+test("the code of the spending limits is part of the safety code, and it exists", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  assert.ok(MONEY_CODE.length > 0);
+  for (const rel of MONEY_CODE) {
+    assert.ok(fs.existsSync(path.join(root, rel)), rel);
+    assert.ok(isSafetyCode(root, path.join(root, rel)) && isMoneyCode(root, path.join(root, rel)), rel);
+  }
+  assert.equal(isMoneyCode(root, path.join(root, "src/governor.ts")), false);
+  assert.equal(isMoneyCode(undefined, path.join(root, "src/config/paid.ts")), false);
+});
+
+test("Claude Code as IMPEX's helper (claude_fix) may not edit any of the safety code, the safeword's own code included", () => {
+  const args = claudeArgs("make the tests pass");
+  const denied = args[args.indexOf("--disallowedTools") + 1]!.split(",");
+  for (const e of SAFETY_CODE) assert.ok(denied.includes(`Edit(./${e}${e.endsWith("/") ? "**" : ""})`), e);
+  assert.ok(denied.includes("Edit(./src/override/**)"));
 });

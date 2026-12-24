@@ -18,7 +18,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "guardsMoney" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -135,8 +135,9 @@ export function checkTool(
   // The tool itself says this call needs Michael's yes (work IMPEX would give itself, ADR-0086): no autonomy level skips it.
   if (ctx.input !== undefined && tool.mustAsk) {
     let why: string | undefined;
-    try { why = tool.mustAsk(ctx.input); } catch { why = `${tool.name} could not be checked, so it needs explicit approval.`; }
-    if (why) return { decision: "ask", reason: why };
+    let money = false;
+    try { why = tool.mustAsk(ctx.input); money = tool.guardsMoney?.(ctx.input) === true; } catch { why = `${tool.name} could not be checked, so it needs explicit approval.`; }
+    if (why) return { decision: "ask", reason: why, ...(money ? { why } : {}) };
   }
   // ADR-0093: effects that stay inside a sandboxed workspace change nothing outside it, so they never ask.
   if (tool.contained && risk === "reversible") return { decision: "allow" };

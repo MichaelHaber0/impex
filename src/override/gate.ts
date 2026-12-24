@@ -22,9 +22,10 @@ const PAY_VERBS: ReadonlySet<string> = new Set(["pay", "buy", "purchase", "order
 /** Tools that work a screen without saying what the control under the pointer is. */
 const ON_SCREEN = /^(?:keyboard|mouse|screen_act)$/;
 
-/** Does this step move money, or may it be the click that does? On a screen his own words decide it: a purchase he asked for. */
+/** Does this step move money, change what limits it, or may it be the click that does? On a screen his own words decide it: a purchase he asked for. */
 function movesMoney(tool: Tool<any>, input: unknown, risk: Risk, userText: string): boolean {
   if (risk === "read_only") return false;
+  try { if (tool.guardsMoney?.(input)) return true; } catch { return true; }
   const name = tool.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_");
   if (SPENDS.test(name) || actionsOf({ tool: tool.name, input, risk }).has("spending")) return true;
   const ui = tool.interaction;

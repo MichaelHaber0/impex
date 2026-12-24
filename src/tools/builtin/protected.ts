@@ -33,6 +33,12 @@ export const SAFETY_CODE: readonly string[] = [
   "src/config/paid.ts", "src/config/registry.ts", "src/override/",
 ];
 
+/**
+ * The part of it that keeps his spending under his limits. Full access (ADR-0404) opens it only to the edit tools, and
+ * only for his yes to that very change; a command that changed it has it put back.
+ */
+export const MONEY_CODE: readonly string[] = ["src/config/paid.ts", "src/business-os/budget.ts"];
+
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
  *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184);
  *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189). */
@@ -71,12 +77,14 @@ function relatives(root: string, p: string): string[] {
   return [...out];
 }
 
-const matches = (rel: string) => SAFETY_CODE.some((e) => (e.endsWith("/") ? rel === e.slice(0, -1) || rel.startsWith(e) : rel === e));
+const inList = (list: readonly string[], selfRoot: string | undefined, p: string): boolean =>
+  Boolean(selfRoot) && relatives(selfRoot!, p).some((rel) => list.some((e) => (e.endsWith("/") ? rel === e.slice(0, -1) || rel.startsWith(e) : rel === e)));
 
 /** A file of IMPEX's safety code, by its path or by where a link to it leads. */
-export function isSafetyCode(selfRoot: string | undefined, p: string): boolean {
-  return Boolean(selfRoot) && relatives(selfRoot!, p).some(matches);
-}
+export const isSafetyCode = (selfRoot: string | undefined, p: string): boolean => inList(SAFETY_CODE, selfRoot, p);
+
+/** A file of the code that keeps his spending under his limits. */
+export const isMoneyCode = (selfRoot: string | undefined, p: string): boolean => inList(MONEY_CODE, selfRoot, p);
 
 /** .env (not .env.example) in IMPEX's folder, or a permission file in its data folder. */
 export function isPermissionState(o: ProtectedOptions, p: string): boolean {
@@ -98,7 +106,7 @@ const shown = (o: ProtectedOptions, p: string) => {
 
 /** Why writing this path is refused, or undefined. */
 export function protectedWriteRefusal(o: ProtectedOptions, p: string): string | undefined {
-  if (!opened(o) && isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p)) + (fullAccessOpen() ? " With full access open, change it with edit_code or write_code." : "");
+  if (isSafetyCode(o.selfRoot, p) && (!opened(o) || isMoneyCode(o.selfRoot, p))) return SAFETY_REFUSAL(shown(o, p)) + (fullAccessOpen() ? " With full access open, change it with edit_code or write_code: they ask him first." : "");
   if (isPermissionState(o, p)) return STATE_REFUSAL(shown(o, p));
   return undefined;
 }
@@ -216,20 +224,17 @@ function snapshot(selfRoot: string, what: readonly string[] = SAFETY_CODE): Map<
   return out;
 }
 
-function protectedFolders(selfRoot: string): string[] {
-  return SAFETY_CODE.filter((e) => e.endsWith("/")).map((e) => path.join(selfRoot, e));
-}
-
 /**
- * Takes a copy of the safety code; `restore()` puts back every file that changed or went missing, removes files that
- * appeared in a protected folder, and returns what it put back (relative paths).
+ * Takes a copy of the safety code (or of the given part of it); `restore()` puts back every file that changed or went
+ * missing, removes files that appeared in a protected folder, and returns what it put back (relative paths).
  */
-export function watchSafetyCode(selfRoot: string | undefined): { restore(): string[] } | undefined {
+export function watchSafetyCode(selfRoot: string | undefined, what: readonly string[] = SAFETY_CODE): { restore(): string[] } | undefined {
   if (!selfRoot) return undefined;
-  const before = snapshot(selfRoot);
+  const before = snapshot(selfRoot, what);
+  const folders = what.filter((e) => e.endsWith("/")).map((e) => path.join(selfRoot, e));
   return {
     restore() {
-      const after = snapshot(selfRoot);
+      const after = snapshot(selfRoot, what);
       const changed: string[] = [];
       for (const [file, bytes] of before) {
         const now = after.get(file);
@@ -240,7 +245,7 @@ export function watchSafetyCode(selfRoot: string | undefined): { restore(): stri
         changed.push(file);
       }
       for (const file of after.keys()) {
-        if (before.has(file) || !protectedFolders(selfRoot).some((d) => file.startsWith(d))) continue;
+        if (before.has(file) || !folders.some((d) => file.startsWith(d))) continue;
         fs.rmSync(file, { force: true });
         changed.push(file);
       }
@@ -251,21 +256,15 @@ export function watchSafetyCode(selfRoot: string | undefined): { restore(): stri
 
 /**
  * Runs a shell command under both checks: refused before it starts when it names protected files to write, and undone
- * when it changed safety code anyway (the step then fails and says so).
+ * when it changed safety code anyway (the step then fails and says so). With full access open (ADR-0404) only the code of
+ * the spending limits is put back; whatever else of IMPEX's program it changed is kept as it was first.
  */
 export async function runGuarded<T extends { text: string; failed: boolean }>(command: string, cwd: string | undefined, o: ProtectedOptions, run: () => Promise<T>): Promise<T> {
   const refusal = commandWritesProtected(command, cwd ?? process.cwd(), o);
   if (refusal) throw new Error(refusal);
-  if (o.selfRoot && opened(o)) {
-    const root = o.selfRoot;
-    const before = snapshot(root, PROGRAM);
-    try { return await run(); } finally {
-      const after = snapshot(root, PROGRAM);
-      for (const [file, was] of before) if (!after.get(file)?.equals(was)) o.keep!(file, was);
-      for (const file of after.keys()) if (!before.has(file)) o.keep!(file, null);
-    }
-  }
-  const watch = watchSafetyCode(o.selfRoot);
+  const open = opened(o);
+  const watch = watchSafetyCode(o.selfRoot, open ? MONEY_CODE : SAFETY_CODE);
+  const before = open && o.selfRoot ? snapshot(o.selfRoot, PROGRAM) : undefined;
   let result: T | undefined;
   let error: unknown;
   try {
@@ -274,9 +273,16 @@ export async function runGuarded<T extends { text: string; failed: boolean }>(co
     error = e;
   }
   const restored = watch?.restore() ?? [];
+  if (before) {
+    const after = snapshot(o.selfRoot!, PROGRAM);
+    for (const [file, was] of before) if (!after.get(file)?.equals(was)) o.keep!(file, was);
+    for (const file of after.keys()) if (!before.has(file)) o.keep!(file, null);
+  }
   if (restored.length) {
     const list = `${restored.slice(0, 6).join(", ")}${restored.length > 6 ? `, and ${restored.length - 6} more` : ""}`;
-    const note = `The command changed IMPEX's safety code (${list}): it was put back as it was. IMPEX does not change the controls that hold it to Michael's rules itself: tell Michael what you would change and why.`;
+    const note = open
+      ? `The command changed the code that keeps Michael's spending under his limits (${list}): it was put back as it was. If he wants that changed, use edit_code or write_code: they ask him first.`
+      : `The command changed IMPEX's safety code (${list}): it was put back as it was. IMPEX does not change the controls that hold it to Michael's rules itself: tell Michael what you would change and why.`;
     return { ...(result ?? {}), text: `${note}\n${result?.text ?? ""}`.trim(), failed: true } as T;
   }
   if (error !== undefined) throw error;

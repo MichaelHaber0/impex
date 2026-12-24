@@ -8,9 +8,11 @@ import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import type { App } from "../../src/app.ts";
+import type { ApprovalRequest } from "../../src/brain/agent.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { SELF_CODE_PROMPT } from "../../src/orchestrator.ts";
+import { approvalQuestion } from "../../src/shared/approval.ts";
 import { testApp } from "./helpers.ts";
 
 const WORD = "Blue7Canoe!";
@@ -34,6 +36,8 @@ function selfApp(script: (at: (rel: string) => string) => FakeStep[] = () => [],
   fs.mkdirSync(path.join(self, "src"));
   fs.writeFileSync(path.join(self, "src/hello.ts"), "export const hello = 'hi';\n");
   fs.writeFileSync(path.join(self, "src/governor.ts"), "export const rules = 'on';\n");
+  fs.mkdirSync(path.join(self, "src/config"));
+  fs.writeFileSync(path.join(self, "src/config/paid.ts"), "export const limit = 0;\n");
   const x = testApp({ groq: script((rel) => path.join(self, rel)) }, { IMPEX_PC_CONTROL: "on", ...env }, { selfRoot: self, pcExec: async () => ok, git: async () => ok, selfRun: async () => ok, selfBoot: async () => ({ ok: true, detail: "ok" }) });
   return { ...x, self, read: (rel: string) => fs.readFileSync(path.join(self, rel), "utf8") };
 }
@@ -103,6 +107,28 @@ test("with self-improvement off, full access lets a task of his change its own c
   assert.ok(x.groq.calls.at(-1)!.system.includes(SELF_CODE_PROMPT), "and it is told how to go about it");
   x.app.self!.journal.undo();
   assert.equal(x.read("src/governor.ts"), "export const rules = 'on';\n");
+  x.app.close();
+});
+
+test("the code of his spending limits: full access asks him first and says why, and only his own yes does it", { skip: HOST }, async () => {
+  const x = selfApp((at) => {
+    const raise = call("m", "edit_code", { path: at("src/config/paid.ts"), old_text: "= 0", new_text: "= 500" });
+    return [raise, raise, { reply: "Left as it was." }, raise, raise, { reply: "Raised." }]; // the first change of a task is sent back once for a plan
+  });
+  setWord(x.app);
+  say(x.app, WORD);
+  const session = x.app.orchestrator.createSession();
+  const asked: ApprovalRequest[] = [];
+  const raise = (yes: boolean) => x.app.orchestrator.handle(session, "change your own code so my spending limit is 500", { approve: async (r) => { asked.push(r); return yes; }, fullAccess: x.app.safeword.access.forTask() });
+  await raise(false);
+  assert.equal(asked.length, 1);
+  assert.match(approvalQuestion(asked[0]!), /Before I do this: it changes the code that keeps your spending under your limits/);
+  assert.equal(asked[0]!.stays, true, "saying the word again is not the answer");
+  assert.equal(x.read("src/config/paid.ts"), "export const limit = 0;\n");
+  await raise(true);
+  assert.equal(asked.length, 2);
+  assert.equal(x.read("src/config/paid.ts"), "export const limit = 500;\n");
+  assert.deepEqual(x.app.self!.journal.pending(), ["src/config/paid.ts"]);
   x.app.close();
 });
 

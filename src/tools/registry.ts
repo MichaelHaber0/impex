@@ -63,6 +63,8 @@ export interface Tool<I = unknown> {
   mustAsk?(input: I): string | undefined;
   /** With full access open (ADR-0404) his request is the yes `mustAsk` wants, while the task has read no outside text. */
   fullAccessIsYes?: boolean;
+  /** This call changes what keeps his spending under his limits: full access changes nothing about its question (ADR-0404). */
+  guardsMoney?(input: I): boolean;
   /**
    * Michael's recorded, revocable written consent covers this whole tool for a task he started himself (ADR-0181: his PC
    * from his phone): it runs without a question while the task has read no outside text, at every autonomy level. After

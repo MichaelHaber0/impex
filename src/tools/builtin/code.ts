@@ -8,7 +8,7 @@
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
 import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
-import { isSafetyCode, runGuarded, type ProtectedOptions } from "./protected.ts";
+import { isMoneyCode, isSafetyCode, runGuarded, type ProtectedOptions } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -373,8 +373,13 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     if (own(file)) opts.onBeforeWrite?.(file);
   };
 
-  /** Asked about after outside text, when full access would let the change through (ADR-0404). */
-  const safetyAsk = (p: string) => (fullAccessOpen() && isProtectedControl(opts.selfRoot, path.resolve(p)) ? "it changes the code that holds me to your rules, and I read outside text for this (a web page, a mail or the like)." : undefined);
+  const limitsMoney = (p: string) => isMoneyCode(opts.selfRoot, path.resolve(p));
+  // While full access would let the change through (ADR-0404), he is asked: always for the code of the spending limits,
+  // for the other safety code once the task has read outside text.
+  const safetyAsk = (p: string) => {
+    if (!fullAccessOpen() || !isProtectedControl(opts.selfRoot, path.resolve(p))) return undefined;
+    return limitsMoney(p) ? "it changes the code that keeps your spending under your limits." : "it changes the code that holds me to your rules, and I read outside text for this (a web page, a mail or the like).";
+  };
   const guarded = (ctx: ToolContext): ProtectedOptions => ({ selfRoot: opts.selfRoot, dataDir: opts.dataDir, keep: opts.keep, tainted: ctx.tainted });
 
   const searchInput = z.object({
@@ -535,6 +540,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     riskFor: (i): Risk => writeRisk(i.path),
     mustAsk: (i) => safetyAsk(i.path),
     fullAccessIsYes: true,
+    guardsMoney: (i) => limitsMoney(i.path),
     group: CODE_GROUP,
     input: editInput,
     async run(i) {
@@ -600,6 +606,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     riskFor: (i): Risk => writeRisk(i.path),
     mustAsk: (i) => safetyAsk(i.path),
     fullAccessIsYes: true,
+    guardsMoney: (i) => limitsMoney(i.path),
     group: CODE_GROUP,
     input: writeInput,
     async run(i) {
