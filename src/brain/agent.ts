@@ -49,7 +49,7 @@ import type { StandingGate } from "../authz/gate.ts";
 import { quotedNote, repliedTo, type Quoted } from "../shared/quoted.ts";
 import { IMAGE_GONE } from "../shared/pictures.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
-import { DEFAULT_RESEARCH_BUDGET, enoughRead, playbookResearch, playbookResultMissing, RESEARCH_TOOLS, wordsHoldBack } from "../playbooks/gate.ts";
+import { DEFAULT_RESEARCH_BUDGET, enoughRead, playbookResearch, playbookResultMissing, RESEARCH_TOOLS, holdsEverySend } from "../playbooks/gate.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -804,7 +804,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
   // His own words, the report he answers, or the private job or goal this runs for: the conversation keeps the mark from here on.
-  const privateFromStart = taskHoldsPrivate() && !history.some((m) => m.privateData === true);
+  // It says so itself, also when the history says it already: of a message answered beside another task only this part is kept (src/chat/hub.ts).
+  const privateFromStart = taskHoldsPrivate();
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended || opts.outside ? { request: opts.traceWords ?? "" } : {}), ...(opts.outside ? { untrusted: true } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const pointsAt = quotedNote(opts.quoted);
   if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
@@ -924,7 +925,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const answer = continuedTask.find((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError);
     return answer ? [{ text: answer.text, changes: callChanges(opts.tools, c.name, c.input), tool: c.name, input: c.input }] : [];
   }));
-  const planEvidence = () => ({ okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown, asked: userText, sendsHeld: wordsHoldBack(userText) });
+  const planEvidence = () => ({ okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown, asked: userText, sendsHeld: holdsEverySend(userText) });
   const openedAt = new Map<string, number>();
   const changeOpenedAt = new Map<string, number>();
   const noteOpened = (p: Plan | undefined, at = shown.length, changesAt = shown.filter((s) => s.changes).length) => {

@@ -5,7 +5,8 @@
 // loosens anything: it is checked after his standing rules and the Business OS, and only adds holds.
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
-import { heForbidsOne, SEND_VERBS, wordsHeAllows } from "../shared/forbids.ts";
+import { requested, toReachSomeone } from "../governor-asked.ts";
+import { ADDRESSED, ADVERBS, BOUNDARY, forbidden, heForbidsOne, SELF, SEND_VERBS, STARTS, tokens, wordsHeAllows } from "../shared/forbids.ts";
 import { PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
 
@@ -38,6 +39,28 @@ export function wordsAskFor(action: DirectiveAction, words: string): boolean {
 export function wordsHoldBack(words: string): boolean {
   const w = words.toLowerCase().replace(/[’']/g, "'");
   return NOT.test(w) || heForbidsOne(words, SEND_VERBS) || (DRAFT_ONLY.test(w) && !/\b(send|post|publish)\b/.test(w));
+}
+
+/** What "don't send" is about when it is all there is to send: "don't send it", "do not send", "don't mail it yet". */
+const ALL_OF_IT: ReadonlySet<string> = new Set(["it", "them", "this", "that", "these", "those", "any", "anything", "anyone", "anybody", "yet", "now", "today", "out", "off", "before", "until", "unless", "without", "and", "or", "but"]);
+/**
+ * Whether these words keep every send of the task back (E-983). "Email Bob the report, but don't send the photos", "Tell Jane not to send
+ * it" and "Email the draft to the client" still ask for a message: a step that sends it is done only when something went out.
+ */
+export function holdsEverySend(words: string): boolean {
+  if (!wordsHoldBack(words)) return false;
+  const ws = tokens(words), no = forbidden(ws);
+  // "Email HR ...", "Write to the school ...": a request to write to somebody, whoever that is.
+  const asked = toReachSomeone(words) || ws.some((w, i) => (ADDRESSED.has(w) || (w === "write" && ws[i + 1] === "to")) && !SELF.has(ws[i + 1] ?? "") && requested(ws, i));
+  if (!asked || /\b(?:just|only)\s+(?:as\s+)?a\s+draft\b(?!\s+of)|\bdrafts?\s+only\b/i.test(words)) return true;
+  /** Said to IMPEX: "but don't ...", "I don't want you to ..."; not "tell Jane not to ..." nor "that he should not ...". */
+  const order = (n: number) => {
+    let b = n - 1;
+    while (b >= 0 && ADVERBS.has(ws[b]!)) b--;
+    return b < 0 || BOUNDARY.test(ws[b]!) || STARTS.has(ws[b]!) || ws[b] === "you" || /^(?:want|need)$/.test(ws[n + 1] ?? "");
+  };
+  return ws.some((w, i) => (SEND_VERBS.has(w) || ADDRESSED.has(w)) && no.has(i) && order(no.get(i)!)
+    && (ws[i + 1] === undefined || BOUNDARY.test(ws[i + 1]!) || ALL_OF_IT.has(ws[i + 1]!)));
 }
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
