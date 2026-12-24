@@ -23,6 +23,7 @@ Format:
 - For anyone who touches this: code hears the word before anything keeps the message. A new way in for texts calls `safeword.hear` (what he types himself) or `safeword.clean` (all else) first; a new place that saves or sends text goes through `safeword.hide`. Only a refusal with a `why` can become a question. Never write his word or its fingerprint anywhere; tests use a made-up one. `src/public/` must not import `src/override/`. A new file that holds a spending limit goes into `MONEY_CODE` (`protected.ts`), and a tool that changes a limit sets `guardsMoney`: then full access never answers its question.
 - An independent review found ten points (E-1930..E-1939); all are answered in the code, each with a test, and wait for its second look.
 - Verified after joining main with PR 211: typecheck clean; 4,016 tests in 417 files, 4,009 pass, 0 fail, 7 skipped; all seven evals pass. All mocked, the window in a real headless Chrome.
+- The idle check of the acceptance tests failed on Windows here and on other branches: V8 collects garbage some 8 s after its last full collection. Those slices are now left out, three at most (E-1203).
 - Not verified: anything live, no real phone, PC or server (E-1920).
 - Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Holds before the deploy: the security thread's guards for main, then this one is tried again on the joined commit. Next free: E-1924, ADR 0405.
 
