@@ -11,6 +11,7 @@ import type { Control } from "./control.ts";
 import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type SubmitResult } from "./feedback.ts";
 import { fileTools, TurnFiles, type TurnFile } from "./files.ts";
 import { makerTools } from "./makers.ts";
+import { PictureDesk, pictureTool } from "./pictures.ts";
 import type { JobQueue } from "./jobs.ts";
 import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
@@ -87,15 +88,15 @@ const LINE_CALL_STYLE = `This is a live voice call the user opened from this cha
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
-const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart", "run_program"] as const;
+const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart", "make_picture", "run_program"] as const;
 const BACKGROUND_TOOLS = new Set<string>(["calculate", "search_memory", "research", "web_search", "read_page", "make_document", "make_spreadsheet", ...MAKERS]);
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, run_program: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_picture: 10, run_program: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, stress_test_models: 10 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, make_chart: 40_000, run_program: 45_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, make_chart: 40_000, make_picture: 130_000, run_program: 45_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, stress_test_models: 8_000, run_program: 6_000 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
@@ -141,6 +142,7 @@ export class PlatformChat {
   private readonly busy = new Set<string>();
   private readonly budget: Budget;
   private readonly fetch: typeof fetch;
+  private readonly pictures: PictureDesk;
   private readonly jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel"> | undefined;
   private readonly now: () => number;
   private readonly mail: MailService | undefined;
@@ -163,6 +165,7 @@ export class PlatformChat {
     this.state = o.state; this.jobs = o.jobs; this.speech = o.speech; this.now = o.now ?? Date.now; this.mail = o.mail; this.feedback = o.feedback;
     this.budget = o.budget ?? new Budget();
     this.fetch = o.fetch ?? publicFetch;
+    this.pictures = new PictureDesk({ fetch: this.fetch });
   }
 
   /** One planning call for research: only the question goes out (no saved memory, no tools), through the $0 gate. */
@@ -220,6 +223,7 @@ export class PlatformChat {
       declare({ tool: make.contact, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_contact }),
       declare({ tool: make.qr, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_qr }),
       declare({ tool: make.chart, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_chart, concurrent: 2 }),
+      declare({ tool: pictureTool(files, { desk: this.pictures, web, userText }), permissions: ["net.public.read", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_picture, concurrent: 3 }),
       declare({ tool: programTool({ message: () => [userText, ...files.sent.map((f) => f.text)].join("\n"), zone: () => this.state?.zone(t.account), save: make.textFile, bytes: PROGRAM_BYTES, room: () => this.memoryLimit === undefined || roomFor(this.memoryLimit) }),
         permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.run_program }),
     ];

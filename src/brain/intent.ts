@@ -3,6 +3,7 @@
 // mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
+import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
@@ -93,6 +94,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   // "Stress test every ai u got": his models, whatever he calls them (E-1840).
   if (names.has("models") && !wanted.includes("models") && aboutModelTest(t)) wanted.push("models");
   if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
+  if (names.has("world") && !wanted.includes("world") && PICTURE_WORDS.test(t) && !CODING_TASK.test(t)) wanted.push("world");
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
   // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'

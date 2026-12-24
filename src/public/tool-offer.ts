@@ -6,6 +6,7 @@
 import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
+import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
@@ -48,6 +49,7 @@ const TOPICS: { tools: readonly string[]; words: Pick<RegExp, "test"> }[] = [
   { tools: ["make_contact"], words: /\b(?:contact (?:cards?|files?)|v-?cards?|vcf|business cards?|(?:my|to|as a|new) contacts?|save (?:\w+ ){1,4}(?:number|contact))\b/i },
   { tools: ["make_qr"], words: /\b(?:qr|bar ?codes?|scan(?:nable)? codes?)\b/i },
   { tools: ["make_chart"], words: /\b(?:charts?|graphs?|plot(?:s|ted)?|histograms?|visuali[sz]e|pie|diagrams?|infographics?)\b/i },
+  { tools: ["make_picture"], words: PICTURE_WORDS },
   { tools: ["run_program"], words: PROGRAM_WORDS },
   { tools: [STRESS_TOOL], words: { test: aboutModelTest } },
   { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
