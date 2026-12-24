@@ -376,14 +376,17 @@
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/song.ts",
-    "src/shared/song-words.ts"
+    "src/shared/song-words.ts",
+    "src/shared/song-named.ts",
+    "src/shared/song-quotes.ts"
    ],
    "checks": {
     "units": [
      "test/unit/song-words.test.ts",
      "test/unit/song-lookup.test.ts",
      "test/unit/song-both-lines.test.ts",
-     "test/unit/song-quotes.test.ts"
+     "test/unit/song-quotes.test.ts",
+     "test/unit/song-named.test.ts"
     ]
    },
    "gaps": "Measured against the real services from a container (docs/evals/song-lookup-2026-12-22.md), not yet from the server or by a real text. Apple answers about 20 questions a minute from one address."
