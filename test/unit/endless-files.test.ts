@@ -5,7 +5,7 @@
 // in a process of its own that is ended at 450 MB, so that a relapse cannot take the test run along.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,29 +16,10 @@ import { htmlFindings } from "../../src/brain/deliverables.ts";
 import { summarizeRows } from "../../src/observer/presets.ts";
 import { plainText } from "../../src/sitebuilder/images.ts";
 import { readChecked } from "../../src/shell/opened.ts";
+import { underCap } from "./under-cap.ts";
 
 const only = process.platform === "linux" && fs.existsSync("/proc/self/pagemap") ? false : "needs Linux's /proc";
-const CAP_MB = 450;
-const CAP_S = 30;
 const signal = new AbortController().signal;
-
-/** Runs `code` in its own process; resolves with what it printed, or with "ended" when it took more memory or time than it may. */
-function underCap(code: string, seconds = CAP_S): Promise<{ out: string; end: string }> {
-  const src = new URL("../../src/", import.meta.url).href;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", `const src = ${JSON.stringify(src)};\n${code}`], { stdio: ["ignore", "pipe", "pipe"] });
-  let out = "";
-  let end = "";
-  child.stdout.on("data", (d: Buffer) => { out += d; });
-  child.stderr.on("data", (d: Buffer) => { out += d; });
-  const since = performance.now();
-  const watch = setInterval(() => {
-    if (performance.now() - since > seconds * 1000) { end ||= `ended: no answer in ${seconds} s`; child.kill("SIGKILL"); }
-    let kb = 0;
-    try { kb = Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${child.pid}/status`, "utf8"))?.[1] ?? 0); } catch { return; }
-    if (kb / 1024 > CAP_MB) { end = `ended: more than ${CAP_MB} MB`; child.kill("SIGKILL"); }
-  }, 10);
-  return new Promise((resolve) => child.on("close", (code) => { clearInterval(watch); resolve({ out, end: end || `exit ${code}` }); }));
-}
 
 const codeTool = (name: string, input: object) => `
   const { codeTools } = await import(src + "tools/builtin/code.ts");
@@ -238,6 +219,96 @@ test("E-1965: 200,000 '<' in a text from outside are read in a moment", () => {
   assert.equal(plainText("<b>Bold</b> and 2 < 3, <i>so</i> it goes"), "Bold and 2 < 3, so it goes");
 });
 
+test("E-1967: a feed made of a million characters of tags that are never closed is read in a moment, by both readers", async () => {
+  const many = (s: string) => `${JSON.stringify(s)}.repeat(${Math.floor(1_000_000 / s.length)})`;
+  const item = (inside: string) => `"<rss><channel><item><title>a</title>" + ${inside} + "</item></channel></rss>"`;
+  const r = await underCap(`
+    const news = await import(src + "tools/builtin/world.ts"), watched = await import(src + "observer/feeds.ts");
+    const feeds = {
+      titles: "<rss><channel><item>" + ${many("<title>")} + "</item></channel></rss>",
+      "titles with a blank": ${item(many("<title "))},
+      summaries: ${item(many("<description>"))},
+      links: "<feed><entry><title>a</title>" + ${many("<link ")} + "</entry></feed>",
+      "links with half an address": "<feed><entry><title>a</title>" + ${many("<link href=")} + "</entry></feed>",
+      "raw text": ${item(`"<description>" + ${many("<![CDATA[")} + "</description>"`)},
+      "coded letters": ${item(`"<description>" + ${many("&#65;")} + "</description>"`)},
+    };
+    for (const [what, xml] of Object.entries(feeds)) for (const [name, read] of [["news", () => news.parseFeed(xml, 40)], ["watched", () => watched.parseFeed(xml)]]) {
+      const since = performance.now(), items = read();
+      console.log(what + "|" + name + "|" + items.length + "|" + Math.round(performance.now() - since));
+    }`, 25);
+  assert.equal(r.end, "exit 0", r.out);
+  const lines = r.out.trim().split("\n").map((l) => l.split("|"));
+  assert.equal(lines.length, 14);
+  for (const [what, name, , ms] of lines) assert.ok(Number(ms) < 2000, `${what}, ${name}: ${ms} ms`);
+});
+
+test("E-1969: a shop's robots.txt with many * is matched part by part, and still says what it says", async () => {
+  // In a process of its own: matched as an expression, the first rule never came to an end, and no clock reaches it.
+  const r = await underCap(`
+    const { siteChecker } = await import(src + "business-os/site-check.ts");
+    /** Is this page asked for, with these rules? The home page is read first. */
+    const asks = async (rules, at) => {
+      const asked = [];
+      const get = async (url) => { asked.push(url.pathname + url.search); return { status: 200, text: url.pathname === "/robots.txt" ? rules : "<html>a shop</html>" }; };
+      await siteChecker(get)("https://shop.example.com" + at, { market: "Newark, NJ", category: "bedding" });
+      return asked.includes(at);
+    };
+    // The same answers as the expression gave, for every short rule.
+    const wrong = [];
+    for (const rule of ["/a", "/a$", "/a*b", "/a*b$", "/*b", "/*b$", "/*a*b*", "/a*$", "/a.b", "/ab*b", "/*/a", "/**b$", "/a+b", "/b*a*$", "/c", "a", "*"]) {
+      const end = rule.endsWith("$"), re = new RegExp("^" + (end ? rule.slice(0, -1) : rule).split("*").map((p) => p.replace(/[.+]/g, "[$&]")).join(".*") + (end ? "$" : ""));
+      for (const at of ["/a", "/ab", "/aab", "/a.b", "/a/b", "/b/a/ab", "/abab", "/a+b"]) if (await asks("Disallow: " + rule, at) === re.test(at)) wrong.push(rule + " for " + at);
+    }
+    console.log("wrong: " + wrong.join(", "));
+    console.log(await asks("User-agent: *\\nDisallow: /" + "*a".repeat(40) + "b", "/" + "a".repeat(60)), await asks("Disallow: /" + "*a".repeat(40) + "$", "/" + "a".repeat(60)));`, 20);
+  assert.equal(r.end, "exit 0", r.out);
+  assert.equal(r.out.trim(), "wrong: \ntrue false");
+});
+
+test("E-1969: a shop's own page cannot hold IMPEX up either: 800,000 characters of blanks, letters or tags are read in a moment", async () => {
+  const r = await underCap(`
+    const { siteChecker } = await import(src + "business-os/site-check.ts");
+    const shop = '<title>Good Sheets</title><p>Bed sheets. 12 Main Street, Newark, NJ 07102</p><a href="/contact-us">Contact</a><a href="mailto:hello@shop.example.org">Mail</a><p>Open from Monday to Friday, nine to five, closed on all holidays.</p>';
+    const read = async (html) => JSON.stringify(await siteChecker(async (url) => url.pathname === "/robots.txt" ? { status: 404, text: "" } : { status: 200, text: html })("https://shop.example.org/", { market: "Newark, NJ", category: "bedding", term: "sheets" }));
+    const plain = await read(shop);
+    for (const [what, atom, before = ""] of [["blanks", " "], ["letters", "a"], ["letters and dots", "a."], ["titles", "<title "], ["whole titles", "<title>"], ["tags about the page", "<meta "], ["names of the page", 'property="og:site_name" ', "<meta "], ["contact links", "contact", 'href="'], ["addresses in the tags", 0]]) {
+      const lots = atom === 0 ? "<i " + Array.from({ length: 50_000 }, (_, i) => "x=" + i.toString(36) + "@b.co ").join("") + ">" : before + atom.repeat(800_000 / atom.length);
+      const since = performance.now(), same = await read(shop + "<p>" + lots) === plain;
+      await read(lots);
+      console.log(what + "|" + same + "|" + Math.round(performance.now() - since));
+    }
+    console.log(plain);`, 25);
+  assert.equal(r.end, "exit 0", r.out);
+  const lines = r.out.trim().split("\n"), found = JSON.parse(lines.pop()!);
+  assert.deepEqual([found.name, found.email, found.city], ["Good Sheets", "hello@shop.example.org", "Newark"]);
+  assert.equal(lines.length, 9);
+  for (const [what, same, ms] of lines.map((l) => l.split("|"))) assert.ok(same === "true" && Number(ms) < 3000, `${what}: ${same}, ${ms} ms`);
+});
+
+test("E-2041: a page, feed or file from elsewhere that is sent without end is read up to a limit", async () => {
+  const endless = `
+    let sent = 0;
+    const page = (start) => async () => { let first = true; return new Response(new ReadableStream({ pull(c) { c.enqueue(new TextEncoder().encode(first ? start : "x".repeat(1_000_000))); first = false; if (++sent > 3000) c.close(); } }), { headers: { "content-type": "text/html" } }); };
+    const signal = new AbortController().signal;
+    const { checkTrigger } = await import(src + "scheduler/triggers.ts");
+    const { worldTools } = await import(src + "tools/builtin/world.ts");
+    const { githubTools } = await import(src + "tools/builtin/github.ts"), { driveTools } = await import(src + "tools/builtin/extras.ts");
+    const ask = (tools, name, input, fetch) => tools.find((t) => t.name === name).run(input, { fetch, signal, now: Date.now });
+    const feed = "<rss><channel><item><title>New</title></item><item><title>";`;
+  for (const [what, code, answer] of [
+    ["a watched page", 'console.log((await checkTrigger({ kind: "web", url: "https://news.example.com/" }, {}, { fetch: page("<html><p>Hello</p>"), signal })).state.text.slice(0, 5));', /^Hello/],
+    ["a watched feed", 'console.log((await checkTrigger({ kind: "feed", url: "https://news.example.com/" }, {}, { fetch: page(feed), signal })).state.seen);', /New/],
+    ["read_feed", 'console.log((await ask(worldTools(), "read_feed", { url: "https://news.example.com/" }, page(feed))).text);', /New/],
+    ["a file on GitHub", 'console.log((await ask(githubTools({ reposDir: "/nowhere" }), "github_read", { repo: "acme/tool", path: "big.txt" }, page("Hello"))).slice(0, 90));', /^acme\/tool\/big\.txt \(more than 2 MB\):\nHello/],
+    ["a file in Google Drive", 'const big = page("Hello"), drive = async (url) => url.includes("fields=") ? Response.json({ name: "big.txt", mimeType: "text/plain" }) : big(); console.log((await ask(driveTools(async () => "t", { fetch: drive }), "drive_read", { id: "abc12" })).replace(/x{2,}/, "x"));', /^big\.txt\nHellox\n\[truncated\]/],
+  ] as const) {
+    const r = await underCap(`${endless}\n${code}\nprocess.exit(sent > 100 ? 1 : 0);`, 20, ["--max-old-space-size=300"]);
+    assert.equal(r.end, "exit 0", `${what}: ${r.out.slice(0, 300)}`);
+    assert.match(r.out, answer, what);
+  }
+});
+
 test("E-1966: a search pattern that never comes to an end is turned down, and IMPEX goes on", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-endless-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -249,7 +320,7 @@ test("E-1966: a search pattern that never comes to an end is turned down, and IM
     const { findFilesIn } = await import(src + "tools/builtin/pc.ts");
     const signal = new AbortController().signal;
     const search = codeTools({ workspace: "/tmp", exec: async () => ({ stdout: "", stderr: "", code: 0 }) }).find((x) => x.name === "code_search");
-    const ask = async (what, input) => console.log(what, (await search.run({ path: ${JSON.stringify(dir)}, ...input }, { signal, now: Date.now, fetch }).catch((e) => e.name + ": " + e.message)).replace(/\\n/g, " / "));
+    const ask = async (what, input) => { const r = await search.run({ path: ${JSON.stringify(dir)}, ...input }, { signal, now: Date.now, fetch }).catch((e) => e.name + ": " + e.message); console.log(what, (r.text ?? r).replace(/\\n/g, " / ")); };
     await ask("A", { pattern: "(a+)+$" });
     await ask("B", { pattern: "(\\\\w+\\\\s*)*;;" });
     await ask("G", { pattern: "(a|a)".repeat(36) + "b" });

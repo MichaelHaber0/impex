@@ -14,7 +14,7 @@ import { readStart } from "../../shared/read-start.ts";
 import type { Tool } from "../registry.ts";
 import { childEnv, runProcess } from "./pc.ts";
 import { mayCarryOut } from "./exfil.ts";
-import { fetchPublicFollowing } from "./fetch-url.ts";
+import { fetchPublicFollowing, readCapped } from "./fetch-url.ts";
 
 const WIN = process.platform === "win32";
 const ghHeaders = (getToken?: () => string | undefined) => {
@@ -78,8 +78,8 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string; getTok
       const clean = i.path.replace(/^\/+/, "");
       const res = await ctx.fetch(`https://api.github.com/repos/${owner}/${name}/contents/${clean.split("/").map(encodeURIComponent).join("/")}?ref=HEAD`, { headers: { ...ghHeaders(o.getToken), accept: "application/vnd.github.raw+json" }, signal });
       if (!res.ok) throw new Error(`No file ${clean} in ${owner}/${name} (HTTP ${res.status}). List the files first.`);
-      const text = await res.text();
-      return `${owner}/${name}/${clean} (${text.length} chars):\n${text.length > 60_000 ? `${text.slice(0, 60_000)}\n[cut at 60000 characters]` : text}`;
+      const { text, cut } = await readCapped(res);
+      return `${owner}/${name}/${clean} (${cut ? "more than 2 MB" : `${text.length} chars`}):\n${text.length > 60_000 ? `${text.slice(0, 60_000)}\n[cut at 60000 characters]` : text}`;
     },
   };
 

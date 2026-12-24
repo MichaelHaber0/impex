@@ -6,6 +6,7 @@ import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, startChecked, writeChecked } from "../../shell/opened.ts";
 import { readStart } from "../../shared/read-start.ts";
+import { starMatcher } from "../../shared/stars.ts";
 import { inTurns } from "../../shared/turns.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -570,17 +571,10 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "$recycle.bin", "system volum
 /** What Linux only pretends to have as files: its processes and its devices. A search from above leaves them out (E-1767); one that starts inside does not. */
 export const PRETEND_FILES: ReadonlySet<string> = new Set(["/proc", "/sys"]);
 
-/** A file-name pattern with * as a wildcard; plain text means "contains". Each part is looked for once, after the one before it: as an expression, ten * and a long name never came to an end (E-1966). */
+/** A file-name pattern with * as a wildcard; plain text means "contains". */
 function nameMatcher(pattern: string): (name: string) => boolean {
-  const parts = pattern.toLowerCase().split("*");
-  const first = parts.shift()!, last = parts.pop();
-  if (last === undefined) return (n) => n.toLowerCase().includes(first);
-  return (n) => {
-    const name = n.toLowerCase(), end = name.length - last.length;
-    let at = first.length;
-    if (at > end || !name.startsWith(first) || !name.endsWith(last)) return false;
-    return parts.every((p) => { const k = name.indexOf(p, at); at = k + p.length; return k >= 0 && at <= end; });
-  };
+  const wanted = pattern.toLowerCase(), fits = starMatcher(wanted);
+  return wanted.includes("*") ? (n) => fits(n.toLowerCase()) : (n) => n.toLowerCase().includes(wanted);
 }
 
 export async function findFilesIn(
