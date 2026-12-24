@@ -76,12 +76,16 @@ that is no setting and ends in quotes without a line end.
 | The sign-in code deleted from `.env`, then killed | IMPEX makes a new one, the page is signed in with it | 71 s | 72 s |
 | Stopped in its tracks (`SIGSTOP`), then "Restart IMPEX" | back | 14 s | cannot be done there |
 | "Start with Windows" in the tray | on with a click, off with another | not there | yes |
+| Its files only read, as IMPEX does a minute after each start; then its own program updated (E-1960) | nothing; then the window starts again and IMPEX runs on | 2 s | in the job since PR 211 |
 | "Quit the app" in the tray, then killed | runs on without the window; after the kill it stays stopped | yes | yes |
 
 The rows about the link, the new port, the sign-in code and `SIGSTOP` fail with the window as it was before the review.
 
 ## Limits
-- Not run on the owner's PC before the merge.
+- On the owner's PC since 2026-12-24 00:10Z, after the merge: started through its shortcut, then ended by force twice (`taskkill /F`): back and
+  healthy after 28 s with the window open and after 23 s with only the tray. Nothing else of the table was tried there.
+- The window follows its own files: after an update it starts again, or loads its page again. It took a file that was only read for an
+  update, because Windows reports that as a change of the folder; since PR 211 it compares what the folder holds (`changes.cjs`, E-1960).
 - When Windows shuts down, the window stops starting IMPEX. That event exists on Windows only and was not tried; nor was a PC that sleeps
   and wakes up.
 - Nothing keeps the window itself running. After "Quit the app" a stop stays a stop, and with Start with Windows off a reboot ends both.

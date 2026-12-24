@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fixesToDo } from "../../src/cli/doctor.ts";
-import { autostartState, disableImpexAutostart, enableImpexAutostart, impexShortcut, ollamaApp, shortcutScript, startupFolder, switchedOffIn } from "../../src/setup/autostart.ts";
+import { autostartState, disableImpexAutostart, enableImpexAutostart, impexShortcut, ollamaApp, shellOn, shortcutScript, startupFolder, switchedOffIn } from "../../src/setup/autostart.ts";
 import { findChores, fixChore } from "../../src/setup/chores.ts";
 
 const env = { APPDATA: "C:\\Users\\m\\AppData\\Roaming", LOCALAPPDATA: "C:\\Users\\m\\AppData\\Local" };
@@ -112,6 +112,15 @@ test("E-1555: doctor --fix for everything leaves what somebody switched off in T
   assert.deepEqual(fixesToDo(["node", "doctor.ts", "--fix=autostart", "--apply"], off), ["autostart"]);
   assert.deepEqual(fixesToDo(["node", "doctor.ts", "--fix", "--apply"], findChores(win([OLLAMA]))), ["autostart", "ollama-autostart"], "never set up is nobody's choice");
   assert.deepEqual(fixesToDo(["node", "doctor.ts"], off), []);
+});
+
+test("E-1768: a busy machine whose first PowerShell needs 45 seconds still gets its shortcut", async () => {
+  const slow = shellOn(async (_script, { timeoutMs }) => {
+    if (timeoutMs < 45_000) throw new Error(`timed out after ${timeoutMs / 1000}s`);
+    return { stdout: "C:\\Startup\\IMPEX.lnk\r\n", stderr: "", code: 0 };
+  });
+  assert.equal(await enableImpexAutostart(slow), "C:\\Startup\\IMPEX.lnk");
+  await assert.rejects(shellOn(async () => ({ stdout: "", stderr: "Access denied\r\n", code: 1 }))("x"), /^Error: Access denied$/);
 });
 
 const REAL = process.platform === "win32" && Boolean(process.env.CI);

@@ -4,6 +4,12 @@
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
 import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, sendWordNames, type Addressee } from "./governor-asked.ts";
 import { addressesInText, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import { askedToUpload } from "./governor-uploads.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { realish } from "./shared/realpath.ts";
+import { mayCarryOut } from "./tools/builtin/exfil.ts";
+import { isSensitivePath } from "./tools/builtin/pc.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
@@ -39,8 +45,8 @@ const SAFEWORD_FILE = /safeword(?:-local|-audit)?\.json/i;
 /** What a file is to say, not which file. */
 const WRITTEN_KEYS = new Set(["content", "old_text", "new_text"]);
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
-const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
-const TYPED_KEYS = new Set(["text", "value", "values"]);
+const PATH_KEYS = new Set(["path", "file", "filename", "cwd", "target", "to_path", "destination"]);
+const TYPED_KEYS = new Set(["text", "value", "values", "prompttext"]);
 const DESCRIBED = new Set(["task"]); // a job handed to another IMPEX, where it counts as Michael's own words
 
 /** Names of controls that send, destroy, pay or grant (ADR-0087). */
@@ -64,6 +70,193 @@ export function touchesSecrets(tool: Pick<Tool<any>, "risk">, input: unknown, ri
   return strings(input).some(([key, text]) => (COMMAND_KEYS.has(key) || PATH_KEYS.has(key)) && SECRET_TEXT.test(text));
 }
 
+/** Where a file really lies: links followed, and Windows' short names (ENV~1 is .env, C:\\Users\\RUNNER~1) written out. undefined: a short name that stands for nothing here. */
+function reallyAt(file: string): string | undefined {
+  const rest: string[] = [];
+  for (let at = path.resolve(file); ; at = path.dirname(at)) {
+    try { return rest.some((part) => /~\d/.test(part)) ? undefined : path.join(fs.realpathSync.native(at), ...rest); } catch { rest.unshift(path.basename(at)); }
+    if (at === path.dirname(at)) return undefined;
+  }
+}
+/**
+ * IMPEX's data folder, its own or one in a copy or backup of IMPEX; not a shop's folder of that name. What it photographed and made for him in there
+ * may go, as on the iMessage line.
+ */
+const STATE = /(?:^|(?:^|[\\/])impex(?:[-_ ]?(?:core|backup|release|main|old|copy)[^\\/]*)?[\\/](?:(?!workspaces?[\\/])[^\\/]+[\\/])*)data(?:[\\/](?!(?:screenshots|workspaces)[\\/])|$)/i;
+/** Files with secrets, IMPEX's own state, a folder that holds them and the system's files: no website gets these, whatever he asked to upload (E-1754). */
+function neverUploaded(file: string, real = reallyAt(file)): boolean {
+  if (!real || isSensitivePath(file) || isSensitivePath(real)) return true;
+  const own = reallyAt(process.cwd()) ?? process.cwd(), place = path.relative(own, real), above = path.relative(real, own);
+  if (!above.startsWith("..") && !path.isAbsolute(above)) return true; // IMPEX's own folder, or one it lies in
+  return (/^\/(?:etc|proc|sys|dev|run|root|boot|var)(?:\/|$)/.test(real) && place.startsWith("..")) || STATE.test(place);
+}
+/** Two of its journals in one folder give away a data folder that was moved or copied, whatever it is called. */
+const isState = (dir: string): boolean => ["usage.jsonl", "tasks.jsonl", "log.jsonl", "memory.json"].filter((name) => fs.existsSync(path.join(dir, name))).length > 1;
+function inMovedState(real: string): boolean {
+  for (let dir = real; ; dir = path.dirname(dir)) {
+    if (isState(dir)) return !/^(?:screenshots|workspaces)[\\/]/i.test(path.relative(dir, real));
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+/** Programs keep sign-ins, histories and mail in AppData (its Temp aside) and behind names that start with a dot (.codex, .claude.json): from there goes only what he names himself. */
+const PROGRAMS = /(?:^|[\\/])(AppData(?![\\/]Local[\\/]Temp[\\/])|ProgramData|Application Support|\.[^\\/.][^\\/]*)(?=[\\/]|$)/gi;
+function ofPrograms(real: string, words: string): boolean {
+  if (/^workspace[\\/]/i.test(path.relative(reallyAt(process.cwd()) ?? process.cwd(), real))) return false;
+  const all = [...real.matchAll(PROGRAMS)].map(([, name]) => name!.toLowerCase());
+  return all.length > 0 && !all.some((name) => words.includes(name));
+}
+/** Why this file stays, whatever upload he asked for. */
+function heldBack(file: string, words: string): string | undefined {
+  const real = file.length > 4096 ? undefined : reallyAt(file); // no path is longer
+  if (!real || neverUploaded(file, real) || inMovedState(real)) return "it would hand a file or folder that holds secrets to a website";
+  return ofPrograms(real, words) ? "it would hand a website something out of a folder where programs keep their secrets (it goes when he names that folder himself)" : undefined;
+}
+const isFolder = (file: string): boolean => { try { return fs.statSync(file).isDirectory(); } catch { return false; } };
+/** A field for a whole folder takes everything in it. What speaks against that, behind links too; undefined: nothing. */
+function inFolder(folder: string): string | undefined {
+  const seen = new Set<string>(), open = [folder];
+  let left = 3000;
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    const at = realish(next);
+    if (seen.has(at)) continue; // a link that leads back
+    seen.add(at);
+    if (isState(at)) return "it would hand a folder that holds secrets to a website";
+    try {
+      const dir = fs.opendirSync(at);
+      try {
+        for (let e = dir.readSync(); e; e = dir.readSync()) {
+          if (--left < 0) return "it would hand a folder to a website that holds too many files to look through";
+          const file = path.join(at, e.name);
+          if (neverUploaded(file)) return "it would hand a folder that holds secrets to a website";
+          if (e.isDirectory() || (e.isSymbolicLink() && isFolder(file))) open.push(file);
+        }
+      } finally { dir.closeSync(); }
+    } catch { return "it would hand a folder to a website that cannot be looked through"; }
+  }
+  return undefined;
+}
+
+/** Keys that only move about the page or mark something. Enter and the space bar press what has the focus and are judged by its name. */
+const FREE_KEY = /^(?:(?:shift\+)?tab|escape|arrow(?:up|down|left|right)|page(?:up|down)|home|end|backspace|f5|enter|numpadenter|space|(?:control|controlormeta|meta)\+(?:a|c|home|end)|[ \n\r])$/i;
+/** Does he say this key? "press ctrl + enter", "press the delete key", "press e", and a digit of a number he gave, for a form with one box for each. */
+function saysKey(key: string, words: string): boolean {
+  const plain = (s: string) => s.toLowerCase().replace(/\b(?:ctrl|controlormeta)\b/g, "control").replace(/\b(?:cmd|command)\b/g, "meta");
+  if (/^\d$/.test(key)) return words.includes(key);
+  const k = plain(key.replace(/[\n\r]$/, "Enter").replace(/ $/, "Space")).trim(); // how the server reads "Shift+\n" and "Shift+ "
+  // One sign alone does something on many pages ("#" deletes a mail): it stands right behind "press", or before "key".
+  if (k.length === 1) return new RegExp(`\\b(?:press|hit|push|tap|type|use|keys?|shortcuts?)(?:[\\s,"'“”‘’]+(?:on|the|keys?|letters?|then|and|or|[^\\s,"'“”‘’]))*[\\s,"'“”‘’]+${sign(k)}(?![\\p{L}\\p{N}])|(?<![\\p{L}\\p{N}])${sign(k)}["'”’]?\\s+(?:key|shortcut)\\b`, "u").test(words);
+  if (/^[a-z0-9]+$/.test(k)) return new RegExp(`(?:^|[^a-z0-9])${k}(?:[^a-z0-9]|$)`).test(words);
+  const joined = k.replace(/[^a-z0-9]+/g, "");
+  return joined.length > 1 && plain(words).replace(/[^a-z0-9]+/g, "").includes(joined);
+}
+/** These characters in a pattern, as they are. */
+const sign = (s: string) => s.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/** These scripts put no blanks between words. */
+const GLUED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+/** He wrote this text himself, in whole words, or one of "boxes" and "Haber's". A piece of a word is none of his: out of the letters of a message anything could be typed (E-1754). */
+function wroteIt(text: string, words: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!words.includes(t)) return false;
+  return !/\p{L}/u.test(t) || (t.length > 1 && GLUED.test(t)) || new RegExp(`(?<![\\p{L}\\p{N}])${sign(t)}(?:['’]?s|es)?(?![\\p{L}\\p{N}])`, "u").test(words);
+}
+
+/** What a drop hands the page besides files: every name and every value in `data`, whatever it is called, but for the names of the usual kinds. */
+const dropped = (data: unknown): string[] => (typeof data === "string" ? [data] : !data || typeof data !== "object" ? []
+  : Object.entries(data).flatMap(([name, value]) => [...(/^(?:text\/(?:plain|html|uri-list)|\d+)$/i.test(name) ? [] : [name]), ...dropped(value)]));
+
+/**
+ * What his own words must ask for even where the rest of a call in his browser is his own request (E-1754), on auto as on full: a file for a
+ * website, what a drop hands over, a key that types, pastes, deletes or sends, and Enter inside a text. Why they do not, or undefined.
+ */
+export function notHisOwn(input: unknown, userText: string): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  // However the model spells a field: the server may not mind.
+  const i = Object.fromEntries(Object.entries(input).map(([k, v]) => [k.toLowerCase(), v])) as { action?: unknown; path?: unknown; paths?: unknown; key?: unknown; data?: unknown; text?: unknown; slowly?: unknown };
+  const words = userText.toLowerCase();
+  const files = strings(i.paths).map(([, f]) => f.trim()).filter(Boolean);
+  for (const file of files) { const why = heldBack(file, words); if (why) return why; }
+  for (const file of i.action === "upload" && typeof i.path === "string" ? [i.path] : files) {
+    const whole = files.includes(file) && isFolder(file), asked = askedToUpload(userText, file, whole);
+    if (asked === "no") return "it would upload a file to a website";
+    if (asked === "other") return whole ? "it would hand a whole folder to a website (give the files he means one by one)" : "it would upload another file than the one he named to a website";
+    const why = whole ? inFolder(file) : undefined;
+    if (why) return why;
+  }
+  if (dropped(i.data).some((text) => text.trim() && !wroteIt(text, words))) return TYPED;
+  const broken = (s: string) => s.toLowerCase().replace(/\r\n?/g, "\n");
+  if (i.slowly && typeof i.text === "string" && /[\r\n]/.test(i.text) && !broken(userText).includes(broken(i.text))) return "it would press Enter at a line break he did not write (leave the line break out; submit presses Enter once, at the end)";
+  return typeof i.key !== "string" || !i.key || FREE_KEY.test(i.key) || saysKey(i.key, words) ? undefined : "it would press a key that can type, paste, delete or send something";
+}
+const TYPED = "it would type text he did not give into a page"; // it reaches the page's scripts even unsent
+
+/**
+ * After outside text, three things in his browser are done another way (E-1754): a double click, since nobody has judged what the first press puts in
+ * that place; a search pattern with a repeat sign or a group, which the browser server runs itself: one that never comes to an end stops it for good
+ * ("(a|a)" 34 times is enough); and letters typed one by one, which are key presses, where no text field is known to take them. The other way, or
+ * undefined: there is none, or he asked for it like this.
+ */
+export function anotherWay(tool: Pick<Tool<any>, "name" | "interaction">, input: unknown, userText: string, asks: boolean): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const { doubleClick, regex, filter, slowly } = input as { doubleClick?: unknown; regex?: unknown; filter?: unknown; slowly?: unknown };
+  if (doubleClick === true && tool.interaction?.labelsOf && !asks && !/\bdouble\b/i.test(userText)) return "a double click presses twice, the second time on whatever has come in the place of the first. Click once, take browser_snapshot, then click again or press Enter.";
+  if (slowly && !asks && controlsOf(tool, input) === undefined) return "letters typed one by one (slowly) are key presses: they press, choose and use shortcuts wherever no text field takes them. Leave slowly out, or take browser_snapshot and use the ref of the field.";
+  // What stands behind a backslash is a plain sign.
+  const endless = /browser_(?:find|network_requests)$/.test(tool.name) && [regex, filter].some((p) => typeof p === "string" && /[*+?{(]/.test(p.replace(/\\[^]/gu, "")) && !wroteIt(p, userText.toLowerCase()));
+  return endless ? "a pattern with *, +, ?, {} or ( ) can stop the browser for good. Search for plain words (text), or with a pattern without these signs (one|other is fine)." : undefined;
+}
+
+/** The names the page gives the controls a call would press: `""` for one without a name; undefined: nobody can tell what it would press (E-1754). */
+export function controlsOf(tool: Pick<Tool<any>, "interaction">, input: unknown): readonly string[] | undefined {
+  if (!tool.interaction?.labelsOf || !input || typeof input !== "object") return [];
+  try { return tool.interaction.labelsOf(input as never); } catch { return undefined; }
+}
+
+/** A question that names nothing: what it is about was pressed before it came. */
+const SURE = /\b(?:are you (?:really |absolutely |quite )?sure|really (?:want|wish|like)|(?:can ?not|can['’]t|can never) be (?:undone|reversed|recovered|restored)|irreversibl[ey]|permanently)\b/i;
+/**
+ * The word in the names of these controls that he did not use: one that sends, destroys, pays or grants. "Are you sure?" is his only when most words
+ * of what was pressed before it are (it stands behind `PRESSED`, src/mcp/browser-target.ts).
+ */
+export function unaskedWord(labels: readonly string[], words: string): string | undefined {
+  for (const label of labels) {
+    for (const [, risky] of label.matchAll(RISKY_CONTROL)) { const w = risky!.toLowerCase().replace(/\s+/g, " "); if (!said(words, w)) return w; }
+    if (!SURE.test(label)) continue;
+    const pressed = [...new Set(label.slice(label.lastIndexOf(" → ") + 3).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu))];
+    if (!label.includes(" → ") || !pressed.length || pressed.filter((w) => words.includes(w.replace(/s$/, ""))).length * 2 < pressed.length) return "are you sure";
+  }
+  return undefined;
+}
+
+/**
+ * An option of a list and a tick are choices the page offers, not text for it: they are judged by the page's names for them, like a button. One the
+ * newest page does not show has no labels: the model looks first (E-1754).
+ */
+export const offered = (key: string, text: string, labels: readonly string[] | undefined): boolean =>
+  key === "values" ? !labels || labels.includes(text.trim()) : key === "value" && (/^(?:true|false)$/i.test(text.trim()) || Boolean(labels?.includes(text.trim())));
+
+/** `localhost:3000`, `shop.test:8080/x`: a host and its port, no other kind of address. */
+const HOST_PORT = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d{1,5}(?:[/?#]|$)/i;
+const OTHER_KIND = /^(?!https?:|about:blank$)[a-z][a-z0-9+.-]*:/i;
+/** Why his browser should not open this address: it is a script, a file or a page made of text, or it could carry data out. Read as a browser reads it. */
+function addressNotOpened(text: string, knownUrls: ReadonlySet<string>): string | undefined {
+  const url = text.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$|[\t\n\r]+/g, "");
+  if (!url || url === "about:blank" || knownUrls.has(url)) return undefined;
+  if (OTHER_KIND.test(url) && !HOST_PORT.test(url)) return "the address is not a web page (a script, a file or a page made of text)";
+  return mayCarryOut(/^(?:https?:|back$|forward$|reload$)/i.test(url) ? url : `https://${url}`, knownUrls) || /^[^?#]*@/.test(url) ? "the address could carry data out" : undefined;
+}
+
+/**
+ * What a page can talk a model into with the tools of a browser, beyond a click (E-1754). `text` stands in the field `key`; `his`: Michael wrote
+ * it himself. Weak models fill in every field they may leave out, so an empty one says nothing.
+ */
+function beyondThePage(tool: string, key: string, text: string, words: string, knownUrls: ReadonlySet<string>): string | undefined {
+  if (!text.trim() || wroteIt(text, words)) return undefined;
+  if (TYPED_KEYS.has(key) && !tool.endsWith("browser_find")) return TYPED;
+  if (key === "function" || key === "code") return "it would run a script in his browser (browser_snapshot and browser_find read a page without one)";
+  if (key === "filename" && /run_code|set_storage_state/.test(tool)) return "it would load a file into his browser";
+  return key === "url" ? addressNotOpened(text, knownUrls) : undefined;
+}
+
 /** Why this call is refused at full access after outside text, or undefined: it runs. */
 export function refusalAfterOutsideText(
   tool: Pick<Tool<any>, "name" | "risk" | "interaction">,
@@ -76,6 +269,9 @@ export function refusalAfterOutsideText(
   const words = userText.toLowerCase();
   const values = strings(input);
   if (tool.risk === "read_only" && risk === "consequential") return "it reads a file that holds secrets";
+  const own = tool.interaction ? notHisOwn(input, userText) : undefined;
+  if (own) return own;
+  const labels = controlsOf(tool, input);
   for (const [key, text] of values) {
     if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !words.includes(text.toLowerCase())) {
       if (SECRET_TEXT.test(text)) return "it touches secrets or credentials";
@@ -90,20 +286,21 @@ export function refusalAfterOutsideText(
       const unasked = [...text.matchAll(RISKY_WORD)].map((m) => m[1]!.toLowerCase()).find((w) => !said(words, w));
       if (unasked) return `it would ${unasked} something`;
     }
-    // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed.
-    if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !words.includes(text.trim().toLowerCase())) {
-      return "it would type text he did not give into a page";
+    if (tool.interaction && !offered(key, text, labels)) {
+      const why = beyondThePage(tool.name, key, text, words, knownUrls);
+      if (why) return why;
     }
     if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !words.includes(text.toLowerCase())) {
       return "the address could carry data out";
     }
   }
   if (tool.interaction) {
-    let labels: readonly string[] = [];
-    try { labels = tool.interaction.labelsOf && input && typeof input === "object" ? tool.interaction.labelsOf(input as never) : []; } catch { labels = []; }
-    if ((input as { action?: unknown } | null)?.action === "upload" && !/\b(upload|attach|send|submit)\b/.test(words)) return "it would upload a file to a website";
-    const unasked = labels.flatMap((l) => [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase())).find((w) => !said(words, w));
-    return unasked ? `the control would ${unasked} something` : undefined;
+    if (!labels) return undefined; // checkTool has the model look first
+    if (labels.some((l) => !l.trim())) return "the control has no name, so nobody can tell what it would do";
+    const unasked = unaskedWord(labels, words);
+    if (!unasked) return undefined;
+    if (unasked === "are you sure") return 'it would say yes to "are you sure?" about something he did not ask for';
+    return (input as { submit?: unknown }).submit ? `Enter there could ${unasked} something (type without submit, then click the button you mean)` : `the control would ${unasked} something`;
   }
   if (risk === "read_only") return undefined;
   const api = /^(.+)__(write|request)$/.exec(tool.name.toLowerCase());

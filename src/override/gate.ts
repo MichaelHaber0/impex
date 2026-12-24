@@ -31,8 +31,9 @@ function movesMoney(tool: Tool<any>, input: unknown, risk: Risk, userText: strin
   const ui = tool.interaction;
   if (!ui && !ON_SCREEN.test(tool.name)) return false;
   if (askedFor(userText, PAY_VERBS, ACTION_NOUN_NEXT)) return true;
-  let labels: readonly string[] = [];
+  let labels: readonly string[] | undefined = [];
   try { labels = ui?.labelsOf && input && typeof input === "object" ? ui.labelsOf(input as never) : []; } catch { return true; }
+  if (!labels) return true; // nobody can tell what it would press
   const fields = Object.entries((input ?? {}) as Record<string, unknown>);
   const named = fields.filter(([k, v]) => typeof v === "string" && (k === "name" || ui?.descriptive.includes(k))).map(([, v]) => v as string);
   return [...labels, ...named].some((l) => PAY_CONTROL.test(l));

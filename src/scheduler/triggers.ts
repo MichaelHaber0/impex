@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { htmlToText } from "../shared/html.ts";
 import { parseFeed } from "../tools/builtin/world.ts";
-import { fetchPublicFollowing, isBlockedHost } from "../tools/builtin/fetch-url.ts";
+import { fetchPublicFollowing, isBlockedHost, readCapped } from "../tools/builtin/fetch-url.ts";
 
 export type Trigger =
   | { kind: "web"; url: string; contains?: string; notifyOnly?: boolean }
@@ -88,7 +88,7 @@ export async function checkTrigger(t: Trigger, prev: TriggerState, deps: Trigger
       const res = await get(t.url, deps);
       if (!res.ok) throw new Error(`${t.url} answered HTTP ${res.status}`);
       const type = res.headers.get("content-type") ?? "";
-      const raw = await res.text();
+      const raw = (await readCapped(res)).text;
       let text = /html/i.test(type) || /<html|<body/i.test(raw.slice(0, 2000)) ? htmlToText(raw, { lines: true }) : raw;
       if (t.contains) {
         const needle = t.contains.toLowerCase();
@@ -103,7 +103,7 @@ export async function checkTrigger(t: Trigger, prev: TriggerState, deps: Trigger
     case "feed": {
       const res = await get(t.url, deps);
       if (!res.ok) throw new Error(`${t.url} answered HTTP ${res.status}`);
-      let items = parseFeed(await res.text(), 40);
+      let items = parseFeed((await readCapped(res)).text, 40);
       if (t.contains) { const n = t.contains.toLowerCase(); items = items.filter((i) => `${i.title} ${i.summary ?? ""}`.toLowerCase().includes(n)); }
       const key = (i: { link?: string; title: string }) => i.link || i.title;
       const seen = new Set(prev.seen ?? []);

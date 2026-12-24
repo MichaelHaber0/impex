@@ -12,6 +12,7 @@ import { isSensitivePath } from "./pc.ts";
 import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
 import { noteWritten, thirdPartyIn } from "./trust.ts";
 import { chartPage, chartSvg } from "./chart.ts";
+import { decodeXml, xmlPieces, zipEntries } from "../../shared/office-text.ts";
 
 export type Cell = string | number | null;
 export interface Table { columns: string[]; rows: Cell[][] }
@@ -22,28 +23,17 @@ export const DATA_DESCRIPTION = "tables: CSV, Excel and JSON cleaned, deduped, g
 const MAX_BYTES = 60 * 1024 * 1024;
 const MAX_ROWS = 300_000;
 
+/**
+ * What one table may take in memory: a sixth of what is free here, within what the smallest and the largest machine can give (on the
+ * server IMPEX has 600 MB for everything). A file of a few kilobytes can unpack to gigabytes or name a cell in the last column (E-2040).
+ */
+const room = (): number => Math.min(400e6, Math.max(48e6, process.availableMemory() / 6));
+/** What a table takes of it: a place for every cell, and the number or text where there is one. */
+const weight = (places: number, values: number): number => places * 8 + values * 32;
+const tooLarge = (what: string): Error => new Error(`That table is too large to read here: ${what}. Save the part you need as a file of its own.`);
+
 // ---------------------------------------------------------------- zip (for .xlsx)
-export function unzip(buf: Buffer): Map<string, Buffer> {
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new Error("Not a valid .xlsx file (no zip directory).");
-  const count = buf.readUInt16LE(eocd + 10);
-  let p = buf.readUInt32LE(eocd + 16);
-  const out = new Map<string, Buffer>();
-  for (let n = 0; n < count; n++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error("Damaged .xlsx file.");
-    const method = buf.readUInt16LE(p + 10);
-    const size = buf.readUInt32LE(p + 20);
-    const nameLen = buf.readUInt16LE(p + 28), extraLen = buf.readUInt16LE(p + 30), commentLen = buf.readUInt16LE(p + 32);
-    const local = buf.readUInt32LE(p + 42);
-    const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
-    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-    const data = buf.subarray(start, start + size);
-    out.set(name, method === 8 ? zlib.inflateRawSync(data) : Buffer.from(data));
-    p += 46 + nameLen + extraLen + commentLen;
-  }
-  return out;
-}
+export const unzip = (buf: Buffer): Map<string, Buffer> => new Map([...zipEntries(buf)].map(([name, read]) => [name, read()]));
 
 export function zip(files: Array<[string, Buffer]>): Buffer {
   const locals: Buffer[] = [], centrals: Buffer[] = [];
@@ -70,7 +60,6 @@ export function zip(files: Array<[string, Buffer]>): Buffer {
 }
 
 // ---------------------------------------------------------------- formats
-const unxml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, "&");
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 
 /** A cell as written in a file: numbers become numbers ("1,234.50" and "$89" too), blanks become empty. */
@@ -81,52 +70,101 @@ export function value(raw: string): Cell {
   return raw;
 }
 
-function colIndex(ref: string): number {
-  let n = 0;
-  for (const ch of ref.replace(/\d+$/, "")) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n - 1;
-}
 const colName = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : colName(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26)));
 
-export function readXlsx(buf: Buffer, sheet?: string): { table: Table; sheets: string[] } {
-  const files = unzip(buf);
-  const text = (n: string) => files.get(n)?.toString("utf8");
-  const wb = text("xl/workbook.xml") ?? "";
-  const rels = text("xl/_rels/workbook.xml.rels") ?? "";
-  const sheets = [...wb.matchAll(/<sheet\b[^>]*\bname="([^"]*)"[^>]*\br:id="([^"]*)"/g)].map((m) => ({ name: unxml(m[1]!), rid: m[2]! }));
+/** A part of the file as text, a megabyte at a time, cut only behind a ">": as one text it would take its size in memory twice over. */
+function* inPieces(part: Buffer): Generator<string, void> {
+  for (let at = 0; at < part.length;) {
+    let end = part.lastIndexOf(">", at + 1_000_000) + 1;
+    if (end <= at) end = part.indexOf(">", at) + 1 || part.length;
+    yield part.toString("utf8", at, end);
+    at = end;
+  }
+}
+/** A piece cut out of a text keeps that whole text in memory; this copy does not (up to 100 MB less for a large sheet). */
+const own = (s: string): string => (s.length < 13 ? s : Buffer.from(s, "utf8").toString("utf8"));
+/** `c r="B2" t="s"` is a "c". */
+function tagName(tag: string): string {
+  for (let i = 1; i < tag.length; i++) if (tag.charCodeAt(i) <= 32 || tag[i] === "/") return tag.slice(0, i);
+  return tag;
+}
+function attribute(tag: string, name: string): string | undefined {
+  const at = tag.indexOf(` ${name}="`), from = at + name.length + 3, to = at < 0 ? -1 : tag.indexOf('"', from);
+  return to < 0 ? undefined : tag.slice(from, to);
+}
+const MAX_COLUMNS = 16_384; // Excel ends at column XFD
+/** The column of "B2", counted from 0. */
+function columnOf(ref: string): number {
+  let n = 0;
+  for (let i = 0, c = ref.charCodeAt(0); c >= 65 && c <= 90 && n <= MAX_COLUMNS; c = ref.charCodeAt(++i)) n = n * 26 + c - 64;
+  if (n < 1 || n > MAX_COLUMNS) throw new Error(`Damaged .xlsx file (there is no cell ${ref.slice(0, 20)}).`);
+  return n - 1;
+}
+
+/** One pass over each part, and nothing in the file is ever used as a search pattern: the name a sheet gives itself held IMPEX up for good (E-2040). */
+export function readXlsx(buf: Buffer, sheet?: string): { table: Table; sheets: string[]; more: boolean } {
+  const most = room(), files = zipEntries(buf, most);
+  function* tags(name: string): Generator<[text: string, tag: string], void> {
+    let part: Buffer | undefined;
+    try { part = files.get(name)?.(); } catch (e) {
+      throw (e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" ? tooLarge(`it unpacks to more than ${Math.round(most / 1e6)} MB`) : new Error("Damaged .xlsx file.");
+    }
+    if (part) for (const piece of inPieces(part)) yield* xmlPieces(piece);
+  }
+  const sheets: Array<{ name: string; rid: string }> = [];
+  for (const [, tag] of tags("xl/workbook.xml")) {
+    const name = tagName(tag) === "sheet" ? attribute(tag, "name") : undefined, rid = attribute(tag, "r:id");
+    if (name !== undefined && rid !== undefined) sheets.push({ name: decodeXml(name), rid });
+  }
   const pick = sheet ? sheets.find((s) => s.name.toLowerCase() === sheet.toLowerCase()) : sheets[0];
   if (sheet && !pick) throw new Error(`No sheet "${sheet}". The sheets are: ${sheets.map((s) => s.name).join(", ")}.`);
   let target = "xl/worksheets/sheet1.xml";
-  if (pick) {
-    const rel = new RegExp(`<Relationship\\b[^>]*\\bId="${pick.rid}"[^>]*\\bTarget="([^"]*)"`).exec(rels) ?? new RegExp(`<Relationship\\b[^>]*\\bTarget="([^"]*)"[^>]*\\bId="${pick.rid}"`).exec(rels);
-    if (rel) target = rel[1]!.startsWith("/") ? rel[1]!.slice(1) : `xl/${rel[1]!.replace(/^\.\//, "")}`;
+  if (pick) for (const [, tag] of tags("xl/_rels/workbook.xml.rels")) {
+    const to = tagName(tag) === "Relationship" && attribute(tag, "Id") === pick.rid ? attribute(tag, "Target") : undefined;
+    if (to !== undefined) { target = to.startsWith("/") ? to.slice(1) : `xl/${to.replace(/^\.\//, "")}`; break; }
   }
-  const shared = [...(text("xl/sharedStrings.xml") ?? "").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => [...m[1]!.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((t) => unxml(t[1]!)).join(""));
-  const sheetXml = text(target);
-  if (!sheetXml) throw new Error("That sheet could not be found inside the file.");
+  if (!files.has(target)) throw new Error("That sheet could not be found inside the file.");
+
+  const shared: string[] = [];
+  let word = "", on = false; // what stands in the open <t> or <v>
+  for (const [text, tag] of tags("xl/sharedStrings.xml")) {
+    if (on) word += text;
+    const name = tagName(tag);
+    if (name === "t") on = !tag.endsWith("/");
+    else if (name === "/t") on = false;
+    else if (name === "/si" || tag === "si/") { shared.push(own(decodeXml(word))); word = ""; on = false; }
+  }
   const grid: Cell[][] = [];
-  for (const row of sheetXml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-    const cells: Cell[] = [];
-    let next = 0;
-    for (const c of row[1]!.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const attrs = c[1]!, body = c[2] ?? "";
-      const ref = /\br="([A-Z]+\d+)"/.exec(attrs)?.[1];
-      const i = ref ? colIndex(ref) : next;
-      next = i + 1;
-      const t = /\bt="(\w+)"/.exec(attrs)?.[1];
-      const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
-      let cell: Cell = null;
-      if (t === "s" && v !== undefined) cell = shared[+v] ?? null;
-      else if (t === "inlineStr") cell = [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => unxml(m[1]!)).join("");
-      else if (t === "b") cell = v === "1" ? "TRUE" : "FALSE";
-      else if (t === "str" || t === "e") cell = v !== undefined ? unxml(v) : null;
-      else if (v !== undefined) cell = Number.isFinite(Number(v)) ? Number(v) : unxml(v);
-      cells[i] = cell;
+  let cells: Cell[] = [], places = 0, values = 0, next = 0, at = 0, more = false, type: string | undefined;
+  for (const [text, tag] of tags(target)) {
+    if (on) word += text;
+    const name = tagName(tag);
+    if (name === "v" || name === "t") on = !tag.endsWith("/");
+    else if (name === "/v" || name === "/t") on = false;
+    else if (name === "c") {
+      const ref = attribute(tag, "r");
+      at = ref ? columnOf(ref) : next;
+      next = at + 1;
+      type = attribute(tag, "t");
+      word = "";
+      on = false;
+    } else if (name === "/c") {
+      // A cell without a value has only a colour or a border: it does not make the row longer.
+      const cell = type === "inlineStr" ? own(decodeXml(word)) : word.trim() === "" ? null : type === "s" ? shared[Number(word)] ?? null : type === "b" ? (word === "1" ? "TRUE" : "FALSE")
+        : type === "str" || type === "e" || !Number.isFinite(Number(word)) ? own(decodeXml(word)) : Number(word);
+      if (cell === null) continue;
+      places += Math.max(0, at + 1 - cells.length);
+      if (weight(places, ++values) > most) throw tooLarge(`it has more than ${places} cells`);
+      while (cells.length < at) cells.push(null);
+      cells[at] = cell;
+    } else if (name === "/row") {
+      if (grid.length <= MAX_ROWS) grid.push(cells);
+      else if ((more = cells.length > 0)) break;
+      cells = [];
+      next = 0;
     }
-    grid.push(Array.from(cells, (c) => (c === undefined ? null : c)));
-    if (grid.length > MAX_ROWS) break;
   }
-  return { table: fromGrid(grid), sheets: sheets.map((s) => s.name) };
+  return { table: fromGrid(grid), sheets: sheets.map((s) => s.name), more };
 }
 
 export function writeXlsx(t: Table, sheetName = "Sheet1"): Buffer {
@@ -147,7 +185,7 @@ export function writeXlsx(t: Table, sheetName = "Sheet1"): Buffer {
   ]);
 }
 
-/** CSV/TSV with quotes, as Excel and Google Sheets write it; the separator is guessed from the first line. */
+/** CSV/TSV with quotes, as Excel and Google Sheets write it; the separator is guessed from the first line. A blank line is no row. */
 export function parseCsv(text: string): Cell[][] {
   const s = text.replace(/^﻿/, "");
   const first = s.slice(0, s.indexOf("\n") >= 0 ? s.indexOf("\n") : s.length);
@@ -155,6 +193,7 @@ export function parseCsv(text: string): Cell[][] {
   const rows: Cell[][] = [];
   let row: Cell[] = [], field = "", quoted = false, wasQuoted = false;
   const push = () => { row.push(wasQuoted ? field : value(field)); field = ""; wasQuoted = false; };
+  const endRow = () => { push(); if (row.some((c) => c !== null && c !== "")) rows.push(row); row = []; };
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
     if (quoted) {
@@ -162,11 +201,11 @@ export function parseCsv(text: string): Cell[][] {
       else field += ch;
     } else if (ch === '"' && field === "") { quoted = true; wasQuoted = true; }
     else if (ch === sep) push();
-    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && s[i + 1] === "\n") i++; push(); rows.push(row); row = []; if (rows.length > MAX_ROWS) break; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && s[i + 1] === "\n") i++; endRow(); if (rows.length > MAX_ROWS + 1) break; }
     else field += ch;
   }
-  if (field !== "" || row.length) { push(); rows.push(row); }
-  return rows.filter((r) => r.some((c) => c !== null && c !== ""));
+  if (field !== "" || row.length) endRow();
+  return rows;
 }
 
 export function toCsv(t: Table): string {
@@ -174,9 +213,18 @@ export function toCsv(t: Table): string {
   return [t.columns, ...t.rows].map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
 
+/** A text holds no more values than it has of these signs, and one: every other value stands behind one. */
+function mostValues(text: string): number {
+  let n = 1;
+  for (let i = 0; i < text.length; i++) if (",;\t|\n[{".includes(text[i]!)) n++;
+  return n;
+}
+
 function fromGrid(grid: Cell[][]): Table {
   const header = grid[0] ?? [];
-  const width = Math.max(header.length, ...grid.slice(1, 2000).map((r) => r.length));
+  let width = 0, values = 0;
+  for (const row of grid) { width = Math.max(width, row.length); for (const c of row) if (c !== null) values++; }
+  if (weight(grid.length * width, values) > room()) throw tooLarge(`${grid.length} rows with ${width} columns`);
   const seen = new Map<string, number>();
   const columns = Array.from({ length: width }, (_, i) => {
     let name = header[i] === null || header[i] === undefined || header[i] === "" ? `column ${i + 1}` : String(header[i]).trim();
@@ -185,15 +233,18 @@ function fromGrid(grid: Cell[][]): Table {
     if (n) name = `${name} ${n + 1}`;
     return name;
   });
-  return { columns, rows: grid.slice(1).map((r) => Array.from({ length: width }, (_, i) => (r[i] === undefined ? null : r[i]!))) };
+  return { columns, rows: grid.slice(1, MAX_ROWS + 1).map((r) => Array.from({ length: width }, (_, i) => (r[i] === undefined ? null : r[i]!))) };
 }
 
-function fromJson(data: unknown): Table {
-  const list = Array.isArray(data) ? data : data && typeof data === "object" ? (Object.values(data as object).find(Array.isArray) as unknown[] | undefined) ?? [data] : [];
-  const columns: string[] = [];
-  for (const o of list.slice(0, 5000)) if (o && typeof o === "object") for (const k of Object.keys(o)) if (!columns.includes(k)) columns.push(k);
+function fromJson(data: unknown): { table: Table; more: boolean } {
+  const all = Array.isArray(data) ? data : data && typeof data === "object" ? (Object.values(data as object).find(Array.isArray) as unknown[] | undefined) ?? [data] : [];
+  const list = all.slice(0, MAX_ROWS), names = new Set<string>();
+  let values = 0;
+  for (const o of list) if (o && typeof o === "object") for (const k of Object.keys(o)) { names.add(k); values++; }
+  const columns = [...names];
+  if (weight(list.length * columns.length, values) > room()) throw tooLarge(`${list.length} rows with ${columns.length} columns`);
   const cell = (v: unknown): Cell => (v === null || v === undefined ? null : typeof v === "number" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
-  return { columns, rows: list.slice(0, MAX_ROWS).map((o) => columns.map((c) => cell(o && typeof o === "object" ? (o as Record<string, unknown>)[c] : undefined))) };
+  return { table: { columns, rows: list.map((o) => columns.map((c) => cell(o && typeof o === "object" ? (o as Record<string, unknown>)[c] : undefined))) }, more: all.length > MAX_ROWS };
 }
 
 /**
@@ -226,21 +277,37 @@ export function noTableFile(file: string): Error {
   return new Error(`No file at ${file}. ${names.length ? `Data files in ${dir} (newest first): ${names.join(", ")}.` : `There are no data files in ${dir}.`}`);
 }
 
-export function loadTable(file: string, sheet?: string): { table: Table; note: string } {
+/** A table file and what is to be said of it. `more`: it has more rows than are ever read. */
+function load(file: string, sheet?: string): { table: Table; note: string; more: boolean } {
   const st = fs.statSync(file);
   if (st.size > MAX_BYTES) throw new Error(`That file is ${Math.round(st.size / 1e6)} MB; the data tool reads up to ${MAX_BYTES / 1e6} MB.`);
   const ext = path.extname(file).toLowerCase();
   if (ext === ".xlsx" || ext === ".xlsm") {
-    const { table, sheets } = readXlsx(readChecked(file), sheet);
-    return { table, note: sheets.length > 1 ? ` (sheet ${sheet ?? sheets[0]}; the file has: ${sheets.join(", ")})` : "" };
+    const { table, sheets, more } = readXlsx(readChecked(file), sheet);
+    return { table, note: sheets.length > 1 ? ` (sheet ${sheet ?? sheets[0]}; the file has: ${sheets.join(", ")})` : "", more };
   }
   if (ext === ".xls") throw new Error("Old .xls files are not supported: save it as .xlsx or .csv first.");
   const text = readChecked(file, "utf8");
+  const most = mostValues(text);
+  if (weight(most, most) > room()) throw tooLarge(`it has up to ${most} cells`);
   if (ext === ".json" || ext === ".jsonl") {
     const data = ext === ".jsonl" ? text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)) : JSON.parse(text);
-    return { table: fromJson(data), note: "" };
+    return { ...fromJson(data), note: "" };
   }
-  return { table: fromGrid(parseCsv(text)), note: "" };
+  const grid = parseCsv(text);
+  return { table: fromGrid(grid), note: "", more: grid.length > MAX_ROWS + 1 };
+}
+const LIMIT = MAX_ROWS.toLocaleString("en-US");
+/** A table for whoever shows the note: a sum over the first rows of a longer file is not its sum (E-2043). */
+export function loadTable(file: string, sheet?: string): { table: Table; note: string } {
+  const { table, note, more } = load(file, sheet);
+  return { table, note: more ? `${note} (only the first ${LIMIT} rows were read, the file has more)` : note };
+}
+/** A table for whoever has no place for a note: all of it or none. */
+export function wholeTable(file: string, sheet?: string): Table {
+  const { table, more } = load(file, sheet);
+  if (more) throw tooLarge(`it has more than ${LIMIT} rows`);
+  return table;
 }
 
 export function saveTable(t: Table, file: string): void {
@@ -274,6 +341,9 @@ const step = z.discriminatedUnion("op", [
 export type Step = z.infer<typeof step>;
 
 const key = (v: Cell) => (v === null ? "" : String(v).trim().toLowerCase().replace(/\s+/g, " "));
+// Not Math.min(...ns): from about 125,000 numbers on that is more than a call can carry (E-1968).
+const least = (ns: readonly number[]): number => ns.reduce((a, b) => Math.min(a, b), Infinity);
+const greatest = (ns: readonly number[]): number => ns.reduce((a, b) => Math.max(a, b), -Infinity);
 const num = (v: Cell): number | undefined => (typeof v === "number" ? v : v !== null && /^-?\d+(\.\d+)?$/.test(String(v).trim()) ? Number(v) : undefined);
 
 function col(t: Table, name: string): number {
@@ -343,7 +413,7 @@ export function apply(t: Table, s: Step, resolve: (f: string) => string): Table 
           const ns = rs.map((r) => num(r[a.i] ?? null)).filter((n): n is number => n !== undefined);
           if (!ns.length) return null;
           const sum = ns.reduce((x, y) => x + y, 0);
-          const v = a.fn === "sum" ? sum : a.fn === "avg" ? sum / ns.length : a.fn === "min" ? Math.min(...ns) : Math.max(...ns);
+          const v = a.fn === "sum" ? sum : a.fn === "avg" ? sum / ns.length : a.fn === "min" ? least(ns) : greatest(ns);
           return Math.round(v * 1e6) / 1e6;
         }),
       ]);
@@ -351,7 +421,7 @@ export function apply(t: Table, s: Step, resolve: (f: string) => string): Table 
     }
     case "fill": { const i = col(t, s.column); return { columns: t.columns, rows: t.rows.map((r) => r.map((v, j) => (j === i && (v === null || v === "") ? s.value : v))) }; }
     case "join": {
-      const other = loadTable(resolve(s.file), s.sheet).table;
+      const other = wholeTable(resolve(s.file), s.sheet);
       const i = col(t, s.on), j = col(other, s.other_on ?? s.on);
       const index = new Map<string, Cell[]>();
       for (const r of other.rows) { const k = key(r[j] ?? null); if (k && !index.has(k)) index.set(k, r); }
@@ -389,7 +459,7 @@ export function profile(t: Table, maxCols = 30): string {
     if (filled.length && nums.length >= filled.length * 0.9) {
       const sum = nums.reduce((a, b) => a + b, 0);
       const r = (n: number) => Math.round(n * 100) / 100;
-      return `- ${c}: number; min ${r(Math.min(...nums))}, avg ${r(sum / nums.length)}, max ${r(Math.max(...nums))}, total ${r(sum)}${empty ? `; ${empty} empty` : ""}`;
+      return `- ${c}: number; min ${r(least(nums))}, avg ${r(sum / nums.length)}, max ${r(greatest(nums))}, total ${r(sum)}${empty ? `; ${empty} empty` : ""}`;
     }
     const top = [...filled.reduce((m, v) => m.set(key(v), (m.get(key(v)) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 3);
     return `- ${c}: text; ${distinct} different${empty ? `, ${empty} empty` : ""}${distinct < filled.length && top.length ? `; most common: ${top.map(([v, n]) => `"${v.slice(0, 30)}" ×${n}`).join(", ")}` : ""}`;
