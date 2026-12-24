@@ -31,7 +31,7 @@ export function answerLive(m: Record<string, any>, talk: LiveTalk): void {
 export function diveSteps(h: Harness): Step[] {
   const page = (name: "bar" | "glass") => `electron.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/dive/${name}.html"))`;
   /** Runs code in one of Dive's two pages, as if the user did it. */
-  const inside = (name: "bar" | "glass", code: string) => h.ask(`const w = ${page(name)}; return w ? w.webContents.executeJavaScript(${JSON.stringify(`(() => { ${code} })()`)}, true) : undefined;`);
+  const inside = (name: "bar" | "glass", code: string) => h.ask(`const w = ${page(name)}; return w && !w.webContents.isLoading() ? w.webContents.executeJavaScript(${JSON.stringify(`(() => { ${code} })()`)}, true) : undefined;`);
   const state = () => inside("bar", "return document.body.dataset.state;");
   const shot = async (name: string) => {
     if (!h.shots) return;
@@ -58,7 +58,7 @@ export function diveSteps(h: Harness): Step[] {
   return [
     ["Dive opens from the tray and asks who may look, before anything is sent", async () => {
       await h.tray("Open Dive");
-      await h.until("the bar is there", 30, async () => Boolean(await inside("bar", 'return !document.getElementById("choose").hidden;')));
+      await h.until("the bar is there", 30, async () => Boolean(await inside("bar", 'return document.getElementById("choose")?.hidden === false;')));
       await sleep(400);
       await shot("1-choose");
       h.expect(h.live.talks.length === 0, "it talked to the live model before the user chose");

@@ -94,10 +94,24 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node --import ./test/temp-sandbox.ts --test test/unit/start-and-end.test.ts
-      # The mouse, the keyboard and the controls of a real Windows, with a second program that plays the user.
-      - run: node scripts/dive-hands-check.ts
+      - run: npm run check:window
         if: ${{ !cancelled() }}
-      - run: npm run check:window -- --shots=dive-pictures
+
+  # IMPEX Dive (ADR-0393) by itself: first the mouse, the keyboard and the controls of a real Windows with a second program that
+  # plays the user, then the bar, the drawings and the hands together. Pictures of them are kept for a week.
+  dive:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/dive-hands-check.ts
+      - run: npm run check:window -- --only=Dive: --shots=dive-pictures
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

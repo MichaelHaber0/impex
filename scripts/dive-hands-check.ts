@@ -25,6 +25,7 @@ const form = powershell("form", `
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
+$first = New-Object Windows.Forms.Form; $first.ShowInTaskbar = $false; $first.Show(); $first.Close() # a program started hidden has its first window hidden too
 $f = New-Object Windows.Forms.Form; $f.Text = 'Hands check'; $f.StartPosition = 'Manual'; $f.Location = '120,80'; $f.Size = '520,420'; $f.TopMost = $true
 $name = New-Object Windows.Forms.TextBox; $name.AccessibleName = 'Your name'; $name.Location = '20,20'; $name.Size = '300,24'; $name.Multiline = $true; $name.Height = 60; $name.AcceptsReturn = $true
 $secret = New-Object Windows.Forms.TextBox; $secret.AccessibleName = 'Password'; $secret.UseSystemPasswordChar = $true; $secret.Location = '20,100'; $secret.Size = '300,24'
