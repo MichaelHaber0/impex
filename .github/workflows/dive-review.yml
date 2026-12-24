@@ -17,7 +17,11 @@ concurrency:
 jobs:
   truth:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
@@ -36,13 +40,13 @@ jobs:
         working-directory: under-test
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      - run: node review/dive/truth.ts
+      - run: node review/dive/truth.ts --shard=${{ matrix.part }}
         env:
           IMPEX_ROOT: under-test
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: truth-pictures
+          name: truth-pictures-${{ strategy.job-index }}
           path: truth-pictures
           if-no-files-found: ignore
           retention-days: 7
