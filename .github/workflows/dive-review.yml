@@ -1,0 +1,48 @@
+# Independent review of IMPEX Dive (PR 212): what it really presses, sends and types on a real Windows (review/dive/truth.ts).
+# Only on this review branch. No secrets, no model, no paid service; GitHub's computers are free for public repositories.
+name: dive-review
+
+on:
+  push:
+    branches: ["claude/project-thread-aoh1fx"]
+    paths: ["review/dive/**", ".github/workflows/dive-review.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dive-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  truth:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - id: ref
+        shell: bash
+        run: echo "ref=$(tr -d '[:space:]' < review/dive/ref.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.ref.outputs.ref }}
+          path: under-test
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: under-test
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: node review/dive/truth.ts
+        env:
+          IMPEX_ROOT: under-test
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: truth-pictures
+          path: truth-pictures
+          if-no-files-found: ignore
+          retention-days: 7
