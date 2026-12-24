@@ -41,10 +41,10 @@ const LEADS = new Set(["let", "write", "reach", "get", "follow"]);
 /** Of those, the ones that also take "VERB something to someone" ("email the invoice to books@x.com"). */
 const TAKES_OBJECT = new Set(["email", "mail", "text", "txt", "dm"]);
 
-const BOUNDARY = /^[.!?;:,()[\]"\n•*—–-]$/;
-const SENTENCE_END = /^[.!?\n]$/;
+export const BOUNDARY = /^[.!?;:,()[\]"\n•*—–-]$/;
+export const SENTENCE_END = /^[.!?\n]$/;
 const ADVERBS = new Set(["just", "now", "quickly", "immediately", "directly", "simply", "right", "away", "do"]);
-const STARTS = new Set(["and", "then", "or", "but", "so", "also", "plus", "next", "finally", "first", "afterwards", "please", "kindly", "ok", "okay", "yes", "sure", "alright", "fine", "ahead", "let's", "lets"]);
+const STARTS = new Set(["and", "then", "or", "but", "so", "also", "plus", "next", "finally", "first", "afterwards", "please", "kindly", "ok", "okay", "yes", "sure", "alright", "fine", "ahead", "let's", "lets", "hey", "hi", "hello", "yo", "impex"]);
 const MODALS = new Set(["can", "could", "would", "will", "should", "must", "may"]);
 /** Words before "to" that make the next word an instruction: "I want you to reply", "make sure to send", "time to post". */
 const WANTS = new Set(["you", "want", "wanted", "need", "needs", "needed", "like", "love", "have", "has", "got", "going", "able", "sure", "forget", "remember", "try", "time", "ok", "okay", "fine", "free", "allowed", "mean", "meant", "supposed", "wish", "prefer", "decided"]);
@@ -52,21 +52,21 @@ const QUESTION = new Set(["what", "how", "whether", "when", "who", "whom", "whic
 /** A sentence that starts with one of these asks something, with or without a question mark. */
 const ASKS = new Set(["what", "how", "whether", "who", "whom", "which", "where", "why"]);
 /** Michael as the one who wants it done ("I need to reply to Bob"), and words that may come before "need to"/"sure to". */
-const ME = new Set(["i", "we", "i'd", "we'd", "i'm", "we're"]);
+export const ME = new Set(["i", "we", "i'd", "we'd", "i'm", "we're"]);
 const LEAD_IN = new Set(["really", "still", "make", "be", "it's", "is", "don't", "dont", "do", "definitely"]);
 /** A sentence that starts like this sets a condition; the instruction may follow without a comma ("if he asks reply no"). */
 const CONDITION = new Set(["if", "when", "whenever", "once", "after", "before", "until", "unless"]);
-const SUBJECTS = new Set(["i", "we", "you", "he", "she", "they", "who"]);
+export const SUBJECTS = new Set(["i", "we", "you", "he", "she", "they", "who"]);
 const OBJECT_NEXT = new Set(["it", "them", "this", "that", "these", "those", "to", "him", "her", "back", "a", "an", "the", "all", "everyone", "yes", "no", "with"]);
 const NEGATION = new Set(["don't", "dont", "not", "never", "no", "cannot", "can't", "won't", "wont", "shouldn't", "mustn't", "didn't", "doesn't"]);
 /** The word after a send word that makes it a noun: "message from Rita", "the answer is", "share price". */
-const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
-const SELF = new Set(["me", "us", "myself", "ourselves"]);
+export const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
+export const SELF = new Set(["me", "us", "myself", "ourselves"]);
 /** "to my phone", "to my inbox": the things of his that a message to him goes to (E-131). */
 const MY_OWN = new Set(["phone", "cell", "mobile", "inbox", "email", "mail", "address", "account", "gmail", "outlook", "icloud", "own", "work", "personal"]);
 const PRONOUN = new Set(["him", "her", "them"]);
 /** Words that start a description of a person: "the sender", "my accountant". Not "your": a request he quotes says that. */
-const DETERMINER = new Set(["the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "each", "every", "all", "both", "any", "a", "an"]);
+export const DETERMINER = new Set(["the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "each", "every", "all", "both", "any", "a", "an"]);
 /** Words that name a person or a group by what they are, not by name. */
 const PERSON = new Set([
   "sender", "client", "customer", "supplier", "vendor", "team", "boss", "manager", "accountant", "bookkeeper", "landlord", "tenant",
@@ -94,7 +94,7 @@ const ADDRESS = new RegExp(`^${AT}$`);
 const TOKEN = new RegExp(`${AT}|[a-z0-9]+(?:'[a-z]+)?|\\n|[.!?;:,()[\\]"•*—–+-]`, "g");
 
 /** His words as tokens, without what he quotes: text in double quotes, and what an email or page "says:". */
-function tokens(text: string): string[] {
+export function tokens(text: string): string[] {
   const t = text.toLowerCase()
     .replace(/[‘’ʼ]/g, "'")
     .replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, " , ")
@@ -107,10 +107,10 @@ function tokens(text: string): string[] {
 
 const person = (w: string | undefined) => Boolean(w && (PERSON.has(w) || PERSON.has(w.replace(/s$/, "")) || PERSON.has(w.replace(/es$/, ""))));
 /** A plain word that continues a noun: "the client list", "her tone". */
-const noun = (w: string | undefined) => Boolean(w && /^[a-z]+$/.test(w) && !NOT_A_NAME.has(w) && !person(w));
+export const noun = (w: string | undefined) => Boolean(w && /^[a-z]+$/.test(w) && !NOT_A_NAME.has(w) && !person(w));
 
 /** How far a sentence or clause is read around a word: a request is short, and the cost stays linear in his text. */
-const REACH = 60;
+export const REACH = 60;
 
 /** The sentence around `i`: its first token, and whether it ends with a question mark. */
 function sentence(ws: string[], i: number): { start: number; question: boolean } {
@@ -122,7 +122,7 @@ function sentence(ws: string[], i: number): { start: number; question: boolean }
 }
 
 /** Is the word at `i` a request: placed where an instruction starts, not negated, not a question? */
-function requested(ws: string[], i: number): boolean {
+export function requested(ws: string[], i: number): boolean {
   // A negation anywhere in the clause: "don't reply", "I don't want you to tell her anything" (not "don't forget to").
   for (let j = i - 1; j >= 0 && j >= i - REACH; j--) {
     const w = ws[j]!;
@@ -235,93 +235,6 @@ export const ACTION_NOUN_NEXT: ReadonlySet<string> = new Set([...NOUN_NEXT].filt
 
 /** Does he ask, in his own words, for something to be sent, replied, forwarded, posted or shared (to anyone)? */
 export const askedToSend = (text: string): boolean => askedFor(text, SEND_VERBS);
-
-/** Handing a file to a website. "send" too, unless he says to whom: to himself or to an address is a message. */
-const UPLOADS: ReadonlySet<string> = new Set(["upload", "attach", "submit", "send"]);
-/** These ask for it only together with the name of a file: "put my taxes.pdf in the form", not "put the total in the summary". */
-const GIVES: ReadonlySet<string> = new Set(["put", "add", "drop", "insert", "include", "give", "provide", "share", "post", "publish", "apply", "fill", "load", "deliver", "turn", "hand"]);
-const UPLOAD_NOUN_NEXT: ReadonlySet<string> = new Set([...NOUN_NEXT, ...SELF]);
-/** After these stands where it goes or what else he wants, no longer what is uploaded. */
-const AFTER_OBJECT = new Set(["to", "on", "onto", "in", "into", "at", "via", "through", "with", "for", "from", "so", "because", "and", "or", "then", "but"]);
-const LIST_ENDS = new Set(["then", "but", "not", "except", "without", "never"]);
-/** Endings of files people hand in. Not .md, .zip, .mov or .ai, which are endings of web addresses too. */
-const FILE_NAME = /^(.*[\p{L}\p{N}].*\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|rtf|od[tsp]|png|jpe?g|gif|webp|heic|svg|bmp|tiff?|mp[34]|m4a|wav|avi|mkv|json|xml|html?|ics|vcf|epub|psd|stl))([^\p{L}\p{N}]{0,6})$/isu;
-/** The words of a file's name, without its folder and ending: "C:\\Docs\\Haber Resume.PDF" gives haber, resume. */
-const nameWords = (file: string): string[] => file.normalize("NFC").toLowerCase().split(/[\\/]/).at(-1)!.replace(/\.[a-z0-9]{1,5}$/, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-/** A path taken apart: "C:\\Users\\M\\Scans" and "~/Users/m/./scans/x/.." both give users, m, scans. */
-function pathParts(file: string): string[] {
-  const out: string[] = [];
-  for (const p of file.normalize("NFC").toLowerCase().split(/[\\/]+/)) if (p === "..") out.pop(); else if (p && !/^(?:\.|~|[a-z]:)$/.test(p)) out.push(p);
-  return out;
-}
-/** A folder he names by its path. Not an address ("jobs.test/apply", "https://…") and not a date. */
-const isPlace = (w: string) => /[\\/]/.test(w) && !/:\/\//.test(w) && !/^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+\//u.test(w) && pathParts(w).some((p) => /\p{L}/u.test(p));
-const FOLDER_WORD = /^(?:folders?|director(?:y|ies)|path)$/;
-
-/**
- * Does he ask, in his own words, for this file to be handed to a website (E-1754)? "other": he named the files or the folder he wants there, and it
- * is none of them. A name is matched by its words: "upload my resume.pdf" also means "Haber Resume 2026.pdf". `whole`: it is a folder, that goes
- * with everything in it; then he must have named that folder.
- */
-export function askedToUpload(text: string, file: string, whole = false): "yes" | "no" | "other" {
-  // `tokens` would read "resume.pdf" as the end of a sentence: every file name becomes one word, "the file0x", and every path of a folder too.
-  const names: string[] = [];
-  const word = (kind: "file" | "place", name: string) => ` the ${kind}${names.push(name) - 1}x `;
-  const his = text.replace(/["“«]([^"“”«»\n]{1,200})["”»]/g, (all, quoted: string) => (FILE_NAME.test(quoted) ? word("file", quoted) : isPlace(quoted) ? word("place", quoted) : all))
-    .replace(/[^\s,;()<>|"*?]+/g, (w) => {
-      if (w.length > 300) return w;
-      const m = FILE_NAME.exec(w), [, place, end] = /^(.*?)([.!':]*)$/s.exec(w)!;
-      return m ? word("file", m[1]!) + m[2]! : isPlace(place!) ? word("place", place!) + end! : w;
-    });
-  const ws = tokens(his), of = (kind: "file" | "place", w: string | undefined) => { const n = new RegExp(`^${kind}(\\d+)x$`).exec(w ?? "")?.[1]; return n === undefined ? undefined : names[Number(n)]; };
-  const named = (w: string | undefined) => of("file", w);
-  const object = (w: string | undefined) => w !== undefined && (DETERMINER.has(w) || w === "it" || w === "them");
-  const wanted: string[] = [], places: string[][] = [];
-  let anyFile = false, namedBefore = false, sendsAway: boolean | undefined;
-  ws.forEach((w, i) => {
-    let from = i + 1, uploads = UPLOADS.has(w);
-    // "turn in my essay", "hand it in"; not "turn in early", "turn the page in the reader".
-    if (w === "turn" || w === "hand") {
-      const at = ws[from] === "in" ? from : object(ws[from]) ? [from + 1, from + 2].find((k) => ws[k] === "in" && !DETERMINER.has(ws[k + 1] ?? "")) : undefined;
-      if (at !== undefined && object(ws[at === from ? at + 1 : from])) { uploads = true; if (at === from) from++; }
-    }
-    if (!uploads && !GIVES.has(w) || !sendWordAsked(ws, i, UPLOAD_NOUN_NEXT)) return;
-    if (w === "send" && !(sendsAway ??= sendRequestRecipients(his, { self: true }) === undefined)) return;
-    const list: string[] = [];
-    for (let k = from; k < ws.length && k < from + REACH && !SENTENCE_END.test(ws[k]!) && !LIST_ENDS.has(ws[k]!); k++) {
-      const name = named(ws[k]);
-      if (ws[k] === "with" && named(ws[DETERMINER.has(ws[k + 1] ?? "") ? k + 2 : k + 1])) continue; // "submit the form with resume.pdf"
-      // No file among what he wants uploaded ("upload my photo, and read notes.txt"): then any file may be the one he means.
-      if (!list.length && !name && (uploads ? AFTER_OBJECT.has(ws[k]!) || BOUNDARY.test(ws[k]!) : ws[k] === "and" || ws[k] === "or" || k > from + 12)) break;
-      let before = k - 1;
-      while (before > i && DETERMINER.has(ws[before]!)) before--;
-      if (name && !["to", "in", "into", "on", "onto", "at"].includes(ws[before]!)) list.push(name); // "add the total to summary.xlsx": where it goes
-    }
-    // The folder they come from: "upload the photos in Documents/photos", not "to the folder jobs/2026" and not "put the total in Documents/sums".
-    for (let k = from, to = !uploads; k < ws.length && k < from + REACH && !SENTENCE_END.test(ws[k]!) && !LIST_ENDS.has(ws[k]!); k++) {
-      if (/^(?:in|on)?to$/.test(ws[k]!)) to = true;
-      const place = of("place", ws[k]);
-      if (place === undefined) continue;
-      let before = k - 1;
-      while (before >= from && (DETERMINER.has(ws[before]!) || FOLDER_WORD.test(ws[before]!))) before--;
-      if (ws[before] === "from" || (!to && (before < from || /^(?:in|inside|under|within|of)$/.test(ws[before]!)))) places.push(pathParts(place));
-    }
-    // "Attach resume.pdf to the form and send it": what he named before.
-    if (uploads && !list.length) if (/^(?:it|them|this|that|these|those)$/.test(ws[from] ?? "") && !noun(ws[from + 1])) namedBefore = true; else anyFile = true;
-    wanted.push(...list);
-  });
-  const at = pathParts(file), folders = whole ? at : at.slice(0, -1);
-  if (places.some((place) => folders.some((_, s) => place.every((p, n) => folders[s + n] === p)))) return "yes";
-  const some = wanted.length + places.length > 0;
-  if (whole) {
-    if (!some && !anyFile && !namedBefore) return "no";
-    const said = new Set(text.normalize("NFC").toLowerCase().split(/[^\p{L}\p{N}]+/u)), name = nameWords(file);
-    return [...said].some((w) => FOLDER_WORD.test(w)) && name.length && name.every((w) => said.has(w) || said.has(`${w}s`) || said.has(w.replace(/s$/, ""))) ? "yes" : "other";
-  }
-  if ((anyFile && !places.length) || (namedBefore && !some)) return "yes";
-  const has = new Set(nameWords(file));
-  return !some ? "no" : wanted.some((name) => { const all = nameWords(name); return all.length > 0 && all.every((x) => has.has(x)); }) ? "yes" : "other";
-}
 
 /** Send words that take "VERB something to someone" or "VERB someone something" ("forward it to books@x.com"). */
 const SENDS_TO = new Set(["send", "forward", "share", "submit", "message"]);
@@ -446,7 +359,7 @@ export function sendWordNames(text: string, o: Reading = {}): Addressee[] | unde
   return unique(out);
 }
 
-const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean => {
+export const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean => {
   const w = ws[i]!;
   return !nounNext.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i);
 };
