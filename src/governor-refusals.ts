@@ -21,7 +21,7 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
 ];
 
-const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|vault(\.sealed)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
+const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
 const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers)/i;
 const DESTROYS = /\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s|\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard|\bdrop\s+(table|database)\b/i;
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;

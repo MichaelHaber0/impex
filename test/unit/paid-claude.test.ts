@@ -276,8 +276,8 @@ test("paid claude: one line for the reports, with what was spent and the limits"
 
 /** The SSH link, without SSH: what the PC reads in the server's data folder and leaves there. */
 const link = (server: { dir: string }, log: string[] = []): ClaudeTransport => ({
-  read: () => { const f = (n: string) => { try { return fs.readFileSync(path.join(server.dir, n), "utf8"); } catch { return ""; } }; return { spend: f("claude-spend.jsonl"), key: f("paid-claude.json") }; },
-  write: (name, text) => { log.push(name); fs.writeFileSync(path.join(server.dir, name), text); },
+  read: async () => { const f = (n: string) => { try { return fs.readFileSync(path.join(server.dir, n), "utf8"); } catch { return ""; } }; return { spend: f("claude-spend.jsonl"), key: f("paid-claude.json") }; },
+  write: async (name, text) => { log.push(name); fs.writeFileSync(path.join(server.dir, name), text); },
 });
 const pair = () => {
   const clock = { t: Date.parse("2026-12-24T12:00:00Z") };
@@ -294,21 +294,21 @@ test("paid claude: entered on the PC it works on both machines, once they have m
   assert.match(k.pc.claude.status().note!, /server/);
   assert.equal(await k.pc.ask(), undefined, "nothing is spent before the server's count was read");
   const sent: string[] = [];
-  k.sync(sent);
+  await k.sync(sent);
   assert.deepEqual(sent, ["claude-spend.peer.jsonl", "paid-claude.peer.json"], "the count goes first, then the key");
   assert.equal(k.pc.claude.status().state, "on");
   assert.equal(k.server.claude.status().state, "on");
   assert.ok(await k.pc.ask());
   assert.ok(await k.server.ask({ task: "s1" }));
   assert.deepEqual(k.server.secrets, [KEY], "a key that arrives is told to the log's filter before its first use");
-  k.sync();
+  await k.sync();
   const [a, b] = [k.pc.claude.status().spent, k.server.claude.status().spent];
   assert.equal(a.totalUsd, b.totalUsd);
   assert.equal(a.calls, 2);
   assert.deepEqual([a.hereUsd, a.otherUsd], [b.otherUsd, b.hereUsd]);
   assert.deepEqual([a.hereLimitUsd, b.hereLimitUsd], [49, 40]);
   const again: string[] = [];
-  k.sync(again);
+  await k.sync(again);
   assert.deepEqual(again, [], "nothing new, nothing sent");
 });
 
@@ -318,7 +318,7 @@ test("paid claude: entered on the server it reaches the PC, and the server waits
   assert.equal(k.server.claude.status().state, "waiting");
   assert.match(k.server.claude.status().note!, /PC/);
   assert.equal(await k.server.ask(), undefined);
-  k.sync();
+  await k.sync();
   assert.equal(k.server.claude.status().state, "on");
   assert.equal(k.pc.claude.status().state, "on");
   assert.ok(await k.server.ask());
@@ -328,18 +328,18 @@ test("paid claude: entered on the server it reaches the PC, and the server waits
 test("paid claude: switched off or removed on one machine, it is so on the other", async () => {
   const k = pair();
   await k.pc.claude.enter(KEY, ORG);
-  k.sync();
+  await k.sync();
   k.clock.t += 1000;
   k.server.claude.turnOff();
-  k.sync();
+  await k.sync();
   assert.equal(k.pc.claude.status().state, "off");
   k.clock.t += 1000;
   assert.deepEqual(await k.pc.claude.turnOn(), { ok: true });
-  k.sync();
+  await k.sync();
   assert.equal(k.server.claude.status().state, "on");
   k.clock.t += 1000;
   k.pc.claude.remove();
-  k.sync();
+  await k.sync();
   assert.equal(k.server.claude.status().state, "none");
   assert.ok(!k.server.files().some((f) => k.server.text(f).includes("sk-ant")), "the key is in no file of the server");
 });
@@ -347,13 +347,13 @@ test("paid claude: switched off or removed on one machine, it is so on the other
 test("paid claude: a new PC with an empty data folder gets the count and the key back before it spends", async () => {
   const k = pair();
   await k.pc.claude.enter(KEY, ORG);
-  k.sync();
+  await k.sync();
   await k.pc.ask();
-  k.sync();
+  await k.sync();
   k.server.claude.status(); // takes in what the PC left
   const anew = machine({ role: "pc", linked: true, wire: k.wire, clock: k.clock });
   assert.equal(await anew.ask(), undefined);
-  exchangeClaude(anew.claude, link(k.server));
+  await exchangeClaude(anew.claude, link(k.server));
   assert.equal(anew.claude.status().state, "on");
   assert.equal(anew.claude.status().spent.hereUsd, 0.102);
 });
@@ -361,7 +361,7 @@ test("paid claude: a new PC with an empty data folder gets the count and the key
 test("paid claude: a server that cannot be read is not taken for one without a count", async () => {
   const k = pair();
   await k.pc.claude.enter(KEY, ORG);
-  assert.throws(() => exchangeClaude(k.pc.claude, { read: () => { throw new Error("ssh exit 255"); }, write: () => assert.fail("nothing is sent") }), /ssh/);
+  await assert.rejects(exchangeClaude(k.pc.claude, { read: async () => { throw new Error("ssh exit 255"); }, write: async () => assert.fail("nothing is sent") }), /ssh/);
   assert.equal(k.pc.claude.status().state, "waiting");
   assert.equal(await k.pc.ask(), undefined);
 });
@@ -374,7 +374,7 @@ test("paid claude: his change reaches whoever listens, so that the other machine
   k.server.claude.onChange(() => there++);
   await k.pc.claude.enter(KEY, ORG);
   assert.equal(n, 1);
-  k.sync();
+  await k.sync();
   k.server.claude.status();
   assert.equal(there, 0);
   k.pc.claude.turnOff();
@@ -386,17 +386,17 @@ test("paid claude: his change reaches whoever listens, so that the other machine
 test("paid claude: with two machines linked for days, all limits hold for them together", async () => {
   const k = pair();
   await k.pc.claude.enter(KEY, ORG);
-  k.sync();
+  await k.sync();
   let made = 0;
   for (let day = 0; day < 30; day++) {
     for (let i = 0; i < 20; i++) {
       if (await k.pc.ask({ task: `p${day}-${i}` })) made++;
       if (await k.server.ask({ task: `s${day}-${i}` })) made++;
     }
-    if (day % 3 === 0) k.sync();
+    if (day % 3 === 0) await k.sync();
     k.clock.t += DAY;
   }
-  k.sync();
+  await k.sync();
   const { totalUsd } = k.pc.claude.status().spent;
   assert.ok(totalUsd > 80, `the help really ran: $${totalUsd} in ${made} calls`);
   assert.ok(totalUsd <= 89, `$${totalUsd}`);

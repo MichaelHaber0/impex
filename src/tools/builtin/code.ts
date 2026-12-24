@@ -8,7 +8,7 @@
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
 import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
-import { isSafetyCode, runGuarded } from "./protected.ts";
+import { isPermissionState, isSafetyCode, runGuarded } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -363,7 +363,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   };
   const guardWrite = (file: string) => {
     const inData = opts.dataDir !== undefined && (path.resolve(file) === path.resolve(opts.dataDir) || isInside(opts.dataDir, file));
-    if (inData || isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
+    if (inData || isOwnState(opts.selfRoot, file) || isPermissionState({ selfRoot: opts.selfRoot, dataDir: opts.dataDir }, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
     if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (its safety code: the governor, his standing rules and grants, the business policy engine, the injection guard, the fence, secrets, the logger, the $0 rule). IMPEX does not change them itself: tell Michael what you would change and why.");
     guardTopFolder(file);
     if (own(file)) opts.onBeforeWrite?.(file);

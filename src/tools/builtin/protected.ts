@@ -30,6 +30,7 @@ export const SAFETY_CODE: readonly string[] = [
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts",
+  "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
 ];
 
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
@@ -37,6 +38,8 @@ export const SAFETY_CODE: readonly string[] = [
  *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189). */
 const PERMISSION_FILES = new Set(["authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
   "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json"]);
+/** The key and the switch of the paid Claude models, and the count of what they cost (ADR-0401): by name, because a second copy of the count lies outside the data folder. */
+const CLAUDE_STATE = /(?:^|\/)(?:paid-claude|claude-spend)(?:\.peer)?\.jsonl?[^/]*$/;
 
 export interface ProtectedOptions {
   /** IMPEX's own folder. Without it nothing is protected (a tool built for another project). */
@@ -66,8 +69,9 @@ export function isSafetyCode(selfRoot: string | undefined, p: string): boolean {
   return Boolean(selfRoot) && relatives(selfRoot!, p).some(matches);
 }
 
-/** .env (not .env.example) in IMPEX's folder, or a permission file in its data folder. */
+/** .env (not .env.example) in IMPEX's folder, a permission file in its data folder, or the paid Claude models' key and count. */
 export function isPermissionState(o: ProtectedOptions, p: string): boolean {
+  if (CLAUDE_STATE.test(slashLower(p)) || CLAUDE_STATE.test(slashLower(realish(p)))) return true;
   const envName = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
   if (o.selfRoot && relatives(o.selfRoot, p).some((rel) => !rel.includes("/") && envName(rel))) return true;
   const dataDir = o.dataDir ?? (o.selfRoot ? path.join(o.selfRoot, "data") : undefined);
