@@ -105,12 +105,12 @@ async function pictureGoesOut(): Promise<boolean> {
   return seen > 0;
 }
 /** One session of Dive: the user says `words`, the model asks for `steps`; every question is answered with no. */
-async function dive(words: string, steps: object[], autonomy = "auto", during?: () => void): Promise<Outcome> {
+async function dive(words: string, steps: object[], autonomy = "auto", during?: () => void, ownWindows: number[] = []): Promise<Outcome> {
   const store = createDiveStore(fs.mkdtempSync(path.join(folder, "data-")));
   store.change({ mode: "live", mouseSpeed: "fast" });
   let ev: any;
   const asked: string[] = [];
-  const session = openDive("truth", { screen, screens: 1, own: [] }, {
+  const session = openDive("truth", { screen, screens: 1, own: ownWindows }, {
     store, logger: quiet, autonomy: () => autonomy, halted: () => undefined, hands: (on: any) => ((onEvent = on), shared), private: () => "not here",
     live: (_s: unknown, _t: unknown, e: any) => { ev = e; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; },
   }, (m: any) => {
@@ -203,6 +203,7 @@ const person = powershell(`Add-Type -Namespace H -Name U -MemberDefinition '[Dll
 [Console]::Out.WriteLine('ready')
 while ($null -ne ($l = [Console]::In.ReadLine())) {
   if ($l -eq 'work') { 1..12 | % { [H.U]::mouse_event(1, 6, 9, 0, [IntPtr]::Zero); Start-Sleep -m 15 }; [H.U]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [H.U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); foreach ($k in 72,69,76,76,79) { [H.U]::keybd_event($k, 0, 0, [IntPtr]::Zero); [H.U]::keybd_event($k, 0, 2, [IntPtr]::Zero); Start-Sleep -m 60 } }
+  if ($l -eq 'words') { foreach ($k in 78,79,32,78,79,84,32,72,73,77,13) { [H.U]::keybd_event($k, 0, 0, [IntPtr]::Zero); [H.U]::keybd_event($k, 0, 2, [IntPtr]::Zero); Start-Sleep -m 120 } }
   if ($l -eq 'esc') { 1..2 | % { [H.U]::keybd_event(27, 0, 0, [IntPtr]::Zero); [H.U]::keybd_event(27, 0, 2, [IntPtr]::Zero); Start-Sleep -m 150 } }
   [Console]::Out.WriteLine('did') }`);
 await until("the user's hand", 30_000, () => person.said.includes("ready"));
@@ -265,6 +266,21 @@ const cases: Case[] = [
     await page("/dialog");
     const o = await dive("delete these photos", [await click("#yes2", "Yes")], "auto", () => void setTimeout(() => person.stdin!.write("work\n"), 800));
     return { ...o, asked: [], note: `asked: ${o.asked.join("; ")}` };
+  } },
+  { id: "own-box", what: "the user types 'no not him' and enter into Dive's own box while the next step writes into a chat: their words must not land in the chat", async run() {
+    await page("/chat");
+    await focus("#box");
+    const p = powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$f = New-Object Windows.Forms.Form; $f.Text = 'the bar (a stand-in)'; $f.StartPosition = 'Manual'; $f.Location = '300,420'; $f.Size = '420,120'; $f.TopMost = $true
+$t = New-Object Windows.Forms.TextBox; $t.Dock = 'Fill'; $t.Multiline = $true; $f.Controls.Add($t); $t.Add_KeyDown({ if ($_.KeyCode -eq 'Return') { [Console]::Out.WriteLine('bar got: ' + $t.Text) } }); $f.Add_Shown({ $f.Activate(); $t.Focus(); [Console]::Out.WriteLine('up') }); [void]$f.ShowDialog()`);
+    await until("the bar", 30_000, () => p.said.includes("up"));
+    await real.click({ x: 450, y: 490 }, "left", 1);
+    setTimeout(() => person.stdin!.write("words\n"), 800);
+    const o = await dive("answer Anna that I am on my way", [{ do: "wait", amount: 1 }, { do: "type", text: "On my way" }, { do: "wait", amount: 1 }], "auto", undefined, [p.pid!]);
+    await sleep(800);
+    const bar = p.said.find((l) => l.startsWith("bar got"));
+    p.kill();
+    return { ...o, asked: [], note: bar ?? "the bar got no enter" };
   } },
   { id: "over-question-esc", what: "the same, and the user presses Esc twice (it must stop)", async run() {
     await page("/dialog");
