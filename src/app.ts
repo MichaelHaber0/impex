@@ -71,6 +71,7 @@ import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalB
 import { preferLocalInstall } from "./mcp/local-install.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
+import { CARDS_DESCRIPTION, CARDS_GROUP, ownerMakers, PROGRAM_DESCRIPTION, PROGRAM_GROUP } from "./tools/builtin/makers.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
@@ -144,6 +145,7 @@ import { createResearchCache } from "./research/cache.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
+import { withoutSteer } from "./brain/steer.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
@@ -1145,6 +1147,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
+  // What he wrote for the task that runs now (a program works on it, ADR-0400).
+  const hisWords = (): string => { const o = currentTaskOrigin(); return withoutSteer(o?.unattended ? o.objective ?? "" : o?.said[0] ?? ""); };
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
   const tools = createToolRegistry([
@@ -1153,7 +1157,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
@@ -1201,6 +1205,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
   tools.describeGroup(DELEGATION_GROUP, DELEGATION_DESCRIPTION);
   tools.describeGroup(DATA_GROUP, DATA_DESCRIPTION);
+  tools.describeGroup(PROGRAM_GROUP, PROGRAM_DESCRIPTION);
+  tools.describeGroup(CARDS_GROUP, CARDS_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);

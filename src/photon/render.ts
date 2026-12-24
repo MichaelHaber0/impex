@@ -18,6 +18,7 @@ export function toPlainText(input: string): string {
     .replace(/<a\s[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gi, (_m, href: string, label: string) => label && label !== href ? `${label}: ${keep(href)}` : keep(href))
     .replace(new RegExp(`</?(?:${TAGS})(?:\\s[^<>]*)?/?>`, "gi"), "")
     .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_m, alt: string, url: string) => alt ? `${alt}: ${keep(url)}` : keep(url))
+    .replace(/\[([^\]]+)\]\(\/v1\/artifacts\/[\w-]+\)/g, "$1") // the file itself comes right after the answer
     .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_m, label: string, url: string) => label === url ? keep(url) : `${label}: ${keep(url)}`)
     .replace(/\bhttps?:\/\/[^\s<>\u0000]+[^\s<>\u0000.,;:!?)]/gi, (url) => keep(url))
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'")

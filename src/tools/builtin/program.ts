@@ -11,7 +11,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { zoneOffsetMin } from "../../shared/local-time.ts";
-import type { Tool } from "../registry.ts";
+import { NotAttempted } from "../outcome.ts";
+import type { Tool, ToolOutput } from "../registry.ts";
 import type { BoxJob, BoxResult } from "./program-box.ts";
 
 const MB = 1024 * 1024;
@@ -98,19 +99,27 @@ function checked(r: Partial<BoxResult>, out: number): BoxResult {
 
 const input = z.object({ code: z.string().min(1).max(PROGRAM_LIMITS.code).describe("Plain JavaScript, also when another language was asked for. No import, require, fetch or timers.") }).strict();
 
-export function programTool(o: { message?: () => string; zone?: () => string | undefined; /** False: this computer has no room for a run now. */ room?: () => boolean; /** Hands a file over and says so. */ save?: (name: string, text: string) => string; bytes?: number; out?: number; group?: string }): Tool<z.infer<typeof input>> {
+/** What the user is told about a file that was handed over, and on Michael's line the file as his artifact. */
+type Saved = string | { text: string; artifact: { name: string; path: string } };
+
+export function programTool(o: { message?: () => string; zone?: () => string | undefined; /** False: this computer has no room for a run now. */ room?: () => boolean; /** Hands a file over and says so. */ save?: (name: string, text: string, tainted: boolean) => Saved; bytes?: number; out?: number; group?: string }): Tool<z.infer<typeof input>> {
   return {
     name: "run_program",
     description: "Write and run a small program at once, for whatever needs exact work: a puzzle, a simulation, statistics, random picks and passwords, sorting, counting letters or words, dates, converting or checking data. "
       + `print(...) shows a result${o.message ? ", `message` holds the user's own message" : ""}${o.save ? ", saveFile(name, text) gives the user a file" : ""}. It has ${PROGRAM_LIMITS.ms / 1000} seconds and no network, files or modules.`,
-    risk: "reversible", contained: true, repeatSafe: true, timeoutMs: 60_000, ...(o.group ? { group: o.group } : {}), input,
-    async run({ code }, ctx) {
+    // Nothing leaves the box but what it shows and the files it hands over.
+    risk: "reversible", riskFor: ({ code }) => (code.includes("saveFile") ? "reversible" : "read_only"), contained: true, repeatSafe: true, timeoutMs: 60_000, ...(o.group ? { group: o.group } : {}), input,
+    async run({ code }, ctx): Promise<string | ToolOutput> {
       if (o.room && !o.room()) throw new Error("There is no room for a program on this server right now. Try again in a minute, or work it out without one and say that it was not run.");
       const zone = o.zone?.(), r = await runProgram(code, { signal: ctx.signal, ...(o.message ? { message: o.message() } : {}), ...(zone ? { zone } : {}), ...(o.out ? { out: o.out } : {}), ...(o.bytes ? { bytes: o.bytes } : {}) });
       const printed = [...(r.out ? [`Printed:\n${r.out}`] : []), ...(r.value !== undefined ? [`Result: ${r.value}`] : []), ...(r.cut ? ["(More than fits was printed; the rest is cut. Print less, or use saveFile.)"] : [])];
-      if (r.error !== undefined) throw new Error([`The program stopped: ${r.error}`, ...printed].join("\n"));
-      const saved = o.save ? r.files.map((f) => o.save!(f.name, f.text)) : [];
-      return [...printed, ...saved].join("\n") || "The program ran and showed nothing. Print what the user should know.";
+      // Its words may say anything ("timed out"): a program that stopped did nothing, whatever they are.
+      if (r.error !== undefined) throw new NotAttempted([`The program stopped: ${r.error}`, ...printed].join("\n"));
+      const saved = o.save ? r.files.map((f) => o.save!(f.name, f.text, ctx.tainted === true)) : [];
+      // The files first: the record of a task keeps only the beginning of an answer.
+      const text = [...saved.map((s) => (typeof s === "string" ? s : s.text)), ...printed].join("\n") || "The program ran and showed nothing. Print what the user should know.";
+      const artifacts = saved.flatMap((s) => (typeof s === "string" ? [] : [s.artifact]));
+      return artifacts.length ? { text, artifact: artifacts[0]!, artifacts } : text;
     },
   };
 }

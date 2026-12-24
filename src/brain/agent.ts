@@ -1606,7 +1606,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (step.ok && !priorAttempt) okSteps += 1;
         if (step.ok && !priorAttempt && callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input)) okChanges += 1;
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) });
-        if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
+        if (step.ok) for (const a of result.artifacts ?? (result.artifact ? [result.artifact] : [])) artifacts.set(a.path, a.name);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
         if (ran && !priorAttempt && valid.ok) {

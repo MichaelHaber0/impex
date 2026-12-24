@@ -8,7 +8,7 @@ import type { Tool } from "../tools/registry.ts";
 import { STRESS_TOOL } from "./stress.ts";
 
 export const MODELS_GROUP = "models";
-export const MODELS_DESCRIPTION = "your own AI models: stress test, rotation, limits and use, refreshing the lists, finding more free ones";
+export const MODELS_DESCRIPTION = "your own AI models: stress test, rotation, limits and use, finding more free ones";
 export const MODELS_GRANTED = ["refresh_models", STRESS_TOOL];
 
 export interface ModelToolsOptions {

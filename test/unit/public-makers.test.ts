@@ -119,7 +119,7 @@ test("on the public number a program runs on the user's own list and file, and h
   const p = platform(t, (_, n) => n === 1 ? { tools: [["run_program", { code: "const l = [...new Set(message.split(/\\n/).slice(1).map((x) => x.trim()).filter(Boolean))].sort(); saveFile('guests.csv', l.join('\\n')); print(l.length + ' names');" }]] } : { text: "Two of them were there twice." });
   const r = await p.say("remove the duplicates and sort this list:\nDana\nSam\nDana\nAvi", { attachments: [{ kind: "file", mime: "text/plain", name: "more.txt", bytes: Buffer.from("Zoe\nSam") }] });
   assert.ok(names(p.asked[0]).includes("run_program"));
-  assert.match(p.asked[1]!.messages.at(-1)!.text, /^Printed:\n4 names\nMade guests\.csv/);
+  assert.match(p.asked[1]!.messages.at(-1)!.text, /^Made guests\.csv [^\n]+\nPrinted:\n4 names$/);
   assert.deepEqual(r.files?.map((f) => [f.name, f.mime, f.bytes.toString()]), [["guests.csv", "text/csv", "Avi\nDana\nSam\nZoe"]]);
 });
 

@@ -37,7 +37,7 @@ const TOOL_SCOPE: Array<[Scope, RegExp]> = [
   ["deploy", /(?:^|_)(?:deploy|release|ship)(?:_|$)|^vercel_|^netlify_/],
   ["install_dependencies", /^install_|(?:^|_)(?:npm|pip|apt)_install|^add_dependenc/],
   ["access_accounts", /^connect_|^connection_|(?:^|_)(?:login|sign_?in|oauth)(?:_|$)/],
-  ["create_artifacts", /^(?:create_artifact|write_document|generate_image|qr_code|data_table)$/],
+  ["create_artifacts", /^(?:create_artifact|write_document|generate_image|qr_code|data_table|make_event|make_contact)$/],
   ["edit_files", /^(?:write_file|edit_code|write_code|edit_file|apply_patch)$/],
   ["run_code", /^(?:run_command|shell|run_checks|run_tool|process_start)$/],
 ];

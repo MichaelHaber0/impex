@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { boxProcess, programTool, runProgram } from "../../src/tools/builtin/program.ts";
+import { NotAttempted } from "../../src/tools/outcome.ts";
 import type { ToolContext } from "../../src/tools/registry.ts";
 
 const SUDOKU = "530070000600195000098000060800060003400803001700020006060000280000419005000080079";
@@ -140,10 +141,11 @@ test("the tool: result in words, files handed on, no room on the server, an engi
   const saved: string[] = [], ctx = { signal: new AbortController().signal, now: Date.now } as unknown as ToolContext;
   const tool = programTool({ message: () => "b\na\nb", save: (name, text) => { saved.push(`${name}: ${text}`); return `Made ${name}.`; } });
   assert.equal(tool.contained, true);
-  assert.equal(await tool.run({ code: "const l = [...new Set(message.split('\\n'))].sort(); saveFile('list.txt', l.join(' ')); print(l.length); l" }, ctx), 'Printed:\n2\nResult: ["a","b"]\nMade list.txt.');
+  assert.deepEqual([tool.riskFor!({ code: "print(1)" }), tool.riskFor!({ code: "saveFile('a.txt', '1')" })], ["read_only", "reversible"], "a program that only shows something changes nothing");
+  assert.equal(await tool.run({ code: "const l = [...new Set(message.split('\\n'))].sort(); saveFile('list.txt', l.join(' ')); print(l.length); l" }, ctx), 'Made list.txt.\nPrinted:\n2\nResult: ["a","b"]');
   assert.deepEqual(saved, ["list.txt: a b"]);
   assert.equal(await tool.run({ code: "let x = 1;" }, ctx), "The program ran and showed nothing. Print what the user should know.");
-  await assert.rejects(async () => tool.run({ code: "nope()" }, ctx), /^Error: The program stopped: ReferenceError: .*nope/);
+  await assert.rejects(async () => tool.run({ code: "nope()" }, ctx), (e: Error) => e instanceof NotAttempted && /^The program stopped: ReferenceError: .*nope/.test(e.message));
   await assert.rejects(async () => programTool({ room: () => false }).run({ code: "1" }, ctx), /Try again in a minute/);
   await assert.rejects(async () => runProgram("1", { engine: "no-such-engine" }), /not installed/);
 });
