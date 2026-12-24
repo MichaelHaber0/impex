@@ -185,3 +185,13 @@ test("app: which computer it is decides its share; with another one linked it wa
   assert.deepEqual(await see({ IMPEX_PUBLIC_URL: "https://impex.example", IMPEX_PC_TOKEN: "made-up-token-0123456789" }), ["waiting", 40, []], "the server, with his PC; it can write in its data folder only");
   assert.deepEqual(await see({ IMPEX_PUBLIC_URL: "https://impex.example" }), ["on", 40, []], "a server on its own");
 });
+
+test("app: what one task may cost is his own limit for a task, for each of the two models", async () => {
+  const k = setup([], { env: { IMPEX_TASK_BUDGET_USD: "0.2" }, claude: { text: "Sonnet's answer.", usage: { output_tokens: 15_000 } } }); // $0.152
+  await k.enter();
+  assert.equal(k.app.claude.status().spent.taskLimitUsd, 0.2);
+  const s = k.app.orchestrator.createSession();
+  await k.app.orchestrator.handle(s, ASKED);
+  assert.equal(k.wire.paid.length, 1);
+  assert.equal(k.app.claude.lane.closed("sonnet", "another task"), undefined);
+});

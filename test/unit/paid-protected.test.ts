@@ -50,6 +50,16 @@ test("protected: no writing tool and no command changes the key, the switch or t
   assert.deepEqual(ran, [], "nothing ran");
 });
 
+test("protected: another name for the same file does not help", { skip: process.platform === "win32" ? "making links needs special rights on Windows" : false }, () => {
+  const self = fs.mkdtempSync(path.join(os.tmpdir(), "impex-self-"));
+  for (const f of FILES) { // the second copy's folder is not the data folder: the name alone has to say it
+    fs.writeFileSync(path.join(self, f), "as it was");
+    const link = path.join(self, `notes-${f.length}.txt`);
+    fs.symlinkSync(path.join(self, f), link);
+    assert.match(protectedWriteRefusal({ selfRoot: self, dataDir: path.join(self, "data") }, link) ?? "allowed", /^Refused/, f);
+  }
+});
+
 test("protected: the limits, the count, the gate and the rule for asking are code IMPEX does not change", () => {
   for (const f of ["src/config/paid.ts", ...fs.readdirSync(path.join(ROOT, "src/models/paid")).map((n) => `src/models/paid/${n}`), "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts"]) {
     assert.ok(fs.existsSync(path.join(ROOT, f)), f);

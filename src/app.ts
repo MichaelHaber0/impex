@@ -919,7 +919,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dataDir: config.dataDir, role: linkedServer ? "pc" : "server", linked: Boolean(linkedServer || pcLinkToken),
     ...(onServerHere ? {} : { copyDir: process.env.IMPEX_LOCK_DIR?.trim() || path.join(os.homedir(), ".impex") }),
     usage, logger, now, ...(overrides.fetch ? { fetch: overrides.fetch } : {}), taskUsd: config.limits.maxCostUsd,
-    secret: (key) => void secrets.push(key),
     tell: (text) => void notifier.notify(text, { title: "IMPEX: Claude", kind: "alert", category: "problem" }).catch(() => {}),
   });
   let hereSeen: { m: Machine; at: number } | undefined;

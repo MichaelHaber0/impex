@@ -197,6 +197,11 @@ test("window: a Claude key that lands in the chat goes to no model and is kept n
   assert.equal(next.data.reply.text, "Go on.");
   assert.ok(!JSON.stringify(w.gemini.calls[0]!.messages).includes(KEY.slice(0, 40)));
   assert.equal(w.app.claude.status().state, "none", "a key in the chat is not taken: he has not said which organization it is to bill");
+  // Not even in this program's memory: whatever reads the conversation later cannot find it.
+  const s = w.app.orchestrator.createSession();
+  await w.app.orchestrator.handle(s, `take ${KEY}`);
+  assert.equal(s.messages[0]!.text, "take [REDACTED]");
+  assert.ok(!JSON.stringify(s).includes(KEY.slice(0, 40)));
 });
 
 test("window: a Claude key sent while a task runs does not reach the model either", async (t) => {

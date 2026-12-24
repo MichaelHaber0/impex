@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createKeyStore, type KeyStoreOptions } from "../../src/models/paid/key.ts";
+import { createKeyStore, hideClaudeKeys, type KeyStoreOptions } from "../../src/models/paid/key.ts";
 import { KEY, ORG, OTHER_ORG } from "./claude-wire.ts";
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-key-"));
@@ -44,11 +44,11 @@ test("paid key: once entered it is used, also after a restart, and only this use
 test("paid key: switched off keeps the key and uses nothing; switched on it goes on", () => {
   const s = store();
   s.keys.enter(entry);
-  s.keys.turn(false);
+  s.keys.stop("owner");
   assert.equal(s.keys.account(), undefined);
   assert.equal(s.again().get()!.off, "owner");
   assert.equal(s.again().get()!.key, KEY);
-  s.keys.turn(true);
+  s.keys.enter(entry);
   assert.deepEqual(s.again().account(), { key: KEY, organization: ORG });
   assert.equal(s.keys.get()!.off, undefined);
 });
@@ -56,24 +56,31 @@ test("paid key: switched off keeps the key and uses nothing; switched on it goes
 test("paid key: an alarm switches it off for good, says why, and only he switches it on again", () => {
   const s = store();
   s.keys.enter(entry);
-  s.keys.alarm("organization");
+  s.keys.stop("organization");
   assert.equal(s.keys.account(), undefined);
   s.tick(30 * DAY);
   assert.equal(s.again().account(), undefined);
-  s.keys.alarm("key");
+  for (const why of ["key", "owner"] as const) s.keys.stop(why);
   assert.equal(s.again().get()!.off, "organization", "the first reason stays");
-  s.keys.turn(true);
+  s.keys.enter(entry);
   assert.deepEqual(s.keys.account(), { key: KEY, organization: ORG });
 });
 
-test("paid key: an alarm holds even when it cannot be written down", () => {
+test("paid key: a stop that cannot be written down says so, and holds in this program all the same", () => {
+  for (const why of ["owner", "cost"] as const) {
+    const s = store({ write: () => { throw new Error("disk full"); } });
+    createKeyStore({ file: s.file, now: () => T0 }).enter(entry);
+    assert.deepEqual(s.keys.account(), { key: KEY, organization: ORG });
+    assert.throws(() => s.keys.stop(why), /disk full/);
+    assert.equal(s.keys.account(), undefined);
+    assert.deepEqual([s.keys.get()!.on, s.keys.get()!.off], [false, why]);
+  }
+});
+
+test("paid key: a key that cannot be written down is not used, not even in this program", () => {
   const s = store({ write: () => { throw new Error("disk full"); } });
-  createKeyStore({ file: s.file, now: () => T0 }).enter(entry);
-  assert.deepEqual(s.keys.account(), { key: KEY, organization: ORG });
-  s.keys.alarm("cost");
+  assert.throws(() => s.keys.enter(entry), /disk full/);
   assert.equal(s.keys.account(), undefined);
-  assert.equal(s.keys.get()!.on, false);
-  assert.equal(s.keys.get()!.off, "cost");
 });
 
 test("paid key: a stop that could not be written at first is written as soon as it can be, and nothing undoes it before", () => {
@@ -81,7 +88,7 @@ test("paid key: a stop that could not be written at first is written as soon as 
     let broken = true;
     const s = store({ write: (file, text) => { if (broken) throw new Error("disk full"); fs.writeFileSync(file, text); } });
     createKeyStore({ file: s.file, now: () => T0 }).enter(entry);
-    s.keys.alarm("cost");
+    assert.throws(() => s.keys.stop("cost"), /disk full/);
     broken = false;
     if (then === "account") assert.equal(s.keys.account(), undefined);
     else s.keys.tellNow("credit");
@@ -90,11 +97,15 @@ test("paid key: a stop that could not be written at first is written as soon as 
   }
 });
 
-test("paid key: his own switch that cannot be written says so, and still holds in this program", () => {
+test("paid key: once he switched it on again in another program, a stop that could not be written no longer holds", () => {
   const s = store({ write: () => { throw new Error("disk full"); } });
-  createKeyStore({ file: s.file, now: () => T0 }).enter(entry);
-  assert.throws(() => s.keys.turn(false), /disk full/);
+  const other = createKeyStore({ file: s.file, now: () => T0 + 1000 });
+  other.enter(entry);
+  assert.throws(() => s.keys.stop("cost"), /disk full/);
   assert.equal(s.keys.account(), undefined);
+  other.enter({ ...entry, key: KEY2 });
+  other.enter(entry);
+  assert.deepEqual(s.keys.account(), { key: KEY, organization: ORG });
 });
 
 test("paid key: removed means the key is nowhere in the file any more", () => {
@@ -104,8 +115,9 @@ test("paid key: removed means the key is nowhere in the file any more", () => {
   assert.equal(s.keys.account(), undefined);
   assert.equal(s.keys.get()!.key, undefined);
   assert.ok(!s.text().includes("sk-ant"));
-  assert.throws(() => s.keys.turn(true), /no key/i);
-  assert.equal(s.keys.account(), undefined);
+  const text = s.text();
+  s.keys.stop("owner");
+  assert.equal(s.text(), text, "there is nothing left to switch off");
 });
 
 test("paid key: another program's change counts at once", () => {
@@ -114,8 +126,24 @@ test("paid key: another program's change counts at once", () => {
   s.keys.enter(entry);
   assert.deepEqual(other.account(), { key: KEY, organization: ORG });
   s.tick(1000);
-  other.turn(false);
+  other.stop("owner");
   assert.equal(s.keys.account(), undefined);
+});
+
+test("paid key: a file that is gone is no key any more; while one cannot be read, what this program did last holds", () => {
+  const s = store();
+  const unreadable = () => { fs.rmSync(s.file); fs.mkdirSync(s.file); }; // there, but not to be read, as for a moment on Windows
+  s.keys.enter(entry);
+  unreadable();
+  assert.deepEqual(s.keys.account(), { key: KEY, organization: ORG });
+  assert.equal(s.again().account(), undefined, "a program that never read it has no key");
+  fs.rmdirSync(s.file);
+  assert.equal(s.keys.account(), undefined);
+  s.keys.enter(entry);
+  assert.ok(s.keys.account());
+  s.keys.stop("owner");
+  unreadable();
+  assert.equal(s.keys.account(), undefined, "off is off");
 });
 
 test("paid key: a damaged file, or one that is not this file's, is no key", () => {
@@ -130,6 +158,11 @@ test("paid key: a damaged file, or one that is not this file's, is no key", () =
   }
 });
 
+test("paid key: a text loses every kind of Claude key in it, and keeps what is only an example", () => {
+  for (const kind of ["api03", "admin01", "oat01", "ort01"]) assert.equal(hideClaudeKeys(`use sk-ant-${kind}-${"aB3_".repeat(12)}, please`), "use [REDACTED], please", kind);
+  for (const text of ["export ANTHROPIC_API_KEY=sk-ant-api03-your-key-here", "a key starts with sk-ant-api", "sk-ant-oat01-example"]) assert.equal(hideClaudeKeys(text), text);
+});
+
 // ---------- the PC and the server hold the same key ----------
 
 test("paid key: the later change wins on both machines, whichever made it", () => {
@@ -141,7 +174,7 @@ test("paid key: the later change wins on both machines, whichever made it", () =
   assert.equal(server.keys.merge(pc.keys.export()), false, "nothing new");
 
   server.clock(T0 + 1000);
-  server.keys.turn(false);
+  server.keys.stop("owner");
   assert.equal(server.keys.merge(pc.keys.export()), false, "an older word changes nothing");
   assert.equal(pc.keys.merge(server.keys.export()), true);
   assert.equal(pc.keys.account(), undefined);
@@ -164,7 +197,7 @@ test("paid key: a clock that is behind does not lose a change made after the oth
   pc.clock(T0 + 10 * DAY);
   pc.keys.enter(entry);
   server.keys.merge(pc.keys.export());
-  server.keys.turn(false); // the server's clock is ten days behind
+  server.keys.stop("owner"); // the server's clock is ten days behind
   assert.equal(pc.keys.merge(server.keys.export()), true);
   assert.equal(pc.keys.account(), undefined);
 });
@@ -189,7 +222,7 @@ test("paid key: of two changes made at the same moment the one that stops wins, 
   a.keys.enter(entry);
   b.keys.merge(a.keys.export());
   a.keys.enter({ ...entry, key: KEY2 });
-  b.keys.alarm("cost");
+  b.keys.stop("cost");
   const [fromA, fromB] = [a.keys.export(), b.keys.export()];
   a.keys.merge(fromB);
   b.keys.merge(fromA);
@@ -198,11 +231,20 @@ test("paid key: of two changes made at the same moment the one that stops wins, 
   assert.equal(a.keys.export(), b.keys.export());
 });
 
+test("paid key: two different keys entered at the same moment end as the same one on both machines", () => {
+  const [a, b] = [store(), store()];
+  a.keys.enter(entry);
+  b.keys.enter({ ...entry, key: KEY2 });
+  const [fromA, fromB] = [a.keys.export(), b.keys.export()];
+  assert.notEqual(a.keys.merge(fromB), b.keys.merge(fromA), "one of the two gives way");
+  assert.equal(a.keys.account()!.key, b.keys.account()!.key);
+});
+
 test("paid key: what comes from the other machine is taken only when it is whole", () => {
   const s = store();
   s.keys.enter(entry);
   const later = { v: 1, rev: T0 + DAY, on: true, key: KEY2, organization: ORG };
-  for (const text of ["", "cat: no such file", "{", JSON.stringify({ ...later, key: "sk-ant-admin01-xxxxxxxxxxxxxxxxxxxxxxxx" }), JSON.stringify({ ...later, organization: undefined }), JSON.stringify({ ...later, rev: -1 }), JSON.stringify({ ...later, rev: 1.5 }), JSON.stringify({ ...later, v: 2 })]) {
+  for (const text of ["", "cat: no such file", "{", JSON.stringify({ ...later, key: "sk-ant-admin01-xxxxxxxxxxxxxxxxxxxxxxxx" }), JSON.stringify({ ...later, organization: undefined }), JSON.stringify({ ...later, rev: -1 }), JSON.stringify({ ...later, rev: 0 }), JSON.stringify({ ...later, rev: 1.5 }), JSON.stringify({ ...later, v: 2 })]) {
     assert.equal(s.keys.merge(text), false, text);
   }
   assert.equal(s.keys.account()!.key, KEY);
@@ -218,7 +260,7 @@ test("paid key: only what the other machine lacks is handed over", () => {
   server.keys.merge(pc.keys.export());
   assert.equal(pc.keys.export(server.keys.export()), "");
   server.tick(1000);
-  server.keys.turn(false);
+  server.keys.stop("owner");
   assert.equal(pc.keys.export(server.keys.export()), "", "the server's is newer");
   assert.notEqual(server.keys.export(pc.keys.export()), "");
 });
@@ -232,7 +274,7 @@ test("paid key: the server takes in what the PC left for it, once, and does not 
   fs.writeFileSync(inbox, pc.keys.export());
   assert.deepEqual(server.account(), { key: KEY, organization: ORG });
   assert.equal(fs.existsSync(inbox), false);
-  server.turn(false);
+  server.stop("owner");
   fs.writeFileSync(inbox, pc.keys.export());
   assert.equal(server.account(), undefined, "an older word of the PC does not switch it on again");
   assert.equal(fs.existsSync(inbox), false);
@@ -254,8 +296,19 @@ test("paid key: a problem is told once a week at most, also across restarts, and
   assert.equal(s.keys.tellNow("credit"), false);
   s.tick(1);
   assert.equal(s.keys.tellNow("credit"), true);
-  s.keys.turn(false);
-  s.keys.turn(true);
+  assert.equal(s.keys.tellNow("lifetime"), false, "what is over for good is said once");
+  s.keys.stop("owner");
+  assert.equal(s.keys.tellNow("credit"), false, "switched off, there is nothing new to hear");
+  s.keys.enter(entry);
+  assert.equal(s.keys.tellNow("credit"), true);
+});
+
+test("paid key: a clock that was set back does not silence a message for good", () => {
+  const s = store();
+  s.clock(T0 + 365 * DAY); // the computer started with a wrong date
+  s.keys.enter(entry);
+  assert.equal(s.keys.tellNow("credit"), true);
+  s.clock(T0);
   assert.equal(s.keys.tellNow("credit"), true);
 });
 
@@ -268,9 +321,13 @@ test("paid key: what he was told stays on this machine, and a change from the ot
   assert.ok(!pc.keys.export().includes("credit"));
   assert.equal(pc.keys.export(server.keys.export()), "", "being told is not a change");
   server.tick(1000);
-  server.keys.turn(false);
+  server.keys.stop("owner");
   pc.keys.merge(server.keys.export());
   assert.equal(pc.keys.tellNow("credit"), false);
+  server.tick(1000);
+  server.keys.enter(entry);
+  pc.keys.merge(server.keys.export());
+  assert.equal(pc.keys.tellNow("credit"), true, "he switched it on again there, so he hears it anew here too");
 });
 
 test("paid key: a message about a problem never depends on the file being writable", () => {

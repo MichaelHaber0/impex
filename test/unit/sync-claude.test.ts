@@ -9,7 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { shareClaude, sshAside, sshClaudeTransport, type ClaudeTransport } from "../../src/cli/sync-claude.ts";
+import { exchangeClaude, shareClaude, sshAside, sshClaudeTransport, type ClaudeTransport } from "../../src/cli/sync-claude.ts";
 import { ssh, type SyncTarget } from "../../src/cli/sync.ts";
 import { createPaidClaude, type PaidClaudeOptions } from "../../src/models/paid/claude.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
@@ -49,6 +49,32 @@ test("claude exchange: what is left on the server is whole, and only its user ca
   assert.equal(fs.readFileSync(file, "utf8"), '{"v":1,"note":"it\'s $HOME `date`"}');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(fs.readdirSync(d), ["paid-claude.peer.json"]);
+});
+
+test("claude exchange: a file appears on the server only once all of it is there", { skip: noShell }, async () => {
+  const d = dir();
+  let command = "";
+  await sshClaudeTransport(target(d), async (_t, c) => { command = c; return ""; }).write("paid-claude.peer.json", "");
+  const child = spawn("sh", ["-c", command], { stdio: ["pipe", "ignore", "inherit"] });
+  const gone = new Promise((r) => child.once("exit", r));
+  child.stdin.write("the first half, ");
+  await until("the first half", () => fs.readdirSync(d).some((f) => fs.readFileSync(path.join(d, f), "utf8") === "the first half, "));
+  assert.ok(!fs.existsSync(path.join(d, "paid-claude.peer.json")), "the server would take in half a file");
+  child.stdin.end("the second half");
+  assert.equal(await gone, 0);
+  assert.deepEqual(fs.readdirSync(d), ["paid-claude.peer.json"]);
+  assert.equal(fs.readFileSync(path.join(d, "paid-claude.peer.json"), "utf8"), "the first half, the second half");
+});
+
+test("claude exchange: the key does not go over before the count that belongs to it", async () => {
+  const over: string[] = [];
+  const claude = { meet: () => ({ spend: "the count", key: "the key" }) };
+  const link = (fails: boolean): ClaudeTransport => ({ read: async () => ({ spend: "", key: "" }), write: async (name) => { if (fails) throw new Error("Connection reset"); over.push(name); } });
+  assert.deepEqual(await exchangeClaude(claude, link(false)), ["claude-spend.peer.jsonl", "paid-claude.peer.json"]);
+  assert.deepEqual(over.splice(0), ["claude-spend.peer.jsonl", "paid-claude.peer.json"]);
+  let tried = 0;
+  await assert.rejects(exchangeClaude(claude, { ...link(true), write: async (name) => { tried++; if (name === "claude-spend.peer.jsonl") throw new Error("Connection reset"); over.push(name); } }), /reset/);
+  assert.deepEqual([tried, over], [1, []]);
 });
 
 test("claude exchange: an answer that was cut off is not taken for an empty one", async () => {
@@ -134,6 +160,30 @@ test("claude exchange: a change made here goes over within seconds, several of t
   assert.ok(!fs.existsSync(log), "nothing was left over there, so there is nothing to say");
 });
 
+test("claude exchange: the PC meets its server every quarter of an hour, the server looks at what was left there every minute", async (t) => {
+  const done = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  for (const [where, minutes, times] of [[target("/x"), 60, 5], [undefined, 5, 6]] as const) {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    let n = 0;
+    let close = () => {};
+    let changed = () => {};
+    shareClaude({ claude: { meet: () => { n++; return { spend: "", key: "" }; }, refresh: () => void n++, onChange: (fn) => { changed = fn; } }, logger: createLogger({ file: path.join(dir(), "log.jsonl"), level: "debug", secrets: [] }), onClose: (fn) => { close = fn; } },
+      where, { transport: { read: async () => ({ spend: "", key: "" }), write: async () => {} } });
+    for (let m = 0; m < minutes; m++) { t.mock.timers.tick(60_000); await done(); }
+    assert.equal(n, times, `${where ? "PC" : "server"}: once soon after the start, then at its own pace`);
+    changed();
+    t.mock.timers.tick(5_000);
+    await done();
+    assert.equal(n, times + 1, "seconds after a change");
+    changed();
+    close();
+    t.mock.timers.tick(3_600_000);
+    await done();
+    assert.equal(n, times + 1, "nothing after IMPEX was closed, not even for a change made just before");
+    t.mock.timers.reset();
+  }
+});
+
 test("claude exchange: one that fails is in the log without the key, and the next one is tried all the same", async (t) => {
   let n = 0;
   const r = running(t, { target: target("/x"), read: () => { if (++n === 1) throw new Error(`Permission denied (publickey) ${KEY}`); return { spend: "", key: "" }; } });
@@ -166,7 +216,7 @@ test("claude exchange: a real IMPEX on the PC hands his switch over to the serve
   fs.mkdirSync(data);
   const machine = (dataDir: string, role: PaidClaudeOptions["role"]) => {
     const logger = createLogger({ file: path.join(dataDir, "log.jsonl"), level: "debug", secrets: [] });
-    return createPaidClaude({ dataDir, role, linked: true, usage: createUsageTracker({ file: path.join(dataDir, "usage.jsonl"), logger }), logger, fetch: claudeWire().fetch, secret: () => {}, tell: () => {}, taskUsd: 0.5 });
+    return createPaidClaude({ dataDir, role, linked: true, usage: createUsageTracker({ file: path.join(dataDir, "usage.jsonl"), logger }), logger, fetch: claudeWire().fetch, tell: () => {}, taskUsd: 0.5 });
   };
   assert.deepEqual(await machine(data, "pc").enter(KEY, ORG), { ok: true }); // entered before this start
   const bin = path.join(home, "bin");

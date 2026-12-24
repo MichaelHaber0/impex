@@ -128,6 +128,21 @@ test("paid help: Opus only after Sonnet had its chance, and then nobody", async 
   assert.equal(await k.turn({ steps: [...steps, ...failing(4), change(), tests(true), ...failing(2)] }), "free", "nor later in the same task");
 });
 
+test("paid help: once the checks passed, the next trouble in the same task begins with Sonnet again, and with its whole chance", async () => {
+  const over = new Set<ClaudeHelper>();
+  const k = kit({ closed: (h) => (over.has(h) ? "task" : undefined) });
+  for (let i = 0; i < 9; i++) assert.equal(await k.turn({ steps: failing(2) }), "sonnet");
+  const fixed = [...failing(2), change(), tests(true)];
+  assert.equal(await k.turn({ steps: fixed }), "free");
+  for (const n of [2, 3, 4, 5]) assert.equal(await k.turn({ steps: [...fixed, ...failing(n)] }), "sonnet", `${n} rounds, ${n - 1} calls`);
+  over.add("sonnet");
+  assert.equal(await k.turn({ steps: [...fixed, ...failing(5)] }), "opus");
+  over.clear();
+  const again = [...fixed, ...failing(5), change(), tests(true)];
+  assert.equal(await k.turn({ steps: again }), "free");
+  assert.equal(await k.turn({ steps: [...again, ...failing(2)] }), "sonnet", "the cheaper one first, also after Opus");
+});
+
 test("paid help: two failed rounds soon after Sonnet came are not enough for Opus", async () => {
   const k = kit();
   for (const n of [2, 3, 4, 5, 6]) assert.equal(await k.turn({ steps: failing(n) }), "sonnet");
@@ -199,6 +214,7 @@ test("paid help: naming a model, and what only looks like it", () => {
     ["use opus", "opus"], ["Use Claude Opus 5.6 for this", "opus"], ["ask Sonnet to review it", "sonnet"], ["do it with sonnet 5.6", "sonnet"], ["let opus fix this", "opus"], ["Opus: fix the tests", "opus"],
     ["claude sonnet 5.6, write the parser", "sonnet"], ["switch to opus please", "opus"], ["run this on opus", "opus"], ["can you use Opus for the hard part?", "opus"], ["fix the build\nuse sonnet", "sonnet"],
     ["write a sonnet about my dog", undefined], ["answer with a sonnet", undefined], ["write it using sonnet form", undefined], ["convert the song with opus codec", undefined], ["Use Opus audio for the calls", undefined], ["What is Opus Dei?", undefined],
+    ["Explain these words: concerto, opus, sonata", undefined], ["I like three things: jazz, claude sonnet 5.6, tea", undefined],
     ["how much did using opus cost me?", undefined], ["should I use opus or sonnet for coding?", undefined], ["his magnum opus", undefined], ["don't use opus for this", undefined], ["fix the tests, without opus", undefined],
     [`Summarise this article: ${"word ".repeat(200)} we use opus in production ${"word ".repeat(200)}`, undefined], ["fix it", undefined],
   ] as const) assert.equal(namedHelper(said), who, said.slice(0, 60));
@@ -329,14 +345,45 @@ test("paid help: a conversation too long to send keeps his request, the plan and
   assert.ok(sent.length > 6);
 });
 
+test("paid help: one step with many long results is held to the same size, and every result keeps its start and end", async () => {
+  const k = kit();
+  const calls = Array.from({ length: 30 }, (_, i) => ({ id: `c${i}`, name: "read_code", input: { path: `${i}.ts` } }));
+  const messages: ChatMessage[] = [{ role: "user", text: "Fix the tests" }, { role: "assistant", text: "", toolCalls: calls }, ...calls.map((c, i): ChatMessage => ({ role: "tool", text: `START${i} ${long(20_000)} END${i}`, toolCallId: c.id }))];
+  const raw = createPaidHelp({ lane: { closed: () => undefined, ask: async (r) => { k.asked.push(r); return reply({ provider: "anthropic" }); } }, sessionId: "s", request: "r", capUsd: 1, hard: false, notices: [], now: () => 0, shorten: (m) => m });
+  await raw.reply({ steps: failing(2), said: "", coding: true, circles: 0, system: "S", tools: () => [], messages, earlier: 0 }, async () => reply());
+  const sent = k.asked[0]!.messages;
+  assert.ok(Buffer.byteLength(JSON.stringify(sent)) < 75_000, String(Buffer.byteLength(JSON.stringify(sent))));
+  const results = sent.filter((m) => m.role === "tool");
+  assert.equal(results.length, 30, "Claude wants a result for every call");
+  results.forEach((m, i) => { assert.ok(m.text.startsWith(`START${i} `) && m.text.endsWith(` END${i}`), m.text.slice(0, 40)); });
+});
+
+test("paid help: what grew past the most that is sent is put together anew, short again", async () => {
+  const k = kit();
+  const all = talk(14, (i) => `result ${i} ${long(12_000)}`);
+  await k.turn({ ...failed2, messages: all.slice(0, 5) });
+  const sizes: number[] = [];
+  for (const n of [9, 13, 17, 21, 25, 29]) {
+    await k.turn({ ...failed2, messages: all.slice(0, n) });
+    sizes.push(Buffer.byteLength(JSON.stringify(k.asked.at(-1)!.messages)));
+  }
+  assert.ok(Math.max(...sizes) < 125_000, sizes.join(" "));
+  assert.ok(sizes.some((s, i) => i > 0 && s < sizes[i - 1]! / 2), `shortened anew once: ${sizes.join(" ")}`);
+  assert.equal(k.asked.at(-1)!.messages.at(-1)!.text, all.at(-1)!.text, "the newest is whole all the same");
+});
+
 test("paid help: of an earlier conversation only its end is sent along", async () => {
   const k = kit();
-  const before: ChatMessage[] = Array.from({ length: 30 }, (_, i): ChatMessage[] => [{ role: "user", text: `question ${i} ${long(400)}` }, { role: "assistant", text: `answer ${i} ${long(400)}` }]).flat();
+  const before: ChatMessage[] = Array.from({ length: 30 }, (_, i): ChatMessage[] => [
+    { role: "user", text: `question ${i} ${long(400)}` }, { role: "assistant", text: "", toolCalls: [{ id: `e${i}`, name: "read_code", input: {} }] }, { role: "tool", text: `an earlier result ${i}`, toolCallId: `e${i}` },
+    { role: "user", text: `a note of the program ${i}`, internal: true }, { role: "assistant", text: `answer ${i} ${long(400)}` },
+  ]).flat();
   await k.turn({ ...failed2, messages: [...before, ...talk(2)], earlier: before.length });
   const sent = k.asked[0]!.messages;
-  assert.equal(sent[0]!.role, "user");
-  assert.match(sent[0]!.text, /^question 2\d/);
-  assert.ok(sent.findIndex((m) => m.text === "Fix the tests") <= 14);
+  const at = sent.findIndex((m) => m.text === "Fix the tests");
+  assert.ok(at >= 10 && at <= 14, `${at} messages of about 400 characters: up to 6,000 in all`);
+  assert.ok(sent.slice(0, at).every((m) => /^(?:question|answer) 2\d /.test(m.text) && !m.toolCalls), "only what he and IMPEX said, nothing of the tools or the program's own notes");
+  assert.match(sent[at - 1]!.text, /^answer 29 /);
   assert.equal(sent.at(-1)!.text, talk(2).at(-1)!.text);
   // A continued task is one task: nothing of it is an earlier conversation.
   const j = kit();

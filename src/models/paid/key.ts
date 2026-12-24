@@ -35,17 +35,15 @@ export interface KeyStore {
   account(): PaidAccount | undefined;
   /** A key whose organization was checked. Switches the help on. */
   enter(a: PaidAccount & { models: Record<ClaudeHelper, boolean> }): void;
-  /** His own switch. */
-  turn(on: boolean): void;
-  /** Off until he switches it on again. Holds in this program even when it cannot be written down. */
-  alarm(why: GateAlarm): void;
+  /** Off, by his own switch or by an alarm of the gate, until `enter` is called again: nothing goes on without asking whose key it is. Holds in this program even when it cannot be written down, which is an error. */
+  stop(why: "owner" | GateAlarm): void;
   /** Forget the key, on the other machine too. */
   remove(): void;
   /** What the other machine should take in; "" when it holds this change (`theirs`: its file) or there is none. */
   export(theirs?: string): string;
   /** Take in the other machine's file. True when it changed anything here. */
   merge(text: string): boolean;
-  /** Whether he should be told about this problem now: once a week, and anew once he changed something. */
+  /** Whether he should be told about this problem now: once a week (what is over for good: once), and anew once he changed something. */
   tellNow(p: LaneProblem): boolean;
 }
 
@@ -71,7 +69,7 @@ const say = (r: KeyRecord): string => JSON.stringify({
 function parse(text: string): { record: KeyRecord; told: Told } | undefined {
   let d: unknown;
   try { d = JSON.parse(text); } catch { return undefined; }
-  if (!isObj(d) || d.v !== 1 || typeof d.rev !== "number" || !Number.isSafeInteger(d.rev) || d.rev <= 0 || typeof d.on !== "boolean") return undefined;
+  if (!isObj(d) || d.v !== 1 || typeof d.rev !== "number" || !Number.isSafeInteger(d.rev) || typeof d.on !== "boolean") return undefined;
   const whole = typeof d.key === "string" && isClaudeKey(d.key) && typeof d.organization === "string" && isOrganizationId(d.organization);
   if (!whole && (d.on || d.key !== undefined || d.organization !== undefined)) return undefined;
   const off = (["owner", "organization", "cost", "key"] as const).find((x) => x === d.off);
@@ -79,7 +77,7 @@ function parse(text: string): { record: KeyRecord; told: Told } | undefined {
   if (isObj(d.told)) for (const [p, at] of Object.entries(d.told)) if (typeof at === "number") told[p as LaneProblem] = at;
   return {
     record: {
-      rev: d.rev, on: d.on, ...(off && !d.on ? { off } : {}),
+      rev: d.rev, on: d.on, ...(off ? { off } : {}),
       ...(whole ? { key: d.key as string, organization: d.organization as string } : {}),
       ...(whole && isObj(d.models) ? { models: { sonnet: d.models.sonnet === true, opus: d.models.opus === true } } : {}),
     },
@@ -93,7 +91,7 @@ const beats = (a: KeyRecord, b: KeyRecord): boolean => (a.rev !== b.rev ? a.rev 
 export function createKeyStore(o: KeyStoreOptions): KeyStore {
   const now = o.now ?? Date.now;
   const write = o.write ?? ((file: string, text: string) => writeFileAtomic(file, text, 0o600));
-  /** The file as this program last read it, for a moment in which Windows does not let it be read. */
+  /** The file as this program last read or wrote it, for a moment in which Windows does not let it be read. */
   let last: ReturnType<typeof parse>;
   /** A stop this program could not write down. */
   let held: KeyRecord | undefined;
@@ -109,6 +107,7 @@ export function createKeyStore(o: KeyStoreOptions): KeyStore {
   };
   const save = (record: KeyRecord, told: Told): void => {
     write(o.file, `${JSON.stringify({ ...(JSON.parse(say(record)) as object), ...(Object.keys(told).length ? { told } : {}) })}\n`);
+    last = { record, told };
     held = undefined;
   };
   const put = (record: KeyRecord, told: Told): void => {
@@ -126,9 +125,8 @@ export function createKeyStore(o: KeyStoreOptions): KeyStore {
     const theirs = parse(text)?.record;
     const mine = current();
     if (!theirs || (mine && !beats(theirs, mine))) return false;
-    const anew = theirs.on && (!mine?.on || mine.key !== theirs.key);
-    if (anew) toldHere = {};
-    put(theirs, anew ? {} : told());
+    if (theirs.on) toldHere = {}; // he switched it on there
+    put(theirs, theirs.on ? {} : told());
     return true;
   };
 
@@ -158,18 +156,9 @@ export function createKeyStore(o: KeyStoreOptions): KeyStore {
       put({ rev: next(get()), on: true, key: a.key, organization: a.organization, models: a.models }, {});
     },
 
-    turn(on) {
+    stop(why) {
       const r = get();
-      if (!r?.key || !r.organization) throw new Error("There is no key to switch on or off.");
-      if (on) toldHere = {};
-      const { off: _was, ...rest } = r;
-      put({ ...rest, rev: next(r), on, ...(on ? {} : { off: "owner" as const }) }, on ? {} : told());
-    },
-
-    alarm(why) {
-      const r = get();
-      if (!r?.on) return;
-      try { put({ ...r, rev: next(r), on: false, off: why }, told()); } catch { /* it holds in this program; the next start asks whose key it is again */ }
+      if (r?.on) put({ ...r, rev: next(r), on: false, off: why }, told());
     },
 
     remove() {
@@ -187,7 +176,7 @@ export function createKeyStore(o: KeyStoreOptions): KeyStore {
 
     tellNow(p) {
       const at = told()[p];
-      if (at !== undefined && Math.abs(now() - at) < WEEK) return false;
+      if (at !== undefined && (p === "lifetime" || Math.abs(now() - at) < WEEK)) return false;
       toldHere = { ...toldHere, [p]: now() };
       const r = get();
       if (r) try { save(r, told()); } catch { /* told again after a restart */ }

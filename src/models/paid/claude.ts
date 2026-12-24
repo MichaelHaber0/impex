@@ -59,8 +59,6 @@ export interface PaidClaudeOptions {
   logger: Logger;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
-  /** Told a key before its first use, so that no log line can show it. */
-  secret: (key: string) => void;
   /** Reaches Michael. */
   tell: (text: string) => void;
   /** What one task may spend on one model (IMPEX_TASK_BUDGET_USD). */
@@ -81,19 +79,21 @@ const ALARM: Record<GateAlarm, string> = {
   cost: `I switched ${BOTH} off: ${OFF.cost}. The call is counted at what it really cost. Nothing more is spent. ${GO_ON}`,
   key: `${BOTH} are off: ${OFF.key}. ${GO_ON} To use them again, enter a new key on the Models page.`,
 };
+/** `limit`: what may ever be spent on this computer. */
 const PROBLEM: Record<LaneProblem, (limit: number) => string> = {
   credit: () => `The Claude credit of your organization is used up, so ${BOTH} rest. ${GO_ON} To have them help again, buy credit at platform.claude.com/spending/billing (a small amount, with auto-reload off).`,
   "console-limit": () => `The spending limit you set for your organization at Claude is reached, so ${BOTH} rest. ${GO_ON} You find it at platform.claude.com/spending/spend-limits.`,
-  lifetime: (limit) => `The lifetime limit for ${BOTH} (${showUsd(limit)}, so that it never comes to $100) is used up. They stay off for good. ${GO_ON}`,
+  lifetime: (limit) => `What ${BOTH} may ever cost on this computer (${showUsd(limit)}) is used up. They stay off here for good, so that it never comes to $100. ${GO_ON}`,
   count: () => `I cannot read my count of what ${BOTH} have cost so far, so I don't use them until I can. ${GO_ON}`,
 };
 /** Why nothing is asked just now, for the Models page. */
 const REST: Record<Exclude<LaneClosed, "off" | "task" | "declined">, string> = {
   credit: "The credit of the organization is used up. I ask again every few hours.",
   "console-limit": "The spending limit set for the organization at Claude is reached. I ask again once a day.",
-  lifetime: "The lifetime limit is used up.",
+  lifetime: "What may ever be spent on this computer is used up.",
   count: "The count of what was spent could not be read a moment ago.",
   day: "Today's limit on this computer is used up. It goes on tomorrow.",
+  peer: "What your other computer has spent was not known a moment ago.",
   busy: "Claude is busy or could not be reached a moment ago.",
   model: "The key cannot use either model right now. I ask again tomorrow.",
 };
@@ -116,43 +116,23 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
   });
   const listeners: Array<() => void> = [];
   const changed = () => { for (const fn of listeners) fn(); };
-  let known = "";
-  const secret = (key: string) => {
-    if (key === known) return;
-    known = key;
-    o.secret(key);
-  };
-  /** The other machine's count was read once (or there is no other machine): settled for good. */
-  let met = !o.linked;
-  const account = () => {
-    const a = keys.account();
-    if (!a) return undefined;
-    secret(a.key);
-    if (!met) {
-      const s = spend.state();
-      if (s.waiting) return undefined;
-      met = s.ok;
-    }
-    return a;
-  };
   const gate = createGate({
-    account, spend, ...(o.fetch ? { fetch: o.fetch } : {}), ...(o.now ? { now: o.now } : {}),
+    account: keys.account, spend, ...(o.fetch ? { fetch: o.fetch } : {}), ...(o.now ? { now: o.now } : {}),
     onAlarm: (why) => {
       if (!keys.get()?.on) return; // two calls were out at once
-      keys.alarm(why);
+      try { keys.stop(why); } catch { /* it holds in this program; the next start asks whose key it is again */ }
       o.logger.warn("paid_claude_off", { why });
       o.tell(ALARM[why]);
       changed();
     },
   });
   const lane = createLane({
-    account, gate, usage: o.usage, logger: o.logger, ...(o.now ? { now: o.now } : {}),
-    onProblem: (p) => { if (keys.tellNow(p)) o.tell(PROBLEM[p](microToUsd(spend.state().caps.total))); },
+    account: keys.account, gate, usage: o.usage, logger: o.logger, ...(o.now ? { now: o.now } : {}),
+    onProblem: (p) => { if (keys.tellNow(p)) o.tell(PROBLEM[p](microToUsd(spend.caps.share[o.role]))); },
   });
 
   /** Whose key is this? The answer only when it is the organization he named and the key can be used. */
   const check = async (key: string, organization: string): Promise<{ organization: string; models: Record<ClaudeHelper, boolean> } | string> => {
-    secret(key);
     const said = await gate.whose(key);
     if (!said.ok) return uncheckable(said.why);
     if (said.organization.toLowerCase() !== organization.toLowerCase()) {
@@ -237,8 +217,8 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     },
 
     turnOff() {
-      if (!keys.get()?.key) return;
-      keys.turn(false);
+      if (!keys.get()?.on) return;
+      keys.stop("owner");
       o.logger.info("paid_claude_off", { why: "owner" });
       changed();
     },
@@ -258,7 +238,6 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     },
 
     refresh() {
-      if (!inboxes) return;
       if (fs.existsSync(file(CLAUDE_FILES.keyInbox))) keys.get();
       if (fs.existsSync(file(CLAUDE_FILES.spendInbox))) spend.state();
     },

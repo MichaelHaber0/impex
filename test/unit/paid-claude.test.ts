@@ -21,14 +21,13 @@ function machine(o: Partial<PaidClaudeOptions> & { wire?: Wire; clock?: { t: num
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-claude-"));
   const { wire = claudeWire(), clock = { t: Date.parse("2026-12-24T12:00:00Z") }, ...over } = o;
   const now = () => clock.t;
-  const secrets: string[] = [];
   const told: string[] = [];
-  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets });
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger, now });
-  const make = (more: Partial<PaidClaudeOptions> = {}): PaidClaude => createPaidClaude({ dataDir: dir, role: "server", linked: false, usage, logger, now, fetch: wire.fetch, secret: (k) => secrets.push(k), tell: (t) => told.push(t), taskUsd: 0.5, ...over, ...more });
+  const make = (more: Partial<PaidClaudeOptions> = {}): PaidClaude => createPaidClaude({ dataDir: dir, role: "server", linked: false, usage, logger, now, fetch: wire.fetch, tell: (t) => told.push(t), taskUsd: 0.5, ...over, ...more });
   const claude = make();
   const ask = (over: Partial<PaidRequest> = {}, c = claude) => c.lane.ask({ helper: "sonnet", task: "t1", capUsd: 0.5, why: "checks", system: "You are IMPEX.", tools: [], messages: [{ role: "user", text: "Fix the tests." }], effort: "medium", sessionId: "s1", ...over });
-  return { dir, wire, claude, again: make, ask, secrets, told, clock, usage, files: () => fs.readdirSync(dir), text: (n: string) => { try { return fs.readFileSync(path.join(dir, n), "utf8"); } catch { return ""; } } };
+  return { dir, wire, claude, again: make, ask, told, clock, usage, logger, files: () => fs.readdirSync(dir), text: (n: string) => { try { return fs.readFileSync(path.join(dir, n), "utf8"); } catch { return ""; } } };
 }
 
 // ---------- entering the key ----------
@@ -112,25 +111,21 @@ test("paid claude: a key that has neither model is not kept; with one of them it
   const r = await none.claude.enter(KEY, ORG);
   assert.equal(r.ok, false);
   assert.match((r as { error: string }).error, /neither/i);
-  const one = machine({ wire: claudeWire({ text: "ok" }, (model) => (model === OPUS ? { error: { status: 404, type: "not_found_error" } } : {})) });
-  assert.deepEqual(await one.claude.enter(KEY, ORG), { ok: true });
-  assert.deepEqual(one.claude.status().models.map((x) => x.usable), [true, false]);
+  for (const lacks of [OPUS, SONNET]) {
+    const one = machine({ wire: claudeWire({ text: "ok" }, (model) => (model === lacks ? { error: { status: 404, type: "not_found_error" } } : {})) });
+    assert.deepEqual(await one.claude.enter(KEY, ORG), { ok: true });
+    assert.deepEqual(one.claude.status().models.map((x) => x.usable), [lacks !== SONNET, lacks !== OPUS]);
+  }
 });
 
-test("paid claude: the key is known to the log's filter before it is used, and never comes back out", async () => {
+test("paid claude: the key never comes back out: not in the status, the count or the log, whatever somebody writes there", async () => {
   const m = machine();
   await m.claude.enter(KEY, ORG);
-  assert.deepEqual(m.secrets, [KEY]);
   await m.ask();
   m.claude.turnOff();
-  assert.ok(!JSON.stringify(m.claude.status()).includes(KEY.slice(0, 20)));
-  assert.ok(!m.text("log.jsonl").includes("sk-ant-api"));
-  assert.ok(!m.text("claude-spend.jsonl").includes("sk-ant-api"));
-  const next = machine({ dataDir: m.dir });
-  assert.deepEqual(next.secrets, [], "nothing asked yet");
-  next.claude.turnOff();
-  await next.claude.turnOn();
-  assert.deepEqual(next.secrets, [KEY], "a key that was on the disk is told to the filter before its first use");
+  m.logger.error("something_failed", { detail: `headers: x-api-key=${KEY}, more` });
+  assert.match(m.text("log.jsonl"), /something_failed/);
+  for (const text of [JSON.stringify(m.claude.status()), m.claude.line()!, m.text("log.jsonl"), m.text("claude-spend.jsonl"), m.text("usage.jsonl")]) assert.ok(!text.includes("sk-ant-api"), text);
 });
 
 // ---------- the switch ----------
@@ -208,6 +203,61 @@ test("paid claude: what only he can change is told once, in plain words, and sho
   assert.equal(m.told.length, 1, "not told again after a restart");
 });
 
+test("paid claude: an alarm says in words what happened, once, also when two calls were out, and the other machine hears of it", async () => {
+  const cases: Array<[WireReply, RegExp, RegExp]> = [
+    [{ text: "ok", org: OTHER_ORG }, /switched Opus 5\.6 and Sonnet 5\.6 off: the key answered for another organization.*Nothing more is spent/, /another organization/],
+    [{ text: "ok", usage: { output_tokens: 400_000 } }, /switched Opus 5\.6 and Sonnet 5\.6 off: a call cost more than.*counted at what it really cost/, /cost more/],
+    [{ error: { status: 401, type: "authentication_error" } }, /are off: Claude refused the key.*enter a new key/, /refused the key/],
+  ];
+  for (const [r, says, note] of cases) {
+    const m = machine({ wire: claudeWire(r) });
+    let changes = 0;
+    await m.claude.enter(KEY, ORG);
+    m.claude.onChange(() => changes++);
+    assert.deepEqual(await Promise.all([m.ask({ task: "a" }).catch(() => undefined), m.ask({ task: "b" }).catch(() => undefined)]).then((x) => x.length), 2);
+    assert.equal(m.wire.paid.length, 2, "both were out at once");
+    assert.equal(m.told.length, 1, m.told.join("\n"));
+    assert.match(m.told[0]!, says);
+    assert.deepEqual([m.claude.status().state, changes], ["off", 1]);
+    assert.match(m.claude.status().note!, note);
+  }
+});
+
+test("paid claude: an alarm holds, and is told, when it cannot be written down", async () => {
+  const m = machine({ wire: claudeWire({ text: "ok", org: OTHER_ORG }) });
+  await m.claude.enter(KEY, ORG);
+  const file = path.join(m.dir, "paid-claude.json");
+  fs.rmSync(file);
+  fs.mkdirSync(path.join(file, "in the way"), { recursive: true }); // it can be neither read nor replaced
+  assert.equal(await m.ask(), undefined);
+  assert.equal(m.wire.paid.length, 1);
+  assert.deepEqual([m.claude.status().state, m.told.length], ["off", 1]);
+  assert.equal(await m.ask({ task: "t2" }), undefined);
+  assert.equal(m.wire.paid.length, 1);
+});
+
+test("paid claude: one model that cannot be used leaves the other one on", async () => {
+  const m = machine({ wire: claudeWire({ error: { status: 404, type: "not_found_error" } }) });
+  await m.claude.enter(KEY, ORG);
+  await m.ask();
+  assert.equal(m.claude.status().state, "on");
+  await m.ask({ helper: "opus" });
+  assert.deepEqual([m.claude.status().state, m.claude.status().note], ["resting", "The key cannot use either model right now. I ask again tomorrow."]);
+});
+
+test("paid claude: when the lifetime limit of this computer is used up he hears it once, with the right amount", async () => {
+  const m = machine({ role: "pc", wire: claudeWire({ text: "ok", usage: { output_tokens: 10_000 } }) });
+  await m.claude.enter(KEY, ORG);
+  for (let day = 0; day < 60; day++, m.clock.t += DAY) for (let i = 0; i < 20; i++) await m.ask({ task: `d${day}-${i}` });
+  assert.equal(m.told.length, 1);
+  assert.match(m.told[0]!, /Opus 5\.6 and Sonnet 5\.6 may ever cost on this computer \(\$49\.00\) is used up.*never comes to \$100.*free models/);
+  await m.ask({ task: "one more" });
+  const s = m.claude.status();
+  assert.equal(s.state, "resting");
+  assert.match(s.note!, /this computer/);
+  assert.ok(s.spent.totalUsd > 45 && s.spent.totalUsd <= 49, `$${s.spent.totalUsd}`);
+});
+
 test("paid claude: once he bought credit and presses the switch, it is used at once, not hours later", async () => {
   const m = machine({ wire: claudeWire([{ error: { status: 400, type: "invalid_request_error", message: "Your credit balance is too low to access the Claude API." } }, { text: "ok" }]) });
   await m.claude.enter(KEY, ORG);
@@ -236,6 +286,7 @@ test("paid claude: a count that cannot be read is shown as that, not as zero", a
   assert.equal(s.state, "blocked");
   assert.equal(s.counted, false);
   assert.match(s.note!, /count/);
+  assert.equal(m.again().line(), "Claude (paid, stopped): the count of what it cost cannot be read, so nothing is spent.");
 });
 
 test("paid claude: a count that is gone does not begin again at zero with a press of the switch", async () => {
@@ -293,6 +344,8 @@ test("paid claude: entered on the PC it works on both machines, once they have m
   assert.equal(k.pc.claude.status().state, "waiting");
   assert.match(k.pc.claude.status().note!, /server/);
   assert.equal(await k.pc.ask(), undefined, "nothing is spent before the server's count was read");
+  assert.deepEqual([k.wire.paid.length, k.pc.claude.lane.closed("sonnet", "t1")], [0, "peer"]);
+  k.clock.t += 2 * 60_000;
   const sent: string[] = [];
   await k.sync(sent);
   assert.deepEqual(sent, ["claude-spend.peer.jsonl", "paid-claude.peer.json"], "the count goes first, then the key");
@@ -300,7 +353,6 @@ test("paid claude: entered on the PC it works on both machines, once they have m
   assert.equal(k.server.claude.status().state, "on");
   assert.ok(await k.pc.ask());
   assert.ok(await k.server.ask({ task: "s1" }));
-  assert.deepEqual(k.server.secrets, [KEY], "a key that arrives is told to the log's filter before its first use");
   await k.sync();
   const [a, b] = [k.pc.claude.status().spent, k.server.claude.status().spent];
   assert.equal(a.totalUsd, b.totalUsd);
@@ -318,6 +370,8 @@ test("paid claude: entered on the server it reaches the PC, and the server waits
   assert.equal(k.server.claude.status().state, "waiting");
   assert.match(k.server.claude.status().note!, /PC/);
   assert.equal(await k.server.ask(), undefined);
+  assert.equal(k.wire.paid.length, 0);
+  k.clock.t += 2 * 60_000;
   await k.sync();
   assert.equal(k.server.claude.status().state, "on");
   assert.equal(k.pc.claude.status().state, "on");
@@ -342,6 +396,17 @@ test("paid claude: switched off or removed on one machine, it is so on the other
   await k.sync();
   assert.equal(k.server.claude.status().state, "none");
   assert.ok(!k.server.files().some((f) => k.server.text(f).includes("sk-ant")), "the key is in no file of the server");
+});
+
+test("paid claude: what the PC left on the server is taken in without anybody asking, and lies there only once", async () => {
+  const k = pair();
+  await k.pc.claude.enter(KEY, ORG);
+  await k.sync();
+  assert.deepEqual(k.server.files().filter((f) => /claude/.test(f)), ["claude-spend.peer.jsonl", "paid-claude.peer.json"]);
+  k.server.claude.refresh();
+  assert.deepEqual(k.server.files().filter((f) => /paid-claude/.test(f)), ["paid-claude.json"], "the key is in one file only");
+  assert.match(k.server.text("claude-spend.jsonl"), /"t":"begin"/);
+  assert.match(k.server.text("claude-spend.jsonl"), /"t":"met"/);
 });
 
 test("paid claude: a new PC with an empty data folder gets the count and the key back before it spends", async () => {

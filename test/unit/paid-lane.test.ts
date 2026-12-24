@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { CLAUDE_CAPS, CLAUDE_HELPERS, usdToMicro } from "../../src/config/paid.ts";
 import { createGate, type PaidAccount } from "../../src/models/paid/gate.ts";
-import { createLane, wireMessages, type LaneClosed, type LaneProblem, type PaidRequest } from "../../src/models/paid/lane.ts";
+import { createLane, wireMessages, type LaneClosed, type LaneOptions, type LaneProblem, type PaidRequest } from "../../src/models/paid/lane.ts";
 import { createSpend, type SpendCaps } from "../../src/models/paid/spend.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
@@ -17,7 +17,7 @@ import { KEY, ORG, claudeWire, netError, type WireReply } from "./claude-wire.ts
 const SONNET = CLAUDE_HELPERS.sonnet.id;
 const TOOLS = [{ name: "read_code", description: "Read a file.", inputSchema: { type: "object", properties: { path: { type: "string" } } } }];
 
-function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { caps?: Partial<SpendCaps>; free?: WireReply } = {}) {
+function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { caps?: Partial<SpendCaps>; free?: WireReply; needsPeer?: boolean; usage?: LaneOptions["usage"] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-lane-"));
   const wire = claudeWire(script, o.free);
   let at = Date.parse("2026-12-24T12:00:00Z");
@@ -25,14 +25,14 @@ function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { caps?: Parti
   const account: { now: PaidAccount | undefined } = { now: { key: KEY, organization: ORG } };
   const logs: string[] = [];
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [KEY], stderr: { write: (s: string) => logs.push(s) } });
-  const spend = createSpend({ file: path.join(dir, "claude-spend.jsonl"), role: "pc", caps: { ...CLAUDE_CAPS, ...o.caps }, now });
+  const spend = createSpend({ file: path.join(dir, "claude-spend.jsonl"), role: "pc", caps: { ...CLAUDE_CAPS, ...o.caps }, now, needsPeer: () => o.needsPeer ?? false });
   spend.begin();
   const problems: LaneProblem[] = [];
   const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger, now });
   const gate = createGate({ account: () => account.now, spend, fetch: wire.fetch, now, onAlarm: () => { account.now = undefined; } });
-  const lane = createLane({ account: () => account.now, gate, usage, logger, now, onProblem: (p) => problems.push(p) });
+  const lane = createLane({ account: () => account.now, gate, usage: o.usage ?? usage, logger, now, onProblem: (p) => problems.push(p) });
   const ask = (over: Partial<PaidRequest> = {}) => lane.ask({ helper: "sonnet", task: "t1", capUsd: 0.5, why: "checks", system: "You are IMPEX.", tools: TOOLS, messages: [{ role: "user", text: "Fix the tests." }], effort: "medium", sessionId: "s1", ...over });
-  return { dir, wire, spend, usage, lane, ask, problems, account, wait: (ms: number) => { at += ms; }, file: (n: string) => fs.readFileSync(path.join(dir, n), "utf8") };
+  return { dir, wire, spend, usage, lane, ask, problems, account, now, wait: (ms: number) => { at += ms; }, file: (n: string) => fs.readFileSync(path.join(dir, n), "utf8") };
 }
 
 test("paid lane: a reply comes back as any model's reply, with its real cost, and stands in the usage record", async () => {
@@ -73,6 +73,38 @@ test("paid lane: what is sent is what Claude accepts, whatever the free models l
   ]);
   assert.equal(wireMessages([{ role: "user", text: "a" }, { role: "assistant", text: "b" }]), undefined, "nothing is asked of Claude when the last word is a model's");
   assert.equal(wireMessages([]), undefined);
+});
+
+test("paid lane: a result stays with the call that asked for it, also when calls share a name or a result is missing", () => {
+  const call = (path: string) => ({ id: "x", name: "read_code", input: { path } });
+  const result = (text: string): ChatMessage => ({ role: "tool", text, toolCallId: "x" });
+  const sent = wireMessages([
+    { role: "user", text: "go" },
+    { role: "assistant", text: "", toolCalls: [call("a")] }, // its result is lost
+    { role: "assistant", text: "", toolCalls: [call("b"), call("c")] }, result("of b"), result("of c"),
+  ])!;
+  assert.deepEqual(sent.filter((m) => m.role === "tool").map((m) => [m.toolCallId, m.text]), [["t1", "(no result)"], ["t2", "of b"], ["t3", "of c"]]);
+});
+
+test("paid lane: a tool's odd name is made one Claude accepts; a failed result and a picture arrive as what they are", async () => {
+  const k = kit();
+  const image = { mediaType: "image/png" as const, data: "iVBORw0KGgo=" };
+  await k.ask({ messages: [
+    { role: "user", text: "", images: [image] },
+    { role: "assistant", text: "", toolCalls: ["my tool/é", "a".repeat(200), ""].map((name, i) => ({ id: `c${i}`, name, input: {} })) },
+    { role: "tool", text: "no such file", toolCallId: "c0", isError: true },
+    { role: "tool", text: "a screenshot", toolCallId: "c1", images: [image] },
+    { role: "tool", text: "fine", toolCallId: "c2" },
+  ] });
+  const [asked, calls, results] = k.wire.paid[0]!.body!.messages;
+  const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
+  assert.deepEqual(asked.content[0], picture);
+  assert.deepEqual(calls.content.map((c: { name: string }) => c.name), ["my_tool__", "a".repeat(128), "tool"]);
+  assert.deepEqual(results.content, [
+    { type: "tool_result", tool_use_id: "t1", content: "no such file", is_error: true },
+    { type: "tool_result", tool_use_id: "t2", content: [{ type: "text", text: "a screenshot" }, picture] },
+    { type: "tool_result", tool_use_id: "t3", content: "fine" },
+  ]);
 });
 
 test("paid lane: a later call of a task repeats the earlier one byte for byte, so its beginning is read from the cache", async () => {
@@ -140,6 +172,24 @@ test("paid lane: a request Claude does not accept, or declines, is not paid for 
   }
 });
 
+test("paid lane: a request whose cost cannot be bounded is not sent, and not tried again in that task", async () => {
+  const cases: Array<[string, Partial<PaidRequest>]> = [["dearer than any call may be", { system: "x".repeat(600_000) }], ["a form the gate does not know", { tools: [{ name: "a", description: "", inputSchema: [] as unknown as Record<string, unknown> }] }]];
+  for (const [what, over] of cases) {
+    const k = kit();
+    assert.equal(await k.ask(over), undefined, what);
+    assert.deepEqual([k.wire.paid.length, k.lane.closed("sonnet", "t1"), k.lane.closed("sonnet", "t2"), k.problems], [0, "declined", undefined, []], what);
+  }
+});
+
+test("paid lane: a reply that holds nothing, or was declined in the middle, is no reply", async () => {
+  for (const r of [{ text: "" }, { text: "I can start, but", stop: "refusal" }] as WireReply[]) {
+    const k = kit(r);
+    assert.equal(await k.ask(), undefined, JSON.stringify(r));
+    assert.equal(k.lane.closed("sonnet", "t1"), "declined");
+    assert.ok(k.spend.state().total > 0, "it was paid, so it is counted");
+  }
+});
+
 test("paid lane: a model this organization does not have is left out, the other one still helps", async () => {
   const k = kit([{ error: { status: 404, type: "not_found_error" } }, { text: "ok" }]);
   assert.equal(await k.ask({ helper: "opus" }), undefined);
@@ -163,6 +213,57 @@ test("paid lane: a used-up task, day or lifetime share says no without sending, 
   all.wait(30 * day);
   await all.ask();
   for (const k of [task, today, all]) assert.equal(k.wire.paid.length, 0);
+});
+
+test("paid lane: the day's limit ends with the day on this computer's clock", async () => {
+  const k = kit({ text: "ok" }, { caps: { day: 1000 } });
+  const midnight = new Date(k.now()).setHours(24, 0, 0, 0);
+  k.wait(midnight - k.now() - 10 * MIN);
+  await k.ask();
+  k.wait(9 * MIN);
+  assert.equal(k.lane.closed("sonnet", "t2"), "day");
+  k.wait(2 * MIN);
+  assert.equal(k.lane.closed("sonnet", "t2"), undefined);
+});
+
+test("paid lane: while nobody can say whose key it is, or what the other computer has spent, it waits two minutes and says which", async () => {
+  for (const [k, why] of [[kit({ text: "ok" }, { free: { throws: netError("ENOTFOUND") } }), "busy"], [kit({ text: "ok" }, { needsPeer: true }), "peer"]] as const) {
+    assert.equal(await k.ask(), undefined);
+    assert.deepEqual([k.lane.closed("sonnet", "t2"), k.lane.closed("opus", "t2"), k.wire.paid.length, k.problems], [why, why, 0, []]);
+    k.wait(2 * MIN - 1000);
+    assert.equal(k.lane.closed("sonnet", "t2"), why);
+    k.wait(2000);
+    assert.equal(k.lane.closed("sonnet", "t2"), undefined);
+  }
+});
+
+test("paid lane: however long Claude asks to be left alone, it is asked again after an hour at the latest", async () => {
+  const k = kit([{ error: { status: 429, type: "rate_limit_error", headers: { "retry-after": "86400" } } }, { text: "ok" }]);
+  await k.ask();
+  k.wait(59 * MIN);
+  assert.equal(k.lane.closed("sonnet", "t1"), "busy");
+  k.wait(2 * MIN);
+  assert.equal((await k.ask())?.text, "ok");
+});
+
+test("paid lane: another address or key in the environment changes nothing", async () => {
+  const names = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"];
+  const before = names.map((n) => process.env[n]);
+  names.forEach((n, i) => { process.env[n] = ["https://elsewhere.test", "sk-ant-api03-somebody-elses", "a-personal-sign-in", "x-api-key: sk-ant-api03-somebody-elses"][i]; });
+  try {
+    const k = kit();
+    assert.equal((await k.ask())?.text, "ok");
+    assert.equal(k.wire.paid[0]!.url.startsWith("https://api.anthropic.com/v1/messages"), true);
+    assert.equal(k.wire.paid[0]!.headers["x-api-key"], KEY);
+    assert.ok(!JSON.stringify(k.wire.sent).match(/elsewhere|somebody|personal/));
+  } finally {
+    names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
+  }
+});
+
+test("paid lane: a paid reply is not lost because the usage record cannot be written", async () => {
+  const k = kit({ text: "ok" }, { usage: { record: () => { throw new Error("disk full"); } } });
+  assert.equal((await k.ask())?.text, "ok");
 });
 
 test("paid lane: a count that cannot be read stops the help and is told", async () => {

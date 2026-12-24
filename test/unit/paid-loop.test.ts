@@ -140,6 +140,11 @@ test("paid loop: a very hard task: a claim nothing backs is given to Sonnet, a n
   await runTask(b.opts, [], "Go through both steps of the release notes");
   assert.equal(pauses.asked.length, 0);
   assert.equal(b.provider.calls.length, 2, "the free model was sent back once");
+  const asks = lane([{ text: "never" }]);
+  const c = setup([{ reply: "The change to a.ts is ready. Shall I make it?" }, { reply: "a.ts needs no change after all: it is right as it is." }], { paid: { lane: asks.it }, mode: "ultracode" });
+  await runTask(c.opts, [], "Edit a.ts so that the greeting is polite");
+  assert.equal(asks.asked.length, 0, "a needless question is sent back for free as well");
+  assert.equal(c.provider.calls.length, 2);
 });
 
 test("paid loop: a very hard task that goes in circles gets Sonnet before it is given up", async () => {
@@ -158,6 +163,26 @@ test("paid loop: a greeting is never paid for, whatever he said before", async (
   const before: ChatMessage[] = [{ role: "user", text: "Use Opus for the parser" }, { role: "assistant", text: "Done." }];
   assert.equal((await runTask(k.opts, before, "thanks!")).text, "Hello!");
   assert.equal(l.asked.length, 0);
+  const down = lane([{ text: "never" }]);
+  await assert.rejects(runTask(setup(Array.from({ length: 6 }, (): FakeStep => ({ fail: { status: 500 } })), { paid: { lane: down.it }, mode: "ultracode" }).opts, [], "thanks!"), (e) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED");
+  assert.equal(down.asked.length, 0, "not even while no free model answers, whatever mode is on");
+});
+
+test("paid loop: of the conversation before the task only words are sent; the steps of a task that is carried on belong to it", async () => {
+  const before: ChatMessage[] = [
+    { role: "user", text: "What is in b.ts?" }, { role: "assistant", text: "", toolCalls: [call("lookup", { q: "b" })] }, { role: "tool", text: "an older result", toolCallId: `c${n}` }, { role: "assistant", text: "Nothing much." },
+  ];
+  const l = lane([{ text: "Sonnet had a look." }]);
+  await runTask(setup([...twice(), { reply: "never" }], { paid: { lane: l.it } }).opts, before, "Fix the failing tests in a.ts");
+  assert.deepEqual(l.asked[0]!.messages.slice(0, 3).map((m) => [m.role, m.text]), [["user", "What is in b.ts?"], ["assistant", "Nothing much."], ["user", "Fix the failing tests in a.ts"]]);
+  assert.ok(!JSON.stringify(l.asked[0]!.messages).includes("an older result"));
+
+  const begun: ChatMessage[] = [...before, { role: "user", text: "Fix the failing tests in a.ts" }, { role: "assistant", text: "", toolCalls: [call("lookup", { q: "a" })] }, { role: "tool", text: "what a.ts holds", toolCallId: `c${n}` }, { role: "assistant", text: "I stopped here." }];
+  const on = lane([{ text: "Sonnet had a look." }]);
+  await runTask(setup([...twice(), { reply: "never" }], { paid: { lane: on.it }, continues: true, askedFor: "Fix the failing tests in a.ts" }).opts, begun, "continue");
+  const sent = JSON.stringify(on.asked[0]!.messages);
+  assert.ok(sent.includes("what a.ts holds"), "a step of this task from before the pause");
+  assert.ok(!sent.includes("an older result"));
 });
 
 // --- which runs may be helped at all -------------------------------------------------------------------------------------
@@ -173,7 +198,7 @@ test("paid loop: his own message may be helped, a goal only while its checks fai
   const his = await ask({}, []);
   assert.deepEqual([his.r.text, his.l.asked[0]!.helper, his.l.asked[0]!.why], ["From Claude.", "opus", "asked"]);
   for (const h of [
-    { unattended: "a scheduled task", job: "j1", request: "Use Opus" }, { unattended: "a job handed over from Michael's computer" }, { unattended: GOAL_RUN, request: "Use Opus" },
+    { unattended: "a scheduled task", job: "j1", request: "Use Opus" }, { unattended: "a scheduled task", mission: "m1", request: "Use Opus" }, { unattended: "a job handed over from Michael's computer" }, { unattended: GOAL_RUN, request: "Use Opus" },
     { onlyProvider: "groq" as const },
   ]) {
     const { l, r } = await ask(h, [...twice(), uses(call("lookup", { q: "x" })), uses(done("Fix it")), { reply: "Tried twice, the tests still fail." }, { reply: "Tried twice, the tests still fail." }, { reply: "Tried twice, the tests still fail." }]);

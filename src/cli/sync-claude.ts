@@ -30,7 +30,7 @@ export async function exchangeClaude(claude: Pick<PaidClaude, "meet">, t: Claude
  * of an hour, and seconds after a change made here. Without one it is the server (or the only machine), which takes in what
  * was left there once a minute, so that a key Michael removed on the PC does not lie around here.
  */
-export function shareClaude(a: { claude: Pick<PaidClaude, "meet" | "refresh" | "onChange">; logger: Pick<Logger, "info" | "warn" | "redact">; onClose: (fn: () => void) => void }, target: SyncTarget | undefined,
+export function shareClaude(a: { claude: Pick<PaidClaude, "meet" | "refresh" | "onChange">; logger: Pick<Logger, "info" | "warn">; onClose: (fn: () => void) => void }, target: SyncTarget | undefined,
   o: { transport?: ClaudeTransport; firstMs?: number; everyMs?: number; soonMs?: number } = {}): void {
   const transport = target ? o.transport ?? sshClaudeTransport(target) : undefined;
   const one = async () => {
@@ -39,14 +39,14 @@ export function shareClaude(a: { claude: Pick<PaidClaude, "meet" | "refresh" | "
       const left = await exchangeClaude(a.claude, transport);
       if (left.length) a.logger.info("claude_sync", { left });
     } catch (e) {
-      a.logger.warn("claude_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+      a.logger.warn("claude_sync_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
     }
   };
   let last = Promise.resolve();
   const turn = () => { last = last.then(one); }; // one after the other
   const timers = [setTimeout(turn, o.firstMs ?? 25_000), setInterval(turn, o.everyMs ?? (transport ? 15 : 1) * 60_000)]; // just after the memory's first sync
   let soon: NodeJS.Timeout | undefined;
-  if (transport) a.claude.onChange(() => {
+  a.claude.onChange(() => {
     clearTimeout(soon);
     soon = setTimeout(turn, o.soonMs ?? 5_000);
     soon.unref();
@@ -66,16 +66,15 @@ export const sshAside = (t: SyncTarget, command: string, input = ""): Promise<st
 const MARK = "=====paid-claude.json=====";
 
 export function sshClaudeTransport(t: SyncTarget, run: typeof sshAside = sshAside): ClaudeTransport {
-  const dir = t.remoteDir.replace(/\/+$/, "");
   const show = (name: string) => `if [ -e ${name} ]; then cat ${name}; fi`;
   return {
     async read() {
-      const said = await run(t, `set -e; cd '${dir}'; ${show(CLAUDE_FILES.spend)}; printf '\\n%s\\n' '${MARK}'; ${show(CLAUDE_FILES.key)}`);
-      const at = said.lastIndexOf(MARK);
-      if (at < 0) throw new Error("the server's answer was not whole");
-      return { spend: said.slice(0, at), key: said.slice(at + MARK.length).trim() };
+      const said = await run(t, `set -e; cd '${t.remoteDir}'; ${show(CLAUDE_FILES.spend)}; printf '\\n%s\\n' '${MARK}'; ${show(CLAUDE_FILES.key)}`);
+      const [spend, key] = said.split(MARK);
+      if (key === undefined) throw new Error("the server's answer was not whole");
+      return { spend: spend!, key: key.trim() };
     },
     // Only this user may read what is left there: one of the two files holds the key.
-    write: async (name, text) => void await run(t, `umask 077; cat > '${dir}/${name}.tmp' && mv '${dir}/${name}.tmp' '${dir}/${name}'`, text),
+    write: async (name, text) => void await run(t, `umask 077; cd '${t.remoteDir}' && cat > ${name}.tmp && mv ${name}.tmp ${name}`, text),
   };
 }

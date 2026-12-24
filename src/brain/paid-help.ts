@@ -32,8 +32,7 @@ const CHANCE = 8;
 /** A step that checked the work, and its verdict: the types or a build, or a run of what was built. */
 export function checkOf(s: StepRecord): { kind: "types" | "run"; passed: boolean } | undefined {
   const c = checkRun(s);
-  if (c) return { kind: /\b(?:typecheck|build|tsc|mypy|clippy|vet|check|py_compile|compileall)\b/i.test(c.label.replace(/^(?:run_checks|self_check)\b/, "")) ? "types" : "run", passed: c.passed };
-  if (s.denied) return undefined;
+  if (c) return { kind: /\b(?:typecheck|build|tsc|mypy|clippy|vet|check|py_compile|compileall)\b/i.test(c.label) ? "types" : "run", passed: c.passed };
   const site = siteVerdict(s);
   if (site) return { kind: "run", passed: site === "PASS" };
   const app = s.tool === "ui_check" ? /^(PASSED|FAILED)/.exec(s.output)?.[1] : undefined;
@@ -112,7 +111,6 @@ const LONGEST_TEXT = 16_000;
 const EARLIER_CHARS = 6_000;
 /** What Claude has read stays cheap for five minutes after its last use; a little less, for the way there. */
 const CACHE_MS = 4.5 * 60_000;
-const PICTURE_BYTES = 6_000;
 
 const cutText = (t: string, most = LONGEST_TEXT): string => {
   if (t.length <= most + 200) return t;
@@ -127,17 +125,15 @@ const cutInput = (v: unknown, most: number): unknown =>
 const cut = (list: readonly ChatMessage[], most = LONGEST_TEXT): ChatMessage[] => list.map((m) => ({
   ...m, text: cutText(m.text, most), ...(m.toolCalls ? { toolCalls: m.toolCalls.map((c) => ({ ...c, input: cutInput(c.input, most) })) } : {}),
 }));
-const bytesOf = (list: readonly ChatMessage[]): number => list.reduce((n, m) =>
-  n + Buffer.byteLength(JSON.stringify([m.text, m.toolCalls])) + (m.images?.length ?? 0) * PICTURE_BYTES, 0);
+const bytesOf = (list: readonly ChatMessage[]): number => list.reduce((n, m) => n + Buffer.byteLength(JSON.stringify([m.text, m.toolCalls])), 0);
 
 /** The end of the conversation before this task, as plain words: enough to know what "it" is. */
 function endOf(earlier: readonly ChatMessage[]): ChatMessage[] {
   const words = earlier.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.text }));
   let from = words.length;
-  for (let i = words.length - 1, n = 0; i >= 0; i--) {
-    n += words[i]!.text.length;
+  for (let n = 0; from > 0; from--) {
+    n += words[from - 1]!.text.length;
     if (n > EARLIER_CHARS) break;
-    if (words[i]!.role === "user") from = i;
   }
   return words.slice(from);
 }
@@ -235,6 +231,7 @@ const STOPPED: Record<LaneClosed, string> = {
   "console-limit": "the limit you set at Claude was reached",
   lifetime: "the lifetime limit was reached",
   day: "today's limit was reached",
+  peer: "I did not know yet what was spent on your other computer",
   task: "this task's limit was reached",
   count: "the count of what was spent could not be read",
   busy: "Claude was busy or could not be reached",

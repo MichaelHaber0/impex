@@ -14,8 +14,8 @@ import type { Gate, PaidAccount, PaidCall } from "./gate.ts";
 /** What only Michael can change: no credit left, the limit he set at Claude, the lifetime share used up, the count unreadable. */
 export type LaneProblem = "credit" | "console-limit" | "lifetime" | "count";
 
-/** Why a model may not be asked now. "busy": Claude is, or it cannot be reached. "model": this key does not have it. "declined": it did not take this task's request. */
-export type LaneClosed = LaneProblem | "off" | "day" | "task" | "busy" | "model" | "declined";
+/** Why a model may not be asked now. "peer": what the other computer has spent is not known yet. "busy": Claude is, or it cannot be reached. "model": this key does not have it. "declined": it did not take this task's request. */
+export type LaneClosed = LaneProblem | "off" | "peer" | "day" | "task" | "busy" | "model" | "declined";
 
 export interface PaidRequest {
   helper: ClaudeHelper;
@@ -49,7 +49,8 @@ export interface LaneOptions {
   gate: Gate;
   usage: Pick<UsageTracker, "record">;
   logger: Logger;
-  onProblem?: (p: LaneProblem) => void;
+  /** Said every time it is met; whoever listens decides how often he hears it. */
+  onProblem: (p: LaneProblem) => void;
   now?: () => number;
 }
 
@@ -103,18 +104,10 @@ export function createLane(o: LaneOptions): Lane {
   const rest = new Map<ClaudeHelper | "*", { until: number; why: LaneClosed }>();
   /** Tasks that get nothing more from a model, and why. */
   const over = new Map<string, LaneClosed>();
-  const told = new Set<LaneProblem>();
   const slot = (helper: ClaudeHelper, task: string) => `${helper} ${task}`;
-  const close = (r: PaidRequest, why: LaneClosed) => {
-    if (over.size > 5_000) over.clear();
-    over.set(slot(r.helper, r.task), why);
-  };
+  const close = (r: PaidRequest, why: LaneClosed) => void over.set(slot(r.helper, r.task), why);
   const hold = (ms: number, why: LaneClosed, who: ClaudeHelper | "*" = "*") => void rest.set(who, { until: now() + ms, why });
-  const tell = (p: LaneProblem) => {
-    if (told.has(p)) return;
-    told.add(p);
-    o.onProblem?.(p);
-  };
+  const his = (ms: number, why: LaneProblem) => { hold(ms, why); o.onProblem(why); };
   const closed = (helper: ClaudeHelper, task: string): LaneClosed | undefined => {
     if (!o.account()) return "off";
     for (const who of ["*", helper] as const) {
@@ -129,16 +122,17 @@ export function createLane(o: LaneOptions): Lane {
     if (why === "task") close(r, "task");
     else if (why === "amount" || why === "shape") close(r, "declined");
     else if (why === "day") hold(new Date(now()).setHours(24, 0, 0, 0) - now(), "day");
-    else if (why === "lifetime") { hold(24 * HOUR, "lifetime"); tell("lifetime"); }
-    else if (why === "unreadable") { hold(10 * MINUTE, "count"); tell("count"); }
-    else if (why === "peer" || why === "offline") hold(2 * MINUTE, "busy");
+    else if (why === "lifetime") his(24 * HOUR, "lifetime");
+    else if (why === "unreadable") his(10 * MINUTE, "count");
+    else if (why === "peer") hold(2 * MINUTE, "peer");
+    else if (why === "offline") hold(2 * MINUTE, "busy");
     // "off", "organization" and "key": there is no account any more, so nothing is asked.
   };
 
   /** Claude answered with an error, or no answer came. */
   const failed = (r: PaidRequest, e: ModelError, code: unknown): void => {
-    if (e.kind === "BILLING") { hold(6 * HOUR, "credit"); tell("credit"); }
-    else if (code === "enforced_spend_limit_reached" || (e.kind === "BAD_REQUEST" && /\bAPI usage limits\b/i.test(e.message))) { hold(24 * HOUR, "console-limit"); tell("console-limit"); }
+    if (e.kind === "BILLING") his(6 * HOUR, "credit");
+    else if (code === "enforced_spend_limit_reached" || (e.kind === "BAD_REQUEST" && /\bAPI usage limits\b/i.test(e.message))) his(24 * HOUR, "console-limit");
     else if (e.kind === "BAD_REQUEST" || e.kind === "TOO_LARGE" || e.kind === "BAD_OUTPUT") close(r, "declined");
     else if (e.kind === "CONFIG") hold(24 * HOUR, "model", r.helper);
     else if (e.kind === "RATE_LIMIT") hold(Math.min(e.retryAfterMs ?? MINUTE, HOUR), "busy");
@@ -147,7 +141,7 @@ export function createLane(o: LaneOptions): Lane {
 
   return {
     closed,
-    wake() { rest.clear(); told.clear(); },
+    wake: () => rest.clear(),
 
     async ask(r) {
       const messages = closed(r.helper, r.task) ? undefined : wireMessages(r.messages);
@@ -173,9 +167,8 @@ export function createLane(o: LaneOptions): Lane {
         return undefined;
       }
       const latencyMs = now() - started;
-      const { native: _thinking, ...reply } = res;
       const response: ModelResponse = {
-        ...reply, native: undefined, provider: "anthropic", model: id, costUsd: microToUsd(call.cost ?? 0), priceEstimated: false, latencyMs,
+        ...res, native: undefined, provider: "anthropic", model: id, costUsd: microToUsd(call.cost ?? 0), priceEstimated: false, latencyMs,
         attempts: [{ provider: "anthropic", model: id, outcome: "ok", latencyMs }],
       };
       try { o.usage.record(response, r.sessionId); } catch { /* the spending count is what holds; this record is for the reports */ }
