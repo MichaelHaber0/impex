@@ -5,7 +5,7 @@
 import { NotAttempted } from "../tools/outcome.ts";
 import { containsCredential, redactRecord } from "../shared/logger.ts";
 import { phoneClock } from "../iphone/jobs.ts";
-import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, type Action, type Question, type Ref } from "./build.ts";
+import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, type Action, type Question, type Ref, yours } from "./build.ts";
 import { LANGUAGE_NAMES, languageCode, languageSaid, voice } from "./languages.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
 import { afterTimer, dayHeat, degrees, drawn, forToday, freeNames, isDrawn, keepsOut, lineByLine, oneStart, siteSearch, switchesSaid, toPerson, typed, unseenWords, whichList } from "./meant.ts";
@@ -81,6 +81,7 @@ export function readPlan(draft: Draft): Plan {
   lines = whichList(lines, says, fresh);
   forToday(lines, about, runsByItself(start), changes);
   lines = sameAddress(samePerson(lines, says, changes), changes);
+  if (/\b(?:last|latest|newest|(?:most )?recent) screenshots?\b/i.test(says)) for (const { step } of lines) if (step.do === "last_photo") step.type ??= "screenshot";
   appleTranslates(lines, (to) => languageCode(to) !== undefined);
   namedPerson(lines, says);
   recipients(lines, changes, problems);
@@ -468,7 +469,7 @@ function whereTo(step: Step, to: string, ask: (name: string, question: string, s
   if (step.do === "message" || step.do === "call") return privateIn(to) ? "the right person" : to;
   if (step.do === "email") {
     if (/^(?:me|myself|mine)$/i.test(to)) return ask("my email", "What is your email address?");
-    return EMAIL.test(to) ? to : ask("email address", `What is the email address of ${to}?`);
+    return EMAIL.test(to) ? to : ask("email address", `What is the email address of ${yours(to)}?`);
   }
   if (!["directions", "travel_time", "weather", "forecast"].includes(step.do)) return to;
   const own = OWN_PLACE.exec(to)?.[1]!.toLowerCase();

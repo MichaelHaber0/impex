@@ -23,9 +23,16 @@ const shown = (value: Plist): string => {
   return string.replace(/\ufffc/g, () => names.shift()!);
 };
 
+test("the last screenshot is one, not the last photo", () => {
+  const read = (more: object, description: string) => plan([{ do: "last_photo", save_as: "shot", ...more }, { do: "photo_text", value: "{shot}", save_as: "words" }, { do: "copy", value: "{words}" }], { description }).steps[0]!.type;
+  assert.equal(read({}, "Turns your last screenshot into text you can paste."), "screenshot");
+  assert.equal(read({}, "Turns your last photo into text you can paste."), undefined);
+});
+
 test("your boss's address is asked once, while it is added, and not at every run", () => {
   const steps = plan([{ do: "ask", question: "Who is your boss? (name or email)", type: "text", save_as: "boss" }, { do: "email", to: "{boss}", title: "Sick today", text: "I am sick today." }], { description: "Sends an email to your boss saying you're sick today." }).steps;
   assert.deepEqual(steps.map((s) => [s.do, s.to]), [["setup", undefined], ["email", "{email address}"]]);
+  assert.equal(steps[0]!.question, "What is the email address of your boss?");
   assert.deepEqual(plan([{ do: "ask", question: "Which email address?", type: "text", save_as: "who" }, { do: "email", to: "{who}", title: "Hi", text: "Hello" }], { description: "Sends a short hello by email." }).steps.map((s) => s.do), ["ask", "email"]);
 });
 
