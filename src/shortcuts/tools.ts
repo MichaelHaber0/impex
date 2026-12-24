@@ -140,7 +140,7 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
   const missed = new Set<string>();
   const unmet = (wish: string, plan: { start: { when: string }; steps: readonly Step[] }): string => {
     const once = (key: string, says: string) => (missed.has(key) ? [] : (missed.add(key), [says]));
-    return [...(plan.start.when === "tap" && runsByItself(wish) ? once("start", 'The user wants it to run by itself at the moment they named: write it as start, like "every day at 07:00", "leave work", "alarm stopped" or "charger"') : []),
+    return [...(plan.start.when === "tap" && runsByItself(wish) ? once("start", 'The user wants it to run by itself at the moment they named: write it as start, like "every day at 07:00", "leave work", "alarm stopped", "bedtime" or "charger"') : []),
       ...(/\beta\b|\b(?:arrival|travel) time\b/i.test(wish) && !plan.steps.some((s) => ["travel_time", "directions"].includes(s.do))
         ? once("eta", 'The user also wants the time until they are there: add {"do":"travel_time","to":"home","save_as":"time"} before it is used and write {time} in the text') : [])].join(". ");
   };

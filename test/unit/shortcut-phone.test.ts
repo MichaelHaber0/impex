@@ -23,6 +23,13 @@ const shown = (value: Plist): string => {
   return string.replace(/\ufffc/g, () => names.shift()!);
 };
 
+test("the weather at the current location is the weather here", () => {
+  for (const more of [{ at: "current location" }, { to: "my location", at: "now" }, { location: "here" }]) {
+    const [step] = plan([{ do: "weather", save_as: "sky", ...more }, { do: "show", text: "{sky.temperature}" }], { description: "Shows how warm it is outside." }).steps;
+    assert.deepEqual([step!.to, step!.at === "now" ? undefined : step!.at], [undefined, undefined]);
+  }
+});
+
 test("the last screenshot is one, not the last photo", () => {
   const read = (more: object, description: string) => plan([{ do: "last_photo", save_as: "shot", ...more }, { do: "photo_text", value: "{shot}", save_as: "words" }, { do: "copy", value: "{words}" }], { description }).steps[0]!.type;
   assert.equal(read({}, "Turns your last screenshot into text you can paste."), "screenshot");

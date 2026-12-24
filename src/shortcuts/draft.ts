@@ -504,6 +504,8 @@ const A_DAY = /^(?:(today|tonight)|(tomorrow)|(?:right )?now|current(?:ly)?)$/i;
 /** {"do":"forecast","to":"tomorrow"}: a day is no town, and one day of the forecast is the weather step's. */
 function weatherOf(kind: string, raw: Loose): string {
   const f = ["at", "to", "day", "date", "when", "time", "for", "period", "location", "place", "city", "type", "value"].find((k) => typeof raw[k] === "string" && A_DAY.test((raw[k] as string).trim()));
+  // The weather is of where the phone is, unless a town is named.
+  if (kind === "weather") for (const k of ["at", "to", "location", "place", "city"]) if (/^\W*(?:here|(?:my |the |your )?(?:current |phone['’]s )?(?:location|position|place))\W*$/i.test(str(raw[k]))) delete raw[k];
   if (!f || (kind === "weather" && f === "at")) return kind;
   const [, today, tomorrow] = A_DAY.exec((raw[f] as string).trim())!;
   delete raw[f];
