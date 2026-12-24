@@ -117,7 +117,9 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
   const swept = o.tidy === false ? { files: 0, bytes: 0 } : [
     sweep(path.join(o.dataDir, "screenshots"), 14 * DAY, o.now),
     sweep(path.join(o.dataDir, "self-heal"), 14 * DAY, o.now, /^broken-/),
-    sweep(path.join(o.root, ".playwright-mcp"), 7 * DAY, o.now, /\.(png|jpe?g|pdf)$/i),
+    // Only what the browser server names by itself (page-2026-12-24T00-17-35-550Z.yml): a file that was saved or downloaded there under a name is
+    // Michael's, and so is a page printed as PDF: nothing prints one by itself (E-1940, E-1941).
+    sweep(path.join(o.root, ".playwright-mcp"), 7 * DAY, o.now, /^[a-z-]+-\d{4}-\d\d-\d\dT[\d-]+Z\.(?:png|jpe?g|webp|ya?ml|log|json|md|txt)$/),
   ].reduce((a, b) => ({ files: a.files + b.files, bytes: a.bytes + b.bytes }), { files: 0, bytes: 0 });
   if (swept.files) fixed.push(`Removed ${swept.files} old screenshot/backup file${swept.files === 1 ? "" : "s"} (${(swept.bytes / 1024 ** 2).toFixed(1)} MB).`);
   return { problems, fixed, lines };
