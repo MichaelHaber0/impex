@@ -179,6 +179,8 @@ export interface ToolOutput {
   links?: string[];
   source?: { url: string; retrievedAt: string; publishedAt?: string; lastModified?: string; ageSeconds?: number };
   artifact?: { name: string; path: string };
+  /** All of them, when one call made several files. */
+  artifacts?: { name: string; path: string }[];
   /** Pictures for the model to look at (a screenshot). Dropped, with a note, for models that cannot see. */
   images?: ImagePart[];
   /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
@@ -206,6 +208,7 @@ export interface ToolResult {
   links?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
+  artifacts?: ToolOutput["artifacts"];
   images?: ImagePart[];
   answer?: string;
   private?: boolean;
@@ -635,7 +638,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.artifacts ? { artifacts: out.artifacts } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

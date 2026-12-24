@@ -8,6 +8,7 @@ import type { PaidService } from "../config/paid.ts";
 import type { Risk, Tool } from "./registry.ts";
 
 /** What a tool may hand back: text, plus the structured parts the runtime uses (links, a source, a file, pictures). */
+const artifact = z.object({ name: z.string(), path: z.string() });
 const output = z.object({
   text: z.string().describe("What the tool found or did, in words, for the model to read."),
   urls: z.array(z.string()).optional().describe("Links the tool vouches for (search-engine result URLs), never scraped from text."),
@@ -16,7 +17,8 @@ const output = z.object({
     url: z.string(), retrievedAt: z.string(),
     publishedAt: z.string().optional(), lastModified: z.string().optional(), ageSeconds: z.number().optional(),
   }).optional().describe("Where the text came from and when."),
-  artifact: z.object({ name: z.string(), path: z.string() }).optional().describe("A file the tool made."),
+  artifact: artifact.optional().describe("A file the tool made."),
+  artifacts: z.array(artifact).optional().describe("All of them, when one call made several files."),
   images: z.array(z.object({ mediaType: z.string().regex(/^image\//), data: z.string() })).optional().describe("Pictures for the model to look at."),
   failed: z.boolean().optional().describe("The tool ran but what it was asked to do did not happen."),
   answer: z.string().optional().describe("The finished reply, written by the tool from what it looked up."),
@@ -41,7 +43,7 @@ export const NO_OUTPUT = "(the tool returned no output)";
  * empty (a blank reads as a result to a model, and some providers refuse an empty tool message). Anything else throws
  * `MalformedOutput`, naming the tool and the first thing that is wrong.
  */
-export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; links?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean; answer?: string; private?: boolean } {
+export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; links?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; artifacts?: { name: string; path: string }[]; images?: Array<{ mediaType: string; data: string }>; failed?: boolean; answer?: string; private?: boolean } {
   if (typeof value === "string") return { text: value === "" ? NO_OUTPUT : value };
   const parsed = output.safeParse(value);
   if (!parsed.success) {

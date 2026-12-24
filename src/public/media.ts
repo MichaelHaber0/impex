@@ -33,8 +33,8 @@ const VISION_READY = new Set<ImagePart["mediaType"]>(["image/png", "image/jpeg",
 // One conversion at a time; at most 4 wait, more get "couldn't open" rather than piling up in memory.
 let chain: Promise<unknown> = Promise.resolve();
 let waiting = 0;
-/** Runs ffmpeg on the bytes with fixed arguments; undefined when it is not installed, overloaded or fails. */
-export function convert(bytes: Buffer, out: { ext: string; args: string[] }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
+/** Runs ffmpeg on the bytes with fixed arguments; undefined when it is not installed, overloaded or fails. `space`: its address space, when the usual one is too small. */
+export function convert(bytes: Buffer, out: { ext: string; args: string[]; space?: number }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
   if (waiting >= 5) return Promise.resolve(undefined);
   waiting++;
   const next = chain.then(() => convertNow(bytes, out, run)).finally(() => { waiting--; });
@@ -42,7 +42,7 @@ export function convert(bytes: Buffer, out: { ext: string; args: string[] }, run
   return next;
 }
 
-async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, run: typeof spawn): Promise<Buffer | undefined> {
+async function convertNow(bytes: Buffer, out: { ext: string; args: string[]; space?: number }, run: typeof spawn): Promise<Buffer | undefined> {
   const dir = mkdtempSync(join(tmpdir(), "impex-media-"));
   try {
     const src = join(dir, "in");
@@ -54,7 +54,7 @@ async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, r
       // -filter_threads 1 too (E-278): under the address-space cap the scale filter's extra threads sometimes failed
       // to start on a busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
       const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
-      const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--", "ffmpeg", ...args], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs }) : run("ffmpeg", args, { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
+      const p = prlimit ? run("prlimit", [`--as=${out.space ?? MEDIA_LIMITS.convertBytes}`, "--", "ffmpeg", ...args], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs }) : run("ffmpeg", args, { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
       p.on("error", () => resolve(false));
       p.on("close", (code) => resolve(code === 0));
     });
@@ -65,6 +65,8 @@ async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, r
 export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "wav", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-ac", "1", "-ar", "16000", "-f", "wav"] }, run);
 /** For an engine reached over the network: five minutes are 1.8 MB instead of the WAV's 9.6 MB (E-1302). AAC is built into every ffmpeg. */
 const toSpeechM4a = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
+/** IMPEX's own chart drawing as a picture. The part of ffmpeg that reads SVG maps more than 400 MB of address space and crashed there; it uses 63 MB (measured 2026-12-24). */
+export const toChartPng = (svg: string, run?: typeof spawn) => convert(Buffer.from(svg, "utf8"), { ext: "png", args: ["-frames:v", "1", "-f", "image2"], space: 1024 * 1024 * 1024 }, run);
 export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
 
 /** Time to convert one voice note and write it down, counted from when it is its turn. */

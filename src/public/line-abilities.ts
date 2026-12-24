@@ -1,8 +1,9 @@
 // What the public iMessage line does without asking a model (ADR-0345): "call me", voice notes, chat backgrounds, "status",
-// "stop" for background jobs and the list of what IMPEX can do. The owner's line has the same words; here every answer is
+// "stop" for background jobs, the stress test of its models (ADR-0398) and the list of what IMPEX can do. The owner's line has the same words; here every answer is
 // about the account that wrote, and nothing reaches the owner's computer, files or accounts.
 import { asksForCall, onlyVoiceWish, splitCallReply, voiceWish } from "../call/words.ts";
 import { BACKGROUND_HELP, parseBackgroundCommand, type BackgroundChoice } from "../photon/background.ts";
+import { asksForModelTest } from "../shared/model-test-words.ts";
 import { chunk } from "../voice/cloudflare-tts.ts";
 import { joinWav } from "../voice/speak-long.ts";
 import type { AccountState } from "./account-state.ts";
@@ -12,6 +13,7 @@ import type { PlatformChat, TurnResult } from "./conversation.ts";
 import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
 import { namesHelpLine } from "./help-line.ts";
 import { toVoiceNote } from "./media.ts";
+import type { ModelTest } from "./model-test.ts";
 import type { WorkDesk } from "./work.ts";
 
 const STATUS = /^(?:\/status|\/jobs|status(?: update)?|progress|(?:my|list(?: my)?) jobs|what'?s running|what are you (?:doing|working on)(?: now| right now)?|how(?:'s| is) (?:it|the job|my job) (?:going|coming(?: along)?))\s*[?!.]*$/i;
@@ -43,6 +45,7 @@ export function lineAbilities(o: {
   state: AccountState;
   chat: Pick<PlatformChat, "callAbilities" | "speak">;
   work: WorkDesk;
+  modelTest: ModelTest;
   /** Absent: calls are switched off. */
   calls?: PublicCalls;
   background: (account: string, choice: BackgroundChoice) => Promise<boolean>;
@@ -77,6 +80,9 @@ export function lineAbilities(o: {
         if (going || !SMALL_TALK.test(text)) return done(going || "Nothing is running in the background.");
       }
       if (HELP.test(text)) return done(lineHelp({ calls: Boolean(o.calls), voice: o.chat.callAbilities(account).speak }));
+      // Without a model, so it also works while they are down, which is when it is asked for.
+      const test = asksForModelTest(text);
+      if (test) return done(o.modelTest.ask(account, o.work, text, test.again));
       const wish = voiceWish(text);
       if (wish === "always" || wish === "never") {
         if (wish === "always" && !o.chat.callAbilities(account).speak) return done("I can't make voice notes right now. Ask me again later.");

@@ -30,6 +30,7 @@ import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { nearlySame } from "./initiative.ts";
+import { lookAgain } from "./second-look.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
@@ -214,6 +215,8 @@ export interface TaskOptions {
   onRecord?: (record: TaskRecord) => void;
   /** Tool groups to load before the first model call, worked out from Michael's words (ADR-0021). */
   preload?: (objective: string) => string[];
+  /** The tool groups any text names (intent.ts), for a second look at "I can't" (ADR-0399). */
+  groupsFor?: (text: string) => string[];
   /** Pictures Michael attached to this request. */
   images?: ImagePart[];
   /** The IMPEX messages his request points at (an inline reply, a reaction): told to the model as IMPEX's note, never as his words. */
@@ -809,6 +812,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
   let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
+  let lookedAgain = false; // an answer that said "I can't" without a try went back once (ADR-0399)
   let planNudges = 0; // verifier turns about open plan steps (E-128)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
@@ -1127,7 +1131,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // His own message is read by the stronger free models first (E-1521); so is what follows it (ADR-0285, E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
     // models first; a small model stays the fallback. That says who answers, not how long it thinks: effort "high" was the
     // flag for it until E-950, and made gpt-oss reason at full effort after every tool step, out of Groq's 8,000 tokens a minute.
-    ...(opts.fast ? { fast: true } : opts.careful || record.steps.length > 0 ? { strongFirst: true } : {}),
+    ...(opts.fast ? { fast: true } : opts.careful || lookedAgain || record.steps.length > 0 ? { strongFirst: true } : {}),
     effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
     messages: newestPictures(messages).map(named),
@@ -1509,6 +1513,24 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("go_ahead_sent_back", { taskId: record.id, nudge: goAheadNudges });
           continue;
         }
+        // ADR-0399: "I can't do that" while nothing was tried, or while a group of tools for it was left out: back once, with
+        // those loaded. The first answer stays the draft; the checks below read what comes of it like any other answer.
+        const look = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && !lookedAgain && !limitReached()
+          ? lookAgain({ answer, said: userText, steps: record.steps, tools: opts.tools, wanted: opts.groupsFor ?? (() => []) }) : undefined;
+        if (look) {
+          newMessages.push(hesitantAnswer = { ...assistant, internal: true });
+          draft = answer;
+          draftBy = r;
+          pieces.length = 0;
+          lookedAgain = true;
+          checking = "for another way";
+          record.nudged = true;
+          for (const g of look.groups) if (!active.has(g)) { active.add(g); groupOrder = undefined; }
+          nudge = { role: "user", text: look.note, internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("no_sent_back", { taskId: record.id, groups: look.groups });
+          continue;
+        }
         if (nudgeWith) {
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
@@ -1841,7 +1863,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           shown.push({ text: result.text, changes, tool: call.name, input });
           actionReceipts.push({ tool: call.name, input, changes });
         }
-        if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
+        if (step.ok) for (const a of result.artifacts ?? (result.artifact ? [result.artifact] : [])) artifacts.set(a.path, a.name);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
         if (ran && !priorAttempt && valid.ok) {
