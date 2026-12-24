@@ -5,13 +5,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { childEnv } from "../tools/builtin/pc.ts";
 import type { Rect } from "./actions.ts";
-import { SECRET_WINDOWS, type Control, type Front } from "./policy.ts";
+import { SECRET_WINDOWS, type Box, type Control, type FileThere, type Front } from "./policy.ts";
 
 const SOURCE = path.join(import.meta.dirname, "windows", "Hands.cs");
 const REFERENCES = ["System", "System.Core", "System.Web.Extensions", "WindowsBase", "UIAutomationClient", "UIAutomationTypes"];
 
-/** Why a step did not run: `taken` the user moved the mouse or typed, `stopped` they pressed Esc twice or Stop, `own` it would hit IMPEX's own window. */
-export type HandsCode = "taken" | "stopped" | "own" | "elevated" | "failed" | "gone";
+/** Why a step did not run: `taken` the user moved the mouse or typed, `stopped` they pressed Esc twice or Stop, `own` it would hit IMPEX's own window,
+ *  `typing` they are writing to IMPEX, `changed` something else is there than what was looked at (nothing was done yet), `moved` the same in the middle. */
+export type HandsCode = "taken" | "stopped" | "own" | "elevated" | "failed" | "gone" | "typing" | "changed" | "moved";
 export class HandsError extends Error {
   readonly code: HandsCode;
   constructor(message: string, code: HandsCode) {
@@ -21,10 +22,14 @@ export class HandsError extends Error {
   }
 }
 
-export interface Found extends Control { x: number; y: number; w: number; h: number; front: Front }
+export interface Found extends Control { x: number; y: number; front: Front }
+/** What was looked at and judged. Right before a button or key goes down the helper compares it with what is there. */
+export interface Was { win?: number; name?: string; type?: string }
+export const was = (seen: { control?: Control | undefined; front: Front }): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type } : {}) });
 export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
 
-export type HandsEvent = { ev: "taken" | "idle" | "stop" } | { ev: "gone"; why: string };
+/** "elsewhere": while a question stood there the user clicked or typed in another window. */
+export type HandsEvent = { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string };
 
 /** Whether passwords can be seen on the screen. The only part that also runs with computer control off. */
 export interface Eyes {
@@ -43,16 +48,20 @@ export interface Hands extends Eyes {
   stop(): void;
   /** Whether the user's own mouse and keys count as taking over (not while they answer a question of IMPEX). */
   watch(on: boolean): void;
-  click(at: { x: number; y: number }, button: "left" | "right", count: number): Promise<void>;
+  click(at: { x: number; y: number }, button: "left" | "right", count: number, was?: Was): Promise<void>;
   move(at: { x: number; y: number }): Promise<void>;
-  drag(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>;
+  drag(from: { x: number; y: number }, to: { x: number; y: number }, was?: Was): Promise<void>;
   scroll(at: { x: number; y: number } | undefined, notches: number): Promise<void>;
-  type(text: string, newline: "enter" | "shift"): Promise<number>;
-  keys(chords: string[][]): Promise<void>;
+  type(text: string, newline: "enter" | "shift", was?: Was): Promise<number>;
+  keys(chords: string[][], was?: Was): Promise<void>;
   /** What is under a point; `near`: what the model aims at, looked for a little around the point. */
   at(at: { x: number; y: number }, near?: string): Promise<Found>;
   focus(): Promise<{ control?: Control; front: Front }>;
   front(): Promise<Front>;
+  /** The words and buttons around a point, or around what has the keyboard. */
+  box(at?: { x: number; y: number }): Promise<Box>;
+  /** The files that go by this name in the folder window `win`. */
+  files(win: number, name: string): Promise<FileThere[]>;
   controls(screen: Rect, find?: string): Promise<{ front: Front; items: Listed[] }>;
   open(what: string): Promise<string>;
 }
@@ -99,7 +108,9 @@ export function startHands(o: HandsOptions): Hands {
       if (!line.startsWith("{")) continue;
       let m: Record<string, unknown>;
       try { m = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
-      if (m.ev === "taken" || m.ev === "idle" || m.ev === "stop") { o.onEvent({ ev: m.ev }); continue; }
+      if (m.ev === "taken" || m.ev === "idle" || m.ev === "stop" || m.ev === "elsewhere") { o.onEvent({ ev: m.ev }); continue; }
+      // Then the user could not take over, and Esc would do nothing.
+      if (m.ev === "nohook") { end("Windows does not let it notice when you take the mouse or press Esc."); child.kill(); continue; }
       const w = waiting.get(Number(m.id));
       if (!w) continue;
       waiting.delete(Number(m.id));
@@ -118,8 +129,9 @@ export function startHands(o: HandsOptions): Hands {
   });
   const later = (op: string, more: object = {}) => { if (gone === undefined) child.stdin!.write(`${JSON.stringify({ id: 0, op, ...more })}\n`); };
 
-  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
-  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: Array.isArray(m.around) ? m.around.map(String) : [] });
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
+  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}) });
 
   return {
     guard: (own) => later("guard", { own, ...SECRET_WINDOWS }),
@@ -127,21 +139,29 @@ export function startHands(o: HandsOptions): Hands {
     arm: async (a) => void (await ask("arm", a)),
     stop: () => later("stop"),
     watch: (on) => later("watch", { on }),
-    click: async (at, button, count) => void (await ask("click", { ...at, button, count })),
+    click: async (at, button, count, w) => void (await ask("click", { ...at, button, count, was: w })),
     move: async (at) => void (await ask("move", at)),
-    drag: async (from, to) => void (await ask("drag", { ...from, to_x: to.x, to_y: to.y })),
+    drag: async (from, to, w) => void (await ask("drag", { ...from, to_x: to.x, to_y: to.y, was: w })),
     scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
-    type: async (text, newline) => Number((await ask("type", { text, newline }, 30_000 + text.length * 60)).typed ?? 0),
-    keys: async (chords) => void (await ask("keys", { chords })),
+    type: async (text, newline, w) => Number((await ask("type", { text, newline, was: w }, 30_000 + text.length * 60)).typed ?? 0),
+    keys: async (chords, w) => void (await ask("keys", { chords, was: w })),
     async at(at, near) {
       const m = await ask("at", { ...at, ...(near ? { near } : {}) });
-      return { ...control(m), x: Number(m.x), y: Number(m.y), w: Number(m.w ?? 0), h: Number(m.h ?? 0), front: front(m) };
+      return { ...control(m), x: Number(m.x), y: Number(m.y), front: front(m) };
     },
     async focus() {
       const m = await ask("focus");
       return { ...(m.type ? { control: control(m) } : {}), front: front(m) };
     },
     front: async () => front(await ask("front")),
+    async box(at) {
+      const m = await ask("box", at ?? { focus: true });
+      return { texts: strings(m.texts), buttons: strings(m.buttons) };
+    },
+    async files(win, name) {
+      const m = await ask("files", { win, name });
+      return (Array.isArray(m.files) ? (m.files as Array<Record<string, unknown>>) : []).map((f) => ({ path: String(f.path ?? ""), ...(typeof f.target === "string" ? { target: f.target } : {}), ...(typeof f.args === "string" ? { args: f.args } : {}) }));
+    },
     async controls(screen, find) {
       const m = await ask("controls", { ...screen, ...(find ? { find } : {}) }, 15_000);
       return { front: front(m), items: (m.items as Listed[] | undefined) ?? [] };

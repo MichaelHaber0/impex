@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import { handsCommand, HandsError, startHands, type HandsEvent } from "../../src/dive/hands.ts";
+import { handsCommand, HandsError, startHands, was, type HandsEvent } from "../../src/dive/hands.ts";
 
 function start(answer: (m: Record<string, unknown>) => object | undefined) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, kill() { return true; } });
@@ -25,18 +25,18 @@ function start(answer: (m: Record<string, unknown>) => object | undefined) {
 
 test("requests find their answers, problems keep their reason, events are passed on", async () => {
   const { hands, child, asked, events } = start((m) => m.op === "click" ? { ok: false, error: "The user took over.", code: "taken" }
-    : m.op === "at" ? { ok: true, name: "Save", type: "Button", around: ["Toolbar"], x: 5, y: 6, w: 40, h: 20, app: "NOTEPAD", title: "Notes", elevated: true }
+    : m.op === "at" ? { ok: true, name: "Save", type: "Button", around: ["Toolbar"], x: 5, y: 6, high: 20, value: "v", win: 77, app: "NOTEPAD", title: "Notes", elevated: true }
       : m.op === "stop" || m.op === "watch" ? undefined : { ok: true, typed: 3, items: [{ name: "Save", type: "Button", x: 1, y: 2, on: true }], app: "notepad", title: "Notes" });
   await hands.arm({ own: [42], speed: "fast" });
   assert.deepEqual(asked[0], { id: 1, op: "arm", own: [42], speed: "fast" });
-  assert.deepEqual(await hands.at({ x: 1, y: 2 }, "Save button"), { name: "Save", type: "Button", around: ["Toolbar"], x: 5, y: 6, w: 40, h: 20, front: { app: "notepad", title: "Notes", elevated: true } });
+  assert.deepEqual(await hands.at({ x: 1, y: 2 }, "Save button"), { name: "Save", type: "Button", around: ["Toolbar"], x: 5, y: 6, h: 20, value: "v", front: { app: "notepad", title: "Notes", win: 77, elevated: true } });
   await assert.rejects(hands.click({ x: 1, y: 2 }, "left", 1), (e) => e instanceof HandsError && e.code === "taken");
   assert.equal(await hands.type("abc", "shift"), 3);
   assert.equal((await hands.controls({ x: 0, y: 0, w: 10, h: 10 })).items.length, 1);
   child.stdout.write('{"ev":"ready"}\nnoise from PowerShell\n{"ev":"ta');
-  child.stdout.write('ken"}\n{"ev":"idle"}\n{"ev":"stop"}\n');
+  child.stdout.write('ken"}\n{"ev":"idle"}\n{"ev":"stop"}\n{"ev":"elsewhere"}\n');
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(events, [{ ev: "taken" }, { ev: "idle" }, { ev: "stop" }]);
+  assert.deepEqual(events, [{ ev: "taken" }, { ev: "idle" }, { ev: "stop" }, { ev: "elsewhere" }]);
   hands.stop();
   hands.watch(false);
   await new Promise((r) => setImmediate(r));
@@ -79,4 +79,27 @@ test("it is started with Windows' own PowerShell, with the path quoted", () => {
   const [program, args] = handsCommand("C:\\It's here\\Hands.cs");
   assert.equal(program, "powershell.exe");
   assert.match(args.at(-1)!, /ReadAllText\('C:\\It''s here\\Hands\.cs'\)/);
+});
+
+test("a press says what was looked at, so the helper can compare; the box and the files around it are asked for", async () => {
+  const { hands, asked } = start((m) => m.op === "box" ? { ok: true, texts: ["Delete it?"], buttons: ["Yes", "No"] } : m.op === "files" ? { ok: true, files: [{ path: "C:\\a.lnk", target: "C:\\b.exe", args: "/x" }, { path: "C:\\a.pdf" }] } : { ok: true, typed: 2 });
+  const seen = was({ control: { name: "Next", type: "Button", around: ["Shop"], value: "x" }, front: { app: "chrome", title: "Shop", win: 9 } });
+  await hands.click({ x: 1, y: 2 }, "left", 1, seen);
+  await hands.type("hi", "enter", seen);
+  await hands.keys([["enter"]], seen);
+  await hands.drag({ x: 1, y: 2 }, { x: 3, y: 4 }, seen);
+  assert.deepEqual(asked.map((m) => m.was), Array.from({ length: 4 }, () => ({ win: 9, name: "Next", type: "Button" })));
+  assert.deepEqual(await hands.box({ x: 1, y: 2 }), { texts: ["Delete it?"], buttons: ["Yes", "No"] });
+  await hands.box();
+  assert.equal(asked.at(-1)!.focus, true);
+  assert.deepEqual(await hands.files(9, "a"), [{ path: "C:\\a.lnk", target: "C:\\b.exe", args: "/x" }, { path: "C:\\a.pdf" }]);
+  assert.deepEqual(was({ front: { app: "", title: "" } }), {}, "what Windows did not say is not compared");
+});
+
+test("when Windows does not let the helper notice the user, nothing goes on", async () => {
+  const { hands, child, events } = start(() => ({ ok: true }));
+  child.stdout.write('{"ev":"nohook"}\n');
+  await new Promise((r) => setImmediate(r));
+  assert.match((events[0] as { why: string }).why, /does not let it notice/);
+  await assert.rejects(hands.click({ x: 1, y: 1 }, "left", 1), (e) => e instanceof HandsError && e.code === "gone");
 });

@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HandsError, startHands, type HandsEvent } from "../src/dive/hands.ts";
+import { HandsError, startHands, was, type HandsEvent } from "../src/dive/hands.ts";
 
 if (process.platform !== "win32" || !process.env.CI) {
   console.error("This moves the real mouse and keyboard of a Windows computer: it runs in CI only.");
@@ -33,24 +33,30 @@ $secret = New-Object Windows.Forms.TextBox; $secret.AccessibleName = 'Password';
 $press = New-Object Windows.Forms.Button; $press.Text = 'Press me'; $press.Location = '20,150'; $press.Size = '110,36'
 $delete = New-Object Windows.Forms.Button; $delete.Text = 'Delete account'; $delete.Location = '160,150'; $delete.Size = '140,36'
 $list = New-Object Windows.Forms.ListBox; $list.AccessibleName = 'Numbers'; $list.Location = '20,210'; $list.Size = '200,120'; 1..200 | % { [void]$list.Items.Add("Line $_") }
-$f.Controls.AddRange(@($name, $secret, $press, $delete, $list))
+$ask = New-Object Windows.Forms.Label; $ask.Text = 'Really delete it?'; $ask.Location = '320,160'; $ask.AutoSize = $true
+$one = New-Object Windows.Forms.TextBox; $one.AccessibleName = 'One line'; $one.Location = '250,210'; $one.Size = '200,24'
+$f.Controls.AddRange(@($name, $secret, $press, $delete, $ask, $list, $one))
 $press.Add_MouseUp({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } })
 $name.Add_TextChanged({ Say @{ e = 'text'; v = $name.Text } })
 $list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
 $f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
 $f.Add_Shown({ [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f.Handle, 5); [void][F.I]::SetForegroundWindow($f.Handle); $f.Activate(); # a program started hidden has its window hidden too
-  $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r; visible = [F.I]::IsWindowVisible($f.Handle); state = "$($f.WindowState) $($f.Bounds)"; top = ([F.I]::GetAncestor([F.I]::WindowFromPoint((New-Object Drawing.Point 200, 280)), 2) -eq $f.Handle) } })
-$clock = New-Object Windows.Forms.Timer; $clock.Interval = 200; $clock.Add_Tick({ if (Test-Path '${path.join(folder, "hang")}') { Remove-Item '${path.join(folder, "hang")}'; Say @{ e = 'hangs' }; Start-Sleep 12 } }); $clock.Start()
+  $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list, $one)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r; visible = [F.I]::IsWindowVisible($f.Handle); state = "$($f.WindowState) $($f.Bounds)"; top = ([F.I]::GetAncestor([F.I]::WindowFromPoint((New-Object Drawing.Point 200, 280)), 2) -eq $f.Handle) } })
+$clock = New-Object Windows.Forms.Timer; $clock.Interval = 200; $clock.Add_Tick({ if (Test-Path '${path.join(folder, "hang")}') { Remove-Item '${path.join(folder, "hang")}'; Say @{ e = 'hangs' }; Start-Sleep 12 }
+  if (Test-Path '${path.join(folder, "popup")}') { Remove-Item '${path.join(folder, "popup")}'; $script:pop = New-Object Windows.Forms.Form; $pop.Text = 'Restart now?'; $pop.TopMost = $true; $pop.StartPosition = 'Manual'; $pop.Location = '200,120'; $pop.Size = '260,140'
+    $t = New-Object Windows.Forms.TextBox; $t.Add_TextChanged({ param($s, $e) Say @{ e = 'popup'; v = $s.Text } }); $pop.Controls.Add($t); $pop.Show(); $pop.Activate(); [void]$t.Focus(); Say @{ e = 'popped' } }
+  if (Test-Path '${path.join(folder, "popdown")}') { Remove-Item '${path.join(folder, "popdown")}'; $pop.Close(); $f.Activate(); Say @{ e = 'closed' } } }); $clock.Start()
 [void]$f.ShowDialog()
 `);
 // The user: a mouse and keyboard of their own. "shot" keeps a picture of the screen for whoever reads a failed run.
 const user = powershell("user", `
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -Namespace U -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
+Add-Type -Namespace U -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
 [Console]::Out.WriteLine('ready')
 while ($null -ne ($l = [Console]::In.ReadLine())) {
   $a = $l.Split(' ')
   if ($a[0] -eq 'move') { 1..6 | % { [U.I]::mouse_event(1, [int]$a[1], [int]$a[2], 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
+  if ($a[0] -eq 'click') { [void][U.I]::SetCursorPos([int]$a[1], [int]$a[2]); Start-Sleep -Milliseconds 60; [U.I]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [U.I]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
   if ($a[0] -eq 'key') { [U.I]::keybd_event([byte]$a[1], 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30; [U.I]::keybd_event([byte]$a[1], 0, 2, [UIntPtr]::Zero) }
   if ($a[0] -eq 'shot') { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($l.Substring(5)); $g.Dispose(); $i.Dispose() }
   [Console]::Out.WriteLine('did')
@@ -204,6 +210,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     hands.close();
     await sleep(1200);
     hands = startHands({ onEvent: (e) => events.push(e) }); // a fresh one, which never saw Notepad in front
+    hands.guard([pid]);
     await arm([pid]);
     expect((await hands.at(mid("Press me"))).front.own === true, "it does not know its own window");
     expect((await code(hands.click(mid("Press me"), "left", 1))) === "own", "it pressed its own window");
@@ -214,6 +221,107 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect((await hands.front()).app === "notepad", "the window behind did not come forward");
     await hands.keys([["ctrl", "a"], ["delete"]]);
     await hands.keys([["alt", "f4"]]);
+  }],
+  // Found by the reviewer of PR 212: "no not him", typed into Dive's own box while the next step wrote to a chat, landed in the chat.
+  ["the user writes into IMPEX's own box: nothing begins, and what they write while a step goes on comes back to the box", async () => {
+    const pid = seen.find((s) => s.e === "up")!.pid as number, field = mid("Your name");
+    await arm();
+    await hands.click(field, "left", 1);
+    await hands.keys([["ctrl", "home"], ["ctrl", "shift", "end"], ["delete"]]);
+    await hands.open("Notepad");
+    await arm([pid], "deliberate");
+    await theUser(`click ${field.x} ${field.y}`);
+    await theUser("key 78"); // n
+    await until("their first letter", 3000, () => text() === "n").catch(() => { throw new Error(`in the box: ${JSON.stringify(text())}`); });
+    const began = await code(hands.type("On my way", "enter"));
+    expect(began === "typing", `it began to write while they were typing: ${began}`);
+    await sleep(1600);
+    const writing = code(hands.type("c".repeat(300), "enter"));
+    await sleep(700);
+    await theUser("key 79"); // o
+    await theUser("key 87"); // w
+    const ended = await writing;
+    expect(ended === "taken" || ended === "moved", `the step ended as ${ended}`);
+    await until("the rest of their word", 4000, () => text() === "now").catch(() => { throw new Error(`in the box: ${JSON.stringify(text())}`); });
+    await sleep(2000);
+    expect((await hands.front()).app === "notepad", JSON.stringify(await hands.front()));
+    await hands.keys([["ctrl", "a"], ["ctrl", "c"], ["delete"]]);
+    await hands.keys([["alt", "f4"]]);
+    return `the step ended as "${ended}", the box has "${text()}"`;
+  }],
+  ["during a question a click elsewhere is noticed, one on IMPEX's own window is not", async () => {
+    const pid = seen.find((s) => s.e === "up")!.pid as number, own = mid("Your name");
+    await arm([pid]);
+    const before = count("elsewhere");
+    hands.watch(false);
+    await theUser(`click ${own.x} ${own.y}`);
+    await sleep(300);
+    expect(count("elsewhere") === before, "a click on IMPEX's own window counted");
+    await theUser("click 900 620");
+    await until("elsewhere", 2000, () => count("elsewhere") === before + 1);
+    await theUser("click 900 620");
+    await sleep(200);
+    expect(count("elsewhere") === before + 1, "it was said twice");
+    hands.watch(true);
+    await until("they let go", 5000, () => count("idle") > 0);
+  }],
+  ["what was looked at is compared right before the button or a letter goes down", async () => {
+    await arm();
+    const at = await hands.at(mid("Press me")), looked = was({ control: at, front: at.front }), n = clicks("Left");
+    expect(Boolean(at.front.win) && at.h! > 20 && at.h! < 80, JSON.stringify(at));
+    expect((await code(hands.click(mid("Delete account"), "left", 1, looked))) === "changed", "another button was pressed");
+    expect((await code(hands.click(mid("Press me"), "left", 1, { ...looked, win: 1 }))) === "changed", "another window was no difference");
+    expect(clicks("Left") === n, "it pressed all the same");
+    expect((await code(hands.click(mid("Press me"), "left", 1, looked))) === "done", "the right one was not pressed");
+    await hands.click(mid("One line"), "left", 1);
+    const focus = await hands.focus();
+    expect((await code(hands.type("x", "enter", looked))) === "changed", "it wrote into a field nobody had looked at");
+    expect((await code(hands.type("abc def", "enter", was(focus)))) === "done", "it did not write");
+    const after = await hands.focus();
+    expect(focus.control?.h !== undefined && focus.control.h < 60 && focus.control.value === "" && after.control?.value === "abc def", JSON.stringify([focus.control, after.control]));
+    const many = await hands.at(mid("Your name"));
+    expect(many.h! >= 58, `the high field: ${many.h}`);
+    const box = await hands.box(mid("Delete account")), here = await hands.box();
+    expect(box.texts.includes("Really delete it?") && box.buttons.includes("Press me") && here.buttons.includes("Delete account"), JSON.stringify([box, here]));
+    return `the box says ${JSON.stringify(box)}`;
+  }],
+  ["a window that comes in front while it writes gets none of the letters", async () => {
+    await arm([], "deliberate");
+    await hands.click(mid("Your name"), "left", 1);
+    const typing = code(hands.type("y".repeat(400), "enter"));
+    await sleep(600);
+    fs.writeFileSync(path.join(folder, "popup"), "");
+    const ended = await typing;
+    await sleep(400);
+    const got = String(seen.findLast((s) => s.e === "popup")?.v ?? "");
+    fs.writeFileSync(path.join(folder, "popdown"), "");
+    await until("it is closed", 4000, () => seen.some((s) => s.e === "closed"));
+    expect(ended === "moved" && got.length <= 1, `it ended as ${ended}, and the box got ${JSON.stringify(got)}`);
+    return got ? "one letter was under way" : "none";
+  }],
+  ["a folder's files by the names Windows shows: hidden endings and what a shortcut starts", async () => {
+    const things = path.join(folder, "things");
+    fs.mkdirSync(things);
+    fs.copyFileSync("C:\\Windows\\System32\\whoami.exe", path.join(things, "Setup.exe"));
+    for (const f of ["invoice.bat", "letter.txt", "both.txt", "both.bat"]) fs.writeFileSync(path.join(things, f), "rem");
+    const make = powershell("things", `
+Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' HideFileExt 1
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${path.join(things, "Tool.lnk")}'); $s.TargetPath = 'C:\\Windows\\System32\\cmd.exe'; $s.Arguments = '/c echo'; $s.Save()
+Start-Sleep 1; Start-Process explorer.exe '${things}'`);
+    await new Promise((r) => make.on("exit", r));
+    await arm();
+    let win = 0;
+    for (const t = Date.now(); !win && Date.now() - t < 20_000; await sleep(300)) { const f = await hands.front(); if (f.app === "explorer" && /things/.test(f.title)) win = f.win!; }
+    expect(win > 0, `the folder did not open: ${JSON.stringify(await hands.front())}`);
+    await sleep(1500);
+    const names = (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 })).items.filter((i) => i.type === "ListItem").map((i) => i.name);
+    const shown = (word: string) => names.find((n) => n.toLowerCase().startsWith(word)) ?? word;
+    const files = async (word: string) => (await hands.files(win, shown(word))).map((f) => [path.basename(f.path), ...(f.target ? [path.basename(f.target), f.args] : [])].join(" ")).sort();
+    const found = { setup: await files("setup"), invoice: await files("invoice"), both: await files("both"), tool: await files("tool"), none: await hands.files(win, "nothing like it") };
+    await hands.keys([["alt", "f4"]]);
+    const all = JSON.stringify({ names, found });
+    expect(found.setup[0] === "Setup.exe" && found.invoice[0] === "invoice.bat" && found.both.includes("both.bat") && found.tool[0]?.toLowerCase() === "tool.lnk cmd.exe /c echo" && found.none.length === 0, all);
+    return all;
   }],
   ["an app that is not there, a key that is not there", async () => {
     await arm(); // the test window is in front and was IMPEX's own in the step before

@@ -1,0 +1,122 @@
+// What the user said to IMPEX Dive (ADR-0393): stop, no and yes, and whether they asked for the very thing that is about to be pressed.
+// Only their own words come in here, never what stands on the screen. A wish covers a step when three things fit: it is a request (not a
+// question, not "don't"), its verb is one for this button, and what it names is what the button is about: "delete that comma" does not
+// cover "Delete account". When nothing fits, the step waits for their press.
+import { ACTION_NOUN_NEXT, addressedSend, askedObjects, askedToSend } from "../governor-asked.ts";
+
+// ---------- stop, no, yes ----------
+const STOP = /^\W*(?:(?:ok|okay|no|hey|impex|please|wait|oh)\W+)*(?:stop|halt|abort|freeze|cancel)(?:\W+(?:it|that|this|now|please|everything|stop|right now|impex|there))*\W*$/i;
+/** "Stop!", "no wait, stop that": the whole sentence says stop, so "stop the music" is a wish like any other. */
+export const saysStop = (words: string): boolean => words.length < 60 && STOP.test(words);
+
+/** Whether the whole sentence is made of these and nothing else: "ok" is a yes, "ok wait" and "yes, but not to Sam" are not. */
+const only = (list: string) => { const all = new RegExp(`^\\W*(?:(?:${list})(?![\\w'’])\\W*)+$`, "i"); return (words: string): boolean => words.length < 80 && all.test(words); };
+const POLITE = "please|now|thanks?|thank you|impex|oh|well|um+|uh+|hm+";
+/** What asks for a step of this kind and for no other: "delete it" is no yes to "Send". */
+const YES_BY_KIND: Record<string, string> = {
+  send: "send|post|submit|share|reply|publish|upload|call", delete: "delete|remove|discard|erase|empty", grant: "allow|install|accept|enable|grant|add",
+  run: "run|start|open|install|execute|launch", address: "open|go|visit|load", end: "shut (?:it )?down|restart|reboot|(?:sign|log) (?:me )?(?:out|off)|(?:power|turn) (?:it )?off",
+};
+const yesWith = (verbs: string) => only(`yes|yep|yeah|yup|ok|okay|sure|correct|right|exactly|perfect|great|go ahead|go for it|do (?:it|that|this)|(?:press|confirm|${verbs}) (?:it|that|this)|${verbs}|confirm(?:ed)?|that'?s (?:right|fine|ok|okay|correct|it)|(?:looks|sounds) (?:good|right|great)|all good|of course|definitely|absolutely|${POLITE}`);
+const isYes = Object.fromEntries(Object.entries(YES_BY_KIND).map(([kind, verbs]) => [kind, yesWith(verbs)]));
+const isNoise = only(POLITE);
+const isNo = only(`no|nope|nah|never ?mind|not? (?:that|this|now|yet|one)|don['’]?t|do not|cancel|wait|stop|(?:do|send|post|delete|press|run|open|allow|install) (?:it|that|this)|it|that|this|a (?:second|sec|moment|minute)|ok|okay|yes|yeah|actually|sorry|${POLITE}`);
+/** A cough or "um" as the writer of the words hears it. */
+export const isSound = (words: string): boolean => !/[\p{L}\p{N}]/u.test(words) || /^\W*(?:(?:um+|uh+|e?hm+|mm+)\W*)+$/i.test(words);
+/** Words that say nothing by themselves. */
+export const saysNothing = (words: string): boolean => isSound(words) || isNoise(words);
+/** While a question waits. What says neither yes nor no is something new, and holds the step back as well. */
+export const saysNo = (words: string): boolean => /^\s*(?:[\u{1F44E}\u{274C}][\u{1F3FB}-\u{1F3FF}\u{FE0F}]*\s*)+$/u.test(words) || saysStop(words) || (/\b(?:no|nope|nah|never ?mind|not|don['’]?t|cancel|wait|stop)\b/i.test(words) && isNo(words));
+/** To a question about a step of this kind. It presses something only when typed into IMPEX's own box: a video could say it. */
+export function saysYes(words: string, kind: string): boolean {
+  const said = words.replace(/[\u{1F44D}\u{1F44C}\u{2705}][\u{1F3FB}-\u{1F3FF}\u{FE0F}]*/gu, " yes ");
+  return Boolean(isYes[kind]?.(said)) && !saysNothing(said) && !said.includes("?");
+}
+
+/** Words in the middle of a job that turn it round, also when they only go on with the sentence that began it. */
+export const turnsRound = (words: string): boolean => /\b(?:no|nope|not|don['’]?t|stop|wait|hold on|hang on|never ?mind|actually|instead|rather|wrong|cancel|undo|other one|leave (?:it|that))\b/i.test(words);
+
+// ---------- what to keep for the next time ----------
+const KEEP = [
+  /\b(?:remember|don['’]?t forget|keep in mind|note|make a note) that\b/i, /\bremember (?:my|our|i|we|to|this|these|the)\b/i, /^\W*(?:please )?(?:remember|keep in mind|note)\W*:/i,
+  /\bfrom now on\b/i, /^\W*(?:(?:please|and|also|impex)\W+)*(?:always|never)\s+(?!mind\b|the\b|a\b|an\b)[a-z]+/i, /\bnext time\b(?=.*\b(?:use|open|ask|write|do|don['’]?t|start|show|call|send|click|answer|speak|type)\b)/i,
+  /\bmy name is\b/i, /\bcall me (?!a\b|an\b|the\b|when\b|if\b|at\b|on\b|back\b|later\b|tomorrow\b|now\b)[\p{L}'-]+\W*$/iu,
+];
+/** The sentence in which they ask IMPEX to keep something: their own words, because it stands in what the model reads from then on. */
+export function wantsKept(words: string): string | undefined {
+  for (const line of words.split(/\n+/).reverse()) {
+    const s = line.replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+    if (!s || s.endsWith("?") || /\b(?:don['’]?t|do not|no need to|never) (?:\w+ )?(?:remember|keep|save|note)\b/i.test(s)) continue;
+    if (KEEP.some((k) => k.test(s))) return s.slice(0, 300);
+  }
+  return undefined;
+}
+
+// ---------- did they ask for this? ----------
+const set = (s: string): ReadonlySet<string> => new Set(s.split(" "));
+/** Two words that mean one verb, in the form the reading of requests knows. */
+const ONE_VERB: Array<[RegExp, string]> = [
+  [/\b(?:do not|don['’]?t) save\b/gi, "discard"], [/\bwithout saving\b/gi, "and discard"], [/\bget rid of\b/gi, "delete"],
+  [/\bthrow (?:away|out)\b/gi, "delete"], [/\b(?:throw|put|move) (.{1,60}?) (?:away|out|(?:in|into|to) the (?:bin|trash|garbage))\b/gi, "delete $1"],
+  [/\b(?:turn|switch) (it |that |this |them )?on\b/gi, "enable $1"], [/\b(?:turn|switch) (it |that |this |them )?off\b/gi, "disable $1"], [/\bset ?up\b/gi, "setup"],
+  [/\b(?:shut|power) (?:(?:it|this|that|my|the|windows|pc|computer|laptop) ){0,2}down\b|\bdisable\s+(?:my|the|this) (?:pc|computer|laptop)\b/gi, "shutdown"],
+  [/\b(?:log|sign) (?:me |us )?(?:out|off)\b/gi, "signout"], [/\b(?:hand|turn) (it |that |this |the \w+ |my \w+ )?in\b/gi, "submit $1"],
+  [/\b(?:share|show|present) (?:my|the|this|our) screen\b/gi, "sharescreen"], [/\b(?:start|make|place) (?:an? |the )?(?:video |voice |phone )?call (?:to|with)\b/gi, "call"],
+];
+/** A sentence that begins like this is a new job: what was wished before it is over. */
+const NEW_JOB = /^(?:(?:ok(?:ay)?|now|and|then|next|please|hey|impex|so|also|well|great|good|thanks?|can you|could you|would you|will you|i want you to|i need you to)\W+)*(?:open|read|show|find|search|look|go|play|close|tell me|what|who|when|where|how|why|which|is|are|was|did|does|check|book|write|create|switch|scroll|explain|translate|make an?)\b/i;
+/** The wish they are at: their last words, back to where the job began. */
+function current(words: string): string[] {
+  const lines = words.split(/\n+/).map((l) => l.trim()).filter(Boolean), out: string[] = [];
+  for (const l of lines.reverse()) { out.unshift(l); if (NEW_JOB.test(l)) break; }
+  return out;
+}
+/** Words that name nothing by themselves. */
+const SAYS_NO_THING = set("the a an my our your his her its their this that these those it them him he she they i we you me us all both every each any some one ones of from in on at to for with by as and or if so please now just right away again too also then first last next new old whole entire good permanently forever completely really finally here there up out off down thanks thank today tomorrow quickly immediately ahead yes ok okay no is are be can will would could should do does about into over");
+/** Names for whatever is meant. */
+const ANYTHING = set("file files thing things item items program programs app apps application software update updates extension tool entry stuff rest installer setup selected selection command script line terminal page popup window dialog");
+/** Things so big that they must be named: "delete these" never means the account. */
+const BIG = /\b(accounts?|all|everything|everyone|factory|drives?|disks?|recycle bin|trash|history|workspace|organi[sz]ation|repositor(?:y|ies)|repo|databases?|profiles?|backups?|partitions?)\b/gi;
+const stem = (w: string) => w.replace(/(?:ies)$/, "y").replace(/(?:es|s|ed|ing)$/, "");
+
+/** What the button is about: its own name and the question it answers, and in `where` what else tells (the window's title, a file). */
+export interface About { name: string; where: string }
+
+function fits(object: readonly string[], line: string, about: About): boolean {
+  const name = about.name.toLowerCase(), seen = `${name} ${about.where.toLowerCase()}`;
+  for (const big of name.match(BIG) ?? []) if (!line.toLowerCase().includes(big.replace(/s$/, ""))) return false;
+  const many = Number(/\b(\d{1,7})\b(?!\s*(?:%|[$€£]))/.exec(name)?.[1] ?? 1);
+  if (many > 1 && !/\b(?:all|both|these|those|them|every|each|everything|\d+|two|three|four|five|six|seven|eight|nine|ten)\b|\b\w{3,}s\b/i.test(line)) return false;
+  const things = object.filter((w) => w.length > 1 && !SAYS_NO_THING.has(w) && /^[\p{L}\p{N}'@.-]+$/u.test(w));
+  if (!things.length) return true; // "delete it", "send that"
+  if (things.some((w) => ANYTHING.has(w))) return true;
+  const there = new Set((seen.match(/[\p{L}\p{N}]+/gu) ?? []).flatMap((w) => [w, stem(w)]));
+  return things.some((w) => there.has(w) || there.has(stem(w)));
+}
+
+/** Did they ask for one of `verbs`, and for this? */
+export function wished(words: string, verbs: ReadonlySet<string>, about: About): boolean {
+  return current(words).some((raw) => {
+    const line = ONE_VERB.reduce((s, [from, to]) => s.replace(from, to), raw);
+    return askedObjects(line, verbs, ACTION_NOUN_NEXT).some((object) => fits(object, line, about));
+  });
+}
+
+/** "…but don't send it yet", "I'll press send myself", "let me read it first". */
+const THEMSELVES = /\b(?:don['’]?t|do not|never|not) (?:\w+ ){0,3}?(?:send|post|publish|submit|share|reply|press)\b|\b(?:i['’]?ll|i will|i want to|i['’]?d like to|let me|i['’]?m going to) (?:\w+ ){0,3}?(?:send|post|publish|submit|press|check|read|look|review|see|do (?:it|that))\b|\bmyself\b|\bnot yet\b|\bbefore (?:you |it |we )?(?:sends?|posts?|goes)\b|\bas a draft\b|\bdrafts? only\b/i;
+const POST = set("post publish share tweet repost comment reply upload"), SUBMIT = set("submit send file apply register confirm"), CALL = set("call ring phone dial");
+/** "The first post", "his last call": things, not wishes. */
+const A_THING = /\b(?:the|an?|my|your|our|his|her|its|their|this|that|first|second|third|last|latest|newest|next|previous|top|other|same|new|old|pinned|blog|missed)\s+(?:post|comment|tweet|share|reply|upload|call|file|phone|form)s?\b/gi;
+/** Did they ask for a message to go out? `by`: the button when it is one of another kind than Send. */
+export function wishedToSend(words: string, by: "send" | "post" | "submit" | "call" = "send"): boolean {
+  const lines = current(words).map((raw) => ONE_VERB.reduce((s, [from, to]) => s.replace(from, to), raw));
+  if (lines.some((l) => THEMSELVES.test(l))) return false;
+  if (by === "send") return lines.some((l) => askedToSend(l) || addressedSend(l).length > 0);
+  const verbs = by === "post" ? POST : by === "submit" ? SUBMIT : CALL;
+  return lines.some((l) => askedObjects(l.replace(A_THING, "one"), verbs).length > 0);
+}
+
+/** "delete these three", "send it to all of them": a wish for more than one press. */
+export const meansMany = (words: string): boolean => /\b(?:all|every|each|both|these|those|them|everyone|one by one|two|three|four|five|six|seven|eight|nine|ten|[2-9]|\d{2,})\b/i.test(words);
+/** "never run a command", "don't use the terminal". */
+export const forbids = (words: string, verb: RegExp): boolean => words.split(/\n+/).some((l) => new RegExp(`\\b(?:don['’]?t|do not|never|not)\\s+(?:\\w+\\s+){0,3}?(?:${verb.source})`, "i").test(l));

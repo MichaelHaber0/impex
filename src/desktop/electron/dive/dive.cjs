@@ -179,7 +179,7 @@ function createDive({ address, dataDir, tell }) {
       }
       case "pointer": case "draw": return toGlass({ ...m, from: share(screen.getCursorScreenPoint()) });
       case "way": return makeWay(m);
-      case "acted": acted(); break;
+      case "acted": if (!m.taken) acted(); break; // they have the keyboard: the rest of what they type must not land here
       case "hush": toGlass({ t: "clear" }); break;
     }
     toBar(m);
@@ -254,7 +254,7 @@ function createDive({ address, dataDir, tell }) {
       case "text": typedLast = true; if (link) link.send({ t: "text", text: m.text }); break;
       case "spoken": typedLast = false; break;
       case "busy": busy = Boolean(m.on); break;
-      case "mic": case "stop": case "review": link?.send(m); break;
+      case "mic": case "stop": case "review": case "typing": link?.send(m); break;
       case "settings": change(m.change); break;
       case "forget": void ask("/v1/dive/forget", {}); break;
       case "again": clearTimeout(retry); silentSince = 0; void begin(); break;

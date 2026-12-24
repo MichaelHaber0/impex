@@ -29,7 +29,7 @@ export const SAFETY_CODE: readonly string[] = [
   "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
-  "src/dive/policy.ts", "src/dive/steps.ts", "src/dive/session.ts", "src/dive/hands.ts", "src/dive/windows/",
+  "src/dive/policy.ts", "src/dive/names.ts", "src/dive/words.ts", "src/dive/lines.ts", "src/dive/steps.ts", "src/dive/session.ts", "src/dive/hands.ts", "src/dive/windows/",
   "src/config/paid.ts", "src/config/registry.ts",
 ];
 

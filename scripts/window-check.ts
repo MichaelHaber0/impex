@@ -65,7 +65,8 @@ const electron = argument("electron") ?? (createRequire(import.meta.url)("electr
 let theWindow: ChildProcess | undefined;
 const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers its menus, for `tray`
 function openWindow(first: boolean): ChildProcess {
-  const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
+  // What is set in the shell wins over .env: a real key there would take the pretend Google's place, and pictures would go to the real one.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:IMPEX_|GEMINI_|GOOGLE_)|_API_KEY$|^ELECTRON_RUN_AS_NODE$/i.test(k)));
   if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
   const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), `--user-data-dir=${profile}`, "--use-fake-device-for-media-stream", ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
   return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env, stdio: "ignore" });
@@ -84,10 +85,13 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
   let id = 0;
   letGo = () => { ws.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
-  return (code) => new Promise((resolve, reject) => {
+  const inside = (code: string) => new Promise<unknown>((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
     ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
   });
+  // Its debugging port answers a moment before the program itself is there ("require is not defined").
+  for (let i = 0; i < 40; i++) { try { await inside("return electron.app.isReady();"); break; } catch { await sleep(250); } }
+  return inside;
 }
 
 let ask: (code: string) => Promise<unknown> = async () => undefined;

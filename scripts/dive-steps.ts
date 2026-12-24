@@ -205,13 +205,27 @@ export function diveSteps(h: Harness): Step[] {
         await shot("5-working");
         return "opened, typed with an umlaut and a line break, copied back unchanged, its File menu clicked by number";
       }],
+      ["while words stand in the bar nothing moves; sent, they go before the next step", async () => {
+        const before = answers().length;
+        scripts.set("write more", (t) => t.say({ toolCall: { functionCalls: [{ id: "w1", name: "act", args: { steps: [{ do: "type", text: " and more" }] } }] } }));
+        await inside("bar", 'const t = document.getElementById("text"); t.value = "write more"; document.getElementById("pill").requestSubmit(); t.value = "no not th"; t.dispatchEvent(new Event("input")); return 1;');
+        await sleep(2500);
+        h.expect(answers().length === before, `it went on while the user was writing: ${answers().at(-1)}`);
+        await type("no not that");
+        await h.until("the step is given up", 10, () => answers().length > before);
+        h.expect(/just said something new|while they were asked/.test(answers().at(-1)!), answers().at(-1)!);
+        await call("copy it again", "act", { steps: [{ do: "keys", keys: "ctrl+a ctrl+c" }] });
+        const clipboard = String(await h.ask("return electron.clipboard.readText();")).replaceAll("\r\n", "\n");
+        h.expect(clipboard.endsWith("Second line"), `in Notepad stands: ${JSON.stringify(clipboard)}`);
+        return "it waited, read the new words, and wrote nothing";
+      }],
       ["closing Notepad without saving is asked first, and a no is a no", async () => {
         const asked = async () => h.until("the question", 40, async () => Boolean(await inside("bar", 'return !document.getElementById("review").hidden;')));
         await call("close it", "act", { steps: [{ do: "keys", keys: "alt+f4" }] });
         await sleep(1500);
         const list = await call("what does it ask", "controls", { find: "save" });
         const number = /(\d+)\. Button \\"Don.t save\\"/i.exec(list)?.[1];
-        if (!number) return `this Notepad closes without a question (it keeps what was written): ${list.slice(0, 160)}`;
+        h.expect(Boolean(number), `NOT TRIED: this Notepad closes without a question (it keeps what was written): ${list.slice(0, 160)}`);
         const no = await call("throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await shot("6-review"); await inside("bar", 'document.getElementById("no").click(); return 1;'); });
         h.expect(/said no/.test(no), no);
         const yes = await call("yes, throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await inside("bar", 'document.getElementById("yes").click(); return 1;'); });

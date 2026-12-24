@@ -5,13 +5,14 @@ import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import { Act, Controls, Look, Remember, Show, Style, toolsFor, toShare, type Point, type Rect } from "./actions.ts";
+import { Act, Controls, Look, Show, Style, toolsFor, toShare, type Point, type Rect } from "./actions.ts";
 import type { Brain, BrainCall, BrainEvents, BrainSetup } from "./brain.ts";
 import type { Eyes, Hands, HandsEvent } from "./hands.ts";
-import { asksToRemember, isPasswordWindow, isSound, saysNo, saysNothing, saysStop, saysYes, turnsRound, type RuleOf } from "./policy.ts";
+import { isPasswordWindow, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { runSteps, type Answer, type Draft, type Review } from "./steps.ts";
+import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
 import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
+import { isSound, meansMany, saysNo, saysNothing, saysStop, saysYes, turnsRound, wantsKept } from "./words.ts";
 
 const pixel = z.number().int().min(-100_000).max(100_000);
 const ScreenShape = z.object({ x: pixel, y: pixel, w: z.number().int().min(1).max(100_000), h: z.number().int().min(1).max(100_000) });
@@ -31,6 +32,8 @@ export const FromWindow = z.discriminatedUnion("t", [
   z.object({ t: z.literal("frame"), d: z.string().max(3_000_000), look: z.number().optional(), at: z.number().optional(), windows: z.array(z.string().max(1000)).max(1000).optional() }),
   z.object({ t: z.literal("screen"), screen: ScreenShape, n: z.number().int(), look: z.number().optional() }),
   z.object({ t: z.literal("text"), text: z.string().trim().min(1).max(8000) }),
+  /** The user is writing into the bar's box: the keyboard is theirs until it says off. What they wrote goes before that. */
+  z.object({ t: z.literal("typing"), on: z.boolean() }),
   z.object({ t: z.literal("stop") }),
   z.object({ t: z.literal("review"), id: z.number(), ok: z.boolean() }),
   z.object({ t: z.literal("settings"), change: SettingsChange }),
@@ -55,7 +58,8 @@ export type ToWindow =
   | { t: "review"; id: number; what: string; hold: boolean; seconds: number }
   | { t: "reviewed"; id: number }
   | { t: "way"; x: number; y: number }
-  | { t: "acted" }
+  /** The steps are over. `taken`: the user has the mouse or keyboard themselves, so the bar must not take the keyboard. */
+  | { t: "acted"; taken?: true }
   | { t: "note"; text: string }
   | { t: "settings"; settings: DiveSettings }
   | { t: "ping" }
@@ -109,17 +113,22 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let acting: AbortController | undefined;
   let fresh = false; // new words since the running steps began
   let thinking = false;
-  const draft: Draft = { composed: false, command: "" };
+  const draft = newDraft();
   let listed = new Map<number, Point & { name: string }>();
-  const said: Array<{ at: number; text: string }> = []; // the user's own words of the last minutes
-  let utterance = "", heardAt = 0, early = false, sentence: { at: number; text: string } | undefined;
+  /** The user's own words of the last minutes; `used`: a wish in them was done already by a step of this kind. */
+  interface Said { at: number; text: string; used?: Set<Kind> }
+  const said: Said[] = [];
+  let utterance = "", heardAt = 0, early = false, sentence: Said | undefined;
   let lastWords = now();
   let seq = 0;
   const looks = new Map<number, (ok: boolean) => void>();
-  const reviews = new Map<number, { answer(a: Answer): void; wait(): void; goOn(): void }>();
+  const reviews = new Map<number, { kind: Kind; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void }>();
   let settling: NodeJS.Timeout | undefined;
   let idle: Array<(ok: boolean) => void> = [];
   let taken = false; // the user has the mouse or the keyboard right now
+  let took = false; // they took it since the running steps began
+  let writing = false; // they are writing into the bar's box
+  let writers: Array<() => void> = [];
   let spent: Array<{ at: number; tokens: number }> = [];
   let frameAt = 0, steps = 0, asked = 0;
 
@@ -127,7 +136,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const say = (m: ToWindow) => { if (closed) return; if (m.t === "note") noted = m.text; send(m); };
   const show = (s: State) => { if (s !== state) { state = s; say({ t: "state", state: s }); } };
   const rest = () => { if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
-  const words = () => said.filter((w) => now() - w.at < 10 * 60_000).map((w) => w.text).join(".\n").slice(-2000);
+  const lately = () => said.filter((w) => now() - w.at < 10 * 60_000);
+  /** What of their words still counts for a step of this kind: "delete that" covers one press, not the next one minutes later. */
+  const words = (kind?: Kind) => lately().filter((w) => !(kind && w.used?.has(kind))).map((w) => w.text).join(".\n").slice(-2000);
+  function used(kind: Kind): void {
+    if ((kind === "send" || kind === "delete" || kind === "end") && !meansMany(words(kind))) for (const w of said) (w.used ??= new Set()).add(kind);
+  }
 
   const handsOrWhy = parts.hands(onHands);
   const hands = typeof handsOrWhy === "string" ? undefined : handsOrWhy;
@@ -172,9 +186,19 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   function onHands(e: HandsEvent): void {
     if (closed) return;
     if (e.ev === "stop") return stop();
-    if (e.ev === "taken") { taken = true; if (acting) show("paused"); return; }
+    if (e.ev === "taken") { taken = took = true; if (acting) show("paused"); return; }
+    if (e.ev === "elsewhere") { for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question
     if (e.ev === "idle") { letGo(true); if (state === "paused") show(acting ? "working" : "listening"); return; }
     if (e.ev === "gone") lost(e.why, up ? "ended" : "did not start");
+  }
+
+  /** Their words go before the next step, and so does the keyboard: a step brings another window to the front. */
+  const untilWritten = (): Promise<void> => (!writing || stopped || closed ? Promise.resolve() : new Promise((resolve) => writers.push(resolve)));
+  function writes(on: boolean): void {
+    if (writing === on) return;
+    writing = on;
+    for (const r of reviews.values()) if (on) r.wait(); else r.goOn();
+    if (!on) for (const go of writers.splice(0)) go();
   }
 
   function letGo(ok: boolean): void { taken = false; const waiting = idle; idle = []; for (const go of waiting) go(ok); }
@@ -187,6 +211,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     acting?.abort();
     answerAll("no");
     letGo(false);
+    for (const go of writers.splice(0)) go();
     say({ t: "hush" });
     show("stopped");
   }
@@ -224,6 +249,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (first && !acting) void look(); // what they mean is what is on the screen now
   }
 
+  /** "Send it" is a yes to sending, not to deleting. */
+  const yes = (text: string) => [...reviews.values()].every((r) => saysYes(text, r.kind));
+
   /** Words while a question stands: the seconds stop at the first one, and the whole sentence decides. A yes only heard could come from a video, so it
    *  presses nothing; it just lets the seconds go on. */
   function overheard(more: boolean): void {
@@ -233,7 +261,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     for (const r of reviews.values()) r.wait();
     const decide = () => {
       if (!reviews.size) return; // they pressed meanwhile
-      if (saysYes(utterance) || saysNothing(utterance)) { for (const r of reviews.values()) r.goOn(); return; }
+      if (yes(utterance) || saysNothing(utterance)) { for (const r of reviews.values()) r.goOn(); return; }
       const no = saysNo(utterance);
       said.push({ at: now(), text: utterance });
       answerAll(no ? "no" : "words");
@@ -249,7 +277,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     sentence = undefined;
     if (saysStop(text)) return stop();
     lastWords = now();
-    if (reviews.size && saysYes(text)) return answerAll("yes");
+    if (reviews.size && yes(text)) return answerAll("yes");
     answerAll(saysNo(text) ? "no" : "words");
     said.push({ at: now(), text });
     wake(true, turnsRound(text));
@@ -340,10 +368,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         show(stopped ? "stopped" : "working");
         void sleep(a === "yes" ? 400 : 0).then(() => { hands?.watch(true); resolve(a); });
       };
-      let waits = r.hold;
-      const turn = (to: boolean) => { if (waits === to || r.hold) return; waits = to; count(to); say({ t: "review", id: n, what: r.what, hold: to, seconds: r.seconds }); };
-      reviews.set(n, { answer, wait: () => turn(true), goOn: () => turn(false) });
+      let waits = r.hold, forGood = r.hold;
+      const turn = (to: boolean) => { if (waits === to || forGood) return; waits = to; count(to); say({ t: "review", id: n, what: r.what, hold: to, seconds: r.seconds }); };
+      reviews.set(n, { kind: r.kind, answer, wait(always) { turn(true); if (always) forGood = true; }, goOn: () => turn(writing) });
       count(r.hold);
+      if (writing) turn(true);
     });
   }
 
@@ -377,9 +406,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
           return none ? { error: none } : { result: "A new picture was sent." };
         }
         case "remember": {
-          if (!asksToRemember(words())) return { error: "The user did not ask to keep anything, so nothing was kept." };
-          const why = parts.store.remember(Remember.parse(c.args ?? {}).note);
-          return why ? { error: why } : { result: "Kept for the next time." };
+          // Their own sentence, never the model's: it stands in what the model reads from then on, and a page could have told it what to write.
+          const wish = wantsKept(words());
+          if (!wish) return { error: "The user did not ask to keep anything, so nothing was kept." };
+          const why = parts.store.remember(wish);
+          return why ? { error: why } : { result: `Kept for the next time, in their words: "${wish}"` };
         }
         case "style": {
           const s = Style.parse(c.args ?? {});
@@ -401,7 +432,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
     const mine = (acting = new AbortController());
-    fresh = false;
+    fresh = took = false;
     early = utterance !== ""; // the sentence that asked for this
     show("working");
     try {
@@ -409,7 +440,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
-        hands, screen: () => screen, listed, words, autonomy: parts.autonomy, draft, review, halted: parts.halted, signal: mine.signal, sleep,
+        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, draft, review, halted: parts.halted, signal: mine.signal, sleep,
         newWords: () => fresh,
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },
@@ -429,7 +460,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     } finally {
       if (acting === mine) acting = undefined;
       if (mine.signal.aborted && !stopped && !closed) void arm();
-      say({ t: "acted" });
+      say({ t: "acted", ...(took ? { taken: true } : {}) });
       rest();
     }
   }
@@ -527,6 +558,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "frame": void frame(m); break;
         case "screen": screen = m.screen; listed = new Map(); break;
         case "text": typed(m.text); break;
+        case "typing": writes(m.on); break;
         case "stop": stop(); break;
         case "review": reviews.get(m.id)?.answer(m.ok ? "yes" : "no"); break;
         case "settings": try { change(m.change); } catch (e) { say({ t: "note", text: e instanceof Error ? e.message : String(e) }); } break;
@@ -545,6 +577,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       acting?.abort();
       answerAll("none");
       letGo(false);
+      for (const go of writers.splice(0)) go();
       for (const seen of looks.values()) seen(false);
       brain?.close();
       eyes?.close();

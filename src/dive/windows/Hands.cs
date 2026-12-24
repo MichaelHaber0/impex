@@ -61,6 +61,16 @@ public static class ImpexHands
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr h, IntPtr rgn);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint size, time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint message, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    delegate void WinEventProc(IntPtr hook, uint what, IntPtr h, int id, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr mod, WinEventProc p, uint pid, uint thread, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char c);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
@@ -112,7 +122,7 @@ public static class ImpexHands
         }) { IsBackground = true };
         writer.Start();
         var watcher = new Thread(Watch) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
-        if (!eyesOnly) watcher.Start();
+        if (!eyesOnly) { watcher.Start(); new Thread(HandBack) { IsBackground = true }.Start(); }
         var pulse = new Thread(Pulse) { IsBackground = true };
         pulse.Start();
         var work = new BlockingCollection<Dictionary<string, object>>();
@@ -135,7 +145,7 @@ public static class ImpexHands
             if (op == "stop") { stopped = true; continue; }
             if (op == "see") { var asked = m; ThreadPool.QueueUserWorkItem(delegate(object o) { PerMonitor(false); Answer(asked); }); continue; }
             if (op == "guard") { own = Pids(m); Guard(Str(m, "apps"), Str(m, "titles")); continue; }
-            if (op == "watch") { watching = Bool(m, "on"); if (!watching) taken = false; continue; }
+            if (op == "watch") { watching = Bool(m, "on"); elsewhere = false; if (!watching) taken = false; continue; }
             work.Add(m);
         }
         stopped = true; // the other side is gone: let go of the mouse
@@ -152,19 +162,76 @@ public static class ImpexHands
 
     // ---------- the user takes over, or presses Esc twice ----------
     static HookProc mouseProc, keyProc; // kept, or they are collected while Windows still calls them
+    static WinEventProc focusProc;
     static long escAt, moveFrom;
     static bool escDown;
     static int movedX, movedY; static bool haveMoved;
+    static volatile int focusMoves; // counts up whenever something else gets the keyboard, in any window
+    static volatile int seenAt; // when the watchers were last called (Environment.TickCount)
+    static uint watchThread;
 
     static void Watch()
     {
         PerMonitor(false);
         mouseProc = OnMouse; keyProc = OnKey;
+        focusProc = delegate(IntPtr hook, uint what, IntPtr h, int id, int child, uint thread, uint time) { focusMoves++; };
+        watchThread = GetCurrentThreadId();
         IntPtr mod = GetModuleHandle(null);
         IntPtr a = SetWindowsHookEx(14, mouseProc, mod, 0), b = SetWindowsHookEx(13, keyProc, mod, 0);
+        // Without them nobody would notice that the user takes over or presses Esc: then nothing may move.
         if (a == IntPtr.Zero || b == IntPtr.Zero) Say(Map("ev", "nohook", "error", Marshal.GetLastWin32Error()));
+        SetWinEventHook(0x8005, 0x8005, IntPtr.Zero, focusProc, 0, 0, 2);
+        seenAt = Environment.TickCount;
         MSG m;
-        while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+        while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0)
+        {
+            if (m.message != 0x8001 || m.hwnd != IntPtr.Zero) continue;
+            // Windows takes a watcher away without a word when it once answered too slowly.
+            UnhookWindowsHookEx(a); UnhookWindowsHookEx(b);
+            a = SetWindowsHookEx(14, mouseProc, mod, 0); b = SetWindowsHookEx(13, keyProc, mod, 0);
+            if (a == IntPtr.Zero || b == IntPtr.Zero) Say(Map("ev", "nohook", "error", Marshal.GetLastWin32Error()));
+            seenAt = Environment.TickCount;
+        }
+    }
+    static uint inputAt; static int missed; static long hookedAt;
+    /** Somebody moved or typed and the watchers were not called: they are put in place again. */
+    static void StillWatching()
+    {
+        var i = new LASTINPUT { size = 8 };
+        if (!GetLastInputInfo(ref i) || i.time == inputAt) return;
+        inputAt = i.time;
+        if (unchecked((int)i.time - seenAt) < 1000) { missed = 0; return; }
+        if (++missed < 3 || Now() - hookedAt < 5000) return;
+        missed = 0; hookedAt = Now();
+        PostThreadMessage(watchThread, 0x8001, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    // While a question stands there the user may move about. When they click or type elsewhere they are at something else.
+    static bool elsewhere;
+    static void Elsewhere() { if (armed && !stopped && !watching && !elsewhere) { elsewhere = true; Say(Map("ev", "elsewhere")); } }
+
+    // The user types into IMPEX's own box, and a step brings another window to the front in the middle of a word: the keys that
+    // follow are theirs to IMPEX. They are kept from the other window, IMPEX's comes back, and then it gets them.
+    static IntPtr tookFrom = IntPtr.Zero; static long tookAt = -1, ownKeyAt = -100000;
+    static readonly BlockingCollection<KBLL> back = new BlockingCollection<KBLL>();
+    static int going; // so many keys are on their way back
+    static void HandBack()
+    {
+        PerMonitor(false);
+        foreach (KBLL k in back.GetConsumingEnumerable())
+        {
+            try
+            {
+                IntPtr to = tookFrom;
+                for (int i = 0; i < 20 && GetForegroundWindow() != to; i++) if (!Bring(to)) Thread.Sleep(20);
+                uint flags = ((k.flags & 1) != 0 ? KEY_EXTENDED : 0) | ((k.flags & 0x80) != 0 ? KEY_UP : 0);
+                var one = new INPUT { type = 1 };
+                one.u.ki = new KEYBDINPUT { vk = (ushort)k.vk, scan = (ushort)k.scan, flags = flags, extra = MINE };
+                if (GetForegroundWindow() == to) Send(one);
+            }
+            catch (Exception) { }
+            finally { Interlocked.Decrement(ref going); }
+        }
     }
 
     static void Taken()
@@ -177,6 +244,12 @@ public static class ImpexHands
 
     static IntPtr OnMouse(int code, IntPtr w, IntPtr l)
     {
+        seenAt = Environment.TickCount;
+        if (code >= 0 && armed && w.ToInt32() != 0x200)
+        {
+            var c = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL));
+            if (c.extra != MINE) { tookAt = -1; if (!watching && w.ToInt32() != 0x20A && !IsOwn(OwnerAt(c.pt))) Elsewhere(); }
+        }
         if (code >= 0 && armed && watching)
         {
             var h = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL));
@@ -198,11 +271,22 @@ public static class ImpexHands
 
     static IntPtr OnKey(int code, IntPtr w, IntPtr l)
     {
+        seenAt = Environment.TickCount;
         if (code >= 0 && armed)
         {
             var h = (KBLL)Marshal.PtrToStructure(l, typeof(KBLL));
             bool down = w.ToInt32() == 0x100 || w.ToInt32() == 0x104;
-            if (h.extra != MINE && !IsOwn(PidOf(GetForegroundWindow())))
+            bool inOwn = IsOwn(PidOf(GetForegroundWindow()));
+            if (h.extra != MINE && inOwn && going == 0) ownKeyAt = Now();
+            if (h.extra != MINE && h.vk != 0x1B && (going > 0 || (!inOwn && tookAt >= 0 && Now() - tookAt < 4000 && Now() - ownKeyAt < 8000)))
+            {
+                Interlocked.Increment(ref going);
+                back.Add(h);
+                ownKeyAt = Now();
+                Taken();
+                return new IntPtr(1);
+            }
+            if (h.extra != MINE && !inOwn)
             {
                 if (h.vk == 0x1B)
                 {
@@ -215,7 +299,7 @@ public static class ImpexHands
                         else escAt = t;
                     }
                 }
-                if (down) Taken();
+                if (down) { Taken(); Elsewhere(); }
             }
         }
         return CallNextHookEx(IntPtr.Zero, code, w, l);
@@ -234,7 +318,7 @@ public static class ImpexHands
         var how = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         secretTitles = new Regex(forTitles, how);
         secretApps = new Regex(forApps, how);
-        new Thread(delegate() { PerMonitor(false); for (int i = 1; ; i++) { try { Scan(); } catch (Exception) { } if (i % 50 == 0) names.Clear(); Thread.Sleep(100); } }) { IsBackground = true }.Start(); // a process number is given out again
+        new Thread(delegate() { PerMonitor(false); for (int i = 1; ; i++) { try { Scan(); } catch (Exception) { } if (i % 50 == 0) { names.Clear(); foreach (IntPtr h in pages.Keys) { Page old; if (!IsWindowVisible(h)) pages.TryRemove(h, out old); } } Thread.Sleep(100); } }) { IsBackground = true }.Start(); // a process number is given out again
     }
     static void Scan()
     {
@@ -247,18 +331,70 @@ public static class ImpexHands
             if (found != null) { secretAt = now; secretName = found; }
         }
     }
+    static string ClassOf(IntPtr h) { var c = new StringBuilder(128); GetClassName(h, c, 128); return c.ToString(); }
+    static bool Cloaked(IntPtr h) { int on; return DwmGetWindowAttribute(h, 14, out on, 4) == 0 && on != 0; }
+
+    // A browser's little window for an extension has no title, and its page of saved passwords is only called "Settings": which page
+    // it is says the document in it. That takes some milliseconds, so it is asked once for each window and title, beside the looking.
+    class Page { public string Title; public long Since; public string Says; } // Says: null while it is asked, "" nothing with passwords
+    static readonly ConcurrentDictionary<IntPtr, Page> pages = new ConcurrentDictionary<IntPtr, Page>();
+    static readonly Regex settingsPage = new Regex(@"^\W*(?:Settings|Einstellungen|Configuraci|Param|Impostazioni|Instellingen|Configura|Extensions?\b|New Tab)", RegexOptions.CultureInvariant);
+    static readonly Regex passwordAddress = new Regex(@"^(?:edge|chrome|brave|opera|vivaldi|about):(?://)?(?:settings/.*(?:password|payment|wallet)|password-manager|wallet|logins)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static Page PageIn(IntPtr h, string title, RECT r)
+    {
+        if (title.Length == 0 ? r.R - r.L < 140 || r.B - r.T < 100 : !settingsPage.IsMatch(title)) return null;
+        string kind = ClassOf(h);
+        if (!kind.StartsWith("Chrome_WidgetWin") && !kind.StartsWith("Mozilla")) return null;
+        Page p;
+        if (pages.TryGetValue(h, out p) && p.Title == title) return p;
+        var fresh = new Page { Title = title, Since = Now() };
+        pages[h] = fresh;
+        Task.Factory.StartNew(delegate()
+        {
+            string says = "?";
+            try { says = Within(4000, delegate() { return Passwords(h); }) ?? "?"; } catch (Exception) { }
+            lock (secretLock) { fresh.Says = says; if (says.Length > 0) { if (secretAt < Now()) secretAt = Now(); secretName = says; } }
+            if (says == "?") { Page mine; Thread.Sleep(1500); pages.TryRemove(h, out mine); } // it is asked again
+        }, TaskCreationOptions.LongRunning);
+        return fresh;
+    }
+    /** The name of the page with passwords in this window, or "". */
+    static string Passwords(IntPtr h)
+    {
+        var d = AutomationElement.FromHandle(h).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+        if (d == null) return "";
+        string name = Clean(d.Current.Name), at = "";
+        object p;
+        if (d.TryGetCurrentPattern(ValuePattern.Pattern, out p)) at = ((ValuePattern)p).Current.Value ?? "";
+        return secretTitles.IsMatch(name) || secretApps.IsMatch(name) || passwordAddress.IsMatch(at) ? (name.Length > 0 ? name : "passwords") : "";
+    }
+    /** Alt and tab, Windows and tab, and the little pictures above the taskbar show windows that are minimized or behind others. */
+    static readonly Regex switcher = new Regex("^(?:XamlExplorerHostIslandWindow|MultitaskingViewFrame|TaskSwitcherWnd|TaskListThumbnailWnd|TaskSwitcherOverlayWnd)$");
+    static string SecretInPreview()
+    {
+        bool open = false;
+        string secret = null;
+        for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
+        {
+            if (!IsWindowVisible(h)) continue;
+            string title = TitleOf(h);
+            if (!open && switcher.IsMatch(ClassOf(h)) && !Cloaked(h)) { RECT r; open = GetWindowRect(h, out r) && Sees(r); }
+            if (secret == null && title.Length > 0) { string app = NameOf(PidOf(h)); if (secretApps.IsMatch(app) || secretTitles.IsMatch(title)) secret = app.Length > 0 ? app : title; }
+            if (open && secret != null) return secret;
+        }
+        return null;
+    }
     static bool Sees(RECT r) { return r.R - r.L > 12 && r.B - r.T > 12; }
     /** The first window with passwords of which a part can be seen: from the front to the back, less what stands before it. */
     static string SecretInSight()
     {
-        IntPtr covered = CreateRectRgn(0, 0, 0, 0);
+        IntPtr covered = CreateRectRgn(0, 0, 0, 0), rgn = CreateRectRgn(0, 0, 0, 0);
         try
         {
             for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
             {
                 if (!IsWindowVisible(h) || IsIconic(h)) continue;
-                int cloaked;
-                if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+                if (Cloaked(h)) continue;
                 RECT r;
                 if (DwmGetWindowBounds(h, 9, out r, 16) != 0 && !GetWindowRect(h, out r)) continue;
                 if (!Sees(r)) continue;
@@ -266,28 +402,32 @@ public static class ImpexHands
                 IntPtr mine = CreateRectRgn(r.L, r.T, r.R, r.B);
                 try
                 {
-                    if (secretApps.IsMatch(app) || secretTitles.IsMatch(title))
+                    Page page = PageIn(h, title, r);
+                    if (secretApps.IsMatch(app) || secretTitles.IsMatch(title) || (page != null && !string.IsNullOrEmpty(page.Says)))
                     {
                         IntPtr rest = CreateRectRgn(0, 0, 0, 0);
                         RECT box;
                         bool seen = CombineRgn(rest, mine, covered, 4) > 1 && GetRgnBox(rest, out box) > 1 && Sees(box);
                         DeleteObject(rest);
-                        if (seen) return app.Length > 0 ? app : title;
+                        if (seen) return page != null && !string.IsNullOrEmpty(page.Says) ? page.Says : app.Length > 0 ? app : title;
                     }
-                    // Only a window that is surely not see-through hides what is behind it: not layered, not drawn by itself, not IMPEX's glass pane.
-                    if ((GetWindowLong(h, -20) & (0x80000 | 0x20 | 0x200000)) == 0 && !IsOwn(PidOf(h))) CombineRgn(covered, covered, mine, 2);
+                    // Only a window that is surely not see-through hides what is behind it: not layered, not drawn by itself, without a shape of
+                    // its own (a frame with a hole), and not IMPEX's glass pane.
+                    if ((GetWindowLong(h, -20) & (0x80000 | 0x20 | 0x200000)) == 0 && GetWindowRgn(h, rgn) == 0 && !IsOwn(PidOf(h))) CombineRgn(covered, covered, mine, 2);
                 }
                 finally { DeleteObject(mine); }
             }
-            return null;
+            return SecretInPreview();
         }
-        finally { DeleteObject(covered); }
+        finally { DeleteObject(covered); DeleteObject(rgn); }
     }
     /** Could passwords be seen at any time from `since` (milliseconds since 1970) until now? Only somebody who looked all that time can say. */
     static Dictionary<string, object> See(double since)
     {
         if (secretApps == null) throw new HandsProblem("It was not told what to look for.", "failed");
         Scan();
+        for (int i = 0; i < 80 && pages.Values.Any(delegate(Page p) { return p.Says == null; }); i++) Thread.Sleep(10);
+        if (pages.Values.Any(delegate(Page p) { return p.Says == null; })) throw new HandsProblem("A window did not say yet what it shows.", "failed");
         lock (secretLock)
         {
             double from = Now() - Math.Max(0, (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds - since);
@@ -306,6 +446,7 @@ public static class ImpexHands
             Thread.Sleep(120);
             IntPtr f = GetForegroundWindow();
             if (f != IntPtr.Zero && !IsOwn(PidOf(f))) lastOutside = f;
+            if (armed) StillWatching();
             if (taken && Now() - lastUser > 1500 && GetAsyncKeyState(1) >= 0 && GetAsyncKeyState(2) >= 0) { Say(Map("ev", "idle")); taken = false; }
         }
     }
@@ -346,7 +487,9 @@ public static class ImpexHands
         IntPtr root = GetAncestor(h, 2);
         if (root != IntPtr.Zero) h = root;
         uint pid = PidOf(h);
-        m["app"] = NameOf(pid); m["title"] = TitleOf(h);
+        m["app"] = NameOf(pid); m["title"] = TitleOf(h); m["win"] = h.ToInt64();
+        object high;
+        if (m.TryGetValue("h", out high)) { uint dpi = 96; try { dpi = GetDpiForWindow(h); } catch (EntryPointNotFoundException) { } m["high"] = (int)high * 96 / (int)Math.Max(96, dpi); }
         if (IsOwn(pid)) m["own"] = true;
         if (pid != 0 && !selfElevated && Elevated(pid)) m["elevated"] = true;
     }
@@ -450,15 +593,21 @@ public static class ImpexHands
         if (IsOwn(pid)) throw new HandsProblem("IMPEX's own window is in the way there.", "own");
         if (pid != 0 && !selfElevated && Elevated(pid)) throw new HandsProblem("That program runs with administrator rights, and Windows lets only the user press there.", "elevated");
     }
+    /** From IMPEX's own box to the window the user worked in, but not while they type into the box. */
+    static void LeaveOwn()
+    {
+        IntPtr f = GetForegroundWindow();
+        if (f != IntPtr.Zero && !IsOwn(PidOf(f))) return;
+        if (going > 0 || Now() - ownKeyAt < 1200) throw new HandsProblem("The user is typing to IMPEX.", "typing");
+        if (f != IntPtr.Zero) { tookFrom = f; tookAt = Now(); }
+        if (!Bring(Outside())) throw new HandsProblem("No other window is in front. Click into one first.", "own");
+        tookAt = f != IntPtr.Zero ? Now() : -1;
+    }
     /** Words and keys go to the window the user worked in, not to IMPEX's own text box. */
     static void KeysOutside()
     {
         Check();
-        IntPtr f = GetForegroundWindow();
-        if (f == IntPtr.Zero || IsOwn(PidOf(f)))
-        {
-            if (!Bring(Outside())) throw new HandsProblem("No other window is in front. Click into one first.", "own");
-        }
+        LeaveOwn();
         uint pid = PidOf(GetForegroundWindow());
         if (IsOwn(pid)) throw new HandsProblem("IMPEX's own window is in front.", "own");
         if (!selfElevated && Elevated(pid)) throw new HandsProblem("That program runs with administrator rights, and Windows lets only the user type there.", "elevated");
@@ -497,8 +646,24 @@ public static class ImpexHands
         ControlType.RadioButton, ControlType.ComboBox, ControlType.ListItem, ControlType.TreeItem, ControlType.Edit, ControlType.DataItem, ControlType.HeaderItem, ControlType.Slider, ControlType.Spinner };
     static readonly ControlType[] worthListing = pressable.Concat(new[] { ControlType.Document }).ToArray();
 
+    static readonly object uia = new object();
+    static volatile bool uiaReady;
+    /** The part of Windows that knows the older kinds of buttons is loaded with the first question, and who asks meanwhile hears "Pane"
+     *  instead of "Button": so the first one is asked alone. */
+    static void Ready()
+    {
+        if (uiaReady) return;
+        lock (uia)
+        {
+            if (uiaReady) return;
+            try { ClientSettings.RegisterClientSideProviderAssembly(new System.Reflection.AssemblyName("UIAutomationClientsideProviders, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35")); } catch (Exception) { }
+            try { object n = AutomationElement.FromHandle(GetForegroundWindow()).Current.Name; } catch (Exception) { }
+            uiaReady = true;
+        }
+    }
     static T Within<T>(int ms, Func<T> f, bool must = false) where T : class
     {
+        Ready();
         // A program that hangs must not hang the hands.
         var t = Task.Run(delegate() { PerMonitor(false); try { return f(); } catch (Exception) { return null; } });
         if (t.Wait(ms)) return t.Result;
@@ -507,17 +672,16 @@ public static class ImpexHands
         return null;
     }
     /** The first question to Windows about a control takes seconds on a slow computer, so it is asked before anyone waits for it. */
-    static void WarmUp() { ThreadPool.QueueUserWorkItem(delegate(object o) { try { PerMonitor(false); Read(AutomationElement.FocusedElement); } catch (Exception) { } }); }
+    static void WarmUp() { ThreadPool.QueueUserWorkItem(delegate(object o) { try { PerMonitor(false); Ready(); Read(AutomationElement.FocusedElement); } catch (Exception) { } }); }
     static string Clean(string s) { return s == null ? "" : string.Join(" ", s.Split(new[] { ' ', '\t', '\r', '\n', '\u00a0' }, StringSplitOptions.RemoveEmptyEntries)); }
     static string Cut(string s, int n) { return s.Length > n ? s.Substring(0, n) : s; }
     static string TypeName(ControlType t) { string n = t.ProgrammaticName; int dot = n.IndexOf('.'); return dot < 0 ? n : n.Substring(dot + 1); }
 
-    /** The control at a point: the nearest one up the tree that can be pressed, with the names around it. */
-    static Dictionary<string, object> Read(AutomationElement e)
+    /** The control at a point: the nearest one up the tree that can be pressed, and what it sits in. */
+    static AutomationElement Pick(AutomationElement e, out List<AutomationElement> above, out bool canPress)
     {
-        if (e == null) return null;
         AutomationElement hit = e, best = null;
-        var above = new List<AutomationElement>();
+        above = new List<AutomationElement>();
         for (int i = 0; i < 6 && e != null; i++)
         {
             above.Add(e);
@@ -525,15 +689,93 @@ public static class ImpexHands
             if (best != null && above.Count - above.IndexOf(best) > 3) break;
             try { e = TreeWalker.ControlViewWalker.GetParent(e); } catch (ElementNotAvailableException) { e = null; }
         }
-        AutomationElement c = best ?? hit;
+        canPress = best != null;
+        return best ?? hit;
+    }
+    static Dictionary<string, object> Read(AutomationElement e, bool written = false)
+    {
+        if (e == null) return null;
+        AutomationElement hit = e;
+        List<AutomationElement> above;
+        bool canPress;
+        AutomationElement c = Pick(e, out above, out canPress);
         var around = new List<string>();
         foreach (var x in above) { if (x == c) continue; string n = Clean(x.Current.Name); if (n.Length > 0 && n.Length <= 200) around.Add(n); }
         var r = c.Current.BoundingRectangle;
         var m = Map("name", Cut(Clean(c.Current.Name), 200), "type", TypeName(c.Current.ControlType), "around", around);
-        if (c.Current.IsPassword || hit.Current.IsPassword) m["password"] = true;
+        bool secret = c.Current.IsPassword || hit.Current.IsPassword;
+        if (secret) m["password"] = true;
         if (!r.IsEmpty) { m["left"] = r.Left; m["top"] = r.Top; m["w"] = (int)r.Width; m["h"] = (int)r.Height; }
-        m["pressable"] = best != null;
+        m["pressable"] = canPress;
+        if (written && !secret) { string v = Written(c); if (v != null) m["value"] = Cut(v, 2000); }
         return m;
+    }
+    /** What stands in a field; null: it does not say. A document says its address or everything in it, so it is not asked. */
+    static string Written(AutomationElement c)
+    {
+        ControlType t = c.Current.ControlType;
+        if (t == ControlType.Document || c.Current.Name.IndexOf("passw", StringComparison.OrdinalIgnoreCase) >= 0) return null;
+        object p;
+        if (c.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return Clean(((ValuePattern)p).Current.Value);
+        if (t != ControlType.Group && t != ControlType.Custom && t != ControlType.Pane) return null;
+        var words = c.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+        return Clean(string.Join(" ", words.Cast<AutomationElement>().Take(40).Select(delegate(AutomationElement x) { return x.Current.Name; })));
+    }
+    /** The words and the buttons around a control, the nearest ones: what a "Yes" there answers, and which button enter in a field would press. */
+    static Dictionary<string, object> Box(AutomationElement e)
+    {
+        List<AutomationElement> above;
+        bool canPress;
+        AutomationElement c = Pick(e, out above, out canPress);
+        int[] me = c.GetRuntimeId();
+        var cache = new CacheRequest { TreeScope = TreeScope.Element };
+        foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.IsOffscreenProperty, AutomationElement.RuntimeIdProperty }) cache.Add(p);
+        var kinds = new[] { ControlType.Text, ControlType.Button, ControlType.SplitButton, ControlType.Hyperlink, ControlType.Edit, ControlType.ComboBox, ControlType.CheckBox, ControlType.RadioButton, c.Current.ControlType };
+        var wanted = new OrCondition(kinds.Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray());
+        var texts = new List<string>(); var buttons = new List<string>();
+        AutomationElement up = c;
+        for (int i = 0; i < 12; i++)
+        {
+            try { up = TreeWalker.ControlViewWalker.GetParent(up); } catch (ElementNotAvailableException) { break; }
+            if (up == null || up == AutomationElement.RootElement) break;
+            AutomationElementCollection found;
+            using (cache.Activate()) found = up.FindAll(TreeScope.Descendants, wanted);
+            var list = found.Cast<AutomationElement>().Where(delegate(AutomationElement x) { return !x.Cached.IsOffscreen; }).ToList();
+            int here = list.FindIndex(delegate(AutomationElement x) { return Automation.Compare((int[])x.GetCachedPropertyValue(AutomationElement.RuntimeIdProperty), me); });
+            texts.Clear(); buttons.Clear();
+            // The nearest words come before a button, the small print behind it.
+            for (int k = Math.Max(here, 0) - 1; k >= 0 && texts.Count < 6; k--) if (list[k].Cached.ControlType == ControlType.Text) Put(texts, list[k], 0);
+            for (int k = here + 1, n = texts.Count + 4; k < list.Count && texts.Count < n; k++) if (list[k].Cached.ControlType == ControlType.Text) Put(texts, list[k], texts.Count);
+            for (int k = here + 1; k < list.Count && buttons.Count < 12; k++) if (IsButton(list[k])) Put(buttons, list[k], buttons.Count);
+            for (int k = here - 1, n = buttons.Count + 6; k >= 0 && buttons.Count < n; k--) if (IsButton(list[k])) Put(buttons, list[k], buttons.Count);
+            bool window = up.Current.ControlType == ControlType.Window || up.Current.ControlType == ControlType.Document;
+            if (window || (texts.Count > 0 && buttons.Count > 0)) break;
+        }
+        return Map("texts", texts, "buttons", buttons);
+    }
+    static bool IsButton(AutomationElement x) { ControlType t = x.Cached.ControlType; return t == ControlType.Button || t == ControlType.SplitButton; }
+    static void Put(List<string> list, AutomationElement x, int at) { string n = Cut(Clean(x.Cached.Name), 300); if (n.Length > 1) list.Insert(at, n); }
+
+    /** The first letter into the Start menu opens its search, which is a window of its own. */
+    static readonly Regex StartMenu = new Regex("^(?:startmenuexperiencehost|searchhost|searchapp|searchui|shellexperiencehost|explorer)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    /** Something else got the keyboard while words are written: a suggestion below the field, the next box of a code, or a button? */
+    static bool StillWriting()
+    {
+        var pressed = new[] { ControlType.Button, ControlType.SplitButton, ControlType.Hyperlink, ControlType.MenuItem, ControlType.CheckBox, ControlType.RadioButton, ControlType.TabItem };
+        var said = Within(3000, delegate() { var e = AutomationElement.FocusedElement; return e == null || !(e.Current.IsPassword || Array.IndexOf(pressed, e.Current.ControlType) >= 0) ? "yes" : "no"; }, true);
+        return said == "yes";
+    }
+    /** What was judged must be what is there when the key or the button goes down. */
+    static void StillThere(Dictionary<string, object> m, Func<AutomationElement> look, IntPtr window)
+    {
+        object v;
+        var was = m.TryGetValue("was", out v) ? v as Dictionary<string, object> : null;
+        if (was == null) return;
+        IntPtr root = GetAncestor(window, 2);
+        if (was.ContainsKey("win") && Convert.ToInt64(was["win"]) != (root == IntPtr.Zero ? window : root).ToInt64()) throw new HandsProblem("Another window is there now.", "changed");
+        if (!was.ContainsKey("type")) return;
+        var now = Within(5000, delegate() { return Read(look()); }, true) ?? Map("name", "", "type", "");
+        if ((string)now["name"] != Str(was, "name") || (string)now["type"] != Str(was, "type")) throw new HandsProblem("Something else is there now.", "changed");
     }
     static bool Small(AutomationElement e) { var r = e.Current.BoundingRectangle; return !r.IsEmpty && r.Height < 260; }
 
@@ -609,11 +851,52 @@ public static class ImpexHands
         return m;
     }
 
+    // ---------- what lies in a folder ----------
+    /** The files that go by this name in the folder window (or on the desktop). Windows hides the endings it knows: "invoice" can be
+     *  invoice.pdf, invoice.bat or both. For a shortcut also what it starts. */
+    static List<Dictionary<string, object>> Files(IntPtr window, string name)
+    {
+        var list = new List<Dictionary<string, object>>();
+        var get = System.Reflection.BindingFlags.GetProperty; var call = System.Reflection.BindingFlags.InvokeMethod;
+        var t = new Thread(delegate()
+        {
+            try
+            {
+                object shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+                var folders = new List<object>();
+                foreach (object w in (IEnumerable)Ask(shell, "Windows", call))
+                {
+                    // Each tab of a folder window is one of these, with the same number.
+                    try { if (Convert.ToInt64(Ask(w, "HWND", get)) == window.ToInt64()) folders.Add(Ask(Ask(w, "Document", get), "Folder", get)); } catch (Exception) { }
+                }
+                if (folders.Count == 0) folders.Add(Ask(shell, "NameSpace", call, 0));
+                foreach (object folder in folders)
+                {
+                    int n = 0;
+                    foreach (object i in (IEnumerable)Ask(folder, "Items", call))
+                    {
+                        if (++n > 4000) break;
+                        if (Clean((string)Ask(i, "Name", get)) != name) continue;
+                        var one = Map("path", (string)Ask(i, "Path", get));
+                        try { if ((bool)Ask(i, "IsLink", get)) { object link = Ask(i, "GetLink", get); one["target"] = (string)Ask(link, "Path", get); one["args"] = (string)Ask(link, "Arguments", get); } } catch (Exception) { }
+                        lock (list) list.Add(one);
+                    }
+                }
+            }
+            catch (Exception) { }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
+        t.Start();
+        t.Join(4000);
+        lock (list) return list.ToList();
+    }
+
     // ---------- apps ----------
     static List<KeyValuePair<string, string>> apps;
     static object Ask(object o, string member, System.Reflection.BindingFlags how, params object[] args) { return o.GetType().InvokeMember(member, how, null, o, args); }
     /** Everything in the Start menu, Store apps too: name and the id Windows starts it by. */
-    static List<KeyValuePair<string, string>> StartMenu()
+    static List<KeyValuePair<string, string>> InStartMenu()
     {
         var list = new List<KeyValuePair<string, string>>();
         var t = new Thread(delegate()
@@ -647,7 +930,7 @@ public static class ImpexHands
         }
         else
         {
-            if (apps == null || apps.Count == 0) apps = StartMenu();
+            if (apps == null || apps.Count == 0) apps = InStartMenu();
             string w = what.ToLowerInvariant();
             var ranked = apps.Select(delegate(KeyValuePair<string, string> a)
             {
@@ -703,7 +986,7 @@ public static class ImpexHands
                 speed = Str(m, "speed") == "deliberate" ? 0 : Str(m, "speed") == "fast" ? 2 : 1;
                 taken = false; stopped = false; armed = true;
                 if (apps == null) WarmUp();
-                if (apps == null) { apps = new List<KeyValuePair<string, string>>(); ThreadPool.QueueUserWorkItem(delegate(object o) { apps = StartMenu(); }); }
+                if (apps == null) { apps = new List<KeyValuePair<string, string>>(); ThreadPool.QueueUserWorkItem(delegate(object o) { apps = InStartMenu(); }); }
                 return null;
             case "front":
             {
@@ -715,19 +998,22 @@ public static class ImpexHands
             {
                 IntPtr f = GetForegroundWindow();
                 bool outside = f != IntPtr.Zero && !IsOwn(PidOf(f));
-                if (!outside) { Check(); outside = Bring(Outside()); f = GetForegroundWindow(); }
-                var a = (outside ? Within(5000, delegate() { return Read(AutomationElement.FocusedElement); }, true) : null) ?? new Dictionary<string, object>();
+                if (!outside) { Check(); LeaveOwn(); outside = true; f = GetForegroundWindow(); }
+                var a = (outside ? Within(5000, delegate() { return Read(AutomationElement.FocusedElement, true); }, true) : null) ?? new Dictionary<string, object>();
                 a.Remove("left"); a.Remove("top");
                 Describe(a, f);
                 return a;
             }
             case "at": return At(x, y, Str(m, "near"));
+            case "box": return Within(5000, delegate() { return Box(Bool(m, "focus") ? AutomationElement.FocusedElement : AutomationElement.FromPoint(new System.Windows.Point(x, y))); }, true) ?? Map("texts", new List<string>(), "buttons", new List<string>());
+            case "files": return Map("files", Files(new IntPtr(Convert.ToInt64(m["win"])), Str(m, "name")));
             case "controls": return List(x, y, Int(m, "w"), Int(m, "h"), Str(m, "find"));
             case "move": Glide(x, y); return null;
             case "click":
             {
                 bool right = Str(m, "button") == "right";
                 Glide(x, y);
+                StillThere(m, delegate() { return AutomationElement.FromPoint(new System.Windows.Point(x, y)); }, WindowFromPoint(new POINT { X = x, Y = y }));
                 for (int i = 0; i < Math.Max(1, Math.Min(3, Int(m, "count"))); i++)
                 {
                     Allowed(x, y);
@@ -742,6 +1028,7 @@ public static class ImpexHands
             {
                 int tx = Int(m, "to_x"), ty = Int(m, "to_y");
                 Glide(x, y);
+                StillThere(m, delegate() { return AutomationElement.FromPoint(new System.Windows.Point(x, y)); }, WindowFromPoint(new POINT { X = x, Y = y }));
                 Allowed(x, y);
                 Send(Mouse(L_DOWN, 0, 0, 0));
                 try { Pause(120); int was = speed; try { if (speed == 2) speed = 1; Glide(tx, ty); } finally { speed = was; } Pause(100); }
@@ -758,13 +1045,25 @@ public static class ImpexHands
             case "type":
             {
                 KeysOutside();
+                StillThere(m, delegate() { return AutomationElement.FocusedElement; }, GetForegroundWindow());
                 string text = Str(m, "text").Replace("\r\n", "\n");
                 bool soft = Str(m, "newline") == "shift";
-                int done = 0;
+                int done = 0, moves = focusMoves;
+                IntPtr start = GetForegroundWindow();
                 foreach (char c in text)
                 {
                     Check();
-                    if (done % 40 == 39 && IsOwn(PidOf(GetForegroundWindow()))) throw new HandsProblem("IMPEX's own window came in front after " + done + " characters.", "own");
+                    // A box that pops up in the middle would take the rest of the words for its buttons.
+                    IntPtr f = GetForegroundWindow();
+                    for (int i = 0; i < 15 && f == IntPtr.Zero; i++) { Thread.Sleep(10); f = GetForegroundWindow(); }
+                    if (f != start && !(StartMenu.IsMatch(NameOf(PidOf(start))) && StartMenu.IsMatch(NameOf(PidOf(f)))))
+                        throw new HandsProblem((IsOwn(PidOf(f)) ? "The user turned to IMPEX's own box" : "Another window came in front (" + Cut(TitleOf(f), 80) + ")") + " after " + done + " characters, so the rest was not written.", done == 0 ? "changed" : "moved");
+                    start = f;
+                    if (focusMoves != moves)
+                    {
+                        moves = focusMoves;
+                        if (!StillWriting()) throw new HandsProblem("Something else got the keyboard after " + done + " characters, so the rest was not written. Look at the screen.", done == 0 ? "changed" : "moved");
+                    }
                     if (c == '\n') { if (soft) Send(Key(0x10, 0)); Send(Key(0x0D, 0), Key(0x0D, KEY_UP)); if (soft) Send(Key(0x10, KEY_UP)); }
                     else if (c == '\t') Send(Key(0x09, 0), Key(0x09, KEY_UP));
                     else Send(Letter(c, 0), Letter(c, KEY_UP));
@@ -777,6 +1076,7 @@ public static class ImpexHands
             case "keys":
             {
                 KeysOutside();
+                StillThere(m, delegate() { return AutomationElement.FocusedElement; }, GetForegroundWindow());
                 foreach (object chord in (IEnumerable)m["chords"])
                 {
                     Check();

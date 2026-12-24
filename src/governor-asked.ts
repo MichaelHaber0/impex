@@ -230,6 +230,16 @@ export function askedFor(text: string, verbs: ReadonlySet<string>, nounNext: Rea
   const ws = tokens(text);
   return ws.some((w, i) => verbs.has(w) && sendWordAsked(ws, i, nounNext));
 }
+/** What he asks one of `verbs` for: the words after each, up to the end of that part of the sentence ("delete the old report and ..." gives "the old report"). */
+export function askedObjects(text: string, verbs: ReadonlySet<string>, nounNext: ReadonlySet<string> = NOUN_NEXT): string[][] {
+  const ws = tokens(text);
+  return ws.flatMap((w, i) => {
+    if (!verbs.has(w) || !sendWordAsked(ws, i, nounNext)) return [];
+    let end = i + 1;
+    while (end < ws.length && !BOUNDARY.test(ws[end]!) && ws[end] !== "and" && ws[end] !== "then" && ws[end] !== "but") end++;
+    return [ws.slice(i + 1, end)];
+  });
+}
 /** For delete and spend words: "from" after them is still a request ("pay from the business account", "delete from my inbox"). */
 export const ACTION_NOUN_NEXT: ReadonlySet<string> = new Set([...NOUN_NEXT].filter((w) => w !== "from"));
 

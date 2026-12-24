@@ -254,6 +254,17 @@ function know(s) {
 }
 
 // ---------- the bar ----------
+// While the user writes here nothing moves: a step would bring another window to the front, and the rest of their words would land there.
+let writes = false, writeTimer;
+function writing(on) {
+  clearTimeout(writeTimer);
+  if (on) writeTimer = setTimeout(() => writing(false), box.value ? 20_000 : 2000);
+  if (on === writes) return;
+  writes = on;
+  send({ t: "typing", on });
+}
+box.addEventListener("keydown", (e) => { if (open && !["Enter", "Escape", "Tab"].includes(e.key)) writing(true); });
+box.addEventListener("input", () => { if (open) writing(true); });
 pill.onsubmit = (e) => {
   e.preventDefault();
   const text = box.value.trim();
@@ -261,7 +272,8 @@ pill.onsubmit = (e) => {
   if (!text || !open) return;
   box.value = "";
   answered = true;
-  send({ t: "text", text });
+  send({ t: "text", text }); // before the keyboard is free again: what they wrote may change the next step
+  writing(false);
 };
 $("stop").onclick = () => send({ t: "stop" });
 $("close").onclick = () => send({ t: "close" });
@@ -277,6 +289,8 @@ window.dive.on((m) => {
     case "status": know(m.status); break;
     case "open":
       open = true;
+      writes = false; // a new session knows nothing of it
+      if (box.value) writing(true);
       use(m.settings);
       words("note", "");
       if (m.settings.mic && !ears) void micOn();

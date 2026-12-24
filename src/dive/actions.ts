@@ -39,7 +39,6 @@ export type Mark = z.infer<typeof Mark>;
 export const Show = z.object({ marks: z.array(Mark).max(20).default([]), clear: some(z.boolean()), seconds: some(z.coerce.number().transform((n) => Math.min(120, Math.max(1, n)))) }).strip();
 
 export const Controls = z.object({ find: some(z.string().max(100)) }).strip();
-export const Remember = z.object({ note: z.string().trim().min(3).max(300) }).strip();
 export const Look = z.object({ screen: some(z.coerce.number().int().min(1).max(9)) }).strip();
 export const Style = z.object({ text_color: some(z.enum(COLORS)), mouse_speed: some(z.enum(["deliberate", "balanced", "fast"])), speak: some(z.boolean()) }).strip();
 
@@ -131,8 +130,8 @@ const LOOK: ToolSpec = {
 };
 const REMEMBER: ToolSpec = {
   name: "remember",
-  description: "Keep one short fact or wish for the next time, only when the user asks you to remember it.",
-  inputSchema: { type: "object", required: ["note"], properties: { note: str("one sentence") } },
+  description: "Keep for the next time what the user just asked you to remember. Their own sentence is kept, word for word.",
+  inputSchema: { type: "object", properties: {} },
 };
 const STYLE: ToolSpec = {
   name: "style",
