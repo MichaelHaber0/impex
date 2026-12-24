@@ -135,7 +135,7 @@ test("OpenCode review of PR 80: a hidden exit code, a wrapped test command and r
     assert.match(deepCodeGate([...edited, shell("npm test", "exit code 1", false), shell(command)]).why ?? "", /failed/, command);
   }
   // A failure still shows: "&&" after it, "|| exit 1", nothing after ";", a closing bracket, a pipe under pipefail.
-  for (const command of ["npm test;", "npm test || exit 1", "npm test && echo ok", "cd web && npm test 2>&1", ...(process.platform === "win32" ? [] : ["set -o pipefail; npm test 2>&1 | tail -20", "{ npm test; }"]), "npm test || exit 1; echo done"]) { // in PowerShell braces alone run nothing
+  for (const command of ["npm test;", "npm test || exit 1", "npm test && echo ok", "cd web && npm test 2>&1", ...(process.platform === "win32" ? [] : ["set -o pipefail; npm test 2>&1 | tail -20", "{ npm test; }", "npm test || exit 1; echo done"])]) { // in PowerShell `{ }` is a block that nothing runs, and `exit` is not known behind "||"
     assert.deepEqual(deepCodeGate([...edited, shell(command)]), { ok: true }, command);
   }
   // What runs a command unchanged in front of it does not make it another command.

@@ -72,6 +72,10 @@ function namesIn(text: string, command: boolean): Set<string> {
 export class NewFiles {
   readonly #files = new Map<string, fs.Stats | undefined>();
   readonly #folders = new Map<string, string[]>();
+  readonly #were: readonly string[];
+
+  /** `were`: files that count as new although they may be gone (E-1992). */
+  constructor(were: readonly string[] = []) { this.#were = were; }
 
   #stat(file: string): fs.Stats | undefined {
     if (!this.#files.has(file)) this.#files.set(file, statOf(file));
@@ -81,7 +85,7 @@ export class NewFiles {
   #in(dir: string, deep: boolean): string[] {
     const key = `${deep ? "+" : "-"}${dir}`;
     let found = this.#folders.get(key);
-    if (!found) this.#folders.set(key, (found = newIn(dir, deep)));
+    if (!found) this.#folders.set(key, (found = [...newIn(dir, deep), ...this.#were.filter((f) => (deep ? f.startsWith(path.join(dir, path.sep)) : path.dirname(f) === dir))]));
     return found;
   }
 
@@ -102,8 +106,8 @@ export class NewFiles {
           continue;
         }
         const file = path.resolve(d, n), s = this.#stat(file);
-        if (isNew(s)) out.add(file);
-        else if (command && s?.isDirectory() && n !== "." && n !== "/") for (const f of this.tests(file)) out.add(f);
+        if (isNew(s) || this.#were.includes(file)) out.add(file);
+        else if (command && (s?.isDirectory() || (!s && this.#were.some((f) => f.startsWith(path.join(file, path.sep))))) && n !== "." && n !== "/") for (const f of this.tests(file)) out.add(f);
       }
     }
     return [...out];

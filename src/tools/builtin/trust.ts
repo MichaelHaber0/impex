@@ -15,6 +15,7 @@ import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
 import { carriedIn, filledIn, handedOn, ranInText, splitCommand, unfilled, type CarriedText, type SplitCommand } from "../../shared/command-text.ts";
 import { BLOCK, commandParts, noteValues, redirected, sayings, withoutRedirects, WORD_BRACES, type Part, type Step, type Values } from "../../shared/command-parts.ts";
+import { realish } from "../../shared/realpath.ts";
 import { FETCHES, fetchesInCode, NETWORK_CODE, programsStarted, recipes, talksToNetwork, unknownLibraries, VALUE } from "./code-reach.ts";
 import { NewFiles } from "./new-files.ts";
 import { besideOthers, markScratch, nobodyElses, ownScratch, watchScratch, type NamedFile } from "./scratch.ts";
@@ -255,15 +256,32 @@ function scratchNamedIn(command: string, powershell: boolean, scripts: readonly 
 }
 
 /**
+ * What a command line met when it last began to run, by its folder and its words: the time (E-1991), what was in the files that it
+ * may have read and that have changed since, and which of them an earlier step had written (E-1992).
+ */
+const began = new Map<string, { at: number; was: Map<string, string>; fresh: string[] }>();
+/** Characters that are kept for a command while it runs. */
+const MAX_KEPT = 20_000_000;
+const lineOf = (command: string, cwd: string | undefined): string => `${path.resolve(cwd ?? process.cwd())}\n${command}`;
+
+/**
  * Runs a command and remembers what it left in the system's temporary folder (E-1547): the task's own, unless the command or
  * the task brought outside text. That is judged after the run by `commandIsThirdParty`, as the agent does.
  */
 export async function keepingScratch<T>(command: string, cwd: string | undefined, ctx: { tainted?: boolean }, run: () => Promise<T>, o: TrustOptions = {}): Promise<T> {
   const tainted = Boolean(ctx.tainted);
-  const watch = watchScratch(scratchNamedIn(command, (o.platform ?? process.platform) === "win32", judgeCommand(command, cwd, o, true).read));
+  const line = lineOf(command, cwd), read = o.read ?? readSmall, was = new Map<string, string>();
+  let left = MAX_KEPT;
+  const noting = (f: string): string | undefined => { const text = read(f); if (text !== undefined && !was.has(f) && (left -= text.length) > 0) was.set(f, text); return text; };
+  began.delete(line);
+  const scripts = judgeCommand(command, cwd, { ...o, read: noting }, true).read;
+  began.set(line, { at: Date.now(), was, fresh: scripts.map((t) => t.to[0]!) });
+  if (began.size > 20) began.delete(began.keys().next().value!);
+  const watch = watchScratch(scratchNamedIn(command, (o.platform ?? process.platform) === "win32", scripts.map((t) => t.body)));
   try {
     return await run();
   } finally {
+    for (const [f, text] of was) if (read(f) === text) was.delete(f);
     watch.settle(() => !tainted && !ctx.tainted && !commandIsThirdParty(command, cwd, o));
   }
 }
@@ -509,8 +527,10 @@ interface Ran { program: string; args: string[]; fills: boolean }
 interface Known {
   ran: Ran[];
   texts: Text[];
-  /** What the line wrote to a file, also when it removes the file at its end. Undefined: that cannot be told. */
-  written: Map<string, string | undefined>;
+  /** What the line wrote to a file, one after the other, also when it removes the file at its end. Undefined: that cannot be told. */
+  written: Map<string, (string | undefined)[]>;
+  /** A program got a file that held something which cannot be told, and which the line wrote over later. */
+  lost: boolean;
   /** The folders it worked in, and the temporary ones of them, with `UNKNOWN` for one whose name cannot be told. */
   dirs: Set<string>;
   temps: Set<string>;
@@ -518,6 +538,15 @@ interface Known {
   namesTemp: boolean;
   /** The folders of the scripts and packages it runs: what those name may lie there. */
   near: Set<string>;
+  /**
+   * For `node x.js` without an x.js (E-1991): when the line began to run, every folder it may be in, as each `cd` can fail, and
+   * whether nobody can tell where it looks or what `node` is there.
+   */
+  since: number | undefined;
+  places: Set<string>;
+  unsure: boolean;
+  /** Only what the line reads is asked for: it is followed to its end, also behind a part that brings outside text. */
+  all: boolean;
 }
 
 interface Ctx {
@@ -557,8 +586,11 @@ const newText = (body: string, ctx: Ctx, more: Partial<Text> = {}): Text => ({ b
 const said = (word: string, ctx: Ctx): string[] | undefined => (ctx.shell === "bash" ? sayings(word, ctx.values) : /^'[^']*'$|^"[^"$`]*"$|^[^"'$`\u0002]+$/.test(word) ? [handedOn(unquote(word))] : undefined);
 /** The files that a word may name. */
 const filesNamed = (word: string, ctx: Ctx): string[] => (said(word, ctx) ?? [unquote(word)]).map((n) => path.resolve(ctx.cwd, tempNamed(n)));
-/** What is in a file: what this command line wrote there and what is there now. Empty when neither can be told. */
-const contentsOf = (file: string, ctx: Ctx): string[] => [...new Set([ctx.known.written.get(file), ctx.read(file)])].filter((t) => t !== undefined);
+const isText = (t: string | undefined): t is string => t !== undefined;
+/** What is in a file: all that this command line wrote there and what is there now. Empty when the last of it cannot be told. */
+const contentsOf = (file: string, ctx: Ctx): string[] => (lastIn(file, ctx) === undefined ? [] : [...new Set([...(ctx.known.written.get(file) ?? []), ctx.read(file)])].filter(isText));
+const lastIn = (file: string, ctx: Ctx): string | undefined => ctx.known.written.get(file)?.at(-1) ?? ctx.read(file);
+const noteWrote = (file: string, text: string | undefined, { written }: Known): void => { written.set(file, [...(written.get(file) ?? []), text]); };
 
 /** What a command reads: the text or file given to it, else what a pipe brings. Undefined: nothing is given to it. */
 function inputOf(raw: string[], ctx: Ctx): Text[] | "unknown" | undefined {
@@ -589,7 +621,7 @@ function handOn(program: string, args: string[], raw: string[], ctx: Ctx): void 
   const names = args.filter((a, i) => !/^-./.test(unquote(a)) && !/^-(?:encoding|width|value|delimiter|inputobject|stream|itemtype|type)$/i.test(unquote(args[i - 1] ?? "")));
   if (SAYS.has(program)) {
     const words = args.filter((a) => !/^-\w$/.test(a)).map((a) => said(a, ctx)?.[0]);
-    ctx.gives = Array.isArray(input) && input.length ? input : words.includes(undefined) ? "unknown" : [newText(`${words.join(" ").replaceAll("\\n", "\n")}\n`, ctx)];
+    ctx.gives = Array.isArray(input) && input.length ? input : words.includes(undefined) ? "unknown" : [newText(`${words.join(" ").replaceAll("\\n", "\n")}${program === "printf" || args[0] === "-n" ? "" : "\n"}`, ctx)];
   } else if (AS_IT_IS.has(program)) {
     const files = /^tee/.test(program) ? [] : program === "grep" ? names.slice(1) : names.filter((n) => n !== "-");
     const texts = files.flatMap((n) => filesNamed(n, ctx)).map((f) => contentsOf(f, ctx).map((t) => newText(t, ctx, { disk: true })));
@@ -602,25 +634,27 @@ function handOn(program: string, args: string[], raw: string[], ctx: Ctx): void 
     const to = at < 0 ? names[0] : args[at + 1];
     if (to) noteFile(to, input ?? "unknown", /^a/.test(program) || args.some((a) => /^-append$/i.test(a)), ctx);
   }
-  if (program === "sed" && args.some((a) => /^(?:-[a-zA-Z]*i|--in-place)/.test(unquote(a)))) for (const n of names) for (const f of filesNamed(n, ctx)) if (ctx.known.written.has(f)) ctx.known.written.set(f, undefined);
+  if (program === "sed" && args.some((a) => /^(?:-[a-zA-Z]*i|--in-place)/.test(unquote(a)))) for (const n of names) for (const f of filesNamed(n, ctx)) if (ctx.known.written.has(f)) noteWrote(f, undefined, ctx.known);
 }
 
 function noteFile(word: string, texts: Text[] | "unknown", append: boolean, ctx: Ctx): void {
-  const { written, texts: all } = ctx.known;
+  const { texts: all } = ctx.known;
   for (const file of filesNamed(word, ctx)) {
-    if (texts === "unknown") { if (!append) written.set(file, undefined); continue; }
+    if (texts === "unknown") { if (!append) noteWrote(file, undefined, ctx.known); continue; }
     for (const t of texts) if (!t.disk) { t.to.push(file); if (!all.includes(t)) all.push(t); }
-    written.set(file, (append ? contentsOf(file, ctx)[0] ?? "" : "") + texts.map((t) => t.body).join(""));
+    noteWrote(file, (append ? lastIn(file, ctx) ?? "" : "") + texts.map((t) => t.body).join(""), ctx.known);
   }
 }
 
-/** `cp /tmp/a.js b.js && node b.js; rm b.js`: remembers that b.js held what a.js holds. */
+/** `cp /tmp/a.js b.js && node b.js; rm b.js`: remembers that b.js held what a.js holds. So does a link. */
 function noteCopied(args: string[], ctx: Ctx): void {
-  const names = args.filter((a) => !unquote(a).startsWith("-"));
-  if (names.length !== 2) return;
-  const [from, to] = names.map((n) => filesNamed(n, ctx)[0]!) as [string, string];
-  const text = contentsOf(from, ctx)[0];
-  if (text !== undefined) for (const file of [to, path.join(to, path.basename(from))]) if (!ctx.known.written.has(file)) ctx.known.written.set(file, text);
+  const names = args.filter((a, i) => !/^-/.test(unquote(a)) && !/^-(?:e(?:rror)?a(?:ction)?|filter|include|exclude)$/i.test(unquote(args[i - 1] ?? ""))).map((n) => filesNamed(n, ctx)[0]!);
+  const to = names.pop();
+  if (to === undefined) return;
+  for (const from of names) {
+    const text = lastIn(from, ctx);
+    if (text !== undefined) for (const file of [...(names.length > 1 ? [] : [to]), path.join(to, path.basename(from))]) noteWrote(file, text, ctx.known);
+  }
 }
 
 // ------------------------------------------------------------------ texts: what they reach for when a program reads or runs them
@@ -754,6 +788,41 @@ function scriptIsThirdParty(word: string, ctx: Ctx, by?: Shell): boolean {
   });
 }
 
+/** A path that means itself, letter by letter. */
+const isPlainPath = (p: string, ctx: Ctx): boolean => (ctx.shell === "bash" ? /^[\w ./@+-]+$/ : /^(?:[A-Za-z]:)?[\w ./\\@+-]+$/).test(p);
+/** What can make `node` another program, let it load more than the file it is given, or let `cd` go somewhere else; and a `cd` that may run more than once. */
+const SETS_NODE = /\b(?:export|declare|typeset|source|eval|trap|shopt|hash|[sn]al|alias|function|filter|environment)\b|\bset\s+(?![-+][eux]*(?:o\s+pipefail)?\s*(?:[;&|\n]|$))|(?:^|[\s;&|({])\.\s|\(\)|\benv:|(?:path|\bnode_\w+|\bpython\w+)\s*\+?=/i;
+const LOOPS = /\b(?:for|foreach|while|until)\b|(?:^|[\s|])%(?=[\s{])/i, GOES = /\b(?:cd|chdir|pushd|sl|set-location|push-location)\b/i;
+/**
+ * `node cli.js` in the wrong folder (E-1991): no folder that the line may be in has the file, and it was never there while the line
+ * ran. Then node or Python only said that it did not find it. Anything that is not certain is no such case.
+ */
+function neverThere(args: string[], raw: string[], ctx: Ctx): boolean {
+  const { since, unsure, places } = ctx.known;
+  if (since === undefined || unsure || ctx.depth > 0 || !/^(?:node|python3?|py)$/.test(raw[0] ?? "")) return false;
+  const names = said(args[0] ?? "", ctx), name = names?.[0] ?? "";
+  if (names?.length !== 1 || !isPlainPath(name, ctx) || !/\S\.(?:[cm]?[jt]s|py)$/.test(name) || /(?:^|[\\/])(?!\.\.?[\\/])[^\\/]+[\\/]+\.\.[\\/]/.test(name)) return false;
+  // In a linked folder a program goes up from the real one (on Windows from the link), as the shell does from the link.
+  return [...places].flatMap((d) => [d, realish(d)]).every((d) => absentSince(path.resolve(d, name), since));
+}
+
+/**
+ * There is nothing at this path, and in the folder that would hold it nothing was added or removed since then (nor in the second
+ * before: a disk's clock is coarse). Nor is there a longer name beside it: `node cli.js` takes `cli.js.js`, too.
+ */
+function absentSince(file: string, since: number): boolean {
+  for (let at = file; at !== path.dirname(at); at = path.dirname(at)) {
+    const name = path.basename(at).toLowerCase();
+    try {
+      const st = fs.statSync(path.dirname(at));
+      return Math.max(st.mtimeMs, st.ctimeMs) < since - 1_000 && !fs.readdirSync(path.dirname(at)).some((n) => (at === file ? n.toLowerCase().startsWith(name) : n.toLowerCase() === name));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false;
+    }
+  }
+  return false;
+}
+
 /** The scripts `npm run <name>` (and its pre/post scripts) would run, from the nearest package.json. */
 function packageScripts(name: string, ctx: Ctx): { commands: string[]; dir: string } | undefined {
   let d = ctx.cwd;
@@ -859,7 +928,7 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
   const ps = ctx.shell === "powershell";
   const bash = ctx.shell === "bash";
   const raw = part.words;
-  if (leadsOut(raw.join(" "), ctx.known, ctx.sure ? [ctx.cwd] : [ctx.cwd, ...ctx.maybe])) return true;
+  if (leadsOut(raw.join(" "), ctx.known, ctx.sure ? [ctx.cwd] : [ctx.cwd, ...ctx.maybe]) && !ctx.known.all) return true;
   // What runs to fill in a part of its words, where the command itself runs.
   let fills = Boolean(part.opens);
   for (const n of filledIn(raw)) {
@@ -924,16 +993,21 @@ function partIsThirdParty(part: Part, ctx: Ctx): boolean {
     if (first !== "." && !filesNamed(file, ctx).some((f) => contentsOf(f, ctx).length)) { note("source"); return false; }
     return scriptIsThirdParty(file, ctx, ctx.shell);
   }
-  if (!SHELLS.has(program)) note(program, args); // what a shell runs is noted by itself
+  const ranNothing = neverThere(args, raw, ctx);
+  if (!SHELLS.has(program) && !ranNothing) note(program, args); // what a shell runs is noted by itself
   handOn(program, args, raw, ctx);
-  if (/^(?:cp|mv|copy-item|cpi|move-item|mi|copy|move)$/.test(program)) noteCopied(args, ctx);
+  if (ranNothing) return false;
+  if (/^(?:cp|mv|ln|copy-item|cpi|move-item|mi|copy|move|rename-item|rni|ren)$/.test(program)) noteCopied(args, ctx);
   if (isMessage({ program, args: args.map(unquote) })) for (const t of ownTexts(raw, ctx)) t.to.push(path.join(ctx.cwd, "message.md"));
   // A script named as the program: judged by its content.
   if (SCRIPT_EXT.test(first) && (/[\\/]/.test(first) || first.startsWith("."))) return scriptIsThirdParty(word, ctx);
   if (/^(?:cd|chdir|pushd|set-location|sl|push-location)$/.test(program)) {
     const target = args.find((a) => !unquote(a).startsWith("-"));
+    const values = target === undefined ? undefined : said(target, ctx);
+    ctx.known.unsure ||= values?.length !== 1 || !isPlainPath(values[0]!, ctx) || args.length !== (/^-(?:literal)?path$/i.test(args[0]!) ? 2 : 1);
+    if (!ctx.known.unsure) for (const d of [...ctx.known.places]) ctx.known.places.add(path.resolve(d, values![0]!));
+    ctx.known.unsure ||= ctx.known.places.size > 100;
     if (!target) return false;
-    const values = said(target, ctx);
     const to = tempNamed(values?.length === 1 ? values[0]! : unquote(target)).replace(HOME_NAME, () => os.homedir());
     if (ctx.known.namesTemp && /[$`\u0002]/.test(to)) ctx.known.temps.add(UNKNOWN);
     ctx.maybe = [...ctx.maybe, ctx.cwd];
@@ -1207,7 +1281,7 @@ function judgeLine(line: string, ctx: Ctx): boolean {
     ctx.sure &&= s.and === true;
     ctx.fed = s.fed === "pipe" ? gives : s.fed && "unknown";
     ctx.gives = "unknown";
-    if (partIsThirdParty(s, ctx)) return true;
+    if (partIsThirdParty(s, ctx) && !ctx.known.all) return true;
     gives = ctx.gives;
   }
   return false;
@@ -1219,7 +1293,7 @@ function judge(command: string, outer: Ctx): boolean {
   // The text of a file being written is not a list of commands (E-1546). One that is never closed may be anything.
   const split: SplitCommand = outer.shell === "cmd" ? { command, texts: [], quoted: [], line: command, runs: [] } : splitCommand(command, ps);
   if (split.texts.some((t) => !t.closed && t.body.trim())) return true;
-  if (fetchesRemote(split.command) || namesThirdPartyPath(split.command)) return true;
+  if (fetchesRemote(split.command) || (namesThirdPartyPath(split.command) && !known.all)) return true;
   known.namesTemp ||= /\bmktemp\b/.test(split.command) || [...split.command.matchAll(PATH_WORD)].some(([w]) => /[\\/]/.test(w) && landing(tempNamed(w)) === "temp");
   const texts = split.texts.map((t): Text => ({ ...t, to: [], depth: outer.depth }));
   known.texts.push(...texts);
@@ -1232,14 +1306,19 @@ function judge(command: string, outer: Ctx): boolean {
 /**
  * Whether a shell command's output is third-party text: it fetches from the network, runs a program or script that
  * may, or works in or on a place where others' text lands. Unknown programs count as third-party (allow-list, E-03).
+ * `node a.js; echo 1 > a.js`: when a file that it read has changed since it began, it is judged by what was there then, too (E-1992).
  */
-export const commandIsThirdParty = (command: string, cwd?: string, o: TrustOptions = {}): boolean => judgeCommand(command, cwd, o, false).outside;
+export function commandIsThirdParty(command: string, cwd?: string, o: TrustOptions = {}): boolean {
+  if (judgeCommand(command, cwd, o, false).outside) return true;
+  const { was, fresh } = began.get(lineOf(command, cwd)) ?? {}, read = o.read ?? readSmall;
+  return Boolean(was?.size) && judgeCommand(command, cwd, { ...o, read: (f) => was!.get(f) ?? read(f) }, false, fresh).outside;
+}
 
-/** `read`: the texts of new files that its programs get. `all` of them, also behind one that brings outside text. */
-function judgeCommand(command: string, cwd: string | undefined, o: TrustOptions, all: boolean): { outside: boolean; read: string[] } {
+/** `read`: the new files that its programs get, with their texts; `all` of them (see `Known`). `were`: new files that may be gone by now. */
+function judgeCommand(command: string, cwd: string | undefined, o: TrustOptions, all: boolean, were: readonly string[] = []): { outside: boolean; read: Text[] } {
   const dir = path.resolve(cwd ?? process.cwd());
   if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return { outside: true, read: [] };
-  const known: Known = { ran: [], texts: [], written: new Map(), dirs: new Set([dir]), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false, near: new Set() };
+  const known: Known = { ran: [], texts: [], written: new Map(), lost: false, dirs: new Set([dir]), temps: new Set(landing(dir) === "temp" ? [dir] : []), namesTemp: false, near: new Set(), since: began.get(lineOf(command, cwd))?.at, all, places: new Set([dir]), unsure: SETS_NODE.test(command) || (LOOPS.test(command) && GOES.test(command)) };
   const ctx: Ctx = {
     cwd: dir, maybe: [], sure: false, depth: 0, within: 0, o, read: o.read ?? readSmall, shell: (o.platform ?? process.platform) === "win32" ? "powershell" : "bash",
     texts: [], runs: [], values: new Map(), fed: undefined, gives: "unknown", later: [], known,
@@ -1249,7 +1328,7 @@ function judgeCommand(command: string, cwd: string | undefined, o: TrustOptions,
   const configured = known.texts.some((t) => t.to.some((f) => CONFIGURES.test(f)));
   const uses = (r: Ran): boolean => !onlyHandles(r) && (configured || !readsCode(r));
   if (!known.ran.some(uses)) return { outside: false, read: [] };
-  const found = new NewFiles();
+  const found = new NewFiles([...were, ...known.written.keys()]);
   let outside = false;
   addNewFiles(command, known, 0, ctx.read, uses, found);
   for (let i = 0, ran = known.ran.length; i < known.texts.length; i++) {
@@ -1258,17 +1337,19 @@ function judgeCommand(command: string, cwd: string | undefined, o: TrustOptions,
     addTexts(found.named(t.body, [...t.to.map((f) => path.dirname(f)), ...known.dirs, ...known.near], false), known, ctx.read);
     if (i === known.texts.length - 1 && known.ran.length > ran) { addNewFiles("", known, ran, ctx.read, uses, found); ran = known.ran.length; }
   }
-  return { outside, read: known.texts.filter((t) => t.disk).map((t) => t.body) };
+  return { outside: outside || known.lost, read: known.texts.filter((t) => t.disk) };
 }
 
 const MAX_NEW = 200;
-/** Files that an earlier step wrote, with what is in them now. One that this line writes itself is judged by what it writes. */
+/** Files that an earlier step wrote, with what is in them and what this line writes there. */
 function addTexts(files: readonly string[], known: Known, read: (f: string) => string | undefined): void {
   for (const file of files) {
     if (known.texts.length >= MAX_NEW || known.texts.some((t) => t.disk && t.to[0] === file)) continue;
-    const body = known.written.get(file) ?? read(file);
-    if (body === undefined || known.texts.some((t) => t.body === body && t.to.includes(file))) continue;
-    known.texts.push({ body, literal: true, closed: true, to: [file], depth: 0, disk: true });
+    known.lost ||= (known.written.get(file) ?? []).slice(0, -1).includes(undefined);
+    for (const body of new Set([...(known.written.get(file) ?? []), read(file)])) {
+      if (body === undefined || known.texts.some((t) => t.body === body && t.to.includes(file))) continue;
+      known.texts.push({ body, literal: true, closed: true, to: [file], depth: 0, disk: true });
+    }
   }
 }
 

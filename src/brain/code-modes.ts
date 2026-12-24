@@ -140,7 +140,10 @@ function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>)
     if ((then === "|" || then === "|&") && on.has("pipefail")) { j++; continue; }
     // In a group with a pipe behind it, "set -e" ends only the group.
     if (then === ";" || then === "\n") return (on.has("errexit") && !hopped && !cmds.some((c) => /[({]/.test(c.lead))) || HANDS_ON.test(next.raw);
-    return then === "||" && next.depth === 0 && /^exit\s/.test(next.words) && fails(next.words.slice(5).trim()) && !/^\|&?$/.test(next.then); // in a pipe it ends only its part
+    const leavesWith = then === "||" && next.depth === 0 && /^exit\s/.test(next.words) && fails(next.words.slice(5).trim()) && !/^\|&?$/.test(next.then); // in a pipe it ends only its part
+    // PowerShell 7 knows no `exit` behind "||" ("the term 'exit' is not recognized"): the line goes on with that error.
+    if (!POWERSHELL || !leavesWith || !next.then) return leavesWith;
+    j++;
   }
 }
 
@@ -188,7 +191,7 @@ const TAKES_OVER = new RegExp(`${FRONT}(?:eval|source|\\.)(?=\\s)|\\(\\)\\s*\\{|
  */
 function leaves(cmds: readonly Part[], j: number): boolean {
   const { words, raw, lead } = cmds[j]!, behindOr = !POWERSHELL && cmds[j - 1]?.then === "||";
-  if (/\bexec\s/.test(lead) && !behindOr) return true;
+  if ((/\bexec\s/.test(lead) && !behindOr) || (POWERSHELL && /::\s*(?:Exit|FailFast)\s*\(|\bSetShouldExit\b/i.test(raw))) return true;
   return [...words.matchAll(WAY_OUT)].some((m) => {
     const code = raw.slice(m.index + m[0].length - m[1]!.length, m.index + m[0].length);
     if (/exit/.test(m[0]) && fails(code)) return false;

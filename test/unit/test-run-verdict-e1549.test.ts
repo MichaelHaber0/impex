@@ -137,6 +137,12 @@ test("E-1643: PowerShell tells the code of its last program, which is the tests'
     assert.equal(ps(command, 1), false, command);
     assert.equal(ps(command, 0), true, command);
   }
+  // PowerShell 7 knows no `exit` behind "||", so what follows it runs; and .NET has a way out of its own.
+  for (const command of windows ? ["npm test || exit 1; exit 0", "npm test || exit 1\nnpx jest --ci", "[Environment]::Exit(0); npm test"] : []) {
+    assert.equal(passes(run(command, 0)), false, command);
+    assert.equal(ps(command, 0), false, command);
+  }
+  assert.equal(passes(run("npm test || exit 1", 0)), true);
   for (const command of ["if (Test-Path web) { cd web }; npm test", "& { npm test }; npm test"]) assert.equal(passes(run(command, 1)), false, command);
   assert.equal(passes(run("if (Test-Path web) { cd web }; npm test", 0)), true);
 });
