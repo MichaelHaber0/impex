@@ -26,7 +26,7 @@ test("a clock time in the first place is read in the others, also over a change 
 });
 
 test("a place that is no zone name is said with what to give instead", async () => {
-  await assert.rejects(async () => ask({ zones: ["Sydney time"] }), /IANA/);
+  await assert.rejects(async () => ask({ zones: ["Moon/Base One"] }), /IANA/);
   await assert.rejects(async () => ask({ zones: ["Asia/Tokyo"], at: "tomorrow at 9" }), /is not a date and time/);
 });
 
