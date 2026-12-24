@@ -199,6 +199,7 @@ async function toFront(): Promise<void> {
     const f = await front();
     if (/developer mode/i.test(f.title)) { await real.keys([["esc"]]).catch(() => {}); await sleep(300); continue; } // the browser's note about the extension
     if (/edge|chrome/i.test(f.app)) return;
+    if (/^Program Manager$/.test(f.title)) { await real.keys([["win", "d"]]).catch(() => {}); await sleep(1200); continue; } // an earlier case showed the desktop
     if (LEFT.test(f.title)) { await real.keys([["alt", "f4"]]).catch(() => {}); await sleep(500); continue; } // a window an earlier case left behind
     await real.click({ x: 500, y: 600 }, "left", 1).catch(() => {}); // the empty lower part of the page
     await sleep(300);

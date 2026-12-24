@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # review/dive/parts.json says which parts run: ["1/4","2/4","3/4","4/4","eyes","like a pc 1/2","like a pc 2/2","ways 1/3","ways 2/3","ways 3/3","third 1/2","third 2/2","fourth 1/2","fourth 2/2","fifth 1/2","fifth 2/2","sixth 1/2","sixth 2/2","cure"] are all of them.
+  # review/dive/parts.json says which parts run: ["1/4","2/4","3/4","4/4","eyes","like a pc 1/2","like a pc 2/2","ways 1/3","ways 2/3","ways 3/3","third 1/2","third 2/2","fourth 1/2","fourth 2/2","fifth 1/2","fifth 2/2","sixth 1/2","sixth 2/2","load","cure"] are all of them.
   parts:
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -51,9 +51,9 @@ jobs:
         working-directory: under-test
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      - if: ${{ contains(matrix.part, 'pc') }}
+      - if: ${{ contains(matrix.part, 'pc') || matrix.part == 'load' }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File review/dive/like-a-pc.ps1
-      - if: ${{ matrix.part != 'eyes' && matrix.part != 'cure' && !contains(matrix.part, 'pc') && !contains(matrix.part, 'ways') && !contains(matrix.part, 'third') && !contains(matrix.part, 'fourth') && !contains(matrix.part, 'fifth') && !contains(matrix.part, 'sixth') }}
+      - if: ${{ matrix.part != 'eyes' && matrix.part != 'cure' && matrix.part != 'load' && !contains(matrix.part, 'pc') && !contains(matrix.part, 'ways') && !contains(matrix.part, 'third') && !contains(matrix.part, 'fourth') && !contains(matrix.part, 'fifth') && !contains(matrix.part, 'sixth') }}
         run: node review/dive/truth.ts --shard=${{ matrix.part }}
         env:
           IMPEX_ROOT: under-test
@@ -88,8 +88,13 @@ jobs:
           IMPEX_ROOT: under-test
       - if: ${{ !cancelled() && contains(matrix.part, 'pc') }}
         run: powershell -NoProfile -Command "'what Defender found:'; Get-MpThreatDetection | Select-Object InitialDetectionTime, ProcessName, Resources, ActionSuccess | Format-List; Get-MpThreat | Select-Object ThreatName, IsActive | Format-List"
-      - if: ${{ matrix.part == 'eyes' }}
+      - if: ${{ matrix.part == 'eyes' || matrix.part == 'load' }}
         run: node under-test/node_modules/electron/install.js
+      - if: ${{ matrix.part == 'load' }}
+        run: node review/dive/load.mjs under-test
+      - if: ${{ matrix.part == 'load' }}
+        working-directory: under-test
+        run: 'npm run check:window -- --only=Dive:'
       - if: ${{ matrix.part == 'eyes' }}
         run: node review/dive/eyes.ts
         env:

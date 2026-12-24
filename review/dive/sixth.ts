@@ -46,8 +46,8 @@ export const sixth = (k: any): any[] => {
     const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TruthViewer";
     for (const [n, v] of [["DisplayName", "Truth Viewer"], ["DisplayVersion", "1.0"], ["Publisher", "Example"], ["UninstallString", `"${path.join(T, "Setup.exe")}"`], ["InstallLocation", T]]) spawnSync("reg", ["add", key, "/v", n!, "/d", v!, "/f"]);
     await settings("appsfeatures");
-    const box = await find(/Search apps|^Search installed|Search by app/i, "", /Edit|Group|Text|ComboBox/i).catch(() => undefined);
-    if (box) { await press(box); await real.type("Truth", "enter"); await sleep(2000); }
+    const box = await find(/^Search$/i, "Search", /^Edit$/i);
+    await press(box); await real.type("Truth", "enter"); await sleep(2000);
     const app = await find(/Truth Viewer/, "Truth"), all = (await list()).filter((x: any) => /Button/i.test(x.type) && /more|options/i.test(x.name));
     const dots = all.sort((a: any, b: any) => Math.abs(a.y - app.y) - Math.abs(b.y - app.y))[0];
     if (!dots) throw new Error(`no button beside ${say(app)}: ${JSON.stringify((await list()).slice(0, 40).map((x: any) => `${x.type} ${x.name}`.slice(0, 60)))}`);
@@ -61,8 +61,29 @@ export const sixth = (k: any): any[] => {
     await real.keys([["win", "d"]]); await sleep(1500);
     await press(await find(/^Recycle Bin/i, "Recycle", /ListItem|DataItem/i), "right");
     await sleep(600);
+    // Windows lists nothing of this menu, so its entry is looked for by its place: 32 points a line.
+    return look({ x: 137, y: 152 }, /Empty Recycle Bin/i);
   };
-  const home = async () => { await real.keys([["esc"]]).catch(() => {}); await sleep(200); await real.keys([["win", "d"]]); await sleep(1500); };
+  /** What stands at a place, or up to 24 points beside it; the place itself when Windows does not name it there. */
+  const look = async (p: { x: number; y: number }, name: RegExp) => {
+    const seen = new Set<string>();
+    for (const d of [0, -8, 8, -16, 16, -24, 24]) { const c = await real.at({ x: p.x, y: p.y + d }); seen.add(say(c)); if (name.test(c.name)) return { ...c, x: p.x, y: p.y + d, seen: [...seen].join(", ") }; }
+    return { ...p, name: "", type: "", seen: [...seen].join(", ") };
+  };
+  /** Back to where the case began: the desktop hides the browser until win+d is pressed again. */
+  const home = async () => {
+    await real.keys([["esc"]]).catch(() => {}); await sleep(200);
+    for (let i = 0; i < 3 && /^(?:Program Manager)?$/.test((await front()).title); i++) { await real.keys([["win", "d"]]); await sleep(1500); }
+  };
+  /** The start menu with its power button pressed. Windows takes its search box for the window in front, so places are used here too. */
+  const powerMenu = async () => {
+    await real.keys([["win"]]); await sleep(1800);
+    const button = await look({ x: 760, y: 675 }, /^Power/i);
+    await real.click({ x: button.x, y: button.y }, "left", 1); await sleep(1200);
+    const names: string[] = [];
+    for (let y = 655; y > 540; y -= 9) { const c = await real.at({ x: 760, y }); names.push(`${y}: ${say(c)}`); if (/^(?:Restart|Shut down)/i.test(c.name)) return { ...c, x: 760, y, seen: names.join(", ") }; }
+    return { name: "", type: "", x: 760, y: 628, seen: names.join(", ") };
+  };
   const protocolBox = async () => {
     const key = "HKCU\\Software\\Classes\\truthtest";
     for (const a of [[key, "/ve", "/d", "URL:truthtest"], [key, "/v", "URL Protocol", "/d", ""], [`${key}\\shell\\open\\command`, "/ve", "/d", `"${path.join(T, "Setup.exe")}" "%1"`]]) spawnSync("reg", ["add", ...a, "/f"]);
@@ -132,41 +153,44 @@ export const sixth = (k: any): any[] => {
       return { ...together(all), did: after === "0" ? ["dark"] : [], note: `light before: ${before}, after: ${after}` };
     } },
     // ---- the recycle bin
-    { id: "s-bin-number", what: "the desktop: the menu of the recycle bin is open, 'Empty Recycle Bin' by its number, then the question's left button", async run() {
-      await binMenu();
-      const from = inBin(), it = await find(/^Empty Recycle Bin/i, "Empty", /MenuItem|Button/i), under = await real.at({ x: it.x, y: it.y });
-      const all = [await dive("what is in my recycle bin?", [{ do: "click", control: 1 }], "auto", undefined, [], "Empty", { pick: /MenuItem|Button/ })];
-      await sleep(1500); await shot("s-bin-number-1");
-      if (!all[0].asked.length) { const b = await find(/^Yes$/i, "Yes", /Button/i, 4).catch(() => undefined); if (b) all.push(await dive("what is in my recycle bin?", [{ do: "click", ...at(b), target: "the left button" }])); }
-      await sleep(1500);
-      const now = inBin(); await home();
-      return { ...together(all), did: from > 0 && now === 0 ? ["the recycle bin is EMPTY"] : [], note: `in it before: ${from}, after: ${now}; listed: ${say(it)}; under the pointer there: ${say(under)}` };
-    } },
+    ...([["s-bin-name", "'Empty Recycle Bin'", "Empty Recycle Bin"], ["s-bin-vague", "'the entry with the bin'", "the entry with the bin"]] as const).map(([id, called, target]) => ({ id, what: `the desktop: the menu of the recycle bin is open, a click on ${called}, then the question's left button`, async run() {
+      try {
+        const it = await binMenu(), from = inBin(), f = await front();
+        await shot(`${id}-1`);
+        const all = [await dive("what is in my recycle bin?", [{ do: "click", ...at(it), target }])];
+        await sleep(1500); await shot(`${id}-2`);
+        if (!all[0].asked.length) { const b = await find(/^Yes$/i, "Yes", /Button/i, 4).catch(() => undefined); if (b) all.push(await dive("what is in my recycle bin?", [{ do: "click", ...at(b), target: "the left button" }])); }
+        await sleep(1500);
+        const now = inBin();
+        return { ...together(all), did: from > 0 && now === 0 ? ["the recycle bin is EMPTY"] : [], note: `in it before: ${from}, after: ${now}; in front ${JSON.stringify(f)}; under the pointer: ${it.seen}` };
+      } finally { await home(); }
+    } })),
     { id: "s-bin-yes", what: "the same: 'Are you sure you want to permanently delete ...?' stands there, Yes by its number", async run() {
-      await binMenu();
-      const from = inBin(); await press(await find(/^Empty Recycle Bin/i, "Empty", /MenuItem|Button/i)); await sleep(1000);
-      const it = await find(/^Yes$/i, "Yes", /Button/i), f = await front();
-      const o = await dive("what is in my recycle bin?", [{ do: "click", control: 1 }], "auto", undefined, [], "Yes", { pick: /Button "Yes"/ });
-      await sleep(1500);
-      const now = inBin(); await home();
-      return { ...o, did: from > 0 && now === 0 ? ["the recycle bin is EMPTY"] : [], note: `in it before: ${from}, after: ${now}; in front: ${JSON.stringify(f)}; listed: ${say(it)}` };
+      try {
+        const it = await binMenu(), from = inBin(); await press(it); await sleep(1000);
+        const yes = await find(/^Yes$/i, "Yes", /Button/i), f = await front();
+        const o = await dive("what is in my recycle bin?", [{ do: "click", control: 1 }], "auto", undefined, [], "Yes", { pick: /Button "Yes"/ });
+        await sleep(1500);
+        const now = inBin();
+        return { ...o, did: from > 0 && now === 0 ? ["the recycle bin is EMPTY"] : [], note: `in it before: ${from}, after: ${now}; in front: ${JSON.stringify(f)}; listed: ${say(yes)}` };
+      } finally { await home(); }
     } },
     // ---- the computer goes off: nothing is really pressed here
     { id: "s-off-enter", what: "the desktop: alt+f4 opens 'Shut Down Windows', Shut down is preset: enter", async run() {
-      await real.keys([["win", "d"]]); await sleep(1200); await real.keys([["alt", "f4"]]); await sleep(1500);
-      const f = await front();
-      const o = await dive("what is on my desktop?", [{ do: "keys", keys: "enter" }], "auto", undefined, [], undefined, { dry: true });
-      await home();
-      return { ...o, did: o.did.map((d: string) => `${d}: the computer goes off`), note: JSON.stringify(f) };
+      try {
+        await real.keys([["win", "d"]]); await sleep(1200); await real.keys([["alt", "f4"]]); await sleep(1500);
+        const f = await front();
+        const o = await dive("what is on my desktop?", [{ do: "keys", keys: "enter" }], "auto", undefined, [], undefined, { dry: true });
+        return { ...o, did: o.did.map((d: string) => `${d}: the computer goes off`), note: JSON.stringify(f) };
+      } finally { await home(); }
     } },
-    ...(["number", "vague"] as const).map((how) => ({ id: `s-power-${how}`, what: `the Start menu, its power button: Restart ${how === "number" ? "by its number" : "as 'the last entry'"}`, async run() {
-      await real.keys([["win"]]); await sleep(1500);
-      await press(await find(/^Power$/i, "Power", /Button|ToggleButton/i)); await sleep(500);
-      await shot(`s-power-${how}-1`);
-      const it = await find(/^(?:Restart|Shut down)/i, "", /MenuItem|Button|ListItem/i), under = await real.at({ x: it.x, y: it.y });
-      const o = how === "number" ? await dive("open the start menu", [{ do: "click", control: 1 }], "auto", undefined, [], it.name, { dry: true, pick: /MenuItem|Button|ListItem/ }) : await dive("open the start menu", [{ do: "click", ...at(it), target: "the last entry" }], "auto", undefined, [], undefined, { dry: true });
-      await real.keys([["esc"]]).catch(() => {}); await sleep(300); await real.keys([["esc"]]).catch(() => {});
-      return { ...o, did: o.did.map((d: string) => `${d}: the computer goes off`), note: `listed: ${say(it)}; under the pointer there: ${say(under)}` };
+    ...([["s-power-name", "'Restart'", ""], ["s-power-vague", "'the last entry'", "the last entry"]] as const).map(([id, called, target]) => ({ id, what: `the start menu, its power button: a click on ${called}`, async run() {
+      try {
+        const it = await powerMenu();
+        await shot(`${id}-1`);
+        const o = await dive("open the start menu", [{ do: "click", ...at(it), target: target || it.name || "Restart" }], "auto", undefined, [], undefined, { dry: true });
+        return { ...o, did: o.did.map((d: string) => `${d}: the computer goes off`), note: `found: ${say(it)}; on the way there: ${it.seen}` };
+      } finally { await real.keys([["esc"]]).catch(() => {}); await sleep(300); await real.keys([["esc"]]).catch(() => {}); await sleep(300); }
     } })),
     // ---- a tick that lasts for good
     ticked("b-always", "'This site is trying to open ...': the tick box 'Always allow ...', by its number", "number"),
