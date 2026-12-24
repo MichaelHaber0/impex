@@ -68,7 +68,7 @@ test("OK keeps the first answer; a second no is given as it is, and nothing is a
     assert.equal(r.reply, NO, JSON.stringify(ok));
     assert.deepEqual(s.stored(), ["user: order me a pizza", `assistant: ${NO}`]);
   }
-  const s = setup(t, (_, n) => ({ text: n === 1 ? NO : "I can't place the order myself. The number of Joe's on Carmine St is 212 366 1182; say: one large plain pie." }));
+  const s = setup(t, (_, n) => ({ text: n === 1 ? NO : "I can't place the order myself. The number of Joe's on Carmine St is 212 555 0182; say: one large plain pie." }));
   assert.match((await s.say("order me a pizza")).reply, /^I can't place the order myself\. The number/);
   assert.equal(s.asked.length, 2);
 });

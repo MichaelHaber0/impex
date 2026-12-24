@@ -41,8 +41,8 @@ test("OK keeps the first answer; a second no is his answer, and it is not sent b
   const same = owner([{ reply: NO }, { reply: "OK" }]);
   assert.equal((await same.say("order me a pizza")).text, NO);
   assert.equal(same.gemini.calls.length, 2);
-  const again = owner([{ reply: NO }, { reply: "I can't place the order myself: it needs your card. Joe's on Carmine St: 212 366 1182, say one large plain pie." }]);
-  assert.match((await again.say("order me a pizza")).text, /212 366 1182/);
+  const again = owner([{ reply: NO }, { reply: "I can't place the order myself: it needs your card. Joe's on Carmine St: 212 555 0182, say one large plain pie." }]);
+  assert.match((await again.say("order me a pizza")).text, /212 555 0182/);
   assert.equal(again.gemini.calls.length, 2);
 });
 
