@@ -10,7 +10,7 @@ import { artifactName, storeArtifact } from "./artifacts.ts";
 import { programTool } from "./program.ts";
 
 export const PROGRAM_GROUP = "program";
-export const PROGRAM_DESCRIPTION = "small programs run at once: puzzles, simulations, random picks";
+export const PROGRAM_DESCRIPTION = "small programs: puzzles, simulations, random picks";
 export const CARDS_GROUP = "cards";
 export const CARDS_DESCRIPTION = "calendar event and contact files";
 
