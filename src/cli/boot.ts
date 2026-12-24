@@ -18,7 +18,9 @@ import { startAgent, type AgentParts } from "./agent-runner.ts";
 import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { takeData } from "../shared/own-files.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
+import { watchProgram } from "../tools/builtin/protected.ts";
 import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { shareClaude } from "./sync-claude.ts";
 import { startAutomations } from "../automations/index.ts";
@@ -212,10 +214,13 @@ function nightlyTests(a: App): void {
     t.unref();
   };
   const run = () => {
+    const watch = watchProgram({ selfRoot: root, dataDir: a.config.dataDir }, { what: "The nightly self-test" });
     const child = spawn(process.execPath, ["--test", "--test-timeout=120000", "test/unit/**/*.test.ts"], { cwd: root, env: childEnv(), windowsHide: true });
     let out = "";
     child.stdout.on("data", (c: Buffer) => void (out = (out + c.toString("utf8")).slice(-20_000)));
     child.on("close", (code) => {
+      const changed = watch?.end();
+      if (changed) a.logger.warn("own_files_changed", { detail: changed });
       const fail = /^\W*fail (\d+)/m.exec(out)?.[1];
       a.logger.info("nightly_tests", { code, fail });
       if (code !== 0) {
@@ -321,6 +326,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     let cutOff: HeldLock | undefined;
     const lastSign = lastSignOfLife(dataDir); // before this start writes to the log itself
     release = takeLock(dataDir, process.pid, "impex.lock", (held) => { cutOff = held; });
+    takeData(dataDir);
     process.once("exit", release); // also when a restart ends the process with process.exit
     // Before anything else: the window starts IMPEX again every minute while the port is taken, and each of those starts brought up the
     // tool servers, waited 15 s for them and took up tasks first (E-1716).

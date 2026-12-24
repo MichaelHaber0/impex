@@ -64,6 +64,9 @@ import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
+import { onlyStops } from "../chat/plain-ops.ts";
+import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
+import { knowOwnDoor } from "../tools/builtin/own-door.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
@@ -751,6 +754,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
         const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
         if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
+        if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
         if (!steerable.has(sid)) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
         const list = steering.get(sid) ?? [];
         if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
@@ -1005,6 +1009,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (length > MAX_BODY) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
         return send(res, 400, { error: 'Body must be JSON: {"text": "...", "session"?: "..."}.' });
       }
+      if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;
@@ -1116,6 +1121,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const port = (server.address() as AddressInfo).port;
   app.setLocalUrl(process.env.IMPEX_PUBLIC_URL?.trim().replace(/\/+$/, "") || `http://127.0.0.1:${port}`);
   app.logger.info("http_started", { port });
+  const forgetDoor = knowOwnDoor({ port, names: hosts.names });
   // Work that does not come in through a request (a task carried on after a restart) takes its turn in the
   // conversation like a message does: one at a time, shown as busy, and ended by Stop (review finding 5).
   const runner = <T,>(sessionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
@@ -1137,6 +1143,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       new Promise((resolve) => {
         for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
+        forgetDoor();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());

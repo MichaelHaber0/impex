@@ -7,7 +7,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StepRecord, TaskMode, TaskRecord } from "./agent.ts";
+import { writeFileAtomic } from "../shared/json-store.ts";
 import { redactValue } from "../shared/logger.ts";
+import { appendOwn } from "../shared/own-files.ts";
 import type { Plan } from "./plan.ts";
 
 interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number; unattended?: string; carriedOn?: boolean; mode?: TaskMode; noResume?: boolean; freeOnly?: boolean; service?: boolean }
@@ -34,7 +36,7 @@ export const journalAsService = (): void => { service = true; };
 function append(file: string, line: Line): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(line) + "\n", "utf8");
+    appendOwn(file, JSON.stringify(line) + "\n");
   } catch {
     // The journal is a safety net; a failed write never stops the task.
   }
@@ -85,7 +87,7 @@ export function beginOpenTask(tasksFile: string, task: OpenTaskStart): OpenTask 
       ended = true;
       mine.delete(task.id);
       if (mine.size === 0 && !leftOpen.has(file)) {
-        try { fs.writeFileSync(file, "", "utf8"); } catch { append(file, { t: "end", id: task.id }); }
+        try { writeFileAtomic(file, ""); } catch { append(file, { t: "end", id: task.id }); }
       } else append(file, { t: "end", id: task.id });
     },
     leave() {
@@ -152,7 +154,7 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
     if (records.length) o.keep?.(records);
     if (records.length) fs.appendFileSync(tasksFile, records.map((r) => JSON.stringify(redactValue(r, redact)) + "\n").join(""), "utf8");
     const still = [...open.values()].filter((x) => !cut.includes(x));
-    fs.writeFileSync(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.plan ? [{ t: "plan" as const, id: x.start.id, plan: x.plan }] : []), ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""), "utf8");
+    writeFileAtomic(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.plan ? [{ t: "plan" as const, id: x.start.id, plan: x.plan }] : []), ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""));
     leftOpen.delete(file);
   } catch {
     return []; // could not record them: leave the journal for the next start

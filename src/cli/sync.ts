@@ -175,7 +175,7 @@ export function syncVault(localDir: string, transport: VaultTransport, now: () =
   const take = () => {
     fs.mkdirSync(localDir, { recursive: true });
     fs.writeFileSync(`${localFile}.tmp`, remoteText!, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(`${localFile}.tmp`, localFile);
+    renameRetry(`${localFile}.tmp`, localFile);
     agree(remote!);
   };
   const push = () => { transport.write(localText!); agree(local!); };

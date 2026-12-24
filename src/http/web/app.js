@@ -800,6 +800,7 @@ async function sendMessage(text, opts = {}) {
     else {
       const tried = (e.attempts || []).filter((a) => a.outcome !== "ok").map((a) => "  " + a.provider + " (" + a.model + "): " + (a.detail || a.errorKind || a.outcome)).join("\n");
       view.fail(e.message + (tried ? "\n" + tried : ""));
+      if (e.status === 409 && !box.value) { box.value = text; grow(); } // one more Enter sends it
     }
   } finally {
     S.abort = null;
@@ -915,7 +916,8 @@ $("form").addEventListener("submit", (e) => {
       S.msgQueue.push({ text: typed, opts: { hidden: true } });
       updateQueueBadge();
     };
-    api("/v1/steer", { session: S.session, text: typed }).then((r) => { if (!r || !r.steered) later(); }, later);
+    const again = (e) => { if (e.status !== 409) return later(); toast(e.message, 8000); if (!box.value) { box.value = typed; grow(); } }; // it arrived while IMPEX typed on this PC itself
+    api("/v1/steer", { session: S.session, text: typed }).then((r) => { if (!r || !r.steered) later(); }, again);
     return;
   }
   // While IMPEX works the send button is Stop, even with an empty box (the box keeps what he typed).
