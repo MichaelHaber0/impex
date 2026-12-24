@@ -170,8 +170,8 @@ test("a shortcut IMPEX made reads back as what was planned", () => {
   });
   const said = explain(workflow(plan, { zone: "America/New_York", now: Date.UTC(2026, 11, 23, 12), uuid: () => "T" }), plan.name);
   assert.match(said, /^Starts: by itself: Time Of Day 7:30 AM\.$/m);
-  assert.match(said, /^4\. if \[Sky's Precipitation Chance\] is less than 1:$/m);
-  assert.match(said, /^11\.   notify "Take an umbrella: \[Rounded Number\]%"$/m);
+  assert.match(said, /^5\. if \[Sky's Precipitation Chance\] is at most 1:$/m, "the chance of the whole day");
+  assert.match(said, /^12\.   notify "Take an umbrella: \[Rounded Number\]%"$/m);
   assert.match(said, /^Reads: the weather, notes\.$/m, "it looks for the note of that name first");
   assert.match(said, /^Saves: notes\.$/m);
 });
@@ -257,4 +257,17 @@ test("a shared link is read from Apple alone, and a link that ended is said to h
   for (const body of [large, container(large)]) await assert.rejects(sharedShortcut(`https://www.icloud.com/shortcuts/${id}`, { fetch: answer({ body }), max: 40_000 }), /too large/);
   await refused({ body: Buffer.from("<html>".repeat(20)) }, /not a shortcut file/);
   await assert.rejects(sharedShortcut("https://routinehub.co/shortcut/1", { fetch: answer() }), /icloud\.com\/shortcuts/);
+});
+
+test("the time between two dates, news and reminders are said the right way round and in plain words", () => {
+  const said = explain(shortcut([
+    act("gettimebetweendates", { WFInput: words("6:00 PM"), WFTimeUntilFromDate: words({ Type: "CurrentDate" }), WFTimeUntilUnit: "Hours", UUID: "A" }), act("showresult", { Text: words(out("A", "Time Between Dates")) }),
+    act("rss", { WFRSSFeedURL: "https://feeds.example.com/news.xml", WFRSSItemQuantity: 5, UUID: "B" }), act("showresult", { Text: words(out("B", "Items from RSS Feed")) }),
+    act("filter.reminders", { UUID: "C", WFContentItemFilter: { Value: { WFActionParameterFilterPrefix: 1, WFContentPredicateBoundedDate: false, WFActionParameterFilterTemplates: [] }, WFSerializationType: "WFContentPredicateTableTemplate" } }),
+    act("setters.reminders", { Mode: "Set", WFContentItemPropertyName: "Is Completed", WFReminderContentItemIsCompleted: 1, WFInput: ref(out("C", "Reminders")) }),
+  ]), "Evening");
+  assert.match(said, /the time from \[the date now\] to "6:00 PM"/);
+  assert.match(said, /read the news feed "https:\/\/feeds\.example\.com\/news\.xml"/);
+  assert.match(said, /find reminders\n/);
+  assert.match(said, /mark \[Reminders\] as completed/);
 });

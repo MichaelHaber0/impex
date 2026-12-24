@@ -3,7 +3,8 @@
 // {bill}, a forgotten "end". The rest is reported with the step's number and what it takes.
 import { suggest } from "../tools/registry.ts";
 import { nameKey, onlyRef, refs, type Ref } from "./build.ts";
-import { COMPARE, FIELDS, KINDS, voice, type Field, type Step } from "./steps.ts";
+import { voice } from "./languages.ts";
+import { COMPARE, FIELDS, KINDS, type Field, type Step } from "./steps.ts";
 
 /** One step, its number in what the model wrote, and whether something is wrong with it. */
 export interface Line { step: Step; n: number; bad?: true }
@@ -106,7 +107,7 @@ const STEPS = table(`
   save_to_photos save_image save_photos: save_photo
   resize_image resize: resize_photo
   convert_image: convert_photo
-  combine_images stitch: combine_photos
+  combine_images stitch make_collage create_collage collage photo_collage make_grid photo_grid: combine_photos
   remove_bg: remove_background
   extract_text extract_text_from_image ocr text_from_image: photo_text
   create_pdf pdf convert_to_pdf: make_pdf
@@ -158,7 +159,7 @@ const OTHER_FIELD = table(`
   reminder reminders: value title
   kind input_type category transport travel_mode what of: type unit value
   type: to unit
-  mode format: type to on
+  mode format layout direction arrangement orientation: type to on
   condition operator op sign comparison compare test: is
   compare_to target against equals threshold compare_with value2 second right: than to
   recipient recipients contact person who destination place location address city target_language language phone into: to text
@@ -250,7 +251,8 @@ const SAME = Object.fromEntries(Object.entries({
     title_case capitalize capitalized capitals capitalise: title
     jpg: jpeg
     horizontal horizontally side: side_by_side
-    vertical vertically stack: stacked`,
+    vertical vertically stack: stacked
+    collage tiled tile tiles mosaic in_a_grid: grid`,
   app: `
     maps apple apple_map: apple_maps
     google gmaps google_map: google_maps`,
@@ -340,6 +342,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
       return problems.add(said ? `step ${n}: there is no step "${said.slice(0, 40)}"${near.length ? `; did you mean ${near.join(" or ")}?` : ""}` : `step ${n} has no "do"; write it like ${EXAMPLE}`);
     }
     const kind = stepFor(fields[word] as string)!;
+    const grid = kind.do === "combine_photos" && /collage|grid/i.test(fields[word] as string);
     delete fields[word];
     for (const k of HOLDS_FIELDS) if (isLoose(fields[k])) { fields = { ...fields, ...(fields[k] as Loose) }; delete fields[k]; }
     /** Steps written inside this one, under any of these names. */
@@ -352,7 +355,9 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     if (kind.do === "menu") return menu(fields, n);
     const inside = ["if", "repeat", "for_each"].includes(kind.do) ? nested("then", "steps", "body", "do", "actions", "true") : undefined;
     const other = kind.do === "if" ? nested("else", "otherwise", "false") : undefined;
-    push(ownFields(kind, fields, n), n);
+    const step = ownFields(kind, fields, n);
+    if (grid) step.to ??= "grid"; // "make_collage" says it in its name
+    push(step, n);
     if (inside) list(inside);
     if (other) { push({ do: "else" }, n); list(other); }
     if (inside || other) push({ do: "end" }, n);
@@ -493,7 +498,7 @@ function tidyRefs(all: Line[]) {
       if (v === undefined) continue;
       let t = tidy(v);
       const bare = /^\p{L}[\p{L}\p{N}_ -]*(?:[.[][\p{L}\p{N}_.$'"[\]-]+)?$/u.test(t) && written.has(t.split(/[.[]/)[0]!) && !(step.do === "get_data" && f === "value"); // there it is a part of the answer
-      if (bare && ["value", "amount", "until", "at", "than", "to", "url"].includes(f) && step.do !== "case" && !KINDS[step.do]!.one?.[f as Field]?.includes(t) && !(f === "to" && voice(t))) t = `{${t}}`;
+      if (bare && ["value", "amount", "until", "at", "than", "to", "url"].includes(f) && step.do !== "case" && !KINDS[step.do]!.one?.[f as Field]?.includes(t) && !(f === "to" && ["translate", "speak"].includes(step.do) && voice(t))) t = `{${t}}`;
       // "{n * 2} + 1" is "({n} * 2) + 1".
       if (step.do === "math" && f === "value") t = t.replace(/\{([^{}]*[-+*/×÷(][^{}]*)\}/g, (m, sum: string) => (!known(sum) && sum.split(/[-+*/×÷()\s%]+/).some((w) => w && known(w)) ? `(${sum})` : m)).replace(/[$€£¥]/g, "").replace(/\{[^{}]*\}|\p{L}[\p{L}\p{N}_]*/gu, (m) => (!m.startsWith("{") && known(m) ? `{${m}}` : m));
       (step as Record<string, unknown>)[f] = t;

@@ -47,7 +47,7 @@ const TABLE = `
 .setitemname: name it {WFName}
 -nothing|getitemname|getitemtype|gettypeaction|format.number|format.date|hash|base64encode|urlencode|detect.dictionary|detect.text|detect.link|detect.number|detect.date|detect.images|detect.phonenumber|detect.emailaddress|detect.address|geturlcomponent|gethtmlfromrichtext|getrichtextfromhtml|getrichtextfrommarkdown|getmarkdownfromrichtext|properties.files|properties.images|properties.locations|properties.music|properties.appstore: convert a value
 .adjustdate: {WFDate} with {WFDuration} added or taken off
-.gettimebetweendates: the time from {WFInput} to {WFTimeUntilFromDate}
+.gettimebetweendates: the time from {WFTimeUntilFromDate~now} to {WFInput~now}
 .delay: wait {WFDelayTime} seconds
 .waittoreturn: wait until you come back
 .exit: stop
@@ -391,6 +391,7 @@ class Reader {
       const to = this.quoted(this.address(p.WFURL), 120) || "an address";
       return `${this.sends(act) ? `send to ${to}${this.method(p) === "GET" ? "" : ` (${this.method(p)})`}` : `load ${to}`}${what.length ? ` with ${what.join(" and ")}` : ""}${called}`;
     }
+    if (id === "setters.reminders" && p.WFContentItemPropertyName === "Is Completed") return `mark ${this.quoted(this.words(p.WFInput), 40) || "what came before"} as ${this.words(p.WFReminderContentItemIsCompleted) === "0" ? "not " : ""}completed`;
     if (id === "comment") return `note ${this.quoted(this.words(p.WFCommentActionText), first ? 200 : 80)}`;
     const known = KNOWN.get(id);
     if (known) return this.filledIn(known.say, id === "openapp" ? { ...p, WFSelectedApp: this.app(act)?.name ?? "" } : p) + called;

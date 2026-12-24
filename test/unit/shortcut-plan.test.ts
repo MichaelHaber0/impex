@@ -2,7 +2,8 @@
 // private details left out, a good name and description, and mistakes explained in one message. No network, no phone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readPlan, phoneTime, type Draft, type Plan } from "../../src/shortcuts/plan.ts";
+import { readPlan, type Draft, type Plan } from "../../src/shortcuts/plan.ts";
+import { phoneTime } from "../../src/shortcuts/times.ts";
 import { describePrompt, readyCard, stepsInWords } from "../../src/shortcuts/describe.ts";
 import { shortcutDescription, shortcutName } from "../../src/shortcuts/names.ts";
 import { readStart } from "../../src/shortcuts/starts.ts";

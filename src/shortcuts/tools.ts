@@ -73,6 +73,10 @@ export const RECIPES: { what: string; start?: string; steps: Step[] }[] = [
   { what: "a log that grows", steps: [{ do: "ask", question: "How many ml?", type: "number", save_as: "ml" }, { do: "note", title: "Water", text: "{now.date} {now.time}: {ml} ml" }] },
   { what: "a count kept for the next run", steps: [{ do: "load_value", title: "Coffees", value: "0", save_as: "old" }, { do: "math", value: "{old} + 1", save_as: "new" }, { do: "save_value", title: "Coffees", value: "{new}" }, { do: "show", text: "{new} coffees" }] },
   { what: "where I parked", steps: [{ do: "menu", question: "Your car", options: ["I parked here", "Take me there"] }, { do: "case", value: "I parked here" }, { do: "location", save_as: "spot" }, { do: "save_value", title: "Parking", value: "{spot}" }, { do: "case", value: "Take me there" }, { do: "load_value", title: "Parking", save_as: "car" }, { do: "directions", to: "{car}", type: "walking" }, { do: "end" }] },
+  { what: "several times a day", start: "every 2 hours from 08:00 to 20:00", steps: [{ do: "notify", text: "Drink some water" }] },
+  { what: "a photo to someone", steps: [{ do: "take_photo", save_as: "photo" }, { do: "message", to: "Mom", text: "Look!", value: "{photo}" }] },
+  { what: "tick off a list", steps: [{ do: "reminders", to: "Groceries", save_as: "todo" }, { do: "choose", question: "What did you buy?", value: "{todo}", amount: "many", save_as: "bought" }, { do: "complete_reminder", value: "{bought}" }] },
+  { what: "the news read aloud", steps: [{ do: "news", save_as: "news" }, { do: "speak", text: "{news}" }] },
   { what: "a live value", steps: [{ do: "get_data", url: "https://open.er-api.com/v6/latest/USD", value: "rates.EUR", save_as: "rate" }, { do: "show", text: "One dollar is {rate} euros" }] },
 ];
 /** For a model with room for more than the short form: how the usual wishes are done, and where data comes from without a key. */

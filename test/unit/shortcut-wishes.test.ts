@@ -250,3 +250,111 @@ test("reminders are looked for with find, a question has answers, and a choice h
   // A picked answer that is used stays one.
   assert.match(problem([{ do: "if", value: "{now.hour}", is: "over" }, { do: "vibrate" }, { do: "end" }]), /than is missing/);
 });
+
+test("how long until a time of day counts to the next one to come", () => {
+  const until = (step: Record<string, unknown>, text: string, more: Partial<Draft> = {}) => plan([{ do: "time_between", ...step, save_as: "left" }, { do: "show", text }], { name: "Until Six", description: "Shows how long it is until 6 PM.", ...more });
+  // At 8 PM the phone would say "-120": the next 6 PM is tomorrow's.
+  const p = until({ until: "18:00", unit: "minutes" }, "{left} minutes left");
+  assert.deepEqual(ids(p), ["gettimebetweendates", "conditional", "math", "conditional", "number", "conditional", "showresult"]);
+  assert.equal(shown(params(p, "gettimebetweendates").WFInput!), "6:00 PM");
+  assert.deepEqual([params(p, "conditional").WFCondition, params(p, "conditional").WFNumberValue, params(p, "math").WFMathOperand], [0, "0", "1440"]);
+  assert.equal(params(until({ until: "6pm", unit: "hours" }, "{left} hours left"), "math").WFMathOperand, "24");
+  assert.match(describePrompt(p), /from now until the next 6:00 PM/);
+  // Without a unit "days" would always be 0: it is written out, and tomorrow's time is taken when today's is over.
+  for (const unit of [undefined, "days", "total"]) {
+    const all = until({ until: "18:00", ...(unit ? { unit } : {}) }, "{left} left until 6 PM");
+    assert.deepEqual(ids(all), ["gettimebetweendates", "conditional", "adjustdate", "gettimebetweendates", "conditional", "gettimebetweendates", "conditional", "showresult"], unit);
+    assert.deepEqual([0, 1, 2].map((n) => params(all, "gettimebetweendates", n).WFTimeUntilUnit), ["Minutes", "Total Time", "Total Time"]);
+  }
+  assert.equal(until({ until: "18:00" }, "{left} hours left until 6 PM").steps[0]!.unit, "hours", "the words behind it say in what it counts");
+  assert.equal(plan([{ do: "time_between", until: "18:00", save_as: "left" }, { do: "if", value: "{left}", is: "under", than: "60" }, { do: "notify", text: "Less than an hour" }, { do: "end" }]).steps[0]!.unit, "minutes");
+  // A time somebody picks, and from one time to another: 23:00 to 7:00 are 8 hours.
+  const asked = plan([{ do: "ask", question: "When do you get up?", type: "time", save_as: "up" }, { do: "time_between", until: "{up}", save_as: "left" }, { do: "show", text: "{left} until then" }]);
+  assert.equal(ids(asked).filter((id) => id === "adjustdate").length, 1);
+  const night = plan([{ do: "ask", question: "When did you go to bed?", type: "time", save_as: "bed" }, { do: "ask", question: "When did you get up?", type: "time", save_as: "up" }, { do: "time_between", value: "{bed}", until: "{up}", unit: "hours", save_as: "slept" }, { do: "show", text: "You slept {slept} hours" }]);
+  assert.equal(params(night, "math").WFMathOperand, "24");
+  assert.equal(shown(params(night, "gettimebetweendates").WFTimeUntilFromDate!), "[Bed]");
+  // A time with its day is that one, and so is an event's.
+  assert.deepEqual(ids(until({ until: "tomorrow at 9:00", unit: "hours" }, "{left} hours left")), ["gettimebetweendates", "showresult"]);
+  assert.equal(ids(plan([{ do: "events", at: "any", amount: 1, save_as: "next" }, { do: "time_between", until: "{next.start}", unit: "minutes", save_as: "left" }, { do: "show", text: "{left} minutes" }])).includes("math"), false);
+});
+
+test("a language is known by any of its names", () => {
+  const into = (to: string) => plan([{ do: "dictate", save_as: "words" }, { do: "translate", text: "{words}", to, save_as: "said" }, { do: "speak", text: "{said}" }], { name: "Say It", description: "Translates what you say and says it out loud." });
+  const cases: [string, string, string][] = [
+    ["es", "Spanish", "es_ES"], ["es-MX", "Spanish", "es_ES"], ["español", "Spanish", "es_ES"], ["Mexican Spanish", "Spanish", "es_ES"], ["Spanish (Spain)", "Spanish", "es_ES"], ["English to Spanish", "Spanish", "es_ES"],
+    ["zh_CN", "Chinese", "zh_CN"], ["Chinese (Simplified)", "Chinese", "zh_CN"], ["Mandarin", "Chinese", "zh_CN"], ["Deutsch", "German", "de_DE"], ["pt-BR", "Portuguese", "pt_BR"], ["FRENCH", "French", "fr_FR"], ["日本語", "Japanese", "ja_JP"],
+  ];
+  for (const [to, name, code] of cases) {
+    const p = into(to);
+    assert.deepEqual([p.steps[1]!.to, params(p, "text.translate").WFSelectedLanguage, params(p, "speaktext").WFSpeakTextLanguage], [name, code, code.replace("_", "-")], to);
+  }
+  assert.equal(params(plan([{ do: "speak", text: "Shalom", to: "he-IL" }]), "speaktext").WFSpeakTextLanguage, "he-IL");
+  assert.equal(params(plan([{ do: "speak", text: "Hej", to: "svenska" }]), "speaktext").WFSpeakTextLanguage, "sv-SE");
+  assert.match(problem([{ do: "translate", text: "Hello", to: "Klingon", save_as: "x" }, { do: "show", text: "{x}" }]), /Apple translates into English, Spanish/);
+});
+
+test("half of it is 50 percent, as a word and as a part of one", () => {
+  for (const [amount, percent] of [["0.5", 0.5], ["0.05", 0.05], ["1.0", 1], ["1", 0.01], ["max", 1], ["half", 0.5], ["mute", 0], ["30", 0.3], ["30%", 0.3]] as const) assert.equal(params(plan([{ do: "volume", amount }]), "setvolume").WFVolume, percent, amount);
+  assert.equal(params(plan([{ do: "brightness", amount: "full" }]), "setbrightness").WFBrightness, 1);
+});
+
+test("rain today is the whole day's, not that of this minute", () => {
+  const day = (steps: unknown[], description = "Tells you if you need an umbrella today.") => plan(steps, { name: "Umbrella Check", description });
+  const ask = [{ do: "if", value: "{weather.rain_chance}", is: "over", than: "40" }, { do: "show", text: "Take an umbrella" }, { do: "else" }, { do: "show", text: "No umbrella today" }, { do: "end" }];
+  for (const at of [undefined, "now"]) assert.equal(day([{ do: "weather", ...(at ? { at } : {}), save_as: "weather" }, ...ask]).steps[0]!.at, "today", at);
+  // With the temperature of now beside it, each comes from its own.
+  const both = day([{ do: "weather", save_as: "weather" }, { do: "show", text: "{weather.temperature}, {weather.rain_chance} rain, up to {weather.high}" }]);
+  assert.deepEqual(both.steps.map((s) => [s.do, s.at, s.text]), [["weather", undefined, undefined], ["weather", "today", undefined], ["show", undefined, "{weather.temperature}, {day.rain_chance} rain, up to {weather.high}"]]);
+  // Whoever asks about now means now, and a plan that says which day is left alone.
+  assert.equal(day([{ do: "weather", at: "now", save_as: "weather" }, ...ask], "Tells you if it rains right now.").steps[0]!.at, "now");
+  assert.equal(day([{ do: "weather", at: "tomorrow", save_as: "weather" }, ...ask], "Tells you if it rains tomorrow.").steps[0]!.at, "tomorrow");
+  assert.equal(day([{ do: "weather", save_as: "weather" }, { do: "show", text: "{weather.temperature}" }], "Shows the temperature today.").steps[0]!.at, undefined);
+});
+
+test("a collage is a grid", () => {
+  const mode = (step: Record<string, unknown>, description = "Puts the photos you pick into one picture.") => params(plan([{ do: "pick_photo", amount: "many", save_as: "photos" }, { do: "combine_photos", value: "{photos}", ...step, save_as: "all" }, { do: "save_photo", value: "{all}" }], { name: "One Picture", description }), "image.combine").WFImageCombineMode;
+  for (const to of ["grid", "collage", "in a grid", "tiled"]) assert.equal(mode({ to }), "In a Grid", to);
+  assert.equal(mode({}, "Makes a collage of the photos you pick."), "In a Grid");
+  assert.equal(mode({}), "Horizontally");
+  assert.equal(mode({ to: "vertical" }, "Makes a collage of the photos you pick."), "Vertically");
+  assert.equal(params(plan([{ do: "pick_photo", amount: "many", save_as: "photos" }, { do: "make_collage", photos: "{photos}", save_as: "all" }, { do: "save_photo", value: "{all}" }]), "image.combine").WFImageCombineMode, "In a Grid");
+});
+
+test("what you pick is picked, what you share is taken, and nothing shared is a tap", () => {
+  const steps = [{ do: "pick_photo", amount: "many", save_as: "photos" }, { do: "combine_photos", value: "{photos}", to: "grid", save_as: "all" }, { do: "save_photo", value: "{all}" }];
+  const pick = plan(steps, { name: "Photo Collage", description: "Combines the photos you pick into one collage.", start: "share photo" });
+  assert.deepEqual([pick.start, kinds(pick)], [{ when: "tap" }, ["pick_photo", "combine_photos", "save_photo"]]);
+  // Shared ones are taken as they come, all of them.
+  const share = plan(steps, { name: "Photo Collage", description: "Combines the photos you share into one collage.", start: "share photo" });
+  assert.deepEqual([share.start.when, kinds(share)], ["share", ["combine_photos", "save_photo"]]);
+  assert.match(readyCard(share, true), /share the photos and pick "Photo Collage"/);
+  assert.match(readyCard(plan([{ do: "remove_background", value: "{input}", save_as: "cut" }, { do: "save_photo", value: "{cut}" }], { start: "share photo" }), true), /share a photo and pick/);
+  // A question for the link that was just shared.
+  const link = plan([{ do: "ask", question: "What is the link?", type: "link", save_as: "link" }, { do: "note", title: "Ideas", text: "{link}" }], { name: "Save to Ideas", description: "Saves the link you share to your Ideas note.", start: "share link" });
+  assert.deepEqual([link.start, kinds(link), link.steps[0]!.text], [{ when: "share", what: "link" }, ["note"], "{input}"]);
+  // Nothing is shared at all: a tap.
+  const tap = plan([{ do: "dictate", save_as: "words" }, { do: "show", text: "{words}" }], { name: "Say and Show", description: "Shows what you say.", start: "share text" });
+  assert.deepEqual(tap.start, { when: "tap" });
+  assert.match(tap.changes.join(), /tap/);
+  assert.match(problem([{ do: "dictate", save_as: "words" }, { do: "show", text: "{words}" }], { description: "Saves the text you share in a note.", start: "share text" }), /no step uses \{input\}/);
+});
+
+test("a value that is one thing is meant whole, whatever part of it was written", () => {
+  const p = plan([{ do: "battery", save_as: "battery" }, { do: "if", value: "{battery.level}", is: "under", than: "20" }, { do: "notify", text: "Only {battery.percentage}% left" }, { do: "end" }]);
+  assert.deepEqual([p.steps[1]!.value, p.steps[2]!.text], ["{battery}", "Only {battery}% left"]);
+  assert.equal(plan([{ do: "choose", question: "Where to?", options: ["Home", "Work"], save_as: "place" }, { do: "show", text: "{place.value}" }]).steps[1]!.text, "{place}");
+  assert.equal(plan([{ do: "ask", question: "What is it?", save_as: "idea" }, { do: "note", text: "{idea.text}" }]).steps[1]!.text, "{idea}");
+  // Data has parts of its own, and a part nobody can mean is still a mistake.
+  assert.equal(plan([{ do: "get_data", url: "https://api.example.com/x", save_as: "data" }, { do: "show", text: "{data.value}" }]).steps[1]!.text, "{data.value}");
+  assert.match(problem([{ do: "battery", save_as: "battery" }, { do: "show", text: "{battery.color}" }]), /it is one value/);
+});
+
+test("a stand-in is no value", () => {
+  assert.match(problem([{ do: "text", text: "x", save_as: "placeholder" }, { do: "show", text: "{placeholder}" }]), /stands in for something/);
+});
+
+test("the reply speaks of your wife, and of Mom", () => {
+  const asks = (to: string) => plan([{ do: "message", text: "On my way", to }]).asks[0];
+  assert.deepEqual(["Wife", "Boss", "my wife", "husband", "Mom", "Grandma", "Sam", "the babysitter"].map(asks), ["your wife", "your boss", "your wife", "your husband", "Mom", "Grandma", "Sam", "the babysitter"].map((who) => `pick ${who} for the message "On my way"`));
+});

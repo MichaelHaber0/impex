@@ -16,6 +16,7 @@ const ASSUMED = [
   "airplanemode.set OnValue true", // seen: false, and true on every other switch
   'getdirections WFGetDirectionsActionMode "Transit"', 'gettraveltime WFGetDirectionsActionMode "Walking"', // each seen on the other of the two
   'image.combine WFImageCombineMode "Vertically"', // seen: "Horizontally"
+  'image.combine WFImageCombineMode "In a Grid"', // Apple's name for the third way, as appleinsider.com shows it on the Mac
   "unit mph", // seen: km/h
   // Of an article only the title was seen behind a pointer; "Get Details of Articles" was seen with Body and URL, a sort by Published Date. Author stands beside them.
   ...["Author", "Body", "Published Date", "URL"].map((name) => `property ${name} null`),

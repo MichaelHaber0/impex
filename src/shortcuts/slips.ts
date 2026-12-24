@@ -2,11 +2,12 @@
 // file went out, and on the phone it did something else than the person had asked for: "about {address} minutes" to his wife,
 // Do Not Disturb that ended in the second it began, a day of the week minus today. What can only be meant one way is put
 // right, and `changes` says so; the rest goes back with the way to do it.
-import { dataPath, detailKey, nameKey, onlyRef, refs, sortOfDetail, SPECIAL, type Ref } from "./build.ts";
+import { RELATIVE, SPECIAL, dataPath, detailKey, isClock, nameKey, onlyRef, refs, sortOfDetail, type Ref } from "./build.ts";
 import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, sameValue, stepFor, type Line, type Problems } from "./draft.ts";
 import { isEnglish } from "./names.ts";
 import { DAYS, everyIn, everySaid, onlyIn, partOfDay, runsByItself, timesIn, type Start } from "./starts.ts";
 import { FIELDS, KINDS, type Field, type Sort, type Step } from "./steps.ts";
+import { phoneTime } from "./times.ts";
 
 /** A name nothing has yet: "end", then "end 2". */
 export type Fresh = (base: string) => string;
@@ -64,6 +65,18 @@ export function howToGet(name: string): string {
   return !kind ? "" : needs.every((f) => NEEDED[f]) ? `: put ${JSON.stringify({ do: kind, ...Object.fromEntries(needs.map((f) => [f, NEEDED[f]])), save_as: name.replace(/ /g, "_") })} before it` : `: put a ${kind} step with "save_as":"${name.replace(/ /g, "_")}" before it`;
 }
 
+const WHOLE = /^(?:level|percent|percentage|value|text|result|number|amount|total|name|contents?|answer|output|string|words?|link|url|response|item|choice|selection|title|body|input)$/;
+/** {battery.level} and {choice.value}: a result that is one thing is meant whole. What was loaded, a day or a place has parts of its own. */
+export function oneValue(lines: Line[]) {
+  lines.forEach(({ step }, i) => renameRefs(step, (r) => {
+    const from = r.detail ? source(lines, i, r.name) : undefined;
+    if (!from) return undefined;
+    const sort = from.do === "choose" ? (from.options?.length ? "text" : "any") : from.do === "ask" && /date|time/i.test(from.type ?? "") ? "date" : sortOf(from.do);
+    const part = nameKey(r.detail!), own = from.do === "time_between" ? from.unit ?? "days" : r.name;
+    return ["text", "number", "link"].includes(sort) && (WHOLE.test(part) || part === own) ? r.name.replace(/ /g, "_") : undefined;
+  }));
+}
+
 // ---- News ----
 /** An address of a news feed. A service that makes JSON of one is data, as before. */
 const FEED = /(?:^|[/.?=&_-])(?:rss|atom|feeds?)(?:[/.?=&_\d-]|$)|\.(?:rss|atom|rdf)\b/i;
@@ -106,32 +119,47 @@ const TAKES: [what: "photo" | "file" | "link", uses: (s: Step) => boolean][] = [
 const uses = (lines: Line[], name: string) => lines.some((l) => refsOf(l.step).some((r) => r.name === name));
 const NAMED: [RegExp, "photo" | "file" | "link" | "text"][] = [[/\b(?:photos?|pictures?|images?|screenshots?)\b/i, "photo"], [/\b(?:files?|pdfs?|documents?)\b/i, "file"], [/\b(?:links?|urls?|(?:web ?)?pages?|web ?sites?|articles?|videos?)\b/i, "link"], [/\b(?:text|words?|sentences?|paragraphs?)\b/i, "text"]];
 
+/** The person shares something with it. "Shares your ETA" is what the shortcut does. */
+const YOU_SHARE = /\b(?:you|i|we) (?:\w+ )?share\b|\bshared\b|\bshare (?:an?|the|any|some|it|this|to it|with it)\b|\bshare (?:sheet|button|menu)\b|compart|geteilt|\bteil(?:st|en)\b|partag|condivi/i;
+const YOU_PICK = /\b(?:you|i|we) (?:\w+ )?(?:pick|choose|select)\b|\b(?:pick|choose|select)(?:s|ed)?\b.{0,20}\b(?:photos?|pictures?|images?|files?|pdfs?)\b/i;
+/** The kind of thing a question asks for: "Paste the link". "What is the title of the text?" asks for no text. */
+function askedFor(step: Step): string | undefined {
+  if (step.do !== "ask" || !step.save_as) return undefined;
+  if (step.type && sameValue("type", KINDS.ask!.one!.type!, step.type) === "link") return "link";
+  const q = (step.question ?? "").replace(/\b(?:of|for|about|with|to|from) (?:the|this|your)\b.*$/i, "");
+  return NAMED.find(([word]) => word.test(q))?.[1];
+}
 /** A start from the Share button and the steps that use {input} belong together. */
 export function shared(lines: Line[], start: Start, description: string, changes: Set<string>, problems: Problems): Line[] {
   let out = lines;
   if (!uses(out, "input") && start.when === "share") {
-    // Asking for a photo that was shared a moment ago.
+    const byHand = (why: string) => { start.when = "tap"; delete start.what; changes.add(`${why}, so it starts with a tap`); return out; };
+    const says = YOU_SHARE.test(description);
+    // Asking for a photo, or for the link, that was shared a moment ago.
     const i = out.findIndex(({ step }) => (step.do === "pick_photo" && [undefined, "photo"].includes(start.what)) || (step.do === "pick_file" && [undefined, "file"].includes(start.what)));
-    const picked = out[i]?.step;
-    if (picked?.save_as) {
-      const old = nameKey(picked.save_as);
-      out = out.filter((_, j) => j !== i);
+    const at = i < 0 && says ? out.findIndex(({ step }) => { const kind = askedFor(step); return (kind === "link" || kind === "text") && (start.what ?? kind) === kind; }) : i;
+    const taken = out[at]?.step;
+    if (taken?.save_as && taken.do !== "ask" && !says && YOU_PICK.test(description)) return byHand("it lets you pick what it works on");
+    if (taken?.save_as) {
+      const old = nameKey(taken.save_as);
+      out = out.filter((_, j) => j !== at);
       for (const { step } of out) renameRefs(step, (r) => (r.name === old ? `input${r.detail ? `.${r.detail}` : ""}` : undefined));
-      start.what = picked.do === "pick_file" ? "file" : "photo";
-      changes.add(`what is shared is {input}, so the ${picked.do} step is left out`);
-    } else if (uses(out, "clipboard")) {
-      start.when = "tap";
-      delete start.what;
-      changes.add("it works on what was copied, not on something shared, so it starts with a tap");
-      return out;
-    } else return problems.add(`start says something is shared with it, but no step uses {input}: write {input} where what was shared belongs, or leave start out`), out;
+      start.what = taken.do === "pick_file" ? "file" : taken.do === "pick_photo" ? "photo" : askedFor(taken)!;
+      if (taken.amount && !ONLY_ONE.test(taken.amount)) start.several = true;
+      changes.add(`what is shared is {input}, so the ${taken.do} step is left out`);
+    } else if (uses(out, "clipboard")) return byHand("it works on what was copied, not on something shared");
+    else if (!says) return byHand("nothing is shared with it");
+    else return problems.add(`start says something is shared with it, but no step uses {input}: write {input} where what was shared belongs, or leave start out`), out;
   }
   if (!uses(out, "input")) return out;
   if (start.when === "tap") { start.when = "share"; changes.add("it uses {input}, so it starts from the Share button"); }
   else if (start.when !== "share") return problems.add(`{input} is what the Share button hands over, and this starts ${start.when === "time" ? "at a time" : "by itself"}: ask for it instead, or set start to "share link", "share text", "share photo" or "share file"`), out;
   start.what ??= TAKES.find(([, use]) => out.some((l) => use(l.step)))?.[0] ?? NAMED.find(([word]) => word.test(description))?.[1] ?? (out.some((l) => l.step.do === "make_pdf") ? "photo" : "text");
+  if (["photo", "file"].includes(start.what) && out.some(({ step }) => ["combine_photos", "for_each"].includes(step.do) && isInput(step.value))) start.several = true;
   return out;
 }
+/** An amount that means a single one. */
+const ONLY_ONE = /^(?:1|one|single|false|no)$/i;
 
 // ---- Dates in a sum ----
 const MINUS = /^\s*(\{[^{}]+\})\s*[-−–]\s*(\{[^{}]+\})\s*$/;
@@ -143,6 +171,12 @@ function isDate(lines: Line[], i: number, r: Ref): boolean {
   const sort = ["now", "today"].includes(r.name) || (from?.do === "ask" && /date|time/.test(from.type ?? "")) ? "date" : from && sortOf(from.do);
   return sort === "date" ? !r.detail || sortOfDetail("date", r.detail) !== "number" : !!sort && !!r.detail && sortOfDetail(sort, r.detail) === "date";
 }
+/** "minutes" for a {left} that is followed by that word in what is told later. */
+const unitBehind = (lines: Line[], i: number, name: string): string | undefined => {
+  const word = lines.slice(i + 1).flatMap((l) => [l.step.text, l.step.title]).map((t) => new RegExp(`\\{\\s*${name.replace(/[^\p{L}\p{N}]+/gu, "[\\s_-]+")}\\s*\\}\\s*([a-z]+)`, "iu").exec(t ?? "")?.[1]).find((w) => w && UNIT_WORD.test(w));
+  return word && `${UNIT_WORD.exec(word)![1]!.toLowerCase()}s`;
+};
+const unitIn = (name: string): string | undefined => { const m = UNIT_WORD.exec(name.replace(/_/g, " ")); return m ? `${m[1]!.toLowerCase()}s` : undefined; };
 /** "{day} - {today}" is what time_between works out. */
 export function dateSums(lines: Line[], changes: Set<string>, problems: Problems) {
   lines.forEach((line, i) => {
@@ -158,8 +192,7 @@ export function dateSums(lines: Line[], changes: Set<string>, problems: Problems
       for (const a of asked) if (a) a.type = "date";
       const bare = (r: Ref) => `{${r.name.replace(/ /g, "_")}${r.detail && sortOfDetail("date", r.detail) !== "text" ? `.${r.detail}` : ""}}`;
       const name = step.save_as ?? "";
-      const after = lines.slice(i + 1).flatMap((l) => [l.step.text, l.step.title]).map((t) => new RegExp(`\\{\\s*${name.replace(/[^\p{L}\p{N}]+/gu, "[\\s_-]+")}\\s*\\}\\s*([a-z]+)`, "iu").exec(t ?? "")?.[1]).find((w) => w && UNIT_WORD.test(w));
-      const unit = `${(UNIT_WORD.exec(after ?? "") ?? UNIT_WORD.exec(name.replace(/_/g, " ")) ?? [, asked.concat(sides.map((r) => source(lines, i, r!.name))).some((a) => a?.type === "time") ? "minute" : "day"])[1]!.toLowerCase()}s`;
+      const unit = unitBehind(lines, i, name) ?? unitIn(name) ?? (asked.concat(sides.map((r) => source(lines, i, r!.name))).some((a) => a?.type === "time") ? "minutes" : "days");
       const from = ["now", "today"].includes(sides[1]!.name) ? undefined : bare(sides[1]!);
       for (const f of ["value", "amount"] as const) delete step[f];
       Object.assign(step, { do: "time_between", until: bare(sides[0]!), ...(from ? { value: from } : {}), unit });
@@ -185,7 +218,7 @@ export function namedDate(lines: Line[], description: string, changes: Set<strin
 // ---- How long something is ----
 const UNITS_SAID = "(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|Minuten|Std\\.?|Stunden|minutos?|minuti|minuts?|heures?)";
 const TEXTS = ["text", "title"] as const;
-const named = (r: Ref) => `\\{\\s*${r.name.replace(/[^\p{L}\p{N}]+/gu, "[\\s_-]+")}\\s*\\}`;
+const named = (r: Pick<Ref, "name">) => `\\{\\s*${r.name.replace(/[^\p{L}\p{N}]+/gu, "[\\s_-]+")}\\s*\\}`;
 /** A value that brings its own unit: "about {time} minutes" would read "about 25 min minutes". */
 const withoutUnit = (text: string, r: Ref) => text.replace(new RegExp(`(${named(r)})\\s*${UNITS_SAID}(?![\\p{L}])`, "giu"), "$1");
 /** Fields in which a value is a number. */
@@ -222,6 +255,19 @@ export function nextEvents(lines: Line[], title: string) {
     if (from?.do !== "events" || from.at !== "any" || !own || !later.every((l) => TELLS.has(l.step.do) || ["message", "note", "text"].includes(l.step.do))) return;
     step.unit = "total";
     for (const l of later) for (const f of TEXTS) for (const r of refs(l.step[f])) if (r.name === own) l.step[f] = withoutUnit(l.step[f]!, r);
+  });
+}
+
+const CLOCK_UNITS = ["hours", "minutes", "seconds"];
+/** How long until 6 PM is always 0 days. The word behind it says in what it counts; whoever compares it means minutes; else it is written out. */
+export function clockUnits(lines: Line[]) {
+  lines.forEach(({ step }, i) => {
+    const given = (v: string | undefined) => { const r = onlyRef(v), from = r && !r.detail ? source(lines, i, r.name) : undefined; return r ? from?.do === "ask" && sameValue("type", KINDS.ask!.one!.type!, from.type ?? "") === "time" : isClock(phoneTime(v ?? "")); };
+    if (step.do !== "time_between" || [...CLOCK_UNITS, "total"].includes(sameValue("unit", KINDS.time_between!.one!.unit!, step.unit ?? "") ?? "") || !(given(step.until) || given(step.value))) return;
+    const own = step.save_as ?? "", later = lines.slice(i + 1).filter((l) => refsOf(l.step).some((r) => r.name === nameKey(own)));
+    const counts = later.some(({ step: s }) => counted(s) || COUNTS(s).some((f) => f !== "options" && refs(s[f]).some((r) => r.name === nameKey(own))));
+    step.unit = [unitBehind(lines, i, own), unitIn(own), counts ? "minutes" : undefined].find((u) => u && CLOCK_UNITS.includes(u)) ?? "total";
+    if (step.unit === "total") for (const l of later) for (const f of TEXTS) if (l.step[f]) l.step[f] = l.step[f]!.replace(new RegExp(`(${named({ name: nameKey(own) })})\\s*days?\\b`, "giu"), "$1");
   });
 }
 
@@ -373,9 +419,34 @@ export function askedDates(lines: Line[]) {
     const type = lines.flatMap(({ step }) => (DATED[step.do]?.[0].some((f) => { const r = onlyRef(step[f as "at"]); return r && r.name === name && !r.detail; }) ? [DATED[step.do]![1]] : []))[0];
     if (!type) continue;
     if (BIRTH.test(ask.question ?? "") && /\byour?\b/i.test(ask.question ?? "")) { ask.do = "setup"; delete ask.type; delete ask.value; continue; }
-    if (ask.type !== "date") ask.type = type;
+    if (ask.type !== "date") ask.type = type === "date" && /\btime\b|\bo['’]?clock\b/i.test(ask.question ?? "") && !/\b(?:date|day)\b/i.test(ask.question!) ? "time" : type;
     ask.question = ask.question?.replace(HOW_WRITTEN, "");
   }
+}
+
+// ---- Rain ----
+const RAIN = new Set(["rain_chance", "rain"]);
+/** What only the weather of this minute has. */
+const OF_NOW = new Set(["temperature", "feels_like"]);
+const THIS_MINUTE = /\bright now\b|\bat the moment\b|\bcurrently\b|\bis (?:it )?raining\b/i;
+/** "Do I need an umbrella today": this minute's chance is 0 on a dry morning before a wet afternoon. */
+export function rainToday(lines: Line[], description: string, fresh: Fresh, changes: Set<string>): Line[] {
+  return lines.flatMap((line, i) => {
+    const { step } = line, own = nameKey(step.save_as ?? "");
+    if (step.do !== "weather" || !own || THIS_MINUTE.test(description)) return [line];
+    if (step.at === undefined && /\btomorrow\b/i.test(description) && !TODAY.test(description)) { step.at = "tomorrow"; return [line]; }
+    if (step.at !== undefined && !(sameValue("at", KINDS.weather!.one!.at!, step.at) === "now" && TODAY.test(description))) return [line];
+    const again = lines.findIndex((l, j) => j > i && nameKey(l.step.save_as ?? "") === own);
+    const later = lines.slice(i + 1, again < 0 ? undefined : again + 1);
+    const part = (r: Ref) => (r.name === own && r.detail ? detailKey("weather", r.detail) : undefined);
+    const used = later.flatMap((l) => refsOf(l.step)).filter((r) => r.name === own).map(part);
+    if (!used.some((d) => d && RAIN.has(d))) return [line];
+    changes.add("the rain chance is that of the whole day, not of this minute");
+    if (used.every((d) => d && !OF_NOW.has(d))) { step.at = "today"; return [line]; }
+    const day = fresh("day");
+    for (const l of later) renameRefs(l.step, (r) => (RAIN.has(part(r) ?? "") ? `${day}.${r.detail}` : undefined));
+    return [line, { step: { do: "weather", at: "today", ...(step.to ? { to: step.to } : {}), save_as: day }, n: line.n }];
+  });
 }
 
 // ---- What the phone has ----
@@ -455,6 +526,10 @@ const SAYS_APP: [RegExp, string][] = [[/\bgoogle ?maps\b/i, "google_maps"], [/\b
 export function mapApp(lines: Line[], about: string) {
   const app = SAYS_APP.find(([says]) => says.test(about))?.[1];
   if (app) for (const { step } of lines) if (step.do === "directions") step.app ??= app;
+}
+/** "Makes a collage": a grid, when the step does not say how the pictures stand. */
+export function collages(lines: Line[], about: string) {
+  if (/\b(?:collages?|grids?|mosaics?)\b/i.test(about)) for (const { step } of lines) if (step.do === "combine_photos") step.to ??= "grid";
 }
 /** A link that leads to a place given as "25.79,-80.13". */
 const WAY: Record<string, (to: string, mode: string) => string> = {
@@ -590,7 +665,6 @@ export function timers(lines: Line[], fresh: Fresh, changes: Set<string>, proble
 }
 
 // ---- Who and where the description speaks of ----
-const RELATIVE = "wife|husband|partner|spouse|fianc[ée]e?|girlfriend|boyfriend|mom|mum|mother|dad|father|parents|son|daughter|kids?|children|brother|sister|grandma|grandmother|grandpa|grandfather|aunt|uncle|cousin|family|boss|manager|team|assistant|roommate|friends?|coach|doctor|babysitter|neighbou?r|landlord";
 const PERSON = `(?:your|my)\\s+(?:\\p{Ll}+\\s+)?(?:${RELATIVE})\\b|(?:Mom|Mum|Dad|Grandma|Grandpa)\\b|\\p{Lu}\\p{Ll}[\\p{L}'’-]*(?:\\s+\\p{Lu}\\p{Ll}[\\p{L}'’-]*)?`;
 const REACHES: Record<string, RegExp> = {
   message: new RegExp(`\\b(?:[Tt]ext|[Mm]essage|[Tt]ell|[Ll]et)s?\\s+(${PERSON})|\\b(?:[Tt]ext|[Mm]essage|[Ss]end)s?\\b[^.]*?\\sto\\s+(${PERSON})`, "u"),
@@ -613,7 +687,7 @@ const ANYBODY = /\b(?:pick|choose|select)\b|\b(?:friends?|colleagues?|team|kids|
 export function samePerson(lines: Line[], description: string, changes: Set<string>): Line[] {
   return lines.filter(({ step }) => {
     const name = nameKey(step.save_as ?? "");
-    if (step.do !== "pick_contact" || !name || (step.amount && !/^(?:1|one|single|false|no)$/i.test(step.amount))) return true;
+    if (step.do !== "pick_contact" || !name || (step.amount && !ONLY_ONE.test(step.amount))) return true;
     const used = lines.map((l) => l.step).filter((s) => refsOf(s).some((r) => r.name === name));
     const only = used.every((s) => { const to = onlyRef(s.to); return REACHES[s.do] && to?.name === name && !to.detail && refsOf(s).filter((r) => r.name === name).length === 1; });
     const m = used[0] && REACHES[used[0].do]?.exec(description), named = m && (m[1] ?? m[2]);

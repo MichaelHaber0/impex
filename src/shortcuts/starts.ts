@@ -9,7 +9,7 @@ import type { Sort, Step } from "./steps.ts";
 
 type Keyed = { [key: string]: Plist };
 /** `times`: several a day, in place of `time`. `days`, `between`: it holds only then; "21:00" to "06:00" goes over midnight. */
-export interface Start { when: When; time?: string; times?: string[]; days?: string[]; between?: [from: string, until: string]; what?: string }
+export interface Start { when: When; time?: string; times?: string[]; days?: string[]; between?: [from: string, until: string]; what?: string; /** More than one photo or file is shared at once. */ several?: true }
 
 interface Kind {
   /** What it needs to know: a time, or `what` (with what that is, for the model). */
@@ -57,7 +57,7 @@ export const sharedSort = (what: string | undefined): Sort => (what && what in S
 
 export const STARTS = {
   tap: { say: () => "" },
-  share: { needs: "what", what: "link, text, photo or file: what is shared, as {input}", say: (s) => `When I share a ${s.what} with it` },
+  share: { needs: "what", what: "link, text, photo or file: what is shared, as {input}", say: (s) => `When I share ${s.several ? `${s.what}s` : `a ${s.what}`} with it` },
   time: {
     needs: "time", say: (s) => upper(atTimes(s)), pick: "Time of Day",
     file: (s, zone, now) => {
@@ -127,7 +127,7 @@ const toYou = (text: string) => text.replace(/\bI\b/g, "you").replace(/\bmy\b/g,
 export function howToStart(s: Start, name: string): string[] {
   const k = kind(s);
   if (s.when === "tap") return [`Start it with a tap, or say "Siri, ${name.toLowerCase()}".`];
-  if (s.when === "share") return [`Start it from the Share button: share a ${s.what} and pick "${name}" at the bottom of the list. ${s.what === "link" ? "Or copy a link and tap it." : s.what === "text" ? "Or tap it and type the text." : `Or tap it and pick a ${s.what}.`}`];
+  if (s.when === "share") return [`Start it from the Share button: share ${s.several ? `the ${s.what}s` : `a ${s.what}`} and pick "${name}" at the bottom of the list.${s.several ? "" : s.what === "link" ? " Or copy a link and tap it." : s.what === "text" ? " Or tap it and type the text." : ` Or tap it and pick a ${s.what}.`}`];
   const when = toYou(startWords(s)).replace(/^(?:When|Every)/, (w) => w.toLowerCase());
   const pick = k.pick!.split(", ")[0]!;
   const place = s.what ? `, then ${s.when === "bluetooth" ? toYou(mine(s.what)) : s.what}` : "";

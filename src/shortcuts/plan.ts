@@ -5,12 +5,14 @@
 import { NotAttempted } from "../tools/outcome.ts";
 import { containsCredential, redactRecord } from "../shared/logger.ts";
 import { phoneClock } from "../iphone/jobs.ts";
-import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, yearlyDay, type Action, type Question, type Ref } from "./build.ts";
+import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, type Action, type Question, type Ref } from "./build.ts";
+import { LANGUAGE_NAMES, languageCode, languageSaid, voice } from "./languages.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
-import { DAYS, clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
-import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, MAP_APPS, howWritten, languageCode, newsAbout, voice, type Field, type Kind, type Step } from "./steps.ts";
+import { clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
+import { COMPARE, FIELDS, KINDS, MAP_APPS, howWritten, newsAbout, type Field, type Kind, type Step } from "./steps.ts";
+import { phoneTime } from "./times.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, startInSteps, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, askedDates, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, ownScreenshot, passwords, phoneLists, randomOnes, remindNow, sameDays, sameHours, samePerson, samePlace, searches, shared, stopIfNothing, timers, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
+import { RESULT, askedDates, clockUnits, collages, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, oneValue, ownScreenshot, passwords, phoneLists, rainToday, randomOnes, remindNow, sameDays, sameHours, samePerson, samePlace, searches, shared, stopIfNothing, timers, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -61,6 +63,7 @@ export function readPlan(draft: Draft): Plan {
   const fresh: Fresh = (base) => { let name = base; for (let i = 2; names.has(nameKey(name)); i++) name = `${base} ${i}`; names.add(nameKey(name)); return name; };
   nameResults(lines, names);
   passOn(lines, names, fresh, problems);
+  oneValue(lines);
   lines = keptByName(lines, about, fresh, changes);
   lines = randomOnes(lines, fresh, changes, problems);
   lines = shared(lines, start, says, changes, problems);
@@ -70,12 +73,15 @@ export function readPlan(draft: Draft): Plan {
   dateSums(lines, changes, problems);
   lines = namedDate(lines, says, changes);
   notHere(lines);
+  lines = rainToday(lines, says, fresh, changes);
   askedDates(lines);
   lines = remindNow(lines, runsByItself(start), says, changes);
   mapApp(lines, about);
+  collages(lines, about);
   lines = wayBack(lines, fresh);
   nextEvents(lines, about);
   travelTimes(lines);
+  clockUnits(lines);
   lengths(lines, says, problems);
   lines = timers(lines, fresh, changes, problems);
   lines = lines.flatMap((l) => values(l, fresh, problems));
@@ -172,10 +178,11 @@ function values(line: Line, fresh: Fresh, problems: Problems): Line[] {
     if (v) step[f] = v; else wrong(`${f} is "${step[f]!.slice(0, 30)}"; it can be ${allowed.join(", ")}`);
   }
   if (step.save_as !== undefined && ((SPECIAL as readonly string[]).includes(nameKey(step.save_as)) || !NAME.test(step.save_as))) wrong(`save_as "${step.save_as.slice(0, 40)}" cannot be a name: use one or two words, and not ${SPECIAL.join(", ")}`);
+  if (/^(?:placeholder|dummy|fake|tbd)\b/.test(nameKey(step.save_as ?? ""))) wrong(`{${step.save_as}} stands in for something: put the step there that gets the real value`);
   if (step.do === "choose" && step.options?.length === 1 && onlyRef(step.options[0])) { step.value = step.options[0]!; delete step.options; }
   if (step.do === "menu" && step.options && (new Set(step.options.map(nameKey)).size !== step.options.length || step.options.some((o) => refs(o).length))) wrong("each option is a different plain word or two; for options that come from a value use choose");
-  if (step.do === "translate" && step.to && !languageCode(step.to)) wrong(`Apple translates into ${LANGUAGE_NAMES.join(", ")}. For another language use ai with "Translate this into ${step.to.slice(0, 20)}: {text}"`);
-  if (step.do === "speak" && step.to && !voice(step.to)) delete step.to;
+  if (step.do === "translate" && step.to) { if (languageCode(step.to)) step.to = languageSaid(step.to)!; else wrong(`Apple translates into ${LANGUAGE_NAMES.join(", ")}. For another language use ai with "Translate this into ${step.to.slice(0, 20)}: {text}"`); }
+  if (step.do === "speak" && step.to) { if (voice(step.to)) step.to = languageSaid(step.to)!; else delete step.to; }
   if (step.do === "password") step.amount ??= "16";
   if (step.do === "news") { step.url ??= newsAbout(step.text); delete step.text; }
   if (step.url && !refs(step.url).length && !/^[a-z][a-z0-9+.-]*:/i.test(step.url)) step.url = `https://${step.url}`;
@@ -185,11 +192,16 @@ function values(line: Line, fresh: Fresh, problems: Problems): Line[] {
   return [...times(step, n, fresh, wrong), line];
 }
 
+/** How loud or how bright, in words. */
+const LEVELS: Record<string, string> = { max: "100", maximum: "100", full: "100", highest: "100", half: "50", low: "20", min: "0", minimum: "0", lowest: "0", mute: "0", muted: "0", silent: "0", off: "0", zero: "0" };
 /** "25 minutes", "50 percent" and "16 oz" as the bare number the action takes. */
 function amount(step: Step, k: Kind, wrong: (text: string) => void) {
   if (step.amount === undefined) return;
   if (["choose", "pick_photo", "pick_contact"].includes(step.do)) { step.amount = /^(?:1|one|single|false|no)$/i.test(step.amount) ? "one" : "many"; return; }
   if (step.do === "alert") { step.amount = "cancel"; return; }
+  const isLevel = step.do === "volume" || step.do === "brightness";
+  // "half", and 0.5 as code counts it, are 50 percent.
+  if (isLevel) step.amount = LEVELS[step.amount.trim().toLowerCase()] ?? (/^(?:0?[.,]\d+|1[.,]0+)$/.test(step.amount.trim()) ? String(Math.round(Number(step.amount.replace(",", ".")) * 1000) / 10) : step.amount);
   const length = step.do === "wait" && !/^\{/.test(step.amount) ? lengthOf(step.amount) : undefined;
   if (length) step.amount = `${length.amount} ${length.unit}`;
   const m = /^(-?\d+(?:[.,]\d+)*|\{[^{}]+\})\s*([a-z%]*)$/i.exec(step.amount.trim());
@@ -200,7 +212,7 @@ function amount(step: Step, k: Kind, wrong: (text: string) => void) {
   const unit = word.toLowerCase();
   if (step.do === "resize_photo") { if (unit === "%" || unit === "percent") step.amount = `${value}%`; return; }
   if (step.do === "password") { if (plain !== undefined && (plain < 8 || plain > 64 || plain % 1)) wrong(`amount is ${value}; a password has 8 to 64 characters`); return; }
-  if (step.do === "volume" || step.do === "brightness") { if (plain !== undefined && (plain < 0 || plain > 100)) wrong(`amount is ${value}; it is a percentage from 0 to 100`); return; }
+  if (isLevel) { if (plain !== undefined && (plain < 0 || plain > 100)) wrong(`amount is ${value}; it is a percentage from 0 to 100`); return; }
   if (!unit) return;
   if (k.one?.unit) { const u = sameUnit(unit, k.one.unit); if (u) step.unit = u; else wrong(`unit is "${word}"; it can be ${k.one.unit.join(", ")}`); return; }
   const times = step.do === "wait" ? ({ minutes: 60, hours: 3600 } as Record<string, number>)[sameUnit(unit, ["seconds", "minutes", "hours"]) ?? ""] : step.do === "log_health" && step.type === "water" ? WATER[unit] : undefined;
@@ -210,28 +222,6 @@ function amount(step: Step, k: Kind, wrong: (text: string) => void) {
 }
 
 // ---- Times ----
-const DAY_WORD = new RegExp(`\\b(?:today|tonight|tomorrow|(?:next |this |on )?(?:${DAYS.join("|")})|next week)\\b`, "i");
-const CLOCK_WORDS = /\b(?:at\s+)?(?:\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m\b\.?|\d{1,2}:\d{2}(?::\d{2})?|noon|midnight)|\bin the (?:morning|afternoon|evening)\b/gi;
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-/** A time as every iPhone set to English reads it: "Tomorrow at 9:00 AM", "January 31, 2027 at 6:00 PM". Undefined: it is not one. */
-export function phoneTime(value: string): string | undefined {
-  const t = value.trim();
-  if (refs(t).length) return t;
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ]+(?:at\s+)?)/.exec(t);
-  const said = iso ? t.slice(iso[0].length) : t;
-  const time = clockIn(said);
-  const at = time ? ` at ${phoneClock(time)}` : "";
-  const rest = said.replace(CLOCK_WORDS, " ").replace(/\bat\b/gi, " ").replace(/\s+/g, " ").replace(/^[\s,]+|[\s,]+$/g, "");
-  if (iso) return MONTHS[Number(iso[2]) - 1] && Number(iso[3]) >= 1 && Number(iso[3]) <= 31 && !rest ? `${MONTHS[Number(iso[2]) - 1]} ${Number(iso[3])}, ${iso[1]}${at}` : undefined;
-  if (!rest) return time ? phoneClock(time) : undefined;
-  const day = DAY_WORD.exec(rest)?.[0];
-  if (day && rest.replace(day, "").trim() === "") { const word = day.replace(/^(?:this|on) /i, ""); return /^tonight$/i.test(word) ? `Today${at || " at 8:00 PM"}` : `${word[0]!.toUpperCase()}${word.slice(1)}${at}`; }
-  const year = /,?\s*\b(\d{4})$/.exec(rest);
-  const yearly = yearlyDay(year ? rest.slice(0, year.index) : rest);
-  return yearly && `${yearly}${year ? `, ${year[1]}` : ""}${at}`;
-}
-
 /** Times in the phone's own form. "In 20 minutes" and an event without an end become a step that works the time out. */
 function times(step: Step, n: number, fresh: Fresh, wrong: (text: string) => void): Line[] {
   const before: Line[] = [];

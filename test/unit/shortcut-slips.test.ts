@@ -54,7 +54,7 @@ test("a start from the Share button uses what was shared", () => {
   assert.deepEqual(plan([{ do: "make_pdf", value: "{input}" }], { start: "share" }).start, { when: "share", what: "photo" });
   assert.deepEqual(plan([{ do: "page_text", url: "{input}" }], { start: "share sheet" }).start, { when: "share", what: "link" });
   assert.deepEqual(plan([{ do: "save_photo", value: "{input}" }]).start, { when: "share", what: "photo" });
-  assert.match(problem([{ do: "show", text: "Hello" }], { start: "share link" }), /no step uses \{input\}/);
+  assert.match(problem([{ do: "show", text: "Hello" }], { start: "share link", description: "Shows the link you share with it." }), /no step uses \{input\}/);
 });
 
 test("a wrong start is answered with what to write", () => {

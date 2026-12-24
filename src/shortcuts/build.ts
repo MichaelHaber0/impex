@@ -10,7 +10,7 @@ export interface Action { WFWorkflowActionIdentifier: string; WFWorkflowActionPa
 /** Something the phone asks once, while the shortcut is being added. */
 export interface Question { ActionIndex: number; Category: "Parameter"; ParameterKey: string; Text: string; DefaultValue?: string }
 /** `show`: how a date reads in a text. `day`: the weather of a whole day, not of this minute. */
-export interface Source { token: Keyed; sort: Sort; many?: boolean; show?: Keyed; day?: boolean; /** Words that are nothing but a number: "2" picked from a list. */ digits?: boolean }
+export interface Source { token: Keyed; sort: Sort; many?: boolean; show?: Keyed; day?: boolean; /** Words that are nothing but a number: "2" picked from a list. */ digits?: boolean; /** A time of day somebody gave, without its day. */ clock?: boolean }
 type Named = { save_as?: string };
 
 const A = "is.workflow.actions.";
@@ -53,6 +53,8 @@ const THOUSANDS = /(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])/g;
 /** "1,200.50" and "12,5" as the phone wants them: "1200.50", "12.5". */
 const plain = (n: string) => n.trim().replace(THOUSANDS, (t) => t.replace(/,/g, "")).replace(",", ".");
 export const isNumber = (s: string | undefined): boolean => /^-?\d+(?:\.\d+)?$/.test(plain(s ?? ""));
+/** "6:00 PM" and nothing else: a time of day, on whatever day. */
+export const isClock = (s: string | undefined): boolean => /^\d{1,2}:\d{2} [AP]M$/.test((s ?? "").trim());
 const MEASURE = /^\s*(-?\d+(?:[.,]\d+)?|\{[^{}]+\})\s*(?:°\s*|degrees\s*)?(C|F|celsius|fahrenheit|km\/h|kmh|kph|mph)\s*$/i;
 /** "25°C" or "40 mph" as a number and Apple's unit. */
 export function measure(text: string | undefined): { amount: string; unit: string } | undefined {
@@ -122,8 +124,11 @@ const withMore = (token: Keyed, ...more: Keyed[]): Keyed => ({ ...token, Aggrand
 const AS_NUMBER: Keyed = { Type: "WFCoercionVariableAggrandizement", CoercionItemClass: "WFNumberContentItem" };
 const AS_DATA: Keyed = { Type: "WFCoercionVariableAggrandizement", CoercionItemClass: "WFDictionaryContentItem" };
 
-/** "husband" and "my wife" as the reply says them: "your husband". Mom and the babysitter keep their names. */
-export const yours = (who: string): string => (/^(?:me|myself)$/i.test(who) ? "yourself" : /^my\s/i.test(who) ? who.replace(/^my/i, "your") : /^\p{Ll}/u.test(who) && !/^(?:the|an?|your|our|this|that)\s/.test(who) ? `your ${who}` : who);
+/** People somebody has one of, or a few. */
+export const RELATIVE = "wife|husband|partner|spouse|fianc[ée]e?|girlfriend|boyfriend|mom|mum|mother|dad|father|parents|son|daughter|kids?|children|brother|sister|grandma|grandmother|grandpa|grandfather|aunt|uncle|cousin|family|boss|manager|team|assistant|roommate|friends?|coach|doctor|babysitter|neighbou?r|landlord";
+const RELATION = new RegExp(`^(?!(?:mom|mum|dad|grandma|grandpa)$)(?:${RELATIVE})$`, "iu");
+/** "husband", "Wife" and "my wife" as the reply says them: "your husband". Mom and the babysitter keep their names. */
+export const yours = (who: string): string => (/^(?:me|myself)$/i.test(who) ? "yourself" : /^my\s/i.test(who) ? who.replace(/^my/i, "your") : RELATION.test(who) ? `your ${who.toLowerCase()}` : /^\p{Ll}/u.test(who) && !/^(?:the|an?|your|our|this|that)\s/.test(who) ? `your ${who}` : who);
 
 export class Build {
   readonly actions: Action[] = [];
@@ -154,7 +159,7 @@ export class Build {
   add(id: string, params: Keyed): number { return this.actions.push({ WFWorkflowActionIdentifier: id, WFWorkflowActionParameters: params }) - 1; }
 
   /** An action whose result later steps may use; `s.save_as` names it. */
-  out(s: Named, id: string, params: Keyed, name: string, sort: Sort, more: Pick<Source, "many" | "show" | "day" | "digits"> = {}): Source {
+  out(s: Named, id: string, params: Keyed, name: string, sort: Sort, more: Pick<Source, "many" | "show" | "day" | "digits" | "clock"> = {}): Source {
     const uuid = this.uuid();
     const own = s.save_as ? label(s.save_as) : undefined;
     this.add(id, { ...params, UUID: uuid, ...(own ? { CustomOutputName: own } : {}) });
@@ -384,7 +389,10 @@ export class Build {
     return attached(this.shape(r, () => this.round(attached(this.calculate(this.number(attached(this.find(r.name)!.token)), "÷", "60").token))));
   }
 
-  /** Days from today are whole days: both sides without their time. A yearly day ("December 25") is the next one to come. */
+  /**
+   * Days from today are whole days: both sides without their time. A yearly day ("December 25") is the next one to come, and so
+   * is a time of day: at 8 PM "until 6 PM" would be -2 hours, and so would the night from 11 PM to 7 AM.
+   */
   between(s: Step) {
     const unit = s.unit ?? "days";
     const whole = !["hours", "minutes", "seconds", "total"].includes(unit);
@@ -395,6 +403,17 @@ export class Build {
     const sort = unit === "total" ? "text" : "number";
     const count = (until: Keyed, name: Named = {}, inUnit = unit) => attached(this.out(name, `${A}gettimebetweendates`, { WFInput: until, WFTimeUntilFromDate: side(s.value ?? "{now}"), WFTimeUntilUnit: inUnit === "total" ? "Total Time" : inUnit[0]!.toUpperCase() + inUnit.slice(1) }, "Time Between Dates", inUnit === "total" ? "text" : "number").token);
     const yearly = yearlyDay(s.until);
+    const clock = (value: string | undefined) => isClock(value) || !!this.sourceOf(value)?.clock;
+    const now = (value = "{now}") => { const r = onlyRef(value); return !!r && !r.detail && ["now", "today"].includes(r.name); };
+    if (!whole && ((clock(s.until) && (clock(s.value) || now(s.value))) || (clock(s.value) && now(s.until)))) {
+      const until = side(s.until!), minutes = count(until, {}, unit === "total" ? "minutes" : unit);
+      const later = () => {
+        const next = this.out({}, `${A}adjustdate`, { WFDate: until, WFDuration: { Value: { Unit: "days", Magnitude: "1" }, WFSerializationType: "WFQuantityFieldValue" }, WFAdjustOperation: "Add" }, "Adjusted Date", "date");
+        return count({ Value: { string: PLACEHOLDER, attachmentsByRange: { "{0, 1}": next.token } }, WFSerializationType: "WFTextTokenString" });
+      };
+      const aDay = { hours: "24", minutes: "1440", seconds: "86400" }[unit];
+      return this.name(s, this.either(minutes, 0, "0", () => (aDay ? this.calculate(minutes, "+", aDay) : later()), () => (aDay ? this.number(minutes) : count(until))), sort);
+    }
     if (!yearly || s.value) return void count(side(s.until!), s);
     const year = this.written("{now}", "yyyy", "number");
     const on = (y: Keyed): Keyed => ({ Value: { string: `${yearly}, ${PLACEHOLDER}`, attachmentsByRange: { [`{${yearly.length + 2}, 1}`]: tokenOf(y) } }, WFSerializationType: "WFTextTokenString" });

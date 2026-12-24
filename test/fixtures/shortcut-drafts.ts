@@ -110,6 +110,10 @@ export const DRAFTS: Draft[] = [
   D("New Password", "Makes a strong random password and copies it.", [{ do: "password", amount: "20", save_as: "secret" }, { do: "copy", value: "{secret}" }, { do: "notify", text: "Copied a new password" }]),
   D("Photo to Mom", "Takes a photo and sends it to Mom.", [{ do: "take_photo", save_as: "photo" }, { do: "message", to: "Mom", text: "Look at this", value: "{photo}" }]),
   D("Drive to Work", "Opens the way to work in Google Maps.", [{ do: "directions", to: "work", app: "google_maps" }]),
+  D("Until Six", "Shows how long it is until 6 PM.", [{ do: "time_between", until: "18:00", save_as: "left" }, { do: "show", text: "{left} until 6 PM" }]),
+  D("Sleep Length", "Works out how long you slept.", [{ do: "ask", question: "When did you go to bed?", type: "time", save_as: "bed" }, { do: "ask", question: "When did you get up?", type: "time", save_as: "up" }, { do: "time_between", value: "{bed}", until: "{up}", unit: "hours", save_as: "slept" }, { do: "show", text: "You slept {slept} hours" }]),
+  D("Photo Collage", "Puts the photos you share into one collage.", [{ do: "combine_photos", value: "{input}", save_as: "all" }, { do: "save_photo", value: "{all}" }], { when: "share", what: "photo" }),
+  D("Weather and Rain", "Shows how warm it is and if it rains today.", [{ do: "weather", save_as: "weather" }, { do: "show", text: "{weather.temperature} now, rain today: {weather.rain_chance}" }]),
   D("Water Break", "Reminds you to drink every 2 hours.", [{ do: "notify", title: "Water", text: "Time for a glass of water" }], "every 2 hours from 08:00 to 20:00"),
 ];
 

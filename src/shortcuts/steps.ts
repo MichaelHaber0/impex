@@ -4,7 +4,8 @@
 // such evidence does not belong in this list, because a wrong setting fails silently on the phone.
 import type { Plist } from "./plist.ts";
 import { appId } from "./apps.ts";
-import { AS, isNumber, label, refs, type Build } from "./build.ts";
+import { AS, isClock, isNumber, label, refs, type Build } from "./build.ts";
+import { languageCode, voice } from "./languages.ts";
 
 /** What a value is; decides which details it has and how it is compared. */
 export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "travel" | "photo" | "file" | "link" | "contact" | "article" | "data" | "any";
@@ -50,15 +51,6 @@ const UNIT = { minutes: "min", hours: "hr", days: "days", weeks: "weeks", months
 export const UNITS = Object.keys(UNIT) as (keyof typeof UNIT)[];
 /** What Health records and in which unit: the pairs seen in real shortcuts. */
 export const HEALTH = { water: ["Water", "mL"], caffeine: ["Caffeine", "mg"], calories: ["Dietary Calories", "kcal"], protein: ["Protein", "g"], carbohydrates: ["Carbohydrates", "g"], fat: ["Total Fat", "g"], sugar: ["Sugar", "g"], fiber: ["Fiber", "g"], sodium: ["Sodium", "g"] } as const;
-const LANGUAGES: Record<string, string> = {
-  english: "en_US", spanish: "es_ES", french: "fr_FR", german: "de_DE", italian: "it_IT", portuguese: "pt_BR", dutch: "nl_NL", polish: "pl_PL", russian: "ru_RU", ukrainian: "uk_UA", turkish: "tr_TR",
-  arabic: "ar_AE", chinese: "zh_CN", japanese: "ja_JP", korean: "ko_KR", hindi: "hi_IN", indonesian: "id_ID", thai: "th_TH", vietnamese: "vi_VN",
-};
-export const languageCode = (name: string | undefined): string | undefined => LANGUAGES[(name ?? "").trim().toLowerCase()];
-export const LANGUAGE_NAMES = Object.keys(LANGUAGES).map((l) => l[0]!.toUpperCase() + l.slice(1));
-/** Voices read more languages than Apple translates. */
-const VOICES: Record<string, string> = { arabic: "ar-001", hebrew: "he-IL", greek: "el-GR", swedish: "sv-SE", danish: "da-DK", norwegian: "nb-NO", finnish: "fi-FI", czech: "cs-CZ", hungarian: "hu-HU", romanian: "ro-RO", slovak: "sk-SK" };
-export const voice = (name: string | undefined): string | undefined => VOICES[(name ?? "").trim().toLowerCase()] ?? languageCode(name)?.replace("_", "-");
 
 /** The apps that show a way, as Apple's action names them. */
 export const MAP_APPS: Record<string, string> = { apple_maps: "Maps", google_maps: "Google Maps", waze: "Waze" };
@@ -82,7 +74,7 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => {
       const type = { number: "Number", date: "Date", time: "Time", date_time: "Date and Time", link: "URL" }[s.type ?? ""];
       const first: { [key: string]: Plist } = s.value === undefined ? {} : s.type === "number" ? { WFAskActionDefaultAnswerNumber: b.loose(s.value, false, true) } : { WFAskActionDefaultAnswer: b.text(s.value) };
-      b.out(s, `${A}ask`, { WFAskActionPrompt: b.text(s.question), ...(type ? { WFInputType: type } : {}), ...first }, "Ask for Input", s.type === "number" ? "number" : /date|time/.test(s.type ?? "") ? "date" : s.type === "link" ? "link" : "text", s.type === "time" ? { show: AS.time } : s.type === "date" ? { show: AS.day } : {});
+      b.out(s, `${A}ask`, { WFAskActionPrompt: b.text(s.question), ...(type ? { WFInputType: type } : {}), ...first }, "Ask for Input", s.type === "number" ? "number" : /date|time/.test(s.type ?? "") ? "date" : s.type === "link" ? "link" : "text", s.type === "time" ? { show: AS.time, clock: true } : s.type === "date" ? { show: AS.day } : {});
     },
   },
   choose: {
@@ -216,7 +208,7 @@ export const KINDS: Record<string, Kind> = {
   },
   time_between: {
     group: "Work out", needs: ["until"], may: ["value", "unit"], one: { unit: ["days", "minutes", "hours", "weeks", "months", "years", "seconds", "total"] }, hint: { until: "a date; one without a year is the next to come", value: "from; default now", unit: "total is written out, like 2 days, 3 hours" }, gives: "number",
-    say: (s, w) => `Work out how ${s.unit === "total" ? "much time there is" : `many ${s.unit ?? "days"} there are`} from ${s.value ? w.v(s.value) : "now"} until ${w.v(s.until)}${w.keep(s)}`,
+    say: (s, w) => `Work out how ${s.unit === "total" ? "much time there is" : `many ${s.unit ?? "days"} there are`} from ${s.value ? w.v(s.value) : "now"} until ${isClock(s.until) ? "the next " : ""}${w.v(s.until)}${w.keep(s)}`,
     make: (s, b) => b.between(s),
   },
   set: {
@@ -557,9 +549,9 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}image.convert`, { WFInput: b.whole(s.value), WFImageFormat: (s.to ?? "jpeg").toUpperCase() }, "Converted Image", "photo", { many: b.sourceOf(s.value)?.many ?? false }),
   },
   combine_photos: {
-    group: "Photos", needs: ["value"], may: ["to"], one: { to: ["side_by_side", "stacked"] }, gives: "photo",
-    say: (s, w) => `Combine ${w.v(s.value)} into one picture, ${s.to === "stacked" ? "one below the other" : "side by side"}${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}image.combine`, { WFInput: b.whole(s.value), WFImageCombineMode: s.to === "stacked" ? "Vertically" : "Horizontally" }, "Combined Image", "photo"),
+    group: "Photos", needs: ["value"], may: ["to"], one: { to: ["side_by_side", "stacked", "grid"] }, gives: "photo",
+    say: (s, w) => `Combine ${w.v(s.value)} into one picture, ${{ stacked: "one below the other", grid: "in a grid" }[s.to ?? ""] ?? "side by side"}${w.keep(s)}`,
+    make: (s, b) => b.out(s, `${A}image.combine`, { WFInput: b.whole(s.value), WFImageCombineMode: { stacked: "Vertically", grid: "In a Grid" }[s.to ?? ""] ?? "Horizontally" }, "Combined Image", "photo"),
   },
   remove_background: {
     group: "Photos", needs: ["value"], gives: "photo",

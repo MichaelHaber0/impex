@@ -180,7 +180,7 @@ export function receivedShortcut(bytes: Buffer, name: string, kept: () => readon
 
 /** While one is planned: it stands here and not in the tool's description, which the free providers' side of the line cuts to a sentence. */
 export const HOW_TO_PLAN = " The user wants an iPhone shortcut made or changed: plan it and call make_shortcut. What it will do later on their phone is not for you to do now: no reminder, text, search or file of your own for it. "
-  + `If they have not said what it should do, ask that in one sentence. How a plan is written:\n${BRIEF.description}\n${DONE_RIGHT}`;
+  + `If they have not said what it should do, ask that in one sentence. Ask nothing else: whom a message goes to, a number or an address is asked by their phone, once, while they add it. How a plan is written:\n${BRIEF.description}\n${DONE_RIGHT}`;
 export const aboutShortcutsHint = (connected: boolean): string => " This is about iPhone shortcuts (Apple's Shortcuts app). You can make one that they add with one tap (make_shortcut) and explain one they share (read_shortcut, with its icloud.com/shortcuts link or the name of the file). "
   + "To explain one: in one or two sentences what they get and how to start it, then what they should know before adding it (what it sends and where, what it deletes or runs). "
   + "A good name is 2 to 4 words that say what it does; a good description is one sentence with what the person gets."
