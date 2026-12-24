@@ -81,12 +81,14 @@ test("looking costs a slow hash only where length, spaces, digit and the four bi
 
 test("a huge paste is looked through within a fixed budget, and the word at its start or end is found", () => {
   const filler = Array.from({ length: 9_000 }, (_, i) => `code${100_000 + ((i * 7919) % 9973)}`).join(" "); // each has the word's shape
-  for (const text of [`Blue7Canoe! ${filler}`, `${filler} Blue7Canoe!`]) {
+  // The start comes first, then the end: with the word at the end, the first piece of code costs a slow hash too when its four
+  // bits happen to fit (one salt in sixteen).
+  for (const [text, most] of [[`Blue7Canoe! ${filler}`, 1], [`${filler} Blue7Canoe!`, 2]] as const) {
     const f = createFinder();
     const got = f.takeOut(text, word);
     assert.equal(got.said, true);
     assert.equal(got.text.length, filler.length);
-    assert.equal(f.slowHashes(), 1);
+    assert.ok(f.slowHashes() >= 1 && f.slowHashes() <= most, `${f.slowHashes()} slow hashes, at most ${most}`);
   }
   const f = createFinder();
   assert.equal(f.takeOut(filler, word).text, filler);
