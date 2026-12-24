@@ -43,6 +43,31 @@ test("E-1598: round takes the number of places, as models write it", () => {
   for (const bad of ["round(1, 2, 3)", "round(1.5, 0.5)", "round(1.5, 400)"]) assert.throws(() => evaluate(bad), Error, bad);
 });
 
+test("E-1882: a date in a calculation is a date, as models write it: the days between two, or the day so many days on", async () => {
+  const run = (expression: string) => calculate.run({ expression }, ctx()) as Promise<string>;
+  const cases: [string, RegExp][] = [
+    ["2027-01-12 - 2026-12-24", /= 19 days \(2 weeks and 5 days\)$/],
+    ["2027-11-09 - 2025-05-02", /= 921 days \(131 weeks and 4 days; 2 years, 6 months and 7 days\)$/],
+    ["date(2027, 11, 9) - date(2025, 5, 2)", /= 921 days/], ['date("2027-11-09") - date("2025-05-02")', /= 921 days/], ["abs(date(2025,5,2) - date(2027,11,9))", /= 921 days/],
+    ["2026-12-20 - 2026-12-24", /= -4 days$/], ["2026-12-25 - 2026-12-24", /= 1 day$/], ["2026-12-24 to 2027-01-12", /= 19 days/], ["days between Dec 24, 2026 and January 12 2027", /= 19 days/],
+    ["(2027-11-09 - 2025-05-02) / 7", /= 131\.571428571$/], ["(2027-11-09 - 2025-05-02) / 365.25", /= 2\.52156057495$/],
+    ["2026-12-24 + 45", /= Sunday, February 7, 2027 \(2027-02-07\)$/], ["date(2026-12-24, +45)", /= Sunday, February 7, 2027/], ["2026-12-24 + 45 days", /= Sunday, February 7, 2027/], ["2026-12-24 + 6 weeks", /= Thursday, February 4, 2027/],
+    ["2026-12-24 - 90 days", /= Friday, September 25, 2026/], ["2027-01-31 + 1 month", /= Sunday, February 28, 2027/], ["2024-02-29 + 1 year", /= Friday, February 28, 2025/], ["2026-12-24T00:02:48.223Z + 1", /= Friday, December 25, 2026/],
+    ["date(2027-03-03)", /= Wednesday, March 3, 2027/], ["March 3, 2027", /= Wednesday, March 3, 2027/], ["3rd of march 2027", /= Wednesday, March 3, 2027/],
+    ["date_diff('2027-01-12', '2026-12-24')", /= 19 days/], ["datetime.date(2026, 12, 24) + timedelta(days=45)", /= Sunday, February 7, 2027/], ["(2027-01-12 − 2026-12-24).days", /= 19 days/], ["months between 2025-05-02 and 2027-11-09", /2 years, 6 months and 7 days/],
+    // With a time on every date it is counted to the minute, else by whole days.
+    ["2026-12-24T22:30 - 2026-12-24T07:00", /= 15 hours and 30 minutes \(15\.5 hours\)$/], ["2026-12-26 07:00 - 2026-12-24 22:00", /= 1 day and 9 hours \(33 hours\)$/], ["(2027-01-12T15:00 - 2026-12-24T00:00) * 24", /= 471$/], ["2027-01-12 - 2026-12-24T20:02:48.223Z", /= 19 days/],
+    // Nothing but such a number, or one written without a space, could be a subtraction as well: both are said.
+    ["2027-03-03", /= Wednesday, March 3, 2027; as a subtraction 2021$/], ["1500-10-20-5", /= Monday, October 15, 1500 \(1500-10-15\); as a subtraction 1465$/],
+  ];
+  for (const [src, want] of cases) assert.match(await run(src), want, src);
+  // Plain arithmetic stays what it was.
+  for (const [src, want] of [["2027 - 11 - 9", 2007], ["2026-1224", 802], ["2000-13-20", 1967], ["2026 - 12-24", 1990], ["100-20-10", 70], ["max(3, 2)", 3], ["7 * 6", 42], ["5 − 3", 2]] as const) assert.equal(evaluate(src), want, src);
+  for (const [src, want] of [["5000-2000-10-20", /= 2970$/], ["2400/12/30", /= 6\.66666666667$/]] as const) assert.match(await run(src), want, src);
+  for (const [bad, why] of [["2026-02-30 + 1", /no such day/], ["2026-12-24 + 2027-01-12", /subtract/], ["2026-12-24 * 2", /subtract/], ["mod(2026-12-24, 7)", /subtract/], ["today + 45", /YYYY-MM-DD/], ["date(2026)", /YYYY-MM-DD/],
+    ["2026-12-24 - today", /YYYY-MM-DD/], ["12/24/2026 - 1/12/2027", /YYYY-MM-DD/], ["Jan 12 - Dec 24", /YYYY-MM-DD/], ["2026-12-24T10:00Z - 2026-12-24T09:00", /same time zone/]] as const) await assert.rejects(async () => run(bad), why, bad);
+});
+
 test("E-1736: a mod b is understood as models write it, and a clock turned back past midnight comes out right", () => {
   // Seen live: "(15 + 14) mod 24", for three in the afternoon in New York as Tokyo time, was refused: Unexpected "mod".
   const cases: [string, number][] = [
