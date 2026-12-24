@@ -758,11 +758,19 @@ export const without = <T extends Talk>(index: Index<T>, skip: (talk: T) => bool
   get(id) { const talk = index.get(id); return talk && !skip(talk) ? talk : undefined; },
 });
 
-/** How many earlier exchanges to show for a message at most. `small`: for a model with a small window. */
+/** How many earlier exchanges to show for a message at most. */
 export const mostOf = (ask: Ask): number => (ask.all ? 8 : ask.past || ask.mine || ask.days ? 6 : 4);
 
 /** How many a search for a day or another time gives at most: with less there would be no telling what else was said then. */
 export const WHOLE_DAY = 20;
+
+/** The end of a chat that is surely in front of the model, in characters: a free one with a small window gets little more (ADR-0282). */
+const IN_VIEW = 3_000;
+/** From which one on the parts of a chat are surely in front of the model, by their sizes: those from `last` on always. */
+export function inViewFrom(sizes: readonly number[], last = sizes.length - 1): number {
+  let sum = 0;
+  return sizes.findLastIndex((n, i) => (sum += n) > IN_VIEW && i < last) + 1;
+}
 
 /** They ask for what was said or settled, not only "did you see the game". */
 const ASKS_BACK = /\b(?:told?|tell|sa(?:y|id)|mention(?:ed)?|talk(?:ed)?|discuss(?:ed)?|spoke|remember|recall|remind|decid(?:e|ed)|agreed?|pick(?:ed)?|chose|plan(?:ned)?|promised?|recommend(?:ed)?|suggest(?:ed)?|last time|again)\b/i;

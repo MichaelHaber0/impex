@@ -463,18 +463,35 @@ test("E-1689: in a turn: the earlier talk stands right before the message it bel
   assert.equal(texts.filter((x) => /the rice was cold/.test(x)).length, 1);
 });
 
-test("E-1689: in a turn: a chat with long answers costs a small model old talk, never what the person asked for once", async (t) => {
-  const s = line(t);
-  s.tenant.remember({ layer: "preference", text: "Always answer in British English", source: "user" }, NOW - 30 * DAY);
-  for (let i = 0; i < 6; i++) s.past(`write a page about river number ${i}`, "The river runs past the old mill. ".repeat(90), HOUR - i * MIN);
-  await s.say("one more about the sea");
+/** What a model on Groq is sent of a request: its window holds 17,000 characters. */
+async function atGroq(request: AdapterRequest): Promise<string[]> {
   let body = "";
   const groq = modelTransports({ IMPEX_BROKER_GROQ_API_KEY: "k" }, (async (_url: unknown, init?: RequestInit) => {
     body = String(init!.body);
     return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
   }) as typeof fetch).get("groq")!;
-  await groq.complete(s.asked.at(-1)!);
-  const got = (JSON.parse(body) as { messages: { content: string }[] }).messages.map((m) => m.content);
+  await groq.complete(request);
+  return (JSON.parse(body) as { messages: { content: string }[] }).messages.map((m) => m.content);
+}
+
+test("in a turn: what a small model no longer sees of a long chat comes up like any other earlier talk, and nothing twice while the chat is short", async (t) => {
+  const s = line(t);
+  s.past("my essay for mr ruiz is due friday", "Got it.", HOUR);
+  await s.say("when is my essay due");
+  assert.doesNotMatch(s.context(), /mr ruiz/, "it stands right there");
+  for (let i = 0; i < 4; i++) s.past(`write a page about river number ${i}`, "The river runs past the old mill. ".repeat(90), HOUR - (i + 1) * MIN);
+  await s.say("when is my essay due");
+  const got = await atGroq(s.asked.at(-1)!);
+  assert.ok(!got.includes("my essay for mr ruiz is due friday"), "the start of the chat does not fit this model");
+  assert.match(got.at(-3)!, /^Saved context[\s\S]*\[earlier\][^\n]*my essay for mr ruiz is due friday/);
+});
+
+test("E-1689: in a turn: a chat with long answers costs a small model old talk, never what the person asked for once", async (t) => {
+  const s = line(t);
+  s.tenant.remember({ layer: "preference", text: "Always answer in British English", source: "user" }, NOW - 30 * DAY);
+  for (let i = 0; i < 6; i++) s.past(`write a page about river number ${i}`, "The river runs past the old mill. ".repeat(90), HOUR - i * MIN);
+  await s.say("one more about the sea");
+  const got = await atGroq(s.asked.at(-1)!);
   assert.ok(!got.some((x) => /river number 0/.test(x)), "the whole chat does not fit this model");
   assert.ok(got.some((x) => /river number 5/.test(x)));
   assert.ok(got.some((x) => /^Saved context[\s\S]*British English/.test(x)), "the notes are still there");
