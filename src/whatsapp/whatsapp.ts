@@ -4,6 +4,7 @@
 // - Only allowlisted sender numbers (wa_id) for our own phone number id are served; strangers are logged and ignored.
 // - Conversation handling (sessions, queue, /new, yes/no approvals) is shared with Telegram (src/chat/hub.ts).
 // - The historical transport requires explicit injection and has no live default.
+import { readStart } from "../shared/read-start.ts";
 import http from "node:http";
 import path from "node:path";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -45,8 +46,8 @@ export function createWhatsAppApi(o: { token: string; phoneNumberId: string; ver
       return { data: Buffer.from(await res.arrayBuffer()), mime: info.mime_type ?? "application/octet-stream" };
     },
     async sendFile(to, file, caption) {
-      const fsm = await import("node:fs");
-      const data = fsm.readFileSync(file);
+      const { data, more } = readStart(file, 100 * 1024 * 1024); // WhatsApp's own limit for a document
+      if (more) throw new Error("That file is larger than 100 MB.");
       const image = /\.(png|jpe?g)$/i.test(file) && data.length < 5 * 1024 * 1024;
       const mime = image ? (/\.png$/i.test(file) ? "image/png" : "image/jpeg") : "application/octet-stream";
       const form = new FormData();

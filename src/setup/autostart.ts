@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { desktopCommand } from "../desktop/launch.ts";
-import { powershell, psQuote } from "../tools/builtin/pc.ts";
+import { type PcExec, powershell, psQuote } from "../tools/builtin/pc.ts";
 import type { Where } from "./data-folder.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -48,12 +48,15 @@ export function shortcutScript(s: Shortcut): string {
 
 export type RunShell = (script: string) => Promise<string>;
 
-/** Runs a PowerShell script on this machine (Windows). */
-export const runShell: RunShell = async (script) => {
-  const r = await powershell(script, { signal: new AbortController().signal, timeoutMs: 30_000 });
+/** Two minutes, only so that nothing waits for ever: the first PowerShell on a busy machine can need more than 30 s before it does anything (E-1768). */
+export const shellOn = (exec: PcExec): RunShell => async (script) => {
+  const r = await exec(script, { signal: new AbortController().signal, timeoutMs: 120_000 });
   if (r.code !== 0) throw new Error(r.stderr.trim() || `PowerShell exit code ${r.code}`);
   return r.stdout.trim();
 };
+
+/** Runs a PowerShell script on this machine (Windows). */
+export const runShell: RunShell = shellOn(powershell);
 
 export interface AutostartWhere extends Where {
   exists?: (p: string) => boolean;

@@ -69,6 +69,38 @@ test("E-11: list_dir, read_code and data_table do not reach data/ through a swap
   await assert.rejects(() => tool(dataTools({ workspace: w.base }), "data_table").run({ file: path.join(w.work, "model-keys.json") }, ctx), /off limits/);
 });
 
+test("E-1964: find_files, started above the private folders or behind a swapped link, does not look into them", { skip: !linux }, async () => {
+  const w = world();
+  fs.writeFileSync(path.join(w.folders.dataDir, "memory.json"), '{"note":"a private line"}');
+  fs.writeFileSync(path.join(w.folders.home, "diary.txt"), "a private line");
+  fs.writeFileSync(path.join(w.work, "mine.txt"), "not a private line");
+  const find = async (input: { folder: string; contains?: string; name?: string }) => {
+    assert.equal(hiddenInput(input, w.folders, "read_only"), undefined, "the path check lets the folder through");
+    return String(await tool(pc(w.base), "find_files").run(input, ctx));
+  };
+  for (const input of [{ folder: w.base, contains: "a private line" }, { folder: w.folders.root, contains: "a private line" }, { folder: w.base, name: "*" }]) {
+    assert.doesNotMatch(await find(input), /memory\.json|diary\.txt/, JSON.stringify(input).replace(w.base, ""));
+  }
+  assert.match(await find({ folder: w.base, contains: "a private line" }), /mine\.txt/, "the rest is still searched");
+  w.checkThenSwap({ folder: w.work }, "read_only");
+  assert.doesNotMatch(String(await tool(pc(w.base), "find_files").run({ folder: w.work, contains: "a private line" }, ctx)), /memory\.json/);
+});
+
+test("E-1964: find_files opens nothing behind a link that was put there after it had listed the folder", { skip: !linux }, async (t) => {
+  const w = world();
+  fs.writeFileSync(path.join(w.folders.dataDir, "notes.txt"), "a private line");
+  const mine = path.join(w.work, "notes.txt");
+  fs.writeFileSync(mine, "my own line");
+  const real = fs.statSync;
+  let swapped = false;
+  t.mock.method(fs, "statSync", ((...a: Parameters<typeof fs.statSync>) => {
+    if (!swapped && a[0] === mine) { swapped = true; w.checkThenSwap({ folder: w.work }, "read_only"); }
+    return real(...a);
+  }) as typeof fs.statSync);
+  assert.doesNotMatch(String(await tool(pc(w.base), "find_files").run({ folder: w.work, contains: "line" }, ctx)), /private/);
+  assert.ok(swapped, "the folder was swapped while the search ran");
+});
+
 test("E-11: with the check on, ordinary files still read and write; a link to an allowed place is fine", { skip: !linux }, async () => {
   const w = world();
   const file = path.join(w.work, "plan.md");
