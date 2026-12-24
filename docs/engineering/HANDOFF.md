@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-23: long goals finish on free models (Claude Code, branch claude/project-thread-gamt8u, PR 200; ADR-0363..0365, 0390, 0391; E-1420..E-1439, E-1560..E-1579, E-1700..E-1709, E-1755..E-1764, E-1790..E-1795)
+- Changed: `src/goals/` (record, final check in a copy with a second look, waits, hand-over), `src/models/router.ts`, `providers/fit.ts`, `src/brain/{agent,quotes,project-in-use}.ts`,
+  `src/workspace/` (sandbox doors, kills, paths, browser), `src/approval/unattended.ts`, `scripts/live-goal.ts`. No new dependency or setting; `Goal.offMs` is optional.
+- Live (cloud container, keyless free models, $0): three goals, two of them for hours across SIGKILL, clean restarts, power cuts and model limits: `docs/evals/live-goals-2026-12-22.md`,
+  which also says what was only scripted. Every row in `ISSUES.md` names its test, which failed before the fix.
+- Not verified: the owner's PC, Windows with a live model, his keys; a goal that sleeps through a limit of every model; a rate.
+- Open: after the deploy `npm run live:verify -- --only live-goal --limit-min 120` on the PC. Next free here: E-1796, ADR 0392.
+
 ## 2026-12-23: everyday jobs on free models, measured, fixed, measured again (Claude Code, branch claude/project-thread-5vph5f, PR 204; ADR-0369..0371, E-1460..E-1479, E-1590..E-1609, E-1730..E-1739, E-1770..E-1779, E-1870..E-1876)
 - Measured: `npm run eval:everyday:live` in a cloud container without any key, three times the same 20 jobs, of which 18 can be tested there: 14 passed on main 5889026, 11 on 31fa29b9, 13 on d5567291. Then 14 questions written before they were run: 11 on 43d7fdd2 (12 really done); six more, four of them about a part of a long page: 6 on 2013b458; four with every search engine refusing: 4 on 164afae5. Reports: `docs/evals/everyday-*2026-12-2*.md`. **No better rate is shown**: the free models' speed that hour moves a run by about three jobs. What is shown is why jobs failed, and that those causes are gone.
 - Changed, search and pages: `web-search.ts`, `world.ts`, `public/web.ts`, `html.ts`, `fetch-url.ts` (`find`), `shared/passages.ts`, `research/`. Plans and "done": `plan.ts`, `completion.ts`, `evidence.ts`, `code-modes.ts`, `verifier.ts`, `agent.ts`. Models: `router.ts`, `openai-compat.ts` (answers in pieces, Kilo only), `free-providers.ts`, `scout.ts`, `probe.ts`, `tool-args.ts`. Private data: `private-routes.ts`, `registry.ts`, `contacts.ts`, `email/tools.ts`. Files and tables: `data.ts`, `docs.ts`, `artifacts.ts`, `chat/hub.ts`, `playbooks/gate.ts`, `deliverables.ts`. Dates, weather, sums: `datetime.ts`, `weather.ts`, `shared/units.ts`, `calculate.ts`. **The clock (E-1737)**: `config/env-file.ts` puts every IMPEX program on the owner's time.

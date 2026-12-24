@@ -46,10 +46,10 @@ function sameTarget(a: StepRecord, b: StepRecord): boolean {
 }
 // Tools that do the same kind of change, so one may correct another: a write_code that failed because the file
 // existed is settled by an edit_code of the same file; a document create_artifact could not make is settled by the
-// same document made with workspace_make (E-96).
+// same document made with workspace_make (E-96); a workspace_edit that found no match by the file written whole (E-1422).
 const FAMILY: Record<string, string> = {
   write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change",
-  create_artifact: "document", workspace_make: "document", workspace_write: "document", write_document: "document",
+  create_artifact: "document", workspace_make: "document", workspace_write: "document", workspace_edit: "document", write_document: "document",
 };
 const familyOf = (tool: string) => FAMILY[tool] ?? tool;
 
@@ -143,7 +143,8 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     if (!unknown) {
       const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
       if (later.some((x) => sameKind(x) && sameTarget(x, s))) return;
-      if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
+      // An edit was meant for the file it names: only the same tool may put it right somewhere else (E-1422).
+      if (s.rejected && !s.denied && later.some((x) => sameKind(x) && (s.tool !== "workspace_edit" || x.tool === s.tool) && identityMatches(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
     // or a decline (a replan must not route around a permission).

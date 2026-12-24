@@ -1,5 +1,6 @@
 // Composition root: the only module that knows about concrete providers.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +26,7 @@ import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, 
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail, type Contact } from "./memory/contacts.ts";
+import { savedForm } from "./memory/saved-form.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { deriveRecoveries } from "./memory/corrections.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
@@ -39,7 +41,7 @@ import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./schedu
 import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshTransport, type ScheduleService } from "./scheduler/remote.ts";
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
-import { writeSessionArchive } from "./sessionlog/archive.ts";
+import { readSessionArchive, sessionArchiveDir, writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { whatFor } from "./shared/approval.ts";
@@ -59,7 +61,7 @@ import { syncTarget } from "./cli/sync.ts";
 import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
-import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
+import { createLogger, redactCode, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
@@ -117,7 +119,7 @@ import { WorkspaceBrowsers } from "./workspace/browser.ts";
 import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
 import { CapabilityRegistry } from "./workspace/capabilities.ts";
 import { ContainerBackend, NodePermissionBackend } from "./workspace/sandbox.ts";
-import { WorkspaceStore } from "./workspace/store.ts";
+import { type TenantWorkspaces, WorkspaceStore } from "./workspace/store.ts";
 import { WORKSPACE_DESCRIPTION, WORKSPACE_GROUP, workspaceTools } from "./workspace/tools.ts";
 import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
@@ -215,6 +217,10 @@ export interface App {
   schedules: ScheduleService;
   /** Long-running background goals (data/goals.json). */
   goals: GoalStore;
+  /** The owner's project workspaces: a goal looks up what its sessions made there (ADR-0363). */
+  workspaces: TenantWorkspaces;
+  /** Where files handed to him are also copied, so a chat channel can attach them (ADR-0093). */
+  workspaceOutputs: string;
   /** Michael's emergency stop (ADR-0200): while on, nothing that changes anything runs. */
   halt: Halt;
   /** Daily prompted workflows (data/workflows.json). */
@@ -814,8 +820,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
     if (notifier.canAsk()) return notifier.ask(req, context);
     // No phone channel can ask: the question waits in the chat window, and a notification says so.
-    void notifier.deliver(`${whatFor(req)} This is for ${context}. Open the IMPEX window to answer.`, { title: "IMPEX needs your yes or no" });
-    return approvals.ask("background", req, { context });
+    // Every question is news, also when it reads like the one before it (E-1700).
+    void notifier.deliver(`${whatFor(req)} This is for ${context}. Open the IMPEX window to answer.`, { title: "IMPEX needs your yes or no", category: "approval", key: `approval:${randomUUID()}` });
+    return approvals.ask("background", req, { context, ...(req.signal ? { signal: req.signal } : {}) });
   };
   // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
   const pcControl = process.env.IMPEX_PC_TOKEN?.trim()
@@ -1112,11 +1119,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
   // tools), runs in the Node permission sandbox, delivered files also copied to workspace/outputs for the chat channels.
   const workspaceStore = new WorkspaceStore({ root: path.join(config.dataDir, "workspaces"), now });
+  const workspaceOutputs = overrides.workspaceOutputs ?? path.resolve("workspace", "outputs");
   try { workspaceStore.expireAll(); } catch (e) { stderr?.write(`workspace expiry failed: ${(e as Error).message}\n`); }
   const workspaceCapabilities = new CapabilityRegistry();
   const workspace = workspaceTools({
     store: workspaceStore, tenant: "owner", dataDir: config.dataDir, registry: workspaceCapabilities,
-    backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
+    backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: workspaceOutputs,
   });
   // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when
   // set, else to the egress proxy this process itself must use, as on the server).
@@ -1130,14 +1138,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(upstreamProxy ? { upstreamProxy } : {}),
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
+  void workspaceBrowsers.closeLeftovers(path.join(config.dataDir, "workspaces", "owner"));
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
-  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"), now: () => new Date(now()) });
+  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: workspaceOutputs, now: () => new Date(now()) });
   // Business analyses that only read files in a workspace and write a report (ADR-0270): nothing is sent, paid or changed outside.
   const bizops = bizopsTools({ store: workspaceStore, tenant: "owner", now: () => new Date(now()) });
   // Watched products (ADR-0273): a health cycle, a repair goal under his standing permission, his own re-check, one message.
   const maintenance = createMaintenance({
     dataDir: config.dataDir, tenant: "owner",
-    roots: [path.join(config.dataDir, "workspaces", "owner"), overrides.workspaceOutputs ?? path.resolve("workspace", "outputs")],
+    roots: [path.join(config.dataDir, "workspaces", "owner"), workspaceOutputs],
     workspaceRoot: path.join(config.dataDir, "workspaces", "owner"),
     goals: {
       create: (g) => goals.add({ title: g.title, objective: g.objective, ...(g.ask ? { ask: g.ask } : {}), maxRounds: g.maxRounds }),
@@ -1578,9 +1587,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     onCompact: (id, replaced) => {
       // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
       // Redacted by pattern even with no secrets list (E-457).
-      writeSessionArchive(path.join(config.dataDir, "sessions", "archive"), id, now(), replaced, (t) => logger.redact(t));
+      writeSessionArchive(sessionArchiveDir(config.dataDir), id, now(), replaced, (t) => logger.redact(t));
     },
-    onSessionUpdated: (s) => sessions.save(redactValue(s, (t) => logger.redact(t))),
+    beforeSummary: (id) => readSessionArchive(sessionArchiveDir(config.dataDir), id),
+    onSessionUpdated: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))),
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
@@ -1740,7 +1750,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
 
   const app: App = {
-    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
+    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),

@@ -5,6 +5,9 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import type { Plan } from "../brain/plan.ts";
+import type { Refuted } from "./acceptance.ts";
+import type { Deed } from "./record.ts";
 
 export const GOAL_STATUSES = ["active", "blocked", "done", "failed", "cancelled"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
@@ -46,6 +49,8 @@ export interface Goal {
   /** ADR-0222: when the person was last sent a "still working" text for this goal. */
   pingedAt?: string;
   maxHours?: number;
+  /** Of these, the time IMPEX was off or its computer asleep: not counted (E-1792). */
+  offMs?: number;
   /** ADR-0182: when the current run of passing faults (an outage, free models at their limit) began; cleared by progress. */
   faultSince?: string;
   /**
@@ -59,14 +64,44 @@ export interface Goal {
   interrupted?: number;
   /** Text and Markdown files this goal's sessions wrote (as named): the acceptance gate reads their checklists before it accepts "done". */
   docs?: string[];
-  /** Independent audits of its "done" so far (at most MAX_AUDITS block it). */
+  /** The specification files it was given, seen when a session started and never one it wrote itself (acceptance.ts `briefFiles`, E-1435). */
+  specs?: string[];
+  /** Independent audits of its "done" so far. */
   audits?: number;
-  /** What the last audit refuted. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
-  unproven?: string[];
+  /** How many of them in a row refuted no fewer claims than the one before: at most MAX_AUDITS block it (E-1578). */
+  disputes?: number;
+  /** What the last audit refuted, and what it found. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
+  unproven?: Refuted[];
+  /** The checklist items an audit has confirmed (acceptance.ts `confirmedAfter`): the next one settles the others (E-1569). */
+  confirmed?: string[];
+  /** Audits in a row that could not run to their end (no model was free, out of time): they say nothing about the work (E-1439). */
+  auditMisses?: number;
+  /**
+   * "Done" was said and IMPEX's own checks passed: only the independent audit is still to come. A stop or a model limit goes on
+   * with that, not with another work session; `audit` is the audit's own conversation, so it is not begun again either (E-1562).
+   * `copies`: the workspaces it works in, each a copy of the project that names it here (E-1564).
+   */
+  claim?: { report: string; audit?: string; copies?: Record<string, string> };
   /** E-374 (ADR-0285): the goal wrote program source; "exercised" once a test or a foreground run showed it working since. */
   program?: "unexercised" | "exercised";
   /** Times its "done" was refused because the program was never exercised (MAX_PROGRAM_REFUSALS, then blocked). */
   programRefusals?: number;
+  /** What he wrote himself when he resumed it, never a model's account of it: part of the request from then on (E-1432). */
+  answers?: string[];
+  /** ADR-0363: the goal's own record over all its sessions, from tool results (record.ts): what was changed, and the pages opened. */
+  did?: Deed[];
+  read?: string[];
+  /**
+   * A session of it read outside text: its notes may repeat what a page said, so every later session starts with the same limits
+   * (E-1701). Or it was started after outside text was read: then `ask` is what Michael wrote himself (E-1696, ADR-0377).
+   */
+  outside?: boolean;
+  /** The request's own numbered requirements and where each stands, carried from session to session (E-1425). */
+  plan?: Plan;
+  /** Sessions in a row whose "done" or report IMPEX refused while nothing changed (MAX_REFUSALS, then blocked). */
+  refusals?: number;
+  /** Times in a row that every model was resting when a session wanted one: the next look comes later each time (E-1433). */
+  modelWaits?: number;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */
@@ -88,8 +123,8 @@ export interface GoalStore {
   /** Active goals whose next session is due, oldest first. */
   due(): Goal[];
   update(id: string, patch: Partial<Omit<Goal, "id" | "createdAt">>): Goal | undefined;
-  /** Make a blocked, failed or cancelled goal active again with a fresh allowance of sessions. */
-  resume(id: string, notes?: string): Goal | undefined;
+  /** Make a blocked, failed or cancelled goal active again with a fresh allowance of sessions; `said`: his own message that resumed it. */
+  resume(id: string, notes?: string, said?: string): Goal | undefined;
   remove(id: string): boolean;
   /**
    * Once, when the goal worker starts and before any session runs: every goal still marked as running was cut off
@@ -97,6 +132,8 @@ export interface GoalStore {
    * happening), or stopped after MAX_INTERRUPTED in a row. Returns the goals it changed.
    */
   recoverRunning(): Goal[];
+  /** A sign of life, about once a minute while goals are worked on. A long gap since the last one, a restart included, is time a goal did not have (E-1792). */
+  beat(): void;
   /** Told when this goal is changed (event-driven: a running session stops at once when its goal is cancelled or paused). Returns the unsubscribe. */
   watch(id: string, fn: (g: Goal) => void): () => void;
   /** Told when any goal is added or changed (the proactive engine re-arms its deadline timer from this: no polling). Returns the unsubscribe. */
@@ -108,6 +145,8 @@ export interface GoalStore {
 }
 
 const KEEP_FINISHED = 30;
+/** Without a sign of life for so long, IMPEX was off or its computer asleep. */
+const OFF_MS = 5 * 60_000;
 
 export function createGoalStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): GoalStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -115,7 +154,10 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
   const backup = `${file}.bak`;
   const read = (f: string): Goal[] => {
     const data = JSON.parse(fs.readFileSync(f, "utf8")) as { goals?: Goal[] };
-    return Array.isArray(data.goals) ? data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string") : [];
+    const goals = Array.isArray(data.goals) ? data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string") : [];
+    // Up to 2026-12-22 a refuted item was kept without what was found.
+    for (const g of goals) if (g.unproven) g.unproven = (g.unproven as Array<Refuted | string>).map((r) => (typeof r === "string" ? { item: r, found: "" } : r));
+    return goals;
   };
   try {
     goals = read(file);
@@ -130,6 +172,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       warn?.(`goals.json could not be read (${e instanceof Error ? e.message : String(e)})${e instanceof SyntaxError ? `; it was moved to ${aside}` : ""}${restored ? `; ${goals.length} goal(s) were restored from the last good copy` : ""}.`);
     }
   }
+  // The file itself keeps the time of the last sign of life: every save and every beat sets it.
+  let alive = (() => { try { return Math.min(fs.statSync(file).mtimeMs, now()); } catch { return now(); } })();
   const stamp = () => new Date(now()).toISOString();
   const watchers = new Map<string, Set<(g: Goal) => void>>();
   const everyone = new Set<(g: Goal) => void>();
@@ -179,7 +223,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       tell(goal);
       return goal;
     },
-    resume(id, notes) {
+    resume(id, notes, said) {
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
       // Resuming one the person only paused keeps its allowance (rounds, hours): pause and resume is not a way to a fresh one.
@@ -188,7 +232,12 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.running;
       delete goal.faultSince;
       delete goal.paused;
-      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}) });
+      // A fresh allowance is one of checks too: a goal that ended because they were used up would end the same way at once, whatever
+      // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it; what one confirmed is looked at again.
+      if (!wasPausedOnly) for (const used of ["audits", "disputes", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
+      // Something new from him is work again, also when only the last check was still to come (E-1562).
+      if (goal.claim && (!wasPausedOnly || said?.trim())) { delete goal.claim; delete goal.cutOff; }
+      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp(), offMs: undefined }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });
       goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();
       tell(goal);
@@ -228,6 +277,14 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       if (goals.length === before) return false;
       persist();
       return true;
+    },
+    beat() {
+      const t = now(), gap = t - alive;
+      alive = t;
+      const working = goals.filter((g) => g.status === "active");
+      if (gap > OFF_MS) for (const g of working) g.offMs = (g.offMs ?? 0) + gap;
+      if (gap > OFF_MS && working.length) persist();
+      if (working.length) try { fs.utimesSync(file, t / 1000, t / 1000); } catch { /* the next save sets it */ }
     },
     recoverRunning() {
       const changed: Goal[] = [];

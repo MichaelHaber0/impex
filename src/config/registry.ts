@@ -372,6 +372,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_PET_PARENT", section: "internal", where: "internal", type: "number", values: "a process id", about: "The desktop pet's parent process, so it closes with IMPEX." },
   { name: "IMPEX_PET_PIPE", section: "internal", where: "internal", type: "path", values: "a pipe path", about: "The pipe the desktop pet talks to IMPEX through." },
   { name: "IMPEX_RELAUNCH", section: "internal", where: "internal", type: "text", values: "JSON", about: "The restart job the relaunch helper carries out." },
+  { name: "IMPEX_SANDBOX_PARENT", section: "internal", where: "internal", type: "number", values: "process number", about: "The IMPEX that watches a sandboxed run; the run ends when that is gone." },
   { name: "IMPEX_SANDBOX_RSS_MB", section: "internal", where: "internal", type: "number", values: "megabytes", about: "The memory limit a sandboxed run's preload enforces." },
   { name: "IMPEX_SEAL_IN", section: "internal", where: "internal", type: "text", values: "base64", about: "The input of the Windows sealer's child process." },
   { name: "IMPEX_NO_WINDOW", section: "internal", where: "internal", type: "switch", values: "1", about: "1: start without opening the window; the desktop app and the self-check set it." },

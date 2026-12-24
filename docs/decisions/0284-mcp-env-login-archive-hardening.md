@@ -1,7 +1,8 @@
 # ADR-0284: MCP schemas, child environments, sign-in and session archives
 
 Status: accepted (2026-12-16). Closes E-442, E-443, E-447, E-449, E-457 (audit of 2026-12-13, ADR-0195, reported by an
-Explore agent and never reproduced). Plan item 5 of `next-work-2026-12-16`.
+Explore agent and never reproduced). Plan item 5 of `next-work-2026-12-16`. E-457 is narrowed by ADR-0365: the text of a
+project's own files keeps lines that only look like a named value.
 
 ## Context
 Each finding was reproduced first: `test/unit/hardening-e442-e457.test.ts`, 11 tests, all failing on `main` febbc70.

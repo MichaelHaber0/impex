@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal, GoalStore } from "./store.ts";
-import { nearlySame } from "../brain/initiative.ts";
+import { currentTaskOrigin, nearlySame } from "../brain/initiative.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 
 export const GOALS_GROUP = "goals";
@@ -141,8 +141,11 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       const g = store.get(id);
       if (!g) throw new Error(`No goal with id ${id}.`);
       if (g.status === "active" && !g.paused) return `Goal [${id}] is already running.`;
-      if (g.status === "active" && g.paused) { store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined); return `Resumed goal [${id}] "${g.title}" from where it was paused.`; }
-      store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined);
+      const wasPaused = g.status === "active";
+      // `answer` is the model's account of what he said, so it is a note; the message he typed is his word (E-1432).
+      const origin = currentTaskOrigin();
+      store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined, origin && !origin.unattended ? origin.said[0] : undefined);
+      if (wasPaused) return `Resumed goal [${id}] "${g.title}" from where it was paused.`;
       return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions and a fresh time allowance.`;
     },
   };

@@ -2,15 +2,14 @@
 // and a workspace id of another tenant is simply not found. Writes and sandboxed runs are `contained` (nothing outside
 // the workspace changes), so they never ask; delivering a file to the chat is reversible too. "verified" progress is
 // recorded only by the tools themselves, from evidence (a passing sandboxed run, a validated file).
-import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
-import { storeArtifact } from "../tools/builtin/artifacts.ts";
-import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, MIME, readZip, validateFile } from "./artifacts.ts";
+import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, readZip, validateFile } from "./artifacts.ts";
 import { CapabilityRegistry, explainNoChoice } from "./capabilities.ts";
-import { cleanRelative } from "./paths.ts";
+import { deliverFile } from "./deliver.ts";
+import { cleanRelative, namesFolder } from "./paths.ts";
 import type { RunResult, SandboxBackend } from "./sandbox.ts";
 import { PROGRESS_STATES, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "./store.ts";
 
@@ -31,24 +30,45 @@ const id = z.string().regex(/^w-[a-z0-9]{12}$/).describe("The workspace id from 
 const rel = z.string().min(1).max(400).describe("A path inside the workspace, e.g. site/index.html.");
 const worker = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).optional().describe("Your worker name when several workers share this workspace (from workspace_claim).");
 const tail = (s: string, n: number) => (s.length > n ? `[…${s.length - n} earlier characters]\n${s.slice(-n)}` : s);
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "workspace";
+/**
+ * What a test run came to: the counts and the names of what failed. They lead the answer, because the output that follows
+ * is cut at the front, and with a dozen failures that is where both of them stand (E-1438, live).
+ */
+function testVerdict(stdout: string, folder: string): { evidence: string; line: string } | undefined {
+  const end = stdout.slice(Math.max(0, stdout.lastIndexOf("ℹ tests ")));
+  const n = (what: string) => Number(new RegExp(`ℹ ${what} (\\d+)`).exec(end)?.[1] ?? NaN);
+  const [all, pass, fail] = [n("tests"), n("pass"), n("fail")];
+  if (![all, pass, fail].every(Number.isFinite)) return undefined;
+  const listed = stdout.slice(Math.max(0, stdout.lastIndexOf("✖ failing tests:")));
+  const names = [...new Set([...listed.matchAll(/^\s*✖ (.+?) \(\d[\d.]*ms\)/gm)].map((m) => m[1]!.replace(`${folder}${path.sep}`, "").slice(0, 100)))];
+  const rest = ([["cancelled", "did not finish"], ["skipped", "skipped"]] as const).filter(([k]) => n(k) > 0).map(([k, say]) => `, ${n(k)} ${say}`).join("");
+  const evidence = `${pass}/${all} tests pass, ${fail} fail`;
+  const failed = fail && names.length ? `: ${names.slice(0, 8).join("; ")}${names.length > 8 ? `; and ${names.length - 8} more` : ""}` : "";
+  return { evidence, line: ` ${pass} of ${all} tests pass, ${fail} fail${rest}${failed}.` };
+}
+
+/** What a summary tells of a project's progress: the last three entries of each state, and its last three checkpoints. */
+function told(ws: Workspace) {
+  const p = ws.progress();
+  return { steps: ["planned", "verified", "completed", "blocked", "failed"].map((state) => ({ state, last: p.filter((e) => e.state === state).slice(-3) })), checkpoints: ws.checkpoints().slice(-3), made: p[0] };
+}
+
+/** Something a summary shows was written after outside text (E-1701). A project's title and objective are as old as its first entry. */
+const tellsOutside = (ws: Workspace): boolean => { const t = told(ws); return [t.made, ...t.steps.flatMap((s) => s.last), ...t.checkpoints].some((e) => e?.outside); };
 
 function summary(ws: Workspace): string {
   const m = ws.meta;
-  const p = ws.progress();
-  const last = (state: string) => p.filter((e) => e.state === state).slice(-3).map((e) => `  - ${e.text}${e.evidence ? ` [evidence: ${e.evidence}]` : ""}`);
+  const { steps, checkpoints } = told(ws);
   const files = ws.list();
   const lines = [
     `Workspace ${m.id}: "${m.title}" (${m.status})`,
     `Objective: ${m.objective}`,
     `Files: ${files.length}${files.length ? ` (${files.slice(0, 25).map((f) => f.path).join(", ")}${files.length > 25 ? ", …" : ""})` : ""}`,
   ];
-  for (const s of ["planned", "verified", "completed", "blocked", "failed"]) {
-    const l = last(s);
-    if (l.length) lines.push(`${s[0]!.toUpperCase()}${s.slice(1)}:`, ...l);
+  for (const { state, last } of steps) {
+    if (last.length) lines.push(`${state[0]!.toUpperCase()}${state.slice(1)}:`, ...last.map((e) => `  - ${e.text}${e.evidence ? ` [evidence: ${e.evidence}]` : ""}`));
   }
-  const cps = ws.checkpoints();
-  if (cps.length) lines.push(`Checkpoints: ${cps.slice(-3).map((c) => `${c.id} (${c.label})`).join(", ")}`);
+  if (checkpoints.length) lines.push(`Checkpoints: ${checkpoints.map((c) => `${c.id} (${c.label})`).join(", ")}`);
   return lines.join("\n");
 }
 
@@ -82,7 +102,15 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       title: z.string().max(120).optional().describe("Title for a new workspace."),
       objective: z.string().max(2000).optional().describe("What the new workspace is for."),
     }).strict(),
-    async run(i) {
+    // The notes in a project are IMPEX's own words, also when a page it had just read put them there (E-1701).
+    untrustedOutput: true,
+    untrustedFor: (i) => {
+      if (i.id) { const ws = mine.get(i.id); return ws !== undefined && tellsOutside(ws); }
+      const hits = i.find ? mine.find(i.find) : [];
+      if (hits.length === 1) return tellsOutside(mine.get(hits[0]!.id)!);
+      return (i.find || i.title ? hits : mine.list()).some((m) => mine.get(m.id)?.progress()[0]?.outside);
+    },
+    async run(i, ctx) {
       if (i.id) return summary(get(i.id));
       if (i.find) {
         const hits = mine.find(i.find);
@@ -92,7 +120,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       }
       if (i.title) {
         const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}) });
-        ws.record("planned", i.objective ?? i.title, { by: "model" });
+        ws.record("planned", i.objective ?? i.title, { by: "model", outside: ctx.tainted });
         return `Created workspace ${ws.id}: "${ws.meta.title}". It is empty; write files with workspace_write.`;
       }
       const all = mine.list();
@@ -126,18 +154,19 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const ext = extOf(i.path);
       if (["docx", "xlsx", "pptx", "pdf", "zip", "png", "jpg", "jpeg"].includes(ext)) {
         const v = validateFile(i.path, bytes);
-        return `${cleanRelative(i.path)}: ${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
+        return `${ws.rel(i.path)}: ${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
       }
       const lines = bytes.toString("utf8").split(/\r?\n/);
       const start = i.start_line ?? 1;
-      const end = Math.min(i.end_line ?? start + 199, start + 399, lines.length);
+      if (start > lines.length) return `${ws.rel(i.path)} has ${lines.length} line${lines.length === 1 ? "" : "s"}, all of them before line ${start}. The file is complete.`;
+      const end = Math.min(Math.max(start, i.end_line ?? start + 199), start + 399, lines.length);
       let out = "";
       for (let n = start; n <= end; n++) {
         const row = `${n}| ${lines[n - 1]!.slice(0, 2000)}\n`;
         if (out.length + row.length > 18_000) break;
         out += row;
       }
-      return `${cleanRelative(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length})\n${out}`;
+      return `${ws.rel(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length})\n${out}`;
     },
   };
 
@@ -150,7 +179,9 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, content: z.string().max(1_000_000), worker }).strict(),
     async run(i) {
-      const r = get(i.workspace).write(i.path, i.content, by(i.worker));
+      const ws = get(i.workspace);
+      if (namesFolder(i.path) && !i.content) return `Made the empty folder ${ws.makeFolder(i.path)}/ (workspace_files lists files only). Files go straight in: their folders are made as needed.`;
+      const r = ws.write(i.path, i.content, by(i.worker));
       return `${r.created ? "Created" : "Replaced"} ${r.path} (${r.bytes} bytes).`;
     },
   };
@@ -164,7 +195,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional(), worker }).strict(),
     async run(i) {
       const r = get(i.workspace).edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
-      return `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.`;
+      return r.replaced ? `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.` : `Nothing to change in ${r.path}: the text to replace is not there, and the new text is there already.`;
     },
   };
 
@@ -177,15 +208,16 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel, to: rel.optional(), worker }).strict(),
     async run(i) {
       const ws = get(i.workspace);
-      if (i.to) { ws.move(i.path, i.to, by(i.worker)); return `Moved ${cleanRelative(i.path)} to ${cleanRelative(i.to)}.`; }
+      const from = i.to ? ws.rel(i.path) : cleanRelative(i.path), to = i.to ? ws.move(i.path, i.to, by(i.worker)) : undefined;
+      if (to !== undefined) return to === from ? `${from} is there already: the workspace's id in front of a path means the workspace itself.` : `Moved ${from} to ${to}.`;
       ws.remove(i.path, by(i.worker));
-      return `Deleted ${cleanRelative(i.path)}.`;
+      return `Deleted ${from}.`;
     },
   };
 
-  const run: Tool<{ workspace: string; kind: "node" | "test"; entry?: string | undefined; files?: string[] | undefined; args?: string[] | undefined; stdin?: string | undefined; timeout_s?: number | undefined; memory_mb?: number | undefined }> = {
+  const run: Tool<{ workspace: string; kind: "node" | "test"; cwd?: string | undefined; entry?: string | undefined; files?: string[] | undefined; args?: string[] | undefined; stdin?: string | undefined; timeout_s?: number | undefined; memory_mb?: number | undefined }> = {
     name: "workspace_run",
-    description: "Run a JavaScript or TypeScript file of a workspace (`node`, with `entry`), or its tests (`test`: Node's test runner on *.test.ts/*.test.js, or `files`), in a sandbox: workspace files only, no network, no other programs. Use \"type\": \"module\" in package.json for import syntax in .ts/.js. The result is the real exit code and output; tests that pass are recorded as verified.",
+    description: "Run a JavaScript or TypeScript file of a workspace (`node`, with `entry`), or its tests (`test`: Node's test runner on *.test.ts/*.test.js, or `files`), in a sandbox: workspace files only, no network, no other programs. A program kept in a folder: give the folder as `cwd`, so that the commands of its README run as written. Use \"type\": \"module\" in package.json for import syntax in .ts/.js. The result is the real exit code and output; tests that pass are recorded as verified.",
     risk: "reversible",
     contained: true,
     untrustedOutput: true,
@@ -194,6 +226,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({
       workspace: id,
       kind: z.enum(["node", "test"]),
+      cwd: z.string().max(400).optional(),
       entry: rel.optional(),
       files: z.array(rel).max(50).optional(),
       args: z.array(z.string().max(1000)).max(32).optional(),
@@ -206,11 +239,11 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const choice = registry.choose("execution");
       const backend = choice.chosen ? o.backends.find((b) => b.id === choice.chosen!.id) : undefined;
       if (!backend) return { text: explainNoChoice("execution", choice), failed: true };
-      const what = i.kind === "test" ? `tests ${i.files?.join(", ") || "(all)"}` : `node ${i.entry ?? "?"}`;
+      const what = `${i.kind === "test" ? `tests ${i.files?.join(", ") || "(all)"}` : `node ${i.entry ?? "?"}`}${i.cwd ? ` from the folder ${i.cwd}` : ""}`;
       let r: RunResult;
       try {
         r = await backend.run(ws, {
-          kind: i.kind, ...(i.entry ? { entry: i.entry } : {}), ...(i.files ? { files: i.files } : {}), ...(i.args ? { args: i.args } : {}), ...(i.stdin !== undefined ? { stdin: i.stdin } : {}),
+          kind: i.kind, ...(i.cwd ? { cwd: i.cwd } : {}), ...(i.entry ? { entry: i.entry } : {}), ...(i.files ? { files: i.files } : {}), ...(i.args ? { args: i.args } : {}), ...(i.stdin !== undefined ? { stdin: i.stdin } : {}),
           limits: { ...(i.timeout_s ? { timeoutMs: i.timeout_s * 1000 } : {}), ...(i.memory_mb ? { memoryMb: i.memory_mb } : {}) },
         }, ctx.signal);
       } catch (e) {
@@ -218,13 +251,16 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         throw e;
       }
       const stop = r.stopped ? ` Stopped: ${r.stopped === "disk" ? `the workspace went over its disk quota${r.rolledBack ? " (files put back as before the run)" : ""}` : r.stopped === "memory" ? "memory limit" : r.stopped === "timeout" ? "time limit" : r.stopped === "output" ? "too much output" : "cancelled"}.` : "";
-      const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
-      const counts = i.kind === "test" ? /ℹ tests (\d+)[\s\S]*?ℹ pass (\d+)[\s\S]*?ℹ fail (\d+)/.exec(r.stdout) : null;
-      const evidence = counts ? `${counts[2]}/${counts[1]} tests pass, ${counts[3]} fail (${r.backend})` : `exit ${r.exitCode} (${r.backend})`;
+      const verdict = i.kind === "test" ? testVerdict(r.stdout, ws.filesDir) : undefined;
+      const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${verdict?.line ?? ""}${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
+      // Node's own words name a switch that nobody here can pass, and not the reason: the path is outside the project (E-1561).
+      const outside = /Use --allow-fs-(?:read|write) to manage permissions/.test(`${r.stdout}\n${r.stderr}`)
+        ? "The program asked for a file outside this workspace, which the sandbox never opens; no switch changes that. Give it a path relative to the workspace's own folder, where a program starts without `cwd` (for example data/test.json), not /tmp. os.tmpdir() is inside it too and is emptied after each run." : "";
+      const evidence = `${verdict?.evidence ?? `exit ${r.exitCode}`} (${r.backend})`;
       if (i.kind === "test" && r.ok) ws.record("verified", `Tests pass: ${what}`, { evidence });
       else ws.record(r.ok ? "completed" : "failed", `${what}`, { evidence: `${evidence}${r.stopped ? `, stopped: ${r.stopped}` : ""}` });
       return {
-        text: [head, r.stdout && `stdout:\n${tail(r.stdout, 6000)}`, r.stderr && `stderr:\n${tail(r.stderr, 4000)}`].filter(Boolean).join("\n\n"),
+        text: [head, r.stdout && `stdout:\n${tail(r.stdout, 6000)}`, r.stderr && `stderr:\n${tail(r.stderr, 4000)}`, outside].filter(Boolean).join("\n\n"),
         failed: !r.ok,
       };
     },
@@ -286,7 +322,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, path: rel, to: rel.optional() }).strict(),
     async run(i) {
       const ws = get(i.workspace);
-      const dest = i.to ? cleanRelative(i.to) : cleanRelative(i.path).replace(/\.zip$/i, "");
+      const dest = i.to ? ws.rel(i.to) : ws.rel(i.path).replace(/\.zip$/i, "");
       const entries = readZip(ws.read(i.path), { maxBytes: Math.max(0, ws.quotas.workspaceBytes - ws.usage().bytes) });
       for (const [name] of entries) if (ws.exists(`${dest}/${name}`)) throw new Error(`${dest}/${name} already exists; extract to another folder.`);
       for (const [name, data] of entries) ws.write(`${dest}/${name}`, data);
@@ -308,7 +344,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: z.string({ error: `the workspace the file is in. ${NOT_HERE}` }).pipe(id).describe("The workspace id from workspace_open."), path: rel }).strict(),
     async run(i): Promise<ToolOutput> {
       const ws = get(i.workspace);
-      const clean = /^\s*(?:[/\\~]|[a-z]:)/i.test(i.path) ? "" : cleanRelative(i.path);
+      const clean = /^\s*(?:[/\\~]|[a-z]:)/i.test(i.path) ? "" : ws.rel(i.path);
       if (!clean || !ws.exists(clean)) throw new NotAttempted(`No file ${i.path.trim()} in this workspace. ${NOT_HERE}`);
       const bytes = ws.read(clean);
       const v = validateFile(clean, bytes);
@@ -316,20 +352,10 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         ws.record("failed", `deliver ${clean}`, { evidence: v.detail });
         return { text: `Not delivered: ${clean} failed its check (${v.detail}). Fix it first.`, failed: true };
       }
-      const name = path.basename(clean).replace(/[^a-z0-9._-]/gi, "-").replace(/^[^a-z0-9]+/i, "").slice(0, 80) || "file";
-      const ext = extOf(name);
-      const stored = storeArtifact(o.dataDir, { name, bytes, contentType: MIME[ext] ?? "application/octet-stream", tenant: mine.tenant, workspace: ws.id, validation: v.detail });
-      let local = "";
-      if (o.outputsDir) {
-        const dir = path.join(o.outputsDir, `${slug(ws.meta.title)}-${ws.id.slice(2, 8)}`);
-        fs.mkdirSync(dir, { recursive: true });
-        local = path.join(dir, name);
-        fs.writeFileSync(local, bytes);
-      }
-      ws.record("verified", `Delivered ${clean}`, { evidence: `${v.detail}; sha256 ${stored.meta.sha256.slice(0, 12)}; ${bytes.length} bytes` });
+      const h = deliverFile({ dataDir: o.dataDir, outputsDir: o.outputsDir, tenant: mine.tenant }, ws, clean, bytes, v.detail);
       return {
-        text: `[${name}](${stored.path}) — ${v.detail}, ${bytes.length} bytes.${local ? `\nAlso saved at ${local}` : ""}`,
-        artifact: { name, path: stored.path },
+        text: `[${h.name}](${h.link}) — ${v.detail}, ${bytes.length} bytes.${h.saved ? `\nAlso saved at ${h.saved}` : ""}`,
+        artifact: { name: h.name, path: h.link },
       };
     },
   };
@@ -341,8 +367,8 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, state: z.enum(PROGRESS_STATES.filter((s) => s !== "verified") as ["planned", "attempted", "completed", "failed", "blocked"]), text: z.string().min(1).max(600) }).strict(),
-    async run(i) {
-      get(i.workspace).record(i.state, i.text, { by: "model" });
+    async run(i, ctx) {
+      get(i.workspace).record(i.state, i.text, { by: "model", outside: ctx.tainted });
       return `Recorded: ${i.state}.`;
     },
   };
@@ -354,9 +380,9 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, action: z.enum(["save", "restore", "changes"]), id: z.string().max(60).optional(), label: z.string().max(200).optional() }).strict(),
-    async run(i) {
+    async run(i, ctx) {
       const ws = get(i.workspace);
-      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label ?? "checkpoint")}.`;
+      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label ?? "checkpoint", ctx.tainted)}.`;
       const cp = i.id ?? ws.checkpoints().at(-1)?.id;
       if (!cp) return "No checkpoints yet.";
       if (i.action === "restore") { ws.restore(cp); ws.record("attempted", `Restored checkpoint ${cp}`, { by: "tool" }); return `Restored ${cp}.`; }
@@ -386,7 +412,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       if (i.release) { ws.release(i.worker); return `Released every claim of ${i.worker}.`; }
       if (!i.paths?.length) throw new Error("Give the paths to claim, or release: true.");
       ws.claim(i.worker, i.paths);
-      return `${i.worker} claimed ${i.paths.map(cleanRelative).join(", ")}.`;
+      return `${i.worker} claimed ${i.paths.map((p) => ws.rel(p)).join(", ")}.`;
     },
   };
 

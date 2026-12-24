@@ -489,10 +489,15 @@
    ],
    "checks": {
     "units": [
-     "test/unit/workspace-browser.test.ts"
+     "test/unit/workspace-browser.test.ts",
+     "test/unit/workspace-browser-parallel-e1574.test.ts",
+     "test/unit/workspace-browser-restart-e1575.test.ts",
+     "test/unit/workspace-browser-sentences-e1758.test.ts",
+     "test/unit/workspace-browser-pages-e1793.test.ts"
     ]
    },
-   "gaps": "The server starts the browser MCP; no live browser task was run in the baseline; the Oracle server has no Chrome."
+   "gaps": "Some sites refuse a cloud computer's address (PayPal 403, Square 429). The Oracle server has no Chrome.",
+   "liveEvidence": "2026-12-23, cloud container: a live goal read six companies' pricing pages with it, also after IMPEX was killed (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "pc-control",
@@ -868,7 +873,7 @@
   {
    "id": "durable-goals",
    "area": "missions",
-   "name": "Durable background goals: carry on after a crash, restart or stop; cancel stops the session (ADR-0104, ADR-0182)",
+   "name": "Durable background goals: carry on after a crash, restart, stop or model limit; keep their own record; hand over their files; cancel stops the session (ADR-0104, ADR-0182, ADR-0363, ADR-0390)",
    "status": "partially-verified",
    "paths": [
     "src/goals"
@@ -882,13 +887,19 @@
     "units": [
      "test/unit/goals-durable.test.ts",
      "test/unit/goals-long-run.test.ts",
-     "test/unit/goals.test.ts"
+     "test/unit/goals.test.ts",
+     "test/unit/goals-live-findings.test.ts",
+     "test/unit/goal-handover-e1424.test.ts",
+     "test/unit/goal-unfinished-files-e1571.test.ts",
+     "test/unit/router-freed-while-waiting.test.ts",
+     "test/unit/live-goal.test.ts"
     ]
    },
    "issues": [
     "E-820"
    ],
-   "gaps": "No goal has run for hours in a real deployment on record; recovery is tested by a marker file, not by killing a real process mid-action."
+   "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model and wakes by itself was seen with scripted models only. One run each, not a rate.",
+   "liveEvidence": "2026-12-22 and 23, cloud container, free models without a key: three goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "interrupted-task-resume",
@@ -915,7 +926,7 @@
   {
    "id": "goal-acceptance-audit",
    "area": "missions",
-   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done' (ADR-0285)",
+   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done', in a copy, with a second look at each fault (ADR-0285, ADR-0364)",
    "status": "partially-verified",
    "paths": [
     "src/goals/acceptance.ts"
@@ -926,10 +937,13 @@
     ],
     "units": [
      "test/unit/goal-acceptance.test.ts",
-     "test/unit/goal-program-check.test.ts"
+     "test/unit/goal-program-check.test.ts",
+     "test/unit/goal-check-missed-e1439.test.ts",
+     "test/unit/goal-own-checklists-e1570.test.ts"
     ]
    },
-   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark. The program gate (E-374) is mocked only; it does not see source written by a shell command (E-951)."
+   "gaps": "A free model checks as well as it can: of one check's last four faults three were not there. What the checklist leaves out is not checked, and a goal without one has no independent check. The program gate (E-374) does not see source written by a shell command (E-951).",
+   "liveEvidence": "2026-12-23, cloud container, free models without a key: six final checks and their second looks in two live goals (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "mission-object",
@@ -1503,11 +1517,13 @@
     "scripts/live-verify.ts",
     "scripts/live-verify-lib.ts",
     "scripts/live-verify.ps1",
-    "docs/live-verification.md"
+    "docs/live-verification.md",
+    "scripts/live-goal.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/live-verify.test.ts"
+     "test/unit/live-verify.test.ts",
+     "test/unit/live-goal.test.ts"
     ]
    },
    "issues": [

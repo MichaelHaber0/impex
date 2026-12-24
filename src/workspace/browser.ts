@@ -4,6 +4,8 @@
 // Pages are read as a compact snapshot of visible text and controls with refs; the refs live in an isolated JavaScript
 // world the page cannot touch, clicks are real mouse events at the element's centre after checking nothing covers it.
 // A human-only guard refuses typing into password, one-time-code and card fields and touching robot checks.
+// A workspace's browser has one page, so its calls go one after the other (`alone`); one that a killed IMPEX left running is
+// closed before a new one starts (`endLeftover`).
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +13,7 @@ import { fencedPlan } from "../shell/fence.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { Cdp, findChrome } from "../browser/internal.ts";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress.ts";
-import { resolveInside } from "./paths.ts";
+import { RunLimiter } from "./sandbox.ts";
 import type { Workspace } from "./store.ts";
 
 export interface BrowserOptions {
@@ -31,65 +33,129 @@ interface Live {
   pageId: string;
   browser: Cdp;
   world?: number;
+  /** The address of the newest snapshot. */
+  at?: string;
   labels: Map<string, string>;
+  /** What the page on show has asked for and not got yet: when it asked, by request. The page itself (`main`), its scripts and its data; not pictures. */
+  asked: Map<string, { at: number; main: boolean }>;
   lastUsed: number;
   downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
 }
 
-export interface Snapshot { url: string; title: string; text: string; refs: number }
+/** `labels`: the name of each control by its ref, from the page itself and not from `text`, where the page can write what it likes (E-1759). `cut`: the page goes on. */
+export interface Snapshot { url: string; title: string; text: string; refs: number; labels: Record<string, string>; cut?: boolean }
 
 const HUMAN_ONLY_FIELD = /pass(word|code|phrase)|\bpin\b|one[- ]?time|otp|2fa|two[- ]factor|verification code|security code|auth(entication)? code|card ?number|\bcvv\b|\bcvc\b|\bcc-?(number|csc|exp)\b|social security|\bssn\b/i;
 const ROBOT_CHECK = /recaptcha|hcaptcha|turnstile|captcha|arkose|funcaptcha|i'?m not a robot|verify you are human|are you a robot/i;
 
-// Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach.
+// Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach. A line of the page is a line of the text: the links
+// and bold words of a sentence stand in it, and its links follow with their refs (E-1758: "Square has . Our software is , ...").
 const SNAPSHOT_JS = String.raw`(() => {
   const refs = new Map(); globalThis.__impex = refs;
-  const lines = []; let n = 0, size = 0; const MAX = 14000;
+  const lines = []; let n = 0, size = 0, long = 600, labels = {}; const MAX = 14000;
   const push = (s) => { if (size < MAX) { lines.push(s); size += s.length + 1; } };
-  const visible = (el) => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const say = (s) => push(s.replace(/\[(e\d+)\]/g, '($1)')); // only a control has a ref, whatever the page's own words look like
+  const seen = (el) => getComputedStyle(el).visibility === 'visible';
+  // On show. A wrapper that has no box of its own (display: contents, or all in it floats or is fixed, like a cookie bar) or is itself
+  // not to be seen hides nothing unless it clips: what stands in it decides (E-1793: whole pages were "no text").
+  const visible = (el) => {
+    const s = getComputedStyle(el), r = el.getBoundingClientRect(), wide = r.width >= 1, high = r.height >= 1;
+    if (s.display === 'none' || Number(s.opacity) <= 0.05) return false;
+    if (wide && high && s.visibility === 'visible') return true;
+    return el.hasChildNodes() && !interactive(el) && !/^(?:IFRAME|TABLE|H[1-6])$/.test(el.tagName) && (wide || s.overflowX === 'visible') && (high || s.overflowY === 'visible');
+  };
+  const cut = (s, max) => { const t = (s || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; };
+  const clean = (s) => cut(s, 160);
   const label = (el) => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || (el.tagName === 'INPUT' ? '' : el.innerText) || el.getAttribute('alt') || el.getAttribute('name') || el.id || '');
   const interactive = (el) => el.matches('a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true]');
-  const ref = (el, kind) => { const id = 'e' + (++n); refs.set(id, el); return '[' + id + '] ' + kind; };
-  const walk = (node) => {
-    if (size >= MAX) return;
-    for (const el of node.children) {
-      const tag = el.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SVG') continue;
-      if (!visible(el)) continue;
-      if (tag === 'IFRAME') { const src = el.getAttribute('src') || ''; push(ref(el, 'frame') + ' ' + JSON.stringify(clean(el.title || src))); continue; }
-      if (interactive(el)) {
-        const t = el.getAttribute('type') || '';
-        if (tag === 'A') push(ref(el, 'link') + ' ' + JSON.stringify(label(el)) + ' -> ' + (el.getAttribute('href') || '').slice(0, 200));
-        else if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) push(ref(el, t) + ' ' + JSON.stringify(label(el)) + (el.checked ? ' (checked)' : ''));
-        else if (tag === 'INPUT' || tag === 'TEXTAREA') push(ref(el, (tag === 'TEXTAREA' ? 'textarea' : 'input' + (t ? '[' + t + ']' : ''))) + ' ' + JSON.stringify(label(el)) + (t === 'password' ? (el.value ? ' (filled)' : '') : el.value ? ' value=' + JSON.stringify(String(el.value).slice(0, 120)) : ''));
-        else if (tag === 'SELECT') push(ref(el, 'select') + ' ' + JSON.stringify(label(el)) + ' options=' + JSON.stringify([...el.options].slice(0, 30).map((o) => (o.selected ? '*' : '') + clean(o.text))));
-        else push(ref(el, 'button') + ' ' + JSON.stringify(label(el)));
-        if (tag !== 'BUTTON' && tag !== 'A') continue;
-        continue;
-      }
-      if (/^H[1-6]$/.test(tag)) { push('#'.repeat(Number(tag[1])) + ' ' + clean(el.innerText)); continue; }
-      if (tag === 'TABLE') { const rows = [...el.rows].slice(0, 30).map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')); push('table: ' + rows.join(' / ')); continue; }
-      const own = [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(' ');
-      if (clean(own)) push(clean(own));
-      walk(el);
-    }
+  const ref = (el, kind, name) => { const id = 'e' + (++n); refs.set(id, el); labels[id] = name; return '[' + id + '] ' + kind + ' ' + JSON.stringify(name); };
+  const nothing = (el) => /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName);
+  const INLINE = /^(?:A|ABBR|B|BDI|BDO|BR|CITE|CODE|DATA|DEL|DFN|EM|FONT|I|IMG|INS|KBD|MARK|PICTURE|Q|S|SAMP|SMALL|SPAN|STRIKE|STRONG|SUB|SUP|TIME|TT|U|VAR|WBR)$/;
+  const inline = (el) => nothing(el) || el.tagName === 'svg' || (INLINE.test(el.tagName) && /^(?:inline|contents)/.test(getComputedStyle(el).display) && [...el.children].every(inline));
+  const control = (el) => {
+    const tag = el.tagName, t = tag === 'INPUT' && el.hasAttribute('type') ? el.type : '';
+    if (tag === 'A') push(ref(el, 'link', label(el)) + ' -> ' + cut(el.getAttribute('href'), 300));
+    else if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) push(ref(el, t, label(el)) + (el.checked ? ' (checked)' : ''));
+    else if (tag === 'INPUT' || tag === 'TEXTAREA') push(ref(el, tag === 'TEXTAREA' ? 'textarea' : 'input' + (t ? '[' + t + ']' : ''), label(el)) + (t === 'password' ? (el.value ? ' (filled)' : '') : el.value ? ' value=' + JSON.stringify(String(el.value).slice(0, 120)) : ''));
+    else if (tag === 'SELECT') push(ref(el, 'select', label(el)) + ' options=' + JSON.stringify([...el.options].slice(0, 30).map((o) => (o.selected ? '*' : '') + clean(o.text))));
+    else push(ref(el, 'button', label(el)));
   };
-  walk(document.body || document.documentElement);
-  return { url: location.href, title: document.title, text: lines.join('\n'), refs: n };
+  const controlsIn = (el) => { if (interactive(el)) control(el); else for (const c of el.children) if (!nothing(c) && visible(c)) controlsIn(c); };
+  const spoken = (s) => /[\p{L}\p{N}]/u.test(s);
+  const words = (el) => el.tagName !== 'svg' && !interactive(el) && [...el.childNodes].some((c) => (c.nodeType === 3 ? spoken(c.textContent) : c.nodeType === 1 && !nothing(c) && words(c)));
+  const one = (el) => {
+    if (el.tagName === 'IFRAME') push(ref(el, 'frame', clean(el.title || el.getAttribute('src') || '')));
+    else if (interactive(el)) control(el);
+    else if (/^H[1-6]$/.test(el.tagName)) { say('#'.repeat(Number(el.tagName[1])) + ' ' + clean(el.innerText)); controlsIn(el); }
+    else if (el.tagName === 'TABLE') table(el);
+    else walk(el);
+  };
+  // Data: one line of rows, then the controls in them, as after a sentence (E-1794). A table that lays out the page is read as the page.
+  const table = (el) => {
+    const rows = [...el.rows], shown = rows.slice(0, 30), before = n;
+    if (el.querySelector('table') || rows.some((r) => [...r.cells].some((c) => (c.innerText || '').length > 1000))) return walk(el);
+    say('table: ' + shown.map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')).join(' / ') + (rows.length > shown.length ? ' / … ' + (rows.length - shown.length) + ' more rows: web_read with what=tables gives them' : ''));
+    for (const r of shown) { if (n - before >= 40) { push('… more controls in this table: web_read with what=links gives its links'); break; } controlsIn(r); }
+  };
+  const walk = (node) => {
+    let line = '', parts = [], said = false; const own = seen(node); // what stands in one line of the page so far
+    const end = () => {
+      if (line.trim() && (said || !parts.length)) { say(cut(line, long)); parts.forEach(controlsIn); } else parts.forEach(one);
+      line = ''; parts = []; said = false;
+    };
+    for (const c of node.childNodes) {
+      if (size >= MAX) return;
+      if (c.nodeType === 3) { if (own) { line += c.textContent; said = said || spoken(c.textContent); } continue; }
+      if (c.nodeType !== 1 || nothing(c)) continue;
+      if (c.tagName === 'BR') { line += ' '; continue; }
+      if (!visible(c)) continue;
+      if (!inline(c)) { end(); one(c); continue; }
+      const text = c.innerText || '';
+      line += getComputedStyle(c).display === 'inline' ? text : ' ' + text + ' '; // a badge or a button-like word stands apart
+      parts.push(c); said = said || words(c);
+    }
+    end();
+  };
+  const read = (max) => { long = max; lines.length = n = size = 0; labels = {}; refs.clear(); walk(document.body || document.documentElement); };
+  read(600);
+  if (size >= MAX) read(160); // a long page: more of its lines, and its controls, in place of whole paragraphs
+  return { url: location.href, title: document.title, text: lines.join('\n'), refs: n, labels, ...(size >= MAX ? { cut: true } : {}) };
 })()`;
 
+/** Is it loaded, and how much text does it show; a picture or a file has none to wait for. */
+const STANDS_JS = "({ state: document.readyState, size: document.body && /html/.test(document.contentType) ? document.body.innerText.trim().length : 1 })";
+
 export class BrowserError extends Error {}
+
+/** Chrome writes the port it listens on and its own address there into the profile. */
+const PORT_FILE = "DevToolsActivePort";
+/** Beside the profile: the page opened last, for when the browser was closed in between. */
+const LAST_PAGE = "browser.json";
+const missing = (file: string) => !fs.lstatSync(file, { throwIfNoEntry: false });
 
 export class WorkspaceBrowsers {
   private live = new Map<string, Live>();
   private proxy?: Promise<EgressProxy>;
   private readonly o: Required<Pick<BrowserOptions, "maxLive" | "idleMs">> & BrowserOptions;
   private timer?: NodeJS.Timeout;
+  private readonly turns: RunLimiter;
+  private readonly busy = new Set<string>();
 
   constructor(o: BrowserOptions = {}) {
     const headlessServer = process.platform === "linux" && !process.env.DISPLAY;
     this.o = { maxLive: headlessServer ? 1 : 2, idleMs: 5 * 60_000, ...o };
+    this.turns = new RunLimiter({ global: this.o.maxLive, perTenant: 1, waitMs: 5 * 60_000, what: "browser" });
+  }
+
+  /**
+   * One piece of work (open a page and read it, click and read what came) in a workspace's browser, after those before it. The read-only
+   * calls of a turn run side by side: three pages opened at once on its one page broke off each other's loading, and the first calls
+   * started two browsers (E-1574). A browser at work is never closed to make room for another workspace's.
+   */
+  async alone<T>(ws: Workspace, f: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const done = await this.turns.acquire(ws.dir, signal).catch((e: Error) => { throw new BrowserError(e.message); });
+    this.busy.add(ws.dir);
+    try { return await f(); } finally { this.busy.delete(ws.dir); done(); }
   }
 
   status(): { state: "available" | "unavailable"; reason: string } {
@@ -115,15 +181,15 @@ export class WorkspaceBrowsers {
     if (have && !have.page.closed && have.proc.exitCode === null) { have.lastUsed = Date.now(); return have; }
     if (have) await this.close(ws);
     while (this.live.size >= this.o.maxLive) {
-      const oldest = [...this.live.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0]!;
-      await this.close(oldest.ws);
+      const all = [...this.live.values()].sort((a, b) => a.lastUsed - b.lastUsed);
+      await this.close((all.find((l) => !this.busy.has(l.ws.dir)) ?? all[0]!).ws);
     }
     const chrome = this.o.chrome ?? findChrome();
     if (!chrome) throw new BrowserError(this.status().reason);
     const proxy = await this.egress();
     const profile = path.join(ws.dir, "browser-profile");
     fs.mkdirSync(profile, { recursive: true });
-    fs.rmSync(path.join(profile, "DevToolsActivePort"), { force: true });
+    await this.endLeftover(ws.dir);
     const args = [
       this.o.headless === false ? "--window-position=-2400,-2400" : "--headless=new",
       "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
@@ -137,15 +203,19 @@ export class WorkspaceBrowsers {
     const plan = fencedPlan(chrome, args, { write: [profile] });
     const proc = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, detached: false, env: childEnv() }); // no IMPEX keys in Chrome
     proc.on("error", () => {});
+    try { return await this.connect(ws, proc, profile); } catch (e) { try { proc.kill("SIGKILL"); } catch { /* it ended */ } throw e; } // never one that nobody closes
+  }
+
+  private async connect(ws: Workspace, proc: ChildProcess, profile: string): Promise<Live> {
     const port = await new Promise<number>((resolve, reject) => {
       const until = Date.now() + 20_000;
       const tick = () => {
         try {
-          const first = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
+          const first = fs.readFileSync(path.join(profile, PORT_FILE), "utf8").split(/\r?\n/)[0];
           if (first && Number(first) > 0) return resolve(Number(first));
         } catch { /* not yet */ }
         if (proc.exitCode !== null) return reject(new BrowserError("The browser exited while starting."));
-        if (Date.now() > until) { proc.kill(); return reject(new BrowserError("The browser did not start within 20 seconds.")); }
+        if (Date.now() > until) return reject(new BrowserError("The browser did not start within 20 seconds."));
         setTimeout(tick, 100);
       };
       tick();
@@ -157,13 +227,45 @@ export class WorkspaceBrowsers {
     fs.mkdirSync(dlDir, { recursive: true });
     await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
     const page = await this.firstPage(port);
-    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), lastUsed: Date.now(), downloads };
+    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), asked: new Map(), lastUsed: Date.now(), downloads };
     this.listenDownloads(live);
     await this.prepare(live);
     this.live.set(ws.dir, live);
     this.timer ??= setInterval(() => void this.closeIdle(), 30_000);
     this.timer.unref();
     return live;
+  }
+
+  /**
+   * A killed IMPEX leaves its browsers running, and Chrome starts no second one on a profile in use: until the computer was restarted, no
+   * page opened in that workspace any more (E-1575). One nobody is connected to is closed; one another IMPEX works with is left alone.
+   * A lock that stays belongs to a browser that was cut off itself (with its container or under an earlier computer name): it goes too.
+   */
+  private async endLeftover(dir: string): Promise<void> {
+    const profile = path.join(dir, "browser-profile"), file = path.join(profile, PORT_FILE);
+    let port = "", at = "";
+    try { [port = "", at = ""] = fs.readFileSync(file, "utf8").split(/\r?\n/); } catch { /* it was never started here */ }
+    const left = /^\d+$/.test(port) && at.startsWith("/devtools/browser/") ? await Cdp.open(`ws://127.0.0.1:${port}${at}`, 3000).catch(() => undefined) : undefined;
+    if (left) {
+      const { targetInfos } = await left.send("Target.getTargets", {}, 3000).catch(() => ({ targetInfos: [] })) as { targetInfos: Array<{ type: string; attached: boolean }> };
+      if (targetInfos.some((t) => t.type === "page" && t.attached)) { left.close(); throw new BrowserError("Another IMPEX on this computer is using this workspace's browser. Use another workspace, or try again when it is done."); }
+      await left.send("Browser.close", {}, 3000).catch(() => {}); // it may be gone before it answers
+      left.close();
+      const locks = ["SingletonLock", "lockfile"].map((n) => path.join(profile, n)); // Chrome takes its lock away as it ends (Linux and macOS, Windows)
+      for (const until = Date.now() + 5000; Date.now() < until && !locks.every(missing); ) await new Promise((r) => setTimeout(r, 50));
+    }
+    for (const n of [PORT_FILE, "SingletonLock", "SingletonCookie", "SingletonSocket"]) fs.rmSync(path.join(profile, n), { force: true });
+  }
+
+  /** At the start of IMPEX: what a killed one left running is closed at once, not when its workspace is next used (E-1575). */
+  async closeLeftovers(root: string): Promise<void> {
+    let names: string[] = [];
+    try { names = fs.readdirSync(root); } catch { return; }
+    for (const dir of names.map((n) => path.join(root, n))) {
+      if (this.live.has(dir) || missing(path.join(dir, "browser-profile", PORT_FILE))) continue;
+      const done = await this.turns.acquire(dir).catch(() => undefined);
+      try { if (done && !this.live.has(dir)) await this.endLeftover(dir); } catch { /* in use, or not ours to delete */ } finally { done?.(); }
+    }
   }
 
   private async firstPage(port: number): Promise<{ id: string; cdp: Cdp }> {
@@ -174,6 +276,13 @@ export class WorkspaceBrowsers {
   }
 
   private async prepare(l: Live): Promise<void> {
+    const asked = l.asked = new Map<string, { at: number; main: boolean }>(); // a tab's own
+    l.page.on((method, p) => {
+      if (method === "Network.requestWillBeSent") {
+        const main = p.type === "Document" && p.frameId === l.pageId;
+        if (main || /^(?:Script|Fetch|XHR)$/.test(p.type)) asked.set(p.requestId, { at: Date.now(), main });
+      } else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") asked.delete(p.requestId);
+    });
     await l.page.send("Page.enable");
     await l.page.send("Network.enable");
     await l.page.send("Network.setBypassServiceWorker", { bypass: true });
@@ -211,10 +320,11 @@ export class WorkspaceBrowsers {
     if (l.proc.exitCode === null) {
       await new Promise<void>((r) => { const t = setTimeout(() => { try { l.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); l.proc.once("exit", () => { clearTimeout(t); r(); }); });
     }
+    try { fs.rmSync(path.join(ws.dir, "browser-profile", PORT_FILE), { force: true }); } catch { /* the workspace is gone */ }
   }
 
   async closeIdle(): Promise<void> {
-    for (const l of [...this.live.values()]) if (Date.now() - l.lastUsed > this.o.idleMs) await this.close(l.ws);
+    for (const l of [...this.live.values()]) if (Date.now() - l.lastUsed > this.o.idleMs && !this.busy.has(l.ws.dir)) await this.close(l.ws);
   }
 
   async closeAll(): Promise<void> {
@@ -239,15 +349,22 @@ export class WorkspaceBrowsers {
     return r.result.value as T;
   }
 
+  /**
+   * Waits until the page is there and stands still (E-1793). "Loaded" is not enough: a page may hide itself for a second while it compares two
+   * versions of itself, and an application writes its text after that, often with data it has to fetch first. So it is read when it shows
+   * something, its text has not changed for half a second, and no script or data is on its way; at most four seconds after it was loaded.
+   */
   private async settle(l: Live, ms = 10_000): Promise<void> {
     const until = Date.now() + ms;
-    await new Promise((r) => setTimeout(r, 150));
-    while (Date.now() < until) {
-      try {
-        const state = await this.evaluate<string>(l, "document.readyState", false);
-        if (state === "complete") return;
-      } catch { /* navigating */ }
-      await new Promise((r) => setTimeout(r, 150));
+    let size = -1, since = 0, loaded = 0;
+    while (Date.now() < until && !l.page.closed) {
+      await new Promise((r) => setTimeout(r, 100));
+      const now = await this.evaluate<{ state: string; size: number }>(l, STANDS_JS, false).catch(() => undefined); // not while it changes to another page
+      const at = Date.now(), asked = [...l.asked.values()];
+      if (now?.state !== "complete" || asked.some((a) => a.main)) { loaded = 0; continue; }
+      loaded ||= at;
+      if (now.size !== size || asked.some((a) => at - a.at < 3000)) { size = now.size; since = at; } // one that takes longer is a line kept open
+      if (at - loaded >= 4000 || (size !== 0 && at - since >= 500)) return;
     }
   }
 
@@ -257,13 +374,24 @@ export class WorkspaceBrowsers {
     const world = await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false });
     l.world = world.executionContextId;
     const snap = await this.evaluate<Snapshot>(l, SNAPSHOT_JS);
-    l.labels = new Map();
-    for (const line of snap.text.split("\n")) {
-      const m = /^\[(e\d+)\] \w+(?:\[[^\]]*\])? ("(?:[^"\\]|\\.)*")/.exec(line);
-      if (m) l.labels.set(m[1]!, JSON.parse(m[2]!) as string);
-    }
+    l.labels = new Map(Object.entries(snap.labels));
+    l.at = snap.url;
     l.lastUsed = Date.now();
     return snap;
+  }
+
+  /** The address on show, as the newest snapshot had it; nothing when the browser was closed since (idle, for another workspace's, with IMPEX). */
+  showing(ws: Workspace): string | undefined {
+    const l = this.live.get(ws.dir);
+    return l && !l.page.closed && l.proc.exitCode === null ? l.at : undefined;
+  }
+
+  /** The page opened last by its address, to open again after the browser was closed. None once an action led elsewhere: that is not repeated. */
+  lastPage(ws: Workspace): string | undefined {
+    try { return (JSON.parse(fs.readFileSync(path.join(ws.dir, LAST_PAGE), "utf8")) as { page?: string }).page; } catch { return undefined; }
+  }
+  noteLastPage(ws: Workspace, page?: string): void {
+    if (page !== this.lastPage(ws)) try { fs.writeFileSync(path.join(ws.dir, LAST_PAGE), JSON.stringify({ page }), { mode: 0o600 }); } catch { /* the workspace is gone */ }
   }
 
   /** The name the page gives a ref in the newest snapshot (for the governor's risky-control check). */
@@ -280,6 +408,7 @@ export class WorkspaceBrowsers {
       if (!entry) return { ok: false, detail: `There is no page to go ${to} to.` };
       await l.page.send("Page.navigateToHistoryEntry", { entryId: entry.id });
       await this.settle(l);
+      this.noteLastPage(ws);
       return { ok: true, detail: `Went ${to}.` };
     }
     if (to === "reload") { await l.page.send("Page.reload"); await this.settle(l); return { ok: true, detail: "Reloaded." }; }
@@ -293,6 +422,7 @@ export class WorkspaceBrowsers {
     const refused = (await this.blocked()).slice(before).filter((b) => b.host === url.hostname.replace(/^\[|\]$/g, "").toLowerCase() && b.port === port);
     if (refused.length) return { ok: false, detail: `Blocked: ${url.hostname} (${refused[0]!.why}).` };
     if (r.errorText) return { ok: false, detail: `The page did not load: ${r.errorText}.` };
+    this.noteLastPage(ws, url.href);
     return { ok: true, detail: `Opened ${url.href}.` };
   }
 
@@ -373,7 +503,7 @@ export class WorkspaceBrowsers {
 
   async upload(ws: Workspace, ref: string, rel: string): Promise<string> {
     const l = await this.open(ws);
-    const file = resolveInside(ws.filesDir, rel);
+    const file = ws.resolve(rel);
     if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new BrowserError(`No file ${rel} in this workspace.`);
     if (l.world === undefined) throw new BrowserError("Take a snapshot first.");
     const r = await l.page.send("Runtime.evaluate", { expression: `globalThis.__impex.get(${JSON.stringify(ref)})`, contextId: l.world });

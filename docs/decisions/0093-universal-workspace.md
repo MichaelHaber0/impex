@@ -32,7 +32,14 @@ Brief: "IMPEX Universal Workspace — Autonomous Digital Work Environment" (owne
      (`net.Socket.prototype.connect`, `dns.*`, `dgram`, `Server.listen`): Node 24's permission model does not cover the
      network (`fetch` reached example.com in the probe). Locked with non-writable, non-configurable properties; probe:
      fetch, http, tls, dns and listen all fail with `ERR_ACCESS_DENIED`, reassigning or deleting throws.
+     2026-12-22 (E-1437): that left doors open. Named imports (`import { lookup } from "node:dns"`) kept the old functions,
+     a `Resolver` could ask a server of its own, and the native objects behind a socket, a server and a resolver could be
+     reached and used. The preload now locks every lookup function by name, the native prototypes too, and republishes the
+     modules' exports. `status()` tries every door before the first run: one that opens closes the sandbox, not the check.
+     2026-12-23 (E-1760): the names of test files come after `--`. Without it a file named `--require=x/y.test.js` was a switch,
+     and what it names ran before the preload.
    - `process.kill` and `os.userInfo`/`networkInterfaces` are locked; the environment is empty (no keys inherited).
+   - a program that tries to start another one is told so when it ends, also when its code hid the refusal (E-1438).
    - Resource controls: wall-clock deadline, V8 heap cap (`--max-old-space-size`), resident-memory watch from the host
      (kills on breach), output cap, disk-quota watch during the run (kills on breach and rolls the files back to the
      run's start checkpoint), per-tenant and global concurrency limits.

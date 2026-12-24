@@ -284,7 +284,7 @@ test("args: flags are parsed, an unknown check or a bad limit is refused with th
   // A forgotten value would check this computer's copy while the owner believes the server was checked.
   for (const none of [["--url"], ["--url", "--report"], ["--url", ""]]) assert.throws(() => parseArgs(none), /--url needs a value/);
   for (const none of [["--limit-min"], ["--limit-min", "--quick"]]) assert.throws(() => parseArgs(none), /--limit-min needs a value/);
-  assert.equal(CHECK_IDS.length, 9);
+  assert.equal(CHECK_IDS.length, 10);
 });
 
 test("ask: reads the last reply of a streamed answer and reports an error line or a stream that ends empty", async () => {

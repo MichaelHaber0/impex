@@ -7,7 +7,7 @@ import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
 import { COUNT_SLACK, createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
-import { SLIM_BELOW, slimTools, tinyTools, toolsWithin } from "./providers/fit.ts";
+import { SLIM_BELOW, slimTools, startsTurn, tinyTools, toolsWithin } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
 
@@ -388,11 +388,9 @@ export function createRouter(opts: RouterOptions): Router {
    */
   const broke = (e: CatalogEntry, req?: ModelRequest) =>
     (syncAdapter(e.provider), req?.onlyProvider === e.provider) ? undefined : isFree(e) ? ledger.held(freeHoldKey(e.provider)) : ledger.held(e.provider);
-  /** Michael's newest turn, which no fitting shortens, in characters. */
-  const newestTurn = (req: ModelRequest): number => {
-    const last = req.messages.findLast((m) => m.role === "user" && !m.internal);
-    return last ? last.text.length + JSON.stringify(last.toolCalls ?? "").length : 0;
-  };
+  /** Michael's newest request with what was said to the task since ("continue", IMPEX's own notes), in characters: no fitting shortens these. */
+  const newestTurn = (req: ModelRequest): number =>
+    req.messages.slice(Math.max(0, req.messages.findLastIndex(startsTurn))).reduce((n, m) => (m.role === "user" ? n + m.text.length + 2 : n), 0);
   /**
    * The prompt and tool list a model with `cap` characters of room is sent in a form: "tiny" is the request's small-window
    * form (ADR-0282), whose loaded tool groups are kept only as far as they fit beside the prompt and the conversation (E-1360).
@@ -1025,12 +1023,14 @@ export function createRouter(opts: RouterOptions): Router {
     }
 
     const tooBig = forRequest(req).tooBig;
+    /** 1 for a model that failed in this request: of several free at the same moment, one that did not is asked first. */
+    const failedNow = (c: CatalogEntry): number => Number(attempts.some((a) => a.outcome === "failed" && a.provider === c.provider && a.model === c.id));
     const waiting = (hard: boolean, may: (c: CatalogEntry) => boolean = () => true) =>
       usable
         .filter((c) => !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && may(c))
         .map((c) => ({ c, cool: coolFor(c) }))
         .filter((x) => x.cool.hard === hard && x.cool.until > now() && Number.isFinite(x.cool.until))
-        .sort((a, b) => a.cool.until - b.cool.until)[0];
+        .sort((a, b) => a.cool.until - b.cool.until || failedNow(a.c) - failedNow(b.c))[0];
 
     // Everything was skipped for a short, self-imposed cooldown: rather than failing without
     // trying anything, try the model that frees up first. A server-given Retry-After is honored.
@@ -1075,6 +1075,8 @@ export function createRouter(opts: RouterOptions): Router {
     // right after its wait, so keep going to whichever frees up next until the allowance is used.
     const waitBudget = Math.min(maxWait, req.maxRateLimitWaitMs ?? maxWait);
     let soonestMs: number | undefined;
+    const rested = new Set<string>(); // seen resting while this request waits, and not asked since
+    const triedFree = new Set<string>();
     for (let waited = 0; ; ) {
       // A request with private business data (S-02) may go to only a few models, and on a server those are often a
       // keyless endpoint at a few requests a minute and a small local model. When all of them rest, a guessed rest
@@ -1087,17 +1089,32 @@ export function createRouter(opts: RouterOptions): Router {
       // rest says when it may be asked again, not that it will answer, and waiting it out asks it to hang once more
       // (OpenCode review of PR #81: a bench is a hard rest, so the server's hung model was still waited for).
       const hung = (c: CatalogEntry) => streaks.get(key(c))?.kind === "TIMEOUT" || ledger.held(benchHoldKey(key(c)))?.why === benchWhy("TIMEOUT");
+      // A model whose rest ended while the others were asked or waited for is free now, and is asked before any longer wait. The
+      // lists here hold only models that still rest, so it was forgotten and the request failed (E-1431, seen live: the one
+      // model that answered was a second from the end of its pace, and a goal then slept 38 minutes for another one).
+      const freed = [...order].sort((a, b) => failedNow(a) - failedNow(b)).find((c) => usable.includes(c) && !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && !hung(c)
+        && coolFor(c).until <= now() && (rested.has(key(c)) || (!lastKind.has(key(c)) && !triedFree.has(key(c)))));
+      for (const c of usable) if (coolFor(c).until > now()) rested.add(key(c));
       const hard = waiting(true, (c) => !hung(c));
-      const soft = privateOnly ? waiting(false, (c) => waitFixes(c) && !hung(c)) : undefined;
-      const next = hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
+      // A provider that failed as a whole a moment ago is back in a minute or two, and most of its models were not asked at all: that
+      // is waited for too when nothing else is left (E-1709). Not without a connection: then nobody answered, and he is told at once.
+      const offline = [...lastKind.values()].every((kind) => kind === "NETWORK");
+      const withProvider = (c: CatalogEntry) => !offline && providerDown(c.provider) && coolFor(c).until <= state(c.provider).cooldownUntil;
+      const soft = waiting(false, (c) => (privateOnly || withProvider(c)) && waitFixes(c) && !hung(c));
+      const next = freed ? { c: freed, cool: coolFor(freed) } : hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
-      if (next) soonestMs = waitMs;
+      const named = privateOnly ? next : hard; // the time an error gives: one a provider named. "Back in a minute" is only our guess.
+      if (named && !freed) soonestMs = Math.max(0, named.cool.until - now());
       if (!next || waited + waitMs > waitBudget) break;
       const nextFree = next.c;
-      safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
-      req.onWait?.(nextFree.provider, waitMs);
-      await sleep(waitMs, req.signal);
-      waited += Math.max(waitMs, 1); // always advances, so the loop ends
+      rested.delete(key(nextFree));
+      if (freed) triedFree.add(key(freed));
+      else {
+        safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
+        req.onWait?.(nextFree.provider, waitMs);
+        await sleep(waitMs, req.signal);
+        waited += Math.max(waitMs, 1); // always advances, so the loop ends (a freed model is asked once for each rest it was seen in)
+      }
       const before = attempts.length;
       const r = await attempt(nextFree, req, attempts);
       if (r) return r;
