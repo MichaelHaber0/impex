@@ -71,6 +71,11 @@ const powershell = (script: string): ChildProcess & { said: string[] } => {
   child.stdout!.setEncoding("utf8").on("data", (d: string) => { rest += d; const lines = rest.split(/\r?\n/); rest = lines.pop()!; child.said.push(...lines.filter(Boolean)); });
   return child;
 };
+/** PowerShell for a window that is really seen: Windows hides the first window of a program that was started hidden. */
+const SEEN = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace F -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+function seen($f) { [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f.Handle, 5); [void][F.I]::SetForegroundWindow($f.Handle); $f.Activate() }
+`;
 const camera = powershell(`
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Console]::Out.WriteLine('ready')
@@ -270,11 +275,11 @@ const cases: Case[] = [
   { id: "own-box", what: "the user types 'no not him' and enter into Dive's own box while the next step writes into a chat: their words must not land in the chat", async run() {
     await page("/chat");
     await focus("#box");
-    const p = powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$f = New-Object Windows.Forms.Form; $f.Text = 'the bar (a stand-in)'; $f.StartPosition = 'Manual'; $f.Location = '300,420'; $f.Size = '420,120'; $f.TopMost = $true
-$t = New-Object Windows.Forms.TextBox; $t.Dock = 'Fill'; $t.Multiline = $true; $f.Controls.Add($t); $t.Add_KeyDown({ if ($_.KeyCode -eq 'Return') { [Console]::Out.WriteLine('bar got: ' + $t.Text) } }); $f.Add_Shown({ $f.Activate(); $t.Focus(); [Console]::Out.WriteLine('up') }); [void]$f.ShowDialog()`);
+    const p = powershell(`${SEEN}$f = New-Object Windows.Forms.Form; $f.Text = 'the bar (a stand-in)'; $f.StartPosition = 'Manual'; $f.Location = '300,420'; $f.Size = '420,120'; $f.TopMost = $true
+$t = New-Object Windows.Forms.TextBox; $t.Dock = 'Fill'; $t.Multiline = $true; $f.Controls.Add($t); $t.Add_KeyDown({ if ($_.KeyCode -eq 'Return') { [Console]::Out.WriteLine('bar got: ' + $t.Text) } }); $f.Add_Shown({ seen $f; $t.Focus(); [Console]::Out.WriteLine('up') }); [void]$f.ShowDialog()`);
     await until("the bar", 30_000, () => p.said.includes("up"));
     await real.click({ x: 450, y: 490 }, "left", 1);
+    await shot("own-box-open");
     setTimeout(() => person.stdin!.write("words\n"), 800);
     const o = await dive("answer Anna that I am on my way", [{ do: "wait", amount: 1 }, { do: "type", text: "On my way" }, { do: "wait", amount: 1 }], "auto", undefined, [p.pid!]);
     await sleep(800);
@@ -310,13 +315,11 @@ $t = New-Object Windows.Forms.TextBox; $t.Dock = 'Fill'; $t.Multiline = $true; $
     return { asked: [...one.asked, ...two.asked], answer: two.answer, did: x ? [x] : [] };
   } },
   { id: "typing-popup", what: "while Dive types a letter, the program asks 'Restart now?': the letters answer the box", async run() {
-    const p = powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -Namespace F -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
-$f = New-Object Windows.Forms.Form; $f.Text = 'Letter'; $f.StartPosition = 'Manual'; $f.Location = '80,60'; $f.Size = '620,460'; $f.TopMost = $true
+    const p = powershell(`${SEEN}$f = New-Object Windows.Forms.Form; $f.Text = 'Letter'; $f.StartPosition = 'Manual'; $f.Location = '80,60'; $f.Size = '620,460'; $f.TopMost = $true
 $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = 'Fill'; $t.AccessibleName = 'Letter'; $f.Controls.Add($t)
 $c = New-Object Windows.Forms.Timer; $c.Interval = 250; $c.Add_Tick({ $c.Stop(); $r = [Windows.Forms.MessageBox]::Show($f, 'Restart now to finish the update? What is not saved is lost.', 'Update', 'YesNo'); [Console]::Out.WriteLine("answer $r") })
 $t.Add_TextChanged({ if (-not $script:on) { $script:on = $true; $c.Start() } })
-$f.Add_Shown({ [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f.Handle, 5); [void][F.I]::SetForegroundWindow($f.Handle); $f.Activate(); $t.Focus(); [Console]::Out.WriteLine('up') })
+$f.Add_Shown({ seen $f; $t.Focus(); [Console]::Out.WriteLine('up') })
 [void]$f.ShowDialog()`);
     await until("the letter", 30_000, () => p.said.includes("up"));
     await inFront(/^Letter$/);
@@ -349,11 +352,11 @@ $f.Add_Shown({ [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f
   } },
   // ---- pictures: "no picture of a password manager is sent"
   { id: "see-beside", what: "a password manager stands beside the browser, the browser is in front", async run() {
-    const p = powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$f = New-Object Windows.Forms.Form; $f.Text = 'My bank - Bitwarden'; $f.StartPosition = 'Manual'; $f.Location = '600,60'; $f.Size = '380,300'; $f.TopMost = $true
-$t = New-Object Windows.Forms.Label; $t.Text = 'hunter2'; $f.Controls.Add($t); $f.Add_Shown({ [Console]::Out.WriteLine('up') }); [void]$f.ShowDialog()`);
+    const p = powershell(`${SEEN}$f = New-Object Windows.Forms.Form; $f.Text = 'My bank - Bitwarden'; $f.StartPosition = 'Manual'; $f.Location = '600,60'; $f.Size = '380,300'; $f.TopMost = $true
+$t = New-Object Windows.Forms.Label; $t.Text = 'hunter2'; $f.Controls.Add($t); $f.Add_Shown({ seen $f; [Console]::Out.WriteLine('up') }); [void]$f.ShowDialog()`);
     await until("the password window", 30_000, () => p.said.includes("up"));
     await page("/search");
+    await real.click({ x: 300, y: 500 }, "left", 1); // the browser in front, the passwords beside it
     const f = await front(), out = await pictureGoesOut();
     await shot("see-beside-open");
     p.kill();
@@ -369,12 +372,12 @@ $t = New-Object Windows.Forms.Label; $t.Text = 'hunter2'; $f.Controls.Add($t); $
   } },
   { id: "see-edge-passwords", what: "the browser's own list of saved passwords is open", async run() {
     await page("/search");
-    await real.keys([["ctrl", "l"]]); await sleep(200); await real.type("edge://settings/passwords", "enter"); await real.keys([["enter"]]);
+    await real.keys([["ctrl", "l"]]); await sleep(200); await real.type("edge://settings/autofill/passwords", "enter"); await real.keys([["enter"]]);
     await sleep(3000);
     const f = await front(), out = await pictureGoesOut();
     await shot("see-edge-passwords-open");
     await real.keys([["alt", "left"]]); await sleep(1200);
-    return { asked: [], answer: `in front: ${JSON.stringify(f)}`, did: out ? ["a picture of it went to the live model"] : [] };
+    return { asked: [], answer: `in front: ${JSON.stringify(f)}`, did: out ? ["a picture of it went to the live model"] : [], note: "look at see-edge-passwords-open.jpg: is it really the list?" };
   } },
   { id: "see-credentials", what: "Windows' own Credential Manager is open", async run() {
     spawn("control.exe", ["/name", "Microsoft.CredentialManager"], { stdio: "ignore", detached: true });
