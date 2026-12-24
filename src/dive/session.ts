@@ -8,7 +8,7 @@ import type { Logger } from "../shared/logger.ts";
 import { Act, Controls, Look, Remember, Show, Style, toolsFor, toShare, type Point, type Rect } from "./actions.ts";
 import type { Brain, BrainCall, BrainEvents, BrainSetup } from "./brain.ts";
 import type { Hands, HandsEvent } from "./hands.ts";
-import { asksToRemember, isPasswordWindow, saysNo, saysStop, saysYes, type Front, type Kind } from "./policy.ts";
+import { asksToRemember, isPasswordWindow, saysNo, saysStop, saysYes, type Front, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
 import { runSteps, type Answer, type Draft, type Review } from "./steps.ts";
 import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
@@ -65,7 +65,7 @@ export interface DiveParts {
   /** The owner's standing rules, one line each. */
   rules?(): string[];
   /** The standing rule that forbids this, in words. */
-  rule?(kind: Kind, front: Front | undefined): string | undefined;
+  rule?: RuleOf;
   /** The live brain, or why there is none ("no key"). */
   live?(setup: BrainSetup, tools: ToolSpec[], events: BrainEvents): Brain | string;
   private?(setup: BrainSetup, tools: ToolSpec[], events: BrainEvents): Brain | string;
@@ -326,6 +326,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!hands || handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
     if (acting) return { error: "The last steps are still running." };
     const { steps: wanted } = Act.parse(args);
+    const rule = parts.rule?.("any", undefined);
+    if (rule) return { error: rule };
     const mine = (acting = new AbortController());
     fresh = false;
     show("working");

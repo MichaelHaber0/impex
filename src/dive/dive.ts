@@ -59,9 +59,11 @@ export function createDive(o: DiveOptions): Dive {
     session: (id) => (current?.id === id ? current : undefined),
     async warm() {
       if (current || o.noHands || !o.store.settings().mode) return;
-      const hands = o.hands(() => {});
-      if (typeof hands === "string") return;
-      try { await hands.front(); } catch { /* the next opening says so */ } finally { hands.close(); }
+      let hands: ReturnType<DiveOptions["hands"]> = "";
+      try { // nobody waits for this, so nothing may throw; the next opening says what is wrong
+        hands = o.hands(() => {});
+        if (typeof hands !== "string") await hands.front();
+      } catch { /* above */ } finally { if (typeof hands !== "string") hands.close(); }
     },
     close: () => current?.close("IMPEX is closing."),
   };

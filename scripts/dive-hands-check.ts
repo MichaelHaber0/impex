@@ -59,8 +59,8 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
 const seen: Array<Record<string, any>> = [];
 let rest = "";
 form.stdout!.setEncoding("utf8").on("data", (d: string) => { rest += d; const lines = rest.split("\n"); rest = lines.pop()!; for (const l of lines) if (l.trim().startsWith("{")) seen.push(JSON.parse(l) as Record<string, any>); });
-let did = 0;
-user.stdout!.setEncoding("utf8").on("data", (d: string) => { did += d.split("\n").filter((l) => l.trim()).length; });
+let did = 0; // whole lines, however they are cut
+user.stdout!.setEncoding("utf8").on("data", (d: string) => { did += d.split("\n").length - 1; });
 const until = async (what: string, ms: number, ok: () => boolean) => { const t = Date.now(); while (!ok()) { if (Date.now() - t > ms) throw new Error(`not within ${ms} ms: ${what}`); await sleep(20); } return Date.now() - t; };
 const theUser = async (what: string) => { const n = did; user.stdin!.write(`${what}\n`); await until(`the user did "${what}"`, 5000, () => did > n); };
 const expect = (ok: boolean, what: string) => { if (!ok) throw new Error(what); };

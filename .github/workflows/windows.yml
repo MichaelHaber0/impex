@@ -33,6 +33,8 @@ on:
       # IMPEX Dive (ADR-0393): its hands are Windows' own mouse and keyboard.
       - "src/dive/**"
       - "scripts/dive-*.ts"
+      - "scripts/fake-live.ts"
+      - "test/unit/dive-*.test.ts"
       - "test/unit/start-and-end.test.ts"
       - "src/config/env-file.ts"
       - "src/shared/json-store.ts"

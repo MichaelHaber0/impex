@@ -7,6 +7,7 @@
 //   allow   the rest
 // What stands on the screen is never the user's word, however it is written.
 import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToSend } from "../governor-asked.ts";
+import type { DirectiveAction, DirectiveGate } from "../directives/store.ts";
 import type { Autonomy } from "../governor.ts";
 import { parseKeys, type Step } from "./actions.ts";
 
@@ -67,6 +68,8 @@ const SENDS = /^(?:send|post|publish|tweet|submit)\b(?!.*\b(?:settings|options|l
 const SENDS_WHAT_WAS_WRITTEN = /^(?:reply|reply all|comment|share|forward|message|done|invite|answer|respond)\b/i;
 const DELETES = /\b(?:delete|erase|wipe|uninstall|shred|factory reset|reset this pc)\b|^format$|\bformat (?:disk|drive|volume|usb)\b|\bformat\b.*\([a-z]:\)|\bempty (?:the )?(?:trash|bin|recycle bin|folder)|\bremove (?:the )?(?:account|user|member|device|everyone|all)\b|\b(?:clear|discard) (?:all|history|draft|changes|browsing)|\bdon'?t save\b|\b(?:close|deactivate|cancel) (?:my |your )?(?:account|subscription|membership|plan)\b|\bunsubscribe\b/i;
 const GRANTS = /^(?:allow|grant|authori[sz]e|install|run|run anyway|trust)\b|\b(?:install now|run anyway|allow access|grant access|turn off (?:firewall|protection|real-time protection))\b/i;
+
+const DELETING_COMMAND = /\b(?:rm|ri|del|erase|rmdir|rd|remove-item|clear-recyclebin|format|cipher|diskpart)\b(?:\s|$)|\breg(?:\.exe)?\s+delete\b/i;
 
 const DELETE_WORDS: ReadonlySet<string> = new Set(["delete", "remove", "erase", "wipe", "trash", "uninstall", "empty", "clear", "discard", "unsubscribe", "cancel", "format", "reset", "close"]);
 const GRANT_WORDS = /\b(?:install|allow|grant|authori[sz]e|run|trust|enable|set ?up|download|turn off)\b/i;
@@ -179,3 +182,19 @@ export const asksToRemember = (words: string): boolean => ASKS_TO_KEEP.test(word
 export const saysNo = (words: string): boolean => saysStop(words) || /^\W*(?:no|nope|don'?t|do not|wait|not (?:that|this|now|yet))\b/i.test(words);
 /** Only for what the user typed into IMPEX's own box. */
 export const saysYes = (words: string): boolean => /^\W*(?:yes|yep|yeah|ok|okay|sure|go(?: ahead)?|do it|send it|confirm|allow)\b[\w\s,!.]{0,20}$/i.test(words);
+
+export type RuleOf = (kind: Kind | "any", front: Front | undefined, what?: string) => string | undefined;
+/**
+ * The user's standing rules (ADR-0090) for what Dive does: by the kind of action, and by the tool of IMPEX that does the same, because a
+ * rule can name one ("don't use the terminal"). "any": every use of the mouse and keyboard. They know no kind for installing, allowing or
+ * typing an address: such a wish is only in the instructions of the model, and the question before the step stays.
+ */
+export function standingRule(o: { gate: Pick<DirectiveGate, "check">; directives: Pick<DirectiveGate, "check"> }): RuleOf {
+  return (kind, front, what = "") => {
+    const input = { app: front?.app, title: front?.title, what };
+    const actions: DirectiveAction[] = kind === "send" ? ["messages", "email", "posting"] : kind === "delete" || (kind === "run" && DELETING_COMMAND.test(what)) ? ["deleting"] : [];
+    const tool = kind === "any" ? "screen_act" : kind === "run" ? "run_command" : undefined;
+    return actions.map((action) => o.gate.check({ tool: "dive", input, risk: "consequential", kind: action })?.text).find(Boolean)
+      ?? (tool ? o.directives.check({ tool, input, risk: "consequential" })?.text : undefined);
+  };
+}

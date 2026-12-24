@@ -3,7 +3,7 @@
 import type { Autonomy } from "../governor.ts";
 import { parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import { HandsError, type Found, type Hands } from "./hands.ts";
-import { enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, type Control, type Front, type Kind } from "./policy.ts";
+import { enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, type Control, type Front, type RuleOf } from "./policy.ts";
 
 export interface Review { what: string; hold: boolean; seconds: number }
 export type Answer = "yes" | "no" | "none";
@@ -20,7 +20,7 @@ export interface StepWorld {
   autonomy(): Autonomy;
   draft: Draft;
   /** A standing rule of the user that forbids this, in words. */
-  rule?(kind: Kind, front: Front | undefined): string | undefined;
+  rule?: RuleOf;
   review(r: Review): Promise<Answer>;
   /** The pointer goes there next (0..1000), for the overlay. */
   pointer(at: Point, step: Step): void;
@@ -91,7 +91,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     const d = judge({ step, ...(control ? { control } : {}), ...(there ? { front: there } : {}), composed: w.draft.composed, ...(w.draft.command ? { command: w.draft.command } : {}), words: w.words(), autonomy: w.autonomy() });
     if (d.do === "refuse") return d.why;
     if (d.do === "allow") return { reviewed: false };
-    const rule = w.rule?.(d.kind, there);
+    const rule = w.rule?.(d.kind, there, d.kind === "run" && w.draft.command ? w.draft.command : d.what);
     if (rule) return rule;
     const answer = await w.review({ what: d.what, hold: d.hold, seconds: REVIEW_SECONDS });
     if (answer === "yes") return { reviewed: true };

@@ -1,8 +1,12 @@
 // What IMPEX Dive asks about and what it never does (ADR-0393).
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { Act, forGoogle, parseKeys, Step, toolsFor, toPixel, toShare } from "../../src/dive/actions.ts";
-import { asksToRemember, isPasswordWindow, judge, saysNo, saysStop, saysYes, type Decision, type Situation } from "../../src/dive/policy.ts";
+import { asksToRemember, isPasswordWindow, judge, saysNo, saysStop, saysYes, standingRule, type Decision, type Situation } from "../../src/dive/policy.ts";
+import { createDirectiveStore, type DirectiveAction } from "../../src/directives/store.ts";
 
 const chrome = { app: "chrome", title: "Inbox - Gmail - Google Chrome" };
 const at = (o: Partial<Omit<Situation, "step">> & { step: object }): Decision => judge({ composed: false, words: "", autonomy: "auto", front: { app: "chrome", title: "Example" }, ...o, step: Step.parse(o.step) });
@@ -130,4 +134,25 @@ test("places, keys and the tool list", () => {
   const g = JSON.stringify(forGoogle(toolsFor({ hands: true, pictures: true }), "BLOCKING"));
   assert.match(g, /"type":"OBJECT"/);
   assert.doesNotMatch(g, /"type":"object"|additionalProperties/);
+});
+
+// Found by the OpenCode review of PR 212: a rule that names a tool, or forbids deleting, did not reach what is typed into a terminal.
+test("a standing rule holds what Dive does as it holds IMPEX's tools: by kind, by tool, and for one business", () => {
+  const held = (rule: { actions?: DirectiveAction[]; tools?: string[]; business?: string }, ...call: Parameters<ReturnType<typeof standingRule>>) => {
+    const directives = createDirectiveStore({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")) });
+    directives.add({ said: "not until I say so", actions: rule.actions ?? [], ...(rule.tools ? { tools: rule.tools } : {}), ...(rule.business ? { business: rule.business } : {}) });
+    return Boolean(standingRule({ gate: directives, directives })(...call));
+  };
+  const cmd = { app: "windowsterminal", title: "PowerShell" }, mail = { app: "outlook", title: "Offer for Saunders" };
+  assert.equal(held({ actions: ["email"] }, "send", mail, "Press Send"), true);
+  assert.equal(held({ actions: ["spending"] }, "send", mail, "Press Send"), false);
+  assert.equal(held({ actions: ["deleting"] }, "delete", mail, "Press Delete"), true);
+  for (const c of ["del *.txt", "Remove-Item old -Recurse", "rm notes.txt", "rmdir /s old", "reg delete HKCU\\x"]) assert.equal(held({ actions: ["deleting"] }, "run", cmd, c), true, c);
+  for (const c of ["npm run delta", "dir", "echo model"]) assert.equal(held({ actions: ["deleting"] }, "run", cmd, c), false, c);
+  assert.equal(held({ tools: ["run_command"] }, "run", cmd, "dir"), true);
+  assert.equal(held({ tools: ["run_command"] }, "send", mail, "Press Send"), false);
+  assert.equal(held({ tools: ["screen_act"] }, "any", undefined), true);
+  assert.equal(held({ tools: ["run_command"], actions: ["email", "deleting"] }, "any", undefined), false);
+  assert.equal(held({ actions: ["email"], business: "saunders" }, "send", mail, "Press Send"), true);
+  assert.equal(held({ actions: ["email"], business: "saunders" }, "send", { app: "outlook", title: "Lunch" }, "Press Send"), false);
 });

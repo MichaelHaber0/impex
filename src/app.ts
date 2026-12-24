@@ -125,6 +125,7 @@ import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts
 import { createDive, type Dive } from "./dive/dive.ts";
 import { startHands } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
+import { standingRule } from "./dive/policy.ts";
 import { createPrivateBrain } from "./dive/private.ts";
 import { createDiveStore } from "./dive/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
@@ -1707,8 +1708,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"),
     rules: () => directives.active().filter((d) => !d.business).map((d) => d.said),
-    rule: (kind, front) => (kind === "send" ? ["messages", "email", "posting"] as const : kind === "delete" ? ["deleting"] as const : [])
-      .map((action) => gate.check({ tool: "dive", input: { app: front?.app }, risk: "consequential", kind: action })?.text).find(Boolean),
+    rule: standingRule({ gate, directives }),
     noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
     noHands, hears: voice.canTranscribe(),
     live(setup, tools, events) {

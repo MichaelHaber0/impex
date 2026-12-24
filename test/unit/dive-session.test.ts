@@ -116,6 +116,11 @@ test("the yes of the user counts for what they saw: a screen that changed meanwh
 test("a standing rule of the user holds a send back without a question", async (t) => {
   const d = start(t, { world: { under: { name: "Send", type: "Button" } }, parts: { rule: (kind) => (kind === "send" ? "Your rule: no messages." : undefined) } });
   assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /Your rule: no messages/);
+  const none = start(t, { parts: { rule: (kind) => (kind === "any" ? "Your rule: leave my mouse alone." : undefined) } });
+  assert.match(String((await none.act({ do: "move", x: 1, y: 1 })).error), /leave my mouse alone/);
+  assert.deepEqual(none.world.did.filter((x) => x.startsWith("move")), []);
+  const terminal = start(t, { world: { front: { app: "windowsterminal", title: "PowerShell" } }, parts: { rule: (kind, _front, what) => (kind === "run" && /del old\.txt$/.test(what ?? "") ? "Your rule: delete nothing." : undefined) } });
+  assert.match(String((await terminal.act({ do: "type", text: `cd ${"long/".repeat(60)}; del old.txt` }, { do: "keys", keys: "enter" })).error), /delete nothing/, "the whole line is looked at, not only what the question shows");
   assert.equal(d.of("review").length, 0);
 });
 
@@ -235,6 +240,7 @@ test("the helper is built once in advance for somebody who uses Dive, and for no
   assert.deepEqual(did, []);
   await dive.warm();
   assert.deepEqual(did, ["start", "front", "close"], "let go also when it failed");
+  await createDive({ store, hands: () => { throw new Error("no more programs can be started"); } } as unknown as DiveOptions).warm(); // nobody waits for it, so it never throws
 });
 
 test("when it takes long the bar says so, and takes it back; a helper that does not come does not blind it", async (t) => {
