@@ -19,7 +19,7 @@ Format:
 
 ## 2026-12-24: iPhone shortcuts people ask for, made, described and explained (Claude Code, branch claude/project-thread-nxokao, PR 209; ADR-0384, E-1650..E-1656)
 - Changed: new `src/shortcuts/` (plan, checks, Apple's file, signing, reader, tools) and `src/public/shortcuts.ts`; both lines offer `make_shortcut` and `read_shortcut`. A tool may give a `card` (its own words for the person, added by the code) and a `brief` (its short form for a small window). The public loop: `conversation.ts` (one nudge, two more rounds, another model), `model-gate.ts` (`hard`).
-- Verified: @CHECK@
+- Verified: type check; all unit tests on Linux (4,238: 4,231 pass, 7 skipped; models and signer mocked there); the seven offline evals; `test/live/shortcuts.live.test.ts` 9 of 10: Wikipedia answered 429 twice (its limit on the container's shared address; the same page answered 200 in between; all 10 passed in an earlier run).
 - Live, in a container without a key: the signer, the data addresses, 90 wishes on two small free models (`docs/evals/shortcuts-live-2026-12-24.md`), the owner's agent twice.
 - Not verified: a real iPhone (E-1654), the deployed pool of models, the server.
 - Deploy: egress hosts sign.shortcuty.app, www.icloud.com, cvws.icloud-content.com (`deploy/impex-egress.service`). Setting `IMPEX_SHORTCUT_SIGNER` (default on, `off` = words only). No migration. The public line and the owner's line both change; the broker does not.
