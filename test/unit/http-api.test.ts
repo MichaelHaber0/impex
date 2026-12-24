@@ -333,6 +333,11 @@ test("turning a preset off cancels it where it lives, so a job on the server goe
   assert.match(missing.data.error, /No scheduled task/);
 });
 
+test("somebody else's copy tells its window to leave the autonomy level to them (ADR-0412)", async (t) => {
+  const { get } = await server({}, t, { IMPEX_OWNER_NAME: "Anna" });
+  assert.equal((await get("/v1/settings")).data.ownChoice, true);
+});
+
 test("settings: the autonomy switch in the window takes effect on the next task and is written down", async (t) => {
   const { get, post, app, dataDir } = await server({ gemini: [toolCall("1", "schedule_task", { objective: "say hi", at: "2030-01-01T08:00:00+00:00" }), { reply: "Scheduled." }] }, t);
   assert.deepEqual((await get("/v1/settings")).data, { settings: {}, autonomy: "ask", levels: ["ask", "auto", "full"] });

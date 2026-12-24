@@ -177,6 +177,7 @@ try {
     is((await run(exe, [])) === 0, "the icon brings the window forward");
     await sleep(6000);
     picture("2-window");
+    is(!/"autonomy"/.test(fs.readFileSync(path.join(app, "data", "settings.json"), "utf8")), "the window does not give itself full access on somebody else's PC");
   });
 
   fs.mkdirSync(path.dirname(work), { recursive: true });
@@ -193,10 +194,10 @@ try {
     is(running().version === "1.0.1", "an IMPEX that runs is left alone");
     await end();
     asked.length = 0;
-    const opening = open();
-    await sleep(2500);
+    const opening = run(exe, []);
+    await sleep(1500);
     picture("3-update");
-    await opening;
+    is((await opening) === 0, "the icon's program ended well");
     await isUp("1.0.2");
     is(fs.existsSync(added) && kept(), "new code, the person's own files as they were");
     is(!asked.some((a) => a.includes("engine")), `the engine was not fetched again: ${asked.join(" ")}`);

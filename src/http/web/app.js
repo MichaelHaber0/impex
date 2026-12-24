@@ -2707,8 +2707,10 @@ renderView = async function (view) {
 // The fixed choices, set once on the server (they are remembered there).
 (async () => {
   try {
-    const s = (await api("/v1/settings")).settings || {};
-    const want = { autonomy: "full", alwaysListen: false, speakReplies: false, speakNotifications: false };
+    const now = await api("/v1/settings");
+    const s = now.settings || {};
+    // Full access is the owner's choice for his own IMPEX. In somebody else's copy (ADR-0412) the level is theirs to choose.
+    const want = { ...(now.ownChoice ? {} : { autonomy: "full" }), alwaysListen: false, speakReplies: false, speakNotifications: false };
     const missing = Object.fromEntries(Object.entries(want).filter(([k, v]) => JSON.stringify(s[k]) !== JSON.stringify(v)));
     if (Object.keys(missing).length) { await api("/v1/settings", missing); refreshState(); }
   } catch { /* the server will be asked again next time the window opens */ }

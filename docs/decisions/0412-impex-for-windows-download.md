@@ -18,6 +18,7 @@ and it auto updates when you start it"). Issues E-2110 to E-2129. Putting it on 
    Without internet IMPEX starts as it is.
 6. **A copy belongs to who installed it.** `.env`, `data/` and `workspace/` are never in a package; the build refuses files that look like keys.
    `IMPEX_OWNER_NAME` puts their name where prompts say the owner's (E-301), and the owner's server address is taken out of the pages (E-2111).
+   The window does not raise their copy to full access as it does for the owner: it stays at `auto` (asks after outside text) until they choose otherwise.
    An installed IMPEX does not edit its own code: the next update would wipe it.
 
 ## Limits
