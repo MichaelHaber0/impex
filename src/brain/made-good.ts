@@ -2,15 +2,15 @@
 // there already, then `cat > file` in a command; an edit whose old text was not found, then `sed -i`. A command's words do
 // not prove that (a `sed` that matches nothing ends well, a `cp` may put the old text back), so the file itself is read
 // again: it must hold what the failed call wanted to put there and what it lacked then. Compared here, never logged or kept.
-import fs from "node:fs";
 import path from "node:path";
+import { readStart } from "../shared/read-start.ts";
 import type { StepRecord } from "./agent.ts";
 
 const FILE_TOOLS = new Set(["write_code", "edit_code", "write_file", "edit_file"]);
 const MAX_BYTES = 2_000_000;
 
 const textOf = (file: string): string => {
-  try { return fs.statSync(file).size <= MAX_BYTES ? fs.readFileSync(file, "utf8") : ""; } catch { return ""; }
+  try { const { data, more } = readStart(file, MAX_BYTES); return more ? "" : data.toString("utf8"); } catch { return ""; } // it may hold more than it says (E-1767)
 };
 const even = (text: string) => text.replace(/\s+/g, " ").trim();
 const wordsIn = (text: string) => new Set(text.match(/[\p{L}\p{N}_]+/gu) ?? []);

@@ -175,7 +175,7 @@ function dig(value: unknown, path: string): unknown {
 function show(v: unknown): string | undefined {
   if (v === null || v === undefined || v === "") return undefined;
   if (typeof v === "string") {
-    const text = v.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    const text = v.replace(/<[^<>]*>/g, " ").replace(/\s+/g, " ").trim();
     return text.length > 200 ? `${text.slice(0, 199)}…` : text;
   }
   if (typeof v === "number" || typeof v === "boolean") return String(v);

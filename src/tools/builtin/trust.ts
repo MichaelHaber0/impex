@@ -15,12 +15,13 @@ import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
 import { carriedIn, filledIn, handedOn, ranInText, splitCommand, unfilled, type CarriedText, type SplitCommand } from "../../shared/command-text.ts";
 import { BLOCK, commandParts, noteValues, redirected, sayings, withoutRedirects, WORD_BRACES, type Part, type Step, type Values } from "../../shared/command-parts.ts";
+import { readStart } from "../../shared/read-start.ts";
 import { realish } from "../../shared/realpath.ts";
 import { FETCHES, fetchesInCode, NETWORK_CODE, programsStarted, recipes, talksToNetwork, unknownLibraries, VALUE } from "./code-reach.ts";
 import { NewFiles } from "./new-files.ts";
 import { besideOthers, markScratch, nobodyElses, ownScratch, watchScratch, type NamedFile } from "./scratch.ts";
 
-const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
+const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|\.playwright-mcp|attachments?|screenshots)(?:\/|$)/i;
 /** Where mail, chats and browsers keep what others wrote. */
 const MAIL_AND_CHATS = /\/library\/(?:messages|mail)(?:\/|$)|^\/var\/(?:spool\/)?mail(?:\/|$)|\/(?:\.?thunderbird|\.mozilla|\.config\/(?:google-chrome|chromium)|appdata\/(?:local|roaming)\/(?:google|mozilla|microsoft\/(?:edge|outlook)))(?:\/|$)/i;
 /** Another name for the folder a program works in, or for `/`: what lies behind it is not looked up. */
@@ -388,7 +389,8 @@ const readSmall = (file: string): string | undefined => {
   try {
     const st = fs.statSync(file);
     if (!st.isFile() || st.size > 512_000) return undefined;
-    return fs.readFileSync(file, "utf8");
+    const { data, more } = readStart(file, 512_000); // it may hold more than it says (E-1767)
+    return more ? undefined : data.toString("utf8");
   } catch {
     return undefined;
   }

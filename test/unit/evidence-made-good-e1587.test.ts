@@ -4,6 +4,7 @@
 // second file for a first that was never written, `ls` for a `tar` that failed). What a file holds and what a command did decide.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -125,6 +126,16 @@ test("E-1588, E-1643: a file that a file tool could not write is written once it
   }
   // Written and then lost again: the last state counts.
   assert.equal((await go((ws) => [["shell", { command: put(words, path.join(ws, "notes.md")) }], ["shell", { command: copy(ws, "old.md", "notes.md") }]])).status, "incomplete");
+});
+
+test("E-1993: a file that never ends or that nobody writes to does not hold up the look at a failed call", { skip: process.platform !== "linux" }, () => {
+  const pipe = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "e1993-")), "a.ts");
+  execFileSync("mkfifo", [pipe]);
+  // In a program of its own: before the fix the first took all memory and the second stood still.
+  const look = `const { createFailedChanges } = await import(${JSON.stringify(new URL("../../src/brain/made-good.ts", import.meta.url).href)});
+    const step = { tool: "write_code", ok: false, output: "refused", input: { path: process.argv[1], content: "hello world" } };
+    const changes = createFailedChanges(); changes.add(step); changes.settle(); console.log(step.madeGood === true);`;
+  for (const file of ["/dev/zero", pipe]) assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", look, file], { encoding: "utf8", timeout: 20_000 }).trim(), "false", file);
 });
 
 test("E-1588: an edit that asks for no change leaves nothing undone, when the file was changed otherwise", () => {

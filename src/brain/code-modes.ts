@@ -200,6 +200,8 @@ function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>)
     let then = cmds[j]!.then;
     // Nothing but a closing bracket after ";" or a new line: the group or the line ends there ("npm test;", "{ npm test; } && x").
     while ((then === ";" || then === "\n") && j + 1 < cmds.length && isEnd(cmds[j + 1]!)) then = cmds[++j]!.then;
+    // PowerShell makes a value of a program in brackets, and that ends well whatever the program did: `(npm test 2>&1)[-5..-1]`, `(npm test) -match "fail"`.
+    if (POWERSHELL && j === k && then !== ";" && then !== "\n" && cmds[k]!.lead.includes("(")) return false;
     if (then === "") return true;
     const next = cmds[j + 1]!;
     if (then === "&&") { hopped = true; j++; continue; }

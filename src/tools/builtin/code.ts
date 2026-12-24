@@ -16,8 +16,11 @@ import type { Risk, Tool } from "../registry.ts";
 import { askExits, exitsNote } from "../../shared/exit-codes.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { readStart } from "../../shared/read-start.ts";
+import { inTurns, translates, within } from "../../shared/turns.ts";
+import { NotAttempted } from "../outcome.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
-import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
+import { childEnv, hostExec, hostShell, isInside, isSensitivePath, PRETEND_FILES, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
 export const CODE_DESCRIPTION = "software engineering in any language: search and read code, edit files exactly, run tests, commands and git";
@@ -119,7 +122,32 @@ interface Found {
 }
 
 /** Source files under `root`, in a stable order, without dependency, build and state folders. */
-export function walk(root: string, opts: { glob?: string; selfRoot?: string } = {}): { files: Found[]; capped: boolean } {
+interface WalkOptions { glob?: string; selfRoot?: string }
+interface Walked { files: Found[]; capped: boolean }
+export function walk(root: string, opts: WalkOptions = {}): Walked {
+  const steps = walkSteps(root, opts);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; }
+}
+/** The same for a folder that may be big: what else IMPEX has to do goes on in between (E-1965). */
+async function walkInTurns(root: string, opts: WalkOptions, turn: () => Promise<void>, signal: AbortSignal): Promise<Walked> {
+  if (opts.glob) await usable(globToRegex(opts.glob), `glob (${opts.glob})`, signal);
+  const steps = walkSteps(root, opts);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; await turn(); }
+}
+/** How long a pattern may take for one file, or a glob for one folder (E-1966). */
+const LOOK_MS = 1_000;
+const endless = (what: string) => new NotAttempted(`This ${what} would not come to an end: it repeats something that already repeats, or has many repeats or choices in a row. Write it simpler, or look for plain words.`);
+/**
+ * Before a pattern from a model is used: the engine must be able to translate it. Tells whether it repeats or offers a choice: without that it cannot
+ * run away. With up to six of these signs it is translated in a moment: "((\b|)(\b|)…\w){3}aa" takes 0.04 s with six, 0.5 s with seven, 8 s with eight (E-1966).
+ */
+async function usable(re: RegExp, what: string, signal: AbortSignal): Promise<boolean> {
+  const signs = re.source.replace(/\\[^]|\[(?:\\[^]|[^\]\\])*\]/g, "").match(/[*+?{|]/g) ?? [];
+  if (signs.length > 6 && !(await translates(re, signal))) throw endless(what);
+  return signs.length > 0;
+}
+/** One step is one folder. */
+function* walkSteps(root: string, opts: WalkOptions): Generator<undefined, Walked> {
   const base = path.resolve(root);
   const matcher = opts.glob ? globToRegex(opts.glob) : undefined;
   const wholePath = Boolean(opts.glob?.includes("/"));
@@ -127,6 +155,7 @@ export function walk(root: string, opts: { glob?: string; selfRoot?: string } = 
   const stack = [base];
   let capped = false;
   while (stack.length) {
+    yield;
     const dir = stack.pop()!;
     let entries: fs.Dirent[];
     try {
@@ -135,16 +164,18 @@ export function walk(root: string, opts: { glob?: string; selfRoot?: string } = 
       continue;
     }
     entries.sort((a, b) => (a.name < b.name ? 1 : -1)); // popped in reverse: alphabetical
+    const wanted = matcher && within(LOOK_MS, () => new Set(entries.filter((e) => matcher.test(wholePath ? slash(path.relative(base, path.join(dir, e.name))) : e.name))));
+    if (matcher && !wanted) throw endless(`glob (${opts.glob})`);
     for (const e of entries) {
       const abs = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== ".github")) continue;
+        if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== ".github") || PRETEND_FILES.has(abs)) continue;
         if (opts.selfRoot && path.resolve(opts.selfRoot) === dir && (e.name === "data" || e.name === "workspace")) continue;
         stack.push(abs);
       } else if (e.isFile()) {
         if (BINARY.test(e.name) || isSensitivePath(abs)) continue;
+        if (wanted && !wanted.has(e)) continue;
         const rel = slash(path.relative(base, abs));
-        if (matcher && !matcher.test(wholePath ? rel : e.name)) continue;
         if (files.length >= MAX_FILES) {
           capped = true;
           return { files, capped };
@@ -162,8 +193,8 @@ function readText(file: string): string | undefined {
     const fd = openForRead(file); // the file that was opened is checked, not only its path (E-11)
     try {
       if (fs.fstatSync(fd).size > MAX_FILE) return undefined;
-      const buf = fs.readFileSync(fd);
-      return buf.includes(0) ? undefined : buf.toString("utf8");
+      const { data, more } = readStart(fd, MAX_FILE); // it may hold more than it says (E-1767)
+      return more || data.includes(0) ? undefined : data.toString("utf8");
     } finally {
       fs.closeSync(fd);
     }
@@ -304,7 +335,7 @@ export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | 
   if (has("package.json")) {
     let scripts: Record<string, string> = {};
     try {
-      scripts = (JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
+      scripts = (JSON.parse(readStart(path.join(dir, "package.json"), 2_000_000).data.toString("utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
     } catch {
       return { error: "package.json is not valid JSON." };
     }
@@ -389,11 +420,11 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     // A folder walk skips secret files; naming one file bypassed that (E-432), so it asks like read_code.
     riskFor: (i): Risk => (i.path !== undefined && isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: searchInput,
-    async run(i) {
+    async run(i, { signal }) {
       const root = path.resolve(i.path ?? ".");
       if (!fs.existsSync(root)) throw new Error(`No such file or folder: ${root}`);
-      const single = fs.statSync(root).isFile();
-      const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : walk(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) });
+      const single = fs.statSync(root).isFile(), turn = inTurns(signal);
+      const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : await walkInTurns(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) }, turn, signal);
       let re: RegExp;
       try {
         re = new RegExp(i.pattern, i.ignore_case ? "i" : "");
@@ -402,31 +433,34 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       const max = i.max_results ?? 40;
       const ctx = i.context ?? 0;
+      const mayRunAway = await usable(re, "pattern", signal);
       const out: string[] = [];
       const hitFiles: string[] = [];
       let hits = 0;
       let more = false;
-      outer: for (const f of files) {
+      for (const f of files) {
+        await turn();
         const text = readText(f.abs);
         if (text === undefined) continue;
         const lines = text.split(/\r?\n/);
-        let inFile = 0;
-        for (let n = 0; n < lines.length; n++) {
-          const line = lines[n]!;
-          if (line.length > 2_000 || !re.test(line)) continue;
-          if (hits >= max) {
-            more = true;
-            break outer;
-          }
-          hits++;
-          inFile++;
-          if (i.files_only) continue;
+        const look = () => {
+          const at: number[] = [];
+          for (let n = 0; n < lines.length && at.length <= max - hits; n++) if (lines[n]!.length <= 2_000 && re.test(lines[n]!)) at.push(n);
+          return at;
+        };
+        const at = mayRunAway ? within(LOOK_MS, look) : look();
+        if (!at) throw endless(`pattern, here in ${f.rel},`);
+        more = at.length > max - hits;
+        if (more) at.pop();
+        hits += at.length;
+        if (at.length) hitFiles.push(`${f.rel} (${at.length})`);
+        if (!i.files_only) for (const n of at) {
           for (let k = Math.max(0, n - ctx); k < n; k++) out.push(`${f.rel}-${k + 1}- ${lines[k]!.trimEnd().slice(0, 220)}`);
-          out.push(`${f.rel}:${n + 1}: ${line.trim().slice(0, 220)}`);
+          out.push(`${f.rel}:${n + 1}: ${lines[n]!.trim().slice(0, 220)}`);
           for (let k = n + 1; k <= Math.min(lines.length - 1, n + ctx); k++) out.push(`${f.rel}-${k + 1}- ${lines[k]!.trimEnd().slice(0, 220)}`);
           if (ctx) out.push("--");
         }
-        if (inFile) hitFiles.push(`${f.rel} (${inFile})`);
+        if (more) break;
       }
       if (hits === 0) return `No match for ${JSON.stringify(i.pattern)} in ${root} (${files.length} files searched${i.glob ? `, glob ${i.glob}` : ""}). Try a shorter pattern, ignore_case, or another folder.`;
       const head = `${hits}${more ? "+" : ""} match${hits === 1 ? "" : "es"} in ${hitFiles.length} file${hitFiles.length === 1 ? "" : "s"} under ${root}:`;
@@ -445,7 +479,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
     riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: outlineInput,
-    async run(i) {
+    async run(i, { signal }) {
       const target = path.resolve(i.path);
       const stat = fs.statSync(target);
       if (stat.isFile()) {
@@ -456,9 +490,11 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
         return symbols.length ? `${target} (${lines} lines):\n${symbols.join("\n")}` : `${target} (${lines} lines): no declarations recognised. Read it with read_code.`;
       }
       const depth = i.depth ?? 2;
-      const { files, capped } = walk(target, opts.selfRoot ? { selfRoot: opts.selfRoot } : {});
+      const turn = inTurns(signal);
+      const { files, capped } = await walkInTurns(target, opts.selfRoot ? { selfRoot: opts.selfRoot } : {}, turn, signal);
       const dirs = new Map<string, { files: string[]; deeper: number }>();
       for (const f of files) {
+        await turn();
         const parts = f.rel.split("/");
         const dir = parts.slice(0, Math.min(parts.length - 1, depth)).join("/");
         const slot = dirs.get(dir) ?? { files: [], deeper: 0 };

@@ -27,9 +27,9 @@ const ENDS_WELL = /(?:^|[;&(){\n]|\b(?:then|else|do|builtin|command)\s)\s*(?:exi
 /** A backtick at the end would take PowerShell's next line, which is the question, into the command; and these must stand first in a script. */
 const NOT_ASKED = /`\s*$|^\s*(?:(?:using|param|begin|process|end|dynamicparam)\b|#requires\b)/i;
 
-/** Only for a line whose own exit code can hide how a program of it ended: a pipe, in PowerShell also `npm test; echo done`. */
+/** Only for a line whose own exit code can hide how a program of it ended: a pipe, in PowerShell also `npm test; echo done` and `(npm test 2>&1)[-5..-1]`. */
 export function askExits(command: string, powershell: boolean): Asked {
-  const hides = powershell && TEST_COMMAND.test(command) ? /[|;\n{]/ : /(?<!\|)\|(?!\|)/;
+  const hides = powershell && TEST_COMMAND.test(command) ? /[|;\n{(]/ : /(?<!\|)\|(?!\|)/;
   if (!hides.test(command) || (powershell ? NOT_ASKED : ENDS_WELL).test(command)) return { script: command, read: (stdout) => ({ stdout }) };
   const mark = String(randomInt(10 ** 11, 10 ** 12));
   const script = powershell

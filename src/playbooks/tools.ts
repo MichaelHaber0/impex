@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../tools/registry.ts";
-import { DATA_GROUP, inWorkspace, loadTable, noTableFile, saveTable, type Table } from "../tools/builtin/data.ts";
+import { DATA_GROUP, inWorkspace, noTableFile, saveTable, wholeTable, type Table } from "../tools/builtin/data.ts";
 import { isSensitivePath } from "../tools/builtin/pc.ts";
 import { comparePeriods, comparisonText, dateSlots, dayInput, receivables, receivablesTable, receivablesText, slotsTable, today, WEEKDAYS, type Day } from "./math.ts";
 
@@ -21,7 +21,7 @@ export function playbookTools(opts: { workspace: string; timeZone?: () => string
   const read = (file: string, sheet?: string): Table => {
     const f = resolve(file);
     if (!fs.existsSync(f)) throw noTableFile(f);
-    return loadTable(f, sheet).table;
+    return wholeTable(f, sheet);
   };
   const save = (t: Table, file: string, overwrite?: boolean): string => {
     const out = resolve(file);
