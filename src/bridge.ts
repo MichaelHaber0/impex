@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
-import { childEnv, runProcess } from "./tools/builtin/pc.ts";
+import { programEnv, runProcess } from "./tools/builtin/pc.ts";
 import { holdPrivate, taskHoldsPrivate } from "./models/private-data.ts";
 import { marksFrom } from "./execution/handover.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
@@ -293,10 +293,10 @@ export function serverShellTool(guard: ProtectedOptions = {}): Tool<any> {
     async run(i, ctx) {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
       return runGuarded(i.command, undefined, guard, async () => {
-        const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
+        const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: programEnv() });
         const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
         return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 }

@@ -309,9 +309,20 @@ export class Tenant {
     return rows.map((r) => this.readMessage(r)).reverse();
   }
 
-  /** The account's newest messages of every conversation, in their order: to find what must be forgotten (forget.ts). */
+  /** The account's messages of every conversation, in their order, to find what must be forgotten (forget.ts). One at a time: all at once can be more than the memory holds (E-1751). */
+  *eachMessage(role?: Role): Generator<StoredMessage> {
+    const next = this.db.prepare("SELECT * FROM messages WHERE account = ? AND id > ? AND role = COALESCE(?, role) ORDER BY id LIMIT 1");
+    for (let r = next.get(this.account, 0, role ?? null); r; r = next.get(this.account, r.id as number, role ?? null)) yield this.readMessage(r);
+  }
+
+  /** The newest of them at once. */
   allMessages(limit = 5_000): StoredMessage[] {
     return this.db.prepare("SELECT * FROM messages WHERE account = ? ORDER BY id DESC LIMIT ?").all(this.account, limit).map((r) => this.readMessage(r)).reverse();
+  }
+
+  message(id: number): StoredMessage | undefined {
+    const r = this.db.prepare("SELECT * FROM messages WHERE id = ? AND account = ?").get(id, this.account);
+    return r && this.readMessage(r);
   }
 
   /** Every note in use, also suggestions and what is switched off or over. */

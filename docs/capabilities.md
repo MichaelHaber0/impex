@@ -258,6 +258,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `.env` and the grant/stop/rule files in `data/` too; a command that names one to write is refused, one that changes safety
   code anyway is undone and fails. `write_document`, `data_table` and `transcribe_audio` save only in the workspace or the
   user's Desktop/Documents/Downloads. Only the system's temp folders count as third-party (E-326). Mocked tests only.
+- What IMPEX keeps for itself (ADR-0408, `src/shared/own-files.ts`, `own-state.ts`): every tool that starts a program runs under
+  one guard; a change to IMPEX's own files is put back, kept in `data/set-aside` and told. Real programs on Linux, not tried on
+  Windows by hand.
+- IMPEX's own window (ADR-0408, `src/tools/builtin/hands.ts`): its keyboard and mouse look before every press and never operate it.
+  The scripts ran in PowerShell 7 against a stand-in for Windows; `hands-windows.test.ts` runs the look on GitHub's Windows.
+- IMPEX's own address (ADR-0408, `src/tools/builtin/own-door.ts`, `src/config/own-secrets.ts`): no program or browser tool of IMPEX
+  speaks to it or starts a second IMPEX, and what stands in its settings never reaches a model. It reads text; it is not a wall.
+- The server's fence (ADR-0091, ADR-0408): on for every server that runs commands, and open for the workspace IMPEX works in. The
+  file, code, document and program tools were tried behind the real kernel fence in the server's folder layout, on a copy.
 
 ## Memory and learning
 - Long-term memory, saved sessions and deterministic lessons; `recall_past` searches every past talk and task in one index that reads

@@ -105,7 +105,7 @@ export class WebTurn {
     if (!this.numbers.size) return text;
     const pages = new Map([...this.numbers].map(([url, n]) => [n, url])), missing = new Set<number>();
     const parts = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/); // code is left as it is
-    const out = parts.map((part, i) => (i % 2 ? part : part.replace(/([ \t]*)\[(\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})*)\](?!\()/g, (_, space: string, marks: string) => {
+    const out = parts.map((part, i) => (i % 2 ? part : part.replace(/((?<![ \t])[ \t]*)\[(\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})*)\](?!\()/g, (_, space: string, marks: string) => {
       const real = marks.split(",").map(Number).filter((n) => pages.has(n));
       if (!real.length || as === "speech") return "";
       for (const n of real) if (!text.includes(pages.get(n)!.replace(/\/$/, ""))) missing.add(n);

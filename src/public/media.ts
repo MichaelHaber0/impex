@@ -235,18 +235,19 @@ function sheetText(bytes: Buffer): string {
   let n = 0, on = false;
   if (last >= 0) for (const [text, tag] of pieces("xl/sharedStrings.xml")) {
     const word = words.get(n) ?? "";
-    if (on && wanted.has(n) && word.length < most) words.set(n, word + decodeXml(text, most));
+    if (on && wanted.has(n) && word.length < most) words.set(n, word + decodeXml(text, most - word.length));
     const kind = kindOf(tag), empty = tag.endsWith("/");
     if (kind === "t" || kind === "/t") on = kind === "t" && !empty;
     else if ((kind === "/si" || (kind === "si" && empty)) && ++n > last) break;
   }
-  const out: string[] = [];
-  let size = 0;
-  for (const row of rows) {
-    out.push(Array.from(row, (c) => typeof c === "number" ? words.get(c) ?? "" : c ?? "").join(" | "));
-    if ((size += out.at(-1)!.length + 1) > most) break;
+  let out = "";
+  // Two hundred cells may name the same long word: a row is written only as far as it is shown (E-1753).
+  for (const [i, row] of rows.entries()) {
+    if (i) out += "\n";
+    for (let c = 0; c < row.length && out.length <= most; c++) { const cell = row[c]; out += (c ? " | " : "") + (typeof cell === "number" ? words.get(cell) ?? "" : cell ?? ""); }
+    if (out.length > most) break;
   }
-  return out.join("\n");
+  return out;
 }
 
 const pdfText = (bytes: Buffer, run: typeof spawn): Promise<string | undefined> => inTurn(async () => {

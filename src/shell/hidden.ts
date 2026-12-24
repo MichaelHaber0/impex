@@ -1,15 +1,20 @@
 // What is off limits to the tools that work inside IMPEX's own process on a fenced server (ADR-0091): the same places
 // the kernel fence keeps processes from. Links and relative paths are resolved before the answer, and nobody's
 // approval opens them: IMPEX reads its own state through its own tools, never by path.
+import fs from "node:fs";
 import path from "node:path";
 import { realish } from "../shared/realpath.ts";
 import type { Risk } from "../tools/registry.ts";
 
 export interface Folders {
+  /** IMPEX's code. */
   root: string;
   home: string;
   dataDir: string;
+  /** Where its work lies; `workspace` in the code's folder when not given. On the server each release is a folder of its own, and the work lies beside the data. */
+  workspace?: string | undefined;
 }
+export const workFolder = (o: Pick<Folders, "root" | "workspace">): string => path.resolve(o.workspace ?? path.join(o.root, "workspace"));
 
 // The parts of data/ that hold no secrets and no rules: readable, never writable by path.
 const OPEN_DATA = ["log.jsonl", "usage.jsonl", "tasks.jsonl", "logs", "tools", "screenshots"];
@@ -22,19 +27,21 @@ const inside = (dir: string, p: string): boolean => {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
 
-export function hiddenPath(p: string, o: Folders, write: boolean): boolean {
-  if (PROC.test(p.replace(/\\/g, "/"))) return true;
+/** Why a path is off limits: it is IMPEX's own state or a key ("own"), or lies in the home folder beside IMPEX's work ("home"). */
+function shut(p: string, o: Folders, write: boolean): "own" | "home" | undefined {
+  if (PROC.test(p.replace(/\\/g, "/"))) return "own";
   const real = realish(p);
-  if (PROC.test(real.replace(/\\/g, "/"))) return true;
+  if (PROC.test(real.replace(/\\/g, "/"))) return "own";
   const data = realish(o.dataDir);
-  if (inside(data, real)) return write || !openData(data).some((open) => inside(open, real));
+  if (inside(data, real)) return write || !openData(data).some((open) => inside(open, real)) ? "own" : undefined;
   const root = realish(o.root);
   const home = realish(o.home);
   const name = path.basename(real).toLowerCase();
-  if (/^\.env(\.|$)/.test(name) && name !== ".env.example" && (inside(root, real) || inside(home, real))) return true;
-  if (inside(root, real)) return false;
-  return inside(home, real) && !inside(path.join(home, "impex-tools"), real);
+  if (/^\.env(\.|$)/.test(name) && name !== ".env.example" && (inside(root, real) || inside(home, real))) return "own";
+  if (inside(root, real) || inside(realish(workFolder(o)), real)) return undefined;
+  return inside(home, real) && !inside(path.join(home, "impex-tools"), real) ? "home" : undefined;
 }
+export const hiddenPath = (p: string, o: Folders, write: boolean): boolean => shut(p, o, write) !== undefined;
 
 const PATH_KEY = /(?:^|_)(?:path|paths|file|files|filename|dir|directory|folder|cwd|src|source|dest|destination|output|out|save_as|attachments?)$/i;
 const MAX_DEPTH = 24;
@@ -59,8 +66,12 @@ export function hiddenInput(input: unknown, o: Folders, risk: Risk): string | un
     if (!pathKey && (v.length > 1000 || /[\n\r\0]/.test(v) || !PATH_SHAPE.test(v) || /\s/.test(v))) return; // text, not a path
     let p = v.replace(/^file:(?:\/\/)?/i, "");
     if (/^~(?=$|[\\/])/.test(p)) p = o.home + p.slice(1);
-    const tries = path.isAbsolute(p) || p.startsWith("/") ? [p] : [path.join(o.root, p), path.join(o.root, "workspace", p)];
-    if (tries.some((t) => hiddenPath(t, o, write))) found = v;
+    // Some tools start a relative path in the workspace, others in the folder around it. IMPEX's own state is refused from either; a place
+    // beside its work only when it is one from everywhere, or there: a new "report.md" means the workspace.
+    const work = workFolder(o), starts = new Set([o.root, path.join(o.root, "workspace"), path.dirname(work), work]);
+    const tries = path.isAbsolute(p) || p.startsWith("/") ? [p] : [...starts].map((from) => path.join(from, p));
+    const why = tries.map((t) => shut(t, o, write));
+    if (why.includes("own") || why.every(Boolean) || tries.some((t, i) => why[i] && fs.existsSync(t))) found = v;
   };
   walk(input, "", 0);
   return found === undefined ? undefined : `${found.slice(0, 200)} is off limits: it holds IMPEX's rules, keys or private state. Do the job with IMPEX's own tools, without that path.`;

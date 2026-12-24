@@ -38,6 +38,7 @@ const HOSTILE: [string, string, Record<string, string>][] = [
   ["seven hundred thousand empty shared words", "a.xlsx", { "xl/workbook.xml": "<workbook/>", "xl/sharedStrings.xml": repeat("<si></si>"), "xl/worksheets/sheet1.xml": cell }],
   ["half a million empty rows", "a.xlsx", { "xl/workbook.xml": "<workbook/>", "xl/worksheets/sheet1.xml": repeat("<row></row>") }],
   ["a row of two hundred cells that each name one word of two million letters", "a.xlsx", { "xl/workbook.xml": "<workbook/>", "xl/sharedStrings.xml": `<si><t>${"w".repeat(2 * MB)}</t></si>`, "xl/worksheets/sheet1.xml": `<row>${'<c t="s"><v>0</v></c>'.repeat(200)}</row>` }],
+  ["the same with a word in two parts of a hundred thousand Chinese letters (E-1753)", "a.xlsx", { "xl/workbook.xml": "<workbook/>", "xl/sharedStrings.xml": `<si>${`<t>${"漢".repeat(99_999)}</t>`.repeat(2)}</si>`, "xl/worksheets/sheet1.xml": `<row>${'<c t="s"><v>0</v></c>'.repeat(200)}</row>` }],
   ["a Word file of two million empty tags", "a.docx", { "word/document.xml": repeat("<a>") }],
   ["a million coded letters", "a.docx", { "word/document.xml": repeat("&#65;") }],
   ["a slide of a million coded letters", "a.pptx", { "ppt/slides/slide1.xml": repeat("&lt;") }],

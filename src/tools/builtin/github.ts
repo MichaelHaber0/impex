@@ -11,8 +11,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { readStart } from "../../shared/read-start.ts";
-import type { Tool } from "../registry.ts";
+import type { Tool, ToolContext } from "../registry.ts";
 import { childEnv, runProcess } from "./pc.ts";
+import { runGuarded, type ProtectedOptions } from "./protected.ts";
 import { mayCarryOut } from "./exfil.ts";
 import { fetchPublicFollowing, readCapped } from "./fetch-url.ts";
 
@@ -28,7 +29,7 @@ const parseRepo = (s: string) => {
 };
 const tail = (s: string, n = 1500) => (s.length > n ? `...${s.slice(-n)}` : s);
 
-export function githubTools(o: { reposDir: string; downloadsDir?: string; getToken?: () => string | undefined }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function githubTools(o: { protect?: ProtectedOptions; reposDir: string; downloadsDir?: string; getToken?: () => string | undefined }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const sh = async (file: string, args: string[], cwd: string | undefined, signal: AbortSignal, timeoutMs = 900_000) => {
     // npm is a .cmd on Windows, which needs cmd.exe to start.
     const [f, a] = WIN && /^(npm|npx)$/.test(file) ? ["cmd.exe", ["/d", "/s", "/c", file, ...args]] : [file, args];
@@ -95,7 +96,10 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string; getTok
     group: "code",
     untrustedOutput: true,
     input: installInput,
-    async run(i, ctx) {
+    // A project's install step is a stranger's program.
+    run: (i, ctx) => runGuarded("", undefined, o.protect ?? {}, async () => ({ text: await installRepo(i, ctx), failed: false }), { tainted: true, what: "This project's install step" }),
+  };
+  async function installRepo(i: z.infer<typeof installInput>, ctx: ToolContext): Promise<string> {
       const { owner, name } = parseRepo(i.repo);
       const dir = path.join(o.reposDir, name);
       fs.mkdirSync(o.reposDir, { recursive: true });
@@ -123,8 +127,7 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string; getTok
       // Tags are left out. "<[^>]+>" would look for a ">" from every "<" to the end of the text (E-1961).
       if (readme) lines.push(`README (start):\n${readStart(readme, 200_000).data.toString("utf8").replace(/<[^<>]+>/g, "").slice(0, 2500)}`);
       return lines.join("\n");
-    },
-  };
+  }
 
   const downloadsDir = o.downloadsDir ?? path.join(path.dirname(o.reposDir), "downloads");
   const MAX = 500 * 1024 * 1024;

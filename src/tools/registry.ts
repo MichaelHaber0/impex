@@ -522,7 +522,9 @@ export interface ToolHooks {
   after(tool: string, input: unknown, result: { ok: boolean; output: string }, sessionId?: string): void;
 }
 
-export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks; paid?: PaidCheck } = {}): ToolRegistry {
+export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks; paid?: PaidCheck; conceal?: (text: string) => string } = {}): ToolRegistry {
+  /** What no tool may show a model, in an answer or in an error (ADR-0408). */
+  const shown = o.conceal ?? ((text: string) => text);
   const map = new Map<string, Tool>();
   const breaker = o.breaker ?? createBreaker();
   let specs: ToolSpec[] = [];
@@ -687,9 +689,9 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer, ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
+          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
         } catch (e) {
-          const full = describeThrown(e);
+          const full = shown(describeThrown(e));
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).
           // Classified on the whole text (a marker late in a long page still counts), shown capped.
           const message = full.length > MAX_OUTPUT_CHARS ? truncate(full) : full;

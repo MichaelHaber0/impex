@@ -215,7 +215,7 @@ function look(w: World, who: string, files: string): Now {
   const { account } = w.person(who), t = w.platform.store.tenant(account!);
   return {
     reminders: w.platform.jobs.waiting<{ text: string }>(account!, "reminder").map((r) => ({ text: r.payload.text, inMin: Math.round((r.runAt - w.now()) / 60_000), at: chicago(r.runAt) })),
-    memory: t.memories().filter((m) => m.confirmed).map((m) => m.text).join("\n"), chat: t.allMessages(1_000).map((m) => m.text).join("\n"), files, jobs: w.line.work.status(account!) ?? "", opened: w.opened,
+    memory: t.memories().filter((m) => m.confirmed).map((m) => m.text).join("\n"), chat: [...t.eachMessage()].map((m) => m.text).join("\n"), files, jobs: w.line.work.status(account!) ?? "", opened: w.opened,
   };
 }
 

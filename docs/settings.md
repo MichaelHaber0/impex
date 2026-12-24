@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-295 settings in use, 19 retired. 135 are read once at start by `src/config/` (Loader: yes):
+296 settings in use, 19 retired. 135 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -371,6 +371,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SANDBOX_PARENT` |  | process number | IMPEX | no | The IMPEX that watches a sandboxed run; the run ends when that is gone. |
 | `IMPEX_SANDBOX_RSS_MB` |  | megabytes | IMPEX | no | The memory limit a sandboxed run's preload enforces. |
 | `IMPEX_SEAL_IN` |  | base64 | IMPEX | no | The input of the Windows sealer's child process. |
+| `IMPEX_STARTED_BY` |  | tool | IMPEX | no | Set for the programs IMPEX's tools start: an IMPEX that finds it takes no settings and no orders (ADR-0408). |
 | `IMPEX_NO_WINDOW` |  | 1 | IMPEX | no | 1: start without opening the window; the desktop app and the self-check set it. |
 
 ## Development and evaluations
