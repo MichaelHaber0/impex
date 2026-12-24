@@ -522,7 +522,7 @@ export class PlatformChat {
       // A text chat is one conversation for good: what was said before the last dozen messages is found by its words (E-1456).
       const r = t.recall(bg ? bg.said : text, { now: this.now(), seen: new Set([...history.map((m) => m.id), ...(mine === undefined ? [] : [mine])]) });
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
-      const hidden = new Set(cuts.filter((k) => k.plan && !toBeDeleted(k, text)).map((k) => k.id)), listed = sent.filter((f) => !hidden.has(f.id));
+      const hidden = new Set(cuts.filter((k) => k.plan && !toBeDeleted(k, text, history.at(-1)?.text)).map((k) => k.id)), listed = sent.filter((f) => !hidden.has(f.id));
       const reopen = listed.some((f) => !fileTexts.some((x) => x.whole && x.name === f.name));
       const context = [
         ...(o.voice ? [`[for this message] ${o.voice === "line" ? LINE_CALL_STYLE : o.voice === "note" ? NOTE_STYLE : CALL_STYLE}`] : []),

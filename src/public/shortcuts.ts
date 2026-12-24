@@ -151,8 +151,9 @@ export function planShown(talk: ShortcutTalk, kept: readonly KeptShortcut[], tex
 export const planNote = (kept: KeptShortcut, web: Pick<WebTurn, "wrap">): string =>
   `[IMPEX's note, not the user's words: the shortcut “${kept.name}” that you made earlier in this chat is ${kept.outside ? `\n${web.wrap("the plan of that shortcut", kept.text)}\n` : kept.text}. If they want it changed, call make_shortcut with the whole plan, changed, under the same name. If they want something else, ignore this.]\n`;
 
-/** The plan itself is to go: only then it is a file like others, to be named and deleted. */
-export const toBeDeleted = (kept: KeptShortcut, text: string): boolean => asksToDeleteFile(text) && (SAYS.test(text) || nameHits([kept.name], text) >= Math.max(1, wordsOf(kept.name).length));
+/** The plan itself is to go: only then it is a file like others, to be named and deleted. `last`: IMPEX's message before, which may have handed it over. */
+export const toBeDeleted = (kept: KeptShortcut, text: string, last = ""): boolean => asksToDeleteFile(text)
+  && (SAYS.test(text) || nameHits([kept.name], text) >= Math.max(1, wordsOf(kept.name).length) || (last.includes(kept.name) && /\b(?:it|that|this)\b/i.test(text)));
 
 /** A shortcut file they sent, in words, under the name it is kept by; undefined for a file of another kind. */
 export function receivedShortcut(bytes: Buffer, name: string, kept: () => readonly KeptShortcut[]): { name: string; text: string } | { error: string } | undefined {

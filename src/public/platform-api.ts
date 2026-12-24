@@ -12,6 +12,7 @@ import { measure, worst, type Control, type Level, type PlatformSettings } from 
 import type { PlatformChat } from "./conversation.ts";
 import { cookie, equal, HttpError, input, readBody, send, sessionToken } from "./http.ts";
 import { CALL_LIMITS, CALL_NOTICE, checkWav, spoken } from "./call.ts";
+import { splitCallReply } from "../call/words.ts";
 import type { JobQueue } from "./jobs.ts";
 import type { ModelGate } from "./model-gate.ts";
 import { HashBusy, hashPassword, passwordProblem, verifyPassword } from "./passwords.ts";
@@ -433,7 +434,7 @@ export function platformApi(o: PlatformOptions) {
         const t1 = performance.now();
         const r = await quota(() => o.chat.turn(account, conversation.data, heard.text, { signal: AbortSignal.any([gone.signal, AbortSignal.timeout(CALL_LIMITS.turnMs)]), private: priv, voice: true }));
         const thinkMs = Math.round(performance.now() - t1);
-        const reply = r.limited === "cancelled" ? "Sorry, that took too long. Could you say it again?" : spoken(r.reply);
+        const reply = r.limited === "cancelled" ? "Sorry, that took too long. Could you say it again?" : spoken(splitCallReply(r.reply).say); // what is to be read or pasted is in the chat
         send(res, 200, { heard: heard.text, reply, ...(r.limited ? { limited: r.limited } : {}), ...(r.model ? { model: r.model } : {}), ...(r.files?.length ? { filesInChat: true } : {}), listenMs, thinkMs }); return true;
       } finally { release(); }
     }

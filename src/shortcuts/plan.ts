@@ -62,7 +62,7 @@ export function readPlan(draft: Draft): Plan {
   if (lines.length > MAX_STEPS) problems.add(`${lines.length} steps are too many: at most ${MAX_STEPS}. One shortcut does one job`);
 
   const used = new Set(lines.map((l) => l.step.do));
-  const name = shortcutName(draft.name);
+  const name = shortcutName(draft.name, draft.description);
   if ("problem" in name) problems.add(name.problem);
   const description = shortcutDescription(draft.description, "name" in name ? name.name : "", used, start);
   if ("problem" in description) problems.add(description.problem);

@@ -101,7 +101,7 @@ test("the public side's broker client speaks through the broker and refuses what
 });
 
 // ---- The call routes ----
-async function setup(t: TestContext, o: { speech?: Speech; trains?: boolean; reply?: (req: AdapterRequest) => string } = {}) {
+async function setup(t: TestContext, o: { speech?: Speech; trains?: boolean; reply?: (req: AdapterRequest) => string | { tool: string; input: object } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "impex-call-"));
   const accounts = new Accounts(":memory:", randomBytes(32));
   const codes: { email: string; code: string }[] = [];
@@ -112,7 +112,7 @@ async function setup(t: TestContext, o: { speech?: Speech; trains?: boolean; rep
     candidates: [{ provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 64_000, tools: true }],
     sendCode: async (email, code) => { codes.push({ email, code }); return true; },
     ...(o.speech ? { speech: o.speech } : {}),
-    providers: () => ({ async complete(req) { requests.push(structuredClone(req)); return { text: o.reply ? o.reply(req) : "It is sunny. **Bring** a hat, see https://x.example/w.", model: "m", stopReason: "end", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null }; } }),
+    providers: () => ({ async complete(req) { requests.push(structuredClone(req)); const a = o.reply ? o.reply(req) : "It is sunny. **Bring** a hat, see https://x.example/w."; return { ...(typeof a === "string" ? { text: a } : { text: "", toolCalls: [{ id: `c${requests.length}`, name: a.tool, input: a.input }] }), model: "m", stopReason: "end", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null }; } }),
   });
   const { server } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin: "https://public.example", platform: platform.api, trustProxy: true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -150,6 +150,16 @@ test("a spoken turn: the words are written down, answered in call style, saved l
   const saved = (await s.post("/api/messages", { id: s.conv }, s.cookie)).body as { role: string; text: string }[];
   assert.deepEqual(saved.map((m) => m.role), ["user", "assistant"]);
   assert.equal(saved[0]!.text, "what is the weather");
+});
+test("what is to be read or pasted is not read out: it is in the chat", async (t) => {
+  // No signer here, so the shortcut comes as the words for Apple's own builder (ADR-0384).
+  const s = await setup(t, { speech: listener("make me a shortcut that says hello"), reply: (req) => (req.messages.at(-1)!.role === "tool" ? "Done, the words are in our chat."
+    : { tool: "make_shortcut", input: { name: "Say Hello", description: "Says hello to you.", steps: [{ do: "speak", text: "Hello!" }] } }) });
+  const r = await s.turn(s.cookie, s.conv, WAV());
+  assert.equal(r.body.reply, "Done, the words are in our chat.");
+  const saved = (await s.post("/api/messages", { id: s.conv }, s.cookie)).body as { text: string }[];
+  assert.match(saved.at(-1)!.text, /^Done, the words are in our chat\.\nSay Hello: Says hello to you\.[\s\S]*```copy\nMake a shortcut named "Say Hello"/);
+  assert.doesNotMatch(saved.at(-1)!.text, /\[text\]/);
 });
 test("silence and Whisper's invented 'Thank you' never reach the model", async (t) => {
   const s = await setup(t, { speech: listener("Thank you.") });

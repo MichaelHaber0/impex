@@ -115,7 +115,13 @@ function sniff(b: Buffer, declaredName: string): AttachmentKind {
 
 /** Inspects one received attachment. `ok: false` means do not save it; tell the owner `reason`. */
 export function inspectAttachment(bytes: Buffer, declaredName = "attachment", declaredType = ""): InspectedAttachment {
-  const base = path.basename(declaredName.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").replace(/[^\w.\- ]/g, "_").trim().slice(0, 100) || "attachment";
+  // Letters of every language stay ("快捷方式" is a name, "____" is none), nothing a shell reads as more than a name does.
+  let base = "";
+  for (const c of path.basename(declaredName.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f'’]/g, "").replace(/[^\p{L}\p{M}\p{N}_.\- ]/gu, "_").trim()) {
+    if (base.length >= 100 || Buffer.byteLength(base + c) > 180) break; // a disk counts bytes
+    base += c;
+  }
+  base ||= "attachment";
   if (bytes.length > MAX_ATTACHMENT_BYTES) {
     return { ok: false, reason: "The file is over 10 MB, the most iMessage files IMPEX takes.", kind: "unknown", mediaType: MEDIA.unknown[0], name: base, mismatch: false };
   }

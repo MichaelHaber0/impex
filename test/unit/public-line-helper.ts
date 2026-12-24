@@ -24,7 +24,7 @@ export type Script = (req: AdapterRequest, last: string) => Step | Promise<Step>
 export const wav = (mark = "") => { const pcm = Buffer.alloc(16_000 * 2); pcm.write(mark, 0, "utf8"); const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); return Buffer.concat([h, pcm]); };
 export const until = async (ok: () => boolean, what: string, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${what}`); };
 
-export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; progressMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[]; signer?: string } = {}) {
+export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; progressMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[]; signer?: string; feedback?: boolean } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "impex-parity-"));
   const key = o.key ?? randomBytes(32);
   const clock = { ahead: 0 };
@@ -35,7 +35,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   const spokenTexts: string[] = [], log: string[] = [];
   const platform = createPlatform({
     accounts, dataDir: dir, memoryLimit: 1e12, now,
-    ...(o.web ? { webFetch: o.web } : {}), ...(o.signer ? { shortcutSigner: o.signer } : {}),
+    ...(o.web ? { webFetch: o.web } : {}), ...(o.signer ? { shortcutSigner: o.signer } : {}), ...(o.feedback ? { feedback: { mailer: { async send() { return true; } } as never } } : {}),
     policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }, { provider: "cloudflare", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
     candidates: o.candidates ?? [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
     speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => (speech.heard++, audio.subarray(44, 60)).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",

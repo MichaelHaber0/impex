@@ -8,13 +8,16 @@ import { runsByItself, type Start } from "./starts.ts";
 const SIRI_OWN = new Set(["weather", "timer", "set timer", "set a timer", "alarm", "set alarm", "set an alarm", "stop", "cancel", "help", "play music", "pause music", "next song", "call", "message", "text", "send message", "send a message", "reminder", "remind me", "add reminder", "calendar", "my calendar", "directions", "home", "take a photo", "take photo", "flashlight", "turn on flashlight", "battery", "volume", "brightness", "low power mode", "do not disturb", "dark mode", "airplane mode", "bluetooth", "wifi", "translate", "calculator", "news", "notes", "time", "date"]);
 const SMALL = new Set(["a", "an", "the", "to", "of", "for", "in", "on", "at", "and", "or", "by", "from", "with"]);
 
-/** The name made ready to say and to show, or what is wrong with it. */
-export function shortcutName(raw: unknown): { name: string } | { problem: string } {
-  const text = String(raw ?? "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/&/g, " and ").replace(/[^\p{L}\p{N}' -]+/gu, " ");
+const ENGLISH = /\b(?:the|your|you|of|and|for|with|what|when|how|each|every|from|it|its|to)\b/i;
+
+/** The name made ready to say and to show, or what is wrong with it. English titles have capitals; another language, known by the description, keeps its own. */
+export function shortcutName(raw: unknown, description: unknown = ""): { name: string } | { problem: string } {
+  const english = !description || ENGLISH.test(String(description));
+  const text = String(raw ?? "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/&/g, english ? " and " : " ").replace(/[^\p{L}\p{N}' -]+/gu, " ");
   const words = text.split(/[\s-]+/).map((w) => w.replace(/^'+|'+$/g, "")).filter((w) => w && !/^(?:shortcuts?|automation)$/i.test(w));
   if (words.length > 2 && /^(?:my|the|a|an)$/i.test(words[0]!)) words.shift();
   const shouted = words.every((w) => w === w.toUpperCase());
-  const name = words.map((w, i) => (i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : !shouted && /^[A-Z0-9]{2,4}$/.test(w) ? w : w[0]!.toUpperCase() + (shouted ? w.slice(1).toLowerCase() : w.slice(1)))).join(" ");
+  const name = words.map((w, i) => (i && !english && !shouted ? w : i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : !shouted && /^[A-Z0-9]{2,4}$/.test(w) ? w : w[0]!.toUpperCase() + (shouted ? w.slice(1).toLowerCase() : w.slice(1)))).join(" ");
   if (name.length < 2) return { problem: "name: give it a short name that says what it does, like \"Split the Bill\"" };
   if (name.length > 30 || words.length > 5) return { problem: `name "${name}" is too long to say or to fit under an icon: at most 5 words and 30 letters` };
   if (/^(?:new|test|untitled|example|sample|demo|untitled \d+)$/i.test(name)) return { problem: `name "${name}" does not say what it does` };

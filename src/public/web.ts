@@ -16,10 +16,14 @@ import { pageParts } from "./kept-files.ts";
 /** A standard fetch for the search tool, through fetchPublic (private addresses refused; the egress proxy when set). */
 export const publicFetch: typeof fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
-  const headers: Record<string, string> = {};
-  new Headers(init?.headers).forEach((v, k) => { headers[k] = v; });
-  return fetchPublic(url, init?.signal ?? AbortSignal.timeout(15_000), { method: init?.method ?? "GET", headers, ...(typeof init?.body === "string" || init?.body instanceof Uint8Array ? { body: init.body } : {}) });
+  return fetchPublic(url, init?.signal ?? AbortSignal.timeout(15_000), outgoing(init));
 };
+/** What of a tool's request is sent: a body is text, or bytes (a shortcut to be signed, ADR-0384). */
+export function outgoing(init?: RequestInit): { method: string; headers: Record<string, string>; body?: string | Uint8Array } {
+  const headers: Record<string, string> = {}, body = init?.body;
+  new Headers(init?.headers).forEach((v, k) => { headers[k] = v; });
+  return { method: init?.method ?? "GET", headers, ...(typeof body === "string" || body instanceof Uint8Array ? { body } : {}) };
+}
 
 const CONTENT_WORD = /[\p{L}\p{N}]{4,}/gu;
 const contentWords = (t: string) => new Set((t.normalize("NFKC").toLowerCase().match(CONTENT_WORD) ?? []));

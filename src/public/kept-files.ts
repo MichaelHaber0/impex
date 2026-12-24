@@ -75,7 +75,7 @@ export function asksToDeleteFile(words: string): boolean {
     return Boolean(verb) && !IN_IT.test(part.slice(verb!.index + verb![0].length).replace(/^\s*of\b/i, "").replace(TEXT_OF, "").replace(FROM_HERE, ""));
   });
 }
-const ANY_FILE = /^(?:(?:the|that|this|my|your|a|only|last)\s+)*(?:files?|documents?|docs?|pdfs?|spreadsheets?|sheets?|attachments?|text|it|that|this)$/i;
+const ANY_FILE = /^(?:(?:the|that|this|my|your|a|only|last)\s+)*(?:files?|documents?|docs?|pdfs?|spreadsheets?|sheets?|short ?cuts?|attachments?|text|it|that|this)$/i;
 
 /** `hidden`: ids of kept texts that are no documents of the person's (the plans of shortcuts made here). */
 export function keptFileTools(o: { tenant: Tenant; conversation: string; web: WebTurn; userText: string; hidden?: ReadonlySet<string> }): { read: Tool<z.infer<typeof readInput>>; forget: Tool<z.infer<typeof forgetInput>> } {

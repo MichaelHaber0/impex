@@ -178,6 +178,8 @@ test("a step no action can do gives words, never a file that leaves it out", () 
 test("names are short, say what it does and work with Siri", () => {
   const good: [string, string][] = [["split the bill", "Split the Bill"], ["My Water Tracker Shortcut", "Water Tracker"], ["🎉 PDF to Text!", "PDF to Text"], ["ON MY WAY", "On My Way"], ["Mom's ETA", "Mom's ETA"]];
   for (const [raw, name] of good) assert.deepEqual(shortcutName(raw), { name });
+  // Capitals on every word are English: another language keeps its own, with a capital at the start.
+  for (const [raw, description, name] of [["wer zahlt was", "Rechnet aus, was jeder zahlt.", "Wer zahlt was"], ["Wer zahlt's für Müller", "Rechnet den Anteil aus.", "Wer zahlt's für Müller"], ["registrar agua", "Guarda un vaso de agua en Salud.", "Registrar agua"], ["split the bill", "Works out what each person pays.", "Split the Bill"]] as const) assert.deepEqual(shortcutName(raw, description), { name });
   for (const bad of ["", "Test", "WhatsApp", "Set Timer", "A Very Long Name That Nobody Could Ever Say"]) assert.ok("problem" in shortcutName(bad), bad);
 });
 
