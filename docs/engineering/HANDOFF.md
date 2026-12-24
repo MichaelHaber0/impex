@@ -22,13 +22,26 @@ Format:
 - Changed: one engine (`src/shared/{recall,words,days,lasting,meaning,notes}.ts`, table `meaning.br`, 1.6 MB, MIT); owner's line `src/memory/talk.ts`, `memory/tools.ts`, `orchestrator.ts`
   (`earlierTalk`), `agent.ts` (`earlier`: right before his message, never saved), `app.ts`; public line `src/public/talk-index.ts`, `tenant-store.ts`, `conversation.ts`. `forget` now also covers his other
   chats and `recall_past` (E-1687). An address or number that only IMPEX had written in old talk is not a known one (E-1681).
-- Holds PR 205 at 81fa782c, so 204, and 202, 206, 207, 208 as they were then.
+- Holds PR 205 at e19a3ea1, so 204, and 202, 206, 207, 208 as they were then.
 - Verified: mocked: every row has a test that was red before; three made-up people in `eval:adaptive`; the full run is in the PR. Live with keyless free models and invented people, both lines, with and
   without the change: `docs/evals/recall-2026-12-23.md`.
 - Not verified: the server, the PC, a phone, Groq and Gemini.
 - Deploy: install `deploy/impex-public-memory.conf` (PR 203) on the public line FIRST: under 180 MB the kernel ends it otherwise. The line makes the tables `talk`, `talk_terms`, `talk_replies` at the first start and reads old messages in 200 at a time; about 10 MB more memory under
   load (142 to 149 MB). Way back rehearsed: the older version ignores the tables, and its deletes still clear them.
 - Open: E-1688 (`recall_past` keeps a second index, after PR 207), E-1678, E-1679.
+
+## 2026-12-24: the public number, judged by the conversations a new person has with it (Claude Code, branch claude/project-thread-308tf2, PR 205; ADR-0366..0368, E-1440..E-1459, E-1610..E-1629, E-1780..E-1789, E-1880..E-1889, E-2030..E-2039)
+- Why: it had been tested with scripted models. Twenty invented people texted it on live free models; with the review 70 findings, each fix with a test that failed before.
+- Changed, a turn: `src/public/closing.ts` (it ends with an answer), `limits.ts` (kept at a model limit, answered by itself), `promises.ts` + `claims.ts` (a promised reminder must wait in the queue), `clock.ts` + `shared/phone-zone.ts` (the person's own day).
+- Changed, memory: `kept-files.ts` (documents stay with the chat), `own-words.ts`, `forget.ts` + `told.ts` (only an order to IMPEX deletes, one thing stays one thing), sealed inbox and notes of what was sent (`imessage-inbox.ts`, `photon/outbox.ts`).
+- Changed, work and web: jobs end with their file (`work.ts`), PDFs (`tools/builtin/pdf.ts`), weather (`weather.ts`), long pages and links of a page (`web.ts`, `shared/acting-links.ts`), Mwmbl behind the big engines (`web-search.ts`, both lines), dates in `calculate`.
+- **Independent review** (another Claude thread): 24 faults, among them a text to somebody else sent up to six times (E-1780), "forget my history exam" deleting the chat (E-1885), a new check that corrected right answers (E-2034) and one that deleted a note after "help me forget my ex" (E-2030); all fixed.
+- Lesson: a rule that acts by itself needs two witnesses, the person's words and the model's own answer. Words alone were wrong in every round.
+- Moved: `wrongWeekday` and `calendarSays` to `src/shared/weekdays.ts`; `verifier.ts` still exports them.
+- Verified: the area's 95 test files, 1,229 pass; the whole check runs at GitHub for this commit. Live: 570 of 578 checks in seven runs (a sample, no rate). Rehearsal from main 58890260 to this, and back. `npm run load:imessage` at 180 MB: nobody's text lost; without the memory settings of PR 203 the line was once ended in the burst of 100 (12 people asked to write again), with them 100 of 100 answered.
+- Not verified: a real iPhone, real Photon, the server's Groq and Gemini, a model that sees pictures.
+- Deploy: the broker before the line (new optional field `patient`), hosts `api.met.no` and `mwmbl.org`, `deploy/impex-public-memory.conf` (PR 203) for 25 voice notes or 100 texts at once. No new setting. The way back is in ADR-0366.
+- Open: E-1203 (a burst of CPU while idle, seen once), the possible next steps in ADR-0366, and the reviewer's last suggestion (`suggestions/205-25-…diff` in the project folder: a claim counts only when nothing else stands in the answer). The block is used up.
 
 ## 2026-12-23: everyday jobs on free models, measured, fixed, measured again (Claude Code, branch claude/project-thread-5vph5f, PR 204; ADR-0369..0371, E-1460..E-1479, E-1590..E-1609, E-1730..E-1739, E-1770..E-1779, E-1870..E-1876)
 - Measured: `npm run eval:everyday:live` in a cloud container without any key, three times the same 20 jobs, of which 18 can be tested there: 14 passed on main 5889026, 11 on 31fa29b9, 13 on d5567291. Then 14 questions written before they were run: 11 on 43d7fdd2 (12 really done); six more, four of them about a part of a long page: 6 on 2013b458; four with every search engine refusing: 4 on 164afae5. Reports: `docs/evals/everyday-*2026-12-2*.md`. **No better rate is shown**: the free models' speed that hour moves a run by about three jobs. What is shown is why jobs failed, and that those causes are gone.
@@ -615,10 +628,3 @@ Format:
 - Not touched on purpose: `registry.ts`, egress and code tools (other threads: E-400, E-401..E-403 still fail in the benchmark).
 - Verified: unit tests per fix; `npm run eval:planning` 25/25; `npm run check` result and benchmark before/after in the PR text. Live: only plan-dates and budget-sheet reruns (before the closure change); nothing live after it.
 - Next free in this block: E-590 (no new id was needed), ADR 0219.
-
-## 2026-12-13: memory, research and business operations (Claude Code, branch claude/project-thread-s5fvmd, ADR-0255..0259, E-790..E-819)
-- Done (all mocked, nothing deployed, nothing live): ten memory topics + last-confirmed + staleness/assumption words, public per-account expiry and isolation tests (0255); research ledger with credibility, dates, quote checks, cache and three tools (0256); checked lead dataset, safe CSV, drafts, preview that shares `screenAudience` with the send, `business_review`/`business_configure`/presets (0257); four-part lessons from a mistake fixed in the same task (0258); `IMPEX_CROSS_PROJECT_LINKS` (default off) links in `recall` (0259).
-- Gotchas: always-sent tool specs are at the E-419 budget (14,300 chars) and the `load_tools` description at 2,400: no new always-sent params or long group lines; test hosts on `example.com` subdomains collapse to one registrable domain (use `name.example`); `mock.sent` counts campaigns, not recipients; public code must reach memory topics through `src/shared/`.
-- Not built: competitor monitoring, pricing, inventory, orders, supplier research, reconciliation (E-817). Not measured: whether lessons change behaviour; the research engine on the real web (do after a deploy: research one real question and read `research_report`).
-- Independent fresh-subagent review: no P1; P2s fixed with tests (E-818, E-819). Left open on purpose (P3): sentence-initial capitalised words can create false links; a model-rewritten note keeps its old confirmation date; expired public notes are never purged; `research_claim` output counts as untrusted because it echoes page quotes.
-- The block E-790..E-819 and ADRs 0255..0259 are used up.

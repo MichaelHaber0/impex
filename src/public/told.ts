@@ -127,3 +127,8 @@ export function deletions(message: string): Deletion[] {
     return { ...d, beside: others.some((l) => l !== line), lead: without(line.from, own.from, line.orders), rest: without(own.to, line.to, line.orders) };
   });
 }
+/**
+ * The words tell IMPEX to delete something it keeps, so they are no fact about the person (E-2032). "My trash day is tuesday",
+ * "don't forget my daughter is allergic to nuts" and "i want my tattoo removed" have a word for it too, and are facts.
+ */
+export const ordersDeletion = (text: string): boolean => deletions(text).some((d) => d.who === "impex" && (FIRST_VERB.test(text) || /\b(?:data|info\w*|everything|all|notes?|memor\w*|messages?|chats?|history|account)\b/i.test(d.what)));

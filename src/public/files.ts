@@ -17,9 +17,11 @@ export const MIME = {
   pdf: "application/pdf",
 } as const;
 
+/** What a name that is cut off must not end in: "30 min dog walk and". */
+const LOOSE_END = / (?:(?:and|or|then|but|the|an?|to|for|of|in|on|at|by|with|from|as|it|its|that|put|my|your|me|please) )*(?:and|or|then|but|the|an?|to|for|of|in|on|at|by|with|from|as|it|its|that|put|my|your|me|please)$/i;
 /** A safe file name: letters, digits, space, dot, dash, underscore; no path; the given extension. */
 export function safeName(raw: string, ext: keyof typeof MIME): string {
-  const base = raw.normalize("NFKC").replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\.+/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").replace(/\s+/g, " ").replace(/^(.{20,60}) .*$/u, (all, cut: string) => all.length > 60 ? cut : all).slice(0, 60).trim();
+  const base = raw.normalize("NFKC").replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\.+/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").replace(/\s+/g, " ").replace(/^(.{20,60}) .*$/u, (all, cut: string) => all.length > 60 ? cut.replace(LOOSE_END, "") : all).slice(0, 60).trim();
   return `${base || "IMPEX"}.${ext}`;
 }
 

@@ -17,8 +17,11 @@ import { ASKS_TO_DELETE, deletions, isHello, type Deletion } from "./told.ts";
 export const ASKED = "(The user asked IMPEX to forget something it knew.)", DONE = "I deleted what you asked me to forget.";
 /** Of this turn: `mine` is the user's message as it is stored, `lines` say what was deleted, `says` whether a text would bring it back, `closest` is a note that only comes near what they named, `all` that no single thing was meant, `undone` what is ordered and still there. */
 export interface Forgot { conversation: string; mine: number | undefined; lines: string[]; says?: (text: string) => boolean; closest?: string; all?: boolean; undone?: () => Undone | undefined }
-/** All of it, or these notes (none: only messages say it). `named`: how the person put it. `order`: that is what they say, no line of a text or a list. `clear`: no other note fits. */
-export interface Undone { all: boolean; notes: string[]; named: string; order: boolean; clear: boolean }
+/**
+ * All of it, or these notes (none: only messages say it). `named`: how the person put it. `order`: that is what they say, no line of a text or a list.
+ * `sure`: the words can mean nothing else, as "forget the peanuts" can. `clear`: no other note fits.
+ */
+export interface Undone { all: boolean; notes: string[]; named: string; order: boolean; sure: boolean; clear: boolean }
 
 /** Words that name nothing. */
 const EMPTY = new Set(("a about an and all also am any anything are as at be been but by can chat clear conversation could data delete deleted details did do dont erase ever every everything fact facts for forget from get give had has have he her him his history how "
@@ -68,7 +71,9 @@ const inside = (a: readonly string[], b: readonly string[]): boolean => a.length
 const fits = (x: Thing, text: string): boolean => inside(x.words, content(text)) && !someoneElses(x.said, text);
 /** Two things in one order: "my birthday and my locker code". */
 const AND_MORE = /\s*(?:[,;&+]|\b(?:and|plus|y|et|und)\b)\s*(?=(?:my|our|the|that|where|what|when|how|who|his|her|their|mis?|mes|ma|mon|mein\p{L}*)\b)/iu;
-const ALL_ABOUT = /\b(?:everything|anything|whatever|all|every|todo|tout|alles)\b/i, SAYS_FORGET = /^\P{L}*(?:forget|vergiss|olvid|oubli)/iu;
+const ALL_ABOUT = /\b(?:everything|anything|whatever|all|every|todo|tout|alles)\b/i, SAYS_FORGET = /^\P{L}*(?:forget|vergiss|olvid|oubli)|\byour (?:notes?|memor(?:y|ies))\b|\bnotes? (?:about|on|of|that|with|where)\b/iu;
+/** Of their own: "forget my address", "forget that i work at a bank". "Forget the pizza" and "forget sarah" are said for "never mind" as well (E-2030). */
+const OF_THEIRS = /(?<![\p{L}\p{N}])(?:my|mine|our|ours|i|i'?m|i'?ve|i'?d|me|we|you|u|notes?|memor(?:y|ies)|mis?|m[ií][oa]s?|nuestr[oa]s?|soy|tengo|mon|ma|mes|notre|nos|je|j'\p{L}+|meine?\p{L}?|unsere?\p{L}?|ich)(?![\p{L}\p{N}])/iu;
 /** One order: what it names, as a whole and in its parts. */
 interface Order { whole: Thing; parts: Thing[]; all: boolean; forget: boolean }
 function orderOf(what: string): Order {
@@ -262,13 +267,13 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const list = (all: readonly string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0] ?? "");
 
 /** What the model is told once when it only says that something is deleted (E-2030). */
-export const callItNow = (left: Undone): string => `[IMPEX check, not from the user] Nothing is deleted yet${left.notes.length ? `: ${quote(left.notes)} ${left.notes.length > 1 ? "are" : "is"} still in my notes` : ""}, because forget_memory was not called. Call it now${left.all ? ", without `about`" : ""}. If they meant something else (${left.all ? "" : "a line of a text, "}a reminder, a file), answer again and do not say that anything is deleted.`;
-/** What the person is told when nothing went although they asked, or the reply says so: what is there still, and the words that delete it. */
-export function notDeleted(left: Undone | undefined, closest?: string): string {
+export const callItNow = (left: Undone): string => `[IMPEX check, not from the user] Nothing is deleted yet${left.notes.length ? `: ${quote(left.notes)} ${left.notes.length > 1 ? "are" : "is"} still in my notes` : ""}, because forget_memory was not called. Call it now${left.all ? ", without `about`" : ""}. If they meant something else (${left.all ? "" : "“never mind”, a line of a text, "}a reminder, a file), answer again and do not say that anything is deleted.`;
+/** What the person is told when nothing went although they asked, or the reply says so: what is there still, and the words that delete it. `asks`: the reply asks something already, so a yes would not say to what. */
+export function notDeleted(left: Undone | undefined, closest?: string, asks = false): string {
   if (closest) return `To be clear: nothing was deleted. The closest note I have is ${quote([closest])}. Do you want me to delete ${quote([closest])}?`;
   if (!left) return "To be clear: nothing was deleted.";
   const { notes, named, clear } = left, what = left.all ? "nothing was deleted" : notes.length ? `${quote(notes)} ${notes.length > 1 ? "are" : "is"} still in my notes` : "nothing was deleted";
-  const how = left.all ? "Text “forget everything” on its own if all of it should go." : !clear ? "Text “forget” and which one should go." : named && named.length <= 80 && !named.includes("\n") ? `Text “forget ${named}” on its own if that should go.` : notes.length ? `Do you want me to delete ${quote([notes[0]!])}?` : "";
+  const how = left.all ? "Text “forget everything” on its own if all of it should go." : !clear ? "Text “forget” and which one should go." : notes.length && notes.length <= 5 && !asks && !notes.some((n) => /[“”"?]/.test(n)) ? `Do you want me to delete ${quote(notes)}?` : named && named.length <= 80 && !named.includes("\n") ? `Text “forget ${named}” on its own if that should go.` : "";
   return `To be clear: ${what}.${how ? ` ${how}` : ""}`;
 }
 
@@ -380,8 +385,10 @@ export function forgetTool(o: {
   forgot.undone = () => {
     try {
       const found = find(undefined, true);
-      if ("scope" in found) { const order = found.scope !== "unclear"; return { all: true, notes: [], named: "", order, clear: order }; }
-      return { all: false, notes: found.notes.map((m) => m.text), named: found.orders.map((x) => x.whole.said).join(" and "), order: found.orders.length > 0 && found.orders.every((x) => x.forget), clear: found.clear };
+      if ("scope" in found) { const order = found.scope !== "unclear"; return { all: true, notes: [], named: "", order, sure: order, clear: order }; }
+      // Only IMPEX itself can be told: "help me forget my ex", "can amazon forget my card" and a line to translate are no order.
+      const sure = exactly.length > 0, order = sure || (found.orders.length > 0 && deletions(userText).some((d) => d.who === "impex") && found.orders.every((x) => x.forget && OF_THEIRS.test(x.whole.said)));
+      return { all: false, notes: found.notes.map((m) => m.text), named: found.orders.map((x) => x.whole.said).join(" and "), order, sure, clear: found.clear };
     } catch { return undefined; }
   };
   return {
