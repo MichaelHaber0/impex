@@ -316,6 +316,8 @@ summary{min-height:44px;padding:var(--s2) 0;cursor:pointer}
 .check input{flex:none}
 .check label{font-weight:400;flex:1}
 fieldset{border:0;margin:0;padding:0;min-width:0}
+.group{display:grid;gap:var(--s4)}
+.group>legend{font:var(--weight-heading) var(--t-md)/1.3 var(--font-heading);margin-bottom:var(--s3)}
 legend{padding:0;margin-bottom:var(--s2)}
 .error{color:var(--danger);font-weight:600}
 [aria-invalid=true]{border-color:var(--danger)}

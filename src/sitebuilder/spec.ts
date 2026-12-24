@@ -31,12 +31,12 @@ export const imageSchema = z.object({
 const action = z.object({ label: text(80), href: text(500), style: z.enum(["primary", "secondary", "accent"]).optional() }).strict();
 const base = { id: z.string().regex(slugRe).max(40).optional(), title: text(200).optional(), sample: z.boolean().optional().describe("true when the content is an example the owner has not given: it is shown with a visible 'Sample content' notice and the site is not publish-ready.") };
 /** Every section but the hero and the call to action also takes a line under its title and buttons at its end. */
-const usual = { ...base, intro: text(2000).optional(), actions: z.array(action).max(3).optional() };
+const usual = { ...base, intro: text(6000).optional(), actions: z.array(action).max(3).optional() };
 
 /** One field of a form (E-1404). There is no password, card or file field: a static site must not ask for those. */
 const fieldSchema = z.object({
-  label: text(200), type: z.enum(["text", "email", "tel", "textarea", "select", "checkbox", "number", "date", "url"]).default("text"),
-  required: z.boolean().optional(), options: z.array(text(120)).min(1).max(60).optional(), hint: text(400).optional(),
+  label: text(600), type: z.enum(["text", "email", "tel", "textarea", "select", "checkbox", "number", "date", "url"]).default("text"),
+  required: z.boolean().optional(), options: z.array(text(300)).min(1).max(300).optional(), hint: text(1000).optional(), group: text(160).optional().describe("The heading of this part of the form; the fields after one another with the same group stand under it."),
 }).strict().refine((f) => f.type !== "select" || f.options !== undefined, "a select needs options");
 export type FormField = z.infer<typeof fieldSchema>;
 
@@ -53,7 +53,7 @@ export const sectionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("contact"), ...usual,
     form: z.boolean().optional().describe("A message form, sent to contact.formEndpoint or contact.email. Default true."),
-    formTitle: text(160).optional(), submitLabel: text(60).optional(), formNote: text(1000).optional(),
+    formTitle: text(160).optional(), submitLabel: text(60).optional(), formNote: text(3000).optional(),
     fields: z.array(fieldSchema).min(1).max(40).optional().describe("The form's own fields; without them it asks for name, email and message."),
   }).strict(),
   z.object({ type: z.literal("text"), ...usual, body: text(20_000).describe("Paragraphs separated by a blank line; a line starting with '- ' is a bullet, '## ' a sub-heading, '1. ' a numbered item."), image: imageSchema.optional() }).strict(),
@@ -233,8 +233,8 @@ export function exampleEndpoint(address: string): boolean {
 }
 
 export const hasForm = (s: Section): boolean => s.type === "contact" && s.form !== false;
-/** Where the forms in a page's or view's own markup send to. */
-export const markupTargets = (spec: Spec): Array<FormTarget & { file: string }> => (spec.kind === "app" ? spec.views.flatMap((v) => formTargets(v.html).map((t) => ({ file: "index.html", ...t }))) : spec.pages.flatMap((p) => p.sections.flatMap((s) => (s.type === "html" ? formTargets(s.html).map((t) => ({ file: pageFile(p.slug), ...t })) : []))));
+/** Where the forms in a page's or view's own markup send to. `which`: only those of markup it accepts. */
+export const markupTargets = (spec: Spec, which: (html: string) => boolean = () => true): Array<FormTarget & { file: string }> => (spec.kind === "app" ? spec.views.flatMap((v) => (which(v.html) ? formTargets(v.html).map((t) => ({ file: "index.html", ...t })) : [])) : spec.pages.flatMap((p) => p.sections.flatMap((s) => (s.type === "html" && which(s.html) ? formTargets(s.html).map((t) => ({ file: pageFile(p.slug), ...t })) : []))));
 /** An address that reaches nobody: none, or a made-up one (E-1413). One on the site itself is judged with its pages (`siteTakes`). */
 export const reachesNobody = (to: string): boolean => to === "" || (/^mailto:/i.test(to) ? nobodysEmail(mailOf(to)) : /^https?:/i.test(to) && exampleEndpoint(to));
 export const mailOf = (to: string): string => /^mailto:([^?]*)/i.exec(to)?.[1] ?? "";

@@ -101,16 +101,17 @@ const PLAIN_FORM: FormField[] = [{ label: "Your name", type: "text", required: t
 function fieldNames(fields: readonly FormField[]): string[] {
   const used = new Set<string>();
   return fields.map((f) => {
-    const usual = f.type === "email" ? "email" : f.type === "textarea" && /^message$/i.test(f.label) ? "message" : /^(?:your |full |contact )?name$/i.test(f.label) ? "name" : f.label;
-    let name = used.has(usual) ? f.label : usual;
-    for (let n = 2; used.has(name); n++) name = `${f.label} ${n}`;
+    const label = f.label.length > 80 ? `${f.label.slice(0, 80).replace(/\s+\S*$/, "")}...` : f.label; // a consent line is a paragraph
+    const usual = f.type === "email" ? "email" : f.type === "textarea" && /^message$/i.test(label) ? "message" : /^(?:your |full |contact )?name$/i.test(label) ? "name" : label;
+    let name = used.has(usual) ? label : usual;
+    for (let n = 2; used.has(name); n++) name = `${label} ${n}`;
     used.add(name);
     return name;
   });
 }
 const COMPANY = /^(?:company|organi[sz]ation|business)$|\b(?:business|company|organi[sz]ation|cafe|café|restaurant|shop|firm) name\b/i;
 function formField(f: FormField, name: string, id: string): string {
-  const need = f.required ? " required" : "", hint = f.hint ? `<p class="hint" id="${id}-hint">${esc(f.hint)}</p>` : "", by = f.hint ? ` aria-describedby="${id}-hint"` : "";
+  const need = f.required ? " required" : "", hint = f.hint ? `<p class="hint" id="${id}-hint">${rich(f.hint)}</p>` : "", by = f.hint ? ` aria-describedby="${id}-hint"` : "";
   const label = `<label for="${id}">${esc(f.label)}</label>`, n = `name="${esc(name)}"`;
   const fills = f.type === "email" ? "email" : f.type === "tel" ? "tel" : f.type === "url" ? "url" : name === "name" ? "name" : COMPANY.test(f.label) ? "organization" : "";
   if (f.type === "checkbox") {
@@ -123,6 +124,15 @@ function formField(f: FormField, name: string, id: string): string {
   return `<div class="field">${label}${control}${hint}</div>`;
 }
 
+/** The questions; those of one group stand together under its heading. */
+function questions(fields: readonly FormField[], one: (i: number) => string): string {
+  let out = "", open: string | undefined;
+  fields.forEach((f, i) => {
+    if (f.group !== open) { out += `${open === undefined ? "" : "</fieldset>\n"}${f.group === undefined ? "" : `<fieldset class="group"><legend>${esc(f.group)}</legend>\n`}`; open = f.group; }
+    out += `${one(i)}\n`;
+  });
+  return `${out}${open === undefined ? "" : "</fieldset>\n"}`;
+}
 /** Where a form goes that nobody has given an address for: it can be filled in and tried, and says that it reaches nobody (E-1413). */
 const NOBODY = "mailto:hello@example.com";
 function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: string): string {
@@ -138,9 +148,8 @@ function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: stri
   const fields = s.fields ?? PLAIN_FORM, names = fieldNames(fields), usual = ["name", "email", "message"];
   const form = `<form class="form" data-impex-form="contact" ${post} aria-labelledby="${id}-form-title">
 ${small(s.title !== undefined, esc(s.formTitle ?? "Send a message"), ` id="${id}-form-title"`)}
-${fields.map((f, i) => formField(f, names[i]!, `${id}-${s.fields ? `field-${i + 1}` : usual[i]}`)).join("\n")}
-<div><button class="btn" type="submit">${esc(s.submitLabel ?? "Send message")}</button></div>
-${s.formNote ? `<p class="hint">${rich(s.formNote)}</p>` : ""}${nobody ? `<p class="hint"><strong>This form is not connected yet:</strong> nothing sent here reaches anybody.</p>` : k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
+${questions(fields, (i) => formField(fields[i]!, names[i]!, `${id}-${s.fields ? `field-${i + 1}` : usual[i]}`))}<div><button class="btn" type="submit">${esc(s.submitLabel ?? "Send message")}</button></div>
+${s.formNote ? says(s.formNote, ' class="hint"') : ""}${nobody ? `<p class="hint"><strong>This form is not connected yet:</strong> nothing sent here reaches anybody.</p>` : k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
 </form>`;
   return `<div class="grid">${list ? `<div>${list}</div>` : ""}<div>${form}</div></div>`;
 }

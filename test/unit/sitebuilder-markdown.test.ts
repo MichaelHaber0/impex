@@ -49,8 +49,8 @@ test("E-2053: what stands in angle brackets and is no tag stays", () => {
   assert.equal(richWords("<p>Write to Jane Doe <jane@northfield.test> for prices.</p>"), "Write to Jane Doe jane@northfield.test for prices.");
   assert.equal(richWords("<p>See <https://northfield.test/a> for more.</p>"), "See https://northfield.test/a for more.");
   assert.match(answer("<b>Java</b>: List<String> holds words.").html, /<strong>Java<\/strong>: List&lt;String&gt; holds words\./);
-  assert.equal(richWords('<a href="tel:+44 20 7946 0000">Call us</a>'), "[Call us](tel:+442079460000)");
-  assert.match(answer('<a href="tel:+44 20 7946 0000">Call us</a>').html, /<a href="tel:\+442079460000">Call us<\/a>/);
+  assert.equal(richWords('<a href="tel:+1 555 000 1111">Call us</a>'), "[Call us](tel:+15550001111)");
+  assert.match(answer('<a href="tel:+1 555 000 1111">Call us</a>').html, /<a href="tel:\+15550001111">Call us<\/a>/);
 });
 
 test("E-2053: a date that opens a line keeps its number", () => {

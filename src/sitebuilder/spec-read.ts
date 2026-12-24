@@ -8,7 +8,7 @@ import { tidyMarkup } from "./markup.ts";
 import { ownForm } from "./own-form.ts";
 import { inventedFact, unfinished } from "./unfinished.ts";
 import { lineWords, moreThanWords, plainWords, proseWords, richWords } from "./words.ts";
-import { exampleEndpoint, exampleHost, htmlProblem, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
+import { exampleEndpoint, exampleHost, htmlProblem, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, sectionSchema, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
@@ -335,7 +335,7 @@ function field(x: unknown): { field: Obj; left: string[] } | undefined {
   if (!says(o.label)) return undefined;
   const asked = technicalName(o.label) ? readable(o.label) : o.label;
   take(o, "type", "kind input fieldtype", says); take(o, "required", "mandatory"); take(o, "options", "choices values", Array.isArray);
-  gather(o, "hint", "help helptext helpertext description note", " "); take(o, "hint", "placeholder example", says);
+  gather(o, "hint", "help helptext helpertext description note", " "); take(o, "hint", "placeholder example", says); take(o, "group", "grouptitle fieldset legend section", says);
   const words = `${says(o.type) ? o.type : ""}`, options = Array.isArray(o.options) ? o.options.map((v) => (isObj(v) ? v.label ?? v.text ?? v.name ?? v.value : v)).filter((v) => says(v) || typeof v === "number").map(String) : [];
   const byWord = words ? FIELD_TYPES.find(([, re]) => re.test(words))?.[0] : undefined;
   const byLabel = options.length ? "select" : /e-?mail/i.test(asked) ? "email" : /\b(?:phone|tel(?:ephone)?|mobile)\b/i.test(asked) ? "tel" : /\b(?:message|comments?|notes?|anything else|tell us|details)\b/i.test(asked) ? "textarea" : "text";
@@ -344,11 +344,18 @@ function field(x: unknown): { field: Obj; left: string[] } | undefined {
   if (type === "text" && options.length) type = "select";
   const label = asked.replace(/\s*\*\s*$/, "").trim();
   return {
-    field: { label, type, ...(yes(o.required) ?? /\*\s*$/.test(asked) ? { required: true } : {}), ...(options.length ? { options } : {}), ...(says(o.hint) && o.hint.trim() !== label ? { hint: o.hint } : {}) },
-    left: Object.keys(o).filter((k) => !/^(?:label|type|required|options|hint)$/.test(k) && !FIELD_SETTINGS.test(flat(k)) && o[k] !== false),
+    field: { label, type, ...(yes(o.required) ?? /\*\s*$/.test(asked) ? { required: true } : {}), ...(options.length ? { options } : {}), ...(says(o.hint) && o.hint.trim() !== label ? { hint: o.hint } : {}), ...(says(o.group) ? { group: o.group.trim() } : {}) },
+    left: Object.keys(o).filter((k) => !/^(?:label|type|required|options|hint|group)$/.test(k) && !FIELD_SETTINGS.test(flat(k)) && o[k] !== false),
   };
 }
 const kindOf = (x: unknown): string => (isObj(x) && says(x.type) ? x.type : "");
+/** Questions sent in parts, each with a list of its own, stand under the heading of their part. */
+const inParts = (all: unknown[]): unknown[] => all.flatMap((x) => {
+  const key = isObj(x) && (!says(x.type) || /group|fieldset|section|step|part/i.test(x.type)) ? keyOf(x, list("fields inputs questions items"), (v) => Array.isArray(v) && v.some(isObj)) : undefined;
+  if (!isObj(x) || key === undefined) return [x];
+  const group = [x.group, x.legend, x.title, x.heading, x.label, x.name].find(says);
+  return (x[key] as unknown[]).map((f) => (group === undefined || !(isObj(f) || says(f)) ? f : { group, ...(isObj(f) ? f : { label: f }) }));
+});
 /** What a form service or a script fills in, never a visitor: { type: "hidden" }, "_gotcha", a honeypot, a captcha. */
 const unseen = (x: unknown): string | undefined => {
   if (!isObj(x)) return undefined;
@@ -377,11 +384,11 @@ function contactSection(o: Obj, note: (text: string) => void): void {
     const left = Object.keys(f).filter((k) => !/^(?:id|name|type|method|enabled)$/.test(flat(k)));
     if (left.length) note(`form ${left.join(", ")}`);
   } else if (typeof form === "string") o.form = yes(form) ?? !/^\W*(?:no|none|not|without|off|disabled)\b/i.test(form);
-  take(o, "fields", "formfields inputs", Array.isArray); take(o, "formTitle", "formheading", says); take(o, "formNote", "note formhint footnote", says);
+  take(o, "fields", "formfields inputs fieldsets fieldgroups groups", Array.isArray); take(o, "formTitle", "formheading", says); take(o, "formNote", "note formhint footnote", says);
   take(o, "submitLabel", "submit submittext submitbutton buttontext buttonlabel button", says);
   if (Array.isArray(o.fields)) {
     const fields: Obj[] = [], hidden: string[] = [];
-    for (const x of o.fields) {
+    for (const x of inParts(o.fields)) {
       const out = unseen(x);
       if (out !== undefined) { hidden.push(out); continue; }
       const read = field(x);
@@ -403,7 +410,7 @@ function contactSection(o: Obj, note: (text: string) => void): void {
 interface Found { left: string[]; changed: string[]; contact: Obj; /** Sections whose words came with HTML tags. */ tagged: string[]; /** One part of a description: its words are read with the whole. */ part?: boolean; /** The site's own script. */ code?: string }
 
 /** Fields of a section that are shown as they are, without bold or links. */
-const PLAIN = new Set(list("name title eyebrow label value price period role q caption alt formTitle submitLabel hint options icon email phone hours"));
+const PLAIN = new Set(list("name title eyebrow label value price period role q caption alt formTitle submitLabel options group icon email phone hours"));
 const NAMES = /^(?:type|id|title|heading|headline|header|sectiontitle|name)$/;
 /**
  * What a section's words mean, not the signs they were written with (E-1986): live a visitor read "<h2>Our story</h2><p>We roast".
@@ -477,7 +484,8 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
   if (type === "html") {
     take(o, "html", "markup code content body", says);
     const form = says(o.html) && !found.part ? ownForm(o.html, found.code) : undefined;
-    if (form) {
+    // What the builder's form cannot hold stays the model's own markup, instead of a refusal about fields the model never wrote.
+    if (form && sectionSchema.safeParse({ ...form, id: undefined, type: "contact" }).success) {
       found.changed.push(`${at}: its markup is a form that sends nowhere, so it is built as a contact section with the same ${(form.fields as unknown[]).length} question(s): labelled, marked as not connected, and sent to the owner's address once the description has one. Change it there (fields, formTitle, submitLabel).`);
       const { html: _html, intro: own, ...rest } = o, { title, intro, ...more } = form, second = says(title) && says(o.title) && title !== o.title.trim() ? `## ${title}` : undefined;
       const above = [own, second, intro].filter(says).join("\n\n");

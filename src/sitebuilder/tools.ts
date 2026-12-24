@@ -20,6 +20,7 @@ import { changedSince, handWritten, lastBuild, manifestOf, notesTakenOff } from 
 import { applyFixes, inValueOf, readFixes } from "./fix.ts";
 import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
 import { askedFormsStay, owedForm } from "./asked-forms.ts";
+import { asksSomebody } from "./own-form.ts";
 import { moodFromWords } from "./design.ts";
 import { describePlan, planSite, spaced } from "./kinds.ts";
 import { renderSite } from "./render.ts";
@@ -380,7 +381,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (i.removed && !lost.length) rememberFlows(ws, dir, rememberedFlows(ws, dir).map((f) => ({ ...f, passed: false })));
       if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
-      const loose = spec.kind === "site" ? markupTargets(spec).filter((t) => reachesNobody(t.to) || siteTakes(t.file, t, { has: (f) => out.files.has(f) || ws.exists(`${dir}/${f}`) }) === false).map((t) => t.file) : [];
+      // One without an address may be answered by the page itself (a calculator); it needs one when it asks who is writing (E-2054).
+      const loose = spec.kind === "site" ? [...markupTargets(spec, asksSomebody).filter((t) => t.to === ""), ...markupTargets(spec).filter((t) => t.to !== "" && (reachesNobody(t.to) || siteTakes(t.file, t, { has: (f) => out.files.has(f) || ws.exists(`${dir}/${f}`) }) === false))].map((t) => t.file) : [];
       const nobody = spec.kind === "site" ? [...new Set([...spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)), ...loose])] : [];
       // A site of words alone looks unfinished, and a model that is not told so seldom thinks of a picture (E-1974).
       const bare = spec.kind === "site" && !credits.length && !lookedFor.has(here) && !/"images?":|<(?:img|picture|video)\b/i.test(JSON.stringify(spec.pages)) && !/\b(?:no|without|skip|don.?t (?:want|need|use|add))\s+(?:(?:any|the|stock|more)\s+){0,2}(?:pictures?|images?|photos?|photograph\w*)\b/i.test(theirs?.said ?? "");
