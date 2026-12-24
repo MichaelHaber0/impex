@@ -237,3 +237,11 @@ test("E-707 review: the follow-up note about a notification travels out of band:
   const lastUser = call.messages.filter((m) => m.role === "user").at(-1)!.text;
   assert.equal(lastUser.trim(), "Continue.", "the text code reads as his words is exactly his words");
 });
+
+test("the list of /help names the stress test in words that start it", async () => {
+  const { asksForModelTest } = await import("../../src/shared/model-test-words.ts");
+  const { hub, sent } = setup();
+  hub.onMessage(1, "/help");
+  await tick();
+  assert.ok([...sent[0]!.matchAll(/"([^"\n]+)"/g)].some((m) => asksForModelTest(m[1]!)), sent[0]!);
+});
