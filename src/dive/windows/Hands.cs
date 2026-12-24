@@ -955,8 +955,10 @@ public static class ImpexHands
     {
         var hit = FromPoint(x, y);
         IntPtr root = GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2);
-        if (hit == null) return null;
         string kind = ClassOf(root);
+        // Chromium first gives what it found the last time, as long as that lies there too (often the whole page), and asks the page meanwhile.
+        if (words && kind.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal)) { Thread.Sleep(40); hit = FromPoint(x, y); }
+        if (hit == null) return null;
         if (!kind.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal))
             return kind.StartsWith("Mozilla", StringComparison.Ordinal) || Array.IndexOf(holders, hit.Current.ControlType) < 0 ? hit : Inside(hit, x, y, null) ?? Inside(AutomationElement.FromHandle(root), x, y, ControlType.MenuItem) ?? hit;
         var over = Inside(AutomationElement.FromHandle(root), x, y, null);

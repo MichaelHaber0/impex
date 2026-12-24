@@ -312,7 +312,10 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     const make = powershell("things", `
 Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' HideFileExt 1
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut('${path.join(things, "Tool.lnk")}'); $s.TargetPath = 'C:\\Windows\\System32\\cmd.exe'; $s.Arguments = '/c echo'; $s.Save()
-Start-Sleep 1; Start-Process explorer.exe '${things}'`);
+Start-Sleep 1; Start-Process explorer.exe '${things}'
+# Beside the test window, which stands before everything.
+for ($i = 0; $i -lt 40 -and -not $w; $i++) { Start-Sleep -Milliseconds 250; $w = (New-Object -ComObject Shell.Application).Windows() | ? { $_.LocationURL -match '/things$' } | select -First 1 }
+if ($w) { $w.Left = 645; $w.Top = 0; $w.Width = 375; $w.Height = 700 }`);
     await new Promise((r) => make.on("exit", r));
     await arm();
     let win = 0;
@@ -325,7 +328,8 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     const found = { setup: await files("setup"), invoice: await files("invoice"), both: await files("both"), tool: await files("tool"), none: await hands.files(win, "nothing like it") };
     // The open menu of a file: ElementFromPoint knows only the pane around its entries.
     const letter = (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 }, "letter")).items.find((i) => i.type === "ListItem"), menu: Record<string, unknown> = {};
-    if (letter) {
+    const over = letter ? await hands.at(letter) : undefined;
+    if (letter && over?.front.win === win) {
       await hands.click(letter, "right", 1);
       await sleep(1500);
       for (const word of ["Delete", "Open", "Rename"]) {
@@ -335,8 +339,9 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
       }
       await hands.keys([["esc"]]); await sleep(200); await hands.keys([["esc"]]); await sleep(300);
     }
-    await hands.keys([["alt", "f4"]]);
-    const all = JSON.stringify({ names, found, menu });
+    if ((await hands.front()).win === win) await hands.keys([["alt", "f4"]]);
+    await sleep(500);
+    const all = JSON.stringify({ names, found, menu, letter, over: over?.front.title, after: (await hands.front()).title });
     expect(Array.isArray(menu.Delete) && menu.Delete[0] === menu.Delete[1], `the menu of a file: ${all}`);
     expect(found.setup[0] === "Setup.exe" && found.invoice[0] === "invoice.bat" && found.both.includes("both.bat") && found.tool[0]?.toLowerCase() === "tool.lnk cmd.exe /c echo" && found.none.length === 0, all);
     return all;
@@ -446,6 +451,7 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     await hands.click(await button("Cancel"), "left", 1);
     await sleep(600);
     all.then = await looked(on(450, 262));
+    all.andThen = (await hands.at(on(450, 262))).name;
     await hands.click(on(500, 372), "left", 1); // a field in a frame, as those for a card's number are: enter there can press the page's button
     all.framed = { name: (await hands.focus()).control?.name, ...(await hands.box()) };
     const text = JSON.stringify(all), c = (k: string) => all[k] as Awaited<ReturnType<typeof looked>>;
