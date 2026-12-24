@@ -11,6 +11,7 @@ import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { toPlainText } from "../../src/photon/render.ts";
 import { readArtifact } from "../../src/tools/builtin/artifacts.ts";
 import { readZip } from "../../src/workspace/artifacts.ts";
+import { withoutProjectIds } from "../../src/workspace/deliver.ts";
 import { testApp } from "./helpers.ts";
 
 const signal = new AbortController().signal;
@@ -119,4 +120,35 @@ test("E-1763: beside a folder it names, the files the request or the answer name
 test("E-1424: a download link means nothing on a phone, so the text there names the file", () => {
   assert.equal(toPlainText("Files: [coffee-course.zip](/v1/artifacts/0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f) (4 files, 51 bytes)."), "Files: coffee-course.zip (4 files, 51 bytes).");
   assert.equal(toPlainText("See [the page](https://example.com/a)."), "See the page: https://example.com/a.");
+});
+
+test("E-1953: IMPEX's own number of a project is not in what he is told; every form here is from a live goal's answer", () => {
+  const id = "w-s7tgiqkkrovj";
+  const says: Array<[string, string]> = [
+    [`**Final state (workspace \`${id}\` / \`invoicing-comparison\`):**`, "**Final state (`invoicing-comparison`):**"],
+    [`**Verified state (workspace \`${id}\`, checked this session):**`, "**Verified state (checked this session):**"],
+    [`**Deliverables (verified, workspace \`${id}\` / \`invoicing-comparison\`):**`, "**Deliverables (verified, `invoicing-comparison`):**"],
+    [`Reopened items in \`expense-tracker/\` (workspace \`${id}\`):`, "Reopened items in `expense-tracker/`:"],
+    [`those inconsistencies are still present in ${id}: Zoho`, "those inconsistencies are still present in the project: Zoho"],
+    [`- Workspace: \`${id}\` / \`invoicing-comparison\`\n- 6 notes`, "- `invoicing-comparison`\n- 6 notes"],
+    [`- Workspace: \`${id}\`\n- 6 notes`, "- 6 notes"],
+    [`The report is \`${id}/invoicing-comparison/report.md\`.`, "The report is `invoicing-comparison/report.md`."],
+    [`Workspace ${id} holds all ten files.`, "The project holds all ten files."],
+    [`All ten files are in the workspace \`${id}\`.`, "All ten files are in the project."],
+    // Where it is a real path on his computer it stays: that he can open. So do other words that look alike.
+    [`C:\\impex\\data\\workspaces\\owner\\${id}\\files\\report.md`, `C:\\impex\\data\\workspaces\\owner\\${id}\\files\\report.md`],
+    [`/home/me/impex/data/workspaces/owner/${id}/files/report.md`, `/home/me/impex/data/workspaces/owner/${id}/files/report.md`],
+    ["The new-york office (a low-fat menu) and [report.md](/v1/artifacts/d9c9d07b-2a91-4314-85cc-4ca633977af1).", "The new-york office (a low-fat menu) and [report.md](/v1/artifacts/d9c9d07b-2a91-4314-85cc-4ca633977af1)."],
+  ];
+  for (const [said, told] of says) assert.equal(withoutProjectIds(said), told);
+});
+
+test("E-1953: the message of a finished goal names no project number, and the goal's own page neither", async () => {
+  const r = await finish("Write two short notes, notes-a.md and notes-b.md.", (ws) => [
+    open, plan, write(ws, "notes-a.md"), write(ws, "notes-b.md"), planDone,
+    { get reply() { return `Both notes are written (workspace \`${ws()}\`, checked this session): one on storage, one on heat.\nGOAL: done`; } } as FakeStep,
+  ]);
+  assert.equal(r.goal.status, "done", r.goal.notes);
+  assert.match(r.end!.text, /^Both notes are written \(checked this session\): one on storage, one on heat\.\n\nFiles: /);
+  assert.ok(!/w-[a-z0-9]{12}/.test(r.goal.notes), r.goal.notes);
 });

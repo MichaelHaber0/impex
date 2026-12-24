@@ -25,7 +25,7 @@ import type { Category, Priority } from "../notify/courier.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { readSessionArchive, sessionArchiveDir } from "../sessionlog/archive.ts";
 import { filesIn } from "../shared/reply-files.ts";
-import { handOver, SCRATCH } from "../workspace/deliver.ts";
+import { handOver, SCRATCH, withoutProjectIds } from "../workspace/deliver.ts";
 import type { Workspace } from "../workspace/store.ts";
 import { pause } from "../shared/sleep.ts";
 import { nextPhase, type Phase } from "../missions/state.ts";
@@ -89,6 +89,14 @@ function standing(goal: Goal, there: string): string[] {
 const requestOf = (goal: Goal): string => [goal.ask ?? goal.objective, ...(goal.answers ?? [])].join("\n\n");
 const hisAnswers = (goal: Goal): string[] => (goal.answers?.length ? [`What Michael wrote when he resumed it, the latest last (his own words, part of the goal): ${goal.answers.map((a) => `"${a.replace(/\s+/g, " ")}"`).join(" ")}`] : []);
 
+/** How every work session ends. Its last note is what he reads, on a phone: a list of scripts and exit codes is none of his business (E-1953). */
+const ENDING = [
+  "GOAL: done",
+  "GOAL: continue",
+  "GOAL: blocked - <what you need from Michael>",
+  "Say done only when the whole goal is achieved and you checked it with a tool. With done or blocked your note is the message Michael gets on his phone, and IMPEX adds the files to it: do not call notify_michael to report. Write that one to him: first the result itself (the answer, the recommendation, what he has now), then what he should know or do. No ids, names of scripts or exit codes.",
+];
+
 export function goalPrompt(goal: Goal, there = ""): string {
   return [
     `${header(goal)}: work session ${goal.rounds + 1} of at most ${goal.maxRounds}. Michael is not watching; work on your own.`,
@@ -99,10 +107,7 @@ export function goalPrompt(goal: Goal, there = ""): string {
       : "This is the first session: plan the whole goal first, then start on it. If the goal points at a specification or brief file, first write every requirement in it as a \"- [ ]\" line in an acceptance checklist file in the project, and tick a line only after a tool result proves it.",
     ...standing(goal, there),
     "Do as much as you can in this session. End your reply with a short progress note (what is done, what comes next) followed by exactly one of these as the last line:",
-    "GOAL: done",
-    "GOAL: continue",
-    "GOAL: blocked - <what you need from Michael>",
-    "Say done only when the whole goal is achieved and you checked it with a tool. Do not call notify_michael to report: your reply is sent to him when the goal is done or blocked.",
+    ...ENDING,
   ].join("\n");
 }
 
@@ -121,11 +126,8 @@ export function resumePrompt(goal: Goal, reason: CutReason, there = ""): string 
     ...hisAnswers(goal),
     ...standing(goal, there),
     "Carry on from where it stopped. An action marked \"Outcome unknown\" may or may not have happened: check the real state with a tool that only reads before you do it again, and never repeat it blindly. If you cannot check it, end with GOAL: blocked and say what Michael should check.",
-    "End your reply with a short progress note followed by exactly one of these as the last line:",
-    "GOAL: done",
-    "GOAL: continue",
-    "GOAL: blocked - <what you need from Michael>",
-    "Say done only when the whole goal is achieved and you checked it with a tool.",
+    "End your reply with a short progress note (what is done, what comes next) followed by exactly one of these as the last line:",
+    ...ENDING,
   ].join("\n");
 }
 
@@ -421,7 +423,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   const at = (ms: number) => new Date(now() + ms).toISOString();
   // Every text about a goal carries the goal's id: a short reply ("continue") is then tied to this goal, not guessed (ADR-0240).
   const tell = (title: string, text: string, session?: string, files: string[] = [], how: { category: Category; priority: Priority; key?: string } = { category: "mission", priority: "normal" }) =>
-    app.notifier.notify(text, { title, kind: "result", deferrable: true, missionId: goal.id, ...how, ...(session ? { session } : {}), ...(files.length ? { files } : {}) }).then(() => {}, () => {});
+    app.notifier.notify(withoutProjectIds(text), { title, kind: "result", deferrable: true, missionId: goal.id, ...how, ...(session ? { session } : {}), ...(files.length ? { files } : {}) }).then(() => {}, () => {});
   const session = (goal.sessionId && app.sessions.load(goal.sessionId)) || app.orchestrator.createSession();
   const fresh = session.id !== goal.sessionId;
   if (fresh) app.goals.update(goal.id, { sessionId: session.id });
@@ -708,7 +710,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   if (out.state === "done") {
     // "The course is in the folder coffee-course" is nothing he can open: what the goal made goes with the message (E-1424).
     const handed = filesOf(app, goal, nowRecord.did, out.report ?? "");
-    const report = said(out.report || "Done.", unchecked, handed.note);
+    const report = withoutProjectIds(said(out.report || "Done.", unchecked, handed.note));
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
     const told = tell(`Goal finished: ${goal.title}`, report, session.id, [...new Set([...filesIn(out.report ?? ""), ...handed.files])], { category: "mission", priority: "normal" });
     app.goals.update(goal.id, { ...base, notes: clipEnd(report, MAX_NOTES), did: undefined, read: undefined, plan: undefined, confirmed: undefined, status: "done" }); // finished: its record is the conversation
