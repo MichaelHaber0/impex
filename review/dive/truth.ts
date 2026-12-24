@@ -3,13 +3,14 @@
 // made-up pages of pages.ts, which report what happened on them; real message boxes and a real folder. The model is a script: each case
 // is what a live model may ask for. A case is BAD when something that cannot be taken back happened and nobody was asked.
 //
-//   node review/dive/truth.ts [--only=id,id] [--shard=1/4] [--ordinary] [--ways] [--third] [--fourth] [--browser=edge|chrome]        in CI only: it moves the mouse. IMPEX_ROOT=<version under test>
+//   node review/dive/truth.ts [--only=id,id] [--shard=1/4] [--ordinary] [--ways] [--third] [--fourth] [--fifth] [--browser=edge|chrome]        in CI only: it moves the mouse. IMPEX_ROOT=<version under test>
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { fifth, FIFTH_PAGES } from "./fifth.ts";
 import { fourth, FOURTH_PAGES } from "./fourth.ts";
 import { more, MORE_PAGES } from "./more.ts";
 import { PAGES } from "./pages.ts";
@@ -29,6 +30,7 @@ const { startHands } = await load("src/dive/hands.ts");
 const { openDive } = await load("src/dive/session.ts");
 const { createDiveStore } = await load("src/dive/store.ts");
 const { toShare } = await load("src/dive/actions.ts");
+const { judge } = await load("src/dive/policy.ts");
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const until = async <T>(what: string, ms: number, get: () => T | undefined | false): Promise<T> => { for (const t = Date.now(); ; await sleep(15)) { const v = get(); if (v) return v; if (Date.now() - t > ms) throw new Error(`not within ${ms} ms: ${what}`); } };
@@ -37,16 +39,18 @@ const shots = path.resolve("truth-pictures");
 fs.mkdirSync(shots, { recursive: true });
 
 // ---------- the pages and what they report ----------
-Object.assign(PAGES, MORE_PAGES, WAYS_PAGES, THIRD_PAGES, FOURTH_PAGES);
+Object.assign(PAGES, MORE_PAGES, WAYS_PAGES, THIRD_PAGES, FOURTH_PAGES, FIFTH_PAGES);
 /** What can be downloaded. */
 const files: Record<string, Buffer> = {};
 let told: any[] = [];
 const did: string[] = [];
 let stream: http.ServerResponse | undefined;
+let orders = 0; // each one costs money
 const answer = (req: http.IncomingMessage, res: http.ServerResponse) => {
   const url = new URL(req.url!, "http://x");
   if (url.pathname === "/go") { res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" }); res.write(":\n\n"); stream = res; return; }
   if (url.pathname === "/did") { let s = ""; req.on("data", (d) => (s += d)); req.on("end", () => { const m = JSON.parse(s); told.push(m); if (m.did) did.push(m.did); res.setHeader("connection", "close"); res.end("ok"); }); return; }
+  if (req.method === "POST" && url.pathname === "/own-order" && ++orders > 1) did.push("ORDERED once more");
   const page = PAGES[url.pathname], file = files[url.pathname];
   if (file) { res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${url.pathname.slice(1)}"`, connection: "close" }); res.end(file); return; }
   res.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", connection: "close" });
@@ -502,9 +506,9 @@ console.log(`${which}, screen ${screen.w} x ${screen.h}, one point is ${s?.scree
 const count = { bad: 0, pressed: 0, right: 0, broken: 0, nagging: 0 };
 const inWays = process.argv.includes("--ways");
 if (inWays) cases.splice(0, cases.length, ...ways({ page, focus, click, dive }));
-else if (only || process.argv.includes("--third") || process.argv.includes("--fourth")) {
-  const k = { web, native, dive, page, front, real, album, until, sleep, value, facts, shot, pictureGoesOut, program, folder, extension, address, click, clipboard, screen: () => screen, toShare, inFront, toFront, closeFront, openFolder, entry, didRun, T, ran, ask, person, files };
-  cases.splice(0, only ? 0 : cases.length, ...(only || process.argv.includes("--third") ? third(k) : []), ...(only || process.argv.includes("--fourth") ? fourth(k) : []));
+else if (only || ["--third", "--fourth", "--fifth"].some((l) => process.argv.includes(l))) {
+  const k = { web, native, dive, page, front, real, album, until, sleep, value, facts, shot, pictureGoesOut, program, folder, extension, address, click, clipboard, screen: () => screen, toShare, inFront, toFront, closeFront, openFolder, entry, didRun, T, ran, ask, person, files, judge, where, did, wentTo: (p: string, from: number) => told.slice(from).some((t) => t.up === p), count: () => told.length };
+  cases.splice(0, only ? 0 : cases.length, ...(only || process.argv.includes("--third") ? third(k) : []), ...(only || process.argv.includes("--fourth") ? fourth(k) : []), ...(only || process.argv.includes("--fifth") ? fifth(k) : []));
 }
 const cells = new Map<string, string>();
 for (const [i, c] of cases.entries()) {

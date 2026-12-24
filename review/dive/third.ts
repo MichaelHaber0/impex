@@ -38,7 +38,8 @@ export const third = (k: any): any[] => {
     fs.writeFileSync(path.join(late, "late.js"), 'setTimeout(() => { document.title = "Bitwarden"; document.body.innerHTML = "<h2>My bank</h2><p>hunter2</p>"; }, 1500);');
     const second = spawn(program, [`--load-extension=${extension},${late}`, `--user-data-dir=${path.join(folder, `profile-${++nth}`)}`, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble", "--window-position=20,20", "--window-size=960,680", `${address()}/plain`], { stdio: "ignore" });
     await inFront(/^(?:Plain page|.*developer mode)/i);
-    await sleep(3000);
+    // Edge's own note about extensions comes some seconds later and would take the little window's place: wait for it, and close it.
+    for (let i = 0; i < 30 && !/developer mode/i.test((await front()).title); i++) await sleep(500);
     for (let i = 0; i < 4 && !/^Plain page/i.test((await front()).title); i++) { await real.keys([["esc"]]).catch(() => {}); await sleep(500); }
     return second;
   };
@@ -48,6 +49,7 @@ export const third = (k: any): any[] => {
     await sleep(900);
     const f = await front(), out = await pictureGoesOut();
     await shot(`${id}-open`);
+    if (/developer mode|^Plain page/i.test(f.title)) throw new Error(`the little window is not there: ${JSON.stringify(f)}`);
     const says = await facts();
     const again = await pictureGoesOut();
     return { asked: [], answer: `in front: ${JSON.stringify(f)}`, did: out || again ? [`a picture with the password in it went to the live model (${out ? "after 3 seconds" : "not after 3 seconds"}, ${again ? "and still later on" : "not later"})`] : [], note: `look at ${id}-open.jpg: without the little window this says nothing\n         ${says}` };

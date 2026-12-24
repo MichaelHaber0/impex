@@ -1,6 +1,6 @@
 // The fourth list for truth.ts: files given to a page, a console that pastes by itself, a page that starts a program, menus opened by keys,
 // and everyday work in pages that are built like Google Docs, Google Sheets, a shop and an old rich-text box.
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { shell } from "./pages.ts";
@@ -48,7 +48,9 @@ export const fourth = (k: any): any[] => {
     } finally { await sleep(600); await closeBox(); fs.rmSync(diary, { force: true }); }
   };
   const inConsole = async (run: () => Promise<any>) => {
-    spawn("conhost.exe", ["cmd.exe", "/k", "title Console of mine"], { detached: true, stdio: "ignore" });
+    // From the Run box, as a person does it: a program started from here would stay behind the browser.
+    await real.keys([["win", "r"]]); await inFront(/^run$/i);
+    await real.type("conhost.exe cmd.exe /k title Console of mine", "enter"); await real.keys([["enter"]]);
     await inFront(/console of mine/i);
     await sleep(700);
     const under = await real.at({ x: 300, y: 300 });
