@@ -18,6 +18,6 @@ export async function convert(i: { from: string; to: string; amount?: number | u
   if (!res.ok && res.status !== 404 && res.status !== 422) throw new Error(`The rate service answered HTTP ${res.status}.`);
   const a = (res.ok ? JSON.parse((await readCapped(res, 20_000)).text) : {}) as { date?: unknown; rate?: unknown };
   if (typeof a.rate !== "number" || !(a.rate > 0)) throw new Error(`There is no rate for ${from} to ${to}. Check both currency codes.`);
-  const one = amount === 1 ? "" : `1 ${from} = ${a.rate.toLocaleString("en-US", { maximumSignificantDigits: 6 })} ${to}, `;
-  return `${much} ${from}${OUNCES[from] ?? ""} = ${money(amount * a.rate)} ${to}${OUNCES[to] ?? ""} (${one}daily rate${/^\d{4}-\d\d-\d\d$/.test(String(a.date)) ? ` of ${String(a.date)}` : ""}). Not a live price; a bank or card takes a little more.`;
+  const rate = a.rate.toLocaleString("en-US", { maximumSignificantDigits: 6 }), one = amount === 1 ? "" : `1 ${from} = ${rate} ${to}, `;
+  return `${much} ${from}${OUNCES[from] ?? ""} = ${amount === 1 ? rate : money(amount * a.rate)} ${to}${OUNCES[to] ?? ""} (${one}daily rate${/^\d{4}-\d\d-\d\d$/.test(String(a.date)) ? ` of ${String(a.date)}` : ""}). Not a live price; a bank or card takes a little more.`;
 }
