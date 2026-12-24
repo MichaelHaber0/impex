@@ -149,7 +149,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   text goes to `.playwright-mcp/saved`; a place outside IMPEX's folder is refused (E-1940, E-1941). With full access, once a page was read:
   only the file or folder he named or called by its kind ("my resume", "the beach photo") is uploaded, never one with secrets
   (`src/governor-uploads.ts`, E-1945); no page script, no script or file address; only his own words are typed; a control is pressed by the
-  name the page gives it, read again right before, and one without a name is refused (E-1754, E-1942, E-1943, ADR-0087).
+  name the page gives it, read again right before, and one without a name is refused (E-1754, E-1942, E-1943, E-1946, ADR-0087).
   `npm run check:browser` lets a bad page and ordinary jobs loose on the real browser server and IMPEX's own Chrome, with made-up
   files, on Windows in CI too.
 - The `code` tools (`src/tools/builtin/code.ts`) and coding prompt (ADR-0028 to 0030).
