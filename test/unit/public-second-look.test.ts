@@ -61,6 +61,17 @@ test("a no that nobody tried goes back once, with the tool that does it, and wha
   assert.deepEqual(s.stored(), ["user: babysit the ps5 pro price for me", "assistant: I'll look every morning at 9 and text you the price."], "neither the first answer nor the check is kept");
 });
 
+test("the standing instructions ask for another way before a no, and for what only the user can do ready to use", async (t) => {
+  const s = setup(t, () => ({ text: "Here you go." }));
+  await s.say("hello there");
+  const { system } = s.asked[0]!;
+  assert.match(system, /Never say you can't before you have looked for another way with your tools/);
+  assert.match(system, /only the user can do \([^)]*pay[^)]*\)[^.]*prepare/);
+  assert.match(system, /say so plainly/, "a no that is true is still said");
+  assert.match(system, /never promise it will be built/);
+  assert.match(system, /you cannot message anyone else/);
+});
+
 test("OK keeps the first answer; a second no is given as it is, and nothing is asked a third time", async (t) => {
   for (const ok of ["OK", "OK.", "**ok**", ""]) {
     const s = setup(t, (_, n) => ({ text: n === 1 ? NO : ok }));
