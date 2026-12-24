@@ -43,11 +43,12 @@ export async function runProgram(code: string, o: ProgramOptions = {}): Promise<
 
 /**
  * How the box is started: a process of its own (29 MB and 3 threads, 0.13 s to start; measured 2026-12-24). What it uses is given
- * back whole, and if it fails, it fails alone. It may read `box` and the engine, nothing else, and has none of IMPEX's settings.
+ * back whole, and if it fails, it fails alone. It may read `box` and the engine's folder, nothing else, and has none of IMPEX's
+ * settings. It is told where the engine is: a search from its own place would read folders it may not (a linked node_modules).
  */
-export function boxProcess(box: string, engine: string): { flags: string[]; env: Record<string, string> } {
+export function boxProcess(box: string, engine: string): { args: string[]; env: Record<string, string> } {
   const root = process.env.SystemRoot; // Windows' own programs do not start without it
-  return { env: root ? { SystemRoot: root } : {}, flags: ["--permission", `--allow-fs-read=${box}`, `--allow-fs-read=${engine}${path.sep}`, "--max-old-space-size=32", "--max-semi-space-size=1", "--v8-pool-size=1", "--no-warnings"] };
+  return { env: root ? { SystemRoot: root } : {}, args: ["--permission", `--allow-fs-read=${box}`, `--allow-fs-read=${engine}${path.sep}`, "--max-old-space-size=32", "--max-semi-space-size=1", "--v8-pool-size=1", "--no-warnings", box, engine] };
 }
 
 function once(code: string, o: ProgramOptions): Promise<BoxResult> {
@@ -59,8 +60,8 @@ function once(code: string, o: ProgramOptions): Promise<BoxResult> {
   const job: BoxJob = { code, message: o.message ?? "", ms, bytes, out, files: PROGRAM_LIMITS.files, fileChars: PROGRAM_LIMITS.fileChars,
     west: o.zone ? -zoneOffsetMin(o.zone, Date.now()) : 0, seed: Array.from({ length: 4 }, () => randomInt(2 ** 32) | 0), random: randomBytes(4096).toString("hex") };
   return new Promise((resolve, reject) => {
-    const { flags, env } = boxProcess(BOX, engine);
-    const child = spawn(process.execPath, [...flags, BOX], { env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const { args, env } = boxProcess(BOX, engine);
+    const child = spawn(process.execPath, args, { env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     const parts: Buffer[] = [];
     let size = 0, over = false;
     const done = (end: () => void) => { if (over) return; over = true; clearTimeout(late); o.signal?.removeEventListener("abort", stop); child.kill("SIGKILL"); end(); };
