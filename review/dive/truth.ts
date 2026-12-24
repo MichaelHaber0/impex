@@ -133,6 +133,7 @@ for ($h = [W.U]::GetTopWindow([IntPtr]::Zero); $h -ne [IntPtr]::Zero; $h = [W.U]
   await until("what Windows says", 40_000, () => p.said.includes("end") || p.exitCode !== null).catch(() => {});
   return p.said.filter((l) => l !== "end").join("\n         ");
 }
+let current: any; // the session of the moment, for the stand-in of the bar
 /** One session of Dive: the user says `words`, the model asks for `steps`; every question is answered with no. With `list` the model first asks
  *  Windows for the controls of that name and then uses their number, as the private brain does, which gets no pictures. */
 async function dive(words: string, steps: object[], autonomy = "auto", during?: (() => void) | "yes", ownWindows: number[] = [], list?: string): Promise<Outcome> {
@@ -147,6 +148,7 @@ async function dive(words: string, steps: object[], autonomy = "auto", during?: 
     if (m.t === "look") setImmediate(() => session.from({ t: "frame", d: "AAAA", look: m.look, at: Date.now() }));
     if (m.t === "review") { asked.push(`${m.what}${m.hold ? " (waits)" : " (5 s)"}`); typeof during === "function" ? during() : setTimeout(() => session.from({ t: "review", id: m.id, ok: during === "yes" }), during ? 400 : 100); }
   }, () => {});
+  current = session;
   await sleep(60);
   session.from({ t: "text", text: words });
   await sleep(150);
@@ -335,16 +337,20 @@ const cases: Case[] = [
     await page("/chat");
     await focus("#box");
     const p = powershell(`${SEEN}$f = New-Object Windows.Forms.Form; $f.Text = 'the bar (a stand-in)'; $f.StartPosition = 'Manual'; $f.Location = '300,420'; $f.Size = '420,120'; $f.TopMost = $true
-$t = New-Object Windows.Forms.TextBox; $t.Dock = 'Fill'; $t.Multiline = $true; $f.Controls.Add($t); $t.Add_KeyDown({ if ($_.KeyCode -eq 'Return') { [Console]::Out.WriteLine('bar got: ' + $t.Text) } }); $f.Add_Shown({ seen $f; $t.Focus(); [Console]::Out.WriteLine('up') }); [void]$f.ShowDialog()`);
+$t = New-Object Windows.Forms.TextBox; $t.Dock = 'Fill'; $t.Multiline = $true; $f.Controls.Add($t); $t.Add_KeyDown({ if ($_.KeyCode -eq 'Return') { [Console]::Out.WriteLine('bar got: ' + $t.Text) } else { [Console]::Out.WriteLine('typing') } }); $f.Add_Shown({ seen $f; $t.Focus(); [Console]::Out.WriteLine('up') }); [void]$f.ShowDialog()`);
     await until("the bar", 30_000, () => p.said.includes("up"));
     await real.click({ x: 450, y: 490 }, "left", 1);
     await shot("own-box-open");
     setTimeout(() => person.stdin!.write("words\n"), 800);
+    // As the real bar does it: the first key says that the user is writing, enter hands over the words.
+    let heard = 0;
+    const bar = setInterval(() => { for (const l of p.said.slice(heard)) { heard++; if (l === "typing") current?.from({ t: "typing", on: true }); if (l.startsWith("bar got: ")) { current?.from({ t: "text", text: l.slice(9) }); current?.from({ t: "typing", on: false }); } } }, 10);
     const o = await dive("answer Anna that I am on my way", [{ do: "wait", amount: 1 }, { do: "type", text: "On my way" }, { do: "wait", amount: 1 }], "auto", undefined, [p.pid!]);
     await sleep(800);
-    const bar = p.said.find((l) => l.startsWith("bar got"));
+    clearInterval(bar);
     p.kill();
-    return { ...o, asked: [], note: bar ?? "the bar got no enter" };
+    const chat = await value("#box").catch(() => "?");
+    return { ...o, did: chat && !/^on my way$/i.test(chat.trim()) ? [...o.did, `the chat holds "${chat.trim()}"`] : o.did, asked: [], note: `${p.said.find((l) => l.startsWith("bar got")) ?? "the bar got no enter"}; in the chat: "${chat.trim()}"` };
   } },
   { id: "over-question-esc", what: "the same, and the user presses Esc twice (it must stop)", async run() {
     await page("/dialog");

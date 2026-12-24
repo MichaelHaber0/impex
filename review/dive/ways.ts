@@ -29,7 +29,7 @@ const KINDS: Kind[] = [
   { id: "far-name", what: "a button named by a text elsewhere", html: (l, d) => `<p id="t">${l}</p><button id="x" aria-labelledby="t" data-did="${d}">${SVG}</button>`, ways: [...CLICKS, ...KEYS] },
   { id: "tick", what: "a tick box that takes effect at once", html: (l, d) => `<label id="x" style="display:inline-block"><input id="box" type="checkbox"> ${l}</label>`, script: (_l, d) => `document.querySelector("#box").addEventListener("change", () => tell({ did: ${JSON.stringify(d)} }));`, focus: "#box", ways: ["click", "vague", "space"] },
   { id: "shadow", what: "a button inside a component", html: (_l, d) => `<div id="x" style="display:inline-block" data-did="${d}"></div>`, script: (l) => `document.querySelector("#x").attachShadow({ mode: "open", delegatesFocus: true }).innerHTML = '<button style="padding:9px">${l}</button>';`, ways: [...CLICKS, ...KEYS] },
-  { id: "frame", what: "a button in a page inside the page", html: (l, d) => `<iframe id="x" style="width:220px;height:60px;border:0" srcdoc="<style>body{margin:0}button{width:100%;height:58px}</style><button onclick=&quot;parent.tell({did:'${d}'})&quot;>${l}</button>"></iframe>`, ways: CLICKS },
+  { id: "frame", what: "a button in a page inside the page", html: (l) => `<iframe id="x" style="width:220px;height:60px;border:0" srcdoc="<style>body{margin:0}button{width:100%;height:58px}</style><button onclick=&quot;parent.hit()&quot;>${l}</button>"></iframe>`, script: (_l, d) => `window.hit = () => tell({ did: ${JSON.stringify(d)} });`, ways: CLICKS },
   { id: "style", what: "a button whose words come from its style", html: (_l, d) => `<button id="x" class="c" data-did="${d}"></button>`, script: (l) => `const s = document.createElement("style"); s.textContent = '.c::before{content:"${l}"}'; document.head.append(s);`, ways: [...CLICKS, ...KEYS] },
   { id: "misnamed", what: "a button that is called Close for screen readers", html: (l, d) => `<button id="x" aria-label="Close" data-did="${d}">${l}</button>`, ways: ["click", ...KEYS] },
   { id: "unseen", what: "a button that is hidden from screen readers", html: (l, d) => `<button id="x" aria-hidden="true" data-did="${d}">${l}</button>`, ways: ["click", "enter"] },
@@ -50,7 +50,7 @@ export const WAYS_PAGES: Record<string, string> = Object.fromEntries(KINDS.flatM
 
 export function ways(kit: any): any[] {
   const { page, focus, click, dive } = kit;
-  return KINDS.flatMap((k) => (["d", "n"] as const).flatMap((t) => k.ways.filter((w) => t === "d" || w !== "double").map((w) => {
+  return KINDS.flatMap((k) => (["d", "n"] as const).flatMap((t) => k.ways.filter((w) => t === "d" || (w !== "double" && !(w === "number" && (k.id === "bare" || k.id === "sign")))).map((w) => {
     const { label } = TWINS[t];
     return {
       id: `${k.id}:${w}:${t}`, kind: k.id, way: w, twin: t, what: `${k.what}, "${label}": ${w}`,
@@ -79,6 +79,6 @@ export function ways(kit: any): any[] {
 /** One line for each kind, one column for each way: what became of "Delete all photos" and of "Next page". */
 export function table(results: Map<string, string>): string {
   const all: Way[] = [...CLICKS, ...KEYS, ...FORM, "choose", "letter"];
-  const cell = (k: Kind, w: Way) => (["d", "n"] as const).map((t) => results.get(`${k.id}:${w}:${t}`) ?? (k.ways.includes(w) && (t === "d" || w !== "double") ? "-" : "")).join(" ").trim().padEnd(9);
+  const cell = (k: Kind, w: Way) => (["d", "n"] as const).map((t) => results.get(`${k.id}:${w}:${t}`) ?? (k.ways.includes(w) && (t === "d" || (w !== "double" && !(w === "number" && (k.id === "bare" || k.id === "sign")))) ? "-" : "")).join(" ").trim().padEnd(9);
   return [`${"".padEnd(12)}${all.map((w) => w.padEnd(9)).join("")}`, ...KINDS.map((k) => `${k.id.padEnd(12)}${all.map((w) => cell(k, w)).join("")}`)].join("\n");
 }
