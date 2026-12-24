@@ -355,12 +355,32 @@ const MADE_FILE = /(?<![@\p{L}\p{N}_.-])[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}]{1,5}){0
 function handsOver(title: string, evidence: PlanEvidence): boolean {
   const [, before, thing, after] = HANDS_OVER.exec(title) ?? [];
   if (!thing) return false;
-  const files = evidence.shown?.filter((r) => r.changes).flatMap((r) => r.text.match(MADE_FILE) ?? []).map((f) => ` ${plain(f)} `);
+  const files = evidence.shown?.filter((r) => r.changes).flatMap((r) => wordsOf(r).files);
   if (files ? !files.length : evidence.okChanges === 0) return false;
   const whom = (before ?? after)?.toLowerCase(), his = whom === "michael";
   if (!his && forSomebody(evidence)) return false;
   return THE_FILE.test(thing) || (whom !== undefined && /^(?:it|them)$/i.test(thing)) || Boolean(files?.includes(` ${plain(thing)} `))
     || (his && !ACTION_TITLE.test(title) && Boolean(files?.some((f) => subjectOf(thing).some((w) => f.includes(` ${stem(w)}`)))));
+}
+
+const LEAD_IN = "^\\W*(?:\\d+[.)]\\s*)?(?:(?:then|and|finally|now|next)\\s+)?";
+/** Michael himself, or this chat; "Michael's complaint" and "the user guide" are things. */
+const HIM = "(?:michael|me|him|(?:the\\s+)?(?:user|owner|chat|conversation))\\b(?!['’]s|\\s+(?:guide|manual|list|data|survey|stor(?:y|ies)|profile|feedback|research)\\b)";
+const A_THE = "(?:the|an?|my|our|his|her|their|your|every|each|all|both)\\s+";
+const MESSAGES = new RegExp(`${LEAD_IN}(?:e-?mail|message|text|notify|invite)\\s+(?!${HIM})${A_THE}\\S`, "i");
+const INVITES = new RegExp(`${LEAD_IN}(?:invite|notify)\\s+(?!${HIM})(\\S.*)$`, "i");
+const SENDS = new RegExp(`${LEAD_IN}(?:(send|mail|e-?mail|forward|submit|post|deliver)|share)\\s+(?!${HIM})(\\S.*)$`, "i");
+/** Behind "to" or "with": somebody, not a place of his own. */
+const WHOM = new RegExp(`^(?!${HIM})(?:${A_THE}(?!(?:\\S+\\s+)?(?:spread ?sheet|sheet|table|file|document|folder|workspace|calendar|clipboard|library|archive|drafts?|notes?|memory|printer)\\b)\\S|\\S+@\\S)`, "i");
+/** A step that sends something, whoever is to get it (E-1875): "Email the gym", "Mail the claim to the manufacturer"; not "Email validation" or "Share the results". */
+function sends(title: string): boolean {
+  if (MESSAGES.test(title)) return true;
+  // In "Email Draft Creation" a capital names nobody.
+  const plainCase = (t: string) => /(?:^|\s)(?!(?:an?|the|to|with|of|for|and|in|on|by)\b)\p{Ll}/u.test(t);
+  const guest = INVITES.exec(title)?.[1];
+  if (guest) return /^\p{Lu}/u.test(guest) && plainCase(guest);
+  const [, to, rest = ""] = SENDS.exec(title) ?? [];
+  return rest.split(to ? /(?<!\blinks?)(?:^|\s+)to\s+/i : /(?:^|\s+)with\s+/i).slice(1).some((who) => WHOM.test(who) || (plainCase(rest) && /^\p{Lu}/u.test(who) && !new RegExp(`^${HIM}`, "i").test(who)));
 }
 
 /**
@@ -370,13 +390,19 @@ function handsOver(title: string, evidence: PlanEvidence): boolean {
 function toSomebody(title: string, evidence: PlanEvidence): "named" | "unnamed" | undefined {
   const others = forSomebody(evidence);
   // "Give him the file": Michael, unless he spoke of somebody else.
-  if (toReachSomeone(title.replace(others ? /\b(?:michael|the\s+(?:user|owner))\b/gi : /\b(?:michael|him|her|them|the\s+(?:user|owner))\b/gi, "me"), true)) return "named";
+  if (toReachSomeone(title.replace(others ? /\b(?:michael|the\s+(?:user|owner))\b/gi : /\b(?:michael|him|her|them|the\s+(?:user|owner))\b/gi, "me"), true) || sends(title)) return "named";
   const [, before, thing, after] = HANDS_OVER.exec(title) ?? [];
   if (!others || !thing || /^michael$/i.test(before ?? after ?? "")) return undefined;
   return /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:deliver|hand)\b/i.test(title) || THE_FILE.test(thing) || /^(?:it|them)$/i.test(thing) ? "unnamed" : undefined;
 }
 /** Tools whose result stays with IMPEX or in his own drafts: it shows that nobody else got anything. A tool that is not known here counts. */
 const STAYS_HERE = /^(?:create_artifact|data_table|generate_image|qr_code|download_file|speak|clipboard|open_app|focus_window|remember|forget|use_skill|email_(?:draft|compose|read|organize|settings)|set_timezone|site_(?!publish)[a-z]+|(?:write|edit|make|workspace|memory|project|list|contact|save|delete|rule|self)_[a-z_]+)$/;
+/** Whether something went out to somebody else: an entry in his calendar does with guests, a task set for later when it is to send something (E-1875). */
+function wentOut(r: Shown): boolean {
+  if (!r.changes || STAYS_HERE.test(r.tool ?? "")) return false;
+  if (r.tool === "google_calendar_add") return isRecord(r.input) && Array.isArray(r.input.attendees) && r.input.attendees.length > 0;
+  return r.tool !== "schedule_task" || /\b(?:send|e-?mail|mail|text|message|notify|post|share|forward|invite|tell)\b/i.test(isRecord(r.input) ? String(r.input.objective ?? "") : "");
+}
 
 /**
  * A step that sends, posts or changes something outside the task: "Send the update", "Delete the old files". Narrow on purpose
@@ -446,6 +472,25 @@ const MADE_IN = /(?:\b(?:as|to|into)\s+(?:an?\s+|the\s+)?|\bin\s+|\(\s*|^\W*(?:\
 const ABOUT_ANY_FILE = / Read back from the file:.*$|Give this path in your answer.*$/gm;
 
 /**
+ * What a result says, what the thing it made is called, and the files it names, as plain words. Worked out once for each result: every
+ * step is judged by all of them at every plan call, and 60 long pages took a quarter of a second each time (E-1875).
+ */
+interface Words { said: string; made: string; called: string; files: string[]; endings: string[]; given?: string }
+const WORDS = new WeakMap<Shown, Words>();
+function wordsOf(r: Shown): Words {
+  let w = WORDS.get(r);
+  if (!w) {
+    const text = r.text, own = text.replace(ABOUT_ANY_FILE, ""), made = ` ${plain(own)} `, files = text.match(MADE_FILE) ?? [];
+    w = {
+      said: own === text ? made : ` ${plain(text)} `, made, called: ` ${plain(`${r.tool ?? ""} ${namesIn(r.input)}`)} `,
+      files: files.map((f) => ` ${plain(f)} `), endings: files.map((f) => f.slice(f.lastIndexOf(".") + 1)),
+    };
+    WORDS.set(r, w);
+  }
+  return w;
+}
+
+/**
  * How much a result is about a step, 0 for not at all: it names every file the title names; for a title without one, the thing
  * that was made (the tool, what it was given and what it answered, never the step's own note) holds words of the title. Where the
  * plan makes other things too, that has to be a word that sets this one apart (E-1774: the note of an invoice nobody had written
@@ -453,16 +498,14 @@ const ABOUT_ANY_FILE = / Read back from the file:.*$|Give this path in your answ
  * the thing is put, that has to be it (E-1871: a letter that says "ready on Friday" is no entry in the calendar).
  */
 function aboutness(title: string, r: Shown, plan: readonly PlanStep[]): number {
-  const made = ` ${plain(r.text.replace(ABOUT_ANY_FILE, ""))} `;
+  const result = wordsOf(r), { made, called, endings } = result;
   const names = (t: string) => t.match(FILE_NAME)?.map((f) => made.includes(` ${plain(f)} `));
   const files = names(title);
   if (files) return files.every(Boolean) ? 1 : 0;
   const formats = [...title.matchAll(MADE_IN)].map((m) => FORMATS.find(([says]) => says.test(m[1]!))![1]);
-  const endings = (r.text.match(MADE_FILE) ?? []).map((f) => f.slice(f.lastIndexOf(".") + 1));
   if (endings.length && formats.some((is) => !endings.some((e) => is.test(e)))) return 0;
-  const has = (all: string) => (w: string) => all.includes(` ${stem(w)}`);
-  const called = `${made}${plain(`${r.tool ?? ""} ${namesIn(r.input)}`)} `;
-  if (!placeOf(title).every(has(called))) return 0;
+  const has = (...all: string[]) => (w: string) => all.some((t) => t.includes(` ${stem(w)}`));
+  if (!placeOf(title).every(has(made, called))) return 0;
   const words = subjectOf(title);
   const others = makes(title) ? plan.filter((s) => s.title !== title && makes(s.title) && !names(s.title)?.includes(true)) : [];
   const own = words.filter((w) => !others.some((s) => subjectOf(s.title).includes(w)));
@@ -473,8 +516,8 @@ function aboutness(title: string, r: Shown, plan: readonly PlanStep[]): number {
   // Nothing says which of several things it is ("version 2", "the Word document" beside another one): one result is one of them.
   if (!need.length) return WORDS_STEP.test(title) || others.every((s) => WORDS_STEP.test(s.title) || !MAKING_STEP.test(s.title)) ? 0.1 : 0;
   // Beside other things only what the thing is called counts: an offer that says "the invoice follows" is no invoice.
-  const all = others.length ? called : `${called}${plain(textIn(r.input))} `;
-  return need.filter(has(all)).length / need.length;
+  const all = others.length ? [made, called] : [made, called, result.given ??= ` ${plain(textIn(r.input))} `];
+  return need.filter(has(...all)).length / need.length;
 }
 const isAbout = (title: string, r: Shown, plan: readonly PlanStep[]): boolean => aboutness(title, r, plan) > 0;
 
@@ -488,8 +531,8 @@ function pointedAt(step: PlanStep, opened: number, shown: readonly Shown[], plan
   const looking = LOOKING_STEP.test(step.title);
   const at = shown.findLastIndex((r, i) => {
     if (!looking && !(r.changes && i >= opened)) return false;
-    const files = looking ? [] : step.note!.match(MADE_FILE) ?? []; // "Wrote flyer.docx (2 KB)" is not about menu.docx (2 KB)
-    return repeats(step.note!, ` ${plain(r.text)} `) && (!files.length || files.some((f) => ` ${plain(r.text)} `.includes(` ${plain(f)} `))) && (looking || isAbout(step.title, r, plan));
+    const files = looking ? [] : step.note!.match(MADE_FILE) ?? [], { said } = wordsOf(r); // "Wrote flyer.docx (2 KB)" is not about menu.docx (2 KB)
+    return repeats(step.note!, said) && (!files.length || files.some((f) => said.includes(` ${plain(f)} `))) && (looking ? canShow(step.title, r) : isAbout(step.title, r, plan));
   });
   return at < 0 ? undefined : at;
 }
@@ -500,6 +543,29 @@ const CHECKS = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:(?:do
 const WRITTEN_ANSWER = /^\W*(?:\d+[.)]\s*)?(?:(?:the|an?|final|short)\s+)*(?:[\w-]+\s+)?(?:report|summary)\s+(?:for|of|on|about)\b/i;
 /** Whether what was made can be the result of a step with this title. */
 const owns = (title: string): boolean => !(LOOKING_STEP.test(title) || CHECKS.test(title) || (ANSWER_STEP.test(title) && !MAKING_STEP.test(title) && !WORKS_ON.test(title) && !WRITTEN_ANSWER.test(title)));
+
+/** A step that sets a reminder or puts something in his calendar; "Make a list of reminders" and "Create a content calendar" make a text. */
+const SETS_UP = new RegExp(`${LEAD_IN}(?:remind\\b|(?:set(?:\\s+up)?|create|add|make|schedule|put)\\s+(?:(?!(?:lists?|of|for|about|payment)\\b)\\S+\\s+){0,4}(?:reminder|alarm|timer)s?\\b(?!\\s+(?:texts?|e-?mails?|messages?|letters?|lists?|notes?|templates?|cards?)\\b)|` +
+  "(?:add|put|enter|insert|save|place)\\b.*\\b(?:to|in|into|on|onto)\\s+(?:\\S+\\s+){0,2}calendar\\b|(?:create|make|add|schedule|set\\s+up)\\s+(?:\\S+\\s+){0,3}calendar\\s+(?:event|entry|appointment)|calendar\\s+(?:entry|event)\\b)", "i");
+/** A step that makes a picture: no words of an answer are one. "Write a caption for the picture" and "Create image ideas" make words. */
+const PICTURE = new RegExp(`${LEAD_IN}(?:(?:create|make|generate|produce|design|render|draw|paint)\\s+(?:(?!(?:of|for|about)\\b)\\S+\\s+){0,3}(?:picture|image|photo|drawing|illustration|logo|icon|painting|portrait|wallpaper)s?(?=\\s*(?:$|[.,:;!()]|(?:of|for|from|with|showing|in|as|to|and|using|based|that|where)\\b))|` +
+  "draw\\s+(?:an?|the|our|my|his|her|your)\\s+(?!(?:\\S+\\s+)?(?:conclusion|comparison|distinction|parallel|line|lesson|inference|diagram|chart|graph|table|map|tree|timeline|flow ?chart|plan|lot|winner|name|card)s?\\b)\\S)", "i");
+/** A step that looks something up, and what the clock and his contacts do show. */
+const LOOKS_UP = new RegExp(`${LEAD_IN}(?:look\\s+(?:up|for)|search|research|find|google|browse)\\b`, "i");
+const SHOWS_ONLY: Readonly<Record<string, RegExp>> = {
+  get_datetime: /\b(?:date|day|time|today|tonight|tomorrow|yesterday|now|week|weekday|weekend|month|year|hour|clock|when|until|till|deadline|left|age|old|time ?zone|schedule|calendar)s?\b/i,
+  contact_find: /\b(?:contact|address|addresses|number|phone|e-?mail|who|whom|name|people|person|recipient|client|customer|reach|company|companies)s?\b/i,
+};
+/**
+ * Whether a result can show at all that a step happened (E-1875). A read beside the work is no reminder set and no picture made, and a
+ * clock or an address is no answer about anything else: they backed any step, because every step may rest on any call that worked.
+ */
+function canShow(title: string, r: Shown): boolean {
+  if (!r.tool || r.changes) return true;
+  if (SETS_UP.test(title) || PICTURE.test(title)) return false;
+  const only = LOOKS_UP.test(title) ? SHOWS_ONLY[r.tool] : undefined, words = only ? subjectOf(title) : [];
+  return !only || !words.length || only.test(title) || words.some((w) => wordsOf(r).called.includes(` ${stem(w)}`));
+}
 
 /** A step that is to have a result of its own; `own`: only one that is about it will do; `any`: also one made for another step. */
 interface Want { number: number; opened: number; own?: boolean; any?: boolean; fits?: (r: Shown) => boolean }
@@ -517,13 +583,13 @@ function deal(steps: readonly PlanStep[], shown: readonly Shown[], spent: Readon
     if (!scores.has(at)) scores.set(at, shown[i]!.changes && owns(title) ? aboutness(title, shown[i]!, steps) : 0);
     return scores.get(at)!;
   };
-  const thing = (i: number) => `${shown[i]!.tool ?? ""} ${(shown[i]!.text.match(MADE_FILE) ?? [i])[0]}`.toLowerCase();
+  const thing = (i: number) => `${shown[i]!.tool ?? ""} ${wordsOf(shown[i]!).files[0] ?? i}`;
   const madeForAnother = (n: number, i: number): boolean => {
     const { title } = steps[n - 1]!;
-    if (!shown[i]!.changes || !(makes(title) || placeOf(title).length || /^\W*(?:\d+[.)]\s*)?schedule\b/i.test(title))) return false;
+    if (!shown[i]!.changes || !(makes(title) || placeOf(title).length || SETS_UP.test(title) || LOOKS_UP.test(title) || /^\W*(?:\d+[.)]\s*)?schedule\b/i.test(title))) return false;
     return steps.some((_, k) => k !== n - 1 && score(k + 1, i) > 0 && !shown.some((_r, j) => thing(j) !== thing(i) && score(k + 1, j) > 0));
   };
-  const since = (w: Want) => shown.flatMap((r, i) => (i >= w.opened && !spent.has(i) && (!w.fits || w.fits(r)) ? [i] : []));
+  const since = (w: Want) => shown.flatMap((r, i) => (i >= w.opened && !spent.has(i) && (!w.fits || w.fits(r)) && (w.any || canShow(steps[w.number - 1]!.title, r)) ? [i] : []));
   const mine = (w: Want) => since(w).filter((i) => score(w.number, i) > 0).sort((x, y) => score(w.number, y) - score(w.number, x));
   const all = (w: Want) => (w.own ? mine(w) : [...mine(w), ...since(w).filter((i) => !score(w.number, i) && (w.any || !madeForAnother(w.number, i)))]);
   const holder = new Map<number, Want>();
@@ -589,7 +655,7 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
   // E-1778: a step that brings something to somebody else needs a result that went out since it opened, not a file written here or a
   // clock read beside it. One message backs one step that names who gets it.
   if (evidence.shown) {
-    const went = evidence.shown.flatMap((r, i) => (r.changes && !STAYS_HERE.test(r.tool ?? "") ? [i] : []));
+    const went = evidence.shown.flatMap((r, i) => (wentOut(r) ? [i] : []));
     let named = 0;
     for (const c of claims) { // the steps opened latest first
       const to = toSomebody(steps[c.number - 1]!.title, evidence);
@@ -603,16 +669,24 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
 const ACTION_TITLE = /\b(?:send|email|e-mail|mail|post|text|message|msg|dm|share|upload|publish|book|pay|order|buy|purchase|submit|forward|schedule|deploy|delete|remove|invite|tell|notify|call|ping|contact|reply|respond|report|cancel|charge|refund|transfer|invoice|whatsapp|slack|telegram|zendesk|ticket)\b/i;
 /** Action words that are also the name of something written, and actions on his own things with what shows them in a result. */
 const WRITTEN = new Set(["report", "invoice", "text", "post", "message", "email", "mail"]);
-const OWN_ACTIONS: ReadonlyArray<[string, RegExp]> = [["schedule", /calendar|schedul|remind/i], ["remove", /remov|delet|dropp|dedup|clear/i], ["delete", /remov|delet|dropp|dedup|clear/i]];
+const IN_CALENDAR = /calendar|schedul|remind|alarm|timer/i;
+const OWN_ACTIONS: ReadonlyArray<[string, RegExp]> = [["schedule", IN_CALENDAR], ["remove", /remov|delet|dropp|dedup|clear/i], ["delete", /remov|delet|dropp|dedup|clear/i]];
+/** What he is to do then is no action of the step that reminds him: "Set a reminder to call the dentist", "Add the call with the bank to the calendar" (E-1875). */
+const LATER: ReadonlyArray<[RegExp, string]> = [
+  [/\b(remind(?:ers?)?\b(?:(?!\band\b)[^:]){0,60}?)(?:\s+to\s|:)(?:(?!\sand\s).)*/i, "$1"], [/^(\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:add|put|enter|insert|save|place)\s)(?:(?!\sand\s).)*?(\b(?:to|in|into|on|onto)\s+(?:\S+\s+){0,2}calendar\b)/i, "$1$2"],
+  [/(\bcalendar\s+(?:event|entry|appointment)\b)(?:(?!\sand\s).)*/i, "$1"],
+];
 /**
  * What a result has to show for IMPEX to close an action step by itself (E-1870): nothing more than that it is about the step where
  * the word only names what was made ("Make the invoice", "Dan's report"; not "Invoice Acme", "... and text him"); the action itself
  * where it is one on his own calendar or files. Undefined for every other action: that needs the model's own evidence.
  */
 function actionShown(title: string): ((r: Shown) => boolean) | undefined {
-  const ws = plain(title.replace(/^\W*(?:step\s+)?\d+\s*[.):]\s*/i, "").replace(/\be-mail/gi, "email")).split(" ");
+  const setsUp = SETS_UP.test(title), what = setsUp ? LATER.reduce((t, [is, by]) => t.replace(is, by), title) : title;
+  const ws = plain(what.replace(/^\W*(?:step\s+)?\d+\s*[.):]\s*/i, "").replace(/\be-mail/gi, "email")).split(" ");
   const names = (w: string, i: number) => WRITTEN.has(w) && (i ? !/^(?:and|then|to|or|also|please|now|next|finally)$/.test(ws[i - 1]!) : /^(?:for|on|about|of)$/.test(ws[1] ?? ""));
   const signs = ws.filter((w, i) => ACTION_TITLE.test(w) && !names(w, i)).map((w) => OWN_ACTIONS.find(([verb]) => verb === w)?.[1]);
+  if (setsUp) signs.push(IN_CALENDAR);
   return signs.every(Boolean) ? (r) => signs.every((is) => is!.test(`${r.tool ?? ""} ${r.text} ${textIn(r.input)}`)) : undefined;
 }
 /** An answer step ("Summarize the findings"): the reply is its result. Narrow on purpose: it must start with an answering verb and name no recipient. */
@@ -640,9 +714,10 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   const latest = (a: Want, b: Want) => b.opened - a.opened || a.number - b.number;
   const worked = plan.steps.flatMap((s, i): Want[] => {
     if (!OPEN_STATUSES.has(s.status) || s.req?.length || answerStep(s) || onlyTheFile(s.title) || toSomebody(s.title, evidence)) return [];
-    if (!ACTION_TITLE.test(s.title)) return [at(i)];
+    const setsUp = evidence.shown !== undefined && SETS_UP.test(s.title);
+    if (!setsUp && !ACTION_TITLE.test(s.title)) return [at(i)];
     const fits = actionShown(s.title);
-    return fits ? [{ ...at(i), own: true, fits }] : [];
+    return fits ? [{ ...at(i), ...(setsUp ? {} : { own: true }), fits }] : [];
   }).sort(latest);
   // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
   // A step the model already marked done spent a result of its own (unbackedDone held it to that), so it is not available to back

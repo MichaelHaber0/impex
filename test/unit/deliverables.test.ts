@@ -276,3 +276,32 @@ test("E-1874: a file he says he does not want is not asked for", () => {
   // A "not" that is about something else takes nothing away.
   for (const text of ["Write a letter that doesn't sound angry as a PDF.", "Make a report as a PDF, and don't forget the chart.", "I can't open a PDF of this size, make a smaller one as a PDF.", "I don't have a resume yet, make one as a PDF."]) assert.deepEqual(needs(text), ["document: pdf"], text);
 });
+
+// E-1875: "Write a packing list, as a Word file. Write a speech, as a Word file." ended as done with one of the two (the reviewer's random jobs).
+test("E-1875: two things ordered one by one, each with its format, are two files", () => {
+  const made = (...names: string[]) => names.map((name) => ({ tool: "write_document", ok: true, input: { path: name, content: "# A thing\n\nIts text." }, output: `Wrote /home/m/workspace/${name} (12 KB: 1 heading, 2 paras).` }) as never);
+  const open = (text: string, ...names: string[]) => deliverableStatus(text, made(...names)).flatMap((s) => s.problems);
+  for (const text of ["Write a packing list for Norway, as a Word file. Write a speech for my sister's wedding, as a Word file.", "Write a letter to Bob as a Word file and then write a letter to Eva as a Word file.", "I need a menu as a Word file and a flyer as a Word file.", "Write the offer and save it as a Word file and as a PDF."]) {
+    assert.deepEqual(open(text, "one.docx"), ["1 of 2 files were made: one.docx"], text);
+    assert.deepEqual(open(text, "one.docx", "two.docx"), [], text);
+  }
+  assert.deepEqual(open("Write a cover letter as a Word file. Write a price overview as a PDF.", "letter.docx", "prices.pdf"), []);
+  assert.deepEqual(open("Write a cover letter as a Word file. Write a price overview as a PDF.", "letter.docx"), ["1 of 2 files were made: letter.docx"]);
+  assert.deepEqual(open("Write a report for Acme and an agenda for Acme, each as its own Word file. Then write a thank-you note as a Word file.", "a.docx", "b.docx"), ["2 of 3 files were made: a.docx, b.docx"]);
+  assert.deepEqual(open("Write a poem for Nora. Save it as a Word file and a PDF.", "poem.docx", "poem.pdf"), []);
+  // The same thing said again, one more word about it, or a place for what was made is no second file; a workbook holds several tables.
+  for (const text of ["Write a report on Acme as a Word file. I want a report as a Word file, two pages long.", "Write the offer as a Word file. Make it short and save it as a Word file.", "Write a letter to my landlord as a Word file. Put the letter in a Word file I can edit.",
+    "Write a poem for Nora as a Word file, or if that does not work, as a PDF.", "Write a poem for Nora as a Word file or a PDF.", "Write a speech as a Word file and then tell me how long a speech as a Word file usually is."]) assert.deepEqual(open(text, "one.docx"), [], text);
+  const book = [{ tool: "data_table", ok: true, input: { save_as: "costs.xlsx" }, output: "Saved 4 rows to /home/m/workspace/costs.xlsx." }] as never;
+  assert.deepEqual(deliverableStatus("Make a table of my costs as an Excel file. Make a table of my income as an Excel file.", book).flatMap((s) => s.problems), []);
+});
+
+test("E-1875: how something is saved as a PDF is what the slides are about, not what they are", () => {
+  const kinds = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind);
+  for (const text of ["Make a presentation on how to save a file as PDF", "Create slides about how you export a chart as a PDF.", "Make a presentation explaining how to turn a table into a PDF"]) assert.deepEqual(kinds(text), ["presentation"], text);
+  for (const text of ["Make a presentation about our prices as a PDF.", "Create slides on how we work, as a PDF."]) assert.deepEqual(kinds(text), ["document"], text);
+  assert.deepEqual(kinds("Create a presentation comparing PDF and Word"), ["presentation"]);
+  assert.deepEqual(kinds("Make a price list, I will turn it into a PDF myself."), ["spreadsheet"]);
+  assert.deepEqual(kinds("Make slides about the company and also a one-page summary as a Word file."), ["presentation", "document"]);
+  assert.deepEqual(kinds("Make a slideshow for grandpa's birthday, PowerPoint please."), ["presentation"]);
+});

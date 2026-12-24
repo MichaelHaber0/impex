@@ -523,3 +523,80 @@ test("E-1872: a done step whose result is the answer itself needs no note, one t
   }
   assert.ok(!sent("Report the sum").ok, "nothing has looked at the record: the model says what shows it");
 });
+
+// ---------------------------------------------------------------- E-1875: a read beside the work (the reviewer's random jobs of other kinds)
+
+const CONTACT = { text: "Tom: tom@flat.test", changes: false, tool: "contact_find", input: { name: "Tom" } };
+const ran = (tool: string, text: string, input: unknown = {}) => ({ text, changes: true, tool, input });
+
+test("E-1875: a clock or an address read beside the work is no mail sent, no reminder set, no picture made and nothing looked up", () => {
+  const offer = doc("offer.docx", "# Offer for Alice\n\n5 towels, $60."), first = "Write the offer for Alice";
+  const beside = (title: string, r: { text: string; changes: boolean }) => nowDone([offer, r], [done(first), done(title)]);
+  const mail = ran("email_send", "Sent to desk@gym.test: Cancellation"), reminder = ran("schedule_task", 'Scheduled "renew my passport" for June 1 at noon'), added = ran("google_calendar_add", "Added oil change, Thursday 8 AM"), picture = ran("generate_image", "Saved lighthouse.png", { prompt: "a lighthouse at dawn" });
+  for (const [r, titles] of [
+    [mail, ["Email the gym", "Message the developers about the bug", "Mail the claim to the manufacturer", "Share the menu with the chef", "Submit the complaint to the city council", "Submit the claim to Lufthansa", "Then email the airline", "Notify all guests", "Send Michael's complaint to the airline", "Email the user guide to the customers"]],
+    [reminder, ["Set a reminder to renew my passport", "Set the reminder for June 1", "Remind Michael to renew the passport", "Create a weekly reminder: water the plants"]],
+    [added, ["Add yoga class to the calendar", "Put the oil change on the calendar", "Create the calendar event for Leo's party", "Calendar entry: call with the bank"]],
+    [picture, ["Generate the picture of a lighthouse at dawn", "Create an image of our bakery's new logo", "Make the picture", "Design a new logo for the bakery", "Draw a cat in a spacesuit"]],
+  ] as const) for (const title of titles) {
+    assert.equal(beside(title, CLOCK), "2", title);
+    assert.equal(beside(title, CONTACT), "2", title);
+    assert.equal(beside(title, r), "accepted", `${title}: done`);
+    // IMPEX does not close it by itself either.
+    const steps = [step(first, "in_progress"), step(title, "pending")];
+    assert.deepEqual(closeFromEvidence({ steps: steps as never }, record(steps.map((s) => s.title), [offer, CLOCK], 0)).closed, [1], `${title}: left open`);
+  }
+  const search = { text: "Mount Fuji is 3,776 meters tall.", changes: false, tool: "web_search", input: { query: "height of Mount Fuji" } };
+  for (const title of ["Look up how tall Mount Fuji is", "Search the web for hotels in Rome", "Research visa costs for Brazil", "Find out what a visa for Brazil costs"]) {
+    assert.deepEqual([beside(title, CLOCK), beside(title, CONTACT), beside(title, search)], ["2", "2", "accepted"], title);
+  }
+});
+
+test("E-1875: what an answer can hold, what is for him, and what the clock or the contacts do show is still done", () => {
+  const offer = doc("offer.docx", "# Offer for Alice\n\n5 towels, $60.");
+  const beside = (title: string, r: { text: string; changes: boolean }) => nowDone([offer, r], [done("Write the offer for Alice"), done(title)]);
+  for (const title of ["Write the LinkedIn post", "Draft a polite letter with a clear structure", "Create a content calendar", "Make a list of reminders", "Write a caption for the picture", "Create image ideas for the ad", "Draw conclusions from the figures", "Compare the options", "Check the calendar for Friday", "Share the results with the user",
+    "Send him the link to the file", "Email validation", "Email Draft Creation", "Text the user", "Share the results", "Post office hours", "Message format", "Submit the document", "Get the data to compare", "Decide which hotel to book"]) {
+    assert.equal(beside(title, CLOCK), "accepted", title);
+  }
+  for (const title of ["Find out what day it is", "Look up today's date", "Find the current time in New York", "Look up how many weeks are left until June"]) assert.equal(beside(title, CLOCK), "accepted", title);
+  for (const title of ["Find Tom's address", "Look up Tom in the contacts", "Find out who Tom is", "Look up the recipient's email address"]) assert.equal(beside(title, CONTACT), "accepted", title);
+});
+
+test("E-1875: a long page is read once, however many steps are judged by it and however often the plan comes back", () => {
+  const judged = (steps: number) => {
+    let reads = 0;
+    const page = (i: number) => ({ get text() { reads += 1; return `Wrote page-${i}.docx (12 KB)\n${"All about towels and soap. ".repeat(20)}`; }, changes: true, tool: "write_document", input: { path: `page-${i}.docx`, content: "# Page" } });
+    const shown = Array.from({ length: 6 }, (_, i) => page(i)), titles = Array.from({ length: steps }, (_, i) => `Write part ${"abcdefgh"[i]} of the guide`);
+    const claims = titles.map((t) => done(t, "All about towels and soap, all of it written down in full"));
+    const seen = record(titles, shown, 0), open = { steps: titles.map((t) => step(t, "pending")) as never };
+    applyPlanUpdate(open, { steps: claims }, seen);
+    const once = reads;
+    applyPlanUpdate(open, { steps: claims }, seen);
+    closeFromEvidence(open, seen);
+    return [once, reads];
+  };
+  const [few, again] = judged(2), [many] = judged(8);
+  assert.equal(many, few, "more steps, no more reading");
+  assert.equal(again, few, "the next update reads nothing again");
+});
+
+test("E-1875: a reminder or an entry in the calendar that was left open is closed by it, whatever he is to do then", () => {
+  const left = (title: string, ...shown: { text: string; changes: boolean }[]) => closeFromEvidence({ steps: [step(title, "pending")] as never }, record([title], shown, 0)).closed;
+  const dentist = ran("schedule_task", 'Scheduled "call the dentist" for Monday at 8', { name: "call the dentist", when: "Monday at 8" }), bank = ran("google_calendar_add", "Added call with the bank, Friday 11 AM", { title: "call with the bank" });
+  for (const title of ["Set a reminder to call the dentist", "Create a reminder: call the dentist", "Remind Michael to call the dentist", "Set the reminder for Monday at 8"]) assert.deepEqual(left(title, dentist), [1], title);
+  for (const title of ["Add call with the bank to the calendar", "Put call with the bank on the calendar", "Create the calendar event for call with the bank", "Calendar entry: call with the bank"]) assert.deepEqual(left(title, bank), [1], title);
+  // Something else was made, or the step asks for more than the entry.
+  const notes = doc("dentist.docx", "# Questions for the dentist\n\nCall the bank first.");
+  for (const title of ["Set a reminder to call the dentist", "Set a reminder to renew my passport", "Put call with the bank on the calendar"]) assert.deepEqual(left(title, notes, CLOCK), [], title);
+  for (const [title, r] of [["Add the call with the bank to the calendar and invite Bob", bank], ["Set the reminder for Monday and email Bob", dentist], ["Call the dentist", dentist], ["Email Bob the calendar entry", bank]] as const) assert.deepEqual(left(title, r), [], title);
+});
+
+test("E-1875: a reminder or an entry in his calendar has reached nobody else, unless it has guests or is to send something", () => {
+  const offer = doc("offer.docx", "# Offer for Bob\n\n5 towels, $60."), write = done("Write the offer for Bob");
+  const reminder = ran("schedule_task", "Scheduled [a1] for Monday 08:00", { message: "Water the plants", at: "2026-12-28T08:00" }), later = ran("schedule_task", "Scheduled [a2] for Monday 08:00", { objective: "Email Bob the offer", at: "2026-12-28T08:00" });
+  const alone = ran("google_calendar_add", "Added meeting, Monday 9:00", { title: "Meeting" }), guests = ran("google_calendar_add", "Added meeting, Monday 9:00", { title: "Meeting", attendees: ["bob@flat.test"] });
+  for (const title of ["Email Bob the offer", "Deliver it to Uncle Bob", "Invite Bob to the meeting"]) assert.deepEqual([reminder, alone].map((r) => nowDone([offer, r], [write, done(title)])), ["2", "2"], title);
+  assert.equal(nowDone([offer, later], [write, done("Email Bob the offer")]), "accepted");
+  assert.equal(nowDone([offer, guests], [write, done("Invite Bob to the meeting")]), "accepted");
+});

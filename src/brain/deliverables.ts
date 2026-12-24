@@ -20,7 +20,7 @@ export interface Deliverable {
   requiresFile: boolean;
   /** What finished means for this kind: acceptance criteria. */
   finished: string;
-  /** How many files he asks for, where he says that each thing is to be its own. */
+  /** How many files he asks for, where he says that each thing is to be its own, or orders several, each with its format. */
   count?: number;
 }
 
@@ -46,14 +46,14 @@ const NOT_MAKE = /\bmake\s+(?:sure|sense|it|them|that|this|time|up|a note|notes|
 const NEED = "(?:need|want|get me|give me|i['’]d like|i would like|looking for|prepare me)";
 // Up to three plain words between the verb and the thing made. A preposition or a word that names another thing ("a tweet
 // about the app", "a task to review the deck", "a summary of the pdf") means the noun is not what is being made.
-const OTHER = "about|for|of|to|with|on|in|from|that|which|and|or|by|summary|tweet|post|event|task|reminder|note|email|message|meeting|logo|image|picture|video|token|key|calendar|plan|list|schedule|review";
+const OTHER = "about|for|of|to|with|on|in|from|that|which|and|or|by|comparing|explaining|describing|covering|summary|tweet|post|event|task|reminder|note|email|message|meeting|logo|image|picture|video|token|key|calendar|plan|list|schedule|review";
 const GAP = `(?:\\s+(?!(?:${OTHER})\\b)[\\w'’&/-]+){0,3}?`;
 // What may not follow the noun: "the website faster", "an api key", "a bot token", "the app store".
 const AFTER = "(?!\\s+(?:faster|slower|better|bigger|smaller|load|loads|work|works|look|looks|responsive|secure|key|keys|token|tokens|store|icon|name|idea|ideas|recommendations?|review|reviews|id)\\b)";
 const KINDS: Array<{ kind: DeliverableKind; label: string; noun: string; exts: readonly string[]; named: RegExp; fileByDefault: boolean; finished: string }> = [
   { kind: "spreadsheet", label: "a spreadsheet", noun: "(?:spreadsheet|excel(?:\\s+(?:file|sheet|workbook))?|xlsx|workbook|csv(?:\\s+file)?|price ?list)", exts: ["xlsx", "csv", "xls"], named: /\b(?:excel|xlsx|csv)\b/i, fileByDefault: true,
     finished: "a header row, one value per column in every row, correct totals (computed with the calculator or data tools, not guessed), a real file that opens" },
-  { kind: "presentation", label: "a presentation", noun: "(?:presentation|slide ?deck|slides|deck|powerpoint|pptx|pitch deck)", exts: ["pptx"], named: /\b(?:powerpoint|pptx)\b/i, fileByDefault: true,
+  { kind: "presentation", label: "a presentation", noun: "(?:presentation|slide ?(?:deck|show)|slides|deck|powerpoint|pptx|pitch deck)", exts: ["pptx"], named: /\b(?:powerpoint|pptx)\b/i, fileByDefault: true,
     finished: "a title slide, one idea per slide with short bullets, a closing slide, a real .pptx that opens" },
   { kind: "website", label: "a website", noun: "(?:web ?site|landing page|web ?page|homepage|home page|portfolio site)", exts: ["html", "htm"], named: /\bhtml\b/i, fileByDefault: true,
     finished: "all pages and sections the request implies, working navigation and forms, a layout that fits a phone, no console errors, opened in a browser" },
@@ -84,13 +84,15 @@ const IT = "(?:it|them|this|that|both|all|each|everything)";
 const SAVE_IT_AS = `(?:save|export|store|convert|turn|print|give|send|deliver|put|make|need|want)\\s+(?:me\\s+)?${IT}\\b[^.!?;\\n]{0,40}?\\b(?:as|in|into|to)\\s+${ONE}${FORMATS}`;
 /** Said right before the thing ("a PDF price list"), of it ("each as its own Word file", "(PDF)", "and export it to PDF"), or "in Word" unless that is what it is about. */
 const GIVEN_BEFORE = new RegExp(`\\b${FORMATS}\\s+$`, "i");
-const GIVEN = [new RegExp(`(?:\\bas\\s+${ONE}|\\(\\s*)${FORMATS}`, "i"), new RegExp(`\\b${SAVE_IT_AS}`, "i")];
+const GIVEN = [new RegExp(`(?:\\bas\\s+${ONE}|\\(\\s*)${FORMATS}`, "i"), new RegExp(`(?<!\\bi(?:['’]ll| will| can| could| would| might)\\s)\\b${SAVE_IT_AS}`, "i")];
+/** What the thing is about, up to the format: "a presentation on how to save a file as PDF" (E-1875). */
+const HOW_TO = new RegExp(`\\bhow\\b[^,;:.!?\\n]*\\b(?:save|export|convert|turn|print|open|store|send|make|create|write|generate|edit|sign|scan|merge|split)\\b[^,;:.!?\\n]*?\\b(?:as|in|into|to)\\s+${ONE}${FORMATS}`, "gi");
 const GIVEN_IN = new RegExp(`\\bin\\s+${ONE}${FORMATS}`, "i");
 const TOPIC = /\b(?:about|on|how|why|what|regarding|explaining|covering|comparing)\b/i;
 /** Said in a sentence of its own: "Save it as a PDF", "I want them in Word". */
 const GIVEN_LATER = new RegExp(`[.!?;\\n]\\s*(?:(?:please|then|and|i)\\s+)*${SAVE_IT_AS}`, "i");
 /** The next thing he wants made: a format said behind it is that one's. */
-const NEXT_THING = new RegExp(`\\b${MAKE}\\b(?!\\s+${IT}\\b)`, "i");
+const NEXT_THING = new RegExp(`\\b${MAKE}\\b(?!\\s+${IT}\\b)|\\b(?:and\\s+(?:also|then)|plus)\\s+(?:an?|another|one)\\s`, "i");
 const SENTENCE_END = /(?<!\b(?:mrs?|ms|dr|prof|st|inc|ltd|co|no|jr|sr))[.!?;\n](?=\s|$)/i;
 /** Names of things that are usually one kind of file, and the words that say this kind and no other. */
 const USUALLY: Partial<Record<DeliverableKind, { name: RegExp; says: RegExp }>> = {
@@ -102,7 +104,7 @@ const KIND_OF_FORMAT: ReadonlyArray<[RegExp, DeliverableKind]> = [[/\b(?:word|do
 function kindsNamed(kind: DeliverableKind, text: string): DeliverableKind[] {
   const usual = USUALLY[kind], at = usual && !usual.says.test(text) ? usual.name.exec(text) : null;
   if (!at) return [];
-  const after = text.slice(at.index + at[0].length, at.index + at[0].length + 400).split(NEXT_THING)[0]!, same = after.split(SENTENCE_END)[0]!;
+  const after = text.slice(at.index + at[0].length, at.index + at[0].length + 400).replace(HOW_TO, " ").split(NEXT_THING)[0]!, same = after.split(SENTENCE_END)[0]!;
   const said = [GIVEN_BEFORE.exec(text.slice(Math.max(0, at.index - 40), at.index)), ...GIVEN.map((is) => is.exec(same)), GIVEN_IN.exec(same.split(TOPIC)[0]!), GIVEN_LATER.exec(after)].find(Boolean)?.[1] ?? "";
   return KIND_OF_FORMAT.filter(([is]) => is.test(said)).map(([, k]) => k);
 }
@@ -131,19 +133,32 @@ const MADE_THERE = new RegExp(`(?<!ing)\\s+in(?:to)?\\s+${ONE}${FORMATS}${NO_FIL
 const DICTATED = /\b(?:message|e-?mail|text|sms|dm|note|reply|post|tweet)\b[^:\n]{0,80}:.*$/is;
 const QUOTED = /"[^"\n]{0,2000}"|“[^”]{0,2000}”/g;
 const CLAUSES = new RegExp(`[,;:()]|\\s[-–—]\\s|\\b(?:and|then|plus|but)\\b(?!\\s+(?:an?\\s+)?${FORMAT}\\b)`, "i");
-/** The formats named for what he wants made or saved, as he wrote them, and how many files he asks for ("a letter for Bob and a menu for Eva, each as its own PDF"). */
-function formatsWanted(text: string): Array<{ said: string; count?: number }> {
-  const out: Array<{ said: string; count?: number }> = [];
+/** One more thing an order makes: "Write a speech for Eva", "and a flyer"; "the letter" and "it" are what he spoke of before. */
+const NEW_THING = new RegExp(`^(?:.*?\\b(?:${MAKE}|${NEED})\\b(?:\\s+(?:me|us))?|\\W*(?:(?:also|then|plus)\\s+)*)\\s*(?:an?|another|one(?:\\s+more)?)\\s+(\\S.*)$`, "i");
+const OTHERWISE = /^\W*(?:or|otherwise|alternatively|else|if)\b/i;
+/**
+ * The formats named for what he wants made or saved, as he wrote them, how many files he asks for ("a letter for Bob and a menu for Eva,
+ * each as its own PDF"), and which of the things he orders it is about (E-1875); no number where he leaves it open which one he gets.
+ */
+function formatsWanted(text: string): Array<{ said: string; count?: number; of?: number }> {
+  const out: Array<{ said: string; count?: number; of?: number }> = [], things: string[][] = [];
   let worked = false; // something was to be made or worked out, so "it" has a meaning
+  let thing = 0;
   for (const sentence of text.replace(QUOTED, " ").replace(DICTATED, " ").split(new RegExp(SENTENCE_END, "gi"))) {
-    let ordered = false;
+    let ordered = false, either = false;
     for (const clause of sentence.split(CLAUSES)) {
       const orders = ORDER.test(clause);
+      either ||= OTHERWISE.test(clause);
       const as = AS_A.exec(clause), at = as ?? (STORES.test(clause) ? INTO_A : MADE_THERE).exec(clause);
       const before = at ? clause.slice(0, at.index) : "";
+      const named = orders || ordered ? NEW_THING.exec(at ? before : clause)?.[1]?.toLowerCase().match(/[\p{L}\p{N}]+/gu) : null;
+      if (named) {
+        const same = things.findIndex((t) => t.every((w) => named.includes(w)) || named.every((w) => t.includes(w)));
+        thing = same < 0 ? things.push(named) : same + 1;
+      }
       if (at && (FILLER.test(before) ? ordered : HANDS_IT.test(before) && !orders ? worked && !NO.test(before) : (orders || (ordered && /^\W*(?:also\s+)?(?:an?|the|my|one|some|two|three|\d+)\s/i.test(before))) && !NO_ORDER.test(before) && (as !== null || !TOPIC.test(before)))) {
         const each = as && /\b(?:each|both)(?:\s+one)?\s*$/i.test(before) ? sentence.slice(0, sentence.indexOf(clause)).match(THINGS)?.length : undefined;
-        out.push({ said: at[1]!, ...(each !== undefined && each > 1 ? { count: each } : {}) });
+        out.push({ said: at[1]!, ...(each !== undefined && each > 1 ? { count: each } : either ? {} : { of: thing }) });
       }
       ordered ||= orders;
       worked ||= orders || WORK.test(clause);
@@ -187,11 +202,22 @@ export function requestedDeliverables(objective: string): Deliverable[] {
       out.push({ kind: k.kind, label: k.label, exts: FORMAT_EXTS.filter(([re]) => re.test(text)).flatMap(([, e]) => e).filter((e) => k.exts.includes(e)), requiresFile: true, finished: k.finished });
     }
   }
-  for (const { said, count } of formatsWanted(text)) for (const [is, kind] of KIND_OF_FORMAT) {
-    if (!is.test(said) || (/\bor\b/i.test(said) && KIND_OF_FORMAT.filter(([x]) => x.test(said)).length > 1)) continue; // "as a PDF or an Excel file": he leaves it open
-    const k = KINDS.find((x) => x.kind === kind)!, there = out.find((d) => d.kind === kind);
-    if (!there) out.push({ kind, label: k.label, exts: FORMAT_EXTS.filter(([re]) => re.test(said)).flatMap(([, e]) => e).filter((e) => k.exts.includes(e)), requiresFile: true, finished: k.finished, ...(count ? { count } : {}) });
-    else if (count) there.count = count;
+  const wanted = formatsWanted(text);
+  for (const [is, kind] of KIND_OF_FORMAT) {
+    const files = new Set<string>(); // one for each thing and format; a workbook holds several tables
+    let more = 0;
+    for (const { said, count, of } of wanted) {
+      const or = /\bor\b/i.test(said);
+      if (!is.test(said) || (or && KIND_OF_FORMAT.filter(([x]) => x.test(said)).length > 1)) continue; // "as a PDF or an Excel file": he leaves it open
+      const k = KINDS.find((x) => x.kind === kind)!, there = out.find((d) => d.kind === kind);
+      const formats = FORMAT_EXTS.map(([re, e]) => (re.test(said) ? e.filter((x) => k.exts.includes(x)) : [])).filter((e) => e.length), exts = formats.flat();
+      if (!there) out.push({ kind, label: k.label, exts, requiresFile: true, finished: k.finished });
+      else there.exts = [...new Set([...there.exts, ...exts])];
+      more += count ?? 0;
+      if (of !== undefined) for (const f of or ? ["any"] : formats) files.add(`${kind === "spreadsheet" ? "" : of} ${f}`);
+    }
+    const each = more + files.size, d = out.find((x) => x.kind === kind);
+    if (d && each > 1) d.count = each;
   }
   return out;
 }
