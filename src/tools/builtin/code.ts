@@ -128,13 +128,23 @@ export function walk(root: string, opts: WalkOptions = {}): Walked {
   for (;;) { const s = steps.next(); if (s.done) return s.value; }
 }
 /** The same for a folder that may be big: what else IMPEX has to do goes on in between (E-1965). */
-async function walkInTurns(root: string, opts: WalkOptions, turn: () => Promise<void>): Promise<Walked> {
+async function walkInTurns(root: string, opts: WalkOptions, turn: () => Promise<void>, signal: AbortSignal): Promise<Walked> {
+  if (opts.glob) await usable(globToRegex(opts.glob), `glob (${opts.glob})`, signal);
   const steps = walkSteps(root, opts);
   for (;;) { const s = steps.next(); if (s.done) return s.value; await turn(); }
 }
 /** How long a pattern may take for one file, or a glob for one folder (E-1966). */
 const LOOK_MS = 1_000;
 const endless = (what: string) => new NotAttempted(`This ${what} would not come to an end: it repeats something that already repeats, or has many repeats or choices in a row. Write it simpler, or look for plain words.`);
+/**
+ * Before a pattern from a model is used: the engine must be able to translate it. Tells whether it repeats or offers a choice: without that it cannot
+ * run away. With up to six of these signs it is translated in a moment: "((\b|)(\b|)…\w){3}aa" takes 0.04 s with six, 0.5 s with seven, 8 s with eight (E-1966).
+ */
+async function usable(re: RegExp, what: string, signal: AbortSignal): Promise<boolean> {
+  const signs = re.source.replace(/\\[^]|\[(?:\\[^]|[^\]\\])*\]/g, "").match(/[*+?{|]/g) ?? [];
+  if (signs.length > 6 && !(await translates(re, signal))) throw endless(what);
+  return signs.length > 0;
+}
 /** One step is one folder. */
 function* walkSteps(root: string, opts: WalkOptions): Generator<undefined, Walked> {
   const base = path.resolve(root);
@@ -413,7 +423,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const root = path.resolve(i.path ?? ".");
       if (!fs.existsSync(root)) throw new Error(`No such file or folder: ${root}`);
       const single = fs.statSync(root).isFile(), turn = inTurns(signal);
-      const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : await walkInTurns(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) }, turn);
+      const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : await walkInTurns(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) }, turn, signal);
       let re: RegExp;
       try {
         re = new RegExp(i.pattern, i.ignore_case ? "i" : "");
@@ -422,9 +432,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       const max = i.max_results ?? 40;
       const ctx = i.context ?? 0;
-      // Its repeats and choices. Without one a pattern cannot run away; with up to twelve the engine has translated it in a moment (E-1966).
-      const signs = re.source.replace(/\\[^]|\[(?:\\[^]|[^\]\\])*\]/g, "").match(/[*+?{|]/g) ?? [];
-      if (signs.length > 12 && !(await translates(re, signal))) throw endless("pattern");
+      const mayRunAway = await usable(re, "pattern", signal);
       const out: string[] = [];
       const hitFiles: string[] = [];
       let hits = 0;
@@ -439,7 +447,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
           for (let n = 0; n < lines.length && at.length <= max - hits; n++) if (lines[n]!.length <= 2_000 && re.test(lines[n]!)) at.push(n);
           return at;
         };
-        const at = signs.length ? within(LOOK_MS, look) : look();
+        const at = mayRunAway ? within(LOOK_MS, look) : look();
         if (!at) throw endless(`pattern, here in ${f.rel},`);
         more = at.length > max - hits;
         if (more) at.pop();
@@ -482,7 +490,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       const depth = i.depth ?? 2;
       const turn = inTurns(signal);
-      const { files, capped } = await walkInTurns(target, opts.selfRoot ? { selfRoot: opts.selfRoot } : {}, turn);
+      const { files, capped } = await walkInTurns(target, opts.selfRoot ? { selfRoot: opts.selfRoot } : {}, turn, signal);
       const dirs = new Map<string, { files: string[]; deeper: number }>();
       for (const f of files) {
         await turn();

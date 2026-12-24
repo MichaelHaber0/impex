@@ -259,10 +259,13 @@ test("E-1966: a search pattern that never comes to an end is turned down, and IM
     await ask("K", { pattern: "(?:[^a]|[ab]|\\\\s|\\\\w|\\\\d|\\\\S|.){1,3}".repeat(7) + "a" });
     await ask("L", { pattern: "\\\\b(one|two|three|" + Array.from({ length: 40 }, (_, k) => "w" + k).join("|") + ")\\\\b\\\\s*=" });
     await ask("M", { pattern: "^(export\\\\s+)?(default\\\\s+)?(async\\\\s+)?(function|class|const|let|var|type|enum)\\\\s+(\\\\w+)\\\\s*(<[^>]*>)?\\\\s*(=|\\\\(|\\\\{)\\\\s*(\\\\d+);?$" });
+    await ask("N", { pattern: "(" + "(\\\\b|)".repeat(8) + "\\\\w){3}aa" });
     await ask("C", { pattern: "x", glob: "*a*a*a*a*a*a*a*a*a*a*b" });
+    await ask("O", { pattern: "x", glob: "{,}".repeat(39) + "a" });
+    await ask("P", { pattern: "let", glob: "**/*.{test,spec,b}.{ts,tsx,js,jsx}" });
     await ask("D", { pattern: "let \\\\w+ =", glob: "*.ts" });
     await ask("E", { pattern: "let \\\\w+ =", max_results: 2, files_only: true });
-    console.log("F", await findFilesIn(${JSON.stringify(dir)}, { name: "*a*a*a*a*a*a*a*a*a*a*b", max: 5, signal, now: Date.now }));`, 15);
+    console.log("F", await findFilesIn(${JSON.stringify(dir)}, { name: "*a*a*a*a*a*a*a*a*a*a*b", max: 5, signal, now: Date.now }));`, 45); // nine of them end after a second each
   assert.equal(r.end, "exit 0", r.out);
   assert.match(r.out, /^A NotAttempted: This pattern, here in a+\.ts, would not come to an end/m);
   assert.match(r.out, /^B NotAttempted: This pattern, here in a+\.ts, would not come to an end/m);
@@ -273,7 +276,10 @@ test("E-1966: a search pattern that never comes to an end is turned down, and IM
   assert.match(r.out, /^K NotAttempted: This pattern would not come to an end/m, "too long to translate, with few repeats");
   assert.match(r.out, /^L 3 matches in 1 file /m, "a long list of words is found as ever");
   assert.match(r.out, /^M 3 matches in 1 file /m, "so is a pattern with many ordinary parts");
+  assert.match(r.out, /^N NotAttempted: This pattern would not come to an end/m, "too long to translate, with nine signs in 49 characters");
   assert.match(r.out, /^C NotAttempted: This glob \(.*b\) would not come to an end/m);
+  assert.match(r.out, /^O NotAttempted: This glob \(.*a\) would not come to an end/m, "a glob can be too long to translate as well");
+  assert.match(r.out, /^P No match for /m, "an ordinary glob with many endings is no such thing");
   assert.match(r.out, /^D 3 matches in 1 file under .*b\.ts:1: let one = 1; \/ b\.ts:2: let two = 2; \/ b\.ts:3: let three = 3;$/m);
   assert.match(r.out, /^E 2\+ matches in 1 file under .*b\.ts \(2\) \/ \[More matches exist/m);
   assert.match(r.out, /^F Nothing found in /m);
