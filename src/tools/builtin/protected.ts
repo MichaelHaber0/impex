@@ -11,6 +11,7 @@
 // name in commands (IMPEX writes it itself while a command runs, so it cannot be put back blindly). See ADR-0281.
 import fs from "node:fs";
 import path from "node:path";
+import { fullAccessOpen } from "../../brain/initiative.ts";
 import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
 import { realish } from "../../shared/realpath.ts";
 import { commandSegments } from "./trust.ts";
@@ -29,21 +30,32 @@ export const SAFETY_CODE: readonly string[] = [
   "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
-  "src/config/paid.ts", "src/config/registry.ts",
+  "src/config/paid.ts", "src/config/registry.ts", "src/override/",
 ];
 
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
  *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184);
  *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189). */
 const PERMISSION_FILES = new Set(["authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
-  "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json"]);
+  "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json",
+  "safeword.json", "safeword-local.json"]);
 
 export interface ProtectedOptions {
   /** IMPEX's own folder. Without it nothing is protected (a tool built for another project). */
   selfRoot?: string | undefined;
   /** IMPEX's data folder, wherever IMPEX_DATA_DIR put it. */
   dataDir?: string | undefined;
+  /** Keeps a file of IMPEX's own program as it was before a change: as it is now, or `was` (null: it did not exist) when it changed already. */
+  keep?: ((file: string, was?: Buffer | null) => void) | undefined;
+  /** The task has read outside text. */
+  tainted?: boolean | undefined;
 }
+
+/**
+ * With full access open (ADR-0404) his task may change the safety code too, as long as every file is kept as it was first. After
+ * outside text only through edit_code and write_code, which ask him about each such change. Permission state is never opened.
+ */
+const opened = (o: ProtectedOptions): boolean => Boolean(o.keep) && !o.tainted && fullAccessOpen();
 
 const slashLower = (s: string) => s.split(/[\\/]/).join("/").toLowerCase();
 
@@ -86,7 +98,7 @@ const shown = (o: ProtectedOptions, p: string) => {
 
 /** Why writing this path is refused, or undefined. */
 export function protectedWriteRefusal(o: ProtectedOptions, p: string): string | undefined {
-  if (isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p));
+  if (!opened(o) && isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p)) + (fullAccessOpen() ? " With full access open, change it with edit_code or write_code." : "");
   if (isPermissionState(o, p)) return STATE_REFUSAL(shown(o, p));
   return undefined;
 }
@@ -184,8 +196,14 @@ export function commandWritesProtected(command: string, cwd: string, o: Protecte
   return undefined;
 }
 
-/** Every file of the safety code that exists now, with its bytes. */
-function snapshot(selfRoot: string): Map<string, Buffer> {
+/** IMPEX's own program: what a command it runs with full access may change, each file kept as it was. */
+const PROGRAM = ["src", "test", "evals", "scripts", "package.json", "tsconfig.json"];
+
+/** A file of IMPEX's program, by its path in IMPEX's folder. */
+const inProgram = (selfRoot: string, p: string): boolean => relatives(selfRoot, p).some((rel) => PROGRAM.some((e) => rel === e || rel.startsWith(`${e}/`)));
+
+/** Every file of the safety code (or of the given part of IMPEX's folder) that exists now, with its bytes. */
+function snapshot(selfRoot: string, what: readonly string[] = SAFETY_CODE): Map<string, Buffer> {
   const out = new Map<string, Buffer>();
   const add = (file: string) => {
     try {
@@ -194,7 +212,7 @@ function snapshot(selfRoot: string): Map<string, Buffer> {
       else if (st.isDirectory()) for (const n of fs.readdirSync(file)) add(path.join(file, n));
     } catch { /* not there */ }
   };
-  for (const e of SAFETY_CODE) add(path.join(selfRoot, e));
+  for (const e of what) add(path.join(selfRoot, e));
   return out;
 }
 
@@ -238,6 +256,15 @@ export function watchSafetyCode(selfRoot: string | undefined): { restore(): stri
 export async function runGuarded<T extends { text: string; failed: boolean }>(command: string, cwd: string | undefined, o: ProtectedOptions, run: () => Promise<T>): Promise<T> {
   const refusal = commandWritesProtected(command, cwd ?? process.cwd(), o);
   if (refusal) throw new Error(refusal);
+  if (o.selfRoot && opened(o)) {
+    const root = o.selfRoot;
+    const before = snapshot(root, PROGRAM);
+    try { return await run(); } finally {
+      const after = snapshot(root, PROGRAM);
+      for (const [file, was] of before) if (!after.get(file)?.equals(was)) o.keep!(file, was);
+      for (const file of after.keys()) if (!before.has(file)) o.keep!(file, null);
+    }
+  }
   const watch = watchSafetyCode(o.selfRoot);
   let result: T | undefined;
   let error: unknown;
@@ -254,6 +281,11 @@ export async function runGuarded<T extends { text: string; failed: boolean }>(co
   }
   if (error !== undefined) throw error;
   return result!;
+}
+
+/** Just before a file tool writes: with full access open, a file of IMPEX's program is kept as it is first. */
+export function keepFirst(o: ProtectedOptions, file: string): void {
+  if (o.selfRoot && o.keep && fullAccessOpen() && inProgram(o.selfRoot, file)) o.keep(file);
 }
 
 /** Why a file tool may not write here: safety code, permission state, or anything else of IMPEX's own state (data/, .git, node_modules). */

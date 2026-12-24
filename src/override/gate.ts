@@ -78,7 +78,7 @@ export function withFullAccess(s: StepBefore): StepAfter {
   const asks = s.verdict.decision === "ask" && !(s.tool.fullAccessIsYes && !s.tainted) ? s.verdict.reason : undefined;
   const aside = rule ?? (s.verdict.decision === "deny" ? "a doubt he was asked about" : undefined);
   const verdict: Verdict = against ? { decision: "ask", reason: against, why: against }
-    : review ?? asks ? { decision: "ask", reason: (review ?? asks)! }
+    : review ?? asks ? { decision: "ask", reason: (review ?? asks)!, why: (review ?? asks)! }
     : { decision: "allow" };
   return { verdict, ...(aside ? { aside } : {}) };
 }

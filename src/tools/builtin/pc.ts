@@ -3,7 +3,7 @@
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
 import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
-import { fileWriteRefusal, runGuarded } from "./protected.ts";
+import { fileWriteRefusal, keepFirst, runGuarded, type ProtectedOptions } from "./protected.ts";
 import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -11,7 +11,7 @@ import path from "node:path";
 import { z } from "zod";
 import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
-import type { Risk, Tool, ToolOutput } from "../registry.ts";
+import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
@@ -41,6 +41,8 @@ export interface PcOptions {
   /** IMPEX's own folder and data folder: their safety code and state are never written by these tools (ADR-0281). */
   selfRoot?: string;
   dataDir?: string;
+  /** Keeps a file of IMPEX's program as it was before a change made with full access open (ADR-0404). */
+  keep?: ProtectedOptions["keep"];
 }
 
 const MAX_CAPTURE = 200_000;
@@ -169,7 +171,7 @@ export function sendKeysLiteral(text: string): string {
 const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.config[\\/]gh[\\/]hosts\.yml$/i;
 
 // IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
-const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
+const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|vault[^\\/]*\.json[^\\/]*|safeword[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
 
 /** A secret by its name, or because a link or junction leads to one (a third-party repository can ship `notes.txt -> ~/.env`). */
 export function isSensitivePath(p: string): boolean {
@@ -202,7 +204,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const now = opts.now ?? Date.now;
   const where = desktop ? "the PC" : "this server";
-  const guarded = { selfRoot: opts.selfRoot, dataDir: opts.dataDir };
+  const guarded = (ctx: ToolContext): ProtectedOptions => ({ selfRoot: opts.selfRoot, dataDir: opts.dataDir, keep: opts.keep, tainted: ctx.tainted });
 
   const commandInput = z.object({
     command: z.string().min(1).max(8000).describe(`A ${hostShell(platform)} command or script.`),
@@ -221,7 +223,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: commandInput,
     async run({ command, cwd, timeout_s }, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(command, cwd, guarded, async () => {
+      return runGuarded(command, cwd, guarded(ctx), async () => {
         const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
         const parts = [`exit code ${r.code}`];
         if (r.stdout.trim()) parts.push(r.stdout.trim());
@@ -264,10 +266,11 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "consequential",
     riskFor: (i): Risk => (isInside(opts.workspace, i.path) && !isSensitivePath(i.path) ? "reversible" : "consequential"),
     input: writeInput,
-    async run({ path: p, content, append }) {
+    async run({ path: p, content, append }, ctx) {
       const file = path.resolve(p);
-      const refusal = fileWriteRefusal(guarded, file);
+      const refusal = fileWriteRefusal(guarded(ctx), file);
       if (refusal) throw new Error(refusal);
+      keepFirst(guarded(ctx), file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeChecked(file, content, { append: Boolean(append) });
       return `${append ? "Appended" : "Wrote"} ${content.length} characters to ${file}.`;

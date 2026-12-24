@@ -8,11 +8,12 @@
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
 import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
-import { isSafetyCode, runGuarded } from "./protected.ts";
+import { isSafetyCode, runGuarded, type ProtectedOptions } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { Risk, Tool } from "../registry.ts";
+import type { Risk, Tool, ToolContext } from "../registry.ts";
+import { fullAccessOpen } from "../../brain/initiative.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
@@ -42,6 +43,8 @@ export interface CodeOptions {
   git?: GitRunner;
   /** Called with the absolute path just before a file of IMPEX's own source is changed (the undo journal). */
   onBeforeWrite?: (file: string) => void;
+  /** Keeps a file of IMPEX's program that a command changed with full access open (ADR-0404). */
+  keep?: ProtectedOptions["keep"];
 }
 
 const OWN_DIRS = new Set(["src", "test", "docs", "evals"]);
@@ -364,10 +367,15 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const guardWrite = (file: string) => {
     const inData = opts.dataDir !== undefined && (path.resolve(file) === path.resolve(opts.dataDir) || isInside(opts.dataDir, file));
     if (inData || isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
-    if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (its safety code: the governor, his standing rules and grants, the business policy engine, the injection guard, the fence, secrets, the logger, the $0 rule). IMPEX does not change them itself: tell Michael what you would change and why.");
+    // Without the undo journal nothing of it is changed, whoever asks (ADR-0404: with full access open a copy is kept first).
+    if (isProtectedControl(opts.selfRoot, file) && !(opts.onBeforeWrite && fullAccessOpen())) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (its safety code: the governor, his standing rules and grants, the business policy engine, the injection guard, the fence, secrets, the logger, the $0 rule). IMPEX does not change them itself: tell Michael what you would change and why.");
     guardTopFolder(file);
     if (own(file)) opts.onBeforeWrite?.(file);
   };
+
+  /** Asked about after outside text, when full access would let the change through (ADR-0404). */
+  const safetyAsk = (p: string) => (fullAccessOpen() && isProtectedControl(opts.selfRoot, path.resolve(p)) ? "it changes the code that holds me to your rules, and I read outside text for this (a web page, a mail or the like)." : undefined);
+  const guarded = (ctx: ToolContext): ProtectedOptions => ({ selfRoot: opts.selfRoot, dataDir: opts.dataDir, keep: opts.keep, tainted: ctx.tainted });
 
   const searchInput = z.object({
     pattern: z.string().min(1).max(300).describe("Text or a regular expression."),
@@ -525,6 +533,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     description: "Change a file by replacing an exact piece of its text. Read the lines first; the old text must match exactly once. Make small edits, one at a time. A relative path is inside IMPEX's own folder; a file of a project workspace is changed with workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
+    mustAsk: (i) => safetyAsk(i.path),
+    fullAccessIsYes: true,
     group: CODE_GROUP,
     input: editInput,
     async run(i) {
@@ -588,6 +598,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     description: "Create a new source file (folders are created). To change an existing file use edit_code; replacing a whole file needs overwrite. A relative path is inside IMPEX's own folder; a task's files go to workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
+    mustAsk: (i) => safetyAsk(i.path),
+    fullAccessIsYes: true,
     group: CODE_GROUP,
     input: writeInput,
     async run(i) {
@@ -646,7 +658,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: shellInput,
     async run(i, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(i.command, i.cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir }, async () => {
+      return runGuarded(i.command, i.cwd, guarded(ctx), async () => {
         const r = await exec(i.command, { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) });
         const parts = [`exit code ${r.code}`];
         if (r.stdout.trim()) parts.push(clip(plain(r.stdout).trim(), 7_000));
@@ -681,7 +693,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if (discard) throw new Error(`Refused: ${discard}. Other work (Michael's, Claude's) may be uncommitted in this checkout. To undo your own change, use self_undo, or git checkout/restore naming only the files you changed.`);
       const cwd = path.resolve(i.cwd ?? ".");
       // A checkout, merge, apply or stash in IMPEX's own folder changes files as surely as a shell command (ADR-0281).
-      return runGuarded(["git", ...args].join(" "), cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir }, async () => {
+      return runGuarded(["git", ...args].join(" "), cwd, guarded(ctx), async () => {
         const r = await git(["--no-pager", ...args], { cwd, signal: ctx.signal, timeoutMs: 120_000 });
         const out = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
         return { text: `${r.code === 0 ? "" : `exit code ${r.code}\n`}${clip(out, 8_000, 0.7) || "(no output)"}`, failed: r.code !== 0 };
