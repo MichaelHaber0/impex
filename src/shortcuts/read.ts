@@ -60,7 +60,22 @@ const TABLE = `
 .properties.contacts|properties.calendarevents|properties.reminders|detect.contacts: <the {=WFContentItemPropertyName} of >{WFInput}
 .getbatterylevel: the battery level
 .measurement.convert: convert {WFInput} to {WFMeasurementUnit}
-.image.resize|image.crop|image.convert|image.mask|image.rotate|image.flip|image.combine|overlayimageonimage|overlaytext|makegif|makepdf|makezip|unzip|encodemedia|trimvideo|removebackground: change or combine {WFInput}
+.image.resize: change the size of {WFImage|WFInput}
+.image.crop: crop {WFInput|WFImage}
+.image.convert: turn {WFInput|WFImage} into {=WFImageFormat~JPEG}
+.image.rotate: turn {WFImage|WFInput}< by {=WFImageRotateAmount} degrees>
+.image.flip: mirror {WFInput|WFImage}
+.image.mask: cut {WFInput|WFImage} into a shape
+.image.combine: put {WFInput|WFImage} together in one picture
+.image.removebackground: take the background out of {WFInput|WFImage}
+.overlayimageonimage: lay a picture over another
+.overlaytext: write {WFText} on {WFImage|WFInput}
+.makegif: make a GIF of {WFInput}
+.makepdf: make a PDF of {WFInput}
+.makezip: pack {WFInput} into one file
+.unzip: unpack {WFArchive|WFInput}
+.encodemedia: convert {WFMedia|WFInput}
+.trimvideo: trim {WFInputMedia|WFInput}
 ask: ask {WFAskActionPrompt}
 alert: show an alert< {WFAlertActionTitle}>< {WFAlertActionMessage}>
 notification: notify< {WFNotificationActionTitle}>< {WFNotificationActionBody}>

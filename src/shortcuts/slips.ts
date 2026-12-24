@@ -5,7 +5,7 @@
 import { detailKey, nameKey, onlyRef, refs, sortOfDetail, SPECIAL, type Ref } from "./build.ts";
 import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, stepFor, type Line, type Problems } from "./draft.ts";
 import { isEnglish } from "./names.ts";
-import type { Start } from "./starts.ts";
+import { DAYS, type Start } from "./starts.ts";
 import { FIELDS, KINDS, type Field, type Sort, type Step } from "./steps.ts";
 
 /** A name nothing has yet: "end", then "end 2". */
@@ -19,7 +19,7 @@ export const RESULT: Record<string, string> = {
 
 // ---- Names nobody gave ----
 /** Results that can hold anything, so their name says nothing: an answer, a sum, a part of what was loaded. */
-const OPEN = new Set(["ask", "choose", "dictate", "text", "list", "math", "round", "random", "count", "replace", "change_case", "split", "join", "pick_item", "find", "translate", "add_time", "page_text", "get_data", "ai", "photo_text", "pdf_text", "scan_code", "setup"]);
+const OPEN = new Set(["load_value", "ask", "choose", "dictate", "text", "list", "math", "round", "random", "count", "replace", "change_case", "split", "join", "pick_item", "find", "translate", "add_time", "page_text", "get_data", "ai", "photo_text", "pdf_text", "scan_code", "setup"]);
 const PHOTO = /photo|picture|image|\bpics?\b|shot|selfie|collage|sticker|code|receipt|scan/;
 const FILE = /file|pdf|doc|scan|report|receipt/;
 /** What the others are called, beside their own words. */
@@ -210,6 +210,142 @@ export function lengths(lines: Line[], description: string, problems: Problems) 
       if (from!.unit === "total") continue;
       step.text = `${step.text!.slice(0, r.at + r.length)}${/^\s*(?:[^\p{L}\p{N}\s]|$|(?:left|to go|until|till|before|remaining|more|away|from now)\b)/iu.test(step.text!.slice(r.at + r.length)) ? ` ${from!.unit ?? "days"}` : ""}${step.text!.slice(r.at + r.length)}`;
     }
+  });
+}
+
+// ---- When it runs ----
+const EVERY_DAY = /\b(?:every|each) (?:single )?(?:day|night|morning|evening|afternoon)\b|\b(?:daily|nightly)\b|\bcada (?:d[ií]a|ma[ñn]ana|noche|tarde|manh[ãa]|noite)(?!\p{L})|\btod[oa]s (?:los|las|os|as) (?:d[ií]as|ma[ñn]anas|noches|tardes|manh[ãa]s|noites)\b|\bjede[nr] (?:tag|morgen|abend|nacht)\b|(?<!\p{L})t[äa]glich|\bchaque (?:jour|matin|soir)\b|\btous les (?:jours|matins|soirs)\b|\bogni (?:giorno|mattina|sera)\b/iu;
+const WEEKDAYS = /\b(?:every|each|on) (?:week|work) ?days?\b|\bweekdays\b|\bentre semana\b|\bwerktags\b/i;
+/** Days of work or of a week, in the languages above: then the start knows better which. */
+const SOME_DAYS = /\b(?:week|work|school) ?(?:days?|ends?)\b|\bschool\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\bsemana\b|\blaborables?\b|\blunes\b|\bviernes\b|\bwerktags?\b|\bwochentags?\b|\bmontag|\bsemaine\b|\bouvr(?:és|ables?)|\blundi\b|\bferiali\b|\bluned|\b[úu]teis\b|\bsegunda\b/i;
+/** "Every night at 10:30", and the start copied from the guide: "weekdays at 22:30". The description says what was asked for. */
+export function sameDays(start: Start, description: string, changes: Set<string>) {
+  if (start.when !== "time") return;
+  if (start.days?.join() === DAYS.slice(0, 5).join() && EVERY_DAY.test(description) && !SOME_DAYS.test(description)) {
+    delete start.days;
+    changes.add("it starts every day, as the description says");
+  } else if (!start.days && WEEKDAYS.test(description)) {
+    start.days = DAYS.slice(0, 5);
+    changes.add("it starts from Monday to Friday, as the description says");
+  }
+}
+
+const RIGHT_NOW = /^\{?(?:right )?(?:now|away)\}?$|^(?:immediately|instantly|at once)$/i;
+const bareWords = (t: string | undefined) => (t ?? "").toLowerCase().replace(/[^\p{L}\p{N}{}]+/gu, " ").trim();
+/** "Remind me every night": a reminder without a time to alert is one more line in a list each night, and nobody sees it. */
+export function remindNow(lines: Line[], automatic: boolean, description: string, changes: Set<string>): Line[] {
+  return lines.filter(({ step }) => {
+    if (step.do !== "reminder" || step.to || !(step.at ? RIGHT_NOW.test(step.at.trim()) : automatic && !/\breminders\b|\bto-?dos?\b|\blists?\b/i.test(description))) return true;
+    changes.add("what is to be seen right away is a notification, not a line in Reminders");
+    if (lines.some((l) => TELLS.has(l.step.do) && [l.step.text, l.step.title].some((t) => t && bareWords(t) === bareWords(step.title)))) return false;
+    const { title, text } = step;
+    for (const f of ["title", "text", "at"] as const) delete step[f];
+    Object.assign(step, { do: "notify", text: text ?? title, ...(text ? { title } : {}) });
+    return true;
+  });
+}
+
+// ---- One of several ----
+const END = "(-?\\d+(?:[.,]\\d+)?|\\{[^{}]+\\})";
+const RANGE = new RegExp(`^(?:a )?(?:random )?(?:number )?(?:between |from )?${END}\\s*(?:-|–|\\.{2,}|to|and|through|until|,)\\s*${END}$`, "i");
+/** "Pizza, Tacos or Pasta" and "heads or tails" as what there is to pick from; undefined when it is one thing. */
+function choicesIn(text: string | undefined): string[] | undefined {
+  const parts = (text ?? "").split(/\s*[,;|\n]\s*(?:(?:and|or)\s+)?|\s+or\s+|\s*\/\s*/i);
+  const all = (parts.length > 1 ? parts.flatMap((p, i) => (i === parts.length - 1 ? p.split(/\s+and\s+/i) : [p])) : parts).map((p) => p.trim()).filter(Boolean);
+  return all.length > 1 && all.length <= 60 ? all : undefined;
+}
+const isMany = (s: Step) => typeof KINDS[s.do]!.gives === "object" || ["add_to", "get_data", "ai", "find"].includes(s.do);
+/** "A random one of {meals}": the phone was told to pick a number from {meals} to 10. A number has two ends; words are picked from. */
+export function randomOnes(lines: Line[], fresh: Fresh, changes: Set<string>, problems: Problems): Line[] {
+  return lines.flatMap((line, i) => {
+    const { step } = line;
+    if (!["random", "pick_item"].includes(step.do) || !step.value) return [line];
+    const value = step.value.trim(), one = onlyRef(value);
+    const from = one && !one.detail ? source(lines, i, one.name) : undefined;
+    /** The list it is taken from, as a step of its own. */
+    const pickFrom = (before: Step): Line[] => {
+      Object.assign(step, { do: "pick_item", value: `{${before.save_as}}`, at: step.do === "random" ? "random" : step.at ?? "first" });
+      return [{ step: before, n: line.n }, line];
+    };
+    if (step.do === "pick_item") { const all = one ? undefined : choicesIn(value); return all ? pickFrom({ do: "list", options: all, save_as: fresh("list") }) : [line]; }
+    const [, low, high] = RANGE.exec(value) ?? [];
+    if (low && high) { step.value = `${low} to ${high}`; return [line]; }
+    if (from && (from.do === "text" || from.do === "set")) {
+      const all = choicesIn(from.text ?? from.value);
+      if (all && !refs(from.text ?? from.value).length) { for (const f of ["text", "value"] as const) delete from[f]; Object.assign(from, { do: "list", options: all }); }
+    }
+    if (from && isMany(from)) { Object.assign(step, { do: "pick_item", at: "random" }); changes.add(`one of {${one!.name}} is picked with pick_item, because random gives a number`); return [line]; }
+    if (from?.do === "ask" && from.type !== "number" && !/\b(?:how (?:many|much|high)|numbers?|sides|max(?:imum)?|highest)\b/i.test(from.question ?? "")) return pickFrom({ do: "split", text: value, with: ",", save_as: fresh("list") });
+    if (one || /^-?\d+(?:[.,]\d+)?$/.test(value)) { step.value = `1 to ${value}`; return [line]; }
+    const all = choicesIn(value);
+    if (all) return pickFrom({ do: "list", options: all, save_as: fresh("list") });
+    problems.at(line, `value is "${value.slice(0, 40)}"; write it like "1 to 6", or give it a list to pick from`);
+    return [line];
+  });
+}
+
+// ---- What is asked ----
+/** Where a date goes, and what is asked for it. */
+const DATED: Record<string, [Field[], string]> = { time_between: [["value", "until"], "date"], add_time: [["value"], "date"], event: [["at", "until"], "date_time"], reminder: [["at"], "date_time"], alarm: [["at"], "time"], do_not_disturb: [["until"], "time"] };
+const HOW_WRITTEN = /\s*\((?:[^()]*\b(?:mm|dd|yyyy|month|day|year|format|hh)\b[^()]*)\)/i;
+const BIRTH = /\b(?:birth ?day|birth ?date|date of birth|born)\b/i;
+/** A date typed as words can be misread, so the phone shows its calendar. The person's own birthday never changes: it is asked for once. */
+export function askedDates(lines: Line[]) {
+  for (const { step: ask } of lines) {
+    const name = nameKey(ask.save_as ?? "");
+    if (ask.do !== "ask" || !name || (ask.type && ask.type !== "text" && ask.type !== "date")) continue;
+    const type = lines.flatMap(({ step }) => (DATED[step.do]?.[0].some((f) => { const r = onlyRef(step[f as "at"]); return r && r.name === name && !r.detail; }) ? [DATED[step.do]![1]] : []))[0];
+    if (!type) continue;
+    if (BIRTH.test(ask.question ?? "") && /\byour?\b/i.test(ask.question ?? "")) { ask.do = "setup"; delete ask.type; delete ask.value; continue; }
+    if (ask.type !== "date") ask.type = type;
+    ask.question = ask.question?.replace(HOW_WRITTEN, "");
+  }
+}
+
+// ---- For the next time ----
+/** "Save it as Level.txt" is no question where to save it: words with a name of their own are kept by it. A PDF or a photo gets the name. */
+export function keptByName(lines: Line[], fresh: Fresh): Line[] {
+  return lines.flatMap((line, i) => {
+    const { step } = line, r = onlyRef(step.value), title = step.title;
+    const from = r && source(lines, i, r.name);
+    if (step.do === "save_file" && title) {
+      if (r?.name === "input" || (from && ["photo", "file", "any"].includes(sortOf(from.do)))) {
+        const named = fresh("named file");
+        delete step.title;
+        const before: Step = { do: "rename", value: step.value!, title, save_as: named };
+        step.value = `{${named}}`;
+        return [{ step: before, n: line.n }, line];
+      }
+      step.do = "save_value";
+    }
+    if ((step.do === "save_value" || step.do === "load_value") && title) step.title = title.replace(/\.(?:txt|json|text)$/i, "");
+    return [line];
+  });
+}
+
+// ---- The way back ----
+/**
+ * A place kept for later reads as an address, which can be a whole mall. When all it is for is the way back, its coordinates are
+ * kept, with a point on every phone ("25,79" where a comma is usual), and Apple's own map link leads there: "Directions" would
+ * look for an address of that name (Maps no longer takes "daddr=25.79,-80.13", Apple's forum, thread 784030).
+ */
+export function wayBack(lines: Line[], fresh: Fresh): Line[] {
+  return lines.flatMap((line, i) => {
+    const { step } = line;
+    const place = step.do === "save_value" ? onlyRef(step.value) : undefined;
+    const from = place && !place.detail ? source(lines, i, place.name) : undefined;
+    if (!from || sortOf(from.do) !== "place") return [line];
+    const names = new Set(lines.filter((l) => l.step.do === "load_value" && nameKey(l.step.title ?? "") === nameKey(step.title ?? "")).map((l) => nameKey(l.step.save_as ?? "")));
+    const used = lines.filter((l) => l.step.do !== "if" && refsOf(l.step).some((r) => names.has(r.name)));
+    if (!used.length || !used.every((l) => l.step.do === "directions")) return [line];
+    for (const { step: way } of used) {
+      const mode = way.type ?? "driving", to = way.to!;
+      for (const f of ["to", "type"] as const) delete way[f];
+      Object.assign(way, { do: "open_link", url: `https://maps.apple.com/directions?destination=${to}&mode=${mode}` });
+    }
+    const [lat, long] = ["latitude", "longitude"].map((detail) => ({ do: "replace", text: `{${place!.name}.${detail}}`, find: ",", with: ".", save_as: fresh(detail) }));
+    step.value = `{${lat!.save_as}},{${long!.save_as}}`;
+    return [{ step: lat!, n: line.n }, { step: long!, n: line.n }, line];
   });
 }
 

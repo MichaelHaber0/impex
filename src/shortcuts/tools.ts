@@ -71,6 +71,8 @@ export const RECIPES: { what: string; start?: string; steps: Step[] }[] = [
   { what: "25 quiet minutes", steps: [{ do: "add_time", amount: "25", unit: "minutes", save_as: "end" }, { do: "do_not_disturb", on: "on", until: "{end}" }, { do: "timer", amount: "25", unit: "minutes" }] },
   { what: "shared photos as one PDF", start: "share photo", steps: [{ do: "make_pdf", value: "{input}", save_as: "pdf" }, { do: "share", value: "{pdf}" }] },
   { what: "a log that grows", steps: [{ do: "ask", question: "How many ml?", type: "number", save_as: "ml" }, { do: "note", title: "Water", text: "{now.date} {now.time}: {ml} ml" }] },
+  { what: "a count kept for the next run", steps: [{ do: "load_value", title: "Coffees", value: "0", save_as: "old" }, { do: "math", value: "{old} + 1", save_as: "new" }, { do: "save_value", title: "Coffees", value: "{new}" }, { do: "show", text: "{new} coffees" }] },
+  { what: "where I parked", steps: [{ do: "menu", question: "Your car", options: ["I parked here", "Take me there"] }, { do: "case", value: "I parked here" }, { do: "location", save_as: "spot" }, { do: "save_value", title: "Parking", value: "{spot}" }, { do: "case", value: "Take me there" }, { do: "load_value", title: "Parking", save_as: "car" }, { do: "directions", to: "{car}", type: "walking" }, { do: "end" }] },
   { what: "a live value", steps: [{ do: "get_data", url: "https://open.er-api.com/v6/latest/USD", value: "rates.EUR", save_as: "rate" }, { do: "show", text: "One dollar is {rate} euros" }] },
 ];
 /** For a model with room for more than the short form: how the usual wishes are done, and where data comes from without a key. */
@@ -103,7 +105,7 @@ const SCHEMA = {
   properties: {
     name: { ...text, description: "What they say to Siri: 2 to 4 words that say what it does, like Split the Bill" },
     description: { ...text, description: "One sentence: what the person gets, up to 140 characters" },
-    start: { ...text, description: `tap (default), "share link|text|photo|file", "weekdays at 07:00", ${Object.entries(STARTS as Record<string, { what?: string }>).slice(3).map(([k, s]) => (s.what ? `"${k} <${s.what}>"` : k)).join(", ")}` },
+    start: { ...text, description: `tap (default), "share link|text|photo|file", "every day at 22:30", "weekdays at 07:00", ${Object.entries(STARTS as Record<string, { what?: string }>).slice(3).map(([k, s]) => (s.what ? `"${k} <${s.what}>"` : k)).join(", ")}` },
     steps: { type: "array", items: { type: "object", properties: { do: { ...text, description: "a step from the list" }, ...Object.fromEntries(FIELDS.map((f) => [f, f === "options" ? { type: "array", items: text } : text])) }, required: ["do"] } },
     give: { ...text, description: "file (default), or words: only the text for Describe a Shortcut" }, // no enum: Groq refuses the whole call for a value outside it
   },
@@ -114,8 +116,8 @@ const SCHEMA = {
 const [ASK_BILL, ASK_TIP] = EXAMPLE.steps;
 const SMALL_EXAMPLE = { name: "Add a Tip", description: "Works out the tip and the total.", steps: [ASK_BILL, ASK_TIP, { do: "math", value: "{bill} + {bill} * {tip}%", save_as: "total" }, { do: "show", text: "Total: ${total}" }] };
 export const BRIEF = {
-  description: `Make an iPhone shortcut or automation, as a file they add with one tap. Decide the details yourself and call it at once.
-name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "weekdays at 07:00", "arrive <place>", "app <name>", "battery 20%", "share text|link|photo|file", charger, sunset ... give: "words" only for text to paste into Describe a Shortcut.
+  description: `Make an iPhone shortcut or automation. Decide the details yourself and call it at once.
+name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "every day at 22:30", "weekdays at 07:00", "arrive <place>", "app <name>", "battery 20%", "share text|link|photo|file", charger, sunset ... give: "words" only for text to paste into Describe a Shortcut.
 Only the steps the wish needs, in order. save_as names a result, used as {bill}, {weather.temperature} or {event.title}. Always there: {now.time}, {today}, {clipboard}, {input} (what was shared). People and places by name, no number or address. if, menu, repeat and for_each close with end.
 Steps ("?" may be left out): ${shortCatalogue()}
 type of ask: text|number|date|time. is: is|is_not|contains|over|under|at_least|at_most|has_value|empty.

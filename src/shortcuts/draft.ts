@@ -41,11 +41,11 @@ const STEPS = table(`
   make_list create_list: list
   calculate calculation compute formula sum calculate_expression: math
   round_number: round
-  random_number: random
+  random_number random_item random_choice random_element pick_random choose_random random_from_list: random
   replace_text: replace
   split_text: split
   combine_text join_text combine: join
-  get_item get_item_from_list first_item random_item item_from_list: pick_item
+  get_item get_item_from_list first_item item_from_list: pick_item
   get_links extract find_in_text get_urls: find
   translate_text: translate
   adjust_date date_add add_to_date: add_time
@@ -66,6 +66,8 @@ const STEPS = table(`
   get_reminders upcoming_reminders get_upcoming_reminders: reminders
   create_note add_note make_note new_note: note
   append_to_file log_to_file append_file add_line: log
+  remember store store_value save_text save_data save_to_file write_file write_to_file keep keep_value persist: save_value
+  recall retrieve load load_text load_data load_from_file read_file read_from_file get_file_contents get_saved get_saved_value recall_value read_value get_stored_value: load_value
   log_water health log_to_health log_health_sample: log_health
   send_message text_message sms send_text send_sms imessage: message
   select_contact select_contacts choose_contact get_contact pick_person: pick_contact
@@ -177,7 +179,8 @@ const OTHER_FIELD = table(`
   query q: text find question
   replacement new replace_with separator delimiter: with
   default default_value default_answer placeholder suggestion: value
-  key path field json_path get: value
+  key: title value
+  path field json_path get: value
   saveas as store_as variable_name var output result save output_name result_name assign_to id out returns: save_as
   variable: save_as value text
   description notes note: text`) as Map<string, Field[]>;

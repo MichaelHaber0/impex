@@ -319,6 +319,29 @@ export const KINDS: Record<string, Kind> = {
     say: (s, w) => `Add the line ${w.q(s.text)} to the file ${w.q(textFile(s.title))} in my Shortcuts folder`,
     make: (s, b) => b.add(`${A}file.append`, { WFInput: b.token(s.text), WFFilePath: b.text(textFile(s.title)), WFAppendOnNewLine: true }),
   },
+  // Kept as small files in the Shortcuts folder, as shared shortcuts do it: that works on every iPhone.
+  save_value: {
+    group: "Plans", needs: ["title", "value"], hint: { title: "a name to find it by", value: "kept for the next run" }, acts: true,
+    say: (s, w) => `Save ${w.q(s.value)} as the file ${w.q(textFile(s.title))} in my Shortcuts folder and replace the old one`,
+    make: (s, b) => {
+      const words = b.attach(b.out({}, `${A}gettext`, { WFTextActionText: b.text(s.value) }, "Text", "text").token);
+      b.add(`${A}documentpicker.save`, { WFInput: words, WFAskWhereToSave: false, WFFileDestinationPath: b.text(textFile(s.title)), WFSaveFileOverwrite: true });
+    },
+  },
+  load_value: {
+    group: "Plans", needs: ["title"], may: ["value"], hint: { title: "the same name", value: "what it is the first time" }, gives: "text",
+    say: (s, w) => `Get the text of the file ${w.q(textFile(s.title))} in my Shortcuts folder${s.value === undefined ? "" : `, or ${w.q(s.value)} when there is no such file`}${w.keep(s)}`,
+    make: (s, b) => {
+      const file = b.attach(b.out({}, `${A}documentpicker.open`, { WFGetFilePath: b.text(textFile(s.title)), WFFileErrorIfNotFound: false }, "File", "file").token);
+      const read = (as: { save_as?: string }) => b.out(as, `${A}detect.text`, { WFInput: file }, "Text", "text");
+      if (s.value === undefined) return read(s);
+      b.open("if", `${A}conditional`, { WFInput: { Type: "Variable", Variable: file }, WFCondition: COMPARE.has_value.code });
+      read({});
+      b.middle(`${A}conditional`, {});
+      b.out({}, `${A}gettext`, { WFTextActionText: b.text(s.value) }, "Text", "text");
+      b.closeAs(s, "text", { digits: isNumber(s.value) });
+    },
+  },
   log_health: {
     group: "Plans", needs: ["type", "amount"], one: { type: Object.keys(HEALTH) }, hint: { amount: "water in mL, caffeine in mg, calories in kcal, the rest in g" }, acts: true,
     say: (s, w) => `Log ${w.v(s.amount)} ${HEALTH[(s.type ?? "water") as keyof typeof HEALTH][1]} of ${s.type ?? "water"} in Health`,
@@ -548,7 +571,7 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}setitemname`, { WFInput: b.whole(s.value), WFName: b.text(s.title) }, "Renamed Item", b.sourceOf(s.value)?.sort ?? "file"),
   },
   save_file: {
-    group: "Photos", needs: ["value"], hint: { value: "it asks where" }, acts: true, present: true,
+    group: "Photos", needs: ["value"], may: ["title"], hint: { value: "it asks where", title: "its name" }, acts: true, present: true,
     say: (s, w) => `Save ${w.v(s.value)} in Files, asking me where`,
     make: (s, b) => b.add(`${A}documentpicker.save`, { WFInput: b.whole(s.value), WFAskWhereToSave: true }),
   },
@@ -621,7 +644,7 @@ export function howWritten(name: string): string {
 /** Where the bare names of the fields told small models too little, or more than they need. */
 const SHORT: Record<string, string> = {
   choose: "question,options or value", show: "text", alert: "text", notify: "text", speak: "text", math: "value", round: "value", pick_contact: "", for_each: "value",
-  timer: "amount,unit?; nothing waits for it", search_web: "text; only opens Safari", get_data: "url of JSON,value?",
+  timer: "amount,unit?; nothing waits for it", search_web: "text; only opens Safari", get_data: "url of JSON,value?", save_file: "value",
 };
 /** All of them in the fewest words, for a model with a small window. */
 export function shortCatalogue(): string {

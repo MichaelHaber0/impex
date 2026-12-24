@@ -63,6 +63,30 @@ test("a shared shortcut is said in plain steps, with If, menu and loop set in", 
   ].join("\n"));
 });
 
+test("what is done to a picture, a video or a file is named, with the picture it is done to", () => {
+  const photo = () => ref(out("P", "Photos"));
+  const said = explain(shortcut([
+    act("selectphoto", { UUID: "P" }),
+    act("image.resize", { WFImage: photo(), WFImageResizeWidth: "1080" }),
+    act("image.convert", { WFInput: photo(), WFImageFormat: "PNG" }),
+    act("image.convert", { WFInput: photo() }),
+    act("image.rotate", { WFImage: photo(), WFImageRotateAmount: "180" }),
+    act("image.crop", { WFInput: photo() }),
+    act("overlaytext", { WFImage: photo(), WFText: "Hello" }),
+    act("image.removebackground", { WFInput: photo() }),
+    act("image.combine", { WFInput: photo() }),
+    act("makepdf", { WFInput: photo() }),
+    act("makezip", { WFInput: photo() }),
+    act("unzip", { WFArchive: photo() }),
+    act("encodemedia", { WFMedia: photo(), WFMediaAudioOnly: true }),
+  ]), "Pictures");
+  assert.deepEqual(said.split("\n").filter((l) => /^\d+\. /.test(l)).slice(1).map((l) => l.replace(/^\d+\. /, "")), [
+    "change the size of [Photos]", "turn [Photos] into PNG", "turn [Photos] into JPEG", "turn [Photos] by 180 degrees", "crop [Photos]", 'write "Hello" on [Photos]', "take the background out of [Photos]",
+    "put [Photos] together in one picture", "make a PDF of [Photos]", "pack [Photos] into one file", "unpack [Photos]", "convert [Photos]",
+  ]);
+  assert.doesNotMatch(said, /change or combine/);
+});
+
 test("it says where data goes, also when the address comes from an earlier step, and never shows a key", () => {
   const said = explain(shortcut([
     act("gettext", { UUID: "U", WFTextActionText: "https://api.openai.com/v1/chat" }),

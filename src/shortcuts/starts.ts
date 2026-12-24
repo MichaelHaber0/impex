@@ -20,6 +20,8 @@ interface Kind {
   pick?: string;
   file?(s: Start, zone: string, now: number): { id: string; params: Keyed };
 }
+/** "car" as people say it: "when my car connects". AirPods and "the kitchen speaker" stay. */
+const mine = (what: string) => (/^\p{Ll}/u.test(what) && !/^(?:my|the|an?|our)\s/.test(what) ? `my ${what}` : what);
 const oneWay = (id: string, key: string, value: string) => () => ({ id, params: { [key]: value } });
 
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -75,7 +77,7 @@ export const STARTS = {
   message: { needs: "what", what: "who from or which words", say: (s) => `When I get a message: ${s.what}`, pick: "Message" },
   email: { needs: "what", what: "who from or which words", say: (s) => `When I get an email: ${s.what}`, pick: "Email" },
   battery: { needs: "what", what: "percent", say: (s) => `When my battery falls below ${s.what}`, pick: "Battery Level" },
-  bluetooth: { needs: "what", what: "the device", say: (s) => `When ${s.what} connects`, pick: "Bluetooth" },
+  bluetooth: { needs: "what", what: "the device", say: (s) => `When ${mine(s.what!)} connects`, pick: "Bluetooth" },
   nfc: { needs: "what", what: "the tag", say: (s) => `When I tap ${s.what}`, pick: "NFC" },
   focus: { needs: "what", what: "which Focus", say: (s) => `When ${s.what} turns on`, pick: "Focus" },
 } as const satisfies Record<string, Kind>;
@@ -98,10 +100,10 @@ const toYou = (text: string) => text.replace(/\bI\b/g, "you").replace(/\bmy\b/g,
 export function howToStart(s: Start, name: string): string[] {
   const k = kind(s);
   if (s.when === "tap") return [`Start it with a tap, or say "Siri, ${name.toLowerCase()}".`];
-  if (s.when === "share") return [`Start it from the Share button: share a ${s.what} and pick "${name}" at the bottom of the list.`];
+  if (s.when === "share") return [`Start it from the Share button: share a ${s.what} and pick "${name}" at the bottom of the list. ${s.what === "link" ? "Or copy a link and tap it." : s.what === "text" ? "Or tap it and type the text." : `Or tap it and pick a ${s.what}.`}`];
   const when = toYou(k.say(s)).replace(/^(?:When|Every)/, (w) => w.toLowerCase());
   const pick = k.pick!.split(", ")[0]!;
-  const place = s.what ? `, then ${s.what}` : "";
+  const place = s.what ? `, then ${s.when === "bluetooth" ? toYou(mine(s.what)) : s.what}` : "";
   return k.file
     ? [
         `It is set to run ${when}. Apple keeps a new automation off until you allow it: open it in Shortcuts, tap Edit, then Automation, check ${s.time ? "the time" : "it"} and switch it on.${s.days ? " It shows as daily: the shortcut stops by itself on the other days." : ""}`,

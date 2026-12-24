@@ -51,6 +51,7 @@ export function everyVariant(): Action[] {
   for (const by of ["lines", "words", ","]) out.push(...make({ do: "split", text: "{words}", with: by }), ...make({ do: "join", value: "{list}", with: by }));
   out.push(...make({ do: "choose", question: "Which?", value: "{list}", amount: "many" }), ...make({ do: "pick_contact", amount: "many" }), ...make({ do: "pick_photo", amount: "many" }), ...make({ do: "last_photo", amount: "3" }), ...make({ do: "resize_photo", value: "{photo}", amount: "50%" }));
   out.push(...make({ do: "add_time", amount: "-2", unit: "days" }), ...make({ do: "time_between", until: "December 25" }), ...make({ do: "music", on: "play", title: "Road Trip" }), ...make({ do: "weather", to: "Paris" }), ...make({ do: "message", text: "Hi", to: "Sam" }), ...make({ do: "call", to: "Sam" }), ...make({ do: "open_app", app: "Unheard Of" }), ...make({ do: "do_not_disturb", on: "on", until: "{date}" }), ...make({ do: "alert", text: "Stop?", amount: "cancel" }));
+  out.push(...make({ do: "load_value", title: "Count", value: "0" }));
   out.push(...make(show("$ {number}")), ...make(show("{today} {now} {clipboard} {input}")));
   // Every detail, once in a sentence and once as a value of its own.
   const both = (ref: string): Step[] => [show(`It is ${ref}, yes`), { do: "count", value: ref }];

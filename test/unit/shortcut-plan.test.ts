@@ -326,6 +326,6 @@ test("every start can be written as one short text", () => {
 
 test("the list of steps stays small enough to send with a model call", () => {
   const text = catalogue();
-  assert.ok(text.length < 4_800, `${text.length} characters`);
+  assert.ok(text.length < 5_000, `${text.length} characters`);
   for (const kind of Object.keys(KINDS)) assert.ok(new RegExp(`(?:^|[ ·:])${kind}\\b`, "m").test(text), kind);
 });

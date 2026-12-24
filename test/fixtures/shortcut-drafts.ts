@@ -84,6 +84,11 @@ export const DRAFTS: Draft[] = [
   D("Drive Home", "Shows the way home and plays music when CarPlay connects.", [{ do: "directions", to: "home", type: "driving" }, { do: "music", on: "play", title: "Road Trip" }, { do: "volume", amount: "50" }], "carplay"),
   D("Coffee Near Me", "Looks for coffee around you in Maps.", [{ do: "location", save_as: "here" }, { do: "search_maps", text: "coffee in {here.city}" }]),
   D("Where I Parked", "Remembers where the car is and shows the way back to it.", [{ do: "location", save_as: "car" }, { do: "alert", text: "Saved: {car.street}, {car.city}" }, { do: "directions", to: "{car}", type: "walking" }]),
+  D("Find My Car", "Remembers where you parked and leads you back to it.", [
+    { do: "menu", question: "Your car", options: ["I parked here", "Take me there"] }, { do: "case", value: "I parked here" }, { do: "location", save_as: "spot" }, { do: "save_value", title: "Parking", value: "{spot}" }, { do: "notify", text: "Saved" },
+    { do: "case", value: "Take me there" }, { do: "load_value", title: "Parking", save_as: "car" }, { do: "directions", to: "{car}", type: "walking" }, { do: "end" },
+  ]),
+  D("Count a Coffee", "Counts how many coffees you have had this month.", [{ do: "load_value", title: "Coffees {now.month}", value: "0", save_as: "old" }, { do: "math", value: "{old} + 1", save_as: "new" }, { do: "save_value", title: "Coffees {now.month}", value: "{new}" }, { do: "show", text: "{new} this month" }]),
   D("Ask Before Calling", "Calls your partner after you confirm.", [{ do: "alert", title: "Call now?", text: "Calling in a moment", amount: "cancel" }, { do: "wait", amount: "2" }, { do: "call", to: "my partner" }]),
   D("Email Myself", "Sends you an email with what you type.", [{ do: "ask", question: "What should it say?", save_as: "words" }, { do: "email", to: "me", title: "Note from {now.date}", text: "{words}" }]),
   D("Text Someone I Am Late", "Texts the person you pick how late you will be.", [{ do: "pick_contact", save_as: "person" }, { do: "ask", question: "How many minutes?", type: "number", save_as: "late" }, { do: "message", to: "{person}", text: "Hi {person.first_name}, I am {late} minutes late" }]),

@@ -116,6 +116,9 @@ const withMore = (token: Keyed, ...more: Keyed[]): Keyed => ({ ...token, Aggrand
 const AS_NUMBER: Keyed = { Type: "WFCoercionVariableAggrandizement", CoercionItemClass: "WFNumberContentItem" };
 const AS_DATA: Keyed = { Type: "WFCoercionVariableAggrandizement", CoercionItemClass: "WFDictionaryContentItem" };
 
+/** "husband" and "my wife" as the reply says them: "your husband". Mom and the babysitter keep their names. */
+export const yours = (who: string): string => (/^(?:me|myself)$/i.test(who) ? "yourself" : /^my\s/i.test(who) ? who.replace(/^my/i, "your") : /^\p{Ll}/u.test(who) && !/^(?:the|an?|your|our|this|that)\s/.test(who) ? `your ${who}` : who);
+
 export class Build {
   readonly actions: Action[] = [];
   readonly questions: Question[] = [];
@@ -400,6 +403,8 @@ export class Build {
   }
   middle(id: string, params: Keyed) { this.shaped.splice(-1, 1, new Map(this.shaped.at(-2))); this.add(id, { ...params, GroupingIdentifier: this.blocks.at(-1)!.group, WFControlFlowMode: 1 }); }
   close() { this.shaped.pop(); const b = this.blocks.pop()!; this.add(b.id, { GroupingIdentifier: b.group, WFControlFlowMode: 2, UUID: this.uuid() }); }
+  /** Ends an If whose branches each gave a value, under one name for both. */
+  closeAs(s: Named, sort: Sort, more: Pick<Source, "digits"> = {}) { this.shaped.pop(); const b = this.blocks.pop()!; this.out(s, b.id, { GroupingIdentifier: b.group, WFControlFlowMode: 2 }, "If Result", sort, more); }
 
   /** If. Numbers are compared as numbers, a temperature or a speed with its unit, everything else as text. */
   when(s: Step) {
@@ -428,7 +433,7 @@ export class Build {
     this.asks.push(todo);
   }
   /** Who a message or call goes to. The person's name stays out of the file; the reply says whom to pick. */
-  askWho(index: number, key: string, who: string, what: string) { this.askOnce(index, key, `Who is ${what} for?`, `pick ${who.replace(/^my\s+/i, "your ")} for ${what}`); }
+  askWho(index: number, key: string, who: string, what: string) { this.askOnce(index, key, `Who is ${what} for?`, `pick ${yours(who)} for ${what}`); }
 }
 
 // ---- Yearly days ----

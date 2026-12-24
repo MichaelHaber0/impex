@@ -10,7 +10,7 @@ import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, dateSums, emptyBranches, gives, howToGet, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, samePlace, searches, shared, timers, travelTimes, wording, type Fresh } from "./slips.ts";
+import { RESULT, askedDates, dateSums, emptyBranches, gives, howToGet, keptByName, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, randomOnes, remindNow, sameDays, samePlace, searches, shared, timers, travelTimes, wayBack, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -44,6 +44,7 @@ export function readPlan(draft: Draft): Plan {
   const says = typeof draft.description === "string" ? draft.description : "";
   const place = samePlace(start, says, typeof draft.name === "string" ? draft.name : "");
   if (place) problems.add(place);
+  sameDays(start, says, changes);
   lines = searches(lines, changes, problems);
   wording(lines, problems);
 
@@ -52,12 +53,17 @@ export function readPlan(draft: Draft): Plan {
   const fresh: Fresh = (base) => { let name = base; for (let i = 2; names.has(nameKey(name)); i++) name = `${base} ${i}`; names.add(nameKey(name)); return name; };
   nameResults(lines, names);
   passOn(lines, names, fresh, problems);
+  lines = keptByName(lines, fresh);
+  lines = randomOnes(lines, fresh, changes, problems);
   lines = shared(lines, start, says, changes, problems);
   namedPerson(lines, says);
   recipients(lines, changes, problems);
   dateSums(lines, changes, problems);
   lines = namedDate(lines, says, changes);
   notHere(lines);
+  askedDates(lines);
+  lines = remindNow(lines, runsByItself(start), says, changes);
+  lines = wayBack(lines, fresh);
   nextEvents(lines, `${typeof draft.name === "string" ? draft.name : ""}\n${says}`);
   travelTimes(lines);
   lengths(lines, says, problems);

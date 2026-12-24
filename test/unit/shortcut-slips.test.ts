@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readPlan, type Draft, type Plan } from "../../src/shortcuts/plan.ts";
 import { readyCard } from "../../src/shortcuts/describe.ts";
 import { readStart } from "../../src/shortcuts/starts.ts";
+import type { Step } from "../../src/shortcuts/steps.ts";
 import { BRIEF, RECIPES } from "../../src/shortcuts/tools.ts";
 
 const HELLO = { name: "Say Hello", description: "Shows a friendly hello on the screen." };
@@ -76,7 +77,7 @@ test("a sum takes numbers: a date, a list and half a sentence are none", () => {
   assert.deepEqual(between("{day} - {today}", "left", "{left} days"), [{ do: "ask", question: "When is your vacation?", type: "date", save_as: "day" }, { do: "time_between", until: "{day}", unit: "days", save_as: "left" }]);
   // The model asked for the date as text; subtracting today from it says what it is.
   const typed = plan([{ do: "ask", question: "Which vacation date? (month/day)", type: "text", save_as: "vacation_date" }, { do: "math", value: "{vacation_date} - {now.date}", save_as: "days_left" }, { do: "show", text: "{days_left} days until your vacation!" }], { name: "Days Until Vacation", description: "Shows how many days are left until your vacation." });
-  assert.deepEqual(typed.steps.slice(0, 2), [{ do: "ask", question: "Which vacation date? (month/day)", type: "date", save_as: "vacation_date" }, { do: "time_between", until: "{vacation_date}", unit: "days", save_as: "days_left" }]);
+  assert.deepEqual(typed.steps.slice(0, 2), [{ do: "ask", question: "Which vacation date?", type: "date", save_as: "vacation_date" }, { do: "time_between", until: "{vacation_date}", unit: "days", save_as: "days_left" }]);
   assert.match(typed.changes.join(), /time_between/);
   // The unit is the one the text goes on with, or the one in the name; the other way round it counts what has passed.
   assert.deepEqual(between("{day} - {now}", "left", "{left} hours to go")[1], { do: "time_between", until: "{day}", unit: "hours", save_as: "left" });
@@ -226,20 +227,116 @@ test("what a description promises is there, and how it is done is said", () => {
   assert.equal(plan([{ do: "low_power" }], { name: "Low Power at 20%", description: "Turns on Low Power Mode when the battery is low." }).name, "Low Power at 20 Percent");
 });
 
+test("a random one of several is taken from them, not a number between two words", () => {
+  // Live: "Tonight's dinner: 7", because the phone was told to pick a number from {meals} to 10.
+  const meals = { do: "list", options: ["Pizza", "Tacos", "Pasta"], save_as: "meals" }, show = { do: "show", text: "Tonight: {pick}" };
+  for (const step of [{ do: "random", value: "{meals}" }, { do: "random_item", value: "{meals}" }, { do: "random_choice", value: "{meals}" }]) {
+    assert.deepEqual(plan([meals, { ...step, save_as: "pick" }, show]).steps[1], { do: "pick_item", value: "{meals}", at: "random", save_as: "pick" }, step.do);
+  }
+  for (const step of [{ do: "random", options: ["Pizza", "Tacos", "Pasta"] }, { do: "random", value: "Pizza, Tacos, Pasta" }, { do: "random", value: "Pizza, Tacos or Pasta" }, { do: "pick_item", value: "Pizza, Tacos, Pasta", at: "random" }]) {
+    assert.deepEqual(plan([{ ...step, save_as: "pick" }, show]).steps.slice(0, 2), [{ do: "list", options: ["Pizza", "Tacos", "Pasta"], save_as: "list" }, { do: "pick_item", value: "{list}", at: "random", save_as: "pick" }], JSON.stringify(step));
+  }
+  assert.deepEqual(plan([{ do: "random", value: "heads or tails", save_as: "pick" }, show]).steps[0]!.options, ["heads", "tails"]);
+  // A number stays a number, however its two ends are written.
+  for (const [value, is] of [["1 to 6", "1 to 6"], ["1-6", "1 to 6"], ["between 1 and 20", "1 to 20"], ["1, 6", "1 to 6"], ["6", "1 to 6"], ["{n}", "1 to {n}"], ["1 to {n}", "1 to {n}"]] as const) {
+    const p = plan([{ do: "ask", question: "How many sides?", type: "number", save_as: "n" }, { do: "random", value, save_as: "pick" }, { do: "show", text: "{pick} of {n}" }]);
+    assert.deepEqual(p.steps[1], { do: "random", value: is, save_as: "pick" }, value);
+  }
+  assert.match(problem([{ do: "random", value: "a number", save_as: "pick" }, show]), /value is "a number"; write it like "1 to 6"/);
+});
+
+test("\"every night\" is every night, whatever start the model copied from the guide", () => {
+  const start = (description: string, at = "weekdays at 22:30", name = "Lock the Door") => plan([{ do: "notify", text: "Lock the door." }], { name, description, start: at });
+  // Live, twice in 16 wishes: "every night at 10:30" and "cada mañana a las 7" ran from Monday to Friday.
+  for (const d of ["Reminds you to lock the door every night at 10:30.", "Te dice cada mañana a las 7 que cierres la puerta.", "Your daily reminder to lock the door."]) {
+    const p = start(d);
+    assert.deepEqual(p.start, { when: "time", time: "22:30" }, d);
+    assert.match(p.changes.join(), /every day/);
+  }
+  assert.equal(start("Reminds you to lock the door on weekdays.", "every day at 22:30").start.days?.length, 5);
+  for (const [d, at] of [["Reminds you to lock the door every weekday night.", "weekdays at 22:30"], ["Reminds you to lock the door every night before school.", "weekdays at 22:30"], ["Reminds you to lock the door.", "weekdays at 22:30"], ["Reminds you every morning from Monday to Friday.", "weekdays at 22:30"]] as const) assert.equal(start(d, at).start.days?.length, 5, d);
+  assert.deepEqual(start("Reminds you to lock the door every Sunday night.", "sunday at 22:30").start.days, ["Sunday"]);
+});
+
+test("a reminder for right now is a notification, once", () => {
+  const night = { name: "Lock the Door", description: "Reminds you to lock the door every night.", start: "every day at 22:30" };
+  // Live: a notification and, every night, one more entry in the Reminders list that never alerts.
+  assert.deepEqual(plan([{ do: "notify", text: "Lock the door." }, { do: "remind", title: "Lock the door", at: "now" }], night).steps, [{ do: "notify", text: "Lock the door." }]);
+  assert.deepEqual(plan([{ do: "reminder", title: "Lock the door", at: "now" }], night).steps, [{ do: "notify", text: "Lock the door" }]);
+  assert.deepEqual(plan([{ do: "reminder", title: "Lock the door", at: "now", text: "Both locks." }], night).steps, [{ do: "notify", text: "Both locks.", title: "Lock the door" }]);
+  assert.deepEqual(kinds(plan([{ do: "reminder", title: "Lock the door" }], night)), ["notify"], "one without a time never alerts anybody");
+  // An entry for a list, and one for later, are what they say.
+  assert.deepEqual(kinds(plan([{ do: "reminder", title: "Take out the trash", to: "Chores" }], night)), ["reminder"]);
+  assert.deepEqual(kinds(plan([{ do: "reminder", title: "Lock the door", at: "23:00" }], night)), ["reminder"]);
+  assert.deepEqual(kinds(plan([{ do: "ask", question: "What do you need?", save_as: "thing" }, { do: "reminder", title: "{thing}" }])).slice(0, 2), ["ask", "reminder"]);
+});
+
+test("a date is asked with the calendar, and a birthday only once", () => {
+  const until = (question: string, type?: string) => plan([{ do: "ask", question, ...(type ? { type } : {}), save_as: "day" }, { do: "time_between", until: "{day}", unit: "days", save_as: "days" }, { do: "show", text: "{days} days" }]).steps[0];
+  assert.deepEqual(until("When is the trip? (month/day/year)", "text"), { do: "ask", question: "When is the trip?", type: "date", save_as: "day" });
+  assert.deepEqual(until("When is the trip?"), { do: "ask", question: "When is the trip?", type: "date", save_as: "day" });
+  const at = plan([{ do: "ask", question: "When?", save_as: "when" }, { do: "event", title: "Dinner", at: "{when}" }]).steps[0]!;
+  assert.equal(at.type, "date_time");
+  // It never changes, so the phone asks for it while the shortcut is added.
+  const old = plan([{ do: "ask", question: "What's your birthday? (month/day/year)", type: "text", save_as: "born" }, { do: "time_between", value: "{born}", until: "{now}", unit: "days", save_as: "days" }, { do: "show", text: "You are {days} days old." }]);
+  assert.deepEqual(old.steps[0], { do: "setup", question: "What's your birthday? (month/day/year)", save_as: "born" });
+  assert.equal(old.asks.length, 1);
+  assert.equal(plan([{ do: "ask", question: "What's their birthday?", save_as: "born" }, { do: "time_between", value: "{born}", until: "{now}", unit: "days", save_as: "days" }, { do: "show", text: "{days} days old" }]).steps[0]!.do, "ask", "somebody else's changes");
+});
+
+test("the card speaks of your husband and your car, and says how to pick a photo without the Share button", () => {
+  const card = (steps: unknown[], more: Partial<Draft>) => readyCard(plan(steps, more), true);
+  const text = (to: string) => card([{ do: "message", to, text: "On my way" }], { name: "On My Way", description: "Texts that you are on your way." });
+  assert.match(text("husband"), /pick your husband for the message/);
+  assert.match(text("my wife"), /pick your wife for/);
+  assert.match(text("Mom"), /pick Mom for/);
+  assert.match(text("the babysitter"), /pick the babysitter for/);
+  const car = card([{ do: "open_app", app: "Spotify" }], { name: "Car Music", description: "Opens Spotify in the car.", start: "bluetooth car" });
+  assert.match(car, /when your car connects: .*choose Bluetooth, then your car\./);
+  assert.match(card([{ do: "open_app", app: "Spotify" }], { name: "Car Music", description: "Opens Spotify in the car.", start: "bluetooth AirPods" }), /when AirPods connects: .*then AirPods\./);
+  const half = card([{ do: "resize_photo", value: "{input}", amount: "50%", save_as: "small" }, { do: "save_photo", value: "{small}" }], { name: "Half Size", description: "Makes a photo half the size.", start: "share photo" });
+  assert.match(half, /share a photo and pick "Half Size" at the bottom of the list\. Or tap it and pick a photo\./);
+  assert.match(card([{ do: "qr_code", text: "{input}", save_as: "code" }, { do: "preview", value: "{code}" }], { name: "Link to QR", description: "Turns a link into a QR code.", start: "share link" }), /Or copy a link and tap it\./);
+});
+
+test("something can be kept for the next time: a count, a last time, the place where the car stands", () => {
+  const counted = plan([{ do: "load_value", title: "Coffees", value: "0", save_as: "n" }, { do: "math", value: "{n} + 1", save_as: "n" }, { do: "save_value", title: "Coffees", value: "{n}" }, { do: "show", text: "{n} coffees" }], { name: "Count a Coffee", description: "Counts how many coffees you have had." });
+  assert.deepEqual(kinds(counted), ["load_value", "math", "save_value", "show"]);
+  // Other words for the two.
+  for (const [keep, get] of [["remember", "recall"], ["store", "retrieve"], ["write_file", "read_file"], ["save_to_file", "get_file_contents"]] as const) {
+    assert.deepEqual(kinds(plan([{ do: get, name: "Coffees", default: 0, save_as: "n" }, { do: keep, name: "Coffees", value: "{n}" }, { do: "show", text: "{n}" }])), ["load_value", "save_value", "show"], keep);
+  }
+  assert.deepEqual(plan([{ do: "battery", save_as: "level" }, { do: "save_file", title: "Level.txt", value: "{level}" }]).steps[1], { do: "save_value", title: "Level", value: "{level}" }, "a value with a name of its own needs no question where to save it");
+  assert.deepEqual(plan([{ do: "make_pdf", value: "{input}", save_as: "pdf" }, { do: "save_file", filename: "Receipts", value: "{pdf}" }], { start: "share photo" }).steps.slice(1), [{ do: "rename", value: "{pdf}", title: "Receipts", save_as: "named file" }, { do: "save_file", value: "{named file}" }]);
+  // The place is kept as coordinates, because an address can be a whole mall, and Apple's own map link leads back to it.
+  const parked = plan([
+    { do: "menu", question: "Parking", options: ["I parked here", "Take me back"] }, { do: "case", value: "I parked here" }, { do: "location", save_as: "spot" }, { do: "save_value", title: "Parking", value: "{spot}" }, { do: "notify", text: "Saved" },
+    { do: "case", value: "Take me back" }, { do: "load_value", title: "Parking", save_as: "car" }, { do: "directions", to: "{car}", type: "walking" }, { do: "end" },
+  ], { name: "Find My Car", description: "Remembers where you parked and leads you back." });
+  assert.deepEqual(parked.steps.slice(3, 6), [{ do: "replace", text: "{spot.latitude}", find: ",", with: ".", save_as: "latitude" }, { do: "replace", text: "{spot.longitude}", find: ",", with: ".", save_as: "longitude" }, { do: "save_value", title: "Parking", value: "{latitude},{longitude}" }], "with a point also where a comma is usual");
+  assert.deepEqual(parked.steps[9], { do: "open_link", url: "https://maps.apple.com/directions?destination={car}&mode=walking" });
+  // Shown as words, it stays an address.
+  assert.equal(plan([{ do: "location", save_as: "spot" }, { do: "save_value", title: "Parking", value: "{spot}" }, { do: "load_value", title: "Parking", save_as: "car" }, { do: "show", text: "You parked at {car}" }]).steps[1]!.value, "{spot}");
+});
+
 test("whatever the guides show is taken exactly as it stands there", () => {
+  // The way back to a kept place is built with its coordinates (see above); everything else stays step by step.
+  const built = (steps: Step[]) => steps.flatMap(({ do: k }) => (steps.some((s) => s.do === "directions") && steps.some((s) => s.do === "load_value") ? (k === "save_value" ? ["replace", "replace", k] : k === "directions" ? ["open_link"] : [k]) : [k]));
   for (const { what, start = "tap", steps } of RECIPES) {
     const p = plan([...steps], { start });
-    assert.deepEqual([kinds(p).filter((k) => k !== "setup"), p.changes], [steps.map((s) => s.do), []], what); // "home" is asked for once, by the phone
+    assert.deepEqual([kinds(p).filter((k) => k !== "setup"), p.changes], [built(steps), []], what); // "home" is asked for once, by the phone
   }
+  for (const kind of ["save_value", "load_value"]) assert.ok(RECIPES.some((r) => r.steps.some((s) => s.do === kind)), `${kind} is shown: nothing says by itself that a shortcut forgets everything`);
   // The starts too: with a place, an app and each kind of thing to share filled in.
   const line = /^name: .+?start: (.+?) \.\.\. /m.exec(BRIEF.description)![1]!;
   const shown = line.split(/, (?![^"]*"(?:,|$))/).map((s) => s.replace(/ \(default\)$/, "").replace(/^"|"$/g, ""));
   assert.ok(shown.length >= 7, line);
+  assert.ok(shown.some((s) => s.startsWith("every day")), "with weekdays alone, small models made every night a weekday night");
   for (const s of shown) {
     const filled = s.replace("<place>", "the gym").replace("<name>", "Maps");
     for (const one of filled.startsWith("share ") ? filled.slice(6).split("|").map((k) => `share ${k}`) : [filled]) {
       const start = readStart(one);
-      assert.equal(typeof start === "string" ? start : start.when, one.startsWith("weekdays") ? "time" : one.split(" ")[0], one);
+      assert.equal(typeof start === "string" ? start : start.when, /^(?:weekdays|every day) /.test(one) ? "time" : one.split(" ")[0], one);
     }
   }
 });

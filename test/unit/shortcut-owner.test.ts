@@ -197,7 +197,7 @@ test("a model with a small window gets every step in a short form that fits, and
     const plan = readPlan(example);
     assert.deepEqual([plan.changes, plan.limits], [[], []], "the example needs nothing put right");
   }
-  assert.ok(specOf(await offered(15_000)).description.length <= 2_850);
+  assert.ok(specOf(await offered(15_000)).description.length <= 2_900);
 });
 
 test("the signing service is a setting: any https address or off, nothing else", () => {
