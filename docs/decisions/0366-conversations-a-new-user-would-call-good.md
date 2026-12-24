@@ -83,7 +83,7 @@ then invented, another company named as the maker, and "No verified free AI mode
 - Notes that nobody confirmed stay on the web page's Memory list as suggestions. A note of several facts of which one is forgotten goes as a whole.
 - PDFs show the letters of Western European languages; others get a Word file, and the answer says why.
 - A text of 2,000 words can still take two tries on the free models, minutes apart. Reports name sources without a link now and then.
-- 25 voice notes at once need the memory settings of `deploy/impex-public-memory.conf` (ADR-0375) under the server's 180 MB (E-1623).
+- 25 voice notes, or 100 texts, at once need the memory settings of `deploy/impex-public-memory.conf` (ADR-0375) under the server's 180 MB (E-1623).
 
 ## Possible next steps
 Set a reminder at a clock time at once by the likely zone and say so (ADR-0345 asks first). A rule for "remind me in 20 min to …" and for a clear "forget

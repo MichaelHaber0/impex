@@ -32,10 +32,16 @@ real Photon were not part of it.
 | eda53e3 | derek, jo, leo, ivy, gus | 87 of 89 | 21 by a model, half within 6.5 s, slowest 61.4 s; 46 model calls, 2 failed |
 | 29650f4 | nina (an appointment page with links that cancel and move it), wes (dates) | 20 of 20 | half within 6.0 s, slowest 72.1 s |
 | 81fa782 | omar, gus, sofia, wes | 88 of 88 | a slow hour: half within 36.9 s, slowest 56.2 s; 39 model calls, 4 failed |
+| 00f92b7 | derek, hana, abe, zoe | 104 of 104 | 19 by a model, half within 7.6 s, slowest 84.8 s (the PDF); 58 model calls, 2 failed |
 
 nina passed every check and still showed two faults when read: "19 days from today, Thursday Dec 24" on the 23rd, and "Tuesday, January 11",
 which is a Monday. Both are E-1884. Since then every answer is checked for its weekdays, for "today", and for a word of IMPEX's own that
 had to be corrected ("To be clear: …").
+
+derek passed every check too and got one answer that was no answer to him: after "yes austin time" the job was set and the forecast read, and
+beam-contributor then wrote "Here's a 30-track split playlist: Gym (15) … Chill at home (15)". Nobody in that run had asked for music. The same two
+texts four times more on that model alone: right every time. Whether the free service mixed up two callers or the model made it up is not known,
+because the raw answer was not kept. If it comes again, compare the service's own count of prompt tokens with the size of the request.
 
 ## Longer work, one run each
 These are single runs, not rates. The files were opened and looked at page by page.
@@ -43,6 +49,7 @@ These are single runs, not rates. The files were opened and looked at page by pa
 | Asked for | Code | What came |
 |-|-|-|
 | three robot vacuums under $300 compared, as a PDF, in the background | b2d8a26 | two pages with a table and sources after 83 s |
+| the three best budget robot vacuums compared, as a PDF, in the background | 00f92b7 | the PDF after 85 s, with what could not be checked named in the message (this file was not opened) |
 | a cover letter as a PDF, then "change it so it says 3 years, and add that i speak spanish" | 1f21f97 | the PDF after 133 s; the same letter with both changes on the second try, four minutes later by itself |
 | a 1,500 word essay on phones and sleep | not noted | the whole essay (8,011 characters) on the second try, minutes after the first |
 | a five-day road trip through Yellowstone as a PDF | 9f40e70 | four pages after 102 s. The run before had made a PDF of "I couldn't finish the rest" (E-1786) |

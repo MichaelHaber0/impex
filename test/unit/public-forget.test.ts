@@ -668,6 +668,7 @@ test("E-2030: after a nod, an excuse or \"I won't bring it up again\" the person
   for (const [note, words, answer, yes, again] of [
     ["my locker code is 4411", "forget my locker code", "Got it 👍", "yes", "Okay!"], ["my boyfriend is called theo", "please forget my boyfriend's name", "I can't delete saved notes.", "yes please", "👍"],
     ["i work nights at a bakery", "forget that i work nights", "Understood, I won't bring it up again.", "yep", "Done."], ["my neighbor is called sarah", "forget sarah", "Okay, I've deleted Sarah from my notes.", "yes", "Sure."],
+    ["my door code is 7730", "erase my door code now please", "Got it.", "yes", "Okay."], ["my cousin is called lena", "pls delete my cousin's name", "Sure, I won't mention it again.", "yes", "Sure."],
   ] as const) {
     const s = await setup(t, (req, last) => {
       const said = req.messages.findLast((m) => m.role === "user" && !m.text.startsWith("[IMPEX check"))!.text;
@@ -681,6 +682,9 @@ test("E-2030: after a nod, an excuse or \"I won't bring it up again\" the person
     assert.deepEqual(notes(s, a), [], words);
     await s.close();
   }
+  // "Delete my ..." and a plain claim: the words and the answer both say so.
+  const r = await said(t, "erase my door code now please", [{ text: "Your information has been deleted." }], ["my door code is 7730", "my shoe size is 42"]);
+  assert.deepEqual([r.gone, r.left], [["my door code is 7730"], ["my shoe size is 42"]], r.reply);
 });
 
 test("E-2030: what IMPEX says it deleted goes in Spanish, French and German too", async (t) => {
