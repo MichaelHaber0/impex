@@ -40,6 +40,12 @@ function tryParse(s: string): { ok: true; value: unknown } | { ok: false } {
   }
 }
 
+/** What stands in a code fence, where that is the whole text. Read by hand: as one pattern it took seconds for a page of spaces. */
+function fenced(s: string): string | undefined {
+  const t = s.trim();
+  return t.length >= 6 && t.startsWith("```") && t.endsWith("```") ? t.slice(3, -3).replace(/^[a-z]*/i, "").trim() : undefined;
+}
+
 /**
  * The arguments a model sent, parsed. Lenient JSON is repaired first; what still cannot be read comes back as
  * the raw string, which the tool layer rejects and explains to the model.
@@ -50,8 +56,7 @@ export function parseToolArgs(raw: unknown): unknown {
   const first = tryParse(raw);
   if (first.ok && typeof first.value !== "string") return first.value;
   let s = first.ok ? (first.value as string) : raw;
-  const fenced = /^\s*```[a-z]*\s*([\s\S]*?)\s*```\s*$/i.exec(s);
-  if (fenced) s = fenced[1]!;
+  s = fenced(s) ?? s;
   for (const candidate of [s, mend(s)]) {
     const r = tryParse(candidate);
     if (!r.ok) continue;
@@ -71,15 +76,18 @@ export function parseToolArgs(raw: unknown): unknown {
 interface Open { end: string; keys: Set<string>; before?: { of: Open; at: number } | undefined }
 /**
  * The text with its brackets put right, the brackets still open behind it, and whether it stops inside a word. A closing bracket
- * that does not fit is one too many and dropped, or, with `closing`, one was forgotten before it and is put in.
+ * that does not fit is one too many and dropped, or, with `closing`, one was forgotten before it and is put in. One pass over
+ * the text, kept as pieces: a description of 400 KB took ten seconds while every brace looked at all that stood before it.
  */
 function bracketed(text: string, closing: boolean): { out: string; open: string[]; cut: boolean } {
-  const open: Open[] = [];
-  let out = "", cut = false;
+  const open: Open[] = [], out: string[] = [], solid: number[] = []; // solid: where the pieces that are not blank stand
+  let cut = false;
+  const put = (piece: string): void => { if (piece.trim()) solid.push(out.length); out.push(piece); };
+  const last = (back = 1): string | undefined => { const at = solid.at(-back); return at === undefined ? undefined : out[at]; };
   const shut = (): void => {
     const top = open.pop()!, list = open.at(-1);
     if (list) list.before = top.end === "}" ? { of: top, at: out.length } : undefined;
-    out += top.end;
+    put(top.end);
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!, top = open.at(-1);
@@ -91,32 +99,31 @@ function bracketed(text: string, closing: boolean): { out: string; open: string[
       if (/^\s*:/.test(text.slice(j + 1, j + 40))) {
         // A key in a list has lost its brace: with a key the entry before it has not, that entry was closed too early; else a new one begins.
         if (top?.end === "]") {
-          const last = top.before;
-          if (last && !last.of.keys.has(word) && /^\}\s*,\s*$/.test(out.slice(last.at))) { out = out.slice(0, last.at) + out.slice(last.at + 1); open.push(last.of); }
-          else { out += "{"; open.push({ end: "}", keys: new Set() }); }
+          const entry = top.before;
+          if (entry && !entry.of.keys.has(word) && last() === "," && solid.at(-2) === entry.at) { out[entry.at] = ""; solid.splice(-2, 1); open.push(entry.of); }
+          else { put("{"); open.push({ end: "}", keys: new Set() }); }
           top.before = undefined;
         }
         open.at(-1)?.keys.add(word);
       }
-      out += word;
+      put(word);
       i = j;
     } else if (ch === "{" || ch === "[") {
       if (ch === "{" && top?.end === "}") { // where a key belongs: the brace before it was forgotten, or this one is written twice
-        const end = out.trimEnd();
-        if (end.endsWith("{")) continue;
+        if (last() === "{") continue;
         const key = /^\{\s*("(?:[^"\\]|\\.){0,60}")\s*:/.exec(text.slice(i, i + 140))?.[1];
         // { "type": "text", ... , { "type": ... }: the next entry of that list. Else a "[" may be missing, and nothing is guessed.
-        if (end.endsWith(",") && open.at(-2)?.end === "]" && key !== undefined && top.keys.has(key)) { out = end.slice(0, -1); shut(); out += ","; }
+        if (last() === "," && open.at(-2)?.end === "]" && key !== undefined && top.keys.has(key)) { out.length = solid.pop()!; shut(); put(","); }
       }
       open.push({ end: ch === "{" ? "}" : "]", keys: new Set() });
-      out += ch;
+      put(ch);
     }
     else if (ch === "}" || ch === "]") {
       if (closing && top?.end !== ch && open.at(-2)?.end === ch) shut();
       if (open.at(-1)?.end === ch) shut();
-    } else out += ch;
+    } else put(ch);
   }
-  return { out, open: open.map((o) => o.end).reverse(), cut };
+  return { out: out.join(""), open: open.map((o) => o.end).reverse(), cut };
 }
 
 /**

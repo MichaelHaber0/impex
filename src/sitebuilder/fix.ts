@@ -4,6 +4,7 @@
 // name (E-1418): an object changes its fields, a section put at a list joins it, and a text is never put over a whole section.
 import { isDeepStrictEqual } from "node:util";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
+import { plainText } from "./images.ts";
 import { partInOurWords } from "./spec-read.ts";
 
 /** `beside`: what stood next to the place when nothing was called "value". */
@@ -174,7 +175,14 @@ function placed(f: Fix, was: unknown, at: string[], type: string): Got {
   if (typeof was === "string") {
     if (isObj(v)) { const texts = Object.values(v).filter((x) => typeof x === "string"); if (texts.length === 1 && Object.keys(v).length === 1) return { value: texts[0] }; }
     // "Wood fired" to "Oak fired" in a longer text: only these words change.
-    if (typeof v === "string" && f.old !== undefined && f.old !== was && f.old.trim() && was.includes(f.old)) return { value: was.replace(f.old, () => v as string) };
+    // The old words may come as the page has them ("&amp;"). Where they do not stand, another place is meant, or another description:
+    // one that waits to be corrected has the same places with other texts (review of E-1978).
+    if (typeof v === "string" && f.old !== undefined && f.old.trim() && plain(f.old) !== plain(was)) {
+      const part = [f.old, plainText(f.old, 200_000)].find((o) => o && was.includes(o));
+      if (part !== undefined) return { value: was.replace(part, () => v as string) };
+      if (was.includes(v)) return { value: was, note: "says so already." };
+      return { bad: `holds "${was.length > 100 ? `${was.slice(0, 99)}…` : was}", not "${f.old.length > 100 ? `${f.old.slice(0, 99)}…` : f.old}": name the place that holds it, or leave the old words out to put the new ones over all of this.` };
+    }
     return { value: v };
   }
   if (Array.isArray(was)) {

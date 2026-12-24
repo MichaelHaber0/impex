@@ -13,7 +13,7 @@ import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore 
 import { ownerFacts, type OwnerWords } from "./facts.ts";
 import { afterPass, checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, creditsOf, handWrittenCredits, readyFor, sealProblems, siteImageTool, sniffImage, takeAlong } from "./images.ts";
-import { scanSite, siteDigest } from "./check-static.ts";
+import { scanSite, siteDigest, siteTakes } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
 import { changedSince, lastBuild, manifestOf, notesTakenOff } from "./hand-edits.ts";
 import { applyFixes, readFixes } from "./fix.ts";
@@ -368,7 +368,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (i.removed) rememberFlows(ws, dir, rememberedFlows(ws, dir).map((f) => ({ ...f, passed: false })));
       if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
-      const loose = spec.kind === "site" ? markupTargets(spec).filter((t) => reachesNobody(t.to)).map((t) => t.file) : [];
+      const loose = spec.kind === "site" ? markupTargets(spec).filter((t) => reachesNobody(t.to) || siteTakes(t.file, t, { has: (f) => out.files.has(f) || ws.exists(`${dir}/${f}`) }) === false).map((t) => t.file) : [];
       const nobody = spec.kind === "site" ? [...new Set([...spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)), ...loose])] : [];
       // The owner asked for a form of their own and the site has only the usual one, or lacks one of several: said with a correction
       // that works as it stands (E-1416).
@@ -496,7 +496,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
         const silent = notesTakenOff(ws, dir);
-        if (silent.length) known = [...known, { id: "notice-removed", severity: "major", category: "content", message: `Since the build these pages no longer say what is not real on them: ${silent.slice(0, 8).join("; ")}. A visitor would take it for real.`, fix: `Call site_build with dir "${dir}" and nothing else: it writes them as they were. Such a note goes only when the owner has given the real information; until then say in your answer what they have to send.` }];
+        if (silent.length) known = [...known, { id: "notice-removed", severity: "major", category: "content", message: `Since the build these pages no longer say what is not real on them: ${silent.slice(0, 8).join("; ")}. A visitor would take it for real.`, fix: `Call site_build with workspace "${ws.id}", dir "${dir}" and nothing else: it writes them as they were. Such a note goes only when the owner has given the real information; until then say in your answer what they have to send.` }];
         const unsaid = factsOf(ws, dir).unsaid;
         if (unsaid.length) known = [...known, { id: "facts-unconfirmed", severity: "info", category: "content", message: `Not in the owner's words: ${unsaid.slice(0, 12).join("; ")}.`, fix: "Name them in your answer for the owner to confirm; do not put other invented ones in their place." }];
         const said = o.ownerWords?.()?.said;

@@ -257,3 +257,18 @@ test("pages named in another script get a plain file name, and links by that nam
   const greek = kit(); ok(await greek.build({ spec: { name: "Kafe Nota", pages: [{ slug: "", title: "Αρχική", sections: [{ type: "hero", title: "Καφές", actions: [{ label: "Μενού", href: "μενού" }] }] }, { title: "Μενού", sections: [{ type: "text", title: "Μενού", body: "Γλυκά." }] }] } }));
   assert.match(greek.html("index.html"), /href="page-2\.html"/);
 });
+
+test("E-1978 review: a correction that names the words standing there now changes only where they stand", async () => {
+  const k = kit(), spec = site();
+  spec.pages[0].sections.push({ type: "text", title: "Hours", body: "Bread & wine from 8 to 4." });
+  ok(await k.build({ spec }));
+  // The words as the page's own markup writes them.
+  ok(await k.build({ fix: [{ at: "pages.0.sections.2.body", old: "Bread &amp; wine from 8 to 4", value: "Bread & wine from 8 to 5" }] }));
+  assert.match(k.words("index.html"), /Bread & wine from 8 to 5\./);
+  // Sent once more: nothing is left to change, and nothing is lost.
+  assert.match(ok(await k.build({ fix: [{ at: "pages.0.sections.2.body", old: "from 8 to 4", value: "from 8 to 5" }] })).text, /pages\.0\.sections\.2\.body says so already/);
+  assert.match(k.words("index.html"), /Bread & wine from 8 to 5\./);
+  // Words that stand in another place: that place keeps its text, and the answer says what it holds.
+  assert.match(no(await k.build({ fix: [{ at: "pages.0.sections.1.body", old: "from 8 to 5", value: "from 9 to 5" }] })).text, /pages\.0\.sections\.1\.body holds "The story of Casa Lumbre\.", not "from 8 to 5"/);
+  assert.match(k.words("index.html"), /The story of Casa Lumbre\./);
+});

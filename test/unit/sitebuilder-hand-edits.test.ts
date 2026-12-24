@@ -35,29 +35,29 @@ async function kit(spec: unknown = SPEC) {
   const edit = (p: string, find: string, replace: string) => call("workspace_edit", { workspace, path: p, find, replace });
   return { call, edit, workspace, page: (f: string) => ws.read(`site/${f}`).toString("utf8"), write: (f: string, t: string) => ws.write(f, t), root: path.join(ws.filesDir, "site") };
 }
-/** The call an answer gives, sent back as it stands. */
-const callIn = (text: string): Record<string, unknown> | undefined => { const m = /with this input: (\{.*\})$/m.exec(text); return m ? JSON.parse(m[1]!) as Record<string, unknown> : undefined; };
+/** The places an answer names, with the text it shows for each. */
+const placesIn = (text: string): string[] => [.../\bstand at (.*?\))\. /.exec(text)?.[1]?.matchAll(/((?:pages|views|contact|footer|headerAction)[\w.+]*|name|tagline) \("/g) ?? []].map((m) => m[1]!);
 
-test("an edit in a generated page changes nothing; the answer holds the call that makes the change, and that call works as it stands", async () => {
+test("an edit in a generated page changes nothing; the answer says how the change is made and where the words stand", async () => {
   const k = await kit();
-  for (const [file, find, replace, fix, after] of [
-    ["index.html", '<h1 id="hero-1-title">Fresh coffee</h1>', '<h1 id="hero-1-title">Coffee from the harbour</h1>', [{ at: "pages.0.sections.0.title", value: "Coffee from the harbour" }], /<h1 id="hero-1-title">Coffee from the harbour<\/h1>/],
+  for (const [file, find, replace, places] of [
+    ["index.html", '<h1 id="hero-1-title">Fresh coffee</h1>', '<h1 id="hero-1-title">Coffee from the harbour</h1>', ["pages.0.sections.0.title"]],
     // As a model remembers the page, not as it is: by hand such an edit did not find its text.
-    ["index.html", "<h1>Coffee from the harbour</h1>", "<h1>Harbour coffee</h1>", [{ at: "pages.0.sections.0.title", value: "Harbour coffee" }], /<h1 id="hero-1-title">Harbour coffee<\/h1>/],
-    ["about.html", "Two people &amp; a drum roaster.", "Three people &amp; a drum roaster.", [{ at: "pages.1.sections.0.body", old: "Two people & a drum roaster.", value: "Three people & a drum roaster." }], /Three people &amp; a drum roaster\. We&#39;re open/],
-    ["about.html", "We're open to visitors on Fridays.", "We're open to visitors on Sundays.", [{ at: "pages.1.sections.0.body", old: "We're open to visitors on Fridays.", value: "We're open to visitors on Sundays." }], /on Sundays\./],
-    ["about.html", "Left of the <b>harbour</b> gate.", 'Right of the <b class="tag">harbour</b> gate.', [{ at: "pages.1.sections.1.html", old: "Left of the <b>harbour</b> gate.", value: 'Right of the <b class="tag">harbour</b> gate.' }], /Right of the <b class="tag">harbour<\/b> gate\./],
-    // Two texts in one edit are two places; one that is not wanted any more is a place without a value.
-    ["index.html", '<h3>House blend</h3>\n<span class="price">£9</span>', '<h3>Harbour blend</h3>\n<span class="price">£9.50</span>', [{ at: "pages.0.sections.1.items.0.name", value: "Harbour blend" }, { at: "pages.0.sections.1.items.0.price", value: "£9.50" }], /Harbour blend[\s\S]*£9\.50/],
-    ["index.html", "<p>Roasted on Mondays.</p>", "<p></p>", [{ at: "pages.0.sections.0.text" }], /^(?![\s\S]*Roasted on Mondays)/],
+    ["index.html", "<h1>Fresh coffee</h1>", "<h1>Harbour coffee</h1>", ["pages.0.sections.0.title"]],
+    ["about.html", "Two people &amp; a drum roaster.", "Three people &amp; a drum roaster.", ["pages.1.sections.0.body"]],
+    ["about.html", "We're open to visitors on Fridays.", "We're open to visitors on Sundays.", ["pages.1.sections.0.body"]],
+    ["about.html", "Left of the <b>harbour</b> gate.", 'Right of the <b class="tag">harbour</b> gate.', ["pages.1.sections.1.html"]],
+    ["index.html", '<h3>House blend</h3>\n<span class="price">£9</span>', '<h3>Harbour blend</h3>\n<span class="price">£9.50</span>', ["pages.0.sections.1.items.0.name", "pages.0.sections.1.items.0.price"]],
   ] as const) {
     const before = k.page(file), said = await k.edit(`site/${file}`, find, replace);
     assert.match(said, new RegExp(`^FAILED site/${file.replace(".", "\\.")} was not changed: site_build writes this page`), said);
+    assert.ok(said.includes(`site_build with {"workspace":"${k.workspace}","dir":"site","fix":[{"at":"`), said);
     assert.equal(k.page(file), before);
-    assert.deepEqual(callIn(said), { workspace: k.workspace, dir: "site", fix }, said);
-    assert.match(await k.call("site_build", callIn(said)!), /^Built/);
-    assert.match(k.page(file), after);
+    assert.deepEqual(placesIn(said), places, said);
   }
+  // Done as it says, it works.
+  assert.match(await k.call("site_build", { workspace: k.workspace, dir: "site", fix: [{ at: "pages.1.sections.0.body", old: "Two people & a drum roaster.", value: "Three people & a drum roaster." }] }), /^Built/);
+  assert.match(k.page("about.html"), /Three people &amp; a drum roaster\. We&#39;re open/);
 });
 
 test("the notes that say what is not real cannot be taken off by hand, and no place is guessed", async () => {
@@ -65,37 +65,75 @@ test("the notes that say what is not real cannot be taken off by hand, and no pl
   for (const [find, replace] of [["<strong>Sample content.</strong> The contact details on this site are examples.", ""], ["This form is not connected yet:", "We answer within a day:"], ["<span data-impex-sample>", "<span>"], ["nothing sent here reaches anybody.", "we use your details only to reply."]]) {
     const said = await k.edit("site/wholesale.html", find!, replace!);
     assert.match(said, /^FAILED site\/wholesale\.html was not changed: site_build writes this page[^\n]*stays until the owner has given the real/, said);
-    assert.equal(callIn(said), undefined);
+    assert.deepEqual(placesIn(said), []);
   }
-  for (const [file, find, replace] of [["about.html", '<div class="nothing like this">', "<div>"], ["about.html", "</main>", "<section><h2>New</h2></section></main>"], ["wholesale.html", 'name="email"', 'name="mail"']]) {
+  for (const [file, find, replace] of [["about.html", '<div class="nothing like this">', "<div>"], ["about.html", "</main>", "<section><h2>New</h2></section></main>"], ["wholesale.html", 'name="email"', 'name="mail"'], ["index.html", "<p>Roasted on Mondays.</p>", "<p>Roasted on Mondays.</p><p>And on Fridays.</p>"],
+    // What the model of live run 3 sent (names of the kit put in): a field's inner name, its label with it, the menu's word, a text over itself.
+    ["wholesale.html", 'name="Cafe" type="text"', 'name="cafeName" type="text"'], ["wholesale.html", "<h1>Home</h1>", "<h1>Coffee for cafes</h1>"], ["index.html", 'href="wholesale.html">Wholesale</a>', 'href="/api/wholesale">Wholesale</a>'],
+    // The words the description uses for itself are no text of the page; what the builder writes by itself is in no description.
+    ["index.html", "<p>list</p>", "<p>menu</p>"], ["wholesale.html", "sample", "real"], ["wholesale.html", ">Send message<", ">Ask for prices<"]]) {
     const said = await k.edit(`site/${file}`, find!, replace!);
-    assert.match(said, /^FAILED [^\n]*html section[^\n]*site\/assets\/custom\.css/, said);
-    assert.equal(callIn(said), undefined, `${find}: nothing is guessed`);
-  }
-  // What the model of live run 3 sent (names of the kit put in): a field's inner name, its label with it, the menu's word, a text over itself.
-  for (const [file, find, replace] of [["wholesale.html", 'name="Cafe" type="text"', 'name="cafeName" type="text"'], ["wholesale.html", "<h1>Home</h1>", "<h1>Coffee for cafes</h1>"], ["index.html", 'href="wholesale.html">Wholesale</a>', 'href="/api/wholesale">Wholesale</a>'],
-    // The words the description uses for itself are no text of the page.
-    ["index.html", "<p>list</p>", "<p>menu</p>"], ["wholesale.html", "sample", "real"]]) {
-    const said = await k.edit(`site/${file}`, find!, replace!);
-    assert.match(said, /^FAILED [^\n]*Change the site's description/, said);
-    assert.equal(callIn(said), undefined, `${find}: ${said}`);
+    assert.match(said, /^FAILED [^\n]*This page is pages\.\d, its sections are 0 [^\n]*html section[^\n]*site\/assets\/custom\.css/, said);
+    assert.deepEqual(placesIn(said), [], `${find}: nothing is guessed: ${said}`);
   }
   assert.match(await k.edit("site/about.html", "Two people &amp; a drum roaster.", "Two people &amp; a drum roaster."), /^FAILED [^\n]*find and replace are the same/);
-  const menu = await k.edit("site/about.html", '<a href="about.html" aria-current="page">About us</a>', '<a href="about.html" aria-current="page">Our story</a>');
-  assert.deepEqual(callIn(menu), { workspace: k.workspace, dir: "site", fix: [{ at: "pages.1.title", value: "Our story" }] }, "the menu shows the page's title");
-  const twice = await kit({ ...SPEC, pages: [{ ...SPEC.pages[0]!, sections: [...SPEC.pages[0]!.sections, { type: "text", title: "Fresh coffee", body: "Every day." }] }, ...SPEC.pages.slice(1)] });
-  const said = await twice.edit("site/index.html", "Fresh coffee", "New coffee");
-  assert.match(said, /pages\.0\.sections\.0\.title, pages\.0\.sections\.2\.title/, said);
-  assert.equal(callIn(said), undefined);
+});
+
+test("E-1978 review: words that stand at several places are all named with what stands there, never one of them as the one that was meant", async () => {
+  // The ready call changed the section's title when the page's was edited, the intro when the button was, the tagline of every page when the lead was.
+  const k = await kit({ name: "Harbour Lantern Coffee", tagline: "Coffee & cake by the water", contact: SPEC.contact, pages: [
+    { slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh coffee", text: "Roasted on Mondays." }] },
+    { slug: "about", title: "About us", description: "Coffee & cake by the water", sections: [{ type: "text", title: "About us", body: "Two people." }] },
+    { slug: "contact", title: "Contact", sections: [{ type: "contact", title: "Contact", intro: "Send message and we reply within a day." }] },
+  ] });
+  for (const [file, find, replace, places] of [
+    ["about.html", "<h1>About us</h1>", "<h1>Our story</h1>", ["pages.1.title", "pages.1.sections.0.title"]], ["about.html", '<a href="about.html" aria-current="page">About us</a>', '<a href="about.html" aria-current="page">Our story</a>', ["pages.1.title", "pages.1.sections.0.title"]],
+    ["contact.html", '<button class="btn" type="submit">Send message</button>', '<button class="btn" type="submit">Request a quote</button>', ["pages.2.sections.0.intro"]], ["about.html", '<p class="lead">Coffee &amp; cake by the water</p>', '<p class="lead">Two people, one roaster</p>', ["pages.1.description", "tagline"]],
+  ] as const) {
+    const said = await k.edit(`site/${file}`, find, replace);
+    assert.deepEqual(placesIn(said), places, said);
+    assert.doesNotMatch(said, /with this input/);
+  }
+  assert.match(await k.edit("site/contact.html", ">Send message<", ">Request a quote<"), /pages\.2\.sections\.0\.intro \("Send message and we reply within a day\."\)/, "the text shows that it is not the button");
+});
+
+test("E-1978 review: a place is changed only where the old words stand: another description may be waiting under the same places", async () => {
+  const k = await kit(), page = (slug: string, title: string, sections: unknown[]) => ({ slug, title, sections });
+  // A new description is refused for one link; in it the pages stand in another order.
+  const other = { ...SPEC, pages: [page("about", "About us", [{ type: "text", title: "Our promise", body: "Fresh every week." }]), page("", "Home", [{ type: "hero", title: "Fresh coffee", actions: [{ label: "Shop", href: "javascript:alert(1)" }] }])] };
+  assert.match(await k.call("site_build", { workspace: k.workspace, dir: "site", spec: other }), /^FAILED The spec/);
+  assert.deepEqual(placesIn(await k.edit("site/index.html", '<h1 id="hero-1-title">Fresh coffee</h1>', '<h1 id="hero-1-title">Coffee from the harbour</h1>')), ["pages.0.sections.0.title"]);
+  const said = await k.call("site_build", { workspace: k.workspace, dir: "site", fix: [{ at: "pages.0.sections.0.title", old: "Fresh coffee", value: "Coffee from the harbour" }] });
+  assert.match(said, /^FAILED Nothing was changed:\n- pages\.0\.sections\.0\.title holds "Our promise", not "Fresh coffee"/, said);
 });
 
 test("an app's page is changed in its view", async () => {
   const k = await kit({ kind: "app", name: "Pantry List", views: [{ slug: "", title: "List", html: '<h1>Pantry</h1><p>Nothing here yet.</p><button type="button" id="add">Add item</button>' }] });
   const said = await k.edit("site/index.html", "<p>Nothing here yet.</p>", '<p class="empty">The shelf is empty.</p>');
-  assert.deepEqual(callIn(said), { workspace: k.workspace, dir: "site", fix: [{ at: "views.0.html", old: "<p>Nothing here yet.</p>", value: '<p class="empty">The shelf is empty.</p>' }] }, said);
-  assert.match(await k.call("site_build", callIn(said)!), /^Built/);
+  assert.deepEqual(placesIn(said), ["views.0.html"], said);
+  assert.match(await k.call("site_build", { workspace: k.workspace, dir: "site", fix: [{ at: "views.0.html", old: "<p>Nothing here yet.</p>", value: '<p class="empty">The shelf is empty.</p>' }] }), /^Built/);
   assert.match(k.page("index.html"), /The shelf is empty\./);
   assert.match(await k.edit("site/index.html", "</main>", "<p>x</p></main>"), /^FAILED [^\n]*views\.0\.html[^\n]*site\/assets\/custom\.css/);
+});
+
+test("E-1978 review: no way round: a text that stands in the head too, an edit that runs from the head into the page, a site inside another one", async () => {
+  const k = await kit(), all = (path: string, find: string, replace: string) => k.call("workspace_edit", { workspace: k.workspace, path, find, replace, all: true });
+  const index = k.page("index.html"), wholesale = k.page("wholesale.html");
+  for (const said of [await all("site/index.html", "Harbour Lantern Coffee", "Other Coffee"), await k.edit("site/index.html", "Harbour Lantern Coffee", "Other Coffee")]) assert.match(said, /^FAILED site\/index\.html was not changed: /, said);
+  const from = wholesale.slice(wholesale.indexOf("</head>"));
+  assert.match(await k.edit("site/wholesale.html", from, from.replace("<strong>This form is not connected yet:</strong> nothing sent here reaches anybody.", "")), /^FAILED site\/wholesale\.html was not changed: /);
+  assert.deepEqual([k.page("index.html"), k.page("wholesale.html")], [index, wholesale]);
+  assert.match(await k.call("site_build", { workspace: k.workspace, dir: "site/de", spec: { ...SPEC, name: "Hafenkaffee" } }), /^Built/);
+  assert.match(await k.edit("site/de/index.html", "Fresh coffee</h1>", "Good coffee</h1>"), /^FAILED site\/de\/index\.html was not changed: [^\n]*"dir":"site\/de"/);
+});
+
+test("E-1978 review: an edit of 200,000 characters holds nobody up", async () => {
+  const k = await kit();
+  for (const [find, replace] of [["Roasted on Mondays.", "<".repeat(200_000)], ["<".repeat(100_000), "x"], [`${"<p".repeat(50_000)}`, "x"], ["Roasted on Mondays.", "<!--".repeat(50_000)]]) {
+    const from = performance.now(), said = await k.edit("site/index.html", find!, replace!), ms = performance.now() - from;
+    assert.match(said, /^FAILED site\/index\.html was not changed/);
+    assert.ok(ms < 2000, `${Math.round(ms)} ms`);
+  }
 });
 
 test("a page written whole over a generated one, and the builder's own records, are refused too", async () => {
@@ -135,12 +173,15 @@ test("E-1978: a page that lost its notes since the build, by whatever way, fails
   k.write("site/index.html", k.page("index.html").replaceAll(" data-impex-sample", ""));
   const said = await check();
   assert.match(said, /^FAILED Result: FAIL/);
-  assert.match(said, /\[major\] notice-removed: [^\n]*index\.html[^\n]*wholesale\.html[^\n]*site_build with dir "site" and nothing else/, said);
-  const anew = await k.call("site_build", { dir: "site" });
+  assert.match(said, new RegExp(`\\[major\\] notice-removed: [^\\n]*index\\.html[^\\n]*wholesale\\.html[^\\n]*site_build with workspace "${k.workspace}", dir "site" and nothing else`), said);
+  const anew = await k.call("site_build", { workspace: k.workspace, dir: "site" });
   assert.match(anew, /^Built[\s\S]*Nothing new was sent[^\n]*index\.html, wholesale\.html/, anew);
   assert.equal(k.page("wholesale.html"), honest);
   assert.doesNotMatch(await check(), /notice-removed/);
   assert.match(await k.call("site_build", { dir: "site" }), /^FAILED Nothing was sent/, "with nothing to write anew it is a call that forgot its input");
+  // A note inside a comment is one that nobody reads.
+  k.write("site/wholesale.html", honest.replace(/<strong>This form is not connected yet:<\/strong> nothing sent here reaches anybody\./, "<!-- $& -->"));
+  assert.match(await check(), /\[major\] notice-removed: [^\n]*wholesale\.html \(that its form reaches nobody yet\)/);
 });
 
 test("E-1978: where the site as it stands has passed its full check, the answer says that nothing needs to be changed, and what comes next", async () => {

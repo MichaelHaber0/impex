@@ -8,6 +8,7 @@ import { byTag, closest, describe, linesOf, parseHtml, textOf, type Doc, type El
 import { Findings, type Finding } from "./findings.ts";
 import { KIND_BY_ID } from "./kinds.ts";
 import { CREDITS_FILE, parseCredits } from "./images.ts";
+import type { FormTarget } from "./markup.ts";
 import { exampleEndpoint, nobodysEmail, scriptUrl } from "./spec.ts";
 import { unfinished } from "./unfinished.ts";
 
@@ -72,7 +73,20 @@ export function resolveLocal(page: string, link: string): { file: string; hash: 
   const clean = (p ?? "").split("?")[0]!;
   const base = clean === "" ? page : clean.startsWith("/") ? clean.slice(1) : path.posix.join(path.posix.dirname(page), clean);
   const file = path.posix.normalize(base);
-  return { file: file === "." || file === "" ? "index.html" : file.endsWith("/") ? `${file}index.html` : file, hash };
+  return { file: file === "." || file === "" ? "index.html" : file.endsWith("/") ? path.posix.join(file, "index.html") : file, hash };
+}
+
+type Holds = { has(file: string): boolean };
+/** The file an address on the site opens, also by its short form ("/about"). */
+const opens = (file: string, files: Holds): string | undefined => [file, `${file}.html`, path.posix.join(file, "index.html")].find((f) => files.has(f));
+/**
+ * Whether something on the site itself takes what a form sends to one of its own addresses (E-1979): a page takes what a form puts
+ * into its address, and a host such as Netlify, named in the markup, takes a message. No program does, on a static site. Undefined
+ * for an address that is not on the site. The build and the check both ask here.
+ */
+export function siteTakes(page: string, form: FormTarget, files: Holds): boolean | undefined {
+  const r = !form.to || form.to === "#" || /^[a-z][a-z\d+.-]*:/i.test(form.to) ? undefined : resolveLocal(page, form.to);
+  return r && (form.hosted || (!form.post && opens(r.file, files) !== undefined));
 }
 
 const nameOf = (el: El): string => {
@@ -138,6 +152,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   const docs = new Map<string, Doc>();
   // An app (assets/app.js, the hash router) shows its views by #/name and handles its forms with JavaScript, which site_check's flows test.
   const isApp = site.files.has("assets/app.js");
+  /** The site's own script may answer a form before the browser opens its address. */
+  const ownSubmit = site.pages.length > 0 && [...site.files.keys()].some((f) => /\.m?js$/i.test(f) && /submit/i.test(read(f) ?? ""));
   const info: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }> = [];
   /** Pages that hold a form a visitor fills in (a search box is not one): a flow must exercise it (E-883). */
   const formPages = new Set<string>();
@@ -223,8 +239,6 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const bad = ["href", "src", "action", "formaction", "xlink:href", "poster", "data"].find((k) => el.attrs[k] !== undefined && scriptUrl(el.attrs[k]!));
       if (bad) here({ id: "link-javascript", severity: "major", category: "security", message: `A javascript: address in ${el.tag} ${bad} (blocked by a strict content security policy).`, where: describe(el), fix: "Use a real address, or code in a script file." });
     }
-    /** The file an address on the site opens, also by its short form ("/about"). */
-    const onSite = (file: string): string | undefined => [file, `${file}.html`, path.posix.join(file, "index.html")].find((f) => site.files.has(f));
     // --- links
     const seenLinks = new Set<string>();
     for (const a of byTag(doc, "a")) {
@@ -241,7 +255,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const r = resolveLocal(page, h);
       if (!r || seenLinks.has(h)) continue;
       seenLinks.add(h);
-      const target = onSite(r.file);
+      const target = opens(r.file, site.files);
       if (!target) { here({ id: "link-broken", severity: "blocker", category: "functional", message: `The link ${h} goes to a page that does not exist.`, where, fix: "Create that page or correct the link." }); continue; }
       if (r.hash && isApp && r.hash.startsWith("/")) {
         const view = r.hash.slice(1).split("?")[0];
@@ -275,10 +289,10 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const mail = /^mailto:([^?]*)/i.exec(action ?? "")?.[1], posts = /^https?:/i.test(action ?? "");
       let marked = false;
       for (let e: El | null = f; e; e = e.parent) if (e.attrs["data-impex-sample"] !== undefined) marked = true;
-      // An address on the site itself (E-1979): there is no program behind it, and a page takes nothing that is posted to it. A model
-      // wrote /api/wholesale into its form. Only a host that takes forms by itself (Netlify) says so in the markup.
-      const on = !isApp && action && action !== "#" && !/^[a-z][a-z\d+.-]*:/i.test(action) && f.attrs["data-netlify"] === undefined && f.attrs.netlify === undefined ? resolveLocal(page, action) : undefined;
-      if (on && (f.attrs.method?.toLowerCase() === "post" || !onSite(on.file))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, an address on this site itself, where no program takes a message: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
+      // An address on the site itself: a model wrote /api/wholesale into its form (E-1979).
+      const lost = !isApp && siteTakes(page, { to: (action ?? "").trim(), post: f.attrs.method?.trim().toLowerCase() === "post", hosted: f.attrs["data-netlify"] !== undefined || f.attrs.netlify !== undefined }, site.files) === false;
+      if (lost && isSearch) here({ id: "search-no-page", severity: ownSubmit ? "minor" : "major", category: "functional", message: `A search box opens ${action!.trim().slice(0, 120)}, a page this site does not have: ${ownSubmit ? "unless the site's own script answers first (this check does not try it), " : ""}whoever presses Enter sees an error page.`, where: describe(f), fix: `Let it open the page with what is searched, for example action="${site.pages.find((p) => p !== "index.html" && !/^(?:404|credits)\.html?$/i.test(p)) ?? "index.html"}", and show only what fits in assets/main.js; or take the search box out.` });
+      else if (lost) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, an address on this site itself, where no program takes a message: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
       if (!marked && (mail !== undefined ? nobodysEmail(mail) : posts && exampleEndpoint(action!))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, which looks made up: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
       else if (posts) here({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `A form sends to ${action!.slice(0, 120)}. This check stops the message before it leaves this computer, so nobody has seen one arrive.`, where: describe(f), fix: "Once the site is published, send one real message and look where it arrives." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });

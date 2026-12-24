@@ -938,7 +938,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
   // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
-  const judged = (answer?: string) => taskEvidence(record.steps, answer, replanned, earlier);
+  const judged = (answer?: string) => taskEvidence(record.steps, answer, replanned, earlier, userText);
   const uiTail = () => (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
   const ownNote = () => evidenceNote(judged()) + uiTail();
   // ADR-0285 on the other ways out (a limit, a failed verification call): an answer that passes the claim checks still goes

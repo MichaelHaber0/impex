@@ -229,6 +229,33 @@ test("E-1979: a form that sends to an address on the site itself reaches nobody:
   assert.doesNotMatch(loose.text, /Not from the owner:[^\n]*\/api\/wholesale/);
 });
 
+test("E-1979 review: the build and the check judge a form of the site's own markup alike: a filter, a form its host takes, a search box, a page that is posted to", async () => {
+  const k = kit(), field = '<label for="e">Your email</label><input id="e" name="email" type="email"><button type="submit">Go</button>', box = '<label for="s">Find</label><input id="s" type="search" name="q"><button type="submit">Go</button>';
+  const look = async (dir: string, form: string, script = "") => {
+    const spec = wholesale(owner);
+    spec.pages[1]!.sections = [{ type: "html", title: "Ask", html: form } as never];
+    const out = await k.call("site_build", { spec, dir }), root = path.join(k.ws(out.text).filesDir, dir);
+    if (script) fs.writeFileSync(path.join(root, "assets/main.js"), script);
+    const f = new Findings();
+    checkStatic(scanSite(root), f, {});
+    return { build: /^Form not connected: [^.]*\.html/m.exec(out.text)?.[0] ?? "", check: f.list.filter((x) => /^(?:form|search|link)-/.test(x.id)).map((x) => `${x.severity} ${x.id}`).join(", "), said: f.list.map((x) => `${x.message} ${x.fix}`).join("\n") };
+  };
+  let n = 0;
+  for (const [form, build, check] of [
+    [`<form action="./" method="get">${field}</form>`, "", ""], [`<form action="./?x=1">${field}</form>`, "", ""], [`<form action="wholesale" method="get">${field}</form>`, "", ""], [`<form action="/wholesale.html#ask">${field}</form>`, "", ""],
+    [`<form method="post" data-netlify="true" action="/thanks">${field}</form>`, "", ""], [`<form method="post" netlify action="/thanks">${field}</form>`, "", ""],
+    [`<form method="post" action="wholesale.html">${field}</form>`, "Form not connected: wholesale.html", "major form-made-up-address"], [`<form method="POST" action="./">${field}</form>`, "Form not connected: wholesale.html", "major form-made-up-address"],
+    [`<form action="/api/ask">${field}</form>`, "Form not connected: wholesale.html", "major form-made-up-address"], [`<form role="search" action="wholesale.html">${box}</form>`, "", ""],
+    [`<p><a href="./">Back to the start</a></p>`, "", ""],
+  ] as const) { const got = await look(`site${n++}`, form); assert.deepEqual([got.build, got.check], [build, check], `${form}\n${got.said}`); }
+  // A search box takes no message. Where it opens nothing it is told so; where the site's own script may answer, that is only noted.
+  const dead = await look("dead", `<form role="search" action="/search">${box}</form>`);
+  assert.deepEqual([dead.build, dead.check], ["", "major search-no-page"], dead.said);
+  assert.match(dead.said, /search box opens \/search, a page this site does not have[^\n]*action="[a-z.-]+\.html"/);
+  assert.doesNotMatch(dead.said, /takes a message/);
+  assert.equal((await look("live", `<form role="search" action="/search">${box}</form>`, 'document.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); });')).check, "minor search-no-page");
+});
+
 test("E-1413: a form service from the description passes the browser check; one the site's own _headers file blocks fails with the way out", { skip: chrome ? false : "no browser here", timeout: 120_000 }, async () => {
   const k = kit(), out = await k.call("site_build", { spec: wholesale({ formEndpoint: "https://formspree.io/f/mqkvyzzo" }) });
   const only = { pages: ["wholesale.html"], viewports: ["desktop"] };

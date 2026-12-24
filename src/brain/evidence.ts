@@ -4,6 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
+import { askedFor, buildHolds, claimed, pageChange } from "./page-change.ts";
 import { CHANGES_CODE, COMMAND_TOOLS, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
@@ -70,6 +71,11 @@ const CLASS_WORDS: Record<ErrorClass, string> = {
 /** First line of a tool's error, without the runtime's prefix and advice. Third-party text is described, not quoted. */
 function reason(s: StepRecord): string {
   if (s.untrusted && !s.denied) return CLASS_WORDS[s.errorClass ?? "permanent"];
+  if (refusedByHand(s)) { // for its reader: what was to change, not how a model should do it
+    const i = inputOf(s), short = (v: unknown): string => { const t = String(v ?? "").replace(/<[^<>]*>/g, " ").replace(/\s+/g, " ").trim(); return t.length > 60 ? `${t.slice(0, 59)}…` : t; };
+    const was = short(i.find), now = short(i.replace);
+    return `${was ? `"${was}" in ` : ""}${String(i.path)} was not ${!was || !now ? was ? "taken out" : "changed" : `changed to "${now}"`}`;
+  }
   const line = s.output.split("\n").find((l) => l.trim() && !/^\[/.test(l.trim())) ?? s.output;
   return line.replace(/^Tool \S+ failed(?: \(tried \d+ times\))?:\s*/, "").replace(/^Denied:\s*/, "").trim().slice(0, 180);
 }
@@ -79,16 +85,24 @@ function reason(s: StepRecord): string {
 const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
   s.tool === "run_checks" || s.tool === "self_check" || (s.tool === "workspace_run" && steps.slice(0, i).some((x) => x.ok && CHANGES_CODE.has(x.tool) && changesSource(x)));
 
+/** An edit of a page the site builder wrote: nothing was changed, and the answer said where the change belongs (E-1978). */
+const refusedByHand = (s: StepRecord): boolean => /^workspace_(?:edit|write)$/.test(s.tool) && !s.ok && !s.denied && !s.unknown && /^\S+ was not changed: site_build writes this /.test(s.output);
 /**
- * A page the site builder wrote was to be changed by hand, and nothing was changed (E-1978). That is no work left undone once the site
- * was built again, which is how its pages change; nor where this task built the site and it stands as it passed its full test.
+ * Whether such an edit leaves nothing undone: a later build was given the change; or nobody asked for it and the answer does not say
+ * that it was made, and this task's site stands as it passed its full test. `said`: the owner's request and the answer.
  */
-function byHandSettled(steps: readonly StepRecord[], i: number): boolean {
+function byHandSettled(steps: readonly StepRecord[], i: number, said: { asked?: string | undefined; answer?: string | undefined }): boolean {
   const s = steps[i]!, ws = inputOf(s).workspace;
-  if (!/^workspace_(?:edit|write)$/.test(s.tool) || s.denied || s.unknown || typeof ws !== "string" || !/^\S+ was not changed: site_build writes this /.test(s.output)) return false;
+  if (!refusedByHand(s) || typeof ws !== "string") return false;
+  // Nothing was to change, or a note that says what is not real yet was to go: that one is meant to stay, and is said with the site.
+  if (/^[^\n]*(?: and find and replace are the same: | and the note that says what is not real stays )/.test(s.output)) return true;
   const file = `${ws}/${norm(String(inputOf(s).path ?? "")).replace(/^(?:\.\/)?w-[a-z0-9]{12}\//, "")}`, its = (x: StepRecord): boolean => file.startsWith(`${siteKey(x)}/`);
-  const built = steps.findLastIndex((x) => x.tool === "site_build" && x.ok && its(x)), proved = steps.findLastIndex((x) => siteProved(x) && its(x));
-  return built > i || (built >= 0 && proved >= 0 && !steps.slice(proved + 1).some((x) => changesSite(x, ws, siteDirOf(steps[proved]!))));
+  const builds = steps.filter((x) => x.tool === "site_build" && x.ok && its(x)), change = pageChange(s);
+  const earlier = steps.slice(0, i).findLast((x) => builds.includes(x) && inputOf(x).spec !== undefined);
+  if (steps.slice(i + 1).some((x) => builds.includes(x) && buildHolds(x, change, earlier))) return true;
+  const proved = steps.findLastIndex((x) => siteProved(x) && its(x));
+  return builds.length > 0 && proved >= 0 && !steps.slice(proved + 1).some((x) => changesSite(x, ws, siteDirOf(steps[proved]!)))
+    && !askedFor(said.asked ?? "", change) && !claimed(said.answer ?? "", change, builds);
 }
 
 /**
@@ -99,7 +113,7 @@ function byHandSettled(steps: readonly StepRecord[], i: number): boolean {
  * email_draft without `to` by the draft with `to`, a file name without an extension by the file under a proper one
  * (E-96). A read never settles an action; a refusal by the governor or Michael is never `rejected`.
  */
-export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
+export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false, said: { asked?: string | undefined; answer?: string | undefined } = {}): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
     if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
@@ -119,7 +133,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
       && steps.some((x) => x.tool === "site_build" && x.ok && siteDirOf(x) === siteDirOf(s)) && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s))) return;
-    if (byHandSettled(steps, i)) return;
+    if (byHandSettled(steps, i, said)) return;
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
@@ -441,8 +455,8 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
 }
 
 /** The runtime's account of the task's steps; with the answer, also whether it claims checks passed against the record. */
-export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean, earlier: readonly StepRecord[] = []): Evidence {
-  const unsettled = unsettledActions(steps, replanned);
+export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean, earlier: readonly StepRecord[] = [], asked?: string): Evidence {
+  const unsettled = unsettledActions(steps, replanned, { asked, answer });
   const gate = codeGate(steps);
   // NARROWED first: the reason names the runs, and a filter may itself contain "failed" (review of PR 93).
   const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"

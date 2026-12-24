@@ -3,7 +3,7 @@
 // spec is checked before anything is written: placeholder text, unknown links, bad addresses and pictures without alt
 // text come back as plain errors the model fixes, so they never reach a page.
 import { z } from "zod";
-import { attributesIn, formTargets } from "./markup.ts";
+import { attributesIn, formTargets, type FormTarget } from "./markup.ts";
 import { ownersWords } from "./owner-words.ts";
 import { unfinished } from "./unfinished.ts";
 
@@ -234,9 +234,9 @@ export function exampleEndpoint(address: string): boolean {
 
 export const hasForm = (s: Section): boolean => s.type === "contact" && s.form !== false;
 /** Where the forms in a page's or view's own markup send to. */
-export const markupTargets = (spec: Spec): Array<{ file: string; to: string }> => (spec.kind === "app" ? spec.views.flatMap((v) => formTargets(v.html).map((to) => ({ file: "index.html", to }))) : spec.pages.flatMap((p) => p.sections.flatMap((s) => (s.type === "html" ? formTargets(s.html).map((to) => ({ file: pageFile(p.slug), to })) : []))));
-/** An address that reaches nobody: none, a made-up one (E-1413), or one on the site itself that is no page of it (E-1979). */
-export const reachesNobody = (to: string): boolean => to === "" || (/^mailto:/i.test(to) ? nobodysEmail(mailOf(to)) : /^https?:/i.test(to) ? exampleEndpoint(to) : !/^(?:[a-z][a-z\d+.-]*:|\/\/|#)|\.html?(?:[?#]|$)/i.test(to));
+export const markupTargets = (spec: Spec): Array<FormTarget & { file: string }> => (spec.kind === "app" ? spec.views.flatMap((v) => formTargets(v.html).map((t) => ({ file: "index.html", ...t }))) : spec.pages.flatMap((p) => p.sections.flatMap((s) => (s.type === "html" ? formTargets(s.html).map((t) => ({ file: pageFile(p.slug), ...t })) : []))));
+/** An address that reaches nobody: none, or a made-up one (E-1413). One on the site itself is judged with its pages (`siteTakes`). */
+export const reachesNobody = (to: string): boolean => to === "" || (/^mailto:/i.test(to) ? nobodysEmail(mailOf(to)) : /^https?:/i.test(to) && exampleEndpoint(to));
 export const mailOf = (to: string): string => /^mailto:([^?]*)/i.exec(to)?.[1] ?? "";
 /** A form with no address, or only an example one: built and marked as an example, it reaches nobody. */
 export const unconnected = (spec: Spec, s: Section): boolean => hasForm(s) && !spec.contact?.formEndpoint && (!spec.contact?.email || spec.contact.source === "sample");

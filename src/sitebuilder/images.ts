@@ -155,9 +155,9 @@ export function classifyLicence(meta: { License?: string | undefined; LicenseSho
   return { refused: `unknown licence "${short || code}"` };
 }
 
-/** Plain text from a Commons metadata value (HTML), bounded. */
+/** Plain text from some HTML (a Commons metadata value, a page's text), bounded. */
 export function plainText(html: string | undefined, max = 200): string {
-  const t = (html ?? "").replace(/<[^>]*>/g, " ").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+  const t = (html ?? "").replace(/<[^<>]*>/g, " ").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
     if (e[0] === "#") { const n = e[1]!.toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) && n > 31 && n < 0x110000 ? String.fromCodePoint(n) : " "; }
     return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " } as Record<string, string>)[e.toLowerCase()] ?? " ";
   }).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();

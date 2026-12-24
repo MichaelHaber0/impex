@@ -86,6 +86,7 @@ test("E-1971, live 2026-12-24: a home page never has \"Home\" as its headline", 
   assert.equal(h1({ sections: [{ type: "hero", title: "Good morning", text: "x" }] }, { tagline }), "Good morning");
   assert.equal(h1({ sections: [{ type: "text", body: "We roast." }] }, { tagline }), "Harbour Lantern Coffee", "a page without a hero");
   assert.equal(h1({ title: "Coffee from the old harbour", ...hero }, { tagline }), "Coffee from the old harbour", "a title that says something is kept");
+  for (const title of ["Home Page", "Main page", "Start Page", "Our Home Page"]) assert.equal(h1({ title, ...hero }, { tagline }), tagline, `"${title}" is a word for the menu too`);
 });
 
 test("every mood, with any brand colour and scheme, yields text pairs that meet WCAG AA in light and dark", () => {

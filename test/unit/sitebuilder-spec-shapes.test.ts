@@ -194,3 +194,48 @@ test("E-1403: a run of blanks takes no time and no room, wherever it stands", ()
   assert.equal(one({ type: "html", html: `<p${gap}class="a">Hi</p>` }).section.html, `<p class="a">Hi</p>`);
   took("markup");
 });
+
+// The third reviewer (2026-12-24), on what the first live runs had added: each of these was built as something else, without a word.
+const FOUR = (hero: Obj) => [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Clean homes", ...hero }] }, ...["Services", "About", "Contact"].map((title) => ({ slug: title.toLowerCase(), title, sections: [{ type: "text", body: "x" }] }))];
+const button = (hero: Obj) => { const r = readSpec({ name: "Casa Lumbre", ...OWN, pages: FOUR(hero) }, NAMED); assert.ok(r.spec?.kind === "site", JSON.stringify(r.problems)); return { got: ((r.spec.pages[0]!.sections[0] as Obj).actions ?? []) as Obj[], notes: r.notes.join("\n") }; };
+
+test("E-1972 review: a title that stood alone takes the mark of an example with it", () => {
+  const review = { type: "testimonials", items: [{ quote: "The best flat white in town.", name: "Anna Keller" }] }, title = { type: "text", title: "What our guests say", sample: true };
+  assert.equal(read([{ type: "hero", title: "Hi" }, title, review]).sections[1]!.sample, true);
+  assert.equal(read([{ type: "hero", title: "Hi" }, { ...title, sample: undefined }, { ...review, sample: true }]).sections[1]!.sample, true);
+  assert.equal(read([{ type: "hero", title: "Hi" }, { ...title, sample: undefined }, review]).sections[1]!.sample, undefined);
+});
+
+test("E-1977 review: the header holds one button, and the others are named", () => {
+  const two = read([{ type: "text", body: "Hi." }], { headerActions: [{ label: "Book a table", href: "https://tables.test/book" }, { label: "Order online", href: "https://tables.test/order" }] });
+  assert.equal((two.spec as Obj).headerAction.label, "Book a table");
+  assert.match(two.notes, /Not used:[^\n]*headerActions? "Order online"[^\n]*one button/);
+});
+
+test("E-1978 review: a button without an address goes to the page it names, never to the home page for the word \"home\", and is said", () => {
+  for (const cta of ["Book a home visit", "Get a quote for your home", "Ask about our prices"]) { const r = button({ cta }); assert.deepEqual(r.got, [], cta); assert.match(r.notes, new RegExp(`Not used:[^\\n]*"${cta}"`)); }
+  for (const [cta, href] of [["Home", "index.html"], ["Back to home", "index.html"], ["Home page", "index.html"], ["About us", "about.html"], ["Learn more about us", "about.html"], ["About our team", "about.html"], ["See what services we offer", "services.html"], ["Contact Casa Lumbre", "contact.html"]] as const) assert.deepEqual(button({ cta }).got, [{ label: cta, href }], cta);
+  assert.match(button({ cta: "See what services we offer" }).notes, /"See what services we offer" goes to services\.html/);
+  assert.equal(button({ cta: { label: "Our services", href: "services.html" } }).notes, "", "an address that was given is no guess");
+  // The words and the address of one button, written as two fields.
+  for (const pair of [{ button: "Start now", link: "contact.html" }, { button: "Start now", url: "/contact" }, { cta: "Start now", ctaLink: "contact" }, { button: "Start now", buttonUrl: "contact.html" }, { button: "Start now", href: "./contact.html" }]) assert.deepEqual(button(pair), { got: [{ label: "Start now", href: "contact.html" }], notes: "" }, JSON.stringify(pair));
+});
+
+test("E-1973 review: a list written by name is a list, also where one entry is called Label, Quote or Name", () => {
+  const items = (type: string, map: Obj) => one({ type, title: "Ours", items: map }).section.items;
+  assert.deepEqual(items("list", { Label: "£0.20", Poster: "£4", Flyer: "£0.10" }).map((i: Obj) => i.name), ["Label", "Poster", "Flyer"]);
+  assert.deepEqual(items("features", { Quote: "Free within 24 hours", Repair: "While you wait", Pickup: "Every Friday" }), [{ title: "Quote", text: "Free within 24 hours" }, { title: "Repair", text: "While you wait" }, { title: "Pickup", text: "Every Friday" }]);
+  assert.deepEqual(items("faq", { Name: "Casa Lumbre means house of embers.", "Do you ship?": "Yes." }), [{ q: "Name", a: "Casa Lumbre means house of embers." }, { q: "Do you ship?", a: "Yes." }]);
+  assert.deepEqual(items("list", { Title: "£3", Heading: "£5" }).map((i: Obj) => i.name), ["Title", "Heading"], "two such words are two entries");
+  // One entry stays one, in small letters or with capitals.
+  assert.deepEqual(items("list", { name: "House blend", price: "£9", roast: "Dark" }), [{ name: "House blend", price: "£9", text: "Roast: Dark." }]);
+  assert.deepEqual(items("list", { Name: "House blend", Description: "Cocoa and nut.", Price: "£9" }), [{ name: "House blend", text: "Cocoa and nut.", price: "£9" }]);
+  assert.deepEqual(items("testimonials", { quote: "Warm rooms.", author: "Ana" }), [{ quote: "Warm rooms.", name: "Ana" }]);
+});
+
+test("E-1971 review: an app's views without a name get one that no other view has", () => {
+  const app = readSpec({ name: "Pantry List", kind: "app", views: [{ slug: "", title: "Items", html: "<p>a</p>" }, { html: "<p>b</p>" }, { slug: "view-2", title: "Totals", html: "<p>c</p>" }] }, "An app");
+  assert.ok(app.spec?.kind === "app", JSON.stringify(app.problems));
+  assert.equal(new Set(app.spec.views.map((v) => v.slug)).size, 3);
+  assert.equal(app.spec.views[2]!.slug, "view-2", "the view that has the name keeps it");
+});

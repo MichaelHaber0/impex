@@ -77,17 +77,19 @@ export function attributesIn(html: string): Array<Pick<Attr, "name" | "value">> 
   return out;
 }
 
+/** `post`: sent as a message, not as part of the address it opens. `hosted`: the markup says that its host takes the form by itself (Netlify). */
+export interface FormTarget { to: string; post: boolean; hosted: boolean }
 /** Where the forms in the markup send what is typed into them; "" for nowhere. A search box or a dialog's button sends nothing. */
-export function formTargets(html: string): string[] {
-  const out: string[] = [], plain = (v: string | undefined) => (v ?? "").replace(/&amp;/gi, "&").trim();
-  let form: { to: string; typed: number; search: number } | undefined;
-  const done = () => { if (form && !(form.typed === 1 && form.search === 1)) out.push(form.to); form = undefined; };
+export function formTargets(html: string): FormTarget[] {
+  const out: FormTarget[] = [], plain = (v: string | undefined) => (v ?? "").replace(/&amp;/gi, "&").trim();
+  let form: FormTarget & { typed: number; search: number } | undefined;
+  const done = () => { if (form && !(form.typed === 1 && form.search === 1)) out.push({ to: form.to, post: form.post, hosted: form.hosted }); form = undefined; };
   for (const t of tagsIn(html)) {
     const get = (name: string) => t.attrs.find((a) => a.name === name)?.value, type = plain(get("type")).toLowerCase();
-    if (t.name === "form") { done(); const to = plain(get("action")); if (!/^search$/i.test(plain(get("role"))) && !/^dialog$/i.test(plain(get("method")))) form = { to: to === "#" ? "" : to, typed: 0, search: 0 }; }
+    if (t.name === "form") { done(); const to = plain(get("action")); if (!/^search$/i.test(plain(get("role"))) && !/^dialog$/i.test(plain(get("method")))) form = { to: to === "#" ? "" : to, post: /^post$/i.test(plain(get("method"))), hosted: t.attrs.some((a) => a.name === "data-netlify" || a.name === "netlify"), typed: 0, search: 0 }; }
     if (form && (t.name === "textarea" || t.name === "select" || (t.name === "input" && !/^(?:hidden|submit|button|reset|image)$/.test(type)))) { form.typed++; if (type === "search") form.search++; }
     const other = plain(get("formaction"));
-    if (other) out.push(other);
+    if (other) out.push({ to: other, post: /^post$/i.test(plain(get("formmethod"))) || form?.post === true, hosted: form?.hosted === true });
   }
   done();
   return out;

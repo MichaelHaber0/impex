@@ -474,3 +474,43 @@ test("E-1978: a page that was not to be changed by hand is no work left undone o
   assert.equal(unsettledActions([build(), check(), step({ tool: "workspace_edit", input: { workspace: W, path: "site/assets/custom.css" }, risk: "reversible" }), by()]).length, 1, "changed since its test");
   assert.equal(unsettledActions([build(), check(), { ...by(), output: "The text to replace was not found in site/assets/main.js." }]).length, 1, "only this refusal");
 });
+
+test("E-1978 review: a change that was asked for, or that the answer says was made, stays open until a build holds it", () => {
+  const W = "w-aaaaaaaaaaaa", spec = { name: "Harbour Lantern Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh coffee", text: "Open 8 to 4. Five coffees from $5." }, { type: "text", title: "Story", body: "Two people." }] }] };
+  const build = (input: object) => step({ tool: "site_build", input: { workspace: W, dir: "site", ...input }, risk: "reversible" }), first = build({ spec });
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: "Result: PASS (0 blocker, 0 major, 1 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768", risk: "read_only" });
+  const refused = (input: object, more = "") => step({ tool: "content" in input ? "workspace_write" : "workspace_edit", input: { workspace: W, path: "site/index.html", ...input }, ok: false, output: `site/index.html was not changed: site_build writes this page, and ${more || "its next build writes it anew without what is changed by hand."}`, risk: "reversible" });
+  const open = (steps: StepRecord[], asked = "Build a site for a small coffee roaster.", answer = "The site is ready.") => taskEvidence(steps, answer, undefined, [], asked).unsettled.map((u) => u.detail);
+  const hours = refused({ find: "Open 8 to 4.", replace: "Open 8 to 5." }), wish = "Change the hours to 8 to 5.", claim = "The site is ready and the hours now say 8 to 5.";
+  // Nothing was built after it.
+  assert.deepEqual(open([first, check, hours], wish), ['"Open 8 to 4." in site/index.html was not changed to "Open 8 to 5."']);
+  assert.equal(open([first, check, hours], "We close at 5 now, not 4.").length, 1);
+  assert.equal(open([first, check, hours], undefined, claim).length, 1, "the answer says that it was made");
+  assert.deepEqual(open([first, check, hours]), [], "nobody asked for it, and the site stands as it passed its test");
+  // Another place was built: that build holds nothing of it.
+  const elsewhere = build({ fix: [{ at: "pages.0.sections.1.body", value: "Three people." }] });
+  assert.equal(open([first, hours, elsewhere, check], wish).length, 1);
+  assert.equal(open([first, hours, elsewhere, check], undefined, claim).length, 1);
+  assert.equal(open([first, hours, build({ spec }), check], wish).length, 1, "the same description once more, whose $5 is another five");
+  assert.deepEqual(open([first, hours, elsewhere, check]), []);
+  assert.equal(open([first, hours, elsewhere]).length, 1, "and not tested since");
+  // It was made where it belongs, with a correction or in a new description.
+  for (const made of [{ fix: [{ at: "pages.0.sections.0.text", old: "Open 8 to 4.", value: "Open 8-5." }] }, { spec: JSON.parse(JSON.stringify(spec).replace("8 to 4", "8 to 5")) as object }, { spec: JSON.stringify(spec).replace("8 to 4", "8 to 5") }]) assert.deepEqual(open([first, hours, build(made), check], wish, claim), [], JSON.stringify(made));
+  // Words, a whole page, and something taken out.
+  const name = refused({ find: "Fresh coffee", replace: "Coffee from the old harbour" });
+  assert.equal(open([first, name, elsewhere, check], "Call it coffee from the old harbour.").length, 1);
+  assert.deepEqual(open([first, name, build({ fix: [{ at: "pages.0.sections.0.title", value: "Coffee from the Old Harbour" }] }), check], "Call it coffee from the old harbour."), []);
+  // A word the site has in another place: the same description once more does not make the change, a new one that has it once more does.
+  const harbour = refused({ find: "Fresh coffee", replace: "Fresh harbour coffee" });
+  assert.equal(open([first, harbour, build({ spec }), check], "Call it fresh harbour coffee.").length, 1);
+  assert.deepEqual(open([first, harbour, build({ spec: JSON.parse(JSON.stringify(spec).replace("Fresh coffee", "Fresh harbour coffee")) as object }), check], "Call it fresh harbour coffee."), []);
+  assert.equal(open([first, check, refused({ content: "<html><body><main><h1>Fresh coffee</h1><p>Open 8 to 5. Five coffees.</p></main></body></html>" })], wish).length, 1);
+  const without = refused({ find: "<section><h2>Story</h2><p>Two people.</p></section>", replace: "" });
+  assert.equal(open([first, check, without], "Take the story out.").length, 1);
+  assert.equal(open([first, without, elsewhere, check], "Please remove the story section.").length, 1);
+  assert.deepEqual(open([first, without, build({ fix: [{ at: "pages.0.sections.1", remove: true }] }), check], "Take the story out."), []);
+  assert.deepEqual(open([first, check, without]), []);
+  // Nothing was to change, and a note that has to stay: neither is work left undone.
+  assert.deepEqual(open([first, check, refused({ find: "Open 8 to 4.", replace: "Open 8 to 4." }, "find and replace are the same: there is nothing to change.")], "Open 8 to 4."), []);
+  assert.deepEqual(open([first, check, refused({ find: "<strong>Sample content.</strong>", replace: "" }, "the note that says what is not real stays until the owner has given the real information")], undefined, "The sample content has to be replaced or removed."), []);
+});

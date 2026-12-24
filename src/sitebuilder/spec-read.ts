@@ -138,24 +138,27 @@ function button(x: unknown): unknown {
   return o;
 }
 const BUTTONS = /^(?:primary|secondary|second|main|header|hero)?(?:actions?|buttons?|btns?|ctas?|links?)$/;
+const LINK_NAMES = ["url", "href", "link", "to", "target"];
 /** Takes a section's buttons out of it, whatever they are called ("cta", "buttons", "ctaText" with "ctaLink"), in the order written. */
 function buttons(o: Obj): unknown[] {
-  const out: unknown[] = [];
-  for (const k of Object.keys(o)) {
-    const pair = /^(.*(?:cta|button|btn|action))(?:text|label|title)$/.exec(flat(k))?.[1];
-    if (pair !== undefined && says(o[k])) {
-      const link = Object.keys(o).find((x) => says(o[x]) && ["url", "href", "link", "to", "target"].some((e) => flat(x) === pair + e));
-      out.push(link !== undefined ? { label: o[k], href: o[link] } : { label: o[k] });
-      delete o[k];
-      if (link !== undefined) delete o[link];
-      continue;
-    }
-    if (o[k] === undefined || !BUTTONS.test(flat(k))) continue;
+  const out: unknown[] = [], keys = Object.keys(o), address = new Map<string, string>(), taken = new Set<string>();
+  // One button's words and address in two fields: { cta: "Start now", ctaLink: "/contact" }, { button: "Start now", link: "contact.html" }. "Read more" is no address but a button of its own.
+  for (const k of keys) {
+    const words = says(o[k]) && !/^(?:[a-z][a-z\d+.-]*:|[#/.])|\.html?$/i.test((o[k] as string).trim()) ? /^(.*(?:cta|button|btn|action))(text|label|title)?$/.exec(flat(k)) : null;
+    if (!words) continue;
+    const link = keys.find((x) => says(o[x]) && LINK_NAMES.some((e) => flat(x) === words[1]! + e)) ?? keys.find((x) => !taken.has(x) && says(o[x]) && LINK_NAMES.includes(flat(x)) && !/\s/.test((o[x] as string).trim()));
+    if (link !== undefined) taken.add(link);
+    if (link !== undefined || words[2]) address.set(k, link ?? "");
+  }
+  for (const k of keys) {
+    if (address.has(k)) { const link = address.get(k)!; out.push(link ? { label: o[k], href: o[link] } : { label: o[k] }); delete o[k]; continue; }
+    if (o[k] === undefined || taken.has(k) || !BUTTONS.test(flat(k))) continue;
     const got = Array.isArray(o[k]) ? o[k] as unknown[] : [o[k]];
     if (got.length && !got.every((b) => isObj(b) || says(b))) continue;
     out.push(...got.map(button));
     delete o[k];
   }
+  for (const k of taken) delete o[k];
   return out;
 }
 
@@ -224,6 +227,14 @@ function sizes(o: Obj): void {
 const REMARKS = /^(?:origin|region|weight|size|year|date|duration|time|when|where|location|allergens?|ingredients?|category|tags?|badge|level|author|colou?rs?|material|process|roast|status|unit|cost|amount|includes?)$/;
 
 /** The list a section of that type is made of. */
+/** The fields that say what one entry of a list is. */
+const NAMING: Record<string, string> = { faq: "q question", stats: "label value number", testimonials: "quote review text name author", pricing: "name title plan tier" };
+const ENTRY_FIELD = new Set(list(`q question quote review text name author title plan tier label value number heading headline price cost amount period image icon emoji url href link a answer role company person customer job position bio features items includes size sizes options variants cta button action currency ${ITEM_TEXTS} ${PICTURES}`));
+/** One entry given where a list belongs ({ name: "House blend", price: 9 }), not a list by name ({ Label: "£0.20", Poster: "£4" }): its fields are written as fields, or it has no others than fields. */
+function oneEntry(type: string, map: Obj): boolean {
+  const keys = Object.keys(map), naming = list(NAMING[type] ?? "name title heading headline"), names = keys.filter((k) => naming.includes(flat(k)) && (says(map[k]) || typeof map[k] === "number"));
+  return names.some((k) => /^[a-z]/.test(k)) || (names.length === 1 && keys.every((k) => ENTRY_FIELD.has(flat(k))));
+}
 const LISTS: Record<string, string> = { features: "items", steps: "items", stats: "items", testimonials: "items", faq: "items", team: "items", list: "items", pricing: "plans", gallery: "images", info: "groups" };
 
 function item(type: string, x: unknown): unknown {
@@ -452,7 +463,7 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
   if (main) {
     // { "House Blend": { price: 18 } } and { "Do you ship?": "Yes." } are lists by name.
     const map = o[main];
-    if (type !== "info" && type !== "gallery" && isObj(map)) o[main] = keyOf(map, ["name", "title", "heading", "q", "question", "quote", "label"], says) !== undefined ? [map] : Object.entries(map).map(([name, v]) => (isObj(v) ? { name, ...v } : type === "stats" ? { label: name, value: v } : type === "pricing" ? { name, price: v } : type === "testimonials" ? { name, quote: v } : { name, text: v }));
+    if (type !== "info" && type !== "gallery" && isObj(map)) o[main] = oneEntry(type, map) ? [map] : Object.entries(map).map(([name, v]) => (isObj(v) ? { name, ...v } : type === "stats" ? { label: name, value: v } : type === "pricing" ? { name, price: v } : type === "testimonials" ? { name, quote: v } : { name, text: v }));
     if (!Array.isArray(o[main])) {
       const lists = Object.keys(o).filter((k) => k !== "actions" && Array.isArray(o[k]) && (o[k] as unknown[]).length > 0);
       const from = lists.length === 1 ? lists[0] : lists.find((k) => /^(?:items|entries|list|cards|rows)$/.test(flat(k)) || TYPES[flat(k)] === type);
@@ -661,10 +672,33 @@ function titlesAlone(sections: unknown[], at: string, found: Found): unknown[] {
   sections.forEach((s, i) => {
     if (!isObj(s) || !bare(s)) { out.push(s); return; }
     const next = sections[i + 1], place = `${at}.sections.${out.length}`;
-    if (isObj(next) && !bare(next) && next.title === undefined && next.type !== "hero" && says(next.type)) { sections[i + 1] = { ...next, title: s.title }; found.changed.push(`${place}: "${short(String(s.title))}" stood alone and is the title of the section after it, so the places after it move up by 1.`); }
+    if (isObj(next) && !bare(next) && next.title === undefined && next.type !== "hero" && says(next.type)) { sections[i + 1] = { ...next, title: s.title, ...(says(s.id) && next.id === undefined ? { id: s.id } : {}), ...(s.sample === true ? { sample: true } : {}) }; found.changed.push(`${place}: "${short(String(s.title))}" stood alone and is the title of the section after it, so the places after it move up by 1.`); }
     else found.left.push(`${place} "${short(String(s.title))}" (a text section with a title and no body)`);
   });
   return out;
+}
+
+function views(given: unknown[], found: Found): unknown[] {
+  const all = given.map((v) => {
+    if (!isObj(v)) return v;
+    const w = { ...v };
+    take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says);
+    w.slug = slugOf(String(w.slug ?? ""));
+    return w;
+  });
+  const taken = new Set(all.flatMap((v) => (isObj(v) && says(v.slug) ? [v.slug] : [])));
+  all.forEach((v, i) => {
+    if (!isObj(v)) return;
+    if (!says(v.slug)) { // a name that no other view has
+      const base = slugOf(String(v.title ?? "")) || (i ? `view-${i + 1}` : "home");
+      let slug = base;
+      for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
+      taken.add(v.slug = slug);
+    }
+    if (!says(v.title)) v.title = titled(String(v.slug));
+    if (says(v.html)) v.html = tidied(v.html, `views.${i}`, found);
+  });
+  return all;
 }
 
 /** A name as people compare it, in any script: "/Über-uns.html" and "Über uns" are the same page. */
@@ -723,14 +757,24 @@ function links(v: unknown, pages: Obj[], names: Map<string, Obj>, here?: Obj): v
 }
 
 const NO_AIM = "(a button takes { label, href }; no page has that name)";
-/** A button that says no address goes to the page it names ("Shop now", "Wholesale enquiries"). One that names none leads nowhere: it is left out and said. */
-function aimed(o: Obj, pages: Obj[], names: Map<string, Obj>, left: string[]): void {
+/** Words that mean the home page. In any others "home" is the visitor's own: "Book a home visit". */
+const HOMEWARD = /^(?:(?:go )?back |go |return )?(?:to )?(?:the |our )?(?:home|start)(?: ?page)?$/;
+/** "About us", "Learn more about our story": the page. "Ask about our prices" is not. */
+const ABOUT = /^(?:(?:(?:learn|read|find out|know|see) )?more )?about (?:us|me|the|our)\b/;
+/**
+ * A button that says no address goes to the page it names ("Shop now", "Wholesale enquiries"), and a guess is said. One that names none
+ * leads nowhere: it is left out and said.
+ */
+function aimed(o: Obj, pages: Obj[], names: Map<string, Obj>, found: Found): void {
+  const left = found.left, guessed: string[] = [];
   const goes = (b: unknown, at: string): boolean => {
     if (!isObj(b) || !says(b.label) || b.href !== undefined) return true;
-    const said = spoken(b.label.replace(/^\W+/, "")), hits = names.has(said) ? [names.get(said)!] : [...new Set([...names].filter(([n]) => n.length > 2 && ` ${said} `.includes(` ${n} `)).map(([, p]) => p))];
-    const to = hits.length === 1 ? hits[0] : undefined;
+    const said = spoken(b.label.replace(/^\W+/, "")), named = names.get(said) ?? (HOMEWARD.test(said) ? pages.find((p) => p.slug === "") : undefined);
+    const hits = new Set([...names].filter(([n, p]) => p.slug !== "" && n.length > 2 && ` ${said} `.includes(` ${n} `) && (n !== "about" || ABOUT.test(said))).map(([, p]) => p));
+    const to = named ?? (hits.size === 1 ? [...hits][0] : undefined);
     if (!to || typeof to.slug !== "string") { left.push(`${at} "${short(b.label)}" ${NO_AIM}`); return false; }
     b.href = pageFile(to.slug);
+    if (!named) guessed.push(`"${short(b.label, 40)}" goes to ${b.href}`);
     if (/^\W*[\w-]+\.html?$|^\//i.test(b.label) && says(to.title)) b.label = to.title; // "shop.html" is no word for a visitor
     return true;
   };
@@ -744,6 +788,7 @@ function aimed(o: Obj, pages: Obj[], names: Map<string, Obj>, left: string[]): v
   const f = o.footer;
   if (isObj(f) && Array.isArray(f.links)) { f.links = f.links.filter((b) => goes(b, "footer.links")); if (!(f.links as unknown[]).length) delete f.links; }
   if (o.headerAction !== undefined && !goes(o.headerAction, "headerAction")) delete o.headerAction;
+  if (guessed.length) found.changed.push(`Buttons without an address go to the page they name: ${[...new Set(guessed)].slice(0, 8).join("; ")}.`);
 }
 
 /** "not playful", "no dark mode", "without serifs": the word behind it is not wanted. */
@@ -849,13 +894,17 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   if (says(o.footer)) o.footer = { text: o.footer };
   else if (isObj(o.footer)) { const f = { ...o.footer }; gather(f, "text", "copyright description note tagline", " "); if (Array.isArray(f.links)) f.links = f.links.map((l) => { const b = button(l); if (isObj(b)) delete b.style; return b; }); o.footer = f; }
   take(o, "headerAction", "headeractions headercta headerbutton navcta navaction", (v) => isObj(v) || says(v) || Array.isArray(v));
-  if (Array.isArray(o.headerAction)) o.headerAction = o.headerAction.find((b) => isObj(b) || says(b)); // the header holds one
+  if (Array.isArray(o.headerAction)) {
+    const [first, ...more] = o.headerAction.filter((b) => isObj(b) || says(b)).map(button) as Obj[];
+    if (more.length) found.left.push(`headerActions ${more.map((b) => `"${short(String(b.label ?? b.href ?? "?"), 30)}"`).join(", ")} (the header holds one button)`);
+    o.headerAction = first;
+  }
   if (o.headerAction !== undefined) o.headerAction = button(o.headerAction);
   if (o.headerAction !== undefined && !isObj(o.headerAction)) { found.left.push(`headerAction ${short(JSON.stringify(o.headerAction), 40)} (it takes { label, href })`); delete o.headerAction; }
   sampled(o);
   const sample = yes(o.sample) ?? false;
   delete o.sample;
-  if (o.kind === "app") { if (Array.isArray(o.views)) o.views = o.views.map((v, i) => { if (!isObj(v)) return v; const w = { ...v }; take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says); w.slug = slugOf(String(w.slug ?? "")) || slugOf(String(w.title ?? "")) || (i ? `view-${i + 1}` : "home"); if (!says(w.title)) w.title = titled(String(w.slug)); if (says(w.html)) w.html = tidied(w.html, `views.${i}`, found); return w; }); return o; }
+  if (o.kind === "app") { if (Array.isArray(o.views)) o.views = views(o.views, found); return o; }
   if (isObj(o.pages)) o.pages = Object.entries(o.pages).map(([slug, p]) => (isObj(p) ? { slug, ...p } : p));
   if (o.pages === undefined && Array.isArray(o.sections)) { o.pages = [{ slug: "", title: "Home", sections: o.sections }]; delete o.sections; }
   if (!Array.isArray(o.pages)) return o;
@@ -863,7 +912,7 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   const pages = (o.pages as unknown[]).filter(isObj);
   if (look) pictures(pages, (src) => look(src, String(o.name ?? "")), found);
   const names = slugs(pages, String(o.name ?? ""), found.changed);
-  aimed(o, pages, names, found.left);
+  aimed(o, pages, names, found);
   for (const p of pages) links(p, pages, names, p);
   links([o.headerAction, o.footer], pages, names);
   if (Object.keys(found.contact).length) { contact(found.contact, found.left); o.contact = found.contact; }

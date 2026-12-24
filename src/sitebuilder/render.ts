@@ -71,7 +71,7 @@ const btn = (a: { label: string; href: string; style?: string | undefined }, i =
 
 /** What a page says at its top when nobody wrote a headline. "Home" is a word for the menu: a home page says what the site is (E-1971). */
 function headline(spec: SiteSpec, page: Page): string {
-  if (page.slug !== "" || /\S\s+\S/.test(page.title.trim())) return page.title;
+  if (page.slug !== "" || (/\S\s+\S/.test(page.title.trim()) && !/^\W*(?:(?:the|our) )?(?:home|main|start|front|landing|index) ?page\W*$/i.test(page.title))) return page.title;
   const first = page.sections[0];
   return spec.tagline && first?.type === "hero" && first.text !== spec.tagline ? spec.tagline : spec.name;
 }
