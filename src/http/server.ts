@@ -775,7 +775,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
         if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
         if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
-        if (!steerable.has(sid)) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
+        if (!steerable.has(sid) || (app.claude.status().state === "on" && who.money(req))) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
         const list = steering.get(sid) ?? [];
         if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
         list.push(text);
@@ -874,6 +874,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (post) {
           const b = await json(claudeAct, 'Body must be JSON: {"action": "enter", "key": "...", "organization": "..."} or {"action": "on" | "off" | "remove"}.');
           if (!b) return;
+          const no = b.action === "off" || b.action === "remove" ? undefined : who.money(req);
+          if (no) return send(res, no.status, { error: no.error });
           if (b.action === "off") app.claude.turnOff();
           else if (b.action === "remove") app.claude.remove();
           else {
@@ -887,7 +889,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!post) return send(res, 405, { error: "Use POST." });
         const m = await json(manage, 'Body must be JSON: {"kind": "...", "action": "...", "id"?: "..."}.');
         if (!m) return;
-        const r = await manageAction(app, m, now);
+        const r = await manageAction(app, m, now, Boolean(who.money(req)));
         return send(res, r.status, r.data);
       }
       // IMPEX's own browser, live (ADR-0063): the current tab as a picture, and Michael's clicks and typing.
@@ -987,7 +989,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const previous = locks.get(sessionId) ?? Promise.resolve();
         const run: Promise<Reply> = previous.catch(() => {}).then(() => {
           const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
-          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, approve: (r) => app.askMichael(r, "you asked by Siri") });
+          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, ...(who.money(req) ? { freeOnly: true } : {}), approve: (r) => app.askMichael(r, "you asked by Siri") });
         });
         locks.set(sessionId, run);
         void run.catch(() => {}).finally(() => {
@@ -1032,6 +1034,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 400, { error: 'Body must be JSON: {"text": "...", "session"?: "..."}.' });
       }
       if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
+      if (who.money(req)) parsed.freeOnly = true;
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;

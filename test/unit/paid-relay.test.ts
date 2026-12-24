@@ -20,6 +20,8 @@ import { processLine } from "../../src/cli/commands.ts";
 import { main } from "../../src/cli/main.ts";
 import { createResumeDesk } from "../../src/cli/resume.ts";
 import { startHttpServer } from "../../src/http/server.ts";
+import { createWho, PROOF } from "../../src/http/who.ts";
+import { LINK_KEY_FILE } from "../../src/bridge.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { KEY, ORG, claudeWire, onlyClaude, type WireReply } from "./claude-wire.ts";
 import { testApp } from "./helpers.ts";
@@ -42,6 +44,7 @@ function stuck(): { free: FakeStep[]; claude: WireReply[]; tools: Tool<any>[] } 
   };
 }
 
+const OWN = "o".repeat(43), LINK = "s".repeat(43); // what his window and his server show
 /** One IMPEX with his key in it. */
 async function impex(o: { free?: FakeStep[]; claude?: WireReply | WireReply[]; tools?: Tool<any>[] } = {}) {
   const wire = claudeWire(o.claude ?? { text: "Claude's answer." });
@@ -53,10 +56,10 @@ async function impex(o: { free?: FakeStep[]; claude?: WireReply | WireReply[]; t
 }
 async function pc(t: TestContext, o: Parameters<typeof impex>[0] = {}) {
   const k = await impex(o);
-  const srv = await startHttpServer(k.app, { port: 0, token: TOKEN });
+  const srv = await startHttpServer(k.app, { port: 0, token: TOKEN, who: createWho({ windowKey: OWN, linkKey: LINK }) });
   t.after(() => srv.close());
   const base = `http://127.0.0.1:${srv.port}`;
-  const post = async (body: object) => (await fetch(`${base}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(body) })).status;
+  const post = async (body: { text: string; via?: string; helper?: string; freeOnly?: boolean }) => (await fetch(`${base}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PROOF]: body.via === "phone" ? `server ${LINK}` : `window ${OWN}` }, body: JSON.stringify(body) })).status;
   return { ...k, base, post };
 }
 const NAMES = "Use Opus 5.6: write a haiku about rain.";
@@ -146,6 +149,7 @@ test("relay: from his phone through the server to the PC, with everything in bet
     process.env.IMPEX_PC_TOKEN = TOKEN;
     try {
       const server = testApp({ gemini: [uses(call("load_tools", { group: "computer" })), uses(call("pc_do", { task })), ...free(3)] }, { IMPEX_AUTONOMY: "full" }, { fetch: ((u: string, i: RequestInit) => fetch(String(u).replace("http://127.0.0.1:17700", k.base), i)) as typeof fetch });
+      fs.writeFileSync(path.join(server.dataDir, LINK_KEY_FILE), LINK); // the PC gave it over ssh
       const r = await server.app.orchestrator.handle(server.app.orchestrator.createSession(), said, h);
       assert.ok(r.steps.some((s) => s.tool === "pc_do" && s.ok), `the job arrived: ${JSON.stringify(r.steps.map((s) => s.output.slice(0, 200)))}`);
     } finally { delete process.env.IMPEX_PC_TOKEN; }

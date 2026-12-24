@@ -62,6 +62,9 @@ command that names a protected file and undid changes to the safety code after s
 - When one of the two was started anew, IMPEX gives its key to the open window (`--key`, `POST /v1/window`) and the window sends
   the same request again. He notices a pause of a second or two, nothing else.
 - `approvals.answer(id, approve, remember, from)` says who answered: "window", "phone" or "address".
+- What can cost money (`who.money`, ADR-0401) asks for the window or the phone at any time, also with the check off: entering the paid
+  Claude key and switching it on. A message, a Siri request, a goal or words sent into a running task from anybody else get free models
+  only. Switching off and removing always work. Behind the server's fence his own computer, over ssh, may set a goal too.
 - The desktop pet shows a key of its own on its pipe, and speaks to IMPEX with the window's.
 
 ## For whoever adds a store or a tool

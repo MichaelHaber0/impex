@@ -21,8 +21,9 @@ export const PROOF_NOTE = "x-impex-window";
 const ONLY_HIS = "Only IMPEX's own window and your phone give orders here. Open IMPEX from its desktop icon, or write from your phone. A browser tab or another program on this computer may look and stop, nothing more.";
 const NOT_YET = "IMPEX and its window are just finding each other again. Try once more in a moment. If this stays, click IMPEX beside the clock with the right mouse button and choose Restart IMPEX.";
 const LINK_NOT_YET = "IMPEX on this computer and IMPEX on the server are just finding each other again. Try once more in a minute.";
-/** Open to everybody with the code: they stop, look or only speak. /v1/halt and /v1/approvals look at the body: stopping and a no are free. */
-const FREE = new Set(["/v1/stop", "/v1/halt", "/v1/approvals", "/v1/window", "/v1/status", "/v1/models/refresh", "/v1/voice/transcribe", "/v1/voice/speak"]);
+const COSTS = "This can cost money, so only IMPEX's own window and your phone may do it. Open IMPEX from its desktop icon, or do it on your phone.";
+/** Open to everybody with the code: they stop, look or only speak. /v1/halt, /v1/approvals and /v1/models/claude look at the body: stopping, a no and switching off are free. */
+const FREE = new Set(["/v1/stop", "/v1/halt", "/v1/approvals", "/v1/models/claude", "/v1/window", "/v1/status", "/v1/models/refresh", "/v1/voice/transcribe", "/v1/voice/speak"]);
 const PROXIED = ["x-forwarded-for", "cf-connecting-ip", "forwarded"];
 const INTRODUCE_EVERY_MS = 3_000;
 
@@ -41,6 +42,8 @@ export interface Who {
   refusal(req: Request, method: string, route: string): Refusal | undefined;
   /** Why this one, which orders, allows or changes something, is not. */
   order(req: Request): Refusal | undefined;
+  /** Why this one may cause no costs. Asks for more than the code at any time, known window or not. Behind the fence no program gets here: that is his own computer, over ssh. */
+  money(req: Request): Refusal | undefined;
   /** Called when a request was refused that did not come from his window: his server may have been changed for an older or a newer one. */
   onRefused(fn: () => void): void;
   /** Gives the key to the window that is open already. false: there is none here. */
@@ -77,6 +80,11 @@ export function createWho(o: { windowKey?: string; given?: boolean; linkKey?: st
       if (kind === "window") return { status: 409, error: NOT_YET };
       for (const fn of listeners) fn();
       return kind === "server" ? { status: 409, error: LINK_NOT_YET } : { status: 403, error: ONLY_HIS };
+    },
+    money(req) {
+      if (who.of(req) !== "address" || fenceOn()) return undefined;
+      const { kind } = proof(req);
+      return kind === "window" ? { status: 409, error: NOT_YET } : kind === "server" ? { status: 409, error: LINK_NOT_YET } : { status: 403, error: COSTS };
     },
     onRefused: (fn) => void listeners.push(fn),
     introduce() {
