@@ -168,6 +168,7 @@ try {
 
   const two = release("1.0.2", (a) => fs.writeFileSync(path.join(a, "src", "added.txt"), "new"));
   await check("a newer version comes at the next start, and only its new part", async () => {
+    publish(one); // building the second one wrote its unsigned manifest there
     is((await run(exe, ["--check", "--quiet"])) === 0, "nothing new yet");
     publish(two);
     is((await run(exe, ["--check", "--quiet"])) === 10, "it sees the new one");
