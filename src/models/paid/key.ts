@@ -110,9 +110,11 @@ export function createKeyStore(o: KeyStoreOptions): KeyStore {
     last = { record, told };
     held = undefined;
   };
-  const put = (record: KeyRecord, told: Told): void => {
-    if (!record.on) held = record;
-    save(record, told);
+  /** A change. Once it is switched on again he hears of every problem anew. */
+  const put = (record: KeyRecord): void => {
+    if (record.on) toldHere = {};
+    else held = record;
+    save(record, {});
   };
 
   const current = (): KeyRecord | undefined => {
@@ -125,8 +127,7 @@ export function createKeyStore(o: KeyStoreOptions): KeyStore {
     const theirs = parse(text)?.record;
     const mine = current();
     if (!theirs || (mine && !beats(theirs, mine))) return false;
-    if (theirs.on) toldHere = {}; // he switched it on there
-    put(theirs, theirs.on ? {} : told());
+    put(theirs);
     return true;
   };
 
@@ -152,17 +153,16 @@ export function createKeyStore(o: KeyStoreOptions): KeyStore {
     },
 
     enter(a) {
-      toldHere = {};
-      put({ rev: next(get()), on: true, key: a.key, organization: a.organization, models: a.models }, {});
+      put({ rev: next(get()), on: true, key: a.key, organization: a.organization, models: a.models });
     },
 
     stop(why) {
       const r = get();
-      if (r?.on) put({ ...r, rev: next(r), on: false, off: why }, told());
+      if (r?.on) put({ ...r, rev: next(r), on: false, off: why });
     },
 
     remove() {
-      put({ rev: next(get()), on: false }, {});
+      put({ rev: next(get()), on: false });
     },
 
     export(theirs) {

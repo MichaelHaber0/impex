@@ -210,7 +210,9 @@ test("paid lane: a used-up task, day or lifetime share says no without sending, 
   const all = kit({ text: "ok" }, { caps: { share: { pc: 1000, server: 1000 } } });
   assert.equal(await all.ask(), undefined);
   assert.deepEqual([all.lane.closed("sonnet", "t2"), all.problems], ["lifetime", ["lifetime"]]);
-  all.wait(30 * day);
+  all.wait(day - 1);
+  assert.equal(all.lane.closed("sonnet", "t2"), "lifetime", "looked at again once a day");
+  all.wait(29 * day);
   await all.ask();
   for (const k of [task, today, all]) assert.equal(k.wire.paid.length, 0);
 });
@@ -271,6 +273,8 @@ test("paid lane: a count that cannot be read stops the help and is told", async 
   fs.writeFileSync(path.join(k.dir, "claude-spend.jsonl"), "");
   assert.equal(await k.ask(), undefined);
   assert.deepEqual([k.wire.paid.length, k.lane.closed("opus", "t9"), k.problems], [0, "count", ["count"]]);
+  k.wait(10 * 60_000);
+  assert.equal(k.lane.closed("opus", "t9"), undefined, "it is looked at again after ten minutes");
 });
 
 test("paid lane: neither the log nor the usage record holds the key, the request or the reply", async () => {

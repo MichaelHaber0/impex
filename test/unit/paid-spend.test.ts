@@ -29,7 +29,8 @@ const ask = (over: Partial<Parameters<ReturnType<typeof createSpend>["reserve"]>
 /** A clock that stands still, for tests that compare two exports: each carries the time it was made. */
 const noon = () => Date.parse("2026-12-24T12:00:00.000Z");
 const refused = (why: SpendRefusal) => (e: unknown) => e instanceof SpendRefused && e.why === why;
-const lines = (file: string) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+/** The lines of a file, or of a text that is one already. */
+const lines = (file: string) => (file.includes("\n") ? file : fs.readFileSync(file, "utf8")).split("\n").filter(Boolean);
 
 test("paid spend: the real caps keep any two machines together under $100, even two that never hear from each other", () => {
   const { share, total, day, call } = CLAUDE_CAPS;
@@ -67,7 +68,7 @@ test("paid spend: a call that never left costs nothing", () => {
   const { spend } = fresh();
   spend.begin();
   spend.reserve(ask()).settle(0);
-  assert.equal(spend.state().total, 0);
+  assert.deepEqual([spend.state().total, spend.state().calls], [0, 0]);
 });
 
 test("paid spend: a real cost above the reservation is written down as it is, and a second, lower word does not undo it", () => {
@@ -87,15 +88,16 @@ test("paid spend: a cost whose call is not in the list still counts, on this mac
 });
 
 test("paid spend: this machine's share is a hard end: the last cent that fits is allowed, one more is not", () => {
-  const { spend } = fresh({ caps: { ...caps, day: $(1000) } });
+  const { spend, file } = fresh({ caps: { ...caps, day: $(1000) } });
   spend.begin();
   for (let i = 0; i < 9; i++) spend.reserve(ask({ task: `t${i}` }));
   assert.equal(spend.state().total, $(4.5));
   assert.throws(() => spend.reserve(ask({ task: "x", worst: $(0.5) + 1 })), refused("lifetime"));
   spend.reserve(ask({ task: "y", worst: $(0.5) }));
   assert.equal(spend.state().total, $(5));
+  const before = lines(file);
   assert.throws(() => spend.reserve(ask({ task: "z", worst: 1, likely: 1 })), refused("lifetime"));
-  assert.equal(spend.state().total, $(5), "a refused call is not counted");
+  assert.deepEqual(lines(file), before, "a refused call is not even written down");
 });
 
 test("paid spend: the end stays the end after a restart and on another day", () => {
@@ -114,7 +116,7 @@ test("paid spend: a day has its own limit, and the next day starts at zero", () 
   spend.begin();
   for (let i = 0; i < 4; i++) spend.reserve(ask({ task: `t${i}` })).settle($(0.49));
   assert.equal(spend.state().today, $(1.96));
-  assert.throws(() => spend.reserve(ask({ task: "n", likely: $(0.05) })), refused("day"));
+  assert.throws(() => spend.reserve(ask({ task: "n", likely: $(0.04) + 1 })), refused("day"));
   spend.reserve(ask({ task: "n", likely: $(0.04) })).settle($(0.01));
   at += 86_400_000;
   assert.equal(spend.state().today, 0);
@@ -125,7 +127,7 @@ test("paid spend: a task has its own limit, and a call lost on the way counts in
   const { spend } = fresh();
   spend.begin();
   spend.reserve(ask({ worst: $(0.4) })); // timed out: nothing came back
-  assert.throws(() => spend.reserve(ask({ likely: $(0.11) })), refused("task"));
+  assert.throws(() => spend.reserve(ask({ likely: $(0.1) + 1 })), refused("task"));
   spend.reserve(ask({ likely: $(0.1) })).settle($(0.02));
   spend.reserve(ask({ task: "t2", likely: $(0.11) }));
 });
@@ -188,11 +190,36 @@ test("paid spend: a line cut off by a power cut counts as the dearest call, and 
   assert.equal(lines(file).filter((l) => { try { JSON.parse(l); return false; } catch { return true; } }).length, 1);
 });
 
+test("paid spend: a line that lacks a part, or says an amount that cannot be, counts as the dearest call at least", () => {
+  const call = { t: "call", id: "a", on: "pc", day: "2026-12-24", task: "t1", model: SONNET, max: $(0.1) };
+  for (const bad of [{ ...call, id: undefined }, { ...call, id: "" }, { ...call, max: undefined }, { ...call, max: -$(3) }, { ...call, on: "phone" }, { ...call, day: undefined }, { t: "cost", id: "a", cost: -$(3) }, { t: "refund", id: "a" }]) {
+    const { spend, file } = fresh();
+    spend.begin();
+    fs.appendFileSync(file, `${JSON.stringify(call)}\n${JSON.stringify(bad)}\n${JSON.stringify(bad)}\n`);
+    const { total, mine } = spend.state();
+    assert.ok(total >= $(0.1) + 2 * caps.call && mine === total, `${JSON.stringify(bad)}: ${total}, ${mine}`);
+  }
+});
+
+test("paid spend: neither the order of the lines nor a line that stands there twice changes the count", () => {
+  const { spend, file } = fresh();
+  spend.begin();
+  spend.reserve(ask()).settle($(0.2));
+  spend.reserve(ask({ task: "t2" })); // no reply came
+  const before = spend.state();
+  assert.equal(before.total, $(0.7));
+  const said = lines(spend.export()).length;
+  fs.writeFileSync(file, `${[...lines(file), ...lines(file)].reverse().join("\n")}\n`);
+  const again = createSpend({ file, role: "pc", caps });
+  assert.deepEqual(again.state(), before);
+  assert.equal(lines(again.export()).length, said, "it is handed over once");
+});
+
 test("paid spend: a damaged stretch counts for every call it could hide, towards this machine's share and towards the total", () => {
   const { spend, file } = fresh();
   spend.begin();
   fs.appendFileSync(file, `${"x".repeat(450)}\n`); // room for five calls: $5, the whole share
-  assert.equal(spend.state().total, $(5));
+  assert.deepEqual([spend.state().total, spend.state().open], [$(5), $(5)]);
   assert.throws(() => spend.reserve(ask()), refused("lifetime"));
   const both = { caps: { ...caps, total: $(6), day: $(1000) } };
   const pc = fresh(both);
@@ -218,7 +245,30 @@ test("paid spend: a count whose line did not reach the disk allows nothing", () 
   const lost = createSpend({ file, role: "pc", caps, append: () => { /* says yes, writes nothing */ } });
   assert.throws(() => lost.reserve(ask()), refused("unreadable"));
   const full = createSpend({ file, role: "pc", caps, append: () => { throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); } });
-  assert.throws(() => full.reserve(ask()), refused("unreadable"));
+  assert.throws(() => full.reserve(ask()), (e) => refused("unreadable")(e) && /ENOSPC/.test((e as Error).message));
+});
+
+test("paid spend: a call is flushed to the disk before it may be made; one that cannot be flushed may not be", (t) => {
+  const { spend } = fresh();
+  spend.begin();
+  const flush = t.mock.method(fs, "fsyncSync");
+  spend.reserve(ask());
+  assert.equal(flush.mock.callCount(), 1);
+  flush.mock.mockImplementation(() => { throw Object.assign(new Error("input/output error"), { code: "EIO" }); });
+  assert.throws(() => spend.reserve(ask({ task: "t2" })), refused("unreadable"));
+});
+
+test("paid spend: a program that finds another one's call beside its own over the limit steps back and is not counted", () => {
+  const one = { ...caps, share: { pc: $(1), server: $(1) } };
+  const { file, spend: other } = fresh({ caps: one });
+  other.begin();
+  let both = true;
+  const spend = createSpend({ file, role: "pc", caps: one, append: (f, text) => {
+    if (both) { both = false; other.reserve(ask({ task: "t2", worst: $(0.6) })); } // it asks at the very same moment
+    fs.appendFileSync(f, text);
+  } });
+  assert.throws(() => spend.reserve(ask({ worst: $(0.6) })), refused("lifetime"));
+  assert.deepEqual([spend.state().total, spend.state().calls], [$(0.6), 1]);
 });
 
 test("paid spend: a cost that cannot be written leaves the reservation and does not lose the reply", () => {
@@ -266,6 +316,7 @@ test("paid spend: all machines together never pass the total", () => {
   for (let i = 0; i < 10; i++) server.spend.reserve(ask({ task: `s${i}` }));
   pc.spend.merge(server.spend.export());
   pc.spend.reserve(ask({ task: "a" }));
+  assert.throws(() => pc.spend.reserve(ask({ task: "b", worst: $(0.5) + 1, likely: 1 })), refused("lifetime"), "what it could cost, not what it will");
   pc.spend.reserve(ask({ task: "b" }));
   assert.throws(() => pc.spend.reserve(ask({ task: "c", worst: 1, likely: 1 })), refused("lifetime"));
 });
@@ -350,8 +401,23 @@ test("paid spend: only what the other machine lacks is handed over", () => {
   assert.equal(pc.spend.export(there()), pc.spend.export(), "a damaged list there gets all of it");
 });
 
+test("paid spend: a count that lost its first line is mended by the other machine without losing one of its own lines", () => {
+  const pc = fresh();
+  const server = fresh({ role: "server" });
+  pc.spend.begin();
+  pc.spend.reserve(ask()).settle($(0.2));
+  server.spend.merge(pc.spend.export());
+  server.spend.reserve(ask({ task: "s1" })).settle($(0.1)); // the PC has not heard of this one
+  fs.writeFileSync(server.file, fs.readFileSync(server.file, "utf8").replace("{", "x"));
+  const again = createSpend({ file: server.file, role: "server", caps });
+  assert.equal(again.state().ok, false);
+  assert.equal(again.merge(pc.spend.export(fs.readFileSync(server.file, "utf8"))), true);
+  assert.deepEqual([again.state().total, again.state().mine], [$(0.3), $(0.1)]);
+  assert.deepEqual([createSpend({ file: server.file, role: "server", caps }).state().total], [$(0.3)], "also after a restart");
+});
+
 test("paid spend: a copy outside the data folder brings back a lost or emptied count, and one put back from an old backup", () => {
-  for (const harm of ["gone", "emptied", "damaged", "old backup"] as const) {
+  for (const harm of ["gone", "emptied", "damaged", "first line", "old backup"] as const) {
     const d = dir();
     const file = path.join(d, "data", "claude-spend.jsonl");
     const copy = path.join(d, "home", "claude-spend.jsonl");
@@ -364,14 +430,18 @@ test("paid spend: a copy outside the data folder brings back a lost or emptied c
     if (harm === "gone") fs.rmSync(path.dirname(file), { recursive: true });
     if (harm === "emptied") fs.writeFileSync(file, "");
     if (harm === "damaged") fs.writeFileSync(file, "x".repeat(2000));
+    if (harm === "first line") fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("{", "x"));
     if (harm === "old backup") fs.writeFileSync(file, backup);
-    if (harm !== "gone") assert.equal(first.state().total, $(0.5), `${harm}: also while IMPEX runs`);
+    if (harm !== "gone") {
+      assert.equal(first.state().total, $(0.5), `${harm}: also while IMPEX runs`);
+      assert.deepEqual(lines(copy), lines(file), `${harm}: no line twice`);
+    }
     const next = createSpend({ file, copy, role: "pc", caps });
     if (harm === "gone") next.begin(); // he entered the key again
     assert.equal(next.state().total, $(0.5), harm);
     next.reserve(ask({ task: "t3" })).settle($(0.1));
     assert.equal(createSpend({ file, role: "pc", caps }).state().total, $(0.6), `${harm}: the file itself is whole again`);
-    assert.equal(fs.readdirSync(path.dirname(file)).some((f) => f.includes(".corrupt-")), harm === "damaged", "what was damaged is kept beside it");
+    assert.equal(fs.readdirSync(path.dirname(file)).some((f) => f.includes(".corrupt-")), harm === "damaged" || harm === "first line", "what was damaged is kept beside it");
   }
 });
 
@@ -401,6 +471,31 @@ test("paid spend: a copy that was lost is written again in full with the next ca
     assert.equal(createSpend({ file: copy, role: "pc", caps }).state().total, again.state().total);
   }
   assert.equal(spend.state().total, $(0.4));
+});
+
+test("paid spend: a copy that lacks lines gets all of them with the next call, after a restart and after a write that failed", (t) => {
+  const d = dir();
+  const file = path.join(d, "claude-spend.jsonl");
+  const copy = path.join(d, "home", "claude-spend.jsonl");
+  const start = () => createSpend({ file, copy, role: "pc", caps });
+  const spend = start();
+  spend.begin();
+  spend.reserve(ask()).settle($(0.2));
+  fs.writeFileSync(copy, `${lines(copy)[0]}\n`); // an old copy
+  start().reserve(ask({ task: "t2" })).settle($(0.1));
+  assert.deepEqual(lines(copy), lines(file));
+
+  const open = fs.openSync;
+  const held = t.mock.method(fs, "openSync", (...a: Parameters<typeof open>) => {
+    if (a[0] === copy) throw Object.assign(new Error("input/output error"), { code: "EIO" });
+    return open(...a);
+  });
+  const next = start();
+  next.reserve(ask({ task: "t3" })); // the copy cannot be written for a moment
+  held.mock.restore();
+  assert.equal(lines(copy).length, lines(file).length - 1);
+  next.reserve(ask({ task: "t4" })).settle($(0.1));
+  assert.deepEqual(lines(copy), lines(file));
 });
 
 test("paid spend: a copy that cannot be written never stops the count", () => {
@@ -470,6 +565,48 @@ test("paid spend: whatever happens in whatever order, two machines never pass th
     assert.equal(m.pc.state().total, m.server.state().total, "both machines end with one count");
     assert.ok(m.pc.state().total >= billed, `seed ${seed}: counted ${m.pc.state().total}, billed ${billed}`);
     assert.ok(m.pc.state().total <= big.total);
+  }
+});
+
+test("paid spend: however the list is damaged, again and again, with its copy the count is never less than was spent", () => {
+  for (let seed = 1; seed <= 15; seed++) {
+    const rnd = random(seed);
+    const d = dir();
+    const file = path.join(d, "data", "s.jsonl");
+    const copy = path.join(d, "home", "s.jsonl");
+    const open = () => createSpend({ file, copy, role: "pc", caps: { share: { pc: $(1000), server: $(1000) }, total: $(2000), day: $(2000), call: $(1) } });
+    let spend = open();
+    spend.begin();
+    const older = [fs.readFileSync(file)];
+    let billed = 0;
+    for (let i = 0; i < 60; i++) {
+      const whole = fs.readFileSync(file);
+      const from = Math.floor(rnd() * whole.length);
+      const crossed = (a: number) => Buffer.from(whole).fill("x", a, Math.min(whole.length, a + Math.ceil(rnd() * 400)));
+      const harm: Array<() => void> = [
+        () => fs.rmSync(file),
+        () => fs.writeFileSync(file, ""),
+        () => fs.writeFileSync(file, whole.subarray(0, from)),
+        () => fs.writeFileSync(file, Buffer.from(whole).fill(0, from)),
+        () => fs.writeFileSync(file, crossed(from)),
+        () => fs.writeFileSync(file, crossed(0)),
+        () => fs.writeFileSync(file, lines(file).filter((_, n, all) => n !== from % all.length).map((l) => `${l}\n`).join("")),
+        () => fs.writeFileSync(file, older[Math.floor(rnd() * older.length)]!),
+      ];
+      if (rnd() < 0.4) harm[Math.floor(rnd() * harm.length)]!();
+      if (rnd() < 0.3) spend = open(); // a restart
+      if (rnd() < 0.3) older.push(fs.readFileSync(copy));
+      const cost = Math.ceil(rnd() * $(0.6));
+      try {
+        const r = spend.reserve(ask({ worst: $(0.6), likely: 1, task: `t${i}`, taskCap: $(100) }));
+        billed += cost;
+        if (rnd() < 0.8) r.settle(cost);
+      } catch (e) {
+        assert.ok(e instanceof SpendRefused);
+      }
+      const now = spend.state();
+      assert.ok(now.ok && now.total >= billed, `seed ${seed}, step ${i}: counted ${now.total}, billed ${billed}, ${now.problem ?? "readable"}`);
+    }
   }
 });
 

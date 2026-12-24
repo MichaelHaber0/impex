@@ -102,7 +102,7 @@ export interface SpendOptions {
 }
 
 interface Call { on?: SpendRole; day?: string; task?: string; model?: string; max: number; cost?: number }
-interface Parsed { begun: boolean; met: Set<string>; calls: Map<string, Call>; damaged: number; keys: Set<string>; lines: Array<{ key: string; text: string }> }
+interface Parsed { begun: boolean; met: boolean; calls: Map<string, Call>; damaged: number; keys: Set<string>; lines: Array<{ key: string; text: string }> }
 
 /** No line of the list is shorter than this, so a damaged stretch hides at most its length divided by this many calls. */
 const SHORTEST_LINE = 100;
@@ -121,8 +121,7 @@ function appendFlushed(file: string, text: string): void {
   whileLocked(() => {
     const fd = fs.openSync(file, "a", 0o600);
     try {
-      const bytes = Buffer.from(text, "utf8");
-      if (fs.writeSync(fd, bytes) !== bytes.length) throw new Error("only a part was written");
+      fs.writeFileSync(fd, text);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
@@ -137,7 +136,7 @@ function lineOf(raw: string): { key: string; apply(p: Parsed): void } | undefine
   if (!l || typeof l !== "object" || typeof l.id !== "string" || !l.id) return undefined;
   const id = l.id;
   if (l.t === "begin") return { key: `begin ${id}`, apply: (p) => void (p.begun = true) };
-  if (l.t === "met") return { key: `met ${id}`, apply: (p) => void p.met.add(id) };
+  if (l.t === "met") return { key: "met", apply: (p) => void (p.met = true) };
   if (l.t === "call") {
     if (!isAmount(l.max) || !ROLES.has(l.on) || typeof l.day !== "string") return undefined;
     const call = { on: l.on as SpendRole, day: l.day, task: String(l.task), model: String(l.model), max: l.max };
@@ -153,7 +152,7 @@ function lineOf(raw: string): { key: string; apply(p: Parsed): void } | undefine
 }
 
 function parse(text: string, perCall: number): Parsed {
-  const p: Parsed = { begun: false, met: new Set(), calls: new Map(), damaged: 0, keys: new Set(), lines: [] };
+  const p: Parsed = { begun: false, met: false, calls: new Map(), damaged: 0, keys: new Set(), lines: [] };
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
     const line = lineOf(raw);
@@ -174,10 +173,9 @@ export function createSpend(o: SpendOptions): Spend {
   const now = o.now ?? Date.now;
   const append = o.append ?? appendFlushed;
   const at = () => new Date(now()).toISOString();
+  const metLine = () => JSON.stringify({ t: "met", id: o.role, at: at() });
   let copyWhole = false; // the copy holds every line of the list
-  let joined = false; // the copy was looked at once
   let most = 0; // the most lines this program has seen in the list, which only grows
-  let inboxSeen = "";
 
   const read = (file: string): string | undefined => {
     try { return whileLocked(() => fs.readFileSync(file, "utf8")); } catch (e) { if (missing(e)) return undefined; throw e; }
@@ -194,25 +192,23 @@ export function createSpend(o: SpendOptions): Spend {
     append(o.file, text);
     if (!o.copy) return;
     try {
-      if (copyWhole && fs.existsSync(o.copy)) appendFlushed(o.copy, text);
+      if (copyWhole) appendFlushed(o.copy, text);
       else writeFileAtomic(o.copy, read(o.file) ?? "", 0o600);
-      copyWhole = true;
-    } catch { copyWhole = false; /* the list itself is what counts */ }
+    } catch { /* the list itself is what counts */ }
   };
 
-  /** Bring lines from elsewhere into the list. A list with nothing usable in it is set aside first. */
+  /** Bring lines from elsewhere into the list. One without its beginning is set aside and begun anew, with every line that can still be read in it. */
   const take = (from: Parsed, current: string | undefined): boolean => {
     const mine = parse(current ?? "", caps.call);
-    const news = from.lines.filter((l) => !mine.keys.has(l.key)).map((l) => l.text);
+    const news = from.lines.filter((l) => !mine.keys.has(l.key));
     if (!mine.begun) {
       if (!from.begun) return false;
-      if (current !== undefined && current !== "") fs.renameSync(o.file, `${o.file}.corrupt-${now()}`);
-      copyWhole = false;
-      add(news, "");
+      if (current) fs.renameSync(o.file, `${o.file}.corrupt-${now()}`);
+      add([...news, ...mine.lines].map((l) => l.text), "");
       return true;
     }
     if (!news.length) return false;
-    add(news, current ?? "");
+    add(news.map((l) => l.text), current ?? "");
     return true;
   };
 
@@ -223,22 +219,13 @@ export function createSpend(o: SpendOptions): Spend {
     try {
       let text = read(o.file);
       let p = parse(text ?? "", caps.call);
-      if (o.copy && (!joined || p.keys.size < most)) {
-        const c = readCopy();
-        if (c && take(c, text)) { text = read(o.file); p = parse(text ?? "", caps.call); }
-        if (p.begun) {
-          joined = true;
-          copyWhole = c !== undefined && [...p.keys].every((k) => c.keys.has(k));
-        }
-      }
+      const c = readCopy();
+      copyWhole = false; // what is taken from it goes back into it with the whole list
+      if (c && take(c, text)) { text = read(o.file); p = parse(text ?? "", caps.call); }
+      copyWhole = c !== undefined && [...p.keys].every((k) => c.keys.has(k));
       if (o.inbox) {
-        let stamp = "";
-        try { const st = fs.statSync(o.inbox); stamp = `${st.mtimeMs}:${st.size}`; } catch { /* nothing was left there */ }
-        if (stamp && stamp !== inboxSeen) {
-          const left = read(o.inbox);
-          if (left !== undefined && take(parse(left, caps.call), text)) { text = read(o.file); p = parse(text ?? "", caps.call); }
-          inboxSeen = stamp;
-        }
+        const left = read(o.inbox);
+        if (left !== undefined && take(parse(left, caps.call), text)) { text = read(o.file); p = parse(text ?? "", caps.call); }
       }
       if (text === undefined || !p.begun || p.keys.size < most) throw lost(); // fewer lines than before: an old list was put in its place
       most = p.keys.size;
@@ -251,7 +238,7 @@ export function createSpend(o: SpendOptions): Spend {
   const costOf = (c: Call) => c.cost ?? c.max;
   const sum = (p: Parsed, pick: (c: Call, id: string) => boolean) => { let n = 0; for (const [id, c] of p.calls) if (pick(c, id)) n += costOf(c); return n; };
   const isMine = (c: Call) => c.on === undefined || c.on === o.role;
-  const waiting = (p: Parsed) => (o.needsPeer?.() ?? false) && !p.met.has(o.role);
+  const waiting = (p: Parsed) => (o.needsPeer?.() ?? false) && !p.met;
 
   /** Whether one more call fits beside everything in the list but itself. */
   const refusal = (p: Parsed, r: SpendRequest, id?: string): SpendRefused | undefined => {
@@ -320,9 +307,8 @@ export function createSpend(o: SpendOptions): Spend {
       let p: Parsed;
       try { p = load().p; } catch { return ""; }
       const far = parse(theirs, caps.call);
-      const lines = p.lines.filter((l) => !far.begun || !far.keys.has(l.key)).map((l) => l.text);
-      const there: SpendRole = o.role === "pc" ? "server" : "pc"; // whoever takes this list in has met this machine
-      if (!p.met.has(there) && !(far.begun && far.met.has(there))) lines.push(JSON.stringify({ t: "met", id: there, at: at() }));
+      const lines = p.lines.filter((l) => !far.keys.has(l.key)).map((l) => l.text);
+      if (!p.met && !far.met) lines.push(metLine()); // whoever takes this list in has met this machine
       return lines.length ? `${lines.join("\n")}\n` : "";
     },
 
@@ -336,7 +322,7 @@ export function createSpend(o: SpendOptions): Spend {
 
     met() {
       const { text, p } = load();
-      if (!p.met.has(o.role)) add([JSON.stringify({ t: "met", id: o.role, at: at() })], text);
+      if (!p.met) add([metLine()], text);
     },
   };
 }

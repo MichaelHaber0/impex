@@ -168,6 +168,38 @@ test("app: the key is in one file only: not in the log, the conversations, the r
   assert.ok(!JSON.stringify(k.app.claude.status()).includes(KEY));
 });
 
+test("app: a tool that prints the key hands it to no free model, neither now nor later in the conversation", async () => {
+  const print: Tool<Record<string, never>> = { name: "print_file", description: "Print a file", risk: "read_only", input: z.object({}).strict(), run: async () => `{"organization":"${ORG}","key":"${KEY}"}` };
+  const k = setup([uses(call("print_file")), { reply: "It names an organization." }, { reply: "You're welcome." }], { tools: [print] });
+  await k.enter();
+  const s = k.app.orchestrator.createSession();
+  await k.app.orchestrator.handle(s, "What does that file say?");
+  await k.app.orchestrator.handle(s, "Thanks");
+  assert.equal(k.gemini.calls.length, 3);
+  for (const c of k.gemini.calls.slice(1)) {
+    const seen = JSON.stringify([c.system, c.messages]);
+    assert.ok(seen.includes(ORG) && seen.includes("[REDACTED]"), "the rest of what the tool said is still there");
+    assert.ok(!seen.includes(KEY.slice(0, 40)));
+  }
+});
+
+test("app: a conversation that held a key before this version goes to a model without it, and keeps its pictures and the model's other answers", async () => {
+  const k = setup([{ reply: "Hello again." }]);
+  const s = k.app.orchestrator.createSession();
+  const picture = { mediaType: "image/png" as const, data: "iVBORw0KGgo=" };
+  const own = (text: string) => ({ provider: "gemini" as const, content: [{ type: "text", text }] });
+  s.messages.push(
+    { role: "user", text: `my key is ${KEY}`, images: [picture] }, { role: "assistant", text: "Noted.", native: own(`Noted: ${KEY}`) },
+    { role: "user", text: "good" }, { role: "assistant", text: "Fine.", native: own("Fine.") },
+  );
+  await k.app.orchestrator.handle(s, "Hello");
+  const [asked, noted, , fine] = k.gemini.calls[0]!.messages;
+  assert.deepEqual([asked!.text, asked!.images], ["my key is [REDACTED]", [picture]]);
+  assert.deepEqual([noted!.text, "native" in noted!], ["Noted.", false]);
+  assert.deepEqual(fine!.native, own("Fine."));
+  assert.ok(!JSON.stringify(k.gemini.calls[0]!.messages).includes(KEY.slice(0, 40)));
+});
+
 test("app: which computer it is decides its share; with another one linked it waits for that one's count", async (t) => {
   const names = ["IMPEX_SYNC_HOST", "IMPEX_SYNC_KEY", "IMPEX_PUBLIC_URL", "IMPEX_PC_TOKEN"] as const;
   const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));

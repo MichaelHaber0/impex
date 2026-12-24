@@ -117,6 +117,22 @@ test("paid gate: every price that can apply is counted: the 1-hour cache, and th
   const unknown = kit({ text: "ok", usage: { input_tokens: 1000, output_tokens: 1000, inference_geo: null } });
   await unknown.complete();
   assert.equal(unknown.call.cost, 13_200, "where it ran is not said: counted at the dearer price");
+  const odd = kit({ text: "ok", usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1000 } } });
+  await odd.complete();
+  assert.equal(odd.call.cost, 4000, "of two numbers that do not agree the dearer counts");
+  const least = kit({ text: "ok", usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1 } });
+  await least.complete();
+  assert.equal(least.call.cost, 1, "a tenth of a millionth is one, never nothing");
+});
+
+test("paid gate: a reply whose numbers make no sense leaves the call counted in full", async () => {
+  for (const odd of [{ input_tokens: -1000 }, { input_tokens: 0.5 }, { input_tokens: "1000" }, { cache_read_input_tokens: -1000 }, { cache_creation_input_tokens: 0.5 }, { cache_creation: { ephemeral_1h_input_tokens: -1000 } }]) {
+    let worst = 0;
+    const k = kit({ text: "ok", usage: { input_tokens: 10, output_tokens: 10, ...odd } as WireReply["usage"], during: () => { worst = k.spend.state().open; } });
+    await k.complete();
+    assert.ok(worst > 0);
+    assert.deepEqual([k.spend.state().total, k.call.cost], [worst, undefined], JSON.stringify(odd));
+  }
 });
 
 test("paid gate: prices nobody has checked for half a year count double", () => {
@@ -181,16 +197,22 @@ test("paid gate: only the two models, only messages, only api.anthropic.com", as
 test("paid gate: a request with anything in it whose price is not known does not leave", async () => {
   const k = kit();
   const base = SMALL;
+  const dear = { cache_control: { type: "ephemeral", ttl: "1h" } };
+  const png = { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" };
+  const says = (role: string, block: object) => ({ messages: [{ role, content: [block] }] });
   const bad: Record<string, unknown>[] = [
+    { ...dear }, { cache_control: { type: "forever" } }, says("system", { type: "text", text: "s" }), { tools: [{ description: "d", input_schema: {} }] }, { tools: [{ name: "a", description: "d" }] },
+    says("user", { type: "image", source: png, ...dear }), says("user", { type: "image", source: { ...png, url: "https://x" } }), says("user", { type: "image", source: { ...png, type: "file" } }),
+    says("assistant", { type: "tool_use", id: "a", name: "n", input: {}, ...dear }), says("user", { type: "tool_result", tool_use_id: "a", content: "x", ...dear }),
     { stream: false }, { stream: undefined }, { system: undefined }, { output_config: undefined }, { model: undefined }, { speed: "fast" }, { service_tier: "auto" }, { fallbacks: "default" }, { inference_geo: "us" }, { mcp_servers: [] }, { container: "c" }, { thread: {} },
-    { context_management: { edits: [] } }, { metadata: { user_id: "x" } }, { cache_control: { type: "ephemeral", ttl: "1h" } }, { max_tokens: 16_001 }, { max_tokens: 0 }, { max_tokens: 1.5 }, { max_tokens: "100" },
-    { system: [{ type: "text", text: "s", cache_control: { type: "ephemeral", ttl: "1h" } }] },
-    { tools: [{ type: "web_search_20260318", name: "web_search" }] }, { tools: [{ name: "a", description: "d", input_schema: {}, cache_control: { type: "ephemeral", ttl: "1h" } }] },
+    { context_management: { edits: [] } }, { metadata: { user_id: "x" } }, { max_tokens: 16_001 }, { max_tokens: 0 }, { max_tokens: 1.5 }, { max_tokens: "100" },
+    { system: [{ type: "text", text: "s", ...dear }] },
+    { tools: [{ type: "web_search_20260318", name: "web_search" }] }, { tools: [{ name: "a", description: "d", input_schema: {}, ...dear }] },
     { output_config: { effort: "medium", format: {} } }, { output_config: { effort: "huge" } }, { thinking: { type: "adaptive" } },
-    { messages: [] }, { messages: [{ role: "system", content: "s" }] }, { messages: [{ role: "user", content: [{ type: "document", source: { type: "url", url: "https://x" } }] }] },
-    { messages: [{ role: "user", content: [{ type: "image", source: { type: "url", url: "https://x" } }] }] }, { messages: [{ role: "user", content: [{ type: "text", text: "a", cache_control: { type: "ephemeral", ttl: "1h" } }] }] },
-    { messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: [{ type: "search_result" }] }] }] },
-    { messages: [{ role: "assistant", content: [{ type: "server_tool_use", id: "a", name: "web_search", input: {} }] }] }, { messages: [{ role: "user", content: "hi", clear_at: 1 }] },
+    { messages: [] }, { messages: [{ role: "system", content: "s" }] }, says("user", { type: "document", source: { type: "url", url: "https://x" } }),
+    says("user", { type: "image", source: { type: "url", url: "https://x" } }), says("user", { type: "text", text: "a", ...dear }),
+    says("user", { type: "tool_result", tool_use_id: "a", content: [{ type: "search_result" }] }),
+    says("assistant", { type: "server_tool_use", id: "a", name: "web_search", input: {} }), { messages: [{ role: "user", content: "hi", clear_at: 1 }] },
   ];
   for (const over of bad) {
     const call: PaidCall = { ...k.call };

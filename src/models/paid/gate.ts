@@ -161,13 +161,11 @@ function neverLeft(e: unknown): boolean {
 }
 
 const aborted = () => new DOMException("Stopped.", "AbortError");
-/** Wait for the work, but not past a stop. The work itself goes on: it is paid either way, and its cost is still to be read. */
+/** Wait for the work just begun, but not past a stop. The work itself goes on: it is paid either way, and its cost is still to be read. */
 function untilStopped<T>(work: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
-  work.catch(() => undefined);
   if (!signal) return work;
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(aborted());
-    if (signal.aborted) return stop();
     signal.addEventListener("abort", stop, { once: true });
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
   });

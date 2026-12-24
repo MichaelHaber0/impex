@@ -443,8 +443,10 @@ test("paid claude: his change reaches whoever listens, so that the other machine
   k.server.claude.status();
   assert.equal(there, 0);
   k.pc.claude.turnOff();
+  k.pc.claude.turnOff(); // off already
   await k.pc.claude.turnOn();
   k.pc.claude.remove();
+  k.pc.claude.remove(); // gone already
   assert.equal(n, 4);
 });
 
