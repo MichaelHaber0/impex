@@ -34,7 +34,7 @@ $press = New-Object Windows.Forms.Button; $press.Text = 'Press me'; $press.Locat
 $delete = New-Object Windows.Forms.Button; $delete.Text = 'Delete account'; $delete.Location = '160,150'; $delete.Size = '140,36'
 $list = New-Object Windows.Forms.ListBox; $list.AccessibleName = 'Numbers'; $list.Location = '20,210'; $list.Size = '200,120'; 1..200 | % { [void]$list.Items.Add("Line $_") }
 $f.Controls.AddRange(@($name, $secret, $press, $delete, $list))
-$press.Add_MouseClick({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } })
+$press.Add_MouseUp({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } })
 $name.Add_TextChanged({ Say @{ e = 'text'; v = $name.Text } })
 $list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
 $f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
@@ -71,6 +71,7 @@ let failed = 0;
 let hands = startHands({ onEvent: (e) => events.push(e) });
 const mid = (name: string) => { const [x, y, w, h] = seen.find((s) => s.e === "up")!.places[name] as number[]; return { x: Math.round(x! + w! / 2), y: Math.round(y! + h! / 2) }; };
 const text = () => String(seen.findLast((s) => s.e === "text")?.v ?? "").replaceAll("\r\n", "\n");
+/** The button counts releases: Windows Forms has no "click" for the right button. */
 const clicks = (b: string) => seen.filter((s) => s.e === "click" && s.b === b).length;
 const arm = (own: number[] = [], speed: "deliberate" | "balanced" | "fast" = "balanced") => hands.arm({ own, speed });
 
@@ -102,7 +103,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     const words = "Grüße, wörld! 123 @#€ \"x\" 日本 🙂\nline 2";
     expect((await hands.type(words, "enter")) === words.length, "the count");
     await until("the words", 5000, () => text() === words).catch(() => { throw new Error(`it says ${JSON.stringify(text())}`); });
-    await hands.keys([["ctrl", "a"], ["delete"]]);
+    await hands.keys([["ctrl", "home"], ["ctrl", "shift", "end"], ["delete"]]); // this old kind of field does not know Ctrl+A
     await until("nothing", 5000, () => text() === "");
     await hands.click(mid("Password"), "left", 1);
     expect((await hands.focus()).control?.password === true, "the password field is not known as one once it has the keyboard");
@@ -197,8 +198,9 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await hands.keys([["alt", "f4"]]);
   }],
   ["an app that is not there, a key that is not there", async () => {
-    expect((await code(hands.open("Nosuchprogramhere"))) === "failed", "it opened something");
-    expect((await code(hands.keys([["nokey"]]))) === "failed", "it pressed something");
+    await arm(); // the test window is in front and was IMPEX's own in the step before
+    const opened = await code(hands.open("Nosuchprogramhere")), pressed = await code(hands.keys([["nokey"]]));
+    expect(opened === "failed" && pressed === "failed", `the app: ${opened}, the key: ${pressed}`);
   }],
 ];
 
