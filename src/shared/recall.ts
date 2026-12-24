@@ -134,8 +134,8 @@ export interface Ask {
 }
 
 const LEAD_IN = /^(?:(?:hey|hi|hello|ok(?:ay)?|so|and|also|but|oh|btw|by the way|impex|please|pls|plz|quick (?:one|question)|well|now|just|actually|sorry|wait)\b[\s,!.:-]*|(?:can|could|would|will) (?:you|u) (?:please |pls |plz |just |quickly )*)+/i;
-const QUESTION = /^(?:who|whom|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|am|has|have|had|should|would|could|can|will)(?:'?s|'?re|'?d|n'?t)?\b|^(?:remind|tell) me (?:what|who|when|where|which|why|how|if|about)\b|\?\s*$|[,;.!]\s+(?:so |and |but )?(?:(?:should|can|could|would|do|does|did|am|is|are|will) (?:i|we|you|u|it|that|he|she|they)|(?:what|how|why)(?:'?s)? (?:should|can|could|would|do|does|did|is|are|am|about|much|many|long))\b[^.!]*$/i;
-const ORDER = /^(?:find|write|draft|translate|convert|tell|give|show|make|recommend|suggest|explain|define|summari[sz]e|search|look|calculate|set|play|turn|remind|book|order|send|open|create|generate|list|help|check|add|delete|cancel|call|text|email|plan|prep(?:are)?|pack|get|buy|name|spell|proofread|rewrite|fix|describe|compare|read|save|remember|start|stop|run|pick|choose|count|say|sing|teach|test|update|change|move|schedule|post|reply|answer|continue|finish|let'?s)\b/i;
+const QUESTION = /^(?:who|whom|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|am|has|have|had|should|would|could|can|will)(?:'?s|'?re|'?d|n'?t)?\b|^(?:remind|tell) me (?:what|who|when|where|which|why|how|if|about)\b|\?\s*$|[,;.!]\s+(?:so |and |but )?(?:(?:should|can|could|would|do|does|did|am|is|are|will) (?:i|we|you|u|it|that|he|she|they)|(?:what|how|why|when|where|who)(?:'?s)? (?:should|can|could|would|do|does|did|is|are|am|about|much|many|long))\b[^.!]*$/i;
+const ORDER = /^(?:find|write|draft|translate|convert|tell|give|show|make|recommend|suggest|explain|define|summari[sz]e|search|look|calculate|set|play|turn|remind|book|order|send|open|create|generate|list|help|check|add|delete|cancel|call|text|email|plan|prep(?:are)?|pack|get|buy|name|spell|proofread|rewrite|fix|describe|compare|read|save|remember|start|stop|run|pick|choose|count|think of|come up with|say|sing|teach|test|update|change|move|schedule|post|reply|answer|continue|finish|let'?s)\b/i;
 const WISH = /\b(?:any (?:good|idea|tips|recommendations?|suggestions?)|idea for|ideas|looking for|i(?:'d| would)? (?:want|need|like) (?:to|a|an|some)|(?:want|need|going) to (?:buy|book|find|get|plan|make|cook|go))\b/i;
 
 /** It leans on what was said or done before: "that supplier I told you about", "what did we pick", "like last time". */
@@ -155,18 +155,20 @@ const YOURS = /\b(?:did (?:you|u)|(?:you|u)(?:'ve| have| had| already| just| onc
 const ABOUT_ME = /\b(?:my|our|ours|mine)\b|\b(?:do|does|did|am|are|is|was|were|will|have|has|had|should|can|could|when|where|who|what|which)\b.*\b(?:i|im|me|we|us)\b/i;
 /** How things are done in general, though it says "I": "how do I center a div", but not "how many people are we inviting". */
 const GENERAL = /\bhow (?:do|can|could|should|would|to|does|long|many|much|often)\b(?!.*\b(?:my|our)\b)(?!.*\b(?:am|are|was|were|did|have|had|will) (?:i|we)\b)/i;
+const HOW_MUCH = /\bhow (?:much|many|often)\b.*\bdo (?:i|we)\b/i;
 /** It asks for a way to do something: only words of theirs bring up more, "how do I pay the baker". */
 const HOW_TO = /^how (?:do|can|could|should|would) (?:i|we|you)\b|^how to\b/i;
 /** It asks for something particular, as if both knew of it: "what was the complaint about", "which hive lost its bees", "how much do I send home". It may still be about the world. */
-const PARTICULAR = /^which (?!is\b|are\b|of\b)|\bthe (?!\p{L}+est\b|most\b|best\b|world\b|difference\b|meaning\b|weather\b)\p{L}|\b(?:did|was|were)\b|\bdo (?:i|we)\b/iu, A_YEAR = /\b(?:1[5-9]|20)\d\d\b/;
+const PARTICULAR = /^which (?!is\b|are\b|of\b)|\b(?:their|his|her) \p{L}|\bthe (?!\p{L}+est\b|most\b|best\b|world\b|difference\b|meaning\b|weather\b)\p{L}|\b(?:did|was|were)\b|\bdo (?:i|we)\b/iu, A_YEAR = /\b(?:1[5-9]|20)\d\d\b/;
 /** Work on words that are right there, or sums: nothing earlier belongs to it. */
 const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
 const GIVEN_TEXT = /^(?:summari[sz]e|translate|rewrite|rephrase|paraphrase|proofread|correct|shorten|improve|edit|fix|check|explain|read|what does|make this|turn this)\b/i;
+const THANKS = /^(?:thanks?|thank you|thx|ty)\b[^.?!\n]{0,25}[.!]*$/i;
 const DETERMINER = /^(?:my|our|the|that|this|those|these|his|her|their)$/i;
 /** Whole in itself, so it goes on with nothing: a sum, the time or the date, who IMPEX is, what it can do or knows about them. */
 const STANDS_ALONE = new RegExp([
   "\\d\\s*(?:%|percent\\b|[-+*x×÷/]|plus\\b|minus\\b|times\\b|divided by\\b)\\s*(?:of\\s+)?\\d", "\\btime is it(?: in\\b|\\W*$)", "^what(?:'s| is|s) (?:the|today's) (?:time|date|day)\\W*$",
-  "^what (?:day|date|month|year) is (?:it )?(?:today|now)\\b|^what (?:month|year) is (?:it|this)\\b", "\\bmeaning of life\\b", "^(?:who|what) (?:are|can|do) (?:you|u)\\b(?: (?:up to|do|doing|called|for))?\\W*$",
+  "^what (?:day|date|month|year) (?:is|was) (?:it )?(?:today|tomorrow|yesterday|now)\\b|^what (?:month|year) is (?:it|this)\\b", "\\bmeaning of life\\b", "^(?:who|what) (?:are|can|do) (?:you|u)\\b(?: (?:up to|do|doing|called|for))?\\W*$",
   "\\b(?:know|tell me|remember|learned|saved) about (?:me|myself|you|yourself)\\b",
 ].join("|"), "i");
 
@@ -262,13 +264,13 @@ export function topicsOf(text: string, before: readonly string[] = []): Topic[] 
  * how a search calls the person besides "the user".
  */
 export function readAsk(text: string, o: { now: number; zone: string | undefined; before?: readonly string[]; searching?: boolean; name?: string }): Ask | undefined {
-  if (!text.trim() || !o.searching && (isBanter(text) || isSmallTalk(text))) return undefined;
+  if (!text.trim() || !o.searching && (isBanter(text) || isSmallTalk(text) || THANKS.test(text.trim()))) return undefined;
   const t = request(o.searching ? inTheirWords(text, o.name) : text), question = QUESTION.test(t), order = ORDER.test(t);
   const told = question || order ? [] : mattersForTold(t), past = o.searching || !told.length && REFERS.test(t) || (question || order || WISH.test(t)) && THEIR_OWN.test(t);
   if (asksAboutThem(t)) return { text: t, terms: [], past: false, mine: true, yours: false, question, order, minds: false, topics: [...TOPICS], all: true };
-  const mine = question && ABOUT_ME.test(t) && !GENERAL.test(t), particular = !mine && /^(?:who|what|when|where|which|how)/i.test(t) && !HOW_TO.test(t) && PARTICULAR.test(t) && !A_YEAR.test(t);
+  const mine = question && ABOUT_ME.test(t) && (!GENERAL.test(t) || HOW_MUCH.test(t)), particular = !mine && /^(?:who|what|when|where|which|how)/i.test(t) && !HOW_TO.test(t) && PARTICULAR.test(t) && !A_YEAR.test(t);
   // "How much do I send home", "what time is the closing": a fact is wanted, and the small words may be all there is to say.
-  const fact = (mine || particular) && (LOOKS_UP.test(t) || WANTS_DAY.test(t) || WANTS_NUMBER.test(t)) && !STANDS_ALONE.test(t);
+  const fact = question && (LOOKS_UP.test(t) || WANTS_DAY.test(t) || WANTS_NUMBER.test(t)) && !STANDS_ALONE.test(t);
   if (!past && !/\b(?:my|our)\b/i.test(t) && ON_THE_SPOT.test(t)) return undefined;
   let span = past || mine ? pastSpan(t, o.now, o.zone ?? "UTC", past || /\b(?:was|were|did|had)\b/i.test(t)) : undefined;
   if (span && !o.zone) span = { from: span.from - DAY / 2, to: Math.min(o.now, span.to + DAY / 2) }; // their day may begin up to half a day off
@@ -431,7 +433,9 @@ function matters<T extends Talk>(ask: Ask, index: Index<T>, most: number): Found
 }
 
 /** How near in meaning an exchange has to be to come up for a question about their own things, for one about something particular, beside a word in common for any other or without a telling one, and how many come up by that alone (measured, ADR-0387). */
-const ALIKE = 0.25, ALIKE_MAYBE = 0.3, ALIKE_TOO = 0.35, ALIKE_MOST = 2;
+const ALIKE_AT_ALL = 0.2, ALIKE = 0.25, ALIKE_MAYBE = 0.3, ALIKE_TOO = 0.35, ALIKE_MOST = 4;
+/** A fact is wanted, not advice. */
+const A_FACT = /^(?:who|whom|whose|what|when|where|which|how (?:much|many|long|far|old|big|often|high|tall))(?:'?s|'?re|'?d)?\b(?!.*\b(?:should|can|could|would) (?:i|we)\b)|^(?:remind|tell) me (?:what|who|when|where|which|how)\b/i;
 /** The exchanges that share its words, its day or its meaning, the best first. */
 function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = false }: Limits): Found<T>[] {
   let strong = ask.terms.filter((t) => !t.weak);
@@ -472,8 +476,8 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   // "What do we feed the cat": they spoke of a kibble. Other questions and orders need a word of theirs besides: "who is playing
   // at the reception", "order new strings"; and for one about the world the meaning only settles which line comes first.
   const inSpan = (t: Talk) => !ask.span || t.at >= ask.span.from && t.at < ask.span.to;
-  const near = new Map<string, number>(), stranger = strong.some((t) => t.who && known(t) === Infinity), surely = ask.past || ask.mine && !HOW_TO.test(ask.text);
-  const alike = surely || ask.particular === true && !stranger, least = !strong.length ? ALIKE_TOO : surely ? ALIKE : ALIKE_MAYBE;
+  const near = new Map<string, number>(), stranger = strong.some((t) => t.who && known(t) === Infinity), surely = ask.past || ask.mine && !HOW_TO.test(ask.text), of = ask.order && ask.terms.some((t) => t.own === 2);
+  const alike = surely || of || (ask.particular || ask.question && !strong.length) && !stranger, looksUp = surely && A_FACT.test(ask.text), least = looksUp && !(ask.past && strong.length) || of ? ALIKE_AT_ALL : surely ? ALIKE : strong.length ? ALIKE_MAYBE : ALIKE_TOO;
   const besides = LIFE.test(ask.text) || !stranger && LOOKS_UP.test(ask.text) && strong.some((t) => t.own);
   if (alike || pool.size) for (const { id, near: n } of index.like(ask.text, 40)) {
     near.set(id, n);
@@ -482,6 +486,7 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   }
 
   const found: Found<T>[] = [];
+  let held = 0;
   if (strong.length || alike && !ask.span) for (const talk of pool.values()) {
     const asked = !tells(talk), answer = talk.answer ?? "", means = near.get(talk.id) ?? 0;
     if (asked && (NO_IDEA.test(answer.slice(0, 200)) || !ask.past && onlyAsks(answer))) continue;
@@ -504,6 +509,7 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
     const kind = asked && !ask.past ? 0.55 : 1, fresh = 1 + 0.2 * 2 ** (-(now - talk.at) / (30 * DAY));
     const words = cover + (light ? 0.5 * extra / light : 0), by = kind * fresh * (inSpan(talk) ? 1 : 0.4) * (holds ? 1.3 : 1), score = (words + Math.max(0, means)) * by;
     if (!wide && fits && !alike && words * by < 0.3) continue;
+    if (fits) held = Math.max(held, cover);
     found.push({ talk, score, by: new Set([mine, yours, question, lead].flatMap((m) => m?.by ?? [])), answer: asked || ask.yours || fromAnswer > got / 4 || ask.advice === true && ask.wants!.test(answer), ...(fits ? {} : { alike: true as const }) });
   }
   else if (ask.span) {
@@ -513,10 +519,12 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   }
 
   found.sort((a, b) => b.score - a.score || b.talk.at - a.talk.at);
+  // The right one is not always the nearest: when no line holds most of what they ask for, a few that come near are shown.
+  const more = wide || looksUp && held < 0.6, close = more ? least : surely ? ALIKE : least;
   const best = found[0]?.score ?? 0, nearest = Math.max(0, ...near.values()), kept: Found<T>[] = [], said = new Set<string>();
   for (const f of found) {
-    if (kept.length >= max || (strong.length || !ask.span) && f.score < best * (wide ? 0.2 : alike || besides ? 0.4 : 0.6)) break;
-    if (f.alike && (near.get(f.talk.id)! < nearest * (wide ? 0.4 : 0.7) || !wide && kept.filter((k) => k.alike).length >= (surely ? ALIKE_MOST : 1))) continue;
+    if (kept.length >= max || (strong.length || !ask.span) && f.score < best * (more ? 0.2 : alike || besides ? 0.4 : 0.6)) break;
+    if (f.alike && (near.get(f.talk.id)! < Math.max(close, nearest * (wide ? 0.4 : more ? 0.5 : 0.7)) || !wide && kept.filter((k) => k.alike).length >= (more ? ALIKE_MOST : surely || of ? 2 : 1))) continue;
     const text = same(f.talk);
     if (said.has(text)) continue;
     said.add(text);
@@ -586,7 +594,7 @@ export const without = <T extends Talk>(index: Index<T>, skip: (talk: T) => bool
 });
 
 /** How many earlier exchanges to show for a message at most. `small`: for a model with a small window. */
-export const mostOf = (ask: Ask, small = false): number => (ask.all ? 8 : ask.past || ask.days ? 6 : 4) / (small ? 2 : 1);
+export const mostOf = (ask: Ask, small = false): number => (small ? ask.all ? 4 : ask.past || ask.days ? 3 : 2 : ask.all ? 8 : ask.past || ask.mine || ask.days ? 6 : 4);
 
 /** They ask for what was said or settled, not only "did you see the game". */
 const ASKS_BACK = /\b(?:told?|tell|sa(?:y|id)|mention(?:ed)?|talk(?:ed)?|discuss(?:ed)?|spoke|remember|recall|remind|decid(?:e|ed)|agreed?|pick(?:ed)?|chose|plan(?:ned)?|promised?|recommend(?:ed)?|suggest(?:ed)?|last time|again)\b/i;

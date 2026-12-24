@@ -10,7 +10,7 @@ import { Accounts } from "../../src/public/accounts.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { KeptMeanings } from "../../src/public/talk-index.ts";
 import { Tenant, TenantStore } from "../../src/public/tenant-store.ts";
-import { leadOf, rank, readAsk, type Talk } from "../../src/shared/recall.ts";
+import { leadOf, mostOf, rank, readAsk, type Talk } from "../../src/shared/recall.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
 
 searchTiming.gapMs = 0;
@@ -116,7 +116,7 @@ test("the sealed store finds what the engine finds in memory, message for messag
     const { A, ask, talks } = filled(p);
     for (const c of p.cases) {
       const before = c.before ?? [], wanted = readAsk(c.ask, { now: NOW, zone, before });
-      const memory = wanted ? rank(wanted, talks, { now: NOW, max: wanted.past ? 6 : 4 }) : [];
+      const memory = wanted ? rank(wanted, talks, { now: NOW, max: mostOf(wanted) }) : [];
       assert.deepEqual(ask(A, c.ask, { before }).messages.map((m) => m.talk.id), memory.map((m) => m.talk.id), c.ask);
     }
   }
@@ -216,8 +216,8 @@ test("the meanings of a long talk are read a part at a time, the newest first, a
   r.both(r.A, "we dont work with artificial turf, too many complaints", "Okay, no artificial turf.", 9 * DAY);
   const talk = r.again(r.A), said = (q: string) => talk.recall(q, { now: NOW, zone }).messages.map((m) => m.talk.said), TURF = "do we put in fake grass";
   assert.equal(said(TURF).length, 1, "the newest at once");
-  for (let i = 0; i < 4 && !said(SALARY).length; i++);
-  assert.deepEqual(said(SALARY), [PAYCHECK], "the oldest after a few questions");
+  for (let i = 0; i < 4 && !said(SALARY).includes(PAYCHECK); i++);
+  assert.equal(said(SALARY)[0], PAYCHECK, "the oldest after a few questions");
 
   const kept = new KeptMeanings(30), fill = (account: string, n: number) => { const k = kept.of(account); for (let i = 0; i < n; i++) k.meanings.put(i, `the lighthouse ${i}`); };
   fill("a", 20); fill("b", 20); fill("c", 5);

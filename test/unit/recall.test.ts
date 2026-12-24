@@ -332,6 +332,14 @@ test("a question about something particular finds it by its meaning, though it d
   for (const ask of ["what year did titanic come out", "what's the tallest building in the world", "what day is it", "how are you doing", "when was the eiffel tower built", "how much is 3 times 4", "Who designed the Nike logo", "how do i get gum out of a seat"]) assert.deepEqual(recall(list, ask), [], ask);
 });
 
+test("a question about their own things gets a few lines that come near, since the right one is not always the nearest", () => {
+  const list = chat([[139, "got a job at Tony's pizza, 13.50 an hr plus tips", "Congrats on the job!"], [131, "can u make the first line hit harder", "Try: 'My grandmother's hands taught mine to listen.'"], [122, "got a 1390 on the sat, taking it again in october", "Great score already."],
+    [98, "dad said he can only pay 15k a year", "Let's look for scholarships then."], [70, "1450 this time!!!!", "Amazing jump!"], [44, "manager lets me switch shifts if i tell him by tuesday", "Good to know."], [25, "aws bill was 9,400 last month, way too much", "Look at unused instances first."],
+    [20, "Anika is going on maternity leave in January", "Plan the handover early."], [15, "the daycare closes at 5:30 and they charge 2 bucks a minute if we're late", "Ouch."]]);
+  for (const [ask, want] of [["how much do i make at work", 0], ["what was my highest sat score", 4], ["i need friday off, when do i have to say something", 5], ["what do we pay for hosting", 6], ["who's going to be out in january", 7]] as const) assert.ok(recall(list, ask, { max: 6 }).includes(list[want]!.said), `${ask}: ${recall(list, ask, { max: 6 }).join(" | ")}`);
+  for (const ask of ["Thank you, dear.", "how many cups are in a liter", "what is a safe note", "who are you", "what should i do", "how am i doing"]) assert.deepEqual(recall(list, ask), [], ask);
+});
+
 test("what only comes near what they ask for is shown and still counts as missing", () => {
   const list = shelf<Talk>();
   for (const t of chat([[50, "my paycheck comes on the 15th", "Good to know."], [30, "the plumber is called Dana", "Okay."]])) list.put(t);
@@ -519,6 +527,17 @@ test("what their business is comes up for what they have written for it", () => 
   assert.deepEqual(recall(list, "make a flyer for our grand opening"), [list[0]!.said]);
   assert.ok(recall(list, "write an instagram post about our most popular dish").includes(list[1]!.said), recall(list, "write an instagram post about our most popular dish").join(" | "));
   assert.deepEqual(recall(list, "write a poem about the sea"), []);
+});
+
+test("what somebody wants written about something of theirs is found by its meaning too", () => {
+  const list = chat([[150, "Hey, Dev here. I'm building Parcelo, we do same day delivery for pharmacies", "Nice to meet you, Dev!"], [144, "We're 7 people, all remote except me and Anika", "Good size to move fast."], [52, "my bf jordan and i broke up", "I'm sorry."], [9, "the plumber comes at 3", "Okay."]]);
+  for (const [ask, want] of [["write a one line description of my company", 0], ["how big is the team", 1], ["what's my ex's name", 2]] as const) assert.ok(recall(list, ask).includes(list[want]!.said), `${ask}: ${recall(list, ask).join(" | ")}`);
+  assert.deepEqual(recall(list, "write a haiku about the moon"), []);
+});
+
+test("an injury, a medicine and the hours somebody keeps free matter for what is planned", () => {
+  const list = chat([[95, "Dr. Lindqvist changed my heart pills to 25 milligrams.", "Noted."], [90, "tore my acl at practice :((( surgery is on the 22nd", "Rest up."], [54, "I don't take calls before 10, that's my deep work time", "Mornings stay free."], [46, "I fell in the bathroom last week but nothing is broken.", "I'm glad."], [22, "trying to stay off caffeine, it messes with my sleep", "Good call."]]);
+  for (const [ask, want] of [["Is grapefruit alright with what I take?", 0], ["can u give me a leg workout", 1], ["schedule a call with a candidate tomorrow", 2], ["How can I make my home safer?", 3], ["suggest an afternoon pick me up", 4]] as const) assert.ok(recall(list, ask).includes(list[want]!.said), `${ask}: ${recall(list, ask).join(" | ")}`);
 });
 
 test("things of a household, a job and a hobby are found by other words for them", () => {
