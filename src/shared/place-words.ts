@@ -61,7 +61,7 @@ export function tagOf(what: string): { tag: string; kitchen?: string; religion?:
 
 /** Kinds that mean something else as often as a place. They count only beside words such as "nearest" or "what time does ... close". */
 const LOOSE = new Set("gas petrol club bar er gp wc movie movies bowling camping lunch dinner sight attraction groceries laundry massage college university school police shelter ferry doctor spa pool pub bank park mall library museum gallery hospital".split(" "));
-const spelled = (words: Iterable<string>) => [...words].map((w) => w.replace(/[&.'-]/g, ".?").replace(/ /g, "[ -]?")).join("|");
+const spelled = (words: Iterable<string>) => [...words].map((w) => w.replace(/[&.'-]/g, "[&.' -]?").replace(/ /g, "[ -]?")).join("|"); // "a&e" is no "are"
 const FOODS = "sushi|ramen|pizzas?|burgers?|tacos?|pho|bbq|barbecue|shawarma|falafel|kebabs?|dim sum|steak|bagels?|wings|tapas|poke|gelato|brunch";
 const PLACES = `(?:${spelled([...TAGS.keys()].filter((w) => !LOOSE.has(w)))}|${spelled(Object.keys(WORSHIP))}|(?:${spelled(Object.keys(KITCHENS))}) (?:restaurant|food|place|spot|joint|cuisine)|${FOODS})(?:e?s)?`;
 const WANTED = "near|around|in|at|by|open|find|where|best|good|cheap|any|some|looking for|recommend|book|reserve|order|deliver\\w*|get(?: me)?|go(?:ing)? (?:to|for)|close to|need|want|show me|list(?: of)?|what|which|a|the";

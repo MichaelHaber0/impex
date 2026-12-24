@@ -75,12 +75,19 @@ test("a QR code is a picture made here; what does not fit is said with the limit
   await assert.rejects(async () => m.qr.run({ text: "x".repeat(214) }, ctx), /213/);
 });
 
-test("a chart is a picture; where none can be drawn the answer says what to do instead", async () => {
+const draws = spawnSync("ffmpeg", ["-hide_banner", "-decoders"], { encoding: "utf8" }).stdout?.includes("librsvg") ?? false;
+const needs = { skip: draws ? false : "ffmpeg with SVG is not installed" };
+
+test("a chart is a picture", needs, async () => {
   const m = made();
   await m.chart.run({ type: "bar", title: "Sales by month", labels: ["Jan", "Feb & <Mar>"], values: [3, 5.5] }, ctx);
   assert.equal(m.files[0]!.name, "Sales by month.png");
   assert.ok(m.files[0]!.bytes.subarray(0, 4).equals(PNG));
   assert.equal(m.files[0]!.bytes.readUInt32BE(16), 800, "800 pixels wide");
+});
+
+test("where no chart can be drawn the answer says what to do instead", async () => {
+  const m = made();
   await assert.rejects(async () => m.chart.run({ type: "bar", title: "x", labels: ["a"], values: [1, 2] }, ctx), /as many labels as values/);
   const none = made({ png: async () => undefined });
   await assert.rejects(async () => none.chart.run({ type: "pie", title: "x", labels: ["a", "b"], values: [1, 2] }, ctx), /make_spreadsheet/);
@@ -169,9 +176,6 @@ test("a meeting \"tomorrow at 3pm\" goes into a file as it was said: nobody has 
 });
 
 // ---- drawings, moving pictures and sounds (E-1857)
-
-const draws = spawnSync("ffmpeg", ["-hide_banner", "-decoders"], { encoding: "utf8" }).stdout?.includes("librsvg") ?? false;
-const needs = { skip: draws ? false : "ffmpeg with SVG is not installed" };
 
 test("a drawing goes out with its picture: a chat shows no SVG", needs, async () => {
   const m = made();
