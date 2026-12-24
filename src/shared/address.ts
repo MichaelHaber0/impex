@@ -42,6 +42,8 @@ const AT = "\u0001";
 const MAYBE = "\u0002";
 /** A dot in words or brackets: only somebody who gives an address writes one. */
 const DOT = "\u0003";
+/** What stands before an ordinary "at" that gives an address: "Email: jane at acme.example". */
+const ANNOUNCED = /\b(?:e-?mail|mail|address|adresse) ?[:=] ?$/;
 
 /**
  * A text with its addresses as one would type them (E-907). His voice is transcribed, and people write for people: "jane at
@@ -72,7 +74,23 @@ function standsIn(said: string, wanted: string, fits: (before: string) => boolea
 export function addressSpelledIn(text: string, address: string, typed = false): boolean {
   const said = typed ? text : asTyped(text), wanted = address.toLowerCase();
   if (!wanted.includes("@")) return false;
-  return standsIn(said, wanted.replace("@", AT)) || standsIn(said, wanted.replace("@", MAYBE), (before) => /\b(?:e-?mail|mail|address|adresse) ?[:=] ?$/.test(before));
+  return standsIn(said, wanted.replace("@", AT)) || standsIn(said, wanted.replace("@", MAYBE), (before) => ANNOUNCED.test(before));
+}
+
+/** A text with an "@" that is written as a code in a page or a link. */
+export const decodedAt = (text: string): string => text.replace(/&#0*64;|&#x0*40;|&commat;|%40/gi, "@");
+
+/**
+ * Every address a text writes, in whatever form and dress ("from:jane@acme.example", "**jane [at] acme.example**"). Broad on
+ * purpose: it says what the model wrote itself (E-1487), never what somebody gave.
+ */
+export function addressesWritten(text: string): string[] {
+  const said = asTyped(decodedAt(text)), out = new Set<string>();
+  for (const { 0: mark, index: at } of said.matchAll(/[\u0001\u0002]/g)) {
+    const local = /[a-z0-9._%+-]+$/.exec(said.slice(Math.max(0, at - 64), at))?.[0], domain = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+/.exec(said.slice(at + 1, at + 255))?.[0];
+    if (local && domain && (mark === AT || ANNOUNCED.test(said.slice(Math.max(0, at - 94), at - local.length)))) out.add(`${local}@${domain}`);
+  }
+  return [...out];
 }
 
 /** Whether a text only sounds like this address: "ask jane at acme.example" (review of PR 207). He is asked before it is used. */

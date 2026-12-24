@@ -230,10 +230,8 @@ interface ChatState {
   abort: AbortController | undefined;
   /** The yes or no question that is open: how it is answered, which tool it is about, and the request that asked. */
   waiter: { done: (said: "yes" | "no" | "other") => void; tool: string; item?: Item | undefined; again?: boolean } | undefined;
-  /** That question as it was sent, so an inline reply to another message is not taken for its answer. */
-  question?: string | undefined;
-  /** The questions before it: a "yes" sent as an inline reply to one of these allows nothing now. */
-  asked: string[];
+  /** The approval question that is waiting and when it was asked, so an inline reply to another message is not taken for its answer. */
+  question?: { text: string; at: number } | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -320,7 +318,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], asked: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), beside: [], paused: [], resuming: new Map() }));
+    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), beside: [], paused: [], resuming: new Map() }));
     return s;
   };
 
@@ -366,12 +364,11 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const answer = state.approvals.then(async () => {
       if (signal.aborted) return false;
       state.call?.say("I need a yes or no from you for that. I texted you the question.", "command");
-      const question = approvalQuestion(req);
-      await sendChat(chat, question);
+      const question = { text: approvalQuestion(req), at: Date.now() };
+      await sendChat(chat, question.text);
       state.question = question;
       const said = await nextReply(state, req.tool, item, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
       state.question = undefined;
-      state.asked = [...state.asked, question].slice(-20);
       if (said === "" || said === "other") req.unanswered = said || "silence";
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : said === "yes" ? "yes" : "no" });
       return said === "yes"; // only a clear yes approves
@@ -809,7 +806,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       // A yes or no sent as an inline reply to another of IMPEX's messages is not the answer to this question: a "yes" to that
       // one must never allow this one.
-      const fits = state.question !== undefined && answers.length > 0 ? answersQuestion(answers, state.question, state.asked) : "yes";
+      const fits = state.question !== undefined && answers.length > 0 ? answersQuestion(quoted ?? [], state.question.text, state.question.at) : "yes";
       const asked = attachments || fits !== "yes" ? undefined : state.waiter;
       // "Don't" and "never mind" decline what was asked, and everything else goes on. "Stop" and "cancel" still end it all.
       if (asked && letsGo(word)) { seen("answer"); return asked.done("no"); }

@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { Plan } from "../brain/plan.ts";
 import type { Refuted } from "./acceptance.ts";
 import type { Deed } from "./record.ts";
+import { keptPrivate } from "../models/private-data.ts";
 
 export const GOAL_STATUSES = ["active", "blocked", "done", "failed", "cancelled"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
@@ -102,6 +103,8 @@ export interface Goal {
   refusals?: number;
   /** Times in a row that every model was resting when a session wanted one: the next look comes later each time (E-1433). */
   modelWaits?: number;
+  /** Its words were written while Michael's business data was held: every session and every list that shows it is private (S-02, E-1498). */
+  private?: true;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */
@@ -204,6 +207,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
         startedAt: stamp(), ...(maxHours ? { maxHours } : {}), ...(dueAt ? { dueAt } : {}),
         history: [{ at: stamp(), event: "queued" }],
         ...(parentSession ? { parentSession } : {}),
+        ...keptPrivate(title, objective, ...(ask?.trim() ? [ask] : [])),
       };
       goals.push(goal);
       persist();
@@ -216,7 +220,9 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     update(id, patch) {
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
-      Object.assign(goal, patch, { updatedAt: stamp() });
+      // A session's report may repeat what it read, and so may its plan, its claim and what a check found: the goal keeps the mark with it.
+      const tells = patch.notes || patch.needs || patch.title || patch.objective || patch.plan || patch.claim || patch.unproven;
+      Object.assign(goal, patch, { updatedAt: stamp() }, tells ? keptPrivate() : {});
       // A field given as undefined is cleared (e.g. running when a session ends).
       for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (goal as unknown as Record<string, unknown>)[k];
       persist();
@@ -237,7 +243,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       if (!wasPausedOnly) for (const used of ["audits", "disputes", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
       // Something new from him is work again, also when only the last check was still to come (E-1562).
       if (goal.claim && (!wasPausedOnly || said?.trim())) { delete goal.claim; delete goal.cutOff; }
-      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp(), offMs: undefined }), ...(notes !== undefined ? { notes } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8) } : {}) });
+      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp(), offMs: undefined }), ...(notes !== undefined ? { notes, ...keptPrivate() } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8), ...keptPrivate(said) } : {}) });
       goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();
       tell(goal);

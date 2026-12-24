@@ -52,7 +52,10 @@ export interface ChatMessage {
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
   /** user: IMPEX wrote this message to start a run nobody watches (a goal's session with its notes): the request in it, which alone is his (E-1497). */
   request?: string;
-  /** A compaction summary: the email addresses the summarized part could trace, carried on whole (E-256, ADR-0280). */
+  /**
+   * The email addresses a compaction summary's part could trace, carried on whole (E-256, ADR-0280); on a tool result those
+   * his yes to that call covered, so that he is asked about one only once in a conversation (E-1487).
+   */
   addresses?: string[];
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */
   at?: string;

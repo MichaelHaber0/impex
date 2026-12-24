@@ -15,6 +15,7 @@ import { CHORE_IDS } from "../../setup/chores.ts";
 import { AUTONOMY_LEVELS } from "../../governor.ts";
 import { exportMemory } from "../../memory/export.ts";
 import { costReport, formatCostReport, readUsage } from "../../models/cost-report.ts";
+import { showsKept } from "../../models/private-data.ts";
 
 export const DASHBOARD_GROUP = "dashboard";
 export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: settings, autonomy, setup status and fixes, logs, workflows, reconnecting a service, proposals, memory corrections";
@@ -120,7 +121,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     risk: "reversible", group: DASHBOARD_GROUP, input: wfInput,
     riskFor: (i) => (i.action === "remove" ? "consequential" : "reversible"),
     async run(i) {
-      if (i.action === "list") return JSON.stringify(app.workflows.list());
+      if (i.action === "list") { showsKept(...app.workflows.list()); return JSON.stringify(app.workflows.list()); }
       const { action, ...rest } = i;
       const r = await manageAction(app, { kind: "workflow", action, ...rest } as z.infer<typeof manage>);
       if (r.status !== 200) throw new Error(String((r.data as { error?: string }).error ?? "Could not do that."));
@@ -162,7 +163,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     name: "proposals_show",
     description: "Skills and lessons IMPEX proposes to keep, waiting for Michael's yes or no (the window's Proposals).",
     risk: "read_only", group: DASHBOARD_GROUP, input: none,
-    async run() { return JSON.stringify(app.proposals.list()); },
+    async run() { showsKept(...app.proposals.list()); return JSON.stringify(app.proposals.list()); },
   };
   const decideInput = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
   const proposalDecide: Tool<z.infer<typeof decideInput>> = {

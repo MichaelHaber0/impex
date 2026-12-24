@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
 import { localZone, wallToInstant, zoneOffsetMin } from "./time.ts";
+import { keptPrivate } from "../models/private-data.ts";
 import type { Trigger, TriggerState } from "./triggers.ts";
 
 export const REPEATS = ["none", "hourly", "daily", "weekly"] as const;
@@ -39,6 +40,10 @@ export interface Job {
   retryAt?: string;
   /** Only on the copies `due()` returns: the job is due for its retry, not for its next occurrence. */
   retryOnly?: boolean;
+  /** Written while a task held Michael's business data: its runs, its reports and any list that shows it are private (S-02). */
+  private?: true;
+  /** The same for `lastResult`, which a watch compares its next run with. */
+  resultPrivate?: true;
 }
 
 /**
@@ -65,7 +70,7 @@ export const newJobId = () => `j_${randomBytes(4).toString("hex")}`;
 
 export interface Schedule {
   /** With `id` (minted by the caller), adding the same id again returns the job already there instead of a copy. */
-  add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
+  add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger; private?: true }): Job;
   list(): Job[];
   due(): Job[];
   /** Advance a repeating job, remove a one-off. With `dueAt` (the `nextRunAt` a pass saw), only that occurrence: false,
@@ -84,7 +89,7 @@ export interface Schedule {
   /** The retry a pass saw is taken by it: false when it was already taken or changed. */
   takeRetry(id: string, retryAt: string): boolean;
   /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
-  setResult(id: string, text: string): void;
+  setResult(id: string, text: string, isPrivate?: boolean): void;
   /** What a trigger saw on its last check. */
   setTriggerState(id: string, state: TriggerState): void;
   /** Take in jobs made elsewhere (the PC's, moved to the server), keeping their ids; a job already here is not
@@ -141,7 +146,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
 
   return {
-    add({ id, objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger }) {
+    add({ id, objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger, private: priv }) {
       load();
       if (id !== undefined && !JOB_ID.test(id)) throw new Error(`Not a job id: ${id}`);
       const already = id === undefined ? undefined : jobs.find((j) => j.id === id);
@@ -157,6 +162,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
         ...(quiet ? { quiet: true } : {}),
         ...(cron ? { cron } : {}),
         ...(trigger ? { trigger } : {}),
+        ...(priv ? { private: true } : keptPrivate(message ?? objective)),
         createdAt: new Date(now()).toISOString(),
       };
       jobs.push(job);
@@ -244,11 +250,13 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       }
       return ok.map((j) => j.id);
     },
-    setResult(id, text) {
+    setResult(id, text, isPrivate) {
       load();
       const job = jobs.find((j) => j.id === id);
       if (!job) return;
       job.lastResult = text.replace(/\s+/g, " ").trim().slice(0, MAX_RESULT);
+      if (isPrivate) job.resultPrivate = true;
+      else delete job.resultPrivate;
       save();
     },
   };

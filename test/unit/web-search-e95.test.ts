@@ -163,3 +163,27 @@ test("a business's lead search gets the addresses that were found (E-1483)", asy
   assert.deepEqual(await providers.sources[0]!.find({ segment: "bedding store", market: "Austin, TX", limit: 5 }), []); // a directory page is no business
   app.close?.();
 });
+
+test("E-93: search words and texts to translate of a task that holds his private data stay away from services that keep them", async (t) => {
+  const searched: string[] = [], translated: string[] = [];
+  const { app } = testApp({});
+  t.after(() => app.close());
+  app.tools.add([exaTool(async (i) => (searched.push((i as { query: string }).query), EXA))]);
+  const fetch = (async (u: string | URL | Request) => {
+    if (!String(u).includes("mymemory")) return new Response("", { status: String(u).includes("duckduckgo") ? 202 : 200 });
+    translated.push(new URL(String(u)).searchParams.get("q")!);
+    return new Response(JSON.stringify({ responseData: { translatedText: "Hola" }, responseStatus: 200 }));
+  }) as typeof globalThis.fetch;
+  const run = (name: string, input: unknown, holds: boolean) => inTaskScope(holds, async () => app.tools.get(name)!.run(input as never, { signal: new AbortController().signal, now: Date.now, fetch }));
+  const query = "Lena Brandt refund complaint", text = { text: "Lena wants her money back", to: "es" };
+  await assert.rejects(run("web_search", { query }, true), /Exa was not asked: it may keep the words/);
+  await assert.rejects(run("translate", text, true), /MyMemory keeps every text it gets.*Translate it yourself/);
+  assert.deepEqual([searched, translated], [[], []]);
+  await run("web_search", { query }, false);
+  await run("translate", text, false);
+  assert.deepEqual([searched, translated], [[query], [text.text]]);
+  app.settings.set({ privateRouting: "off" }); // his own word: no such difference
+  await run("web_search", { query }, true);
+  await run("translate", text, true);
+  assert.deepEqual([searched.length, translated.length], [2, 2]);
+});

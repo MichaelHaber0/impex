@@ -16,8 +16,8 @@
 // 2. Who "me" and a name are (E-131), for the full-access guard in src/governor-refusals.ts: "send me", "cc me", "forward
 //    it to my phone" bind to his own addresses, and "email Bob" binds to the address saved for his contact Bob, not to
 //    one a mail supplied. Addresses that reached a contact while a task had read outside text do not count for that.
-import { addressMaybeIn, addressSpelledIn, asTyped, isEmailAddress, mailboxAddress } from "./shared/address.ts";
-import { numbersIn, sameNumber } from "./shared/phone-number.ts";
+import { addressesWritten, addressMaybeIn, addressSpelledIn, asTyped, decodedAt, isEmailAddress, mailboxAddress } from "./shared/address.ts";
+import { holdsNumber, numbersIn, phonesIn } from "./shared/phone-number.ts";
 import { IMAGE_GONE } from "./shared/pictures.ts";
 import { insteadOf } from "./shared/typos.ts";
 import { confirms } from "./shared/yes-no.ts";
@@ -90,8 +90,7 @@ function atTokens(text: string): Array<{ value: string; exact: boolean }> {
 
 /** Every exact email address in a text, lower case ("write to bob@x.com." gives bob@x.com). Encoded "@" is read too. */
 export function addressesInText(text: string): string[] {
-  const plain = text.replace(/&#0*64;|&#x0*40;|&commat;/gi, "@").replace(/%40/g, "@");
-  return atTokens(plain).filter((t) => t.exact && isEmailAddress(t.value)).map((t) => t.value);
+  return atTokens(decodedAt(text)).filter((t) => t.exact && isEmailAddress(t.value)).map((t) => t.value);
 }
 
 /**
@@ -188,7 +187,8 @@ export function knownAddresses(from?: Known): KnownAddresses {
       read.push({ raw: text });
     },
     // An address nothing gave as written may still be spelled out in what he said or in what was read before it ("jane [at] acme.example").
-    wroteFirst(text) { for (const a of addressesInText(text)) if (!seen.has(a)) { if (spelledIn(said, a) || spelledIn(read, a)) put(a); else byModel.add(a); } },
+    // Once it is the model's own it stays so, in whatever form it was written: a tool that repeats it ("No contact matches ...") gives nothing.
+    wroteFirst(text) { for (const a of addressesWritten(text)) if (!seen.has(a) && !byModel.has(a)) { if (spelledIn(said, a) || spelledIn(read, a)) put(a); else byModel.add(a); } },
     picture() { sincePicture = 0; },
     get pictured() { return sincePicture <= PICTURE_TURNS; },
     has: (a) => seen.has(a.toLowerCase()) || spelledIn(said, a),
@@ -203,28 +203,39 @@ export function knownAddresses(from?: Known): KnownAddresses {
 /** What a tool message proves, for `traceAddresses`: a result of this tool that ran, not one a model wrote. */
 export type ResultSource = (toolName: string | undefined) => boolean;
 
+/** A whole question about the sentence before it: "OK?", "Is that ok with you?", "Sounds good?" */
+const IS_THAT_OK = /^\W*(?:(?:is|are|does|do|would|will|sounds?|looks?)\b[^?@]{0,24}\b)?(?:ok(?:ay)?|fine|good|all ?right|work)(?: (?:with|for|by|to) you)?\s*\?/i;
+const NOT_SO = /\b(?:not|never|no|none|cannot|unknown|instead|without)\b|n['’]t\b/i;
 /**
- * What IMPEX asked him to confirm: the question that ends its message, with the sentence before it when the question only
- * asks whether that is right. "I could not trace x@y.z. Shall I look it up?" asks nothing about the address.
+ * What IMPEX asked him to confirm: the question that ends its message, or the sentence before it when the question only asks
+ * whether that is right. "I could not trace x@y.z. Shall I look it up?" asks nothing about the address, and a yes to "this one
+ * or that one?", "Do you mean this one? Or that one?" or "Is the first one right?" picks none.
  */
 function askedAbout(text: string): string {
-  const parts = text.trim().slice(-600).split(/(?<=[.!?])\s+|\n+/), question = parts.at(-1) ?? "";
+  const parts = text.trim().slice(-600).split(/(?<=[.!?])\s+|\n+/), question = parts.at(-1) ?? "", before = parts.at(-2) ?? "";
   if (!/\?["'”’)]*$/.test(question)) return "";
-  return !question.includes("@") && /\b(?:right|correct|confirm)\b/i.test(question) ? parts.at(-2) ?? "" : question;
+  const several = (s: string) => addressesInText(s).length > 1 || numbersIn(s).length > 1;
+  if (question.includes("@") || numbersIn(question).length) return /^\W*or\b/i.test(question) || (/\bor\b/i.test(question) && several(question)) ? "" : question;
+  if (several(before) && /\b(?:first|second|third|last|former|latter|other|one of)\b/i.test(question)) return "";
+  return /\b(?:right|correct|confirm)\b/i.test(question) || (IS_THAT_OK.test(question) && !NOT_SO.test(before)) ? before : question;
 }
+/** His yes to that. "Yes, the gmail one" is none when no gmail address was asked about. */
+const saysYesTo = (answer: string, asked: string): boolean =>
+  asked !== "" && confirms(answer) && (answer.toLowerCase().match(/\b(?:gmail|outlook|hotmail|yahoo|icloud|aol|proton|gmx|msn)\b/g) ?? []).every((p) => asked.toLowerCase().includes(p));
 
 /** A question for somebody's address, and an answer that is nothing but one: "What is her email?" "Jane at acme.example". */
 const ASKS_ADDRESS = /\b(?:e-?mail|address|adresse)\b[^?]*\?["'”’)]*$/i;
 const ONLY_AN_ADDRESS = /^[\s"'“‘(]{0,3}[^\s@]+ (?:at|At) [^\s@]+[\s"'”’).!]{0,4}$/;
 
-/** Where IMPEX's notes begin in the prompt of a goal's session saved before such a message carried its `request` (E-1497). */
-const GOAL_NOTES = "\nWhere you left off (your own notes";
+/** Where IMPEX's own text begins in the prompt of a goal's or job's run saved before such a message carried its `request` (E-1497). */
+const RUN_NOTES = /\nWhere you left off \(your own notes|\n\nThe scheduled time is now: /;
 /** His words in a user message: of one IMPEX wrote to start a run nobody watches, only the request in it. */
-const hisPart = (m: { text: string; request?: string }): string => m.request ?? (m.text.startsWith("Background goal [") ? m.text.split(GOAL_NOTES)[0]! : m.text);
+export const hisPart = (m: { text: string; request?: string }): string => m.request ?? (/^(?:Background goal \[|Scheduled task \()/.test(m.text) ? m.text.split(RUN_NOTES)[0]! : m.text);
 
 /**
- * IMPEX's own lines of his other conversations in the system prompt (`recentElsewhere` in src/app.ts) begin like this. What
- * it said there is as much a model's text as what it says here (E-1496).
+ * A line of IMPEX's own earlier words begins like this wherever it is shown again: his other conversations in the system
+ * prompt (`recentElsewhere` in src/app.ts), an old answer (recall_past), a message it sent him, a goal's notes. What it said
+ * there is as much a model's text as what it says here (E-1496).
  */
 export const OWN_LINE = "  You: ";
 export const withoutOwnLines = (text: string): string => text.split("\n").filter((line) => !line.startsWith(OWN_LINE)).join("\n");
@@ -251,13 +262,16 @@ export function traceAddresses(messages: ReadonlyArray<{ role: string; text: str
       if (m.internal) for (const a of m.addresses ?? []) into.carry(a);
       else {
         into.add(hisPart(m));
-        if (asked && confirms(m.text)) into.confirm(asked);
+        if (saysYesTo(m.text, asked)) into.confirm(asked);
         if (forAddress && ONLY_AN_ADDRESS.test(m.text)) into.confirm(`Email: ${m.text}`);
         if (m.text.includes(IMAGE_GONE)) into.picture();
         asked = "";
         forAddress = false;
       }
-    } else if (m.role === "tool" && !m.isError && fromWorld(calledAs.get(m.toolCallId ?? ""))) into.addResult(m.text);
+    } else if (m.role === "tool") {
+      if (m.addresses?.length) into.confirm(m.addresses.join("\n")); // he saw whom this call goes to and said yes
+      if (!m.isError && fromWorld(calledAs.get(m.toolCallId ?? ""))) into.addResult(withoutOwnLines(m.text));
+    }
     if (m.images?.length) into.picture();
   }
   return into;
@@ -271,12 +285,14 @@ function bookOf(people: PeopleBook | undefined): Book {
 /**
  * Whether a phone number a contact is about to get is a guess (E-1205): it stands neither in his own words nor in anything
  * read before the model wrote it (`texts`: his memory and rules), so it was read off a picture or made up. One that is
- * saved but unconfirmed stays a guess however often the contact book shows it; his own words or his yes settle it.
+ * saved but unconfirmed stays a guess however often the contact book shows it; his own words or his yes settle it. A compaction
+ * summary carries on the numbers in it that were given (`givenNumbers`). `abroad`: with a country code he left out it is still
+ * his number, which is enough to keep it; before a text goes there he sees the whole number once.
  */
-export function isGuessedNumber(number: string, messages: Parameters<typeof traceAddresses>[0], fromWorld: ResultSource, texts: readonly string[], people?: PeopleBook): boolean {
+export function isGuessedNumber(number: string, messages: Parameters<typeof traceAddresses>[0], fromWorld: ResultSource, texts: readonly string[], people?: PeopleBook, abroad = false): boolean {
   const wanted = numbersIn(number)[0];
   if (!wanted) return false;
-  const holds = (text: string) => numbersIn(text).some((n) => sameNumber(n, wanted));
+  const holds = (text: string) => holdsNumber(text, wanted, abroad);
   const calledAs = new Map<string, string>();
   let given = texts.some(holds), byModel = false, asked = "";
   for (const m of messages) {
@@ -285,13 +301,30 @@ export function isGuessedNumber(number: string, messages: Parameters<typeof trac
       if (m.text.trim()) asked = askedAbout(m.text);
       for (const c of m.toolCalls ?? []) calledAs.set(c.id, c.name);
     } else if (m.role === "user" && !m.internal) {
-      if (holds(hisPart(m)) || (confirms(m.text) && holds(asked))) return false;
+      if (holds(hisPart(m)) || (saysYesTo(m.text, asked) && holds(asked))) return false;
       asked = "";
-    } else if (m.role === "tool" && !m.isError && !byModel && fromWorld(calledAs.get(m.toolCallId ?? ""))) given ||= holds(m.text);
+    } else if (m.role === "user") given ||= (m.addresses ?? []).some(holds);
+    else if (m.role === "tool" && !m.isError && !byModel && fromWorld(calledAs.get(m.toolCallId ?? ""))) given ||= holds(withoutOwnLines(m.text));
   }
   let unsure: readonly string[] = [];
   try { unsure = people?.unsurePhones?.() ?? []; } catch { /* an unreadable contact book proves nothing */ }
-  return !given || unsure.some((n) => sameNumber(n, wanted));
+  return !given || unsure.some(holds);
+}
+
+/** The telephone numbers in a summary that the summarized messages gave: they go on with it, as traced addresses do. */
+export const givenNumbers = (summary: string, messages: Parameters<typeof traceAddresses>[0], fromWorld: ResultSource): string[] =>
+  [...new Set(phonesIn(summary))].filter((n) => !isGuessedNumber(n, messages, fromWorld, []));
+
+/**
+ * Why a call that keeps its text for later is refused, or asked about, because of a telephone number nobody gave (E-1205):
+ * read back in another conversation, it would count as given. Contacts keep such a number with a mark instead.
+ */
+export function inventedNumber(tool: { name: string; keepsText?: boolean; marksGuesses?: boolean }, input: unknown, guessed: (number: string) => boolean, pictured: boolean): { decision: "ask" | "deny"; reason: string } | undefined {
+  const made = tool.keepsText && !tool.marksGuesses ? [...new Set(phonesIn(textOf(input)))].filter(guessed) : [];
+  if (!made.length) return undefined;
+  return pictured
+    ? { decision: "ask", reason: `${made.join(", ")} may be read from a picture, so check that it is right before IMPEX keeps that.` }
+    : { decision: "deny", reason: `Refused: ${tool.name} was not run because ${made.join(", ")} appears nowhere in Michael's words or in what this task read, so it may be invented (E-1205). Never guess a phone number: leave it out, look the person up (contact_find), or say plainly whose number is missing. Nothing was saved.` };
 }
 
 /** What an address rests on. */

@@ -20,6 +20,7 @@ import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
 import type { Attempt, ChatMessage } from "../models/types.ts";
+import { inTaskScope } from "../models/private-data.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
 import type { Category, Priority } from "../notify/courier.ts";
 import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
@@ -398,10 +399,13 @@ function filesOf(app: App, goal: Goal, did: readonly Deed[], answer: string, lea
 const AS_IT_IS = "As it is now";
 const wrotePaths = (did: readonly Deed[]): string[] => did.flatMap((d) => [d.input.path, d.input.file_path, d.input.file, d.input.filename, d.input.save_as, d.input.to].filter((p): p is string => Boolean(p)));
 
-/** One work session for one goal. Never throws: a failure is recorded on the goal. */
-export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<void> {
+/**
+ * One work session for one goal. Never throws: a failure is recorded on the goal. The scope lies around the whole round, so that
+ * the session, its audit, the texts about it and the report kept on the goal share one answer to "is this private?" (E-1498).
+ */
+export const runGoalRound = (app: App, goal: Goal, opts: GoalRunOptions): Promise<void> => inTaskScope(goal.private === true, async () => {
   try { await goalRound(app, goal, opts); } finally { dropCopies(app); }
-}
+});
 
 async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<void> {
   const now = opts.now ?? Date.now;
@@ -751,7 +755,7 @@ export async function recoverGoals(app: App): Promise<void> {
     app.logger.warn("goal_interrupted", { goal: g.id, status: g.status, interrupted: g.interrupted ?? 0 });
     if (g.status === "failed" && (g.interrupted ?? 0) >= MAX_INTERRUPTED) {
       const made = filesOf(app, g, g.did ?? [], "", AS_IT_IS);
-      await app.notifier.notify(said(`I stopped working on "${g.title}": ${g.needs}\nSay "resume goal ${g.id}" to try again.`, made.note), { title: `Goal stopped: ${g.title}`, kind: "result", category: "problem", priority: "high", missionId: g.id, ...(g.sessionId ? { session: g.sessionId } : {}), ...(made.files.length ? { files: made.files } : {}) }).catch(() => {});
+      await app.notifier.notify(said(`I stopped working on "${g.title}": ${g.needs}\nSay "resume goal ${g.id}" to try again.`, made.note), { title: `Goal stopped: ${g.title}`, kind: "result", category: "problem", priority: "high", missionId: g.id, ...(g.private ? { private: true } : {}), ...(g.sessionId ? { session: g.sessionId } : {}), ...(made.files.length ? { files: made.files } : {}) }).catch(() => {});
     }
   }
 }

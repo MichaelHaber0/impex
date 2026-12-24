@@ -294,8 +294,28 @@ test("E-972: a currency written in the amount counts, one that names none is com
   assert.deepEqual(pairs(home), [[2, 2]]);
   assert.match(reconcileReport(home).notes.join(" "), /l\.csv.*foreign amount/);
 
-  const odd = reconcile(readTable("b.csv", "date,amount,currency,description\n2026-12-01,5.00,shells,Beach\n", BANK_COLUMNS), readTable("l.csv", "date,amount,memo\n2026-12-01,5.00,Beach\n", LEDGER_COLUMNS));
-  assert.deepEqual(odd.skipped.map((s) => [s.line, s.reason]), [[2, 'currency: "shells" is not a currency code such as USD']]);
+  // A currency IMPEX does not know is still one: no line is left out for it, and the report says so.
+  const odd = (memo: string) => reconcile(readTable("b.csv", "date,amount,currency,description\n2026-12-01,5.00,shells,Beach\n", BANK_COLUMNS), readTable("l.csv", memo, LEDGER_COLUMNS));
+  for (const [ledgerText, want] of [["date,amount,memo\n2026-12-01,5.00,Beach\n", [[2, 2]]], ["date,amount,currency,memo\n2026-12-01,5.00,Shells,Beach\n", [[2, 2]]], ["date,amount,currency,memo\n2026-12-01,5.00,USD,Beach\n", []]] as const) {
+    const r = odd(ledgerText);
+    assert.deepEqual([pairs(r), r.skipped], [want, []], ledgerText);
+    assert.match(reconcileReport(r).notes.join(" "), /b\.csv: its currency column says "SHELLS", not a currency code/);
+  }
+});
+
+test("E-972: whatever stands in the currency column, a line is never dropped for it", () => {
+  const table = (head: string, cells: readonly string[]) => `date,amount,currency,${head}\n${cells.map((c, i) => `2026-12-01,${10 + i}.00,${c},Shop ${i}`).join("\n")}\n`;
+  const run = (bank: readonly string[], ledger: readonly string[], currency?: string) => reconcile(readTable("b.csv", table("description", bank), BANK_COLUMNS), readTable("l.csv", table("memo", ledger), LEDGER_COLUMNS), currency ? { currency } : {});
+  for (const c of ["N/A", "n/a", "-", "none", "base", "home currency", "1", "Dollar", "C$", "R$", "₹", "Rs", "kr", "zł", "₺", "Fr.", "USDT", "Kč"]) {
+    const r = run([c, c, c], [c, c, c]);
+    assert.deepEqual([r.matches.length, r.skipped.length], [3, 0], c);
+  }
+  // The same money written two ways pairs, other money does not.
+  assert.deepEqual(pairs(run(["C$", "kr", "Rs.", "zł", "Dollar", "USDT", "kr"], ["CAD", "SEK", "INR", "PLN", "USD", "USD", "EUR"])), [[2, 2], [3, 3], [4, 4], [5, 5], [6, 6]]);
+  // A cell that names none takes the currency he gives, and says nothing by itself.
+  const none = run(["N/A", "-"], ["EUR", "USD"], "usd");
+  assert.deepEqual(pairs(none), [[3, 3]]);
+  assert.deepEqual(none.currencyNotes, []);
 });
 
 // ---- E-973: a shop names an item one way in its product data and another way on the page ----

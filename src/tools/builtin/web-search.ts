@@ -265,6 +265,8 @@ const restFor = (status: number, retryAfter?: string | null): number =>
 export interface SearchSources {
   /** The search of a service Michael connected (src/connections/search.ts), asked when DuckDuckGo gives nothing. */
   connected?: () => ((query: string, maxResults: number, ctx: ToolContext) => Promise<SearchResult[]>) | undefined;
+  /** The task holds his private data, which that service must not get: it keeps the words it is asked for (E-93). */
+  keepsHere?: () => boolean;
   /** What the model may offer Michael when every search is down. */
   offer?: () => string | undefined;
   /**
@@ -277,7 +279,7 @@ export interface SearchSources {
   encyclopedia?: boolean;
 }
 
-export function createWebSearch({ connected, offer, agentSearch = false, encyclopedia = false }: SearchSources = {}): Tool<z.infer<typeof input>> {
+export function createWebSearch({ connected, keepsHere = taskHoldsPrivate, offer, agentSearch = false, encyclopedia = false }: SearchSources = {}): Tool<z.infer<typeof input>> {
   /** The service counts its free searches by this; one for as long as IMPEX runs, never a new one to get more. */
   const session = crypto.randomUUID();
   return {
@@ -319,7 +321,7 @@ export function createWebSearch({ connected, offer, agentSearch = false, encyclo
         let note = "";
         const duck = !rests("duckduckgo");
         if (duck) ({ status, rest, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo));
-        const service = results.length || taskHoldsPrivate() ? undefined : connected?.(); // his own service, but another company reads the question
+        const service = results.length || keepsHere() ? undefined : connected?.(); // his own service, but another company reads the question
         if (service) {
           results = await service(query, maxResults, { ...ctx, signal: AbortSignal.any([deadline, AbortSignal.timeout(8000)]) }).catch(() => []);
           deadline.throwIfAborted();

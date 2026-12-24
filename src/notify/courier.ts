@@ -38,6 +38,8 @@ export interface Entry {
   text: string;
   missionId?: string;
   session?: string;
+  /** Made with his private business data (E-1498): a task that reads it back holds private data. */
+  private?: true;
   outcome: Outcome;
   /** Why it was not sent now (a duplicate of, rate limit, a muted category, quiet hours). */
   why?: string;
@@ -60,6 +62,7 @@ export interface Outgoing {
   key?: string;
   missionId?: string;
   session?: string;
+  private?: true;
   files?: string[];
   deferrable?: boolean;
   urgent?: boolean;
@@ -358,6 +361,7 @@ export function createCourier(opts: CourierOptions): Courier {
         text: clip(redact(o.text).replace(/\s+/g, " ").trim(), MAX_TEXT),
         ...(o.missionId ? { missionId: o.missionId } : {}),
         ...(o.session ? { session: o.session } : {}),
+        ...(o.private ? { private: true as const } : {}),
         outcome: "pending", channels: [], attempts: 0,
         payload: { text: o.text.slice(0, MAX_PAYLOAD), ...(o.title ? { title: o.title } : {}), ...(o.files?.length ? { files: o.files } : {}), ...(o.skipChannels?.length ? { skip: o.skipChannels } : {}), ...(priority === "urgent" ? { urgent: true } : {}) },
       };

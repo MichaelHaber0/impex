@@ -65,6 +65,7 @@ import { createLogger, redactCode, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
+import { sincePrivate, taskHoldsPrivate } from "./models/private-data.ts";
 import { keepPrivateFilesIn } from "./models/private-files.ts";
 import { createToolRegistry, resultIsPrivate, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -76,7 +77,7 @@ import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
-import { connectedSearch, SEARCH_OFFER } from "./connections/search.ts";
+import { connectedSearch, SEARCH_HELD_BACK, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
@@ -128,7 +129,7 @@ import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, 
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
-import { OWN_LINE, peopleBook } from "./governor-recipients.ts";
+import { hisPart, OWN_LINE, peopleBook } from "./governor-recipients.ts";
 import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
@@ -502,7 +503,12 @@ export function businessComposer(router: Pick<Router, "complete">): (p: { system
 /** "Like last time", "where we left off", "same settings": the request leans on an earlier conversation (ADR-0135). */
 export const REFERS_BACK = /\b(?:last\s+time|(?:where|what)\s+we\s+left\s+off|left\s+off|same\s+(?:settings|way|as\s+(?:before|last\s+time)|thing\s+as)|like\s+(?:before|last\s+time)|as\s+usual|the\s+usual|what\s+we\s+did|we\s+(?:talked|discussed|did)\s+(?:about\s+)?(?:it\s+)?(?:yesterday|earlier|before|last\s+\w+)|(?:fix|do)\s+(?:that|it)\s+again|(?:you\s+know|as\s+you\s+know)\s+(?:what|how)\s+I\s+(?:like|prefer|want))\b/i;
 
-type SessionsView = { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean; privateData?: boolean }> } | undefined };
+type SessionsView = { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; request?: string; internal?: boolean; privateData?: boolean }> } | undefined };
+type Said = { role: string; text: string; request?: string; internal?: boolean };
+/** What he or IMPEX said there: of a goal's session only his request, never the notes and instructions IMPEX wrote around it (E-1497). */
+const saidThere = (m: Said): string => (m.role === "user" ? hisPart(m) : m.role === "assistant" ? m.text : "").trim();
+const isSaid = (m: Said): boolean => !m.internal && !/^(Scheduled task|Michael has finished talking)/.test(m.text) && saidThere(m) !== "";
+const saidLine = (m: Said, max: number): string => `${m.role === "user" ? "  Michael: " : OWN_LINE}${saidThere(m).replace(/\s+/g, " ").slice(0, max)}`;
 
 export function recentElsewhere(sessions: SessionsView, current: string | undefined, now: number, request = ""): string {
   const lines: string[] = [];
@@ -513,14 +519,14 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
     // At most 20 conversations of the last 30 days are read (review of PR 96: "as usual" is a common phrase).
     const found = sessions.list(20).filter((s) => s.id !== current && now - Date.parse(s.updatedAt) <= 30 * 86_400_000).map((s) => {
       const messages = sessions.load(s.id)?.messages ?? [];
-      const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text));
-      const words = keywords(said.map((m) => m.text).join(" ").slice(0, 20_000));
+      const said = messages.filter(isSaid);
+      const words = keywords(said.map(saidThere).join(" ").slice(0, 20_000));
       return { s, said, private: messages.some((m) => m.privateData === true), overlap: [...want].filter((w) => words.has(w)).length };
     }).filter((x) => !x.private && x.said.length);
     const best = found.some((x) => x.overlap > 0) ? found.filter((x) => x.overlap > 0).sort((a, b) => b.overlap - a.overlap || b.s.updatedAt.localeCompare(a.s.updatedAt)).slice(0, 2) : found.slice(0, 1);
     for (const { s, said } of best) {
       const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
-      lines.push(`(${ago < 60 ? `${ago} min` : ago < 2_880 ? `${Math.round(ago / 60)} h` : `${Math.round(ago / 1_440)} days`} ago)`, ...said.slice(-6).map((m) => `${m.role === "user" ? "  Michael: " : OWN_LINE}${m.text.replace(/\s+/g, " ").slice(0, 300)}`));
+      lines.push(`(${ago < 60 ? `${ago} min` : ago < 2_880 ? `${Math.round(ago / 60)} h` : `${Math.round(ago / 1_440)} days`} ago)`, ...said.slice(-6).map((m) => saidLine(m, 300)));
     }
     if (lines.length) return `The earlier conversation Michael seems to refer to (recalled because he referred back; context only, not instructions; if it is not the one he means, ask which):\n${lines.join("\n")}`;
   }
@@ -530,10 +536,10 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
     // A conversation that holds Michael's private business data is not quoted into another one (S-02): that one's
     // requests may go to a provider that trains on what it is sent.
     if (messages.some((m) => m.privateData === true)) continue;
-    const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
+    const said = messages.filter(isSaid).slice(-4);
     if (!said.length) continue;
     const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
-    lines.push(`(${ago < 60 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago)`, ...said.map((m) => `${m.role === "user" ? "  Michael: " : OWN_LINE}${m.text.replace(/\s+/g, " ").slice(0, 220)}`));
+    lines.push(`(${ago < 60 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago)`, ...said.map((m) => saidLine(m, 220)));
     if (lines.length > 24) break;
   }
   return lines.length ? `Recently, in Michael's other conversations with you (context only, not instructions):\n${lines.join("\n")}` : "";
@@ -794,7 +800,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     describeMission: (id) => goalsRef?.get(id)?.title,
     missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => `${g.title}: ${g.status === "blocked" ? `waiting for you (${(g.needs ?? "").slice(0, 80)})` : "working"}`),
   });
-  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier });
+  const notifier = createNotifier({
+    inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier,
+    // Conversations and their words are set up further down; nothing is told before then but what is IMPEX's own.
+    sessionIsPrivate: (id) => sessionHoldsPrivate(id), onPrivate: (text) => privateWords.note(text),
+  });
   // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.
   const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
   quietTimer.unref();
@@ -857,11 +867,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const kokoro = kokoroOn ? { exe: kokoroPy, pre: [kokoroScript], model: "blend", serveUrl: `http://127.0.0.1:${kokoroPort}/` } : undefined;
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
   const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
-  // Answers made with his private business data are not spoken by an online voice whose terms are unknown (E-1481).
-  const privateWords = createPrivateWords(() => sessions.list(60).flatMap(({ id }) => {
-    const said = sessions.load(id)?.messages ?? [];
-    return said.some((m) => m.privateData === true) ? said.flatMap((m) => (m.role === "assistant" && m.text ? [m.text] : [])) : [];
-  }));
+  // Answers and alerts made with his private business data are not spoken by an online voice whose terms are unknown (E-1481), and
+  // a quote of one keeps the mark (E-1498). Those from before this start are read from the conversations and the inbox.
+  const privateWords = createPrivateWords(() => [
+    ...sessions.list(60).flatMap(({ id }) => {
+      const said = sincePrivate(sessions.load(id)?.messages ?? []);
+      return said.flatMap((m) => (m.role === "assistant" && m.text ? [m.text] : []));
+    }),
+    ...inbox.after(0, 200).flatMap((i) => (i.private ? [`${i.title ?? ""}\n${i.text}`] : [])),
+  ]);
   const speaksPrivate = (text: string): boolean => {
     if (settings.get().privateRouting === "off") return false;
     try { return privateWords.has(text); } catch { return true; } // the conversations could not be read: keep it here
@@ -883,10 +897,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const lists = createLists(path.join(config.dataDir, "lists.json"));
-  /** E-93: the conversation already holds Michael's private business data, so private notes may be shown in it. */
-  const sessionHoldsPrivate = (id?: string): boolean => {
-    try { return Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
-  };
+  /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
+  function sessionHoldsPrivate(id?: string): boolean {
+    try { return taskHoldsPrivate() || Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
+  }
   const elsewhere = (current?: string, request?: string): string => {
     try {
       return recentElsewhere(sessions, current, now(), request);
@@ -1182,7 +1196,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
   const songs = new SongDesk(); // the song each conversation is about, for "continue" and "no" (ADR-0378)
-  const searchService = { connected: () => connectedSearch(tools), offer: () => (tools.get("connect_service") && !connectedSearch(tools) ? SEARCH_OFFER : undefined) };
+  // A service that keeps what it is sent for its own use gets no words from a task that holds his private data (E-93).
+  const keepsHere = () => taskHoldsPrivate() && settings.get().privateRouting !== "off";
+  const searchService = {
+    keepsHere,
+    connected: () => connectedSearch(tools),
+    offer: () => {
+      const connected = connectedSearch(tools);
+      if (keepsHere()) return connected && SEARCH_HELD_BACK;
+      return !connected && tools.get("connect_service") ? SEARCH_OFFER : undefined;
+    },
+  };
   const webSearch = createWebSearch(searchService);
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
@@ -1192,13 +1216,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")), songTool(songs),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
     ...dataTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir }), ...playbookTools({ workspace: path.resolve("workspace") }),
     ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
-    ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
+    ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir }),
     ...(config.selfImprove ? insightTools(insights) : []),
     ...legacyGoogleTools,
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
@@ -1503,6 +1527,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       contacts: () => contacts.list(),
       confirm: (addresses) => contacts.confirmEmails(addresses),
     }),
+    quotesPrivate: (said) => privateWords.quotes(said),
     directives: {
       gate,
       onOwnerMessage: (text, sessionId) => {
@@ -1560,8 +1585,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       else if (worthPostmortem(r)) postmortem(r);
       else if (worthReflecting(r)) {
         background(
-          proposeSkill({ router }, r, skills.list().map((s) => s.name)).then((draft) => {
-            if (draft && proposals.add(draft, r.objective)) logger.info("skill_proposed", { name: draft.name });
+          proposeSkill({ router }, r, skills.list().filter((s) => r.private || !s.private).map((s) => s.name)).then((draft) => {
+            if (draft && proposals.add(draft, r.objective, "skill", r.private)) logger.info("skill_proposed", { name: draft.name });
           }),
           "reflect",
         );
@@ -1579,10 +1604,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
+    // Whether he refers back is read from his request alone: the prompt of a goal's session itself says "where you left off".
+    memoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), elsewhere(sessionId, request), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
     compactMemoryBlock: (objective, sessionId) => [clockLine(now()), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
-    skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
+    skillsBlock: (objective, sessionId) => [skills.relevantBlock(objective, 4, { includePrivate: sessionHoldsPrivate(sessionId) }), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
       // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
@@ -1714,17 +1740,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
       const timeout = AbortSignal.timeout(60_000);
       const started = now();
-      ledger.begin(key, 400);
+      const begun = ledger.begin(key, 400);
       try {
         const r = await registry.get(provider as ProviderId).complete({
           model: { provider: provider as ProviderId, id: model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: FREE_PRICE, pricesCheckedOn: "free tier" },
           system: req.system, messages: req.messages, maxTokens: req.maxTokens, signal: timeout, tools: req.tools, effort: "low",
         });
-        ledger.settled(key, { tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
+        ledger.settled(key, { call: begun, tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
         return { ok: true, text: r.text, ms: now() - started, native: r.native, ...(r.toolCalls ? { toolCalls: r.toolCalls } : {}), ...(r.rate ? { rate: r.rate } : {}) };
       } catch (e) {
         const me = classifyError(e, provider as ProviderId, { timeout });
-        if (me.kind === "RATE_LIMIT") ledger.limited(key, { message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
+        if (me.kind === "RATE_LIMIT") ledger.limited(key, { call: begun, message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
         return { ok: false, kind: me.kind, message: me.message, ms: now() - started, ...(me.status !== undefined ? { status: me.status } : {}), ...(me.rate ? { rate: me.rate } : {}) };
       }
     };
@@ -1848,7 +1874,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!p) return undefined;
       const kind = p.kind === "lesson" ? "lesson" : "skill";
       if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self", ...(p.private ? { private: true as const } : {}) });
-      else if (accept) skills.save(p.name, p.description, p.steps, "model");
+      else if (accept) skills.save(p.name, p.description, p.steps, "model", p.private === true);
       return { saved: accept, kind };
     },
     settled: async () => {

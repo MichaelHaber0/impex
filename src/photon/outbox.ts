@@ -156,6 +156,12 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
   }
   const get = (key: string) => use((db) => toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown> | undefined));
 
+  /** What IMPEX sent as message `providerId` (a short note, kept after the send settles) and when, for a person's reply to it. */
+  function quoteOf(chat: string, providerId: string): { said: string; at: number } | undefined {
+    const row = use((db) => db.prepare(`SELECT key, created_at, ${NOTE} FROM photon_outbox WHERE chat = ? AND provider_id = ?`).get(chat, providerId)), said = row && noteOf(row);
+    return said ? { said, at: Number(row!.created_at) } : undefined;
+  }
+
   /** Moves a row forward. A state never goes back (a late "accepted" cannot undo "delivered"). Content is dropped once settled. */
   function mark(key: string, state: DeliveryState, extra: { providerId?: string; failure?: string; attempt?: boolean } = {}): OutboxRow | undefined {
     return use((db) => {
@@ -290,11 +296,8 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
       return mark(row.key, "read")?.state === "read";
     },
 
-    /** What IMPEX sent as message `providerId` (a short note, kept after the send settles), for a person's reply to it. */
-    previewOf(chat: string, providerId: string): string | undefined {
-      const row = use((db) => db.prepare(`SELECT key, ${NOTE} FROM photon_outbox WHERE chat = ? AND provider_id = ?`).get(chat, providerId));
-      return (row && noteOf(row)) || undefined;
-    },
+    quoteOf,
+    previewOf: (chat: string, providerId: string): string | undefined => quoteOf(chat, providerId)?.said,
 
     /** The person had something deleted: the notes that say it go too (E-1784). */
     forget(chat: string, says: (note: string) => boolean): void {
