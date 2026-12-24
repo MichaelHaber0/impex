@@ -63,7 +63,7 @@ test("a message is about making a shortcut, about shortcuts in general, or about
   for (const m of ["Make me a shortcut that splits the bill", "how do I make a shortcut that texts my mom?", "can you set up an automation on my iPhone that turns on low power mode at 20%",
     "make my iPhone read me the weather every morning at 7", "is there a way to build an iphone shortcut to log my water?", "how can I get a shortcut that calls my wife", "[Voice note] make me a shortcut that logs my water",
     "what do I type into Describe a Shortcut to split a bill?", "give me a prompt for a shortcut that tracks my water", "write the description to paste for an automation on my iPhone that texts mom", `${LINK} make this one but for 4 people`, `can you improve this shortcut? ${LINK}`, `translate this to Spanish ${LINK}`,
-    "make me another shortcut like that but for coffee", "can you make iPhone shortcuts?"]) assert.equal(talk(m), "make", m);
+    "make me another shortcut like that but for coffee", "can you make iPhone shortcuts?", "when my battery hits 20% turn on low power mode, can you make that automation for my iphone", "text my wife when I leave work, make that a shortcut"]) assert.equal(talk(m), "make", m);
   for (const m of [`what does this do? ${LINK}`, LINK, "is this shortcut safe?", "my water shortcut stopped working", "remind me at 5 to try my new shortcut", "how do I delete a shortcut", "how do I share a shortcut with my sister",
     "write a good description for my shortcut", "what's a good name for a shortcut that logs water?", "what is Describe a Shortcut?"]) assert.equal(talk(m), "about", m);
   for (const m of ["what's the keyboard shortcut for copy", "what's the weather", "make it shorter", "Miami", "set my phone alarm for 7 every morning", ""]) assert.equal(talk(m), undefined, m);
@@ -82,6 +82,15 @@ test("after one was made, what they say about \"it\" changes that one, and anyth
     "remind me at 5 to call mom", "tell me a joke", "summarize this article", "ok", "👍"]) assert.equal(talk(m, MADE), undefined, m);
   assert.equal(talk("the tip is wrong", { ...MADE, history: [...MADE.history, ...chat("what's the weather", "Sunny.")] }), undefined, "not any more once the talk went on");
   assert.equal(talk("make me a shortcut that logs my water", MADE), "make", "a new one");
+  // What it is to do stands in the message itself: a new one too. Without that, "that shortcut" is the one made before.
+  for (const o of [MADE, { ...MADE, connected: true }, { connected: true }]) for (const m of ["when my battery hits 20% turn on low power mode, can you make that automation for my iphone",
+    "every night at 10:30 remind me to lock the door, make that an iphone automation", "make this shortcut: ask who, then text them my ETA"]) assert.equal(talk(m, o), "make", m);
+  for (const m of ["make that shortcut shorter", "it should be 4 people, make that shortcut again", "run that shortcut every morning at 8"]) assert.equal(talk(m, MADE), "change", m);
+  for (const m of ["run that shortcut", "open my shortcuts please", "can you start the bill shortcut"]) assert.equal(talk(m, MADE), "about", m);
+  // IMPEX offered one, or they talked about it: "that automation" is then the one to make.
+  const offered = chat("is there a way my iphone can turn on low power by itself", "Yes, an automation on your iPhone can do that at any battery level.");
+  assert.equal(talk("can you build that automation", { history: offered }), "make");
+  assert.equal(talk("can you build that automation", { history: chat("my invoices take forever", "They could go out by themselves.") }), undefined);
   // Its words to paste instead of a file; a thanks in between; and an inline reply to the message with the file.
   assert.equal(talk("add a 25% option", { ...MADE, history: chat("make me a shortcut that splits the bill", "Here are the words.\n```copy\nMake a shortcut\n```") }), "change");
   assert.equal(talk("make it louder", { ...MADE, history: [...MADE.history, ...chat("thanks", "You're welcome.")] }), "change", "still the last thing that was made");
@@ -256,7 +265,7 @@ test("a finished shortcut is handed over also when no model is left to say so", 
   const s = await line(t, (r) => { if (afterTool(r)) throw Object.assign(new Error("pool-limit"), { status: 429 }); return { tools: [["make_shortcut", BILL]] }; });
   await s.pair(alice);
   await s.say(alice, "make me a shortcut that splits the bill");
-  assert.match(out(s)[0]!, /^Here is Split the Bill\.shortcut\.\n\nSplit the Bill: Works out/);
+  assert.match(out(s)[0]!, /^Split the Bill: Works out the tip and what each person pays\.\nTap the file/);
   assert.deepEqual(out(s).slice(1), ["<Split the Bill.shortcut>"]);
 });
 

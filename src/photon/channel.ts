@@ -277,7 +277,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     const wished = answer !== undefined && asVoiceNote.delete(answer);
     if (spoken.delete(chat) || wished) {
       const parts = splitCallReply(text);
-      const words = app.voice.speechEngine() ? speakableReply(parts.say, wished ? 1500 : 600) : undefined;
+      const words = app.voice.speechEngine() ? speakableReply(parts.say || (parts.text ? "I texted it to you." : ""), wished ? 1500 : 600) : undefined;
       if (words) {
         try {
           const { audio } = await speakWhole(app.voice, words, stop.signal);

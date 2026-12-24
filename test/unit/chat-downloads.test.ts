@@ -82,12 +82,12 @@ function chat(t: import("node:test").TestContext, steps: FakeStep[], options: (s
 }
 
 test("a tool's own words go out under the answer once, as they stand; a corrected one replaces the first", async (t) => {
-  const { hub, sent, dataDir } = chat(t, [bake("a", "Split the Bill", "10%"), bake("b", "Split the Bill", "15%"), { reply: "It splits any bill." }], (out) => ({
+  const { hub, sent, dataDir } = chat(t, [bake("a", "Split the Bill", "10%"), bake("b", "Split the Bill", "15%"), { reply: "Here you go." }], (out) => ({
     sendArtifact: async (_c, id) => void out.push(`file ${readArtifact(dataDir, id)!.name} = ${readArtifact(dataDir, id)!.bytes}`),
   }));
   hub.onMessage("me", "bake me one");
   await hub.idle();
-  assert.deepEqual(sent, ["It splits any bill.\n\nSplit the Bill: it works out 15%.\nTap the file, then Add Shortcut.", "file Split the Bill.shortcut = 15%"]);
+  assert.deepEqual(sent, ["Here you go.\n\nSplit the Bill: it works out 15%.\nTap the file, then Add Shortcut.", "file Split the Bill.shortcut = 15%"]);
 });
 
 test("words the model wrote into its answer already are not said twice", async (t) => {
@@ -111,6 +111,12 @@ test("what a card says stays out of the reply above it, however the model put it
     [MORNING, "Done — I made \"Morning Weather,\" a shortcut that speaks your current weather every weekday at 7 a.m. The file comes with your reply: tap it, then Add Shortcut (if it opens as a file, choose Share, then Shortcuts).\n\nOne thing to check: Apple starts automations off until you allow them, so open it in Shortcuts, tap Edit, then Automation, confirm the 7:00 a.m. weekday timing, and switch it on (on iOS 26 or older: Automation tab, +, Time of Day, Run Immediately, then pick \"Morning Weather\").", "Done."],
     [TIMER, "Here are the words for \"Describe a Shortcut\":\n\n> Make a shortcut called Focus Timer. Turn on Do Not Disturb, start a 25 minute timer.\n\nThat's the setup.", "Here are the words for \"Describe a Shortcut\":\n\nThat's the setup."],
     [TIMER, "**Focus Timer: Starts a 25 minute timer with Do Not Disturb.**\nOpen Shortcuts on your iPhone, tap +, choose \"Describe a Shortcut\" and paste this:\n```copy\nMake a shortcut named \"Focus Timer\".\nStart a timer for 25 minutes.\n```", ""],
+    // One sentence that says the card's first line again, or only its name: the card is the whole answer.
+    [BITCOIN, "Bitcoin Price shows the current price of bitcoin in US dollars.", ""],
+    [MORNING, "Morning Weather: reads the weather aloud every weekday at 7 a.m.", ""],
+    [BITCOIN, "**Bitcoin Price**", ""],
+    [TIMER, "Here's your shortcut!", "Here's your shortcut!"],
+    [MORNING, "Done!", "Done!"],
   ] as const) assert.equal(besideCard(reply, [card]), left);
 
   // What it does not say stays, and so does whatever is about something else.

@@ -35,6 +35,9 @@ const MAKE = [
   "fammi un comando rapido che divide il conto", "faz um atalho que divide a conta",
   "can u make me an automation for when i get home", "create an automation that turns off wifi when i leave home", "make me an automation for sunset",
   "i want siri to tell me the weather when i say good morning", "shortcut for turning on my lights", "Siri shortcut to log my water",
+  // What it does first, then what it should be.
+  "when my battery hits 20% turn on low power mode, can you make that automation for my iphone", "text my wife when I leave work, make that a shortcut",
+  "every night at 10:30 remind me to lock the door, make that an iphone automation", "when my car bluetooth connects open spotify and set the volume to 40%, make that automation",
 ];
 const ABOUT = [
   ...MAKE, "what does this do? https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef", "explain this shortcut",
@@ -48,7 +51,7 @@ const OTHER = [
   "automate my invoices", "set up an automation that emails my customers every Monday", "my phone bill is due every month", "remind me every morning to charge my phone",
   "text me when my phone is delivered", "what's new on the iPhone 18",
   "set my phone alarm for 7 every morning", "have my phone wake me up every morning at 7", "I want my phone to ring at 7 every day",
-  "make an automation that texts me when I get an email from the bank", "ask Siri what the weather is",
+  "make an automation that texts me when I get an email from the bank", "ask Siri what the weather is", "when a customer writes, answer within the hour, make that automation",
   "¿cuál es el atajo de teclado para copiar?", "quel est le raccourci clavier pour copier", "faz um atalho de teclado para isso",
 ];
 
@@ -59,7 +62,7 @@ test("a message about an iPhone shortcut is known from one about a keyboard, a d
 
 test("asking for one to be made is known from asking about one", () => {
   for (const t of MAKE) assert.equal(asksForShortcut(t), true, t);
-  for (const t of [...ABOUT.slice(MAKE.length), ...OTHER, "make a list of shortcut ideas", "suggest names for my shortcut", "write a tweet about my shortcut", "delete the shortcut"]) assert.equal(asksForShortcut(t), false, t);
+  for (const t of [...ABOUT.slice(MAKE.length), ...OTHER, "make a list of shortcut ideas", "suggest names for my shortcut", "write a tweet about my shortcut", "delete the shortcut", "make this shortcut work on my ipad", "make that shortcut shorter", "make this automation run earlier"]) assert.equal(asksForShortcut(t), false, t);
 });
 
 const GROUPS = ["shortcuts", "iphone", "pc", "contacts", "schedule", "code", "workspace", "world", "data", "browser"].map((name): ToolGroup => ({ name, description: "", tools: [] }));
@@ -128,7 +131,7 @@ const toolNames = (request: { tools?: { name: string }[] | undefined } | undefin
 
 test("asked for by iMessage: the signed file arrives under its own name, and one message says what it does and how to add it", async (t) => {
   const signer = pretendSigner();
-  const { channel, ingest, sent, uploads, groq } = setup(t, [call("make_shortcut", BILL), "It works out the tip and each share."], signer.fetch as typeof fetch);
+  const { channel, ingest, sent, uploads, groq } = setup(t, [call("make_shortcut", BILL), "Here's your shortcut!"], signer.fetch as typeof fetch);
   ingest({ type: "text", text: "Make me a shortcut that splits the bill." });
   await settle(channel);
   assert.ok(toolNames(groq.calls[0]).includes("make_shortcut"), "the tool is there at once");
@@ -136,7 +139,7 @@ test("asked for by iMessage: the signed file arrives under its own name, and one
   assert.deepEqual(signer.calls.map((c) => new URL(c.url).hostname), ["sign.shortcuty.app"]);
   const out = replies(sent);
   assert.deepEqual(out.map((c) => c.type), ["text", "attachment"], "no question first: a file for him changes nothing");
-  assert.match(out[0]!.text!, /^It works out the tip and each share\.\n\nSplit the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
+  assert.match(out[0]!.text!, /^Here's your shortcut!\n\nSplit the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
   assert.doesNotMatch(out[0]!.text!, /v1\/artifacts|IMPEX's check/);
   assert.deepEqual(uploads.map((u) => u.name), ["Split the Bill.shortcut"]);
   assert.match(JSON.stringify(readPlist(shortcutIn(uploads[0]!.bytes))), /is\.workflow\.actions\.showresult/);

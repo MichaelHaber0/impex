@@ -7,7 +7,7 @@ import { asksToDeleteFile, plainName } from "./kept-files.ts";
 import type { KeptFile } from "./tenant-store.ts";
 import type { WebTurn } from "./web.ts";
 import { fold } from "../shared/passages.ts";
-import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
+import { aboutShortcuts, asksForShortcut, describesIt, wantsThatOne } from "../shortcuts/asked.ts";
 import { isShortcutFile, shortcutIn, SIGNER } from "../shortcuts/file.ts";
 import { readPlist } from "../shortcuts/plist.ts";
 import { explain } from "../shortcuts/read.ts";
@@ -50,6 +50,8 @@ const FOR_LATER = /^\W*(?:(?:please|pls|can you|could you)\s+)*remind me\b(?!.*(
 /** Something new of another kind: "make me a pdf about dogs", but not "make another one", "give me a version without the tip". */
 const OTHER_THING = /\b(?:make|create|write|send|give|get|build|draw|generate|plan)\s+(?:me\s+|us\s+)?(?:an?|another|some|two)\s+(?!(?:[\w'’%-]+\s+)?(?:one|version|option|button|menu|step|question|copy|choice)\b)/i;
 const PRAISE = /^\W*(?:(?:thanks?|thank you|thx|ty|ok(?:ay)?|cool|nice|great|perfect|awesome|amazing|sweet|lovely|good|wow|yes|yep|yeah|no|nah|lol|haha|hi|hey|hello|so much|a lot|it|that|this|love|got|works?|worked|working|is|was|['’]s|very|all|much|impex|man|bro)\b\W*)+$/iu;
+/** Only the phone can do that: "run that shortcut" is no wish for another one. */
+const TO_RUN = new RegExp(`^\\W*(?:(?:please|pls|can you|could you|now)[\\s,]+)*(?:run|open|launch|start|play|test) (?:my|the|that|this|those|these) ${NAMED}${WORD}\\W*(?:for me|now|please|pls)?\\W*$`, "i");
 /** What is said of the thing just made: "make it 4 people", "without the tip", "it says there was a problem". */
 const OF_IT = /\b(?:it|that|this|them|instead|also|too|another|same|again|version|without|rename|shorter|longer|louder|bigger|smaller|faster|simpler)\b|\b(?:doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|not) (?:work|open|run|add|start|install|do anything)|\berrors?\b/i;
 const EDITS = /^\W*(?:(?:please|pls|can you|could you|would you|now|and|but|ok(?:ay)?|then|actually|just)[\s,]+)*(?:add|change|remove|rename|call it|name it|copy|drop|skip|ask|put|let|not|with|for|without|only|use|round|save|display|show (?!me\b)|(?:make|turn|switch|have) (?:it|that|this|them|the|one)|no (?!thanks|thank)|\d)/i;
@@ -89,9 +91,10 @@ export function shortcutTalk(o: {
   const about = aboutShortcuts(text), fresh = NEW.test(text);
 
   if (about || SAYS.test(text)) {
+    if (describesIt(text) && !FOR_LATER.test(text)) return "make";
     const known = o.made.length > 0 && (itIs || !o.connected || nameHits(o.made, text) > 0);
-    if (!fresh && DEFINITE.test(text) && (known || (o.connected && SAYS.test(text)))) return !known || question || OTHER_ORDER.test(text) ? "about" : "change";
-    if (!about) return undefined;
+    if (!fresh && DEFINITE.test(text) && (known || (o.connected && SAYS.test(text)))) return !known || question || OTHER_ORDER.test(text) || TO_RUN.test(text) ? "about" : "change";
+    if (!about) return wantsThatOne(text) && lately.some((m) => aboutShortcuts(m.text)) ? "make" : undefined;
     if (o.connected && !fresh && SAYS.test(text)) return "about";
     if (asksForShortcut(text)) return FOR_LATER.test(text) ? "about" : "make";
     if (asksForWords(text)) return "make";

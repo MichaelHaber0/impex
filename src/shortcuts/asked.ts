@@ -15,8 +15,9 @@ const PHONE = "\\b(?:my |the |your )?(?:i ?phone|phone|ipad)\\b";
 const AUTOMATION = new RegExp(`${PHONE}.{0,80}\\bautomations?\\b|\\bautomations?\\b.{0,40}\\b(?:on|for) ${PHONE}`, "i");
 const BY_ITSELF = new RegExp(`\\b(?:make|have|get|set(?: up)?|want|let) ${PHONE} (?!.{0,60}\\b(?:alarm|timer|ring|wake)).{0,100}\\b(?:when(?:ever)?|every (?:day|morning|evening|night|time|hour|week\\w*)|each (?:day|morning|evening|night|time)|as soon as|automatically|by itself|on its own)\\b`, "i");
 
-/** What starts or does it is something only a phone has: "an automation for when I get home". */
-const OF_A_PHONE = /\bautomations?\b.{0,80}\b(?:i (?:get (?:home|to|in(?:to)?|out|back|off|up|there)|leave|arrive|come (?:home|back)|reach|plug|unplug|connect|wake|say|tap)|battery|charger|charging|car ?play|low power|sunset|sunrise|nfc|airplane mode|(?:turn|switch)(?:s|es)? (?:on|off) (?:my |the )?(?:wi-?fi|blue ?tooth))\b/i;
+/** What starts or does it is something only a phone has: "an automation for when I get home", "when I get home …, make that automation". */
+const PHONE_ONLY = "\\b(?:i (?:get (?:home|to|in(?:to)?|out|back|off|up|there)|leave|arrive|come (?:home|back)|reach|plug|unplug|connect|wake|say|tap)|battery|charger|charging|car ?play|low power|sunset|sunrise|nfc|airplane mode|(?:car|my) blue ?tooth|blue ?tooth connects|(?:turn|switch)(?:s|es)? (?:on|off) (?:my |the )?(?:wi-?fi|blue ?tooth))\\b";
+const OF_A_PHONE = new RegExp(`\\bautomations?\\b.{0,80}${PHONE_ONLY}|${PHONE_ONLY}.{0,200}\\b(?:that|this|it|an?) (?:[\\w'’-]+ )?automations?\\b`, "i");
 const TO_SIRI = /\bsiri\b.{0,80}\b(?:when(?:ever)?|if|(?:each|every) time) i say\b/i;
 
 export function aboutShortcuts(message: string): boolean {
@@ -26,9 +27,13 @@ export function aboutShortcuts(message: string): boolean {
 
 const MAKE = "(?:build|make|create|generate|write|design|develop|give|set up|put together|come up with|prepare|need|want|get|send|do)";
 // The thing made is the shortcut itself: not "a list of shortcut ideas", "a tweet about my shortcut".
-const BETWEEN = "(?:\\s+(?!(?:about|for|of|to|with|on|in|from|that|which|and|or|by|names?|list|tweet|post|note|reminder|email|message|picture|image|icon|description)\\b)[\\w'’-]+){0,6}?";
+const BETWEEN = "(?:\\s+(?!(?:about|for|of|to|with|on|in|from|that|this|these|those|which|and|or|by|names?|list|tweet|post|note|reminder|email|message|picture|image|icon|description)\\b)[\\w'’-]+){0,6}?";
 const THING = "\\s+(?:short ?cuts?|automations?)\\b(?!\\s+(?:ideas?|names?|descriptions?|icons?|app|faster|shorter|better|tips?)\\b)";
 const ASKS = new RegExp(`\\b${MAKE}\\b${BETWEEN}${THING}|^\\W*(?:an?|one|the)\\s+(?:[\\w'’-]+\\s+){0,3}short ?cut\\s+(?:that|to|for|which|where|when)\\b|^\\W*(?:siri |i ?phone )?short ?cut (?:that|to|for|which|when)\\b(?! (?:copy\\w*|past\\w+|undo|redo|select all|new tab)\\b)|\\b(?:into|as) (?:an? )?(?:\\w+ ){0,2}short ?cut\\b`, "i");
+/** What it is to do was said before: "…, make that a shortcut", "can you build that automation for me". Not "make that shortcut shorter". */
+const THAT = /\b(?:build|make|create|generate|write|design|program|set ?up) (?:me )?(?:that|this|it|the|these|those) (?:into )?(?:an? )?(?:[\w'’-]+ )?(?:short ?cuts?|automations?)\b(?=\W*$|\s*[.!,;:?]|\s+(?:for|on|in|please|pls|now|and|so|thanks?|thx)\b)/i;
+/** The same message says when or what: a new one, whatever was made before it. */
+const SAID_FIRST = /(?:^|[\s,.;])(?:when(?:ever)?|every(?:day| \w+)|each \w+|as soon as|if|at \d[\d:]*(?: ?[ap]\.?m\.?)?)\s.{8,}?\b(?:that|this|it) (?:an? )?(?:[\w'’-]+ )?(?:short ?cuts?|automations?)\b/is;
 /** "How do I make one?" and "what does it do?" ask about one; "can you make one" asks for it. */
 const QUESTION = /^\W*(?:how|what|why|which|where|who|is|are|does|do|did|should)\b/i;
 
@@ -36,5 +41,13 @@ const QUESTION = /^\W*(?:how|what|why|which|where|who|is|are|does|do|did|should)
 export function asksForShortcut(message: string): boolean {
   const text = message.slice(0, 2_000);
   if (!aboutShortcuts(text) || QUESTION.test(text)) return false;
-  return [ASKS, BY_ITSELF, TO_SIRI, MAKE_ABROAD].some((r) => r.test(text));
+  return [ASKS, THAT, BY_ITSELF, TO_SIRI, MAKE_ABROAD].some((r) => r.test(text));
 }
+
+/** "When I leave work, text my wife, make that a shortcut", "make this shortcut: ask who, then …": the one in the message, not one made before. */
+export function describesIt(message: string): boolean {
+  const text = message.slice(0, 2_000);
+  return THAT.test(text) && (SAID_FIRST.test(text) || /\b(?:short ?cut|automation)\s*:\s*\S/i.test(text)) && asksForShortcut(text);
+}
+/** "Can you build that automation?": which one it is stands in the messages before. */
+export const wantsThatOne = (message: string): boolean => THAT.test(message.slice(0, 2_000)) && !QUESTION.test(message);

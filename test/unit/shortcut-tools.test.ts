@@ -218,7 +218,7 @@ test("the lines for the person come as a card the chat adds itself, and the mode
   // A small model answered with the same lines in its own words, or made the shortcut once more: what to do next stands last.
   assert.match(file.text, /^Made "Split the Bill" \(5 steps\)\. It is finished: do not call make_shortcut again\. File: Split the Bill\.shortcut\n/);
   assert.ok(file.text.includes(file.card!.text), "the model knows what they say");
-  assert.match(file.text, /\nNow write ONE short sentence: what they get\. [^\n]*$/);
+  assert.match(file.text, /\nNow write ONE short sentence that hands it over, like "Here's your shortcut!"[^\n]*$/);
   const words = await make({ ...BILL, give: "words" });
   assert.match(words.card!.text, /^Split the Bill: .+\nOpen Shortcuts .+ paste this:\n```copy\nMake a shortcut named "Split the Bill"\.[^`]+\n```\nThat needs an iPhone 15 Pro/, "what they paste stands in a block of its own, right under the line that says so");
   assert.doesNotMatch(words.text, /Make a shortcut named|```/, "a long block would push the last line out of a small window");

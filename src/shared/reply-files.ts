@@ -42,8 +42,9 @@ function partsOf(sentence: string): { sep: string; text: string }[] {
 
 /**
  * A reply without what the cards under it say (ADR-0384). Small models told a card once more in their own words, so nearly
- * every line reached the person twice. A part goes when most of its words stand in a card; the first words, questions and
- * whatever is about something else stay. Empty when the cards say it all.
+ * every line reached the person twice. A part goes when most of its words stand in a card; questions and whatever is about
+ * something else stay, and so do the first words, unless nothing else is left and they too are the card's: then it is empty,
+ * because the cards say it all.
  */
 export function besideCard(reply: string, cards: readonly string[]): string {
   const card = cards.join("\n");
@@ -81,7 +82,11 @@ export function besideCard(reply: string, cards: readonly string[]): string {
     close();
     return [out.join("\n")];
   }).join("");
-  return gone ? kept.replace(/\n{3,}/g, "\n\n").trim() : reply;
+  const left = gone ? kept.replace(/\n{3,}/g, "\n\n").trim() : reply, one = left.trim();
+  const alone = !one.includes("\n") && partsOf(one).length === 1 && !/[.!?]["”)*]*\s+\S/.test(one);
+  const names = cards.map((c) => new Set(contentOf(/^[^:\n]*/.exec(c)![0])));
+  const onlyName = (words: string[]) => words.length > 0 && names.some((n) => words.every((w) => n.has(w)));
+  return alone && (repeats(one) || onlyName(contentOf(one))) ? "" : left;
 }
 
 /**

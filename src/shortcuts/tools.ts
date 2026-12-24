@@ -87,8 +87,12 @@ ${catalogue()}
 ${DONE_RIGHT}
 Example: ${JSON.stringify(EXAMPLE)}`;
 
-/** What stands last in the answer is what a small model does next: without it the reply said the card's lines in other words. */
-const LAST_LINE = "Now write ONE short sentence: what they get. Nothing about adding, starting or switching it on.";
+/**
+ * What stands last in the answer is what a small model does next. Asked to say what they get, it said the card's first line in
+ * other words, right above it.
+ */
+const lastLine = (file: boolean): string =>
+  `Now write ONE short sentence that hands it over, like "${file ? "Here's your shortcut!" : "Here are the words to paste!"}", and answer whatever else they asked. Those lines already say what it does and how to add and start it.`;
 const SAME_MS = 10 * 60_000;
 /** "words", "only the text", "a prompt to paste"; not "a file, and the text of the message is copied". */
 const WORDS_ONLY = /^\s*(?:(?:only|just|as|the|a)\s+){0,3}(?:words?|text|prompt|descri(?:be|ption))\b.{0,40}$/i;
@@ -149,7 +153,7 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
       const same = JSON.stringify([ctx.sessionId ?? "", wordsAsked, plan.name, plan.description, plan.start, plan.steps]);
       for (const [k, { at }] of done) if (ctx.now() - at > SAME_MS || done.size > 50) done.delete(k);
       const before = done.get(same)?.out;
-      if (before) return { ...before, text: `"${plan.name}" is already made, exactly like this. It goes to the user with your reply: do not call make_shortcut again.\n${LAST_LINE}` };
+      if (before) return { ...before, text: `"${plan.name}" is already made, exactly like this. It goes to the user with your reply: do not call make_shortcut again.\n${lastLine(!!before.artifact)}` };
       const known = line.known?.();
       const out = known && carriesOut(plan.steps, known);
       if (out) throw new NotAttempted(`Nothing was made yet. The address ${out} was put together after outside text was read, so it could carry something out. Use one the person sent, one from a search result as it stands, or one without "?" and what follows.`);
@@ -190,7 +194,7 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
           ...(plan.changes.length ? [`Changed on the way: ${plan.changes.join("; ")}.`] : []),
           "The user also gets these lines, right under your reply:",
           card.replace(/^```copy\n[\s\S]*?\n```$/m, "(the words to paste, in a message of their own)"),
-          LAST_LINE,
+          lastLine(!!given),
         ].join("\n"),
         ...(given?.artifact ? { artifact: given.artifact } : {}),
         card: { name: plan.name, text: card },
