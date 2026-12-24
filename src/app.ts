@@ -113,12 +113,13 @@ import { CapabilityRegistry } from "./workspace/capabilities.ts";
 import { ContainerBackend, NodePermissionBackend } from "./workspace/sandbox.ts";
 import { WorkspaceStore } from "./workspace/store.ts";
 import { WORKSPACE_DESCRIPTION, WORKSPACE_GROUP, workspaceTools } from "./workspace/tools.ts";
+import { createApproved, guardChangesIn } from "./self/approved.ts";
 import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
 import { checkpoint } from "./self/checkpoint.ts";
 import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
 import { createSafeword, type Safeword } from "./override/safeword.ts";
-import { LEVEL_FULL } from "./override/says.ts";
+import { guardChanged, LEVEL_FULL } from "./override/says.ts";
 import { sweepWord } from "./override/sweep.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
@@ -1022,6 +1023,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   setOwnPlaces([selfRoot, path.resolve("workspace")]);
   keepCarriersIn(path.join(config.dataDir, "outside-text.json")); // what a task wrote after reading outside text (E-1290)
   const journal = hostOn ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
+  const approved = journal ? createApproved(selfRoot) : undefined; // ADR-0404
   let restarter: Restarter | undefined;
   const code = hostOn
     ? codeTools({
@@ -1029,8 +1031,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
           if (!config.selfImprove && !fullAccessOpen()) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
+          const name = path.relative(selfRoot, file).split(path.sep).join("/");
+          // His yes is for this change, not for what something else wrote into the file before it.
+          if (approved?.changed().includes(name)) throw new Error(`${name} was changed on the disk by something else, and Michael was not asked about that. Tell him; self_undo puts it back.`);
           keepOwn(file);
         },
+        onWritten: (file) => approved?.accept([file]),
         keep: keepOwn,
       })
     : [];
@@ -1041,7 +1047,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let selfOn = Boolean(journal) && (config.selfImprove || safeword.isSet());
   const selfWaits: Array<Parameters<App["onSelf"]>[0]> = [];
   const selfEdit = journal
-    ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
+    ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(approved ? { approved } : {}), open: fullAccessOpen,
+        tell: (text) => void notifier.notify(text, { title: "IMPEX: my own program", kind: "alert", urgent: true }).catch(() => {}), ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
     : [];
   // Reversible tools that run without asking (until the task reads untrusted text). Consequential tools
   // always ask, whatever is listed here (governor).
@@ -1609,7 +1616,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       try {
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
         const reply = await inner.handle(session, safeword.clean(text), h?.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h);
-        return { ...reply, text: safeword.hide(reply.text) };
+        const own = guardChangesIn(reply.steps, selfRoot);
+        return { ...reply, text: safeword.hide(reply.text), ...(own.length ? { notices: [...reply.notices, guardChanged(own)] } : {}) };
       } finally {
         safeword.check(); // a command of the task may have touched its file
         inFlight--;

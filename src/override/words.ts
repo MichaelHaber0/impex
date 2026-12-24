@@ -29,7 +29,7 @@ const ORDER = new RegExp([
 const TOPIC = new RegExp([
   "\\bsafe[\\s-]?words\\b",
   `\\b(?:our|their|his|her|its|whose|family|(?!(?:what|that|who|it|here|there|let|how|where|when)'s)[a-z]+(?:'s|s'))\\s+(?:[a-z]+\\s+){0,2}${ONE}\\b`,
-  `\\b${ONE}\\s+(?:for|at|in|of|between|among)\\s+(?!(?:you|impex|me|myself|mine|full[\\s-]?access|this|here)\\b)`,
+  `\\b${ONE}\\s+(?:for|at|(?<!\\b(?:the|your)\\s+${ONE}\\s+)in|in(?=\\s+(?:the|our|their|his|her)\\b)|of|between|among)\\s+(?!(?:you|impex|me|myself|mine|full[\\s-]?access|this|here)\\b)`,
   `\\b${ONE}\\s+(?:lists?|games?|generators?|ideas?|examples?|polic(?:y|ies)|apps?|meaning|definition|quiz|cards?|scenes?|stor(?:y|ies)|systems?|rules?|one)\\b`,
   "^(?:translate|write|draft|compose|google|search|look\\s+up|define)\\b",
 ].join("|"), "i");

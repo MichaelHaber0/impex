@@ -55,11 +55,29 @@ test("his yes to a rule covers the request, but not after outside text", () => {
   const asked = step({ held: ruled });
   assert.equal(asked.verdict.decision, "ask");
   assert.match((asked.verdict as { why?: string }).why!, /never to email that address\. Your yes counts for this whole request/);
-  assert.equal(asked.aside, "business rule B3");
+  assert.deepEqual(asked.aside, ["business rule B3"]);
   assert.equal(step({ held: ruled, agreed: new Set(["business rule B3"]) }).verdict.decision, "allow");
   const read = step({ held: ruled, tainted: true, agreed: new Set(["business rule B3"]) });
   assert.equal(read.verdict.decision, "ask");
   assert.doesNotMatch((read.verdict as { why?: string }).why!, /whole request/);
+});
+
+test("a change of its own guard is one question for the request; its other files are asked about only after outside text", () => {
+  const guard = tool("edit_code", { ownPart: () => ({ guard: "src/tools/builtin/trust.ts" }) }), other = tool("edit_code", { ownPart: () => ({ program: "src/hello.ts" }) });
+  const own = (t: Tool<any>, more: Parameters<typeof step>[0] = {}) => step({ tool: t, input: { path: "x", new_text: "y" }, userText: "make yourself better", ...more });
+  const why = (r: ReturnType<typeof own>) => (r.verdict as { why?: string }).why ?? "";
+  const first = own(guard);
+  assert.equal(first.verdict.decision, "ask");
+  assert.match(why(first), /trust\.ts.*holds me to your rules.*Your yes counts for this whole request/s);
+  const agreed = new Set(first.aside);
+  assert.equal(own(guard, { agreed }).verdict.decision, "allow");
+  assert.equal(own(guard, { agreed, tainted: true }).verdict.decision, "ask", "after outside text each time");
+  assert.doesNotMatch(why(own(guard, { agreed, tainted: true })), /whole request/);
+  assert.equal(own(other).verdict.decision, "allow");
+  assert.equal(own(other, { heardOutside: true }).verdict.decision, "ask", "the page may have come in an earlier message");
+  assert.equal(own(other, { heardOutside: true, agreed: new Set(own(other, { heardOutside: true }).aside) }).verdict.decision, "allow");
+  assert.equal(own(other, { tainted: true, agreed }).verdict.decision, "ask");
+  assert.equal(own(other, { tainted: true, agreed: new Set(["a change of its own program"]) }).verdict.decision, "ask");
 });
 
 test("a click carries no words of his, so a rule against the browser is asked about", () => {

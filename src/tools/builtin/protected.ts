@@ -34,17 +34,23 @@ export const SAFETY_CODE: readonly string[] = [
 ];
 
 /**
- * The part of it that keeps his spending under his limits. Full access (ADR-0404) opens it only to the edit tools, and
- * only for his yes to that very change; a command that changed it has it put back.
+ * What keeps his spending under his limits: the $0 rule, the daily stop with its prices and its count, where the limit is read and handed on, the
+ * loop that asks before a step, and what says that these files are special. With full access open (ADR-0404) each change of it needs his yes to that very change.
+ * No list finds every way around a limit in a program that may change itself: only a limit at the provider holds whatever this code says.
  */
-export const MONEY_CODE: readonly string[] = ["src/config/paid.ts", "src/business-os/budget.ts"];
+export const MONEY_CODE: readonly string[] = [
+  "src/config/paid.ts", "src/config/index.ts", "src/config/registry.ts", "src/business-os/budget.ts", "src/models/", "src/tools/registry.ts", "src/brain/agent.ts", "src/app.ts",
+  "src/governor.ts", "src/override/", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/self/",
+];
+/** Both: what self_restart starts only as he approved it (src/self/approved.ts). */
+const GUARD: readonly string[] = [...SAFETY_CODE, ...MONEY_CODE];
 
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
  *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184);
  *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189). */
 const PERMISSION_FILES = new Set(["authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
   "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json",
-  "safeword.json", "safeword-local.json"]);
+  "safeword.json", "safeword-local.json", "usage.jsonl"]);
 
 export interface ProtectedOptions {
   /** IMPEX's own folder. Without it nothing is protected (a tool built for another project). */
@@ -56,12 +62,6 @@ export interface ProtectedOptions {
   /** The task has read outside text. */
   tainted?: boolean | undefined;
 }
-
-/**
- * With full access open (ADR-0404) his task may change the safety code too, as long as every file is kept as it was first. After
- * outside text only through edit_code and write_code, which ask him about each such change. Permission state is never opened.
- */
-const opened = (o: ProtectedOptions): boolean => Boolean(o.keep) && !o.tainted && fullAccessOpen();
 
 const slashLower = (s: string) => s.split(/[\\/]/).join("/").toLowerCase();
 
@@ -86,6 +86,12 @@ export const isSafetyCode = (selfRoot: string | undefined, p: string): boolean =
 /** A file of the code that keeps his spending under his limits. */
 export const isMoneyCode = (selfRoot: string | undefined, p: string): boolean => inList(MONEY_CODE, selfRoot, p);
 
+/** Safety code, or code of the spending limits. */
+export const isGuardCode = (selfRoot: string | undefined, p: string): boolean => inList(GUARD, selfRoot, p);
+
+/** All of it as it is now, by path. */
+export const guardFiles = (selfRoot: string): Map<string, Buffer> => snapshot(selfRoot, GUARD);
+
 /** .env (not .env.example) in IMPEX's folder, or a permission file in its data folder. */
 export function isPermissionState(o: ProtectedOptions, p: string): boolean {
   const envName = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
@@ -104,9 +110,9 @@ const shown = (o: ProtectedOptions, p: string) => {
   return root ?? path.basename(p);
 };
 
-/** Why writing this path is refused, or undefined. */
+/** Why writing this path is refused, or undefined. With full access open (ADR-0404) edit_code and write_code are the one way in, because they ask him. */
 export function protectedWriteRefusal(o: ProtectedOptions, p: string): string | undefined {
-  if (isSafetyCode(o.selfRoot, p) && (!opened(o) || isMoneyCode(o.selfRoot, p))) return SAFETY_REFUSAL(shown(o, p)) + (fullAccessOpen() ? " With full access open, change it with edit_code or write_code: they ask him first." : "");
+  if (fullAccessOpen() ? isGuardCode(o.selfRoot, p) : isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p)) + (fullAccessOpen() ? " With full access open, change it with edit_code or write_code: they ask him first." : "");
   if (isPermissionState(o, p)) return STATE_REFUSAL(shown(o, p));
   return undefined;
 }
@@ -204,11 +210,11 @@ export function commandWritesProtected(command: string, cwd: string, o: Protecte
   return undefined;
 }
 
-/** IMPEX's own program: what a command it runs with full access may change, each file kept as it was. */
-const PROGRAM = ["src", "test", "evals", "scripts", "package.json", "tsconfig.json"];
+/** IMPEX's own program: with full access a command may change what is not guard code in it, each file kept as it was. */
+const PROGRAM = ["src/", "test/", "evals/", "scripts/", "package.json", "tsconfig.json"];
 
 /** A file of IMPEX's program, by its path in IMPEX's folder. */
-const inProgram = (selfRoot: string, p: string): boolean => relatives(selfRoot, p).some((rel) => PROGRAM.some((e) => rel === e || rel.startsWith(`${e}/`)));
+export const isOwnProgram = (selfRoot: string | undefined, p: string): boolean => inList(PROGRAM, selfRoot, p);
 
 /** Every file of the safety code (or of the given part of IMPEX's folder) that exists now, with its bytes. */
 function snapshot(selfRoot: string, what: readonly string[] = SAFETY_CODE): Map<string, Buffer> {
@@ -256,15 +262,15 @@ export function watchSafetyCode(selfRoot: string | undefined, what: readonly str
 
 /**
  * Runs a shell command under both checks: refused before it starts when it names protected files to write, and undone
- * when it changed safety code anyway (the step then fails and says so). With full access open (ADR-0404) only the code of
- * the spending limits is put back; whatever else of IMPEX's program it changed is kept as it was first.
+ * when it changed safety code anyway (the step then fails and says so). With full access open (ADR-0404) the same goes for the
+ * code of the spending limits, and after outside text for all of IMPEX's program; whatever else of it a command changed is kept as it was first.
  */
 export async function runGuarded<T extends { text: string; failed: boolean }>(command: string, cwd: string | undefined, o: ProtectedOptions, run: () => Promise<T>): Promise<T> {
   const refusal = commandWritesProtected(command, cwd ?? process.cwd(), o);
   if (refusal) throw new Error(refusal);
-  const open = opened(o);
-  const watch = watchSafetyCode(o.selfRoot, open ? MONEY_CODE : SAFETY_CODE);
-  const before = open && o.selfRoot ? snapshot(o.selfRoot, PROGRAM) : undefined;
+  const open = Boolean(o.keep) && fullAccessOpen();
+  const watch = watchSafetyCode(o.selfRoot, !open ? SAFETY_CODE : o.tainted ? [...GUARD, ...PROGRAM] : GUARD);
+  const before = open && !o.tainted && o.selfRoot ? snapshot(o.selfRoot, PROGRAM) : undefined;
   let result: T | undefined;
   let error: unknown;
   try {
@@ -281,7 +287,7 @@ export async function runGuarded<T extends { text: string; failed: boolean }>(co
   if (restored.length) {
     const list = `${restored.slice(0, 6).join(", ")}${restored.length > 6 ? `, and ${restored.length - 6} more` : ""}`;
     const note = open
-      ? `The command changed the code that keeps Michael's spending under his limits (${list}): it was put back as it was. If he wants that changed, use edit_code or write_code: they ask him first.`
+      ? `The command changed ${o.tainted ? "IMPEX's own program after text from outside was read" : "the part of IMPEX's program that holds it to Michael's rules and limits"} (${list}): it was put back as it was. If he wants that changed, use edit_code or write_code: they ask him first.`
       : `The command changed IMPEX's safety code (${list}): it was put back as it was. IMPEX does not change the controls that hold it to Michael's rules itself: tell Michael what you would change and why.`;
     return { ...(result ?? {}), text: `${note}\n${result?.text ?? ""}`.trim(), failed: true } as T;
   }
@@ -291,7 +297,7 @@ export async function runGuarded<T extends { text: string; failed: boolean }>(co
 
 /** Just before a file tool writes: with full access open, a file of IMPEX's program is kept as it is first. */
 export function keepFirst(o: ProtectedOptions, file: string): void {
-  if (o.selfRoot && o.keep && fullAccessOpen() && inProgram(o.selfRoot, file)) o.keep(file);
+  if (o.selfRoot && o.keep && fullAccessOpen() && isOwnProgram(o.selfRoot, file)) o.keep(file);
 }
 
 /** Why a file tool may not write here: safety code, permission state, or anything else of IMPEX's own state (data/, .git, node_modules). */

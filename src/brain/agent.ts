@@ -796,6 +796,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   taintedNow = () => tainted;
+  const heardOutside = history.some((m) => m.untrusted === true); // from an earlier request of this conversation (ADR-0404)
   // Every email address the task can trace (E-256, ADR-0280), read in order: his messages, the results of tools that ran
   // (whole, from the saved conversation, not the shortened copy the model sees), the system prompt (his memory and rules),
   // and his request. What the model wrote first (an answer, a call, a plan, a note it saved and a tool echoed back) and a
@@ -1475,8 +1476,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
         let verdict: Verdict = review && !free ? { decision: "ask", reason: review }
           : (!held || free) && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(autonomy ? { autonomy } : {}) }) : { decision: "allow" };
-        let aside: string | undefined;
-        if (free) ({ held, verdict, aside } = { held: undefined, aside: undefined, ...withFullAccess({ tool, input: valid.input, tainted, userText, ...(held ? { held } : {}), ...(review ? { review } : {}), verdict, agreed }) });
+        let aside: readonly string[] = [];
+        if (free) ({ held, verdict, aside } = { held: undefined, aside: [], ...withFullAccess({ tool, input: valid.input, tainted, heardOutside, userText, ...(held ? { held } : {}), ...(review ? { review } : {}), verdict, agreed }) });
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
@@ -1541,7 +1542,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
               ...(!valid.ok || staysShut(tool, valid.input, risk, userText) ? { stays: true } : {}),
             });
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
-            if (approved && aside && !tainted) agreed.add(aside);
+            if (approved && !tainted) for (const a of aside) agreed.add(a);
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
@@ -1588,7 +1589,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
         };
-        if (ran && aside) opts.fullAccess?.letThrough(call.name, aside);
+        if (ran && aside.length) opts.fullAccess?.letThrough(call.name, aside.join(", "));
         if (ran && call.name === "web_search") ranSearch = true;
         if (ran && (call.name === "web_search" || call.name === "fetch_url" || call.name === "research_read")) researched = true;
         if (step.source) {

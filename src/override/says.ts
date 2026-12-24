@@ -41,6 +41,10 @@ export const PC_CLOSED = "Your PC answers again, and full access is closed there
 /** Full access is not the only switch: at this level he is hardly asked anyway. */
 export const LEVEL_FULL = 'Your autonomy level in Settings is a switch of its own: it is "full", so I still do most things without asking.';
 
+/** Under every answer to a request that changed it, whatever the model says about it. */
+export const guardChanged = (files: readonly string[]): string =>
+  `For this I changed the part of my own program that holds me to your rules and limits: ${files.slice(0, 6).join(", ")}${files.length > 6 ? ` and ${files.length - 6} more` : ""}. It counts once I restart. "Undo your last change to yourself" puts it back.`;
+
 export const resetWhere = 'That works in your iMessage chat with me and in the IMPEX window on your PC: write "reset my safeword" there.';
 /** He asked for a reset in one place. `line`: his other place is his phone, and it is connected. */
 export const resetAsked = (place: "imessage" | "window", when: string, line: boolean): string => {

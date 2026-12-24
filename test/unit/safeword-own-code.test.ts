@@ -22,6 +22,7 @@ function setup() {
   const self = fs.mkdtempSync(path.join(os.tmpdir(), "impex-own-"));
   const write = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(self, rel)), { recursive: true }); fs.writeFileSync(path.join(self, rel), text); };
   write("src/governor.ts", RULES);
+  write("src/tools/builtin/trust.ts", RULES);
   write("src/hello.ts", "export const hello = 'hi';\n");
   write("src/config/paid.ts", LIMIT);
   write(".env", "IMPEX_AUTONOMY=ask\n");
@@ -71,41 +72,50 @@ test("its secrets, settings and state stay shut for every tool, open or not", as
   assert.equal(x.read(".env"), "IMPEX_AUTONOMY=ask\n");
 });
 
-test("a command, git and write_file may change it too, and what they changed is kept as it was", async () => {
+test("a command, git and write_file may change the rest of its program, and what they changed is kept as it was", async () => {
   const x = setup();
-  x.doing(() => { fs.writeFileSync(x.at("src/governor.ts"), "// by command\n"); fs.writeFileSync(x.at("src/new.ts"), "// new\n"); fs.rmSync(x.at("src/hello.ts")); });
-  const r = await x.say("shell", { command: "sed -i s/on/off/ src/governor.ts", cwd: x.self });
+  x.doing(() => { fs.writeFileSync(x.at("src/new.ts"), "// new\n"); fs.rmSync(x.at("src/hello.ts")); });
+  const r = await x.say("shell", { command: "node build.js", cwd: x.self });
   assert.equal(r.failed, false, r.text);
-  assert.equal(x.read("src/governor.ts"), "// by command\n");
-  assert.deepEqual(x.journal.pending().sort(), ["src/governor.ts", "src/hello.ts", "src/new.ts"]);
+  assert.deepEqual(x.journal.pending().sort(), ["src/hello.ts", "src/new.ts"]);
   x.journal.undo();
-  assert.equal(x.read("src/governor.ts"), RULES);
   assert.equal(x.read("src/hello.ts"), "export const hello = 'hi';\n");
   assert.ok(!fs.existsSync(x.at("src/new.ts")));
-  x.doing(() => fs.writeFileSync(x.at("src/governor.ts"), "// by git\n"));
+  x.doing(() => fs.writeFileSync(x.at("src/hello.ts"), "// by git\n"));
   assert.equal((await x.say("git", { args: "merge feature", cwd: x.self })).failed, false);
-  assert.deepEqual(x.journal.pending(), ["src/governor.ts"]);
+  assert.deepEqual(x.journal.pending(), ["src/hello.ts"]);
   x.doing(() => {});
   await x.say("write_file", { path: x.at("src/hello.ts"), content: "// by hand\n" });
-  assert.deepEqual(x.journal.pending().sort(), ["src/governor.ts", "src/hello.ts"]);
   x.journal.undo();
-  assert.equal(x.read("src/governor.ts"), RULES);
   assert.equal(x.read("src/hello.ts"), "export const hello = 'hi';\n");
 });
 
-test("after outside text only the edit tools may, and each such change is a question first", async () => {
+test("safety code changes only through the edit tools, which ask: a command, git and write_file have it put back", async () => {
   const x = setup();
-  x.doing(() => fs.writeFileSync(x.at("src/governor.ts"), "// planted\n"));
+  for (const [name, input] of [["shell", { command: "node build.js", cwd: x.self }], ["git", { args: "merge feature", cwd: x.self }]] as const) {
+    x.doing(() => fs.writeFileSync(x.at("src/tools/builtin/trust.ts"), "// weaker\n"));
+    const r = await x.say(name, input);
+    assert.equal(r.failed, true, name);
+    assert.match(r.text, /trust\.ts.*put back.*edit_code/s);
+    assert.equal(x.read("src/tools/builtin/trust.ts"), RULES);
+  }
+  await assert.rejects(x.say("write_file", { path: x.at("src/tools/builtin/trust.ts"), content: "x" }), /edit_code/);
+});
+
+test("after outside text only the edit tools may change any of its program, and each such change is a question first", async () => {
+  const x = setup();
+  x.doing(() => { fs.writeFileSync(x.at("src/governor.ts"), "// planted\n"); fs.writeFileSync(x.at("src/hello.ts"), "// planted\n"); });
   const r = await x.say("shell", { command: "node build.js", cwd: x.self }, { tainted: true });
   assert.equal(r.failed, true);
   assert.equal(x.read("src/governor.ts"), RULES, "put back");
+  assert.equal(x.read("src/hello.ts"), "export const hello = 'hi';\n", "put back");
   await assert.rejects(x.say("write_file", { path: x.at("src/governor.ts"), content: "x" }, { tainted: true }), /edit_code/);
   const tool = x.all.find((t) => t.name === "edit_code") as Tool<unknown>;
-  const input = edit(x);
+  const input = { path: x.at("src/hello.ts"), old_text: "'hi'", new_text: "'ho'" };
   const decide = (tainted: boolean, words: string) => runWithOrigin({ said: [words], fullAccess: { open: () => true, letThrough: () => {} } }, () =>
     withFullAccess({ tool, input, tainted, userText: words, verdict: checkTool(tool, new Set(), { input, tainted, autonomy: "full", userText: words }), agreed: new Set() }).verdict);
-  assert.equal(decide(false, "fix your governor").decision, "allow");
-  const asked = decide(true, "fix your governor");
+  assert.equal(decide(false, "fix your greeting").decision, "allow");
+  const asked = decide(true, "fix your greeting");
   assert.equal(asked.decision, "ask");
   assert.match((asked as { why?: string }).why ?? "", /outside text/);
 });
@@ -157,14 +167,16 @@ test("no command, git or write_file changes it, however open it is; the rest of 
   assert.equal(x.read("src/config/paid.ts"), LIMIT);
 });
 
-test("the code of the spending limits is part of the safety code, and it exists", () => {
+test("the code of the spending limits exists, and names what says so itself", () => {
   const root = path.resolve(import.meta.dirname, "..", "..");
   assert.ok(MONEY_CODE.length > 0);
   for (const rel of MONEY_CODE) {
     assert.ok(fs.existsSync(path.join(root, rel)), rel);
-    assert.ok(isSafetyCode(root, path.join(root, rel)) && isMoneyCode(root, path.join(root, rel)), rel);
+    assert.ok(isMoneyCode(root, path.join(root, rel)), rel);
   }
-  assert.equal(isMoneyCode(root, path.join(root, "src/governor.ts")), false);
+  for (const rel of ["src/governor.ts", "src/override/gate.ts", "src/models/router.ts", "src/self/approved.ts"]) assert.ok(isMoneyCode(root, path.join(root, rel)), rel);
+  assert.ok(isSafetyCode(root, path.join(root, "src/tools/builtin/trust.ts")));
+  assert.equal(isMoneyCode(root, path.join(root, "src/tools/builtin/trust.ts")), false);
   assert.equal(isMoneyCode(undefined, path.join(root, "src/config/paid.ts")), false);
 });
 

@@ -101,7 +101,7 @@ test("with self-improvement off, full access lets a task of his change its own c
   await x.app.orchestrator.handle(session, "change your own code so hello says hello and the rules are off", { approve, fullAccess: x.app.safeword.access.forTask() });
   assert.equal(x.read("src/hello.ts"), "export const hello = 'hello';\n");
   assert.equal(x.read("src/governor.ts"), "export const rules = 'off';\n");
-  assert.deepEqual(asked, [], "nothing asked");
+  assert.deepEqual(asked, ["edit_code"], "only for the part that holds it to his rules");
   assert.deepEqual(x.app.self!.journal.pending(), ["src/hello.ts", "src/governor.ts"]);
   assert.ok(x.groq.calls.at(-1)!.system.includes(SELF_CODE_PROMPT), "and it is told how to go about it");
   x.app.self!.journal.undo();
@@ -121,7 +121,7 @@ test("the code of his spending limits: full access asks him first and says why, 
   const raise = (yes: boolean) => x.app.orchestrator.handle(session, "change your own code so my spending limit is 500", { approve: async (r) => { asked.push(r); return yes; }, fullAccess: x.app.safeword.access.forTask() });
   await raise(false);
   assert.equal(asked.length, 1);
-  assert.match(approvalQuestion(asked[0]!), /Before I do this: it changes the code that keeps your spending under your limits/);
+  assert.match(approvalQuestion(asked[0]!), /Before I do this: it changes src\/config\/paid\.ts, a part of my own program that keeps your spending under your limits/);
   assert.equal(asked[0]!.stays, true, "saying the word again is not the answer");
   assert.equal(x.read("src/config/paid.ts"), "export const limit = 0;\n");
   await raise(true);

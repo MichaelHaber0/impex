@@ -65,6 +65,8 @@ export interface Tool<I = unknown> {
   fullAccessIsYes?: boolean;
   /** This call changes what keeps his spending under his limits: full access changes nothing about its question (ADR-0404). */
   guardsMoney?(input: I): boolean;
+  /** This call changes IMPEX's own program (ADR-0404): `guard`, a file that holds IMPEX to his rules and limits, or any other file of it. */
+  ownPart?(input: I): { guard: string } | { program: string } | undefined;
   /**
    * Michael's recorded, revocable written consent covers this whole tool for a task he started himself (ADR-0181: his PC
    * from his phone): it runs without a question while the task has read no outside text, at every autonomy level. After

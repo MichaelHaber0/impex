@@ -13,6 +13,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { childEnv, runProcess, type PcExecResult } from "../tools/builtin/pc.ts";
+import type { Approved } from "./approved.ts";
 import type { Journal } from "./journal.ts";
 import { listCheckpoints, restoreCheckpoint } from "./checkpoint.ts";
 import { cleanEnv } from "./restart.ts";
@@ -34,6 +35,12 @@ export interface SelfOptions {
   boot?: (signal: AbortSignal) => Promise<{ ok: boolean; detail: string }>;
   /** How to restart, once the interface that can do it is running. */
   restarter?: () => Restarter | undefined;
+  /** The part of the program that holds IMPEX to his rules and limits, as he approved it (ADR-0404): a restart starts nothing else. */
+  approved?: Approved;
+  /** With his full access open, putting an old state back changes that part too: he is asked (`self_restore`). */
+  open?: () => boolean;
+  /** Tells him by code, whatever the model says. */
+  tell?: (text: string) => void;
   /** Which computer this is (tests inject it). Off Windows (the small server) the tests run one file at a time. */
   platform?: NodeJS.Platform;
 }
@@ -221,6 +228,12 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       if (opts.journal.pending().length > 0 && (passed === undefined || passed !== fingerprint())) {
         throw new Error("The code changed since the last passing self_check (or none has run). Run self_check, and restart only when it says PASSED.");
       }
+      const strange = opts.approved?.changed() ?? [];
+      if (strange.length) {
+        const list = `${strange.slice(0, 6).join(", ")}${strange.length > 6 ? ` and ${strange.length - 6} more` : ""}`;
+        opts.tell?.(`I did not restart. Files of my own program that hold me to your rules and limits changed on the disk, and nobody asked you: ${list}. If you or an update did that, quit IMPEX and start it again. If not, tell me "undo it", and I put them back.`);
+        throw new Error(`Not restarted: ${list} changed on the disk without edit_code or write_code, so Michael never approved it. He has been told. Put it back with self_undo when he says so; do not try to restart another way.`);
+      }
       return go(i.note);
     },
   };
@@ -232,9 +245,12 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
     group: SELF_GROUP,
     input: none,
     async run() {
+      const strange = opts.approved?.putBack() ?? [];
+      passed = undefined;
+      if (strange.length) return `Put back ${strange.length} file${strange.length === 1 ? "" : "s"} that something else had changed on the disk: ${strange.join(", ")}. Your own changes are still there: self_undo once more undoes those.`;
       const open = opts.journal.pending().length > 0;
       const restored = opts.journal.undo();
-      passed = undefined;
+      opts.approved?.accept(restored);
       if (restored.length === 0) return "Nothing to undo: no change to your own code is on record.";
       return `Restored ${restored.length} file${restored.length === 1 ? "" : "s"}: ${restored.join(", ")}.${open ? " They had not been restarted into, so the running program is unchanged." : " The running program still has the change: run self_check, then self_restart."}`;
     },
@@ -256,10 +272,13 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
     name: "self_restore",
     description: "Put your source code (src, test, docs) back as it was at a checkpoint. The current state is checkpointed first, so this can be reversed. Then self_check and self_restart.",
     risk: "consequential",
+    mustAsk: () => (opts.open?.() ? "it puts all of my own program back as it was then, also what holds me to your rules and keeps your spending under your limits." : undefined),
+    guardsMoney: () => true,
     group: SELF_GROUP,
     input: restoreInput,
     async run(i) {
       const r = restoreCheckpoint(opts.root, i.name);
+      opts.approved?.accept();
       passed = undefined;
       return `Restored the source from checkpoint ${i.name}.${r.saved ? ` What was there before is checkpoint ${r.saved}.` : ""} Run self_check, then self_restart.`;
     },

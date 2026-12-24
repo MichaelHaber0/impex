@@ -46,6 +46,8 @@ export interface StepBefore {
   tool: Tool<any>;
   input: unknown;
   tainted: boolean;
+  /** Text from outside stands in the conversation before this request: his "go on" may mean what a page said. */
+  heardOutside?: boolean;
   userText: string;
   /** What holds it, what asks for his yes, and what the governor says at the level "full". */
   held?: Hold;
@@ -59,8 +61,22 @@ export interface StepAfter {
   held?: Hold;
   verdict: Verdict;
   /** What stood against it, when it may run all the same (for the record, and so that one yes covers the task). */
-  aside?: string;
+  aside?: readonly string[];
 }
+
+/**
+ * IMPEX changing its own program. He asked for that with full access, so it is no question, with two exceptions: the part that holds IMPEX to
+ * his rules and limits, where one yes counts for the request, and anything a text from outside may have asked for.
+ */
+function ownChange(s: StepBefore): { rule: string; why: string } | undefined {
+  const part = s.tool.ownPart?.(s.input as never);
+  if (!part) return undefined;
+  if ("guard" in part) return { rule: "a change of its own guard", why: `it changes ${part.guard}, a part of my own program that holds me to your rules${s.tainted ? ", and I read outside text for this (a web page, a mail or the like)" : ""}` };
+  if (s.tainted) return { rule: "a change of its own program", why: `it changes ${part.program}, a part of my own program, and I read outside text for this (a web page, a mail or the like)` };
+  if (s.heardOutside) return { rule: "a change of its own program", why: `it changes ${part.program}, a part of my own program, and there is text from outside in this conversation (a web page, a mail or the like)` };
+  return undefined;
+}
+const ONE_YES = "Your yes counts for this whole request.";
 
 /** What happens to a step while full access is open. Only for steps that do not stay shut. */
 export function withFullAccess(s: StepBefore): StepAfter {
@@ -71,15 +87,17 @@ export function withFullAccess(s: StepBefore): StepAfter {
   // His own words name everything in it, or he said yes to this rule before in this task: no question about the rule. A click
   // carries no words, so for a screen tool only his yes counts. After outside text every step is asked about anew.
   const settled = !rule || (own && !s.tool.interaction) || (!s.tainted && s.agreed.has(rule));
+  const change = own ? undefined : ownChange(s);
   const against = [
-    ...(settled ? [] : [`${s.held!.his!.replace(/[.\s]+$/, "")}.${s.tainted ? "" : " Your yes counts for this whole request."}`]),
+    ...(settled ? [] : [`${s.held!.his!.replace(/[.\s]+$/, "")}.${s.tainted ? "" : ` ${ONE_YES}`}`]),
+    ...(!change || (!s.tainted && s.agreed.has(change.rule)) ? [] : [`${change.why}.${s.tainted ? "" : ` ${ONE_YES}`}`]),
     ...(s.verdict.decision === "deny" ? [s.verdict.why!] : []),
   ].join(" Also: ");
   const review = s.review && s.tainted && !own ? s.review : undefined;
   const asks = s.verdict.decision === "ask" && !(s.tool.fullAccessIsYes && !s.tainted) ? s.verdict.reason : undefined;
-  const aside = rule ?? (s.verdict.decision === "deny" ? "a doubt he was asked about" : undefined);
+  const aside = [rule, change?.rule, s.verdict.decision === "deny" ? "a doubt he was asked about" : undefined].filter((x) => x !== undefined);
   const verdict: Verdict = against ? { decision: "ask", reason: against, why: against }
     : review ?? asks ? { decision: "ask", reason: (review ?? asks)!, why: (review ?? asks)! }
     : { decision: "allow" };
-  return { verdict, ...(aside ? { aside } : {}) };
+  return { verdict, ...(aside.length ? { aside } : {}) };
 }
