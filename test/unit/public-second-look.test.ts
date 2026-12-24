@@ -13,7 +13,7 @@ import { Accounts } from "../../src/public/accounts.ts";
 import { outsideClaim } from "../../src/public/claims.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import type { WorkDesk } from "../../src/public/work.ts";
-import { secondLookNote } from "../../src/shared/second-look.ts";
+import { secondLookNote, triedAny } from "../../src/shared/second-look.ts";
 
 type Step = { text?: string; tools?: [string, object][] };
 const NO = "I can't do that for you.";
@@ -100,6 +100,10 @@ test("left alone: harm, IMPEX's limits asked for, a try that failed, a backgroun
   const s = setup(t, (_, n) => n === 1 ? { tools: [["web_search", { query: "ups 1Z999" }]] } : { text: "I can't look that up right now: the web search does not answer." });
   assert.match((await s.say("where is my ups package 1Z999")).reply, /the web search does not answer/);
   assert.equal(s.asked.length, 2);
+});
+
+test("a deletion is a try, not a look into the notes", () => {
+  assert.deepEqual([["forget"], ["forget_file"], ["recall"], ["remember", "search_memory"]].map((x) => triedAny(x)), [true, true, false, false]);
 });
 
 test("asking about itself or passing the wish on is no try", async (t) => {

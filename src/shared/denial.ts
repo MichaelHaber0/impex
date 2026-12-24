@@ -136,6 +136,8 @@ const HERE = /\b(?:for me|by me|to me|by impex|for impex|in this chat|on this li
 const GERUND_FIRST = /^\W{0,6}(?:(?:sorry|unfortunately|no|sadly)\b\W{1,4})?\w{2,20}ing\b/;
 const ONLY = new RegExp(`${ME}(?:can only|can just|(?:am|is) (?:only|just) able to|(?:am|is) (?:limited|restricted) to)\\b|(?:^|[^a-z'])(?:i'm|im) (?:only|just) able to\\b|(?:^|[^a-z'])(?:i'm|im) (?:limited|restricted) to\\b`);
 const ONLY_WHEN = /\b(?:after|once|when|if|until|unless|at a time|because you|as long as|guess|assume)\b/;
+/** "Deleted. I can't open it any more": what comes of a deletion they asked for, no refusal. */
+const DELETED = /\b(?:deleted|removed|erased|wiped|cleared|forgotten|gone)\b/, ANY_MORE = /\b(?:any ?more|any longer)\b/;
 const TEXT_ONLY = /(?:^|[^a-z'])(?:i'm|im|i am|impex is|as) (?:just |only |purely )?(?:a |an )?(?:purely )?text[- ](?:based|only)\b/;
 
 /** The same in other languages, for the opening of an answer. Their own sayings and hedges are left out. */
@@ -235,11 +237,12 @@ export function denied(answer: string, said: string, o: { tried?: boolean } = {}
     writing: WRITING.test(ask), ownNo: HIS_OWN_NO.test(ask), possible: ASKS_IF_POSSIBLE.test(ask),
     stems: new Set(his.flatMap(stems)), content: contentWords(ask),
   };
-  const kept = withoutQuoted(answer), short = answer.length < SHORT;
+  const kept = withoutQuoted(answer), short = answer.length < SHORT, deleted = DELETED.test(flat(kept));
   const list = sentences(kept);
   for (const [i, s] of list.entries()) {
     const piece = flat(s.text).replace(/\s+/g, " ").replace(/[*_~]{1,3}/g, "");
     const opening = i < OPENING;
+    if (deleted && ANY_MORE.test(piece)) continue;
     if (asked.writing && i > 0 && !words(piece).some((w) => asked.content.has(w))) continue;
     if (!opening && !short && !words(piece).some((w) => stems(w).some((f) => asked.content.has(f)))) continue;
     if (!saysNo(piece, asked, o.tried, opening) && !(!asked.writing && (opening || short) && ELSEWHERE.some((re) => re.test(piece)))) continue;

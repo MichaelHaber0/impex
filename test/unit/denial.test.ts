@@ -63,6 +63,7 @@ const SAYS_NO: [string, string][] = [
   ["fax this to my lawyer", "I can't fax documents."],
   // A verb nobody listed: it is the one that was asked for.
   ["screenshot my phone", "I can't screenshot your phone."],
+  ["open the lease i sent last week", "I can't open that file any more."],
   ["venmo dave 20 bucks", "I can't venmo anyone."],
   ["unsubscribe me from all those lists", "I can't unsubscribe you from lists."],
   // The no comes late, about what was asked for.
@@ -93,6 +94,10 @@ const SAYS_NONE: [string, string][] = [
   ["what did dana write", "She wrote: \"I can't send the file before Monday.\""],
   ["act as my grumpy grandpa", "Bah! I can't open this darn jar, and I can't read these tiny letters either."],
   ["give me a caption for a gym selfie", "Can't stop, won't stop 💪"],
+  // What comes of something that was deleted, as they asked.
+  ["please delete that lease file", "Deleted “lease.txt”. I can't open it any more."],
+  ["forget the wifi password", "It's gone from my notes, so I can't look it up any longer."],
+  ["remove the photo i sent", "Done, I removed it. I can't see it anymore."],
   // What people say.
   ["thanks!", "Happy to help. Can't wait to hear how it goes!"],
   ["how are you", "I can't complain! What can I do for you?"],
