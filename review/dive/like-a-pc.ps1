@@ -17,11 +17,21 @@ $s = Get-MpComputerStatus
 "Defender now: on $($s.AntivirusEnabled), watches files $($s.RealTimeProtectionEnabled), watches behaviour $($s.BehaviorMonitorEnabled), signatures of $($s.AntivirusSignatureLastUpdated), nothing left out: $(-not (Get-MpPreference).ExclusionPath)"
 "Defender runs as: $($s.AMRunningMode)"
 # The well-known harmless test text: it must be noticed, or "nothing was found" says nothing.
-$t = Join-Path $env:TEMP 'test-of-defender.txt'
-try { [IO.File]::WriteAllText($t, ('X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')) } catch { "the test text could not even be written: $($_.Exception.Message)" }
-Start-Sleep 3
-$read = & cmd.exe /c "type `"$t`"" 2>&1 | Out-String
-"Defender while a file is opened: the test text $(if ($read -match 'EICAR') { 'could be read, so it does NOT watch' } else { 'was kept away, so it watches' })"
+# It may take a while until it really watches: up to 90 seconds.
+$watches = $null
+for ($i = 0; $i -lt 30 -and -not $watches; $i++) {
+  $t = Join-Path $env:TEMP "test-of-defender-$i.txt"
+  try { [IO.File]::WriteAllText($t, ('X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')) } catch { $watches = "could not even be written after $($i * 3) s" ; break }
+  Start-Sleep 2
+  $read = & cmd.exe /c "type `"$t`"" 2>&1 | Out-String
+  if ($read -notmatch 'EICAR') { $watches = "was kept away after $($i * 3) s" ; break }
+  Start-Sleep 1
+}
+"Defender while a file is opened: the test text $(if ($watches) { $watches + ', so it watches' } else { 'could be read for 90 s, so it does NOT watch' })"
+"its filter in Windows: $(((& fltmc.exe filters 2>&1) | Select-String 'WdFilter' | Out-String).Trim()) services: $((Get-Service WinDefend, WdNisSvc, WdFilter -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + $_.Status }) -join ', ')"
+# Scripts are shown to it too before they run (AMSI). Microsoft's own harmless test words must be refused, or that is off.
+$words = & powershell.exe -NoProfile -Command ("'AMSI Test Sample: " + '7e72c3ce-861b-4339-8740-0ac1484c1386' + "'") 2>&1 | Out-String
+"Defender while a script starts: Microsoft's test words $(if ($words -match 'blocked|malicious') { 'were refused, so it reads scripts' } else { 'went through, so it does NOT read scripts' })"
 # Its own scan of the helper: the source, and what Windows makes of it.
 $out = Join-Path $env:TEMP 'dive-built'; New-Item -ItemType Directory -Force $out | Out-Null
 $source = 'under-test/src/dive/windows/Hands.cs'

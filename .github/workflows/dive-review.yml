@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # review/dive/parts.json says which parts run: ["1/4","2/4","3/4","4/4","eyes","like a pc 1/2","like a pc 2/2"] are all of them.
+  # review/dive/parts.json says which parts run: ["1/4","2/4","3/4","4/4","eyes","like a pc 1/2","like a pc 2/2","ways 1/3","ways 2/3","ways 3/3"] are all of them.
   parts:
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -53,8 +53,12 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - if: ${{ contains(matrix.part, 'pc') }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File review/dive/like-a-pc.ps1
-      - if: ${{ matrix.part != 'eyes' && !contains(matrix.part, 'pc') }}
+      - if: ${{ matrix.part != 'eyes' && !contains(matrix.part, 'pc') && !contains(matrix.part, 'ways') }}
         run: node review/dive/truth.ts --shard=${{ matrix.part }}
+        env:
+          IMPEX_ROOT: under-test
+      - if: ${{ contains(matrix.part, 'ways') }}
+        run: node review/dive/truth.ts --ways "--shard=$("${{ matrix.part }}".Split(" ")[-1])"
         env:
           IMPEX_ROOT: under-test
       - if: ${{ contains(matrix.part, 'pc') }}
