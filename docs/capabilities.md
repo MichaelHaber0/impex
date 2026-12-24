@@ -336,16 +336,18 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
   not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
   $0 stays: the paid-model allowance per goal is unchanged.
-- Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390, 0391; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
-  E-1764, E-1790 to E-1795; record `docs/evals/live-goals-2026-12-22.md`; PR 200): three goals in a cloud container, two of them for hours, across SIGKILL, clean restarts,
-  power cuts and model limits, at $0. A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
-  session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist, owes one verdict per
-  item, and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
-  check is told which were found. A question nobody is there to answer is not waited for; hours in which IMPEX was off are not hours the goal worked. Models: a free one that is back
+- Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390 to 0392; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
+  E-1764, E-1790 to E-1799, E-1950 to E-1959; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): four goals finished in a cloud container, three of them after hours,
+  across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838, 803 and 277 answered calls). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
+  session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist and what of the request no line of it covers, owes one verdict per
+  item ("HOLDS" or "FAIL"), and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
+  check is told which were found. A question nobody is there to answer is not waited for; hours in which IMPEX was off or
+  stopped, or the goal paused, are not hours the goal worked. "Resume goal", "pause goal" and "cancel goal" are carried out without a model (`src/goals/words.ts`). Models: a free one that is back
   meanwhile is asked before a longer wait, a gateway back within a minute is waited for, a small one is sent the summary and the task itself. He gets the
   real report and the finished files (`src/workspace/deliver.ts`), also when it ends unfinished. Again, with one command against a running IMPEX:
   `npm run live:verify -- --only live-goal --limit-min 120`. Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
-  every model and wakes by itself (scripted models only); a rate (one run each). A goal without a checklist has no independent check.
+  every model, wakes and goes on (live it woke, and the limit was still there); a rate (one run each).
+  A goal of one or two sentences without a checklist has no independent check.
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).

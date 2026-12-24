@@ -37,8 +37,8 @@ export const DEFAULT_QUOTAS: WorkspaceQuotas = {
 
 export const PROGRESS_STATES = ["planned", "attempted", "completed", "verified", "failed", "blocked"] as const;
 export type ProgressState = (typeof PROGRESS_STATES)[number];
-/** `outside`: written by a task that had read outside text, so it may repeat what that said (E-1701). */
-export interface ProgressEntry { at: number; state: ProgressState; text: string; evidence?: string; by?: "tool" | "model"; outside?: boolean }
+/** `outside`: written by a task that had read outside text, so it may repeat what that said (E-1701). `session`: the conversation that made the project, in its first entry (E-1995). */
+export interface ProgressEntry { at: number; state: ProgressState; text: string; evidence?: string; by?: "tool" | "model"; outside?: boolean; session?: string }
 export interface Checkpoint { id: string; label: string; at: number; outside?: boolean }
 
 const metaSchema = z.object({
@@ -213,7 +213,7 @@ export class Workspace {
     return { path: clean, bytes: data.length, created: !before };
   }
 
-  /** Replace exactly one occurrence of `find` (or every one with `all`). `replaced: 0`: it was done before, the new text is there already. */
+  /** Replace exactly one occurrence of `find` (or every one with `all`). `replaced: 0`: the new text is there already, from before or because it is the old one. */
   edit(rel: string, find: string, replace: string, o: { all?: boolean; worker?: string } = {}): { path: string; replaced: number } {
     if (!find) throw new Error("Say what text to replace.");
     const text = this.read(rel).toString("utf8");
@@ -224,6 +224,7 @@ export class Workspace {
       throw new Error(`The text to replace was not found in ${this.rel(rel)}.`);
     }
     if (count > 1 && !o.all) throw new Error(`The text to replace occurs ${count} times in ${this.rel(rel)}; give more context or set all.`);
+    if (find === replace) return { path: this.rel(rel), replaced: 0 };
     const next = o.all ? text.split(find).join(replace) : text.replace(find, () => replace);
     this.write(rel, next, o.worker !== undefined ? { worker: o.worker } : {});
     return { path: this.rel(rel), replaced: o.all ? count : 1 };
@@ -333,8 +334,8 @@ export class Workspace {
   }
 
   // ------------------------------------------------------------------ progress
-  record(state: ProgressState, text: string, o: Pick<ProgressEntry, "evidence" | "by" | "outside"> = {}): ProgressEntry {
-    const entry: ProgressEntry = { at: this.owner.now(), state, text: text.slice(0, 600), ...(o.evidence ? { evidence: o.evidence.slice(0, 600) } : {}), by: o.by ?? "tool", ...(o.outside ? { outside: true } : {}) };
+  record(state: ProgressState, text: string, o: Pick<ProgressEntry, "evidence" | "by" | "outside" | "session"> = {}): ProgressEntry {
+    const entry: ProgressEntry = { at: this.owner.now(), state, text: text.slice(0, 600), ...(o.evidence ? { evidence: o.evidence.slice(0, 600) } : {}), by: o.by ?? "tool", ...(o.outside ? { outside: true } : {}), ...(o.session ? { session: o.session } : {}) };
     fs.appendFileSync(path.join(this.dir, "progress.jsonl"), JSON.stringify(entry) + "\n");
     this.touch();
     return entry;
@@ -446,6 +447,16 @@ export class TenantWorkspaces {
     if (!scored.length) return [];
     const best = Math.max(...scored.map((s) => s.score));
     return scored.filter((s) => s.score >= best - 1e-9).sort((a, b) => b.m.lastUsedAt - a.m.lastUsedAt).map((s) => s.m);
+  }
+
+  /** Workspaces in use whose title says the same in other words: "invoicing-comparison" is "Invoicing Comparison Project", "Week 3 report" is not "Week 4 report". */
+  titled(title: string): WorkspaceMeta[] {
+    const told = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => (w.length > 2 || /\d/.test(w)) && !STOP.has(w)));
+    const a = told(title);
+    return this.list().filter((m) => {
+      const b = told(m.title), both = [...a].filter((w) => b.has(w)).length;
+      return a.size && b.size ? both / (a.size + b.size - both) >= 0.8 : m.title.trim() === title.trim();
+    });
   }
 
   archive(id: string): void {

@@ -54,6 +54,35 @@ test("tools that act are never repaired; the error lists the accepted keys", asy
   assert.match(s.text, /Accepted: command \(string, required\), timeout_s \(integer 1-1800\)$/);
 });
 
+// Live in three long goals: a free model sent maxChars "8000" and start_line "120" as text, and each time the step was lost.
+test("E-1996: a read-only call's number or yes/no sent as text is read as what it says, with a note", async () => {
+  const page = echo("page", "read_only", z.object({ url: z.string(), maxChars: z.number().int().min(500).max(20_000).optional(), raw: z.boolean().optional() }).strict());
+  const run = (input: unknown) => createToolRegistry([page]).execute({ id: "1", name: "page", input }, ctx());
+  const r = await run({ url: "https://x.example/a", maxChars: "8000", raw: "true" });
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.text, /^\{"url":"https:\/\/x\.example\/a","maxChars":8000,"raw":true\}\n\(/);
+  assert.match(r.text, /maxChars was text, read it as a number/);
+  assert.match(r.text, /raw was text, read it as true/);
+  // read as a number, it is held to the same bounds as one
+  assert.match((await run({ url: "u", maxChars: " 90000 " })).text, /^\{"url":"u","maxChars":20000\}\n\(.*maxChars 90000 was out of range, used 20000/);
+  // a number inside a list of records
+  const table = echo("table", "read_only", z.object({ rows: z.array(z.object({ n: z.number() })) }).strict());
+  assert.match((await createToolRegistry([table]).execute({ id: "1", name: "table", input: { rows: [{ n: 1 }, { n: "-2.5" }] } }, ctx())).text, /^\{"rows":\[\{"n":1\},\{"n":-2\.5\}\]\}/);
+});
+
+test("E-1996: text that is no plain number stays an error, and a tool that acts is never repaired this way", async () => {
+  const page = echo("page", "read_only", z.object({ maxChars: z.number(), raw: z.boolean().optional() }).strict());
+  for (const maxChars of ["", " ", "8k", "8,000", "1e3", "0x10", "Infinity", "NaN", "all", "8000 characters", "1".repeat(30), true, ["8000"]]) {
+    const r = await createToolRegistry([page]).execute({ id: "1", name: "page", input: { maxChars } }, ctx());
+    assert.equal(r.isError, true, JSON.stringify(maxChars));
+  }
+  assert.equal((await createToolRegistry([page]).execute({ id: "1", name: "page", input: { maxChars: 5, raw: "yes" } }, ctx())).isError, true);
+  for (const risk of ["reversible", "consequential"] as const) {
+    const pay = echo("pay", risk, z.object({ amount: z.number() }).strict());
+    assert.equal((await createToolRegistry([pay]).execute({ id: "1", name: "pay", input: { amount: "100" } }, ctx())).isError, true, risk);
+  }
+});
+
 test("a made-up tool named like an Object.prototype key is reported, not a crash", async () => {
   for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
     assert.doesNotThrow(() => suggest(name, ["server_shell"]), name);

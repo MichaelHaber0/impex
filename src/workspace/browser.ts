@@ -48,6 +48,38 @@ export interface Snapshot { url: string; title: string; text: string; refs: numb
 const HUMAN_ONLY_FIELD = /pass(word|code|phrase)|\bpin\b|one[- ]?time|otp|2fa|two[- ]factor|verification code|security code|auth(entication)? code|card ?number|\bcvv\b|\bcvc\b|\bcc-?(number|csc|exp)\b|social security|\bssn\b/i;
 const ROBOT_CHECK = /recaptcha|hcaptcha|turnstile|captcha|arkose|funcaptcha|i'?m not a robot|verify you are human|are you a robot/i;
 
+// Runs in the isolated world, once for each address. A page may hold back what stands further down until somebody scrolls to it (E-1950: of one
+// product page 39% was read, and "it does not say so" was wrong). So it is scrolled through as a person would do it and put back where it stood;
+// what came out is remembered, as many pages hide it again on the way up. What nobody can bring out by scrolling stays unread.
+const REVEAL_JS = String.raw`(async () => {
+  const here = location.href.split('#')[0];
+  if (globalThis.__impexWalked === here || !document.body) return false;
+  globalThis.__impexWalked = here;
+  const shown = globalThis.__impexShown = globalThis.__impexShown || new WeakSet();
+  const faint = (el) => { const s = getComputedStyle(el); return Number(s.opacity) <= 0.05 || s.visibility !== 'visible'; };
+  const faded = new Set([...document.body.querySelectorAll('*')].filter(faint));
+  const held = () => { // characters below the first screen that are not on show yet
+    let count = 0;
+    for (const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); w.nextNode();) {
+      const p = w.currentNode.parentElement, size = w.currentNode.textContent.trim().length;
+      if (!size || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName)) continue;
+      let by = p; while (by && !(faded.has(by) && !shown.has(by))) by = by.parentElement;
+      const r = by && p.getBoundingClientRect();
+      if (r && r.width >= 1 && r.height >= 1 && r.top + scrollY > innerHeight) count += size;
+    }
+    return count;
+  };
+  let left = held();
+  if (left < 200) return false;
+  const nap = (ms) => new Promise((go) => setTimeout(go, ms)), to = (top) => scrollTo({ top, behavior: 'instant' });
+  const look = () => { for (const el of faded) if (!shown.has(el) && !faint(el)) shown.add(el); };
+  const from = scrollY, end = document.documentElement.scrollHeight, step = Math.max(innerHeight * 0.8, end / 50);
+  for (let y = step; y < end; y += step) { to(y); await nap(60); look(); }
+  for (let t = 0, still = 0; t < 20 && still < 5; t++) { await nap(100); look(); const now = held(); still = now < left ? 0 : still + 1; left = now; }
+  to(from); await nap(100);
+  return true;
+})()`;
+
 // Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach. A line of the page is a line of the text: the links
 // and bold words of a sentence stand in it, and its links follow with their refs (E-1758: "Square has . Our software is , ...").
 const SNAPSHOT_JS = String.raw`(() => {
@@ -55,18 +87,21 @@ const SNAPSHOT_JS = String.raw`(() => {
   const lines = []; let n = 0, size = 0, long = 600, labels = {}; const MAX = 14000;
   const push = (s) => { if (size < MAX) { lines.push(s); size += s.length + 1; } };
   const say = (s) => push(s.replace(/\[(e\d+)\]/g, '($1)')); // only a control has a ref, whatever the page's own words look like
-  const seen = (el) => getComputedStyle(el).visibility === 'visible';
+  const came = (el) => !!globalThis.__impexShown && globalThis.__impexShown.has(el); // was on show when the page was scrolled through
+  const seen = (el) => getComputedStyle(el).visibility === 'visible' || came(el);
+  // What came out on the way and hides again, or stands in a closed <details>, has no innerText, although its sentences are read.
+  const textOf = (el) => el.innerText || (came(el) || el.closest('details:not([open])') ? el.textContent : '') || '';
   // On show. A wrapper that has no box of its own (display: contents, or all in it floats or is fixed, like a cookie bar) or is itself
   // not to be seen hides nothing unless it clips: what stands in it decides (E-1793: whole pages were "no text").
   const visible = (el) => {
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), wide = r.width >= 1, high = r.height >= 1;
-    if (s.display === 'none' || Number(s.opacity) <= 0.05) return false;
-    if (wide && high && s.visibility === 'visible') return true;
+    if (s.display === 'none' || s.contentVisibility === 'hidden' || (Number(s.opacity) <= 0.05 && !came(el))) return false;
+    if (wide && high && seen(el)) return true;
     return el.hasChildNodes() && !interactive(el) && !/^(?:IFRAME|TABLE|H[1-6])$/.test(el.tagName) && (wide || s.overflowX === 'visible') && (high || s.overflowY === 'visible');
   };
   const cut = (s, max) => { const t = (s || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; };
   const clean = (s) => cut(s, 160);
-  const label = (el) => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || (el.tagName === 'INPUT' ? '' : el.innerText) || el.getAttribute('alt') || el.getAttribute('name') || el.id || '');
+  const label = (el) => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || (el.tagName === 'INPUT' ? '' : textOf(el)) || el.getAttribute('alt') || el.getAttribute('name') || el.id || '');
   const interactive = (el) => el.matches('a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true]');
   const ref = (el, kind, name) => { const id = 'e' + (++n); refs.set(id, el); labels[id] = name; return '[' + id + '] ' + kind + ' ' + JSON.stringify(name); };
   const nothing = (el) => /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName);
@@ -86,15 +121,15 @@ const SNAPSHOT_JS = String.raw`(() => {
   const one = (el) => {
     if (el.tagName === 'IFRAME') push(ref(el, 'frame', clean(el.title || el.getAttribute('src') || '')));
     else if (interactive(el)) control(el);
-    else if (/^H[1-6]$/.test(el.tagName)) { say('#'.repeat(Number(el.tagName[1])) + ' ' + clean(el.innerText)); controlsIn(el); }
+    else if (/^H[1-6]$/.test(el.tagName)) { say('#'.repeat(Number(el.tagName[1])) + ' ' + clean(textOf(el))); controlsIn(el); }
     else if (el.tagName === 'TABLE') table(el);
     else walk(el);
   };
   // Data: one line of rows, then the controls in them, as after a sentence (E-1794). A table that lays out the page is read as the page.
   const table = (el) => {
     const rows = [...el.rows], shown = rows.slice(0, 30), before = n;
-    if (el.querySelector('table') || rows.some((r) => [...r.cells].some((c) => (c.innerText || '').length > 1000))) return walk(el);
-    say('table: ' + shown.map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')).join(' / ') + (rows.length > shown.length ? ' / … ' + (rows.length - shown.length) + ' more rows: web_read with what=tables gives them' : ''));
+    if (el.querySelector('table') || rows.some((r) => [...r.cells].some((c) => textOf(c).length > 1000))) return walk(el);
+    say('table: ' + shown.map((r) => [...r.cells].map((c) => clean(textOf(c))).join(' | ')).join(' / ') + (rows.length > shown.length ? ' / … ' + (rows.length - shown.length) + ' more rows: web_read with what=tables gives them' : ''));
     for (const r of shown) { if (n - before >= 40) { push('… more controls in this table: web_read with what=links gives its links'); break; } controlsIn(r); }
   };
   const walk = (node) => {
@@ -110,7 +145,7 @@ const SNAPSHOT_JS = String.raw`(() => {
       if (c.tagName === 'BR') { line += ' '; continue; }
       if (!visible(c)) continue;
       if (!inline(c)) { end(); one(c); continue; }
-      const text = c.innerText || '';
+      const text = textOf(c);
       line += getComputedStyle(c).display === 'inline' ? text : ' ' + text + ' '; // a badge or a button-like word stands apart
       parts.push(c); said = said || words(c);
     }
@@ -120,6 +155,17 @@ const SNAPSHOT_JS = String.raw`(() => {
   read(600);
   if (size >= MAX) read(160); // a long page: more of its lines, and its controls, in place of whole paragraphs
   return { url: location.href, title: document.title, text: lines.join('\n'), refs: n, labels, ...(size >= MAX ? { cut: true } : {}) };
+})()`;
+
+/**
+ * Runs `js` with the whole page laid out. Where a page tells the browser to lay out only what is near the screen ("content-visibility: auto"),
+ * the rest has no text for `innerText`: headings came empty, links without a name (E-1951). Set back in the same turn, so nothing is drawn.
+ */
+const laidOut = (js: string): string => `(() => {
+  const far = [...document.querySelectorAll('*')].filter((el) => el.style && getComputedStyle(el).contentVisibility === 'auto')
+    .map((el) => [el, el.style.getPropertyValue('content-visibility'), el.style.getPropertyPriority('content-visibility')]);
+  for (const [el] of far) el.style.setProperty('content-visibility', 'visible', 'important');
+  try { return ${js}; } finally { for (const [el, was, how] of far) el.style.setProperty('content-visibility', was, how); }
 })()`;
 
 /** Is it loaded, and how much text does it show; a picture or a file has none to wait for. */
@@ -370,10 +416,14 @@ export class WorkspaceBrowsers {
 
   async snapshot(ws: Workspace): Promise<Snapshot> {
     const l = await this.open(ws);
-    const tree = await l.page.send("Page.getFrameTree");
-    const world = await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false });
-    l.world = world.executionContextId;
-    const snap = await this.evaluate<Snapshot>(l, SNAPSHOT_JS);
+    const world = async () => {
+      const tree = await l.page.send("Page.getFrameTree");
+      l.world = (await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false })).executionContextId;
+    };
+    await world();
+    // What it asked for on the way down is waited for; one that went to another page meanwhile is read as it is there.
+    if (await this.evaluate<boolean>(l, REVEAL_JS).catch(() => true)) { await this.settle(l, 3000); await world(); }
+    const snap = await this.evaluate<Snapshot>(l, laidOut(SNAPSHOT_JS));
     l.labels = new Map(Object.entries(snap.labels));
     l.at = snap.url;
     l.lastUsed = Date.now();
@@ -516,9 +566,9 @@ export class WorkspaceBrowsers {
   async extract(ws: Workspace, what: "text" | "links" | "tables"): Promise<unknown> {
     const l = await this.open(ws);
     if (l.world === undefined) await this.snapshot(ws);
-    if (what === "text") return await this.evaluate<string>(l, "(document.body ? document.body.innerText : '').slice(0, 40000)");
-    if (what === "links") return await this.evaluate(l, "[...document.querySelectorAll('a[href]')].slice(0, 500).map((a) => ({ text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 160), href: a.href }))");
-    return await this.evaluate(l, "[...document.querySelectorAll('table')].slice(0, 20).map((t) => [...t.rows].slice(0, 1000).map((r) => [...r.cells].map((c) => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 500))))");
+    if (what === "text") return await this.evaluate<string>(l, laidOut("(document.body ? document.body.innerText : '').slice(0, 40000)"));
+    if (what === "links") return await this.evaluate(l, laidOut("[...document.querySelectorAll('a[href]')].slice(0, 500).map((a) => ({ text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 160), href: a.href }))"));
+    return await this.evaluate(l, laidOut("[...document.querySelectorAll('table')].slice(0, 20).map((t) => [...t.rows].slice(0, 1000).map((r) => [...r.cells].map((c) => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 500))))"));
   }
 
   async screenshot(ws: Workspace): Promise<Buffer> {
