@@ -68,17 +68,18 @@ Format:
 - Deploy: `deploy/impex-egress.service` names five more hosts; with `IMPEX_EGRESS_PUBLIC=1` they were reachable already. No new setting, no migration. On the server the 8:00 health check, the 3:30 nightly tests and "until tomorrow" go by New York time from then on, no longer by UTC.
 - Open: E-1472 (public line); a look-up step backed by a search about something else, a picture by another picture. PR 201's `wasALook` covers more than the one here (E-1735): take theirs when it comes.
 
-## 2026-12-23: wrong song lyrics, common sense for typos and mixed-up names, and the sweep for bugs like it (Claude Code, branch claude/project-thread-wnx9wf, PR 202; E-1520..E-1539, E-1910, ADR-0378, ADR-0379)
+## 2026-12-23: wrong song lyrics, common sense for typos and mixed-up names, and the sweep for bugs like it (Claude Code, branch claude/project-thread-wnx9wf, PR 202; E-1520..E-1539, E-1910..E-1919, ADR-0378, ADR-0379)
 - Why: the owner's chat of 12-22: a line of a song got a wrong song and made-up lines; small free models answered the short messages and nothing looked the words up.
 - Changed: `find_song` on both lines (`tools/builtin/song.ts`, `shared/song-words.ts`, `shared/song-quotes.ts`): the runtime looks a song up before any model, and holds the lines a model quotes
   against the song. Common sense (`shared/common-sense.ts`, `typos.ts`, `names`): the likely meaning is answered and said; who gets a message, money or a deletion is never guessed. Yes or no questions
   in plain words (`shared/approval.ts`), short messages to strong models, texts that come in meanwhile stay in the talk, time zones by town (`shared/zones.ts`), near names of files, apps, notes and connections.
   What IMPEX says it did (`src/brain/{word-work,kept-elsewhere,past-claims,own-words}.ts`, E-1531): one decision, "is the thing in this talk or kept elsewhere", used wherever a claim is judged.
-- Reviewed by another Claude thread: six findings, all confirmed and fixed with a test that was red before (named in the rows E-1520, E-1525, E-1526, E-1530, E-1531). Its random test tells 1 of 1,528 undone changes as done now (541 on main 04699b35) and refuses 0 of 1,472 real edits (736).
-- Holds PR 207 at 6eb6b12c, so PR 206 and 208 too. Where both touched one line, both behaviours stay; `answersQuestion` (PR 207) decides which question an inline reply answers.
+- Reviewed by another Claude thread: eleven findings (202-1 to 202-11), all confirmed and fixed with a test that was red before (named in the rows). A line somebody only typed stays here, a song is
+  looked up by its name (`shared/song-named.ts`); a plain question gets its answer, and "yes, it was sent" about his own things needs a lookup (`shared/asks.ts`). Its random test tells 1 of 1,528 undone changes as done now (541 on main 04699b35) and refuses 0 of 1,472 real edits (736).
+- Holds PR 207 at 77cef791, so PR 206 and 208 too. Where both touched one line, both behaviours stay; `answersQuestion` (PR 207) decides which question an inline reply answers.
 - Verified: mocked: every row has a test that was red before; the full run is in the PR. Live from a container with keyless free models and the real music services, both lines: `docs/evals/song-lookup-2026-12-22.md`.
 - Not verified: the server, the PC, a phone; whether the server reaches the three music services (public hosts are allowed there, no new line in `impex-egress.service`).
-- Open: E-1910 (the words that start a business playbook are too wide), next pull request. One song and one mistyped reminder on each line from a phone after the deploy. Tests whose old wording changed on purpose are listed in the PR. No setting, no data change; `src/public/` changes, so the public line needs its own release.
+- Open: E-1910 (the words that start a business playbook are too wide) and E-1919 (a pop-up asks what a typo means), next pull request. One song and one mistyped reminder on each line from a phone after the deploy. Tests whose old wording changed on purpose are listed in the PR. No setting, no data change; `src/public/` changes, so the public line needs its own release.
 
 ## 2026-12-23 and 24: the rest of the open issue list (Claude Code, branch claude/project-thread-wplegv, draft PR #207; ADR-0372..0374, E-1480..E-1499)
 - Why: the owner wanted everything done. Each open row nobody held was reproduced on main 58890260 or later before it was touched; 37 rows are closed with their evidence, 31 of them fixed long ago or a decision already made.

@@ -14,7 +14,7 @@ export function isTitle(quote: string): boolean {
 
 // ------------------------------------------------------------------ the song it names
 
-/** "The Mamas & the Papas", "P!nk", "R.E.M.", "Dr. Dre": only words written large, so what comes behind the name, or in the next sentence, is left out. */
+/** "The Mamas & the Papas", "P!nk", "B.B. King", "Dr. Dre": only words written large, so what comes behind the name, or in the next sentence, is left out. */
 const WORD = String.raw`[\p{Lu}\p{N}](?:[\p{L}\p{N}'’_-]|[.!$](?=[\p{L}\p{N}])){0,40}(?:(?<=\.\p{L})\.|(?<=\b(?:Dr|St|Mr|Mrs|Ms|Jr|Sr))\.)?`;
 const SINGER = String.raw`(?:(?:[Tt]he|[Dd]e|[Ll]a) )?${WORD}(?: (?:(?:and|the|of|de|la|van|von|feat\.?|ft\.?|with|[&+x]) ){0,2}${WORD}){0,6}`;
 const QUOTE = String.raw`(?:“([^“”\n]{1,80})”|(?<![\p{L}\p{N}])"([^"\n]{1,80})")`;
