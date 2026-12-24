@@ -45,7 +45,8 @@ test("hard requests go to strong models, simple ones to efficient", () => {
 });
 
 test("E-1521: a short question goes to a strong model too, until most of its day's allowance is used; a live call stays quick", () => {
-  const g = gate({ policies: [allowed("p1", 100), allowed("p2", 20)], user: { requestsPerDay: 500, tokensPerDay: 10_000_000 } });
+  const strong = { ...free("p2", "big", "strong"), pool: { requestsPerDay: 20, tokensPerDay: 1_000_000 } }; // its own allowance, as Groq gives each model
+  const g = gate({ policies: [allowed("p1", 100), allowed("p2", 1000)], candidates: [free("p1", "small"), strong], user: { requestsPerDay: 500, tokensPerDay: 10_000_000 } });
   const who = (text: string, more: object = {}) => { const c = g.choose({ ...ask(text), ...more }); return c.ok ? c.candidate.model : c.reason; };
   assert.equal(who("who wrote sapiens"), "big");
   assert.equal(who("no"), "big");
@@ -55,6 +56,15 @@ test("E-1521: a short question goes to a strong model too, until most of its day
   assert.equal(next.filter((m) => m === "big").length, 12, "14 of its 20 a day go to ordinary messages");
   assert.equal(next.at(-1), "small");
   assert.equal(who("compare these two plans"), "big", "the rest is there for the hard ones");
+});
+
+test("E-1521 with E-1504: of an allowance all models of a provider share, the rest is there for the hard questions of people who had little", () => {
+  const g = gate({ policies: [allowed("p1", 1000), allowed("p2", 20)], user: { requestsPerDay: 500, tokensPerDay: 10_000_000 } });
+  const who = (text: string, account?: string) => { const c = g.choose(ask(text, account)); return c.ok ? c.candidate.model : c.reason; };
+  assert.equal(Array.from({ length: 20 }, () => who("what song is this")).filter((m) => m === "big").length, 13, "open to everybody: three quarters of 18");
+  assert.equal(who("compare these two plans"), "small", "u1 had more than a tenth of it");
+  assert.equal(who("compare these two plans", "u2"), "big");
+  assert.equal(who("what song is this", "u3"), "small", "an ordinary one is not what it is kept for");
 });
 
 test("private requests skip providers that may train on or keep prompts", () => {
