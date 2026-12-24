@@ -96,8 +96,15 @@ test("E-1413: the site's own header lets a form in markup reach the service it n
 });
 
 test("E-1413: the answer names a form that reaches nobody, and a form's address the owner never gave", async () => {
-  assert.match((await build(site(FORM("https://formspree.io/f/your-form-id")))).text, /Form not connected: index\.html/);
-  assert.match((await build(site(FORM("")))).text, /Form not connected: index\.html/);
+  // A plain form that sends nowhere is built as a contact section (E-1988): it goes to the owner's address when there is one, and is named when there is none.
+  for (const action of ["https://formspree.io/f/your-form-id", ""]) {
+    const { text, page } = await build(site(FORM(action)));
+    assert.doesNotMatch(text, /Form not connected/, action);
+    assert.match(page("index.html"), /action="mailto:book@casalumbre\.test"/, action);
+    assert.match((await build(site(FORM(action), { contact: undefined }))).text, /Form not connected: index\.html/, action);
+    // One that has more in its markup stays as it was written, and is named whatever the contact details say.
+    assert.match((await build(site(`<table><caption>Prices</caption><tr><th>Bag</th><th>Price</th></tr><tr><td>1 kg</td><td>On request</td></tr></table>${FORM(action)}`))).text, /Form not connected: index\.html/, action);
+  }
   const strange = (await build(site(FORM("https://collect.formhub-riverside.com/inbox/77")))).text;
   assert.doesNotMatch(strange, /Form not connected/);
   assert.match(strange, /Not from the owner:[^\n]*the form's address https:\/\/collect\.formhub-riverside\.com\/inbox\/77/);

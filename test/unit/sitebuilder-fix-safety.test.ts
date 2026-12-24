@@ -203,7 +203,8 @@ test("changes made by hand in a generated file are kept aside and named when a b
 });
 
 test("a page the owner wants gone goes: the reason alone settles it, and so does the same correction again", async () => {
-  for (const again of [{ removed: "the owner asked for it" }, { removed: "the owner asked for it", fix: [{ at: "pages.contact" }] }]) {
+  // An empty list of corrections beside the reason is nothing but the reason (E-2052: live, it was answered with how to write a correction).
+  for (const again of [{ removed: "the owner asked for it" }, { removed: "the owner asked for it", fix: [{ at: "pages.contact" }] }, { removed: "the owner asked for it", fix: [] }, { removed: "the owner asked for it", fix: "[]", spec: "" }]) {
     const k = kit(), s = site(); s.pages[0].sections[0].actions = []; ok(await k.build({ spec: s }));
     assert.match(ok(await k.build({ fix: [{ at: "pages.contact" }] })).text, /LOST what the last build had/);
     const out = ok(await k.build(again));

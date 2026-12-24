@@ -7,11 +7,22 @@ const RAW = new Set(["script", "style", "textarea", "title"]);
 // An opening tag that ends another still open: <li> after <li>, and so on.
 export const CLOSES: Record<string, string[]> = { li: ["li"], p: ["p"], option: ["option"], tr: ["tr", "td", "th"], td: ["td", "th"], th: ["td", "th"], dt: ["dt", "dd"], dd: ["dt", "dd"], thead: ["tbody"], tbody: ["thead", "tbody"] };
 
-const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", copy: "©", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”" };
+const ENT: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", copy: "©", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”",
+  rarr: "→", larr: "←", uarr: "↑", darr: "↓", bull: "•", middot: "·", times: "×", divide: "÷", minus: "−", plusmn: "±", deg: "°", euro: "€", pound: "£", yen: "¥", cent: "¢", reg: "®", trade: "™",
+  laquo: "«", raquo: "»", lsaquo: "‹", rsaquo: "›", sbquo: "‚", bdquo: "„", frac12: "½", frac14: "¼", frac34: "¾", sup2: "²", sup3: "³", iexcl: "¡", iquest: "¿", check: "✓", star: "☆", starf: "★", hearts: "♥",
+  szlig: "ß", aelig: "æ", AElig: "Æ", oslash: "ø", Oslash: "Ø", oelig: "œ", OElig: "Œ", ensp: " ", emsp: " ", thinsp: " ", shy: "",
+};
+const ACCENTS: Record<string, string> = { acute: "\u0301", grave: "\u0300", circ: "\u0302", uml: "\u0308", tilde: "\u0303", cedil: "\u0327", ring: "\u030a" };
+/** "eacute" and "Uuml": a letter and its accent. */
+function accented(name: string): string | undefined {
+  const m = /^([a-z])(acute|grave|circ|uml|tilde|cedil|ring)$/i.exec(name), letter = m && (m[1]! + ACCENTS[m[2]!.toLowerCase()]!).normalize("NFC");
+  return letter && [...letter].length === 1 ? letter : undefined;
+}
 export function decode(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
     if (e[0] === "#") { const n = e[1]!.toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m; }
-    return ENT[e.toLowerCase()] ?? m;
+    return (Object.hasOwn(ENT, e) ? ENT[e] : undefined) ?? accented(e) ?? (Object.hasOwn(ENT, e.toLowerCase()) ? ENT[e.toLowerCase()] : undefined) ?? m;
   });
 }
 
@@ -77,7 +88,7 @@ export function textOf(el: El, skip = new Set(["script", "style", "noscript", "t
   return out.replace(/\s+/g, " ").trim();
 }
 
-const INLINE = new Set("a abbr b bdi bdo cite code data dfn em font i kbd mark q s samp small span strong sub sup time u var wbr".split(" "));
+export const INLINE = new Set("a abbr b bdi bdo cite code data dfn em font i kbd mark q s samp small span strong sub sup time u var wbr".split(" "));
 /** The visible text with a line for each block: a sentence stays whole, whatever is bold in it. Parts shown as samples are left out. */
 export function linesOf(el: El): string {
   let out = "";

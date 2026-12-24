@@ -4,6 +4,7 @@
 // gives the same files (the year comes from `now`).
 import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
 import type { Credit } from "./images.ts";
+import { BOLD, ITALIC, LINK, plainWords, STRONG } from "./words.ts";
 import { hasForm, markupTargets, pageFile, plainAddress, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
 
 export interface Rendered {
@@ -23,42 +24,47 @@ const unesc = (s: string): string => s.replace(/&#39;/g, "'").replace(/&quot;/g,
 /** Inline markup of already-escaped text: **bold**, *italic*, [label](address). */
 function inline(escaped: string): string {
   return escaped
-    .replace(/\[([^\]]{1,120})\]\(([^)\s]{1,300})\)/g, (_m, label: string, href: string) => (safeHref(unesc(href)) ? `<a href="${href}">${label}</a>` : label))
-    .replace(/\*\*([^*]{1,200})\*\*/g, "<strong>$1</strong>")
-    .replace(/(?<![*\w])\*([^*\s][^*]{0,200})\*(?!\w)/g, "<em>$1</em>");
+    .replace(LINK, (_m, label: string, href: string) => (safeHref(unesc(href)) ? `<a href="${href}">${label}</a>` : label))
+    .replace(BOLD, "<strong>$1</strong>")
+    .replace(STRONG, "<strong>$1</strong>")
+    .replace(ITALIC, "<em>$1</em>");
 }
 export const rich = (s: string): string => inline(esc(s));
 
 /** The heading of a part of a section: one level below the section's title, or in its place where there is none (E-1970). It looks the same. */
 const small = (under: boolean, inner: string, attrs = ""): string => (under ? `<h3${attrs}>${inner}</h3>` : `<h2 class="h3"${attrs}>${inner}</h2>`);
 
+const HEAD = /^\s{0,3}#{1,6}\s+(?=\S)/, BULLET = /^\s{0,3}[-*+\u2022]\s+(?=\S)/, NUMBER = /^\s{0,3}\d{1,3}[.)]\s+(?=\S)/;
 /** A body of paragraphs, bullets, numbered items and "## " sub-headings (`under` a title or not). */
 export function markdownLite(body: string, under = true): string {
   const out: string[] = [];
   for (const block of body.split(/\n{2,}/)) {
-    const lines = block.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
-    if (!lines.length) continue;
+    const lines = block.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*(?:-{3,}|\*{3,}|_{3,})$/.test(l));
+    // One line with a number is a list only when it is its first entry: "2. floor, left" is an address.
+    const numbered = (i: number): boolean => NUMBER.test(lines[i] ?? "") && (/^\s*1[.)]/.test(lines[i]!) || NUMBER.test(lines[i + 1] ?? "") || NUMBER.test(lines[i - 1] ?? ""));
     let i = 0;
+    const list = (tag: string, mark: RegExp, is: (i: number) => boolean): void => {
+      const items: string[] = [];
+      while (i < lines.length && is(i)) items.push(`<li>${rich(lines[i++]!.replace(mark, ""))}</li>`);
+      out.push(`<${tag}>${items.join("")}</${tag}>`);
+    };
     while (i < lines.length) {
-      const l = lines[i]!;
-      if (/^##\s+/.test(l)) { out.push(small(under, rich(l.replace(/^##\s+/, "")))); i++; continue; }
-      if (/^[-*]\s+/.test(l)) {
-        const items: string[] = [];
-        while (i < lines.length && /^[-*]\s+/.test(lines[i]!)) items.push(`<li>${rich(lines[i++]!.replace(/^[-*]\s+/, ""))}</li>`);
-        out.push(`<ul>${items.join("")}</ul>`); continue;
-      }
-      if (/^\d+[.)]\s+/.test(l)) {
-        const items: string[] = [];
-        while (i < lines.length && /^\d+[.)]\s+/.test(lines[i]!)) items.push(`<li>${rich(lines[i++]!.replace(/^\d+[.)]\s+/, ""))}</li>`);
-        out.push(`<ol>${items.join("")}</ol>`); continue;
-      }
+      if (HEAD.test(lines[i]!)) { out.push(small(under, rich(lines[i++]!.replace(HEAD, "")))); continue; }
+      if (BULLET.test(lines[i]!)) { list("ul", BULLET, (n) => BULLET.test(lines[n]!)); continue; }
+      if (numbered(i)) { list("ol", NUMBER, numbered); continue; }
       const para: string[] = [];
-      while (i < lines.length && !/^(?:##\s+|[-*]\s+|\d+[.)]\s+)/.test(lines[i]!)) para.push(lines[i++]!);
+      do para.push(lines[i++]!); while (i < lines.length && !HEAD.test(lines[i]!) && !BULLET.test(lines[i]!) && !numbered(i));
       out.push(`<p>${rich(para.join(" "))}</p>`);
     }
   }
   return out.join("\n");
 }
+/** A text of a card, a question or a quote: a paragraph, or what several lines of it are. */
+const says = (s: string, cls = ""): string => {
+  if (!/\n\s*\S/.test(s) && !BULLET.test(s) && !HEAD.test(s)) return `<p${cls}>${rich(s)}</p>`;
+  const all = markdownLite(s);
+  return cls ? `<div${cls}>${all}</div>` : all;
+};
 
 const href = (h: string): string => esc(h === "" ? "index.html" : h.replace(/^\.?\/(?!\/)/, "").replace(/^$/, "index.html"));
 
@@ -79,7 +85,7 @@ function headline(spec: SiteSpec, page: Page): string {
 interface Ctx { spec: SiteSpec; page: Page; tokens: Tokens; alt: { n: number }; sample: string[]; pageIndex: number }
 
 function head(s: Section, id: string): string {
-  const intro = "intro" in s && s.intro ? `<p class="lead">${rich(s.intro)}</p>` : "";
+  const intro = "intro" in s && s.intro ? says(s.intro, ' class="lead"') : "";
   return s.title || intro ? `<div class="section-head">${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${intro}</div>` : "";
 }
 const btns = (actions: ReadonlyArray<{ label: string; href: string; style?: string | undefined }> | undefined, before = 0): string => (actions?.length ? `<div class="btn-row">${actions.map((a, i) => btn(a, i + before)).join("")}</div>` : "");
@@ -99,34 +105,34 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       const split = (s.layout ?? "split") === "split";
       const media = split ? `<div class="hero-media">${image ? img(image, { eager: true }) : `<img src="assets/hero.svg" alt="" width="600" height="420" fetchpriority="high">`}</div>` : "";
       const actions = btns(s.actions);
-      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? headline(c.spec, c.page))}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
+      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? headline(c.spec, c.page))}</h1>${s.text ? says(s.text, ' class="lead"') : ""}${actions}</div>${media}</div></div>\n</section>`;
     }
     case "features":
-      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}${sub(esc(it.title))}${it.text ? `<p>${rich(it.text)}</p>` : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}${sub(esc(it.title))}${it.text ? says(it.text) : ""}</article>`).join("")}</div>`);
     case "steps":
-      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li>${sub(esc(it.title))}${it.text ? `<p>${rich(it.text)}</p>` : ""}</li>`).join("")}</ol>`);
+      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li>${sub(esc(it.title))}${it.text ? says(it.text) : ""}</li>`).join("")}</ol>`);
     case "stats":
       return wrap(`${h()}<dl class="stats">${s.items.map((it) => `<div class="stat"><dt>${esc(it.label)}</dt><dd>${esc(it.value)}</dd></div>`).join("")}</dl>`);
     case "pricing":
       return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}${sub(esc(p.name))}${p.price || p.period ? `<p class="price">${[...(p.price ? [esc(p.price)] : []), ...(p.period ? [`<small>${esc(p.period)}</small>`] : [])].join(" ")}</p>` : ""}${p.features?.length ? `<ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>` : ""}${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
     case "testimonials":
-      return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote><p>${rich(t.quote)}</p></blockquote>${t.name || t.role ? `<figcaption>${[t.name, t.role].flatMap((x) => (x ? [esc(x)] : [])).join(", ")}</figcaption>` : ""}</figure>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote>${says(t.quote)}</blockquote>${t.name || t.role ? `<figcaption>${[t.name, t.role].flatMap((x) => (x ? [esc(x)] : [])).join(", ")}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "faq":
-      return wrap(`${h()}<div class="faq">${s.items.map((q) => `<details><summary>${esc(q.q)}</summary><p>${rich(q.a)}</p></details>`).join("")}</div>`);
+      return wrap(`${h()}<div class="faq">${s.items.map((q) => `<details><summary>${esc(q.q)}</summary>${says(q.a)}</details>`).join("")}</div>`);
     case "gallery":
       return wrap(`${h()}<div class="gallery">${s.images.map((g) => `<figure>${img(g)}${g.caption ? `<figcaption>${esc(g.caption)}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "cta":
       c.alt.n--;
-      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}${btns([s.action, ...(s.actions ?? [])])}</div></div>\n</section>`;
+      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? says(s.text) : ""}${btns([s.action, ...(s.actions ?? [])])}</div></div>\n</section>`;
     case "contact": return wrap(`${h()}${contactBlock(s, c, id)}`);
     case "text": {
       const words = `${h()}<div class="prose">${markdownLite(s.body, s.title !== undefined)}</div>`;
       return wrap(s.image ? `<div class="beside"><div>${words}</div>${img(s.image)}</div>` : words);
     }
     case "team":
-      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}${sub(esc(p.name))}${p.role ? `<p class="muted">${esc(p.role)}</p>` : ""}${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}${sub(esc(p.name))}${p.role ? `<p class="muted">${esc(p.role)}</p>` : ""}${p.bio ? says(p.bio) : ""}</article>`).join("")}</div>`);
     case "list":
-      return wrap(`${h()}<ul class="items">${s.items.map((it) => `<li><span class="name">${esc(it.name)}</span>${it.price ? `<span class="price">${esc(it.price)}</span>` : ""}${it.text ? `<p class="desc">${rich(it.text)}</p>` : ""}${it.image ? img(it.image) : ""}</li>`).join("")}</ul>`);
+      return wrap(`${h()}<ul class="items">${s.items.map((it) => `<li><span class="name">${esc(it.name)}</span>${it.price ? `<span class="price">${esc(it.price)}</span>` : ""}${it.text ? says(it.text, ' class="desc"') : ""}${it.image ? img(it.image) : ""}</li>`).join("")}</ul>`);
     case "info":
       return wrap(`${h()}<div class="info">${s.groups.map((g) => `<dl><dt>${esc(g.label)}</dt>${g.lines.map((l) => `<dd>${rich(l)}</dd>`).join("")}</dl>`).join("")}</div>`);
     case "html":
@@ -426,7 +432,7 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[]; /** 
     if (page.slug === "") {
       ld.push({ "@context": "https://schema.org", "@type": hasLocal ? "LocalBusiness" : "Organization", name: spec.name, ...(baseUrl ? { url: baseUrl + "/" } : {}), ...(!isSample && spec.contact?.phone ? { telephone: spec.contact.phone } : {}), ...(!isSample && spec.contact?.email ? { email: spec.contact.email } : {}), ...(!isSample && spec.contact?.address ? { address: spec.contact.address } : {}) });
     }
-    for (const s of page.sections) if (s.type === "faq") ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: s.items.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) });
+    for (const s of page.sections) if (s.type === "faq") ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: s.items.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: plainWords(q.a).replace(/\s*\n\s*/g, " ") } })) });
     const ldHtml = ld.map((x) => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, "\\u003c")}</script>`).join("\n");
     const file = pageFile(page.slug);
     files.set(file, shell(spec, tokens, {

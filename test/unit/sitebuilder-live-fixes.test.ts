@@ -79,6 +79,41 @@ test("E-1987: what nobody asked for may go with a reason; a form the owner asked
   assert.match((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-dropped/);
 });
 
+// Live run 6 (2026-12-24): a page had a "Get in touch" form and the wholesale form they asked for. The model made one of the two, the build
+// called that a loss, and two checks failed the finished site for nothing else.
+const CAFES = "Build me a website for a small coffee roaster: a shop page, an about page, and a wholesale inquiry form for cafes.";
+const ask = (title: string, more: Record<string, unknown> = {}) => ({ type: "contact", title, fields: [{ label: "Business name", required: true }, { label: "Email", type: "email", required: true }, { label: "What do you need", type: "textarea" }], ...more });
+const roaster = (sections: unknown[], pages: unknown[] = []) => ({ name: "Northfield Coffee", contact: { email: "hello@example.com", source: "sample" }, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee roasted on Tuesdays", text: "Small batches for homes and cafes, packed the same day and sent the next morning." }] }, { slug: "contact", title: "Contact", sections: [{ type: "text", body: "Write to us about coffee, a visit or an order for your cafe. We read every message and answer it within two days." }, ...sections] }, ...pages] });
+
+test("E-2051: two forms made one lose nothing while the form they asked for is still there", async () => {
+  const k = kit({ said: CAFES }), ws = wsOf((await k.call("site_build", { spec: roaster([ask("Get in touch"), ask("Wholesale inquiry")]) })).text);
+  const one = await k.call("site_build", { workspace: ws, spec: roaster([ask("Wholesale inquiry")]) });
+  assert.doesNotMatch(one.text, /LOST/, one.text);
+  assert.match(one.text, /One form fewer than before \(it was on contact\.html, contact\.html; the new build has 1 on contact\.html\)\. The one the owner asked for is there, so nothing has to be put back\./);
+  assert.doesNotMatch((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-dropped|feature-removed/);
+  // What was let go is not held against the next build either.
+  assert.doesNotMatch((await k.call("site_build", { workspace: ws, spec: roaster([ask("Wholesale inquiry")]) })).text, /LOST|One form fewer/);
+});
+
+test("E-2051: the form they asked for is a loss in every other case, whatever is said about it", async () => {
+  const both = [ask("Get in touch about anything, wholesale too"), ask("Wholesale inquiry")];
+  // The other form stays, and talks about wholesale: the one they asked for went.
+  const k = kit({ said: CAFES }), ws = wsOf((await k.call("site_build", { spec: roaster(both) })).text);
+  assert.match((await k.call("site_build", { workspace: ws, spec: roaster([both[0]]) })).text, /LOST what the last build had: a form/);
+  assert.match((await k.call("site_build", { workspace: ws, spec: roaster([both[0]]) })).text, /LOST what the last build had: a form/, "the same loss again does not make it go away");
+  // No form at all.
+  const n = kit({ said: CAFES }), empty = wsOf((await n.call("site_build", { spec: roaster([ask("Wholesale inquiry")]) })).text);
+  assert.match((await n.call("site_build", { workspace: empty, spec: roaster([]) })).text, /LOST what the last build had: a form/);
+  // They asked for two by name: one form is one too few.
+  const t = kit({ said: `${CAFES} Also a contact form.` }), two = wsOf((await t.call("site_build", { spec: roaster([ask("Get in touch"), ask("Wholesale inquiry")]) })).text);
+  assert.match((await t.call("site_build", { workspace: two, spec: roaster([ask("Wholesale inquiry")]) })).text, /LOST what the last build had: a form/);
+  // They named no form, or nobody knows what they said: the model has to give its reason, as before.
+  for (const said of ["A website for a coffee roaster where cafes can get in touch.", undefined]) {
+    const u = kit(said ? { said } : {}), id = wsOf((await u.call("site_build", { spec: roaster([ask("Get in touch"), ask("Wholesale inquiry")]) })).text);
+    assert.match((await u.call("site_build", { workspace: id, spec: roaster([ask("Wholesale inquiry")]) })).text, /LOST what the last build had: a form/, String(said));
+  }
+});
+
 test("E-883: a form the model wrote and no flow ever filled in fails the check (major); the generated contact form is only a minor note", async () => {
   const k = kit();
   const ws = wsOf((await k.call("site_build", { spec: withForm() })).text);

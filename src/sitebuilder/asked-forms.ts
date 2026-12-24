@@ -71,8 +71,8 @@ export interface AskedForm {
 const titled = (words: string[]): string => { const t = words.map((w) => (/^(?:rsvps?|b2b|vip)$/i.test(w) ? w.toUpperCase() : w.toLowerCase())).join(" "); return t.charAt(0).toUpperCase() + t.slice(1); };
 const asked = (kind: Kind, name = kind.name): AskedForm => ({ name, section: { type: "contact", formTitle: name, fields: kind.fields.map(field) }, fits: (text) => kind.noun.test(text) || kind.does?.test(text) === true || text.toLowerCase().includes(name.toLowerCase()) });
 
-/** The forms a request asks for, in its order: at most three. */
-export function formsAskedFor(request: string): AskedForm[] {
+/** The forms a request asks for, in its order: at most three, for a plan. */
+export function formsAskedFor(request: string, most = 3): AskedForm[] {
   const hits: Array<{ at: number; end: number; kind: Kind; name?: string }> = [];
   const nounIn = (text: string) => KINDS.find((k) => k.noun.test(text));
   for (const m of request.matchAll(/\b(?:forms?|questionnaires?)\b/gi)) {
@@ -109,16 +109,35 @@ export function formsAskedFor(request: string): AskedForm[] {
     if (REFUSED.test(clause(request.slice(Math.max(0, h.at - 90), h.at)))) out.delete(key);
     else if (!out.has(key)) out.set(key, asked(h.kind, h.name));
   }
-  return [...out.values()].slice(0, 3);
+  return [...out.values()].slice(0, most);
 }
 
 /** The usual form asks for name, email and message. Asked for by its name, it is owed like any other when a site has no form at all. */
-function contactFormAsked(request: string): boolean {
+function contactFormAsked(request: string, called = "contact|message|feedback|inquiry|enquiry"): boolean {
   let wanted = false;
-  for (const m of request.matchAll(/\b(?:contact|message|inquiry|enquiry|feedback)(?:[ -]us)? forms?\b/gi)) wanted = !REFUSED.test(clause(request.slice(Math.max(0, m.index - 90), m.index)));
+  for (const m of request.matchAll(new RegExp(`\\b(?:${called})(?:[ -]us)? forms?\\b`, "gi"))) wanted = !REFUSED.test(clause(request.slice(Math.max(0, m.index - 90), m.index)));
   return wanted;
 }
 const REACH = /\b(?:contact|reach us|get in touch|visit|find us)\b/i;
+
+interface FormThere { file: string; at: string; page: number; words: string; title: string; /** With questions of its own, not the usual name, email and message. */ own: boolean }
+const formsOn = (spec: Spec): FormThere[] => (spec.kind === "app" ? [] : spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html))
+  ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, page: pi, words: JSON.stringify(x), title: `${(x as { formTitle?: string }).formTitle ?? x.title ?? ""}`.toLowerCase(), own: x.type === "html" || (x.type === "contact" && x.fields !== undefined) }] : []))));
+
+/**
+ * Whether every form the owner named is still there under the title it had: then a form that went was one nobody asked for (E-2051).
+ * Live, a "Get in touch" form and the wholesale form they wanted became one, and the finished site failed two checks for it.
+ */
+export function askedFormsStay(was: Spec, spec: Spec, said: string): boolean {
+  // "A wholesale inquiry form" is one form, so an inquiry alone does not count as the usual one here.
+  const all = formsAskedFor(said, Infinity), plain = contactFormAsked(said, "contact|message|feedback") ? 1 : 0, then = formsOn(was), now = formsOn(spec);
+  return all.length + plain > 0 && now.length >= all.length + plain && (!plain || now.some((f) => !f.own || /"textarea"|<textarea\b/i.test(f.words)))
+    && all.every((a) => {
+      // The one they asked for is the one whose title says so; another that only mentions it does not stand in for it.
+      const says = (f: FormThere): number => (f.title.includes(a.name.toLowerCase()) ? 3 : a.fits(f.title) ? 2 : a.fits(f.words) ? 1 : 0), theirs = then.filter((f) => f.own && says(f) > 0), best = Math.max(0, ...theirs.map(says));
+      return best > 0 && theirs.filter((f) => says(f) === best).every((f) => now.some((g) => g.own && g.title === f.title));
+    });
+}
 
 /**
  * The form the owner's words ask for and the site does not have: it has only the usual one, lacks one of several, or has none at
@@ -126,8 +145,7 @@ const REACH = /\b(?:contact|reach us|get in touch|visit|find us)\b/i;
  */
 export function owedForm(spec: Spec, said: string): { say: string; fix: Array<{ at: string; value: unknown }> } | undefined {
   if (spec.kind === "app") return undefined;
-  const forms = spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html)) ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, page: pi, words: JSON.stringify(x), own: x.type === "html" || (x.type === "contact" && x.fields !== undefined) }] : [])));
-  const own = forms.filter((f) => f.own), all = formsAskedFor(said), owed = own.length < all.length ? all.find((a) => !own.some((f) => a.fits(f.words))) : undefined, usual = forms.find((f) => !f.own);
+  const forms = formsOn(spec), own = forms.filter((f) => f.own), all = formsAskedFor(said), owed = own.length < all.length ? all.find((a) => !own.some((f) => a.fits(f.words))) : undefined, usual = forms.find((f) => !f.own);
   if (owed && usual) return { say: `The form on ${usual.file} asks for name, email and message only. For the "${owed.name}" they asked for, give it its own questions`, fix: [{ at: `${usual.at}.fields`, value: owed.section.fields }] };
   const form = owed ?? (!forms.length && contactFormAsked(said) ? { name: "Contact", section: { type: "contact", title: "Contact" }, fits: (t: string) => REACH.test(t) } : undefined);
   if (!form) return undefined;

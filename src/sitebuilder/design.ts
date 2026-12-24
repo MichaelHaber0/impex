@@ -300,6 +300,7 @@ a:hover{text-decoration-thickness:2px}
 .field label,legend{font-weight:600}
 .hint{font-size:var(--t-sm);color:var(--muted)}
 input,select,textarea{font:inherit;color:var(--text);background:var(--surface);border:1.5px solid var(--muted);border-radius:calc(var(--radius) * .7);padding:.7rem .9rem;min-height:48px;width:100%}
+::placeholder{color:var(--muted);opacity:1}
 textarea{min-height:9rem;resize:vertical}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline-offset:1px}
 input[type=checkbox],input[type=radio]{width:1.4rem;min-height:1.4rem;height:1.4rem;accent-color:var(--brand)}

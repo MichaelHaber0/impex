@@ -19,7 +19,7 @@ import { lineOf, perFinding } from "./findings.ts";
 import { changedSince, handWritten, lastBuild, manifestOf, notesTakenOff } from "./hand-edits.ts";
 import { applyFixes, inValueOf, readFixes } from "./fix.ts";
 import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
-import { owedForm } from "./asked-forms.ts";
+import { askedFormsStay, owedForm } from "./asked-forms.ts";
 import { moodFromWords } from "./design.ts";
 import { describePlan, planSite, spaced } from "./kinds.ts";
 import { renderSite } from "./render.ts";
@@ -219,7 +219,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     }
     const fixes = blank(i.fix) ? undefined : readFixes(i.fix);
     if (typeof fixes === "string") return fixes;
-    if (given === undefined && i.fix !== undefined && !fixes) return String(readFixes([]));
+    if (given === undefined && i.fix !== undefined && !fixes && !i.removed) return String(readFixes([])); // beside a reason, an empty list says nothing (E-2052)
     // A description without any page can only mean the rest of the one at hand: its contact, its design, its tagline.
     const some = typeof given === "object" && given !== null && !Array.isArray(given) ? given as Record<string, unknown> : undefined;
     const partly = some !== undefined && !holdsPages(some);
@@ -278,10 +278,11 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (typeof sent === "string") return { text: sent, failed: true };
       const { given, workspace } = sent;
       const theirs = o.ownerWords?.(), waiting = pictured.get(here), pictures = waiting && mine.get(waiting)?.meta.status === "active" ? waiting : undefined;
+      const siteId = (site: string): string | undefined => workspace ?? lastBuilt.get(here)?.id ?? named(titleOf(site));
       const read = readSpec(given, theirs ? `${theirs.said}\n${theirs.noted ?? ""}` : "", (src, site) => {
-        for (const id of [pictures, workspace ?? lastBuilt.get(here)?.id ?? named(titleOf(site))]) { const ws = id ? mine.get(id) : undefined, held = ws && pictureOf(ws, dir, src); if (held) return held; }
+        for (const id of [pictures, siteId(site)]) { const ws = id ? mine.get(id) : undefined, held = ws && pictureOf(ws, dir, src); if (held) return held; }
         return undefined;
-      });
+      }, (site) => { const id = siteId(site), ws = id ? mine.get(id) : undefined, file = `${dir}/assets/main.js`; return ws?.exists(file) ? ws.read(file).toString("utf8") : ""; });
       if (!read.spec) {
         const lines = read.problems.slice(0, 12).map((e) => `- ${e.at || "(spec)"}: ${e.message}`);
         // The fields of the section types that were wrong (all of them when a type itself is unknown), so the next spec can be right.
@@ -318,8 +319,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`) || ready?.has(rel) === true, stock: new Set(credits.map((c) => c.file)), ...(theirs ? { said: `${theirs.said}\n${theirs.noted ?? ""}` } : {}) });
       if (problems.length) return refuse(here, sent, read, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}${missingPages(problems)}`, "rules", problems);
       // A workspace goes by the name of its site: under the old one another site of that name would be built over it (E-1418).
-      let wasNamed: unknown;
-      try { wasNamed = (JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as { name?: unknown }).name; } catch { /* the first build */ }
+      let was: Spec | undefined;
+      try { was = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as Spec; } catch { /* the first build */ }
+      const wasNamed: unknown = was?.name;
       if (ws.meta.title === PICTURES_FIRST || (typeof wasNamed === "string" && wasNamed !== spec.name && ws.meta.title === titleOf(wasNamed))) ws.saveMeta({ title: siteTitle, objective: `Build and test: ${siteTitle}` });
       pictured.delete(here);
       if (from) {
@@ -366,8 +368,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       let before: Features | undefined;
       try { before = JSON.parse(ws.read(`${dir}/.site/features.json`).toString("utf8")) as Features; } catch { /* first build */ }
       // A reason lets go of what nobody asked for. A form the owner asked for goes on their word alone, and that is in `theirs` (E-1987).
-      const went = before ? lostFeatures(before, nowFeatures) : [], aForm = (x: string) => x.startsWith("a form ");
-      const lost = i.removed ? went.filter((x) => owed && aForm(x)) : went, gone = went.filter((x) => !lost.includes(x));
+      const all = before ? lostFeatures(before, nowFeatures) : [], aForm = (x: string) => x.startsWith("a form ");
+      // Two forms made one, and the one they asked for is there: nothing is lost. A loss that is still open stays one.
+      const old = was && specSchema.safeParse(was), spare = theirs && old?.success && !ws.exists(`${dir}/.site/dropped.json`) && askedFormsStay(old.data as Spec, spec, theirs.said) ? all.filter(aForm) : [];
+      const went = all.filter((x) => !spare.includes(x)), lost = i.removed ? went.filter((x) => owed && aForm(x)) : went, gone = went.filter((x) => !lost.includes(x));
       ws.write(`${dir}/.site/features.json`, JSON.stringify({ pages: i.removed || !before ? nowFeatures.pages : [...new Set([...before.pages, ...nowFeatures.pages])], forms: before && lost.some(aForm) ? before.forms : nowFeatures.forms }));
       if (lost.length) ws.write(`${dir}/.site/dropped.json`, JSON.stringify({ lost, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/dropped.json`)) ws.remove(`${dir}/.site/dropped.json`);
@@ -387,6 +391,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         `Built ${spec.kind === "app" ? "the app" : `${out.pages.length} page(s)`} of "${spec.name}" in workspace ${ws.id}, folder ${dir}/ (${out.files.size} files): ${out.pages.map((p) => p.file).join(", ")}.`,
         `Design: ${out.tokens.mood}, ${out.tokens.scheme === "auto" ? "light and dark" : out.tokens.scheme} (every text colour pair meets WCAG AA).`,
         ...(lost.length ? [`WARNING: this build LOST what the last build had: ${lost.join("; ")}. ${LET_GO} site_check fails the site until then, and it must not be described as having it.`] : []),
+        ...spare.map((x) => `One form fewer than before ${x.slice(7)}. The one the owner asked for is there, so nothing has to be put back.`),
         ...(unproven.length ? [`Taken out with their hand-written credits, because the site no longer shows them and site_image never recorded their licence: ${unproven.join(", ")}.`] : []),
         ...(i.removed && before && !lost.length ? [`Removed on purpose, as you said: ${i.removed}.`] : []),
         ...(kept.length ? [`Kept your files: ${kept.join(", ")}.`] : []),

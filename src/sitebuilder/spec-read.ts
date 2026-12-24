@@ -5,8 +5,10 @@
 // model has to settle: unfinished text, unsafe markup, a link to nowhere, a fact with no source on a real address.
 import { fold, ownersWords, type OwnersWords } from "./owner-words.ts";
 import { tidyMarkup } from "./markup.ts";
+import { ownForm } from "./own-form.ts";
 import { inventedFact, unfinished } from "./unfinished.ts";
-import { exampleEndpoint, exampleHost, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
+import { lineWords, moreThanWords, plainWords, proseWords, richWords } from "./words.ts";
+import { exampleEndpoint, exampleHost, htmlProblem, inventedPhone, nobodysEmail, pageFile, plainAddress, sectionFields, sectionId, specSchema, unconnected, type Section, type Spec, type SpecProblem } from "./spec.ts";
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
@@ -398,7 +400,37 @@ function contactSection(o: Obj, note: (text: string) => void): void {
 
 // ------------------------------------------------------------------ sections, pages, the whole
 
-interface Found { left: string[]; changed: string[]; contact: Obj }
+interface Found { left: string[]; changed: string[]; contact: Obj; /** Sections whose words came with HTML tags. */ tagged: string[]; /** One part of a description: its words are read with the whole. */ part?: boolean; /** The site's own script. */ code?: string }
+
+/** Fields of a section that are shown as they are, without bold or links. */
+const PLAIN = new Set(list("name title eyebrow label value price period role q caption alt formTitle submitLabel hint options icon email phone hours"));
+const NAMES = /^(?:type|id|title|heading|headline|header|sectiontitle|name)$/;
+/**
+ * What a section's words mean, not the signs they were written with (E-1986): live a visitor read "<h2>Our story</h2><p>We roast".
+ * A text section that holds more than words is built from that markup, unless the security policy would block it.
+ */
+function inWords(o: Obj, at: string, found: Found): void {
+  if (found.part || o.type === "html") return;
+  if (o.type === "text") {
+    const own = Object.keys(o).find((k) => { const v = o[k]; return !NAMES.test(flat(k)) && says(v) && moreThanWords(v) && !htmlProblem(tidyMarkup(v).html); });
+    if (own !== undefined) { const html = o[own]; delete o[own]; o.type = "html"; o.html = html; found.changed.push(`${at}: its text holds more than words (a table, a form, a picture or boxes), so it is an "html" section with that markup.`); }
+  }
+  let tags = false;
+  const said = (v: string, t: string): string => { tags ||= t !== v && /<[a-z/!]/i.test(v); return t; };
+  const read = (v: unknown, field: string): unknown => {
+    if (typeof v === "string") return said(v, PLAIN.has(field) ? plainWords(v) : o.type === "text" && field === "" ? proseWords(v) : richWords(v));
+    if (Array.isArray(v)) return v.flatMap((e: unknown) => { if (typeof e !== "string") return [read(e, field || "-")]; const lines = lineWords(e); said(e, lines.join("")); return lines; });
+    return isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, e]) => [k, read(e, k)])) : v;
+  };
+  for (const k of Object.keys(o)) if (k !== "html" && k !== "type") o[k] = read(o[k], NAMES.test(flat(k)) || PLAIN.has(k) ? k : "");
+  if (tags) found.tagged.push(at);
+}
+const asPlain = (o: Obj, ...fields: string[]): void => { for (const f of fields) if (says(o[f])) o[f] = plainWords(o[f]); };
+function plainly(v: unknown, field = ""): unknown {
+  if (typeof v === "string") return PLAIN.has(field) ? plainWords(v) : field === "address" ? plainWords(v, ", ") : v;
+  if (Array.isArray(v)) return v.map((e) => plainly(e, field));
+  return isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, e]) => [k, plainly(e, k)])) : v;
+}
 
 const PICTURE_SECTION = /^(?:full(?:width|bleed)?|single|large|wide)?(?:image|photo|picture|img|figure)(?:section|block|area)?$/;
 /** { type: "image", src, alt } is a gallery of one; with words of its own it is a text beside its picture. */
@@ -415,7 +447,7 @@ function pictureSection(o: Obj): void {
 
 /** One section. `first`: it stands at the top of its page, where a "banner" is the hero and not a call to action. */
 function section(x: unknown, at: string, found: Found, first = false): unknown {
-  if (says(x)) return { type: "text", body: x };
+  if (says(x)) x = { type: "text", body: x };
   if (!isObj(x)) return x;
   const o: Obj = { ...x };
   take(o, "type", "kind sectiontype component", says);
@@ -425,6 +457,7 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
     if (as && !known) found.changed.push(`${at}: there is no section type "${short(o.type, 30)}", so it is built as "${as}".`);
     if (as) o.type = as;
   }
+  inWords(o, at, found);
   const type = String(o.type);
   take(o, "title", "heading headline header sectiontitle name", says);
   asText(o, "title");
@@ -441,7 +474,17 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
       delete o[to];
     }
   }
-  if (type === "html") { take(o, "html", "markup code content body", says); if (says(o.html)) o.html = tidied(o.html, at, found); }
+  if (type === "html") {
+    take(o, "html", "markup code content body", says);
+    const form = says(o.html) && !found.part ? ownForm(o.html, found.code) : undefined;
+    if (form) {
+      found.changed.push(`${at}: its markup is a form that sends nowhere, so it is built as a contact section with the same ${(form.fields as unknown[]).length} question(s): labelled, marked as not connected, and sent to the owner's address once the description has one. Change it there (fields, formTitle, submitLabel).`);
+      const { html: _html, intro: own, ...rest } = o, { title, intro, ...more } = form, second = says(title) && says(o.title) && title !== o.title.trim() ? `## ${title}` : undefined;
+      const above = [own, second, intro].filter(says).join("\n\n");
+      return section({ ...more, ...(says(title) ? { title } : {}), ...rest, ...(above ? { intro: above } : {}), type: "contact" }, at, found, first);
+    }
+    if (says(o.html)) o.html = tidied(o.html, at, found);
+  }
   if (type === "text") for (const k of Object.keys(o)) if (/^(?:bullets|points|items|list)$/.test(flat(k)) && Array.isArray(o[k]) && (o[k] as unknown[]).every(says)) { o.body = [o.body, (o[k] as string[]).map((l) => `- ${l.trim()}`).join("\n")].filter(says).join("\n\n"); delete o[k]; }
   // The main button of a call to action stays the main one, wherever it was written; a text with a body keeps the line above it.
   const lead = type === "cta" && (isObj(o.action) || says(o.action)) ? [button(o.action)] : [], above = type === "text" && says(o.body) && says(o.intro) ? o.intro : undefined;
@@ -479,7 +522,7 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
       o.type = "text"; o.body = o.intro; delete o.intro;
     }
   }
-  return o;
+  return found.part ? o : plainly(o);
 }
 
 /** What an info section says under names of its own is a group each: { address: "48 Alder Row" }, { hours: { Mon: "9-17" } }, { monday: "9-17" }. */
@@ -647,6 +690,7 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
   take(o, "title", "name heading label pagetitle navlabel menulabel", says);
   take(o, "slug", "path url file filename href route id", (v) => typeof v === "string");
   take(o, "description", "metadescription seodescription summary", says);
+  asPlain(o, "title", "description");
   take(o, "nav", "showinnav innav inmenu"); mark(o, "nav");
   if (!Array.isArray(o.sections)) take(o, "sections", "content blocks components body", Array.isArray);
   sampled(o);
@@ -708,7 +752,7 @@ function views(given: unknown[], found: Found): unknown[] {
   const all = given.map((v) => {
     if (!isObj(v)) return v;
     const w = { ...v };
-    take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says);
+    take(w, "title", "name heading label", says); asPlain(w, "title"); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says);
     w.slug = slugOf(String(w.slug ?? ""));
     return w;
   });
@@ -895,6 +939,7 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   const o = solid(given);
   if (!isObj(o)) return o;
   take(o, "name", "title sitename sitetitle businessname company", says);
+  asPlain(o, "name", "tagline", "description");
   if (says(o.kind) && o.kind !== "app" && o.kind !== "site") o.kind = Array.isArray(o.views) && o.pages === undefined ? "app" : "site";
   if (o.kind === undefined && Array.isArray(o.views) && o.pages === undefined) o.kind = "app";
   take(o, "lang", "language locale", says);
@@ -916,16 +961,21 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
     o.contact = c;
     delete o[to];
   }
-  if (isObj(o.contact)) { const c = { ...o.contact }; contact(c, found.left); o.contact = c; found.contact = c; }
+  if (isObj(o.contact)) {
+    const c = plainly(o.contact) as Obj, hours = isObj(o.contact) ? o.contact.hours : undefined;
+    if (says(hours)) c.hours = lineWords(hours).join("\n"); else if (Array.isArray(hours)) c.hours = hours.flatMap((h: unknown) => (typeof h === "string" ? lineWords(h).map((l) => plainWords(l)) : [h]));
+    contact(c, found.left); o.contact = c; found.contact = c;
+  }
   if (says(o.footer)) o.footer = { text: o.footer };
   else if (isObj(o.footer)) { const f = { ...o.footer }; gather(f, "text", "copyright description note tagline", " "); if (Array.isArray(f.links)) f.links = f.links.map((l) => { const b = button(l); if (isObj(b)) delete b.style; return b; }); o.footer = f; }
+  if (isObj(o.footer)) { const f = plainly(o.footer) as Obj; asPlain(f, "text"); o.footer = f; }
   take(o, "headerAction", "headeractions headercta headerbutton navcta navaction", (v) => isObj(v) || says(v) || Array.isArray(v));
   if (Array.isArray(o.headerAction)) {
     const [first, ...more] = o.headerAction.filter((b) => isObj(b) || says(b)).map(button) as Obj[];
     if (more.length) found.left.push(`headerActions ${more.map((b) => `"${short(String(b.label ?? b.href ?? "?"), 30)}"`).join(", ")} (the header holds one button)`);
     o.headerAction = first;
   }
-  if (o.headerAction !== undefined) o.headerAction = button(o.headerAction);
+  if (o.headerAction !== undefined) o.headerAction = plainly(button(o.headerAction));
   if (o.headerAction !== undefined && !isObj(o.headerAction)) { found.left.push(`headerAction ${short(JSON.stringify(o.headerAction), 40)} (it takes { label, href })`); delete o.headerAction; }
   sampled(o);
   const sample = yes(o.sample) ?? false;
@@ -941,7 +991,8 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   aimed(o, pages, names, found);
   for (const p of pages) links(p, pages, names, p);
   links([o.headerAction, o.footer], pages, names);
-  if (Object.keys(found.contact).length) { contact(found.contact, found.left); o.contact = found.contact; }
+  if (Object.keys(found.contact).length) { contact(found.contact, found.left); o.contact = plainly(found.contact); }
+  if (found.tagged.length) found.changed.push(`HTML tags in the words of ${found.tagged.slice(0, 6).join(", ")}${found.tagged.length > 6 ? ` and ${found.tagged.length - 6} more` : ""} are read as headings, paragraphs, lists, bold and links. Words take no tags: write "## ", "- ", **bold** and [label](page.html); own markup goes in an "html" section.`);
   return o;
 }
 
@@ -950,7 +1001,7 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
  * place in the description, `type` the type of the section it stands in. Contact details named at a form come back apart, as the site's.
  */
 export function partInOurWords(at: readonly string[], type: string, given: Obj): { part: Obj; contact: Obj; left: string[] } {
-  const found: Found = { left: [], changed: [], contact: {} }, o = solid(given) as Obj, top = at[0], holds = Object.keys(o).some((k) => Array.isArray(o[k]) && !BUTTONS.test(flat(k)));
+  const found: Found = { left: [], changed: [], contact: {}, tagged: [], part: true }, o = solid(given) as Obj, top = at[0], holds = Object.keys(o).some((k) => Array.isArray(o[k]) && !BUTTONS.test(flat(k)));
   const back = (part: unknown): { part: Obj; contact: Obj; left: string[] } => ({ part: isObj(part) ? part : o, contact: found.contact, left: [...new Set(found.left)] });
   /** Read with something in the place that would else be made from the rest: a list from its intro, a page's sections from its text. */
   const padded = (field: string, value: unknown, read: (x: Obj) => unknown): unknown => {
@@ -1069,10 +1120,11 @@ function factIn(v: unknown, owner?: OwnersWords): { what: string; text: string }
 
 /**
  * Reads a description. `said` is the owner's own request: contact details that stand in it are the owner's, whatever the model
- * wrote or forgot about their source. `look` finds the pictures of the site folder.
+ * wrote or forgot about their source. `look` finds the pictures of the site folder, `code` the site's own script.
  */
-export function readSpec(given: unknown, said = "", look?: Pictures): Reading {
-  const found: Found = { left: [], changed: [], contact: {} };
+export function readSpec(given: unknown, said = "", look?: Pictures, code?: (site: string) => string): Reading {
+  const found: Found = { left: [], changed: [], contact: {}, tagged: [] };
+  if (code && isObj(given) && /<form\b/i.test(JSON.stringify(given))) found.code = code(String(given.name ?? ""));
   const { value, parsed } = withoutUnknown(inOurWords(given, found, look), found.left);
   const gone = [...new Set(found.left)]; // contact details are read twice: alone, and with what the sections add
   const left = gone.length ? [`Not used: ${gone.slice(0, 12).join("; ")}${gone.length > 12 ? `; and ${gone.length - 12} more` : ""}.`] : [];

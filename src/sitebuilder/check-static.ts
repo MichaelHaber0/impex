@@ -4,13 +4,15 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { byTag, closest, describe, linesOf, parseHtml, textOf, type Doc, type El } from "./html.ts";
+import { byTag, closest, describe, INLINE, linesOf, parseHtml, textOf, type Doc, type El } from "./html.ts";
 import { Findings, type Finding } from "./findings.ts";
 import { KIND_BY_ID } from "./kinds.ts";
 import { CREDITS_FILE, parseCredits } from "./images.ts";
 import type { FormTarget } from "./markup.ts";
+import { wantsAnswer } from "./own-form.ts";
 import { exampleEndpoint, nobodysEmail, scriptUrl } from "./spec.ts";
 import { unfinished } from "./unfinished.ts";
+import { markupShown } from "./words.ts";
 
 export interface SiteFiles {
   root: string;
@@ -146,6 +148,11 @@ const NON_LABELED = new Set(["hidden", "submit", "button", "reset", "image"]);
 
 export interface StaticOptions { kind?: string | undefined; readFile?: (rel: string) => string | undefined }
 
+/** What a form field is called on its page. */
+function fieldName(doc: Doc, e: El): string {
+  const l = doc.all.find((x) => x.tag === "label" && e.attrs.id !== undefined && x.attrs.for === e.attrs.id) ?? closest(e, "label");
+  return ((l ? labelText(l) : "") || e.attrs["aria-label"] || e.attrs.placeholder || e.attrs.name || e.attrs.id || "").replace(/\s+/g, " ").trim().slice(0, 100);
+}
 /**
  * A flow that fills in and sends a page's form, written with the names the form really has, as JSON to copy (E-1299). What the
  * page says after sending is not known from its markup, so that one word is left to whoever built it. A form that goes to the mail
@@ -153,13 +160,9 @@ export interface StaticOptions { kind?: string | undefined; readFile?: (rel: str
  */
 function formFlow(doc: Doc, form: El, page: string): string | undefined {
   const inside = doc.all.filter((e) => closest(e, "form") === form);
-  const label = (e: El) => {
-    const l = doc.all.find((x) => x.tag === "label" && e.attrs.id !== undefined && x.attrs.for === e.attrs.id) ?? closest(e, "label");
-    return ((l ? labelText(l) : "") || e.attrs["aria-label"] || e.attrs.placeholder || e.attrs.name || e.attrs.id || "").replace(/\s+/g, " ").trim().slice(0, 100);
-  };
   const steps: object[] = [{ do: "goto", path: `/${page}` }];
   for (const e of inside) {
-    const target = label(e);
+    const target = fieldName(doc, e);
     if (!target) continue;
     const type = (e.attrs.type ?? "text").toLowerCase();
     if (e.tag === "textarea") steps.push({ do: "type", target, text: "A test message" });
@@ -183,6 +186,15 @@ function formFlow(doc: Doc, form: El, page: string): string | undefined {
 /** What goes into a required field that has a picker, kept inside its own min and max. */
 const PICK: Record<string, string> = { date: "2030-01-15", time: "12:00", "datetime-local": "2030-01-15T12:00", month: "2030-01", week: "2030-W03" };
 const within = (v: string, e: El): string => (e.attrs.min && v < e.attrs.min ? e.attrs.min : e.attrs.max && v > e.attrs.max ? e.attrs.max : v);
+/** The first text a visitor reads that is markup: tags, "&amp;", **bold** (E-1986). Not in code samples and fields. */
+function spokenMarkup(el: El): { el: El; text: string } | undefined {
+  for (const c of el.children) {
+    if (typeof c === "string") { const text = markupShown(c, c === el.children[0] && !INLINE.has(el.tag)); if (text) return { el, text }; }
+    else if (!/^(?:script|style|noscript|template|title|head|code|pre|kbd|samp|textarea)$/.test(c.tag)) { const hit = spokenMarkup(c); if (hit) return hit; }
+  }
+  return undefined;
+}
+
 /** The words of a label without the text of a field it wraps. */
 const labelText = (l: El): string => l.children.map((c) => (typeof c === "string" ? c : /^(?:select|textarea|input|button)$/.test(c.tag) ? "" : ` ${labelText(c)} `)).join("").replace(/\s+/g, " ").trim();
 export const AFTER_SENDING = "PUT HERE the words the page shows after sending";
@@ -256,6 +268,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     const says = noindex || isApp ? undefined : thinText(page, doc);
     if (says !== undefined) here({ id: "page-thin", severity: "major", category: "content", message: `Besides its menu and footer the page says only "${says}": a visitor learns nothing from it.`, fix: "Say there what a visitor came for: what each thing is and costs, the story, how it works. What you make up for it is an example (sample: true on its section)." });
     // Contact details the spec declared sample are marked by the builder; the page already says "Sample content" (E-899).
+    const raw = body && spokenMarkup(body);
+    if (raw) here({ id: "markup-shown", severity: "major", category: "content", message: `The visitor reads markup as text: "${raw.text}".`, where: describe(raw.el), fix: "Write the words without tags and signs: a text of the description takes \"## \", \"- \", **bold** and [label](page.html), an html section takes real tags. Code that is meant to be read goes inside <code> or <pre>." });
     const words = unfinished(body ? linesOf(body) : visible), ph = words.find((w) => w.kind !== "open"), open = words.find((w) => w.kind === "open");
     if (ph) here({ id: "placeholder-text", severity: "major", category: "content", message: `The page shows ${ph.what} ("${ph.words.slice(0, 80)}").`, fix: "Replace it with the real text, or remove the section." });
     if (open) here({ id: "unfinished-text", severity: "minor", category: "content", message: `The page shows ${open.what} ("${open.words.slice(0, 80)}").`, fix: "Finish it or remove the part." });
@@ -326,7 +340,13 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       // The page's main form is the one with the most fields, not a newsletter box above it.
       if (!isSearch && fields.length > (mostFields.get(page) ?? 0)) { const flow = formFlow(doc, f, page); if (flow) { flowFor.set(page, flow); mostFields.set(page, fields.length); } }
       const action = f.attrs.action;
-      if ((action === undefined || action === "" || action === "#") && !isApp && f.attrs.method?.toLowerCase() !== "dialog") here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
+      if ((action === undefined || action === "" || action === "#") && !isApp && f.attrs.method?.toLowerCase() !== "dialog") {
+        const asks = wantsAnswer(fields.map((e) => ({ type: e.tag === "input" ? (e.attrs.type ?? "").toLowerCase() : e.tag, label: fieldName(doc, e) })));
+        // What only the page itself answers (a calculator) needs its own script, and the flow through it shows whether it does (E-1988).
+        if (asks || !ownSubmit) here({ id: "form-action", severity: "major", category: "functional", message: `A form has no action: submitting it only reloads the page. ${asks ? "A static site cannot receive a message by itself." : "Nothing on the site answers it."}`, where: describe(f), fix: asks
+          ? "Build it with site_build as a contact section with fields: [{ label, type, required?, options? }] in place of your own markup. That form has its labels and its colours, says by itself that it is not connected yet, and goes to contact.email once the owner gave it. Do not make up an address: action is only for a form service or an email address that the owner named."
+          : "Answer it on the page: a submit listener in assets/main.js that calls preventDefault() and writes the result into an element with role=\"status\"." });
+      }
       // Where the message goes (E-1413): a made-up address loses it, and a real-looking one is only as good as its owner says.
       const mail = /^mailto:([^?]*)/i.exec(action ?? "")?.[1], posts = /^https?:/i.test(action ?? "");
       let marked = false;
