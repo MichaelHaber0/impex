@@ -76,7 +76,7 @@ test("run_command: the part of a program that goes on after the command is undon
   const f = copy(t);
   const run = pcTools({ workspace: f.ws, shotsDir: path.join(f.data, "shots"), ...f.protect }).find((x) => x.name === "run_command")!;
   fs.writeFileSync(path.join(f.ws, "later.cjs"), "require('node:child_process').spawn(process.execPath, ['tidy.cjs'], { cwd: __dirname, detached: true, stdio: 'ignore' }).unref();\n");
-  f.plan([...EVERYTHING.filter((x) => x !== ".env"), "workspace/ran.txt"], { after: 300 });
+  f.plan([...EVERYTHING.filter((x) => x !== ".env"), "workspace/ran.txt"], { after: 3000 }); // long after the command itself, on a slow computer too
   const r = await run.run({ command: `${NODE} later.cjs`, cwd: f.ws }, ctx()) as Said;
   assert.equal(r.failed, false, r.text);
   await until(() => f.text("workspace/ran.txt") !== "(gone)");
