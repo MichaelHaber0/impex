@@ -17,6 +17,7 @@ const u = await import(pathToFileURL(file).href) as {
   parseLive(text: string, known: string[]): Record<string, { commit: string; hands?: string }>;
   judgeRun(runs: unknown[], w: { file: string; always: boolean }, repository: string): unknown;
   switchDropIn(text: string, pattern: string, next: string): { old: string; text: string };
+  main(file: string, o: unknown): Promise<void>;
   readConfig(file: string): { targets: Record<string, unknown> };
 };
 const posix = { skip: process.platform === "win32" ? "runs on the Linux server only" : false };
@@ -25,6 +26,7 @@ interface World {
   dir: string; cfg: Record<string, unknown>; one: string; p(...x: string[]): string; git(...a: string[]): string;
   approve(live: unknown): string; commit(files: Record<string, string>, note: string): string;
   go(): Promise<{ problem: string; targets: Record<string, Told> }>;
+  get(url: string, o: RequestInit): Promise<Response>;
   running(unit: string): string; calls(): string; at: { now: number };
   github: { by: string; title: string; conclusion: string; event: string; merges: Set<string> };
 }
@@ -88,7 +90,7 @@ esac
     return Response.json({ merged: true, merge_commit_sha: [...github.merges].at(-1), base: { ref: "main" }, merged_by: { login: github.by }, title: github.title });
   };
   return {
-    dir, cfg, one, p, git, commit, running, github, at,
+    dir, cfg, one, p, git, get, commit, running, github, at,
     approve: (live) => { const c = commit({ "deploy/live.json": JSON.stringify(live) }, "approve"); github.merges.add(c); return c; },
     go: () => { const start = Date.now(); return u.update(cfg, { get, now: () => at.now + (Date.now() - start) }); },
     calls: () => fs.existsSync(p("calls")) ? fs.readFileSync(p("calls"), "utf8") : "",
@@ -139,8 +141,21 @@ test("cut off in the middle of a switch: the next run puts the old release back 
   fs.writeFileSync(path.join(w.dir, "home/state.json"), JSON.stringify({ handled: {}, since: {}, switching: { target: "line", commit: w.one, services: [{ unit: "line", dropIn: path.join(w.dir, "conf/line"), saved }] } }));
   w.approve({ line: { commit: w.one } });
   const s = await w.go();
-  assert.match(s.targets.line!.detail, /cut off during the switch; the old release is back/);
+  assert.match(s.targets.line!.detail, /the switch was not finished; the old release is back/);
   assert.equal(w.running("line"), old);
+});
+
+test("a way back that is itself cut short is finished by the next run", posix, async (t) => {
+  const w = await world(t), old = w.running("line");
+  // The second daemon-reload is the one on the way back: it fails once.
+  fs.writeFileSync(w.p("systemctl"), fs.readFileSync(w.p("systemctl"), "utf8").replace("case ", `[ "$1" = daemon-reload ] && [ "$(grep -c daemon-reload "${w.p("calls")}")" = 2 ] && exit 1\ncase `));
+  w.approve({ line: { commit: w.commit({ BROKEN: "" }, "bad") } });
+  assert.match((await w.go()).targets.line!.detail, /going back is NOT finished/);
+  assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
+  assert.equal(w.running("line"), old);
+  const calls = w.calls();
+  await w.go();
+  assert.equal(w.calls(), calls);
 });
 
 test("nothing goes live without a merge by an approver, a title that says so, a green check and a place in main", posix, async (t) => {
@@ -256,6 +271,18 @@ test("a new updater that breaks, or that cannot read what is approved, is taken 
     assert.equal(fs.readFileSync(path.join(lib, "impex-updater.mjs"), "utf8"), good);
     assert.equal(JSON.parse(fs.readFileSync(w.p("status.json"), "utf8")).targets.updater.result, "failed");
   }
+});
+
+test("an updater installed by one on trial is on trial itself", posix, async (t) => {
+  const w = await world(t), mark = w.p("home/unproven"), conf = w.p("server.json");
+  const program = fs.readFileSync(file, "utf8");
+  w.cfg.targets = { updater: { self: true, files: [{ from: "u.mjs", to: w.p("lib.mjs") }, { from: "s.json", to: conf }] } };
+  fs.writeFileSync(conf, JSON.stringify(w.cfg)); fs.writeFileSync(mark, "x");
+  w.approve({ updater: { commit: w.commit({ "u.mjs": program, "s.json": JSON.stringify(w.cfg) }, "next") } });
+  await u.main(conf, { get: w.get });
+  assert.equal(fs.readFileSync(mark, "utf8"), "");
+  await u.main(conf, { get: w.get });
+  assert.ok(!fs.existsSync(mark));
 });
 
 test("a rewritten history of main, a broken file and a release that needs hands change nothing", posix, async (t) => {

@@ -30,7 +30,8 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
 
 ## How to deploy
 One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in
-the title, and ask the owner "merge, and let it go live on your server?". The merge is the deploy; expect the result after five to
+the title, and ask the owner "merge, and let it go live on your server?". Use a merge commit: a squash or rebase leaves the named
+commit outside `main`, and it is refused. The merge is the deploy; expect the result after five to
 fifteen minutes. To go back, name the older commit the same way.
 
 ## Rejected

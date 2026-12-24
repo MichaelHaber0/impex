@@ -111,7 +111,15 @@ function copied(data) {
 function sizeOf(data) {
   const wanted = copied(data);
   let sum = 0;
-  const walk = (d) => { for (const e of fs.readdirSync(d)) { const f = path.join(d, e); if (!wanted(f)) continue; const st = fs.lstatSync(f); if (st.isDirectory()) walk(f); sum += Math.ceil(st.size / 4096) * 4096 + 512; } };
+  // IMPEX still works meanwhile: what is gone by the time it is looked at counts nothing.
+  const walk = (d) => {
+    let names; try { names = fs.readdirSync(d); } catch (e) { if (e.code === "ENOENT") return; throw e; }
+    for (const f of names.map((n) => path.join(d, n)).filter(wanted)) {
+      const st = fs.lstatSync(f, { throwIfNoEntry: false });
+      if (st?.isDirectory()) walk(f);
+      if (st) sum += Math.ceil(st.size / 4096) * 4096 + 512;
+    }
+  };
   walk(data.path);
   return sum;
 }
@@ -162,25 +170,29 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
 
   /** Puts back every drop-in that was changed, in the reverse order, and starts the old release. Data stays: the old release reads it. */
   const back = async (sw) => {
-    const problems = [], changed = new Set(), attempt = async (f) => { try { await f(); } catch (e) { problems.push(e.message); } };
+    const problems = [];
+    let open = false; // something that must not stay as it is: the next run goes on with it
+    const attempt = async (f, must = false) => { try { await f(); } catch (e) { problems.push(e.message); open ||= must; } };
     // First of all room on the disk: a copy that filled it must not keep the old release from starting.
     if (sw.half) await attempt(() => fs.rmSync(sw.half, { recursive: true, force: true }));
     for (const s of [...sw.services].reverse()) await attempt(() => {
       const text = fs.readFileSync(s.saved, "utf8");
-      if (fs.readFileSync(s.dropIn, "utf8") !== text) { changed.add(s.unit); writeWhole(s.dropIn, text); }
-    });
-    await attempt(() => ctl("daemon-reload"));
+      if (fs.readFileSync(s.dropIn, "utf8") !== text) { s.restart = true; writeWhole(s.dropIn, text); }
+    }, true);
+    await attempt(() => ctl("daemon-reload"), true);
     for (const s of sw.services) await attempt(async () => {
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
       // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
-      if (sw.half && !changed.has(s.unit) && !await healthy(service, 0)) return;
+      if (sw.half && !s.restart && !await healthy(service, 0)) return;
       await ctl("restart", s.unit);
       const bad = await healthy(service, service.healthSeconds);
       for (const u of service.after ?? []) await ctl("restart", u);
-      if (bad) throw new Error(`${s.unit}: ${bad}`);
-    });
-    delete state.switching;
+      // Restarted on its own drop-in and still ill: another restart every three minutes would not help it.
+      if (bad) problems.push(`${s.unit}: ${bad}`);
+    }, true);
+    if (!open) delete state.switching;
     await attempt(save);
+    if (open) return `going back is NOT finished, the next run goes on: ${problems.join("; ")}`;
     return problems.length ? `the old release was put back but is NOT healthy: ${problems.join("; ")}` : "the old release is back and healthy";
   };
 
@@ -201,7 +213,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
   if (state.switching) {
     const sw = state.switching, how = await back(sw);
     state.handled[sw.target] = { commit: sw.commit, change: sw.change, result: "failed" };
-    say(sw.target, sw.commit, "failed", `cut off during the switch; ${how}`);
+    say(sw.target, sw.commit, "failed", `the switch was not finished; ${how}`);
+    if (state.switching) return finish();
   }
 
   let live, change;
@@ -376,12 +389,15 @@ export function readConfig(file) {
  */
 export async function main(file, options) {
   const cfg = readConfig(file), mark = path.join(cfg.home, "unproven");
-  const trial = fs.existsSync(mark) ? fs.readFileSync(mark, "utf8").length : -1;
+  const tries = fs.existsSync(mark) ? "x".repeat(fs.readFileSync(mark, "utf8").length + 1) : "";
+  // Counted before the run: one that is killed counts too.
+  if (tries.length > 10) throw new Error("the new updater did not get through ten runs");
+  if (tries) fs.writeFileSync(mark, tries);
   const status = await update(cfg, options);
-  if (trial < 0) return;
-  if (!status.problem) fs.rmSync(mark, { force: true });
-  else if (trial >= 9) throw new Error(`the new updater could not read what is approved: ${status.problem}`);
-  else fs.writeFileSync(mark, "x".repeat(trial + 1));
+  // Another text there now: this run has just installed the next updater, and the mark is that one's.
+  if (!tries || fs.readFileSync(mark, "utf8") !== tries) return;
+  if (!status.problem) fs.rmSync(mark);
+  else if (tries.length >= 10) throw new Error(`the new updater could not read what is approved: ${status.problem}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) await main(process.argv[2]);
