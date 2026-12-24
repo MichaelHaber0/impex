@@ -88,7 +88,8 @@ const FIELD = new Set(["textbox", "searchbox", "combobox", "spinbutton", "slider
 const CAPTION = 60;
 /** A name has a letter or a digit, or is one of the signs for closing, a menu, moving on, more and searching. A bin or a paper plane is no name. */
 const SIGN = /^[\s×✕✖✗☰≡⋮⋯…‹›«»<>←→↑↓↩^⌃⌄▲▼◀▶△▽▴▾◂▸+−–?!ⓘ🔍🔎-]+$/u;
-const says = (name: string) => /[\p{L}\p{N}]/u.test(name) || SIGN.test(name.trim());
+const WORDS = /[\p{L}\p{N}]/u;
+const says = (name: string) => WORDS.test(name) || SIGN.test(name.trim());
 const BUTTONS = new Set(["button", "checkbox", "radio", "switch"]);
 /** A longer text that can be clicked is read, not pressed (a mail in a list), unless it speaks of this. */
 const DESTROYS = /\b(?:delete|remove|erase|wipe|deactivate)\b/i;
@@ -109,7 +110,9 @@ function caption(page: readonly Line[], i: number): string[] {
   const { role, name } = page[i]!;
   if (FIELD.has(role)) return [name];
   if (!CONTROL.has(role)) return [name, inside(page, i, CAPTION)].filter((s) => s.trim().length <= CAPTION);
-  return [name, inside(page, i, 200).slice(0, 200)];
+  const words = [name, inside(page, i, 200).slice(0, 200)];
+  // The title of an article is read too: "The deal to buy the old station", as a link that leads there.
+  return role === "link" && name.length > CAPTION && address(page, i) !== undefined && !words.some((s) => DESTROYS.test(s)) ? [] : words;
 }
 /** Where the link in line `i` leads. "#" and a script lead nowhere, they do something. */
 function address(page: readonly Line[], i: number): string | undefined {
@@ -118,6 +121,17 @@ function address(page: readonly Line[], i: number): string | undefined {
 }
 /** Nobody knows what this one does: it has no words, and is no link that leads somewhere. */
 const nameless = (page: readonly Line[], i: number): boolean => !caption(page, i).some(says) && address(page, i) === undefined;
+/**
+ * What a tick without a name belongs to: all words of the smallest box around it that has any, those before it and those behind it (a label that was
+ * not made one, the row of a table). Undefined: that is too much to be what it is called.
+ */
+function beside(page: readonly Line[], i: number): string | undefined {
+  for (const box of around(page, i)) {
+    const words = `${page[box]!.name} ${inside(page, box, 300)}`;
+    if (says(words)) return words.length > 300 ? undefined : words;
+  }
+  return undefined;
+}
 /** The lines of the boxes around line `i`, the nearest first. */
 function* around(page: readonly Line[], i: number): Generator<number> {
   for (let j = i - 1, depth = page[i]!.depth; j >= 0 && depth > 0; j--) if (page[j]!.depth < depth) { depth = page[j]!.depth; yield j; }
@@ -136,12 +150,14 @@ function wordsOn(page: readonly Line[], i: number): string[] {
   // It shows no words. A picture and whatever lies in a button belong to what they lie on; of a link without words, where it leads is all the page says.
   const on = CONTROL.has(own.role) || !holders.length ? i : holders[0]!, to = address(page, on);
   if (to !== undefined) out.push(to);
+  const label = TICKS.has(page[on]!.role) && nameless(page, on) ? beside(page, on) : undefined;
+  if (label !== undefined) return [label];
   return nameless(page, on) || (on !== i && to === undefined && own.role !== "img" && !BUTTONS.has(page[on]!.role)) ? [""] : out.filter((s) => says(s) || s === to);
 }
 /** Can the server know more about what a click on line `i` presses than the page shows? A control whose name has no letters, or one without a name in it. */
 function unsure(page: readonly Line[], i: number): boolean {
   const on = [i, ...around(page, i)].find((j) => CONTROL.has(page[j]!.role));
-  if (on !== undefined && !/[\p{L}\p{N}]/u.test(page[on]!.name) && address(page, on) === undefined) return true;
+  if (on !== undefined && !WORDS.test(page[on]!.name) && address(page, on) === undefined) return true;
   for (let j = i + 1; j < page.length && page[j]!.depth > page[i]!.depth; j++) if (CONTROL.has(page[j]!.role) && nameless(page, j)) return true;
   return false;
 }
@@ -223,7 +239,7 @@ const marked = (page: readonly Line[]): string[] => page.flatMap((l, i) => {
 /** Enter on one of these sends the form it stands in. */
 const TICKS = new Set(["checkbox", "radio", "switch"]);
 /** What a call goes by besides its arguments: what has the focus (null: nobody has looked) and the field that holds what IMPEX typed. */
-interface Seen { focus?: string | null | undefined; typed?: string | undefined; /** False: the call only puts something there, so only the thing's own name counts. */ presses?: boolean; /** ... and what is written on it: "Drop to delete". */ drops?: boolean }
+interface Seen { focus?: string | null | undefined; typed?: string | undefined; /** False: the call only puts something there, so only the thing's own name counts. */ presses?: boolean; /** ... and what is written on it: "Drop to delete". */ drops?: boolean; /** Every letter of the text is a key press. */ keys?: boolean }
 /** The words on the place in line `i`, without those of the buttons and fields in it: what is dropped there presses none of them. */
 function written(page: readonly Line[], i: number): string {
   let out = page[i]!.text;
@@ -257,6 +273,10 @@ export function controlLabels(args: Record<string, unknown>, snapshot: string, s
     const ref = REF.test(v.trim()) ? v.trim() : resolveBrowserTarget(v, snapshot), found = at((l) => ref !== undefined && l.ref === ref);
     if (seen.presses !== false && found.length && found.every((i) => page[i]!.cut && !CONTROL.has(page[i]!.role) && !FIELD.has(page[i]!.role))) return undefined;
     if (!named(found, (i) => (seen.presses !== false ? wordsOn(page, i) : [page[i]!.name, seen.drops ? written(page, i) : ""].filter(says)))) return undefined;
+    if (seen.keys) {
+      if (!found.every((i) => FIELD.has(page[i]!.role))) return undefined; // "#" is a shortcut there, and the blank between two words presses
+      out.push(...found.flatMap((i) => choices(page, i))); // in a closed list "d" chooses "Delete"
+    }
     // Enter with an empty text, or behind what the page had put in the field, sends the page's words.
     if (enters(args)) for (const i of found) {
       const stands = page[i]!.text.trim() !== "", his = args.slowly && page[i]!.ref === seen.typed ? true : String(args.text ?? "").trim() !== "" && !(args.slowly && stands);
@@ -299,19 +319,28 @@ const PRESSING = /^browser_(?:click|drag|press_key|mouse_(?:click|down|drag)\w*)
  */
 const NAME = `const name = (x) => [x.getAttribute("aria-label"), ...(x.getAttribute("aria-labelledby") ?? "").split(/\\s+/).map((id) => id && x.ownerDocument.getElementById(id)?.textContent), ...[...(x.labels ?? [])].map((l) => l.innerText),
   /^(?:button|submit|reset)$/.test(x.type) && x.value, x.alt, x.title, x.innerText ?? x.textContent, ...[...x.querySelectorAll("[alt],[title],[aria-label]")].flatMap((y) => [y.alt, y.title, y.getAttribute("aria-label")])].filter((s) => typeof s === "string" && s.trim()).join(" ").slice(0, ${LINE_CHARS});`;
-/** What Enter in this field presses: the first button of its form that sends it, wherever that stands. */
+/** What Enter in this field presses: the first button of its form that sends it, wherever that stands. One that sleeps too: typing can wake it. */
 const SENDS = `(el) => { ${NAME}
   const f = el.form; if (!f) return null;
-  const x = [...f.elements, ...document.querySelectorAll("input[type=image]")].filter((b) => b.form === f && !b.disabled && ((b.localName === "button" && b.type === "submit") || (b.localName === "input" && /^(?:submit|image)$/.test(b.type))))
+  const x = [...f.elements, ...document.querySelectorAll("input[type=image]")].filter((b) => b.form === f && ((b.localName === "button" && b.type === "submit") || (b.localName === "input" && /^(?:submit|image)$/.test(b.type))))
     .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))[0];
   return x ? name(x) : null; }`;
-/** What a click on this lands on, in the middle of what can be seen of it: "" for a control without a name. */
+/** What a key presses that the thing with the focus takes: that thing, whatever lies in its middle. */
+const ITSELF = `(el) => { ${NAME} return name(el) || null; }`;
+/**
+ * What a click on this lands on, in the middle of what can be seen of it: "" for a control in it that has no name. An open web component gives only
+ * itself, so its own root is asked what lies inside; the way back up is the one the page is laid out by.
+ */
 const LANDS = `(el) => { ${NAME}
-  const controls = "a,button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=treeitem]";
+  const controls = "a,button,input,select,textarea,summary,label,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=treeitem]";
   el.scrollIntoViewIfNeeded?.();
   const r = [...el.getClientRects()].find((q) => q.width * q.height > 1), middle = (from, to, most) => (Math.max(from, 0) + Math.min(to, most)) / 2;
-  const hit = r && el.getRootNode().elementFromPoint(middle(r.left, r.right, innerWidth), middle(r.top, r.bottom, innerHeight))?.closest(controls);
-  if (!hit || hit === el || !el.contains(hit)) return name(el.closest(controls) ?? el);
+  const x = r && middle(r.left, r.right, innerWidth), y = r && middle(r.top, r.bottom, innerHeight), way = [];
+  let at = r && el.getRootNode().elementFromPoint(x, y);
+  for (let root = at?.shadowRoot, next; root && (next = root.elementFromPoint(x, y))?.getRootNode() === root; root = at.shadowRoot) at = next;
+  for (; at; at = at.assignedSlot ?? at.parentElement ?? at.getRootNode().host) way.push(at);
+  const hit = way.slice(0, Math.max(0, way.indexOf(el))).find((z) => z.matches(controls));
+  if (!hit) return name(el.closest(controls) ?? el) || null;
   if (/^(?:select|textarea)$/.test(hit.localName) || (hit.localName === "input" && !/^(?:button|submit|image|reset|checkbox|radio)$/.test(hit.type))) return null;
   return name(hit) || (/^(?!#|$|javascript:)/i.test(hit.getAttribute("href") ?? "") ? hit.getAttribute("href") : ""); }`;
 type Call = (tool: string, args: Record<string, unknown>) => Promise<{ text?: string | undefined; isError?: boolean | undefined }>;
@@ -354,10 +383,9 @@ export class BrowserSnapshotMemory {
   controls(tool: string, args: Record<string, unknown>): string[] | undefined {
     if (tool === "browser_handle_dialog") return args.accept === false ? [] : this.asked?.map((text) => `${text}${PRESSED}${this.pressed.join(" ")}`);
     if (/^browser_mouse_(?:click|down|drag)/.test(tool)) return undefined; // a place on the screen (E-1942)
-    // Typed letter by letter into a button, the blank between two words presses it.
-    const presses = PRESSING.test(tool) || (tool === "browser_type" && lines(this.text).some((l) => l.ref !== undefined && l.ref === args.target && CONTROL.has(l.role)));
-    const labels = controlLabels(args, this.text, { focus: this.focus, typed: this.typed?.ref, presses, drops: tool === "browser_drop" });
-    if (!labels) return presses || enters(args) || /select_option|fill_form/.test(tool) ? undefined : [];
+    const presses = PRESSING.test(tool), keys = tool === "browser_type" && Boolean(args.slowly);
+    const labels = controlLabels(args, this.text, { focus: this.focus, typed: this.typed?.ref, presses, drops: tool === "browser_drop", keys });
+    if (!labels) return presses || keys || enters(args) || /select_option|fill_form/.test(tool) ? undefined : [];
     const on = presses ? this.called.get(String(args.target ?? this.focus ?? this.active())) : undefined;
     return on ? [...labels, on] : labels;
   }
@@ -437,12 +465,12 @@ export class BrowserSnapshotMemory {
     if (FIELD.has(page[at]!.role) || (TICKS.has(page[at]!.role) && tool === "browser_press_key")) {
       if (!enters(given) && !/^(?:enter|numpadenter|[\r\n])$/i.test(String(args.key))) return given;
       const harms = (name: string) => (enters(given) || this.typed?.ref === on ? HARMS.test(name) : risks([name]).size > 0);
-      if (!today.some(harms) && page.some((l, i) => l.role === "button" && (nameless(page, i) || caption(page, i).some((c) => c.trim() && harms(c))))) {
+      if (!today.some(harms) && page.some((l, i) => l.role === "button" && (!caption(page, i).some((c) => WORDS.test(c)) || caption(page, i).some((c) => c.trim() && harms(c))))) {
         const button = await names(SENDS);
         if (button?.trim() && harms(button)) throw new NotAttempted(`Not run: Enter there presses ${quoted(button)}. Type without submit, then click the button you mean.`);
       }
     } else if (unsure(page, at)) {
-      const name = await names(LANDS);
+      const name = await names(tool === "browser_press_key" ? ITSELF : LANDS);
       if (name === "") throw new NotAttempted("Not run: in the middle of that lies a button without a name, and the click would land on it. Use the ref of the words or of the button that you mean.");
       if (name && fresh([name])) {
         this.called.set(on, name);

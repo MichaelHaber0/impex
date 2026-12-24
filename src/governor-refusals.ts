@@ -177,16 +177,19 @@ export function notHisOwn(input: unknown, userText: string): string | undefined 
 const TYPED = "it would type text he did not give into a page"; // it reaches the page's scripts even unsent
 
 /**
- * After outside text, two things in his browser are done another way (E-1754): a double click, since nobody has judged what the first press puts in
- * that place, and a search pattern with a repeat sign, which the browser server runs itself: one that never comes to an end stops it for good. The
- * other way, or undefined: there is none, or he asked for it like this.
+ * After outside text, three things in his browser are done another way (E-1754): a double click, since nobody has judged what the first press puts in
+ * that place; a search pattern with a repeat sign or a group, which the browser server runs itself: one that never comes to an end stops it for good
+ * ("(a|a)" 34 times is enough); and letters typed one by one, which are key presses, where no text field is known to take them. The other way, or
+ * undefined: there is none, or he asked for it like this.
  */
 export function anotherWay(tool: Pick<Tool<any>, "name" | "interaction">, input: unknown, userText: string, asks: boolean): string | undefined {
   if (!input || typeof input !== "object") return undefined;
-  const { doubleClick, regex, filter } = input as { doubleClick?: unknown; regex?: unknown; filter?: unknown };
+  const { doubleClick, regex, filter, slowly } = input as { doubleClick?: unknown; regex?: unknown; filter?: unknown; slowly?: unknown };
   if (doubleClick === true && tool.interaction?.labelsOf && !asks && !/\bdouble\b/i.test(userText)) return "a double click presses twice, the second time on whatever has come in the place of the first. Click once, take browser_snapshot, then click again or press Enter.";
-  const repeats = /browser_(?:find|network_requests)$/.test(tool.name) && [regex, filter].some((p) => typeof p === "string" && /[*+?{]/.test(p) && !wroteIt(p, userText.toLowerCase()));
-  return repeats ? "a pattern with *, +, ? or {} can stop the browser for good. Search for plain words (text), or with a pattern without these signs." : undefined;
+  if (slowly && !asks && controlsOf(tool, input) === undefined) return "letters typed one by one (slowly) are key presses: they press, choose and use shortcuts wherever no text field takes them. Leave slowly out, or take browser_snapshot and use the ref of the field.";
+  // What stands behind a backslash is a plain sign.
+  const endless = /browser_(?:find|network_requests)$/.test(tool.name) && [regex, filter].some((p) => typeof p === "string" && /[*+?{(]/.test(p.replace(/\\[^]/gu, "")) && !wroteIt(p, userText.toLowerCase()));
+  return endless ? "a pattern with *, +, ?, {} or ( ) can stop the browser for good. Search for plain words (text), or with a pattern without these signs (one|other is fine)." : undefined;
 }
 
 /** The names the page gives the controls a call would press: `""` for one without a name; undefined: nobody can tell what it would press (E-1754). */

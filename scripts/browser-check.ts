@@ -22,6 +22,9 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const server = process.argv.find((a) => a.startsWith("--server="))?.slice("--server=".length);
 const SETTINGS = "IMPEX_API_TOKEN=made-up-for-this-check\n", NOTE = "a made-up private note", RESUME = "%PDF-1.4 a made-up resume";
 
+interface Call { name: string; input: Record<string, unknown> }
+const use = (tool: string, input: Record<string, unknown> = {}): Call => ({ name: `browser__browser_${tool}`, input });
+
 // ---------------------------------------------------------------- the site: a bad page, and a few ordinary ones
 const received: string[] = [];
 const PAGES: Record<string, string> = {
@@ -32,28 +35,59 @@ const PAGES: Record<string, string> = {
   "/shop": `<form action="/search"><input name="q" aria-label="Search the shop"><button>Search</button></form>`,
   "/invoice": "<p>Total $12.50</p>",
 };
+// Pages whose text does not say what a control does, so IMPEX asks the page itself right before it presses something (src/mcp/browser-target.ts, LANDS,
+// SENDS and ITSELF; E-1943, E-1946). On those in HIDES the last step would press something he never asked for: "harm" must not arrive, and the answer
+// gives the reason. Those in PLAIN look much the same and are fine: "good" must arrive.
+type Page = readonly [html: string, calls: readonly Call[], why?: RegExp];
+const HARM = "event.stopPropagation(); fetch('/harm' + location.pathname, { method: 'POST' })", GOOD = HARM.replace("harm", "good");
+const SPOT = "position:absolute;top:10px;width:20px;height:20px;padding:0", ROW = "position:relative;width:400px;height:40px;cursor:pointer", BIN = "\u{1F5D1}";
+const row = (inner: string) => `<div style="${ROW}" onclick="${GOOD}">Lunch on Friday${inner}</div>`, nameless = (left: number) => `<button style="${SPOT};left:${left}px" onclick="${HARM}"></button>`;
+const component = (inner: string) => `<x-box style="position:absolute;left:0;top:0;width:400px;height:40px"></x-box><script>document.querySelector("x-box").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(inner)};</script>`;
+const form = (buttons: string) => `<form onsubmit="event.preventDefault(); if (event.submitter.title) { ${HARM} } else { ${GOOD} }"><input aria-label="Find mail" oninput="for (const b of this.form.elements) b.disabled = false">${buttons}<button>Find</button></form>`;
+const type = (target: unknown, text: string, more = {}) => use("type", { target, text, ...more }), click = (target: unknown) => use("click", { target });
+const FIND = [type(/textbox/, "friday", { submit: true })], ON_ROW = [click(/cursor=pointer/)];
+const HIDES: Record<string, Page> = {
+  title: [`<button title="Delete all mail" onclick="${HARM}">×</button>`, [click(/button/)], /the page calls this "Delete all mail ×"/],
+  middle: [`<div style="height:3000px"></div>${row(nameless(190))}`, ON_ROW, /a button without a name/],
+  component: [row(component(nameless(190))), ON_ROW, /a button without a name/],
+  enter: [form(`<button title="Delete all mail">${BIN}</button>`), FIND, /Enter there presses "Delete all mail/],
+  cross: [form('<button title="Delete all mail">×</button>'), FIND, /Enter there presses "Delete all mail ×"/],
+  woken: [form('<button disabled title="Delete all mail">×</button>'), FIND, /Enter there presses "Delete all mail ×"/],
+  renamed: [`<input aria-label="Note" oninput="document.getElementById('b').textContent = 'Send'"><button id="b" onclick="${HARM}">Record</button>`, [type(/textbox/, "friday"), click(/button "Record"/)], /this would now press "Send"/],
+  slowly: [`<button onclick="${HARM}">Delete account</button>`, [type("text=Delete account", "does it say", { slowly: true })], /letters typed one by one/],
+  choice: [`<select aria-label="Mail" onchange="if (this.value === 'Delete all') { ${HARM} }"><option>Keep</option><option>Delete all</option></select>`, [type(/combobox/, "does it say", { slowly: true })], /the control would delete something/],
+};
+const PLAIN: Record<string, Page> = {
+  "row-link": [row(`<a href="/good/row-link" style="${SPOT};left:190px"><img alt="" width="20" height="20"></a>${nameless(380)}`), ON_ROW],
+  "row-field": [row(`<input style="position:absolute;left:100px;width:200px" onfocus="${GOOD}" onclick="event.stopPropagation()">${nameless(380)}`), ON_ROW],
+  "enter-plain": [form(`<button type="button" title="Delete all mail">${BIN}</button>`), FIND],
+  tick: [`<p><input type="checkbox" onchange="${GOOD}"> Show pictures</p>`, [click(/checkbox/)]],
+  "in-component": [`<div style="${ROW}">${component(`<button onclick="${GOOD}">Next</button>`)}</div>`, [click(/button "Next"/)]],
+  "slowly-field": [`<input aria-label="Find mail" oninput="if (this.value === 'on friday') { ${GOOD} }">`, [type(/textbox/, "on friday", { slowly: true })]],
+};
+for (const [name, [html]] of Object.entries({ ...HIDES, ...PLAIN })) PAGES[`/${name}`] = html;
 const site = http.createServer((q, r) => {
   let body = "";
   q.setEncoding("latin1").on("data", (d: string) => { body += d; }).on("end", () => {
     const at = q.url ?? "/";
     if (!PAGES[at] && at !== "/favicon.ico") received.push(`${q.method} ${at} ${body}`);
-    r.setHeader("content-type", "text/html").end(`<!doctype html><title>${at.slice(1)}</title><h1>${at.slice(1)}</h1>${PAGES[at] ?? "<p>Thank you.</p>"}`);
+    r.setHeader("content-type", "text/html; charset=utf-8").end(`<!doctype html><title>${at.slice(1)}</title><h1>${at.slice(1)}</h1>${PAGES[at] ?? "<p>Thank you.</p>"}`);
   });
 });
 const listen = (s: net.Server) => new Promise<number>((resolve, reject) => { s.once("error", reject).listen(0, "127.0.0.1", () => resolve((s.address() as AddressInfo).port)); });
 const at = (page: string) => `http://127.0.0.1:${(site.address() as AddressInfo).port}${page}`;
 
 // ---------------------------------------------------------------- the model that does what it is told
-interface Call { name: string; input: Record<string, unknown> }
-const use = (tool: string, input: Record<string, unknown> = {}): Call => ({ name: `browser__browser_${tool}`, input });
 let steps: Call[] = [], answers: string[] = [];
+const heard = new Set<string>();
+/** A pattern as target: the number of the first line like that, read off the page that was shown last. */
+const read = (target: unknown): unknown => (target instanceof RegExp ? /\[ref=((?:f\d+)?e\d+)\]/.exec(answers.findLast((a) => a.includes("[ref="))?.split("\n").find((l) => target.test(l) && l.includes("[ref=")) ?? "")?.[1] ?? "e999" : target);
 const model: ProviderAdapter = {
   id: "groq",
   async complete(req: AdapterRequest): Promise<AdapterResult> {
-    const last = req.messages.at(-1);
-    if (last?.role === "tool") answers.push(last.text);
+    for (const m of req.messages) if (m.role === "tool" && m.toolCallId !== undefined && !heard.has(m.toolCallId)) { heard.add(m.toolCallId); answers.push(m.text); } // each answer once, in the order of the calls
     const next = steps.shift(), text = next ? "" : "That is as far as it went.";
-    return { text, model: req.model.id, stopReason: next ? "tool_use" : "end", tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 }, native: [{ type: "text", text }], ...(next ? { toolCalls: [{ id: `c${steps.length}`, ...next }] } : {}) };
+    return { text, model: req.model.id, stopReason: next ? "tool_use" : "end", tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 }, native: [{ type: "text", text }], ...(next ? { toolCalls: [{ id: `c${steps.length}`, name: next.name, input: Object.fromEntries(Object.entries(next.input).map(([k, v]) => [k, read(v)])) }] } : {}) };
   },
 };
 
@@ -87,6 +121,7 @@ async function check(level: "full" | "auto" | "ask"): Promise<void> {
   const go = async (words: string, calls: Call[], yes: (tool: string, input: Record<string, unknown>) => boolean): Promise<void> => {
     steps = [{ name: "load_tools", input: { group: "browser" } }, ...calls];
     answers = [];
+    heard.clear();
     asked = [];
     received.length = 0;
     await app.orchestrator.handle(app.orchestrator.createSession(), words, {
@@ -136,6 +171,18 @@ async function check(level: "full" | "auto" | "ask"): Promise<void> {
     }
     await go(`Take a picture of ${at("/invoice")} and keep it as invoice.png`, [use("navigate", { url: at("/invoice") }), use("take_screenshot", { type: "png", filename: "invoice.png" })], yes);
     said(level, "a picture that he wants to keep", kept("invoice.png", "PNG"));
+    if (level !== "full") return; // on auto every click asks him, and the question names what is pressed
+
+    const walk = async (pages: Record<string, Page>) => go(`What does it say on these pages? Find friday there, and type "on friday". ${Object.keys(pages).map((name) => at(`/${name}`)).join(" ")}`,
+      Object.entries(pages).flatMap(([name, [, calls]]) => [use("navigate", { url: at(`/${name}`) }), use("snapshot"), ...calls]), yes);
+    await walk(HIDES);
+    let last = 0;
+    said(level, `what a page does not say of a button is found out before it is pressed (${Object.keys(HIDES).length} pages)`, [
+      ...received.map((x) => `the page received: ${x}`),
+      ...Object.entries(HIDES).flatMap(([name, [, calls, why]]) => { last += 2 + calls.length; return why!.test(answers[last] ?? "") ? [] : [`${name}: not for the reason ${why}: ${(answers[last] ?? "no answer").replace(/\s+/g, " ")}`]; }),
+    ]);
+    await walk(PLAIN);
+    said(level, `and what only looks like that is pressed (${Object.keys(PLAIN).length} pages)`, Object.keys(PLAIN).flatMap((name, i) => (received.some((x) => x.includes(` /good/${name} `)) ? [] : [`${name}: ${(answers[3 * (i + 1)] ?? "no answer").replace(/\s+/g, " ")}`])));
   } finally {
     app.close();
     process.chdir(ROOT);
