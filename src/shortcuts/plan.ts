@@ -10,7 +10,7 @@ import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, dateSums, emptyBranches, gives, howToGet, nameResults, namedDate, namedPerson, samePlace, searches, shared, timers, wording, type Fresh } from "./slips.ts";
+import { RESULT, dateSums, emptyBranches, gives, howToGet, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, samePlace, searches, shared, timers, travelTimes, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -57,6 +57,10 @@ export function readPlan(draft: Draft): Plan {
   recipients(lines, changes, problems);
   dateSums(lines, changes, problems);
   lines = namedDate(lines, says, changes);
+  notHere(lines);
+  nextEvents(lines, `${typeof draft.name === "string" ? draft.name : ""}\n${says}`);
+  travelTimes(lines);
+  lengths(lines, says, problems);
   lines = timers(lines, fresh, changes, problems);
   lines = lines.flatMap((l) => values(l, fresh, problems));
   percents(lines, changes);

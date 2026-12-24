@@ -3,7 +3,8 @@
 // Do Not Disturb that ended in the second it began, a day of the week minus today. What can only be meant one way is put
 // right, and `changes` says so; the rest goes back with the way to do it.
 import { detailKey, nameKey, onlyRef, refs, sortOfDetail, SPECIAL, type Ref } from "./build.ts";
-import { SEARCH_GIVES_NOTHING, refsOf, renameRefs, stepFor, type Line, type Problems } from "./draft.ts";
+import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, stepFor, type Line, type Problems } from "./draft.ts";
+import { isEnglish } from "./names.ts";
 import type { Start } from "./starts.ts";
 import { FIELDS, KINDS, type Field, type Sort, type Step } from "./steps.ts";
 
@@ -148,6 +149,74 @@ export function namedDate(lines: Line[], description: string, changes: Set<strin
   for (const { step } of lines) for (const f of FIELDS) if (f !== "options" && f !== "save_as" && step[f]) step[f] = refs(step[f]).reduceRight((t, r) => (r.name === name ? t.slice(0, r.at) + day + t.slice(r.at + r.length) : t), step[f]!);
   changes.add(`the date is ${day}, as the description says, so it is not asked for`);
   return lines.filter((l) => l !== asked[0]);
+}
+
+// ---- How long something is ----
+const UNITS_SAID = "(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|Minuten|Std\\.?|Stunden|minutos?|minuti|minuts?|heures?)";
+const TEXTS = ["text", "title"] as const;
+const named = (r: Ref) => `\\{\\s*${r.name.replace(/[^\p{L}\p{N}]+/gu, "[\\s_-]+")}\\s*\\}`;
+/** A value that brings its own unit: "about {time} minutes" would read "about 25 min minutes". */
+const withoutUnit = (text: string, r: Ref) => text.replace(new RegExp(`(${named(r)})\\s*${UNITS_SAID}(?![\\p{L}])`, "giu"), "$1");
+/** Fields in which a value is a number. */
+const COUNTS = (s: Step): Field[] => (["math", "round"].includes(s.do) ? ["value", "amount"] : ["amount"]);
+const SIZES = new Set(["over", "under", "at_least", "at_most"]);
+const counted = (s: Step) => s.do === "if" && (SIZES.has(s.is ?? "") || /^\s*-?\d/.test(s.than ?? ""));
+
+/** The way home reads "25 min" and counts in seconds; whoever compares it with 30 means minutes. */
+export function travelTimes(lines: Line[]) {
+  lines.forEach(({ step }, i) => {
+    const isTrip = (r: Ref | undefined): r is Ref => !!r && !r.detail && source(lines, i, r.name)?.do === "travel_time";
+    const inMinutes = (v: string) => refs(v).reduceRight((t, r) => (isTrip(r) ? `${t.slice(0, r.at)}{${r.name.replace(/ /g, "_")}.minutes}${t.slice(r.at + r.length)}` : t), v);
+    for (const f of TEXTS) for (const r of refs(step[f])) if (isTrip(r)) step[f] = withoutUnit(step[f]!, r);
+    for (const f of COUNTS(step)) if (f !== "options" && step[f]) step[f] = inMinutes(step[f]!);
+    if (!counted(step) || !(isTrip(onlyRef(step.value)) || isTrip(onlyRef(step.than)))) return;
+    const than = lengthOf(step.than ?? "");
+    if (than) step.than = String(Number(than.amount) * (than.unit === "hours" ? 60 : 1));
+    step.value = inMinutes(step.value!);
+    if (step.than) step.than = inMinutes(step.than);
+  });
+}
+
+const TODAY = /\b(?:today|tonight|this (?:morning|afternoon|evening)|the day|day['’]s|daily|heute|hoy|oggi|hoje|aujourd)/i;
+const NEXT = /\b(?:next|upcoming|n[äa]chste\p{L}*|pr[óo]xim\p{L}*|prossim\p{L}*|prochaine?s?)\b/iu;
+/** "My next event" may be on any day, and until then it is "2 days, 3 hours" rather than 3060 minutes. */
+export function nextEvents(lines: Line[], title: string) {
+  const all = `${title}\n${lines.flatMap(({ step }) => [step.text, step.title]).join("\n")}`;
+  lines.forEach(({ step }, i) => {
+    if (step.do === "events" && !step.at && NEXT.test(all) && !TODAY.test(all)) step.at = "any";
+    const until = step.do === "time_between" && !step.value && (step.unit === "minutes" || step.unit === "hours") ? onlyRef(step.until) : undefined;
+    const from = until && /^start/.test(until.detail ?? "") ? source(lines, i, until.name) : undefined;
+    const own = nameKey(step.save_as ?? "");
+    const later = lines.slice(i + 1).filter((l) => refsOf(l.step).some((r) => r.name === own));
+    if (from?.do !== "events" || from.at !== "any" || !own || !later.every((l) => TELLS.has(l.step.do) || ["message", "note", "text"].includes(l.step.do))) return;
+    step.unit = "total";
+    for (const l of later) for (const f of TEXTS) for (const r of refs(l.step[f])) if (r.name === own) l.step[f] = withoutUnit(l.step[f]!, r);
+  });
+}
+
+/** "Starts in {left}" shows a bare number: its unit belongs behind it. And what is written out is no number. */
+export function lengths(lines: Line[], description: string, problems: Problems) {
+  lines.forEach((line, i) => {
+    const { step } = line;
+    const left = (v: string | undefined) => refs(v).map((r) => ({ r, from: source(lines, i, r.name) })).filter(({ from }) => from?.do === "time_between");
+    if (step.do === "math" || step.do === "round" || counted(step)) {
+      const out = left(step.value).find(({ from }) => from!.unit === "total");
+      if (out) problems.at(line, `{${out.r.name.replace(/ /g, "_")}} is written out, like "2 days, 3 hours": set the unit of its time_between to days, hours or minutes to count with it`);
+    }
+    if (!TELLS.has(step.do) && !["message", "note"].includes(step.do)) return;
+    const bare = refs(step.text).reduceRight((t, r) => t.slice(0, r.at) + t.slice(r.at + r.length), step.text ?? "");
+    if (!isEnglish(description) || UNIT_WORD.test(bare) || !/\p{L}/u.test(bare)) return;
+    for (const { r, from } of left(step.text).reverse()) {
+      if (from!.unit === "total") continue;
+      step.text = `${step.text!.slice(0, r.at + r.length)}${/^\s*(?:[^\p{L}\p{N}\s]|$|(?:left|to go|until|till|before|remaining|more|away|from now)\b)/iu.test(step.text!.slice(r.at + r.length)) ? ` ${from!.unit ?? "days"}` : ""}${step.text!.slice(r.at + r.length)}`;
+    }
+  });
+}
+
+const HERE = /^(?:(?:my|the|your)\s+)?(?:current|present)?\s*(?:location|place|position)$|^(?:here|right here|current|where (?:i am|you are)|aqu[ií]|hier|ici|qui)$/i;
+/** The weather "at current location": the phone would look for a place of that name. */
+export function notHere(lines: Line[]) {
+  for (const { step } of lines) if ((step.do === "weather" || step.do === "forecast") && step.to && HERE.test(step.to.trim())) delete step.to;
 }
 
 // ---- Words with something missing ----

@@ -67,7 +67,7 @@ const EXAMPLE = { name: "Split the Bill", description: "Works out the tip and wh
 export const RECIPES: { what: string; start?: string; steps: Step[] }[] = [
   { what: "how long until they are home", steps: [{ do: "travel_time", to: "home", save_as: "time" }, { do: "message", to: "Mom", text: "Home in {time}" }] },
   { what: "days until a date", steps: [{ do: "time_between", until: "June 12", unit: "days", save_as: "days" }, { do: "show", text: "{days} days to go" }] },
-  { what: "the next event, or that there is none", steps: [{ do: "events", amount: "1", save_as: "event" }, { do: "if", value: "{event}", is: "empty" }, { do: "show", text: "Nothing planned today" }, { do: "else" }, { do: "time_between", until: "{event.start}", unit: "minutes", save_as: "minutes" }, { do: "show", text: "{event.title} in {minutes} minutes" }, { do: "end" }] },
+  { what: "the next event, or that there is none", steps: [{ do: "events", at: "any", amount: "1", save_as: "event" }, { do: "if", value: "{event}", is: "empty" }, { do: "show", text: "Nothing planned" }, { do: "else" }, { do: "time_between", until: "{event.start}", unit: "total", save_as: "left" }, { do: "show", text: "{event.title} in {left}" }, { do: "end" }] },
   { what: "25 quiet minutes", steps: [{ do: "add_time", amount: "25", unit: "minutes", save_as: "end" }, { do: "do_not_disturb", on: "on", until: "{end}" }, { do: "timer", amount: "25", unit: "minutes" }] },
   { what: "shared photos as one PDF", start: "share photo", steps: [{ do: "make_pdf", value: "{input}", save_as: "pdf" }, { do: "share", value: "{pdf}" }] },
   { what: "a log that grows", steps: [{ do: "ask", question: "How many ml?", type: "number", save_as: "ml" }, { do: "note", title: "Water", text: "{now.date} {now.time}: {ml} ml" }] },

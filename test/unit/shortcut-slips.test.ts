@@ -148,6 +148,58 @@ test("whoever the description names gets the message", () => {
   assert.equal(eta("Texts your wife when you will be home.", "Sam").steps.at(-1)!.to, "Sam");
 });
 
+test("the way home is told in the words the phone has for it, and counted in minutes", () => {
+  // The phone writes "25 min" for it; as a number it is 1500, the seconds.
+  const trip = { do: "travel_time", to: "home", save_as: "time" };
+  const said = (text: string, more: unknown[] = []) => plan([trip, ...more, { do: "message", to: "Mom", text }]).steps.at(-1)!.text;
+  assert.equal(said("On my way, about {time} minutes away"), "On my way, about {time} away");
+  assert.equal(said("Home in {time} min."), "Home in {time}.");
+  assert.equal(said("Bin in {time} Minuten da"), "Bin in {time} da");
+  assert.equal(said("Home in {time}, 5 minutes later than usual"), "Home in {time}, 5 minutes later than usual");
+  const parts = JSON.stringify(plan([trip, { do: "show", text: "There at {time.arrival} by {time.route}" }]).actions);
+  assert.match(parts, /"PropertyName":"Arrival Time"\},\{"Type":"WFDateFormatVariableAggrandizement","WFDateFormatStyle":"None","WFTimeFormatStyle":"Short"/);
+  assert.match(parts, /"PropertyName":"Route Name"/);
+  // Compared or added up, 30 means minutes.
+  const ids = (steps: unknown[]) => plan(steps).actions.map((a) => a.WFWorkflowActionIdentifier.split(".").at(-1));
+  const late = plan([trip, { do: "if", value: "{time}", is: "over", than: "30" }, { do: "show", text: "Leave now: {time.minutes} minutes" }, { do: "end" }]);
+  const at = late.actions.findIndex((a) => a.WFWorkflowActionIdentifier.endsWith("conditional"));
+  const [seconds, divided, rounded, when] = late.actions.slice(at - 3, at + 1).map((a) => a.WFWorkflowActionParameters as Record<string, any>); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.deepEqual([divided!.WFMathOperation, divided!.WFMathOperand, when!.WFNumberValue], ["÷", "60", "30"]);
+  assert.deepEqual([divided!.WFInput.Value.OutputUUID, rounded!.WFInput.Value.OutputUUID, when!.WFInput.Variable.Value.OutputUUID], [seconds!.UUID, divided!.UUID, rounded!.UUID]);
+  assert.match(JSON.stringify(late.actions.at(-2)), new RegExp(`Leave now: \ufffc minutes.+${rounded!.UUID as string}`), "worked out once");
+  assert.deepEqual(ids([trip, { do: "math", value: "{time} + 10", save_as: "sum" }, { do: "show", text: "{sum} minutes" }]).filter((k) => ["detect.number", "number", "math", "round"].some((x) => k === x.split(".").at(-1))), ["number", "math", "round", "math"]);
+});
+
+test("here is no name of a place", () => {
+  for (const to of ["current location", "Current Location", "my location", "here", "my current location", "where I am"]) {
+    assert.deepEqual(plan([{ do: "weather", to, save_as: "w" }, { do: "show", text: "{w.temperature}" }]).steps[0], { do: "weather", save_as: "w" }, to);
+    assert.deepEqual(plan([{ do: "forecast", to, save_as: "w" }, { do: "show", text: "{w}" }]).steps[0]!.to, undefined, to);
+  }
+  assert.equal(plan([{ do: "weather", to: "Paris", save_as: "w" }, { do: "show", text: "{w.temperature}" }]).steps[0]!.to, "Paris");
+});
+
+test("the next event may be days away, and the time until then is written out", () => {
+  const steps = (none: string, at?: string) => [{ do: "events", amount: 1, ...(at ? { at } : {}), save_as: "event" }, { do: "if", value: "{event}", is: "empty" }, { do: "show", text: none }, { do: "else" }, { do: "time_between", until: "{event.start}", unit: "minutes", save_as: "minutes" }, { do: "show", text: "Next: {event.title}, starts in {minutes} min" }, { do: "end" }];
+  const next = { name: "Next Event", description: "Shows your next calendar event and how many minutes until it starts." };
+  const far = plan(steps("No calendar events ahead"), next);
+  assert.deepEqual([far.steps[0]!.at, far.steps[4]!.unit, far.steps[5]!.text], ["any", "total", "Next: {event.title}, starts in {minutes}"]);
+  assert.match(JSON.stringify(far.actions), /"WFTimeUntilUnit":"Total Time"/);
+  assert.doesNotMatch(JSON.stringify(far.actions), /WFDateSpecifier/);
+  // Of today only when the plan says so.
+  for (const today of [plan(steps("Nothing planned today"), next), plan(steps("Nothing more", "today"), next)]) assert.deepEqual([today.steps[0]!.at ?? "today", today.steps[4]!.unit, today.steps[5]!.text], ["today", "minutes", "Next: {event.title}, starts in {minutes} min"]);
+  // Compared, it has to stay a number.
+  assert.equal(plan([{ do: "events", amount: 1, save_as: "event" }, { do: "time_between", until: "{event.start}", unit: "minutes", save_as: "left" }, { do: "if", value: "{left}", is: "under", than: "15" }, { do: "show", text: "Hurry" }, { do: "end" }], { name: "Next Event", description: "Tells you to hurry when your next event is close." }).steps[1]!.unit, "minutes");
+  assert.match(problem([{ do: "time_between", until: "June 12", unit: "total", save_as: "left" }, { do: "math", value: "{left} * 2", save_as: "x" }, { do: "show", text: "{x}" }]), /\{left\} is written out, like "2 days, 3 hours"/);
+});
+
+test("a number of days or minutes says which it is", () => {
+  const said = (text: string, unit = "days", more: Partial<Draft> = {}) => plan([{ do: "time_between", until: "June 12", unit, save_as: "left" }, { do: "show", text }], more).steps[1]!.text;
+  assert.equal(said("Your vacation starts in {left}!"), "Your vacation starts in {left} days!");
+  assert.equal(said("Only {left} to go", "weeks"), "Only {left} weeks to go");
+  for (const fine of ["{left} days to go", "Days until vacation: {left}", "{left} sleeps", "{left}"]) assert.equal(said(fine), fine);
+  assert.equal(said("Noch {left}", "days", { name: "Urlaub", description: "Zeigt, wie lange es noch dauert." }), "Noch {left}", "an English word has no place there");
+});
+
 test("a length of time is read the way people say it", () => {
   const first = (step: Record<string, unknown>) => { const { do: _, save_as: __, ...rest } = plan([step, ...(step.do === "add_time" ? [{ do: "show", text: "{end}" }] : [])]).steps[0]!; return rest; };
   for (const [amount, is, unit] of [["2 hours", "2", "hours"], ["90 min", "90", "minutes"], ["-3 days", "-3", "days"], ["an hour", "1", "hours"], ["half an hour", "30", "minutes"], ["1 hour 30 minutes", "90", "minutes"], ["1 hour and 30 minutes", "90", "minutes"], ["1h 15m", "75", "minutes"], ["an hour and a half", "90", "minutes"]] as const) {

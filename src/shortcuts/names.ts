@@ -9,10 +9,11 @@ const SIRI_OWN = new Set(["weather", "timer", "set timer", "set a timer", "alarm
 const SMALL = new Set(["a", "an", "the", "to", "of", "for", "in", "on", "at", "and", "or", "by", "from", "with"]);
 
 const ENGLISH = /\b(?:the|your|you|of|and|for|with|what|when|how|each|every|from|it|its|to)\b/i;
+export const isEnglish = (text: string): boolean => ENGLISH.test(text);
 
 /** The name made ready to say and to show, or what is wrong with it. English titles have capitals; another language, known by the description, keeps its own. */
 export function shortcutName(raw: unknown, description: unknown = ""): { name: string } | { problem: string } {
-  const english = !description || ENGLISH.test(String(description));
+  const english = !description || isEnglish(String(description));
   const text = String(raw ?? "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/&/g, english ? " and " : " ").replace(/(\d)\s*%/g, english ? "$1 Percent" : "$1").replace(/[^\p{L}\p{N}' -]+/gu, " ");
   const words = text.split(/[\s-]+/).map((w) => w.replace(/^'+|'+$/g, "")).filter((w) => w && !/^(?:shortcuts?|automation)$/i.test(w));
   if (words.length > 2 && /^(?:my|the|a|an)$/i.test(words[0]!)) words.shift();

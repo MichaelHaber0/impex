@@ -7,7 +7,7 @@ import { appId } from "./apps.ts";
 import { AS, isNumber, label, refs, type Build } from "./build.ts";
 
 /** What a value is; decides which details it has and how it is compared. */
-export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "photo" | "file" | "link" | "contact" | "data" | "any";
+export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "travel" | "photo" | "file" | "link" | "contact" | "data" | "any";
 
 export const FIELDS = ["text", "title", "value", "question", "options", "type", "is", "than", "to", "at", "until", "amount", "unit", "on", "url", "app", "find", "with", "save_as"] as const;
 export type Field = typeof FIELDS[number];
@@ -207,8 +207,8 @@ export const KINDS: Record<string, Kind> = {
     },
   },
   time_between: {
-    group: "Work out", needs: ["until"], may: ["value", "unit"], one: { unit: ["days", "minutes", "hours", "weeks", "months", "years", "seconds"] }, hint: { until: "a date; one without a year is the next to come", value: "from; default now" }, gives: "number",
-    say: (s, w) => `Work out how many ${s.unit ?? "days"} there are from ${s.value ? w.v(s.value) : "now"} until ${w.v(s.until)}${w.keep(s)}`,
+    group: "Work out", needs: ["until"], may: ["value", "unit"], one: { unit: ["days", "minutes", "hours", "weeks", "months", "years", "seconds", "total"] }, hint: { until: "a date; one without a year is the next to come", value: "from; default now", unit: "total is written out, like 2 days, 3 hours" }, gives: "number",
+    say: (s, w) => `Work out how ${s.unit === "total" ? "much time there is" : `many ${s.unit ?? "days"} there are`} from ${s.value ? w.v(s.value) : "now"} until ${w.v(s.until)}${w.keep(s)}`,
     make: (s, b) => b.between(s),
   },
   set: {
@@ -229,9 +229,9 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => b.out(s, `${A}getcurrentlocation`, {}, "Current Location", "place"),
   },
   travel_time: {
-    group: "Places", needs: ["to"], may: ["type"], one: { type: ["driving", "walking", "transit"] }, gives: "any",
+    group: "Places", needs: ["to"], may: ["type"], one: { type: ["driving", "walking", "transit"] }, gives: "travel",
     say: (s, w) => `Get the ${s.type ?? "driving"} time to ${w.v(s.to)}${w.keep(s)}`,
-    make: (s, b) => b.out(s, `${A}gettraveltime`, { WFDestination: b.whole(s.to), WFGetDirectionsActionMode: travel(s.type) }, "Travel Time", "any"),
+    make: (s, b) => b.out(s, `${A}gettraveltime`, { WFDestination: b.whole(s.to), WFGetDirectionsActionMode: travel(s.type) }, "Travel Time", "travel"),
   },
   directions: {
     group: "Places", needs: ["to"], may: ["type"], one: { type: ["driving", "walking", "transit"] }, acts: true, present: true,

@@ -66,7 +66,7 @@ const pattern = (p: string): Keyed => ({ Type: "WFDateFormatVariableAggrandizeme
 /** How a date reads: the day alone, the time alone, or both. */
 export const AS = { day: shown("Long", "None"), time: shown("None", "Short"), both: shown("Medium", "Short"), date: shown("Medium", "None") };
 
-interface Part { name: string; sort: Sort | "measure"; time?: Keyed; info?: string | number; as?: "degrees" | "percent" }
+interface Part { name: string; sort: Sort | "measure"; time?: Keyed; info?: string | number; as?: "degrees" | "percent" | "minutes" }
 const text = (name: string, info?: string | number): Part => ({ name, sort: "text", ...(info === undefined ? {} : { info }) });
 const date = (name: string, time: Keyed): Part => ({ name, sort: "date", time });
 const degrees = (name: string): Part => ({ name, sort: "measure", as: "degrees" });
@@ -77,6 +77,7 @@ const PARTS: Partial<Record<Sort, Record<string, Part>>> = {
     wind: { name: "Wind Speed", sort: "measure" }, humidity: percent("Humidity"), uv: { name: "UV Index", sort: "number" }, air_quality: text("Air Quality Category"),
     sunrise: date("Sunrise Time", AS.time), sunset: date("Sunset Time", AS.time), place: text("Location"), date: date("Date", pattern("EEEE")),
   },
+  travel: { arrival: date("Arrival Time", AS.time), route: text("Route Name"), minutes: { name: "Minutes", sort: "number", as: "minutes" } },
   event: { title: text("Title"), start: date("Start Date", AS.time), end: date("End Date", AS.time), start_date: date("Start Date", AS.both), end_date: date("End Date", AS.both), place: text("Location"), calendar: text("Calendar"), notes: text("Notes") },
   reminder: { title: text("Title"), due: date("Due Date", AS.both), notes: text("Notes"), list: text("List") },
   place: { city: text("City", "city"), street: text("Street", "street"), state: text("State", "state"), zip: text("ZIP Code", "postalCode"), country: text("Country", "country"), name: text("Name", "WFItemName"), latitude: { name: "Latitude", sort: "number" }, longitude: { name: "Longitude", sort: "number" } },
@@ -226,6 +227,7 @@ export class Build {
     const part = key && source.sort !== "date" ? PARTS[source.sort]![key]! : undefined;
     if (part?.time) return { token: withMore(this.point(r), part.time) };
     if (part?.as === "degrees") return { token: this.shape(r, () => this.round(attached(this.point(r)))), ...(/^\s*(?:°|º|degrees)/i.test(after) ? {} : { sign: "°" }) };
+    if (part?.as === "minutes") return { token: tokenOf(this.inMinutes(r)) };
     if (part?.as === "percent") return { token: tokenOf(this.asPercent(r)), ...(/^\s*(?:%|percent)/i.test(after) ? {} : { sign: "%" }) };
     if (!r.detail && source.sort === "date" && !source.many) return { token: withMore(source.token, source.show ?? AS.both) };
     if (!r.detail && source.sort === "number" && (/[$€£¥₹₪₩₺]\s?$/.test(before) || /^\s?(?:[$€£¥₹₪₩₺]|(?:USD|EUR|GBP|ILS|JPY|CHF|CAD|AUD)\b)/.test(after))) {
@@ -280,7 +282,9 @@ export class Build {
       const key = source && r.detail ? detailKey(source.sort, r.detail) : undefined;
       const part = key && source!.sort === "date" ? DATE_PARTS[key] : undefined;
       if (part?.pattern) return this.written(`{${r.name}}`, part.pattern, part.sort);
-      if (key && PARTS[source!.sort]?.[key]?.as === "percent") return this.asPercent(r);
+      const as = key ? PARTS[source!.sort]?.[key]?.as : undefined;
+      if (as === "percent") return this.asPercent(r);
+      if (as === "minutes") return this.inMinutes(r);
       return attached(this.point(r));
     }
     if (isNumber(value)) return this.number(plain(value!));
@@ -363,22 +367,28 @@ export class Build {
     }));
   }
 
+  /** A travel time as a number is its seconds (seen in real shortcuts, which divide it by 60). */
+  private inMinutes(r: Ref): Keyed {
+    return attached(this.shape(r, () => this.round(attached(this.calculate(this.number(attached(this.find(r.name)!.token)), "÷", "60").token))));
+  }
+
   /** Days from today are whole days: both sides without their time. A yearly day ("December 25") is the next one to come. */
   between(s: Step) {
     const unit = s.unit ?? "days";
-    const whole = !["hours", "minutes", "seconds"].includes(unit);
+    const whole = !["hours", "minutes", "seconds", "total"].includes(unit);
     const side = (value: string): Keyed => {
       const r = whole ? onlyRef(value) : undefined;
       return r && this.sortOf(value) === "date" ? { Value: { string: PLACEHOLDER, attachmentsByRange: { "{0, 1}": withMore(this.point(r), AS.date) } }, WFSerializationType: "WFTextTokenString" } : this.token(value);
     };
-    const count = (until: Keyed, name: Named = {}) => attached(this.out(name, `${A}gettimebetweendates`, { WFInput: until, WFTimeUntilFromDate: side(s.value ?? "{now}"), WFTimeUntilUnit: unit[0]!.toUpperCase() + unit.slice(1) }, "Time Between Dates", "number").token);
+    const sort = unit === "total" ? "text" : "number";
+    const count = (until: Keyed, name: Named = {}, inUnit = unit) => attached(this.out(name, `${A}gettimebetweendates`, { WFInput: until, WFTimeUntilFromDate: side(s.value ?? "{now}"), WFTimeUntilUnit: inUnit === "total" ? "Total Time" : inUnit[0]!.toUpperCase() + inUnit.slice(1) }, "Time Between Dates", inUnit === "total" ? "text" : "number").token);
     const yearly = yearlyDay(s.until);
     if (!yearly || s.value) return void count(side(s.until!), s);
     const year = this.written("{now}", "yyyy", "number");
     const on = (y: Keyed): Keyed => ({ Value: { string: `${yearly}, ${PLACEHOLDER}`, attachmentsByRange: { [`{${yearly.length + 2}, 1}`]: tokenOf(y) } }, WFSerializationType: "WFTextTokenString" });
-    const thisYear = count(on(year));
-    const next = this.either(thisYear, 0, "0", () => count(on(attached(this.calculate(year, "+", "1").token))), () => this.number(thisYear));
-    this.name(s, next, "number");
+    const thisYear = count(on(year), {}, unit === "total" ? "days" : unit);
+    const next = this.either(thisYear, 0, "0", () => count(on(attached(this.calculate(year, "+", "1").token))), () => (unit === "total" ? count(on(year)) : this.number(thisYear)));
+    this.name(s, next, sort);
   }
 
   open(kind: "menu" | "loop" | "each" | "if", id: string, params: Keyed, sort: Sort = "any", item?: string) {

@@ -48,7 +48,7 @@
     "getlastphoto": {"WFGetLatestPhotoCount":["number"]},
     "gettext": {"WFTextActionText":["WFTextTokenString","text"]},
     "gettextfrompdf": {"WFInput":["WFTextTokenAttachment"]},
-    "gettimebetweendates": {"WFInput":["WFTextTokenString"],"WFTimeUntilFromDate":["WFTextTokenString"],"WFTimeUntilUnit":{"shape":["text"],"words":["Days","Hours","Minutes","Months","Seconds","Weeks","Years"]}},
+    "gettimebetweendates": {"WFInput":["WFTextTokenString"],"WFTimeUntilFromDate":["WFTextTokenString"],"WFTimeUntilUnit":{"shape":["text"],"words":["Days","Hours","Minutes","Months","Seconds","Total Time","Weeks","Years"]}},
     "gettraveltime": {"WFDestination":["WFTextTokenAttachment"],"WFGetDirectionsActionMode":{"shape":["text"],"words":["Driving","Transit"]}},
     "getupcomingevents": {"WFDateSpecifier":{"shape":["text"],"words":["Today","Tomorrow"]},"WFGetUpcomingItemCalendar":{"shape":["keys IsAllCalendar"],"words":[{"IsAllCalendar":true}]},"WFGetUpcomingItemCount":["number"]},
     "getupcomingreminders": {"WFGetUpcomingItemCount":["number"]},
