@@ -284,19 +284,32 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
 
 /** A test or a note beside an app: changing one does not change what was tried. */
 const BESIDE_APP = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|\.md)$/i;
+/** The browser step at `idx` was on a page of this computer on one whose address the record does not show, or anywhere once the work was published: a visit to another website is no look at the app (E-2065). */
+function atHome(steps: readonly StepRecord[], idx: number): boolean {
+  const went = steps.slice(0, idx + 1).findLast((s) => s.ok && s.tool === "web_go" && typeof inputOf(s).url === "string");
+  return !went || steps.slice(0, idx).some((s) => s.ok && /publish|deploy/.test(s.tool)) || !/^https?:/i.test(inputOf(went).url as string) || /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/i.test(inputOf(went).url as string);
+}
+
 /** A web app written by hand (E-2062): live its unit tests passed, nobody ever opened it, and it was not handed over. */
 function openedApp(status: DeliverableStatus, steps: readonly StepRecord[], made: readonly number[], canOpen: boolean): void {
   const last = made.findLast((idx) => { const p = pathsOf(steps[idx]!); return !p.length || !p.every((x) => BESIDE_APP.test(x)); }) ?? -1;
-  const told = (s: StepRecord): string => s.record ?? s.output, looks = (s: StepRecord): boolean => s.ok && (BROWSER_TOOLS.has(s.tool) || (s.tool === "site_check" && inputOf(s).staticOnly !== true && !/NOT tested in a browser|^Stopped:/m.test(told(s))));
-  const seen = steps.findLastIndex((s, idx) => idx > last && looks(s));
+  const page = made.map((idx) => steps[idx]!).findLast((s) => pathsOf(s).some((p) => /\.html?$/i.test(p)) && workspaceOf(s));
+  const file = page && pathsOf(page).find((p) => /\.html?$/i.test(p))!, dir = file?.replace(/^(?:\.?\/)+/, "").split("/").slice(0, -1).join("/") || ".";
+  const told = (s: StepRecord): string => s.record ?? s.output;
+  // A check counts for this app only: its workspace, and a folder that holds the page or what a build made of it (E-2065).
+  const ofThis = (s: StepRecord): boolean => {
+    if (!page) return true;
+    const i = inputOf(s), at = (typeof i.dir === "string" && i.dir ? i.dir : "site").replace(/^(?:\.?\/)+|\/+$/g, "") || ".";
+    return workspaceOf(s) === workspaceOf(page) && (at === "." || `${dir}/`.startsWith(`${at}/`) || /(?:^|\/)(?:dist|build|out)$/.test(at));
+  };
+  const looks = (s: StepRecord, idx: number): boolean => s.ok && (s.tool === "site_check" ? ofThis(s) && inputOf(s).staticOnly !== true && !/NOT tested in a browser|^Stopped:/m.test(told(s)) : BROWSER_TOOLS.has(s.tool) && atHome(steps, idx));
+  const seen = steps.findLastIndex((s, idx) => idx > last && looks(s, idx));
   if (seen >= 0) {
     if (steps[seen]!.tool === "site_check" && /^Result:\s*FAIL/m.test(told(steps[seen]!))) status.problems.push("the app still fails its own test (blocker or major findings): fix the cause and run site_check again");
     else status.checked.push("it was opened in a real browser");
     return;
   }
-  const page = made.map((idx) => steps[idx]!).findLast((s) => pathsOf(s).some((p) => /\.html?$/i.test(p)) && workspaceOf(s));
   if (!canOpen || !page) { status.unchecked.push("it was not opened in a browser, so nobody has seen it work"); return; }
-  const file = pathsOf(page).find((p) => /\.html?$/i.test(p))!, dir = file.replace(/^(?:\.?\/)+/, "").split("/").slice(0, -1).join("/") || ".";
   status.fixes.push(`it was never opened in a browser${steps.some(looks) ? " after its last change" : ""}: call site_check with workspace "${workspaceOf(page)}", dir "${dir.replace(/[^\w./-]/g, "").slice(0, 80)}" and flows that use it like a person (add something, see it in the list, load the page again), mend what it reports, then hand it over with site_package and workspace_deliver`);
 }
 

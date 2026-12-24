@@ -216,6 +216,8 @@ test("site: corrections (fix) are judged together with the description they corr
   assert.match(verdict(step("site_build", { input: whole(false) }), fix(title), tested).evidence, /no wholesale inquiry form/);
   assert.match(verdict(step("site_build", { input: whole(true) }), refused(false), fix(title), tested).evidence, /no wholesale inquiry form/, "the correction belongs to the newer description");
   assert.match(verdict(step("site_build", { input: whole(true) }), fix({ at: "pages.0.sections.0" }), bare).evidence, /no wholesale inquiry form/, "taken out by a correction: the check met no form");
+  const menu = step("site_check", { output: 'Result: PASS (0 blocker, 0 major)\nFlow "open the menu" (mobile): passed' });
+  assert.match(verdict(step("site_build", { input: whole(true) }), fix({ at: "pages.0.sections.0" }), menu).evidence, /no wholesale inquiry form/, "E-2066: a flow that is about no form shows no form");
   assert.equal(verdict(step("site_build", { input: whole(true) }), refused(false), tested).result, "PASS", "a refused description nobody followed up changed nothing");
 });
 

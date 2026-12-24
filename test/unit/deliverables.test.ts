@@ -217,6 +217,11 @@ test("E-2062, live 2026-12-24: a web app written by hand is opened in a browser 
   assert.match(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS"), wrote("app.js"), made[3]!], true, true))!, /after its last change/);
   assert.equal(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS"), wrote("app.test.js"), wrote("README.md"), made[3]!], true, true)), undefined);
   assert.equal(deliverableNudge(deliverableStatus(ask, [...made, step("web_go", { url: "http://127.0.0.1:4100/" })], true, true)), undefined, "opened by another browser tool");
+  // E-2065: a test of something else, or a visit to another website, is not a look at this app.
+  const other = (input: Record<string, unknown>) => step("site_check", { workspace: ws, dir: ".", ...input }, "Result: PASS");
+  for (const x of [[other({ workspace: "w-zzzzzzzzzzzz" })], [other({ dir: "site" })], [step("web_go", { url: "https://example.com/recipes" })], [step("web_go", { url: "https://example.com/" }), step("web_read", {})]])
+    assert.match(deliverableNudge(deliverableStatus(ask, [...made, ...x], true, true)) ?? "", /never opened in a browser/, JSON.stringify(x.map((y) => y.input)));
+  assert.equal(deliverableNudge(deliverableStatus(ask, [...made, step("web_go", { url: "http://localhost:4100/" }), step("web_read", {})], true, true)), undefined);
   // A script or a bot is no page.
   assert.equal(deliverableNudge(deliverableStatus("Build me an app that renames my files", [wrote("rename.js"), made[3]!], true, true)), undefined);
 });
