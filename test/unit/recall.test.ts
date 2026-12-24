@@ -495,6 +495,18 @@ test("found them! goes with what was lost, and sold it with what was sold", () =
   assert.ok(shown(chat([[81, "can you write a contract for my dj gigs", "Here is a one-page DJ contract: fee, deposit, cancellation."]]), "pull up my contract").includes("one-page DJ contract"));
 });
 
+test("what goes into the bag, the name for the baby, the days they work and when they open again", () => {
+  const wasp = "Got stung by a wasp and my arm blew up. Doc says I'm allergic and gave me an epipen";
+  for (const [said, ask] of [[wasp, "plan a camping trip for me and Dev"], [wasp, "what should i pack for the lake"], ["we're expecting in January!", "what should I pack for the hospital"], ["my wife is expecting", "plan a dinner for tonight"],
+    ["closing dec 24 to jan 2, we all need a break", "when are we back open"], ["closed mondays, open till 9 the rest of the week", "are we still open on mondays"], ["we're thinking Nora or June for the name", "what are we naming her"],
+    ["we park at the brewery thursdays and at the farmers market sundays", "what days do we work"], ["I drive a 2015 F-150 with 140k on it", "what kind of truck do i have"], ["im vegetarian and the dining hall is so bad for that", "easy dorm meals"],
+    ["im Priyanka but everyone calls me Pri", "do you know what i go by"], ["my friends call me Bo", "whats my nickname"]] as const) assert.deepEqual(recall(talks([[40, said, "Okay."], [20, "we painted the fence green", "Nice."]]), ask), [said], ask);
+  for (const [said, ask] of [["I'm expecting a package on tuesday", "plan a dinner for tonight"], ["everyone calls me when the wifi is down", "whats my name"], ["closing the deal took forever", "when are we open"], ["what are we eating", "what are we naming her"]] as const)
+    assert.ok(!recall(talks([[40, said, "Okay."]]), ask).includes(said), `${ask}: ${said}`);
+  const list = talks([[60, "ended up buying a used one from a diner that closed, 650", "Good deal."], [18, "closing dec 24 to jan 2, we all need a break", "Well earned."], [5, "told them yes, we go back in february", "Nice."]]);
+  assert.ok(recall(list, "when are we back open").includes(list[1]!.said), "when they open is asked for with when");
+});
+
 test("of a long message the part is shown for which it came up", () => {
   const filler = "We talked about the garden for a while and then about the roof and the neighbors and how the summer went by so fast. ".repeat(4);
   const list = talks([[30, `${filler}Oh and I am allergic to shellfish by the way. ${filler}`, "Good to know."], [3, `${filler}The dentist moved me to friday at 3. ${filler}`, "Okay."], [40, `${filler}Leo has asthma, so the inhaler comes along everywhere. ${filler}`, "Okay."]]);

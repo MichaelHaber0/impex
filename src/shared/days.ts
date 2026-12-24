@@ -112,7 +112,7 @@ export function daysNamed(text: string, at: number, zone: string): Days {
     each(/\b(this|the|next|coming) weekend\b/g, (m) => { add(Math.max(today, sunday - 1), sunday); if (m[1] === "next") add(sunday + 6, sunday + 7); });
     each(/\b(this|next) week\b/g, (m) => (m[1] === "next" ? add(sunday + 1, sunday + 7) : add(today, sunday)));
     each(/\b(this|next) month\b/g, (m) => { const n = month + Number(m[1] === "next"); add(Math.max(today, day(n, 1)), day(n + 1, 1) - 1); });
-    each(/\b(?:(?:every|each) (sun|mon|tue|wed|thu|fri|sat)[a-z]*|(sun|mon|tues|wednes|thurs|fri|satur)days)\b/g, (m) => { weekly.push(LONG[(m[1] ?? m[2]!).slice(0, 3) as keyof typeof LONG]); });
+    each(/\b(?:(?:every|each) (sun|mon|tue|wed|thu|fri|sat)[a-z]*|(sun|mon|tues|wednes|thurs|fri|satur)days|(sun|mon|tue|wed|thu|fri|sat)[a-z]* (?:mornings|afternoons|evenings|nights))\b/g, (m) => { weekly.push(LONG[(m[1] ?? m[2] ?? m[3]!).slice(0, 3) as keyof typeof LONG]); });
     if (over) continue;
     // "Dec 24 to 26", "Jan 5", "the 3rd of March", "on 1/12", "the 24th", "in January"
     each(new RegExp(`\\b${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?(?: ?(?:to|-|–|through|thru|until|till) ?(?:${MONTH}\\.? )?(\\d{1,2})(?:st|nd|rd|th)?\\b)?(?!\\d)`, "g"), (m) => {

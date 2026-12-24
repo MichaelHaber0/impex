@@ -160,6 +160,7 @@ const ORDER = /^(?:find|write|draft|translate|convert|tell|give|show|make|recomm
 const WISH = /\b(?:any (?:good|idea|tips|recommendations?|suggestions?)|idea for|ideas|looking for|i(?:'d| would)? (?:want|need|like) (?:to|a|an|some)|(?:want|need|going) to (?:buy|book|find|get|plan|make|cook|go))\b|^(?:an?|some|any|something|good|easy|quick|simple|fun|cheap|healthy|light|best) [^.?!\n]{0,60}?\b(?:i|we|he|she|they) can (?:do|make|cook|eat|watch|read|play|bring|wear|try)\b/i;
 /** "Cookie recipe", "thai takeout for tonight", "bake a cake for the kids": texted short, a request all the same. */
 const BARE = new RegExp("^(?!(?:i|we|my|our|he|she|they|it|his|her|their|you|had|got|ate|made|went|was|loved?|likes?|hated?|tried|finished|no|not|that|this|those|these)\\b)(?!.*\\b(?:was|were|is|are|thanks?|thx|ty|i|we|love)\\b)(?:(?:bake|cook|grill|cater|whip up)\\b"
+  + "|(?:easy|quick|cheap|healthy|simple|light|high[- ]protein|low[- ]carb) (?:[\\w-]+ ){0,3}(?:meals?|dinners?|lunch(?:es)?|breakfasts?|snacks?|desserts?|workouts?|exercises?|gifts?|ideas?)\\b"
   + "|(?:[\\w'&-]+ ){0,6}(?:recipes?|take-?out|take-?away|meal (?:prep|plans?)|(?:grocery|groceries|shopping|packing) lists?|(?:menus?|restaurants?|brunch|lunch|dinner|breakfast|desserts?|snacks?|cake|coffee|bars?|places?|spots?|hotels?)\\b[^.!?]{0,20}\\b(?:near (?:me|us|here|by)|nearby|around here|downtown|for (?:tonight|today|tomorrow|kids|the (?:kids|family|week(?:end)?|party|wedding)|my \\w+)))\\b)", "i");
 /** "Flight number?", "mold cost": only what is wanted is said. */
 const FRAGMENT = /^(?!.*\b(?:you|u|this|that|it|is|are|was|were|i|we)\b)(?!(?:really|why|how|what|who|when|where|ok|okay|yes|no|yeah|sure|thanks|and|or|any|which)\b)(?:[\w'#&-]+ ){0,4}(?:[\w'#&-]+ ?\?|(?:names?|numbers?|codes?|dates?|times?|costs?|prices?|address|size|passwords?|budget|quote|hours|birthday|bday|plate|pin|deadline|total|score|salary|rent)\s*)$/i;
@@ -288,7 +289,7 @@ export function topicsOf(text: string, before: readonly string[] = []): Topic[] 
   const own = isAbout(t) ? mattersFor(t) : mattersForTold(t);
   // What they cannot eat matters for a dish as well, and where they cannot enter for a hotel: "suggest a cake", not "how much sugar is in a banana".
   if (ORDER.test(t) || WISH.test(t) || BARE.test(t) || /\b(?:should|can|could) (?:i|we)\b|\b(?:bring|serve)\b/i.test(t)) for (const x of ["food", "access"] as const) if (!own.includes(x) && speaksOf(t, x)) own.push(x);
-  if (LOOKS_UP.test(t)) return own.filter((x) => WHO_THEY_ARE.has(x));
+  if (LOOKS_UP.test(t)) return own.filter((x) => WHO_THEY_ARE.has(x) || x === "hours");
   const last = before.slice(-2).flatMap((said) => topicsOf(said)), on = last.length > 0 && readsOnFrom(text, before);
   return [...new Set([...own, ...last.filter((topic) => on || speaksOf(t, topic))])];
 }
@@ -333,7 +334,8 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   const about = terms.filter((x) => rest.has(named(x)) && !theirs.has(named(x)) && !PLAN_WORDS.has(named(x)) && !CALENDAR.has(named(x)));
   const calendar = (): Ask["days"] => {
     const zone = o.zone ?? "UTC", { spans, weekly } = daysNamed(t, o.now, zone), today = Math.floor((o.now + zoneOffsetMin(zone, o.now) * 60_000) / DAY);
-    const all = !spans.length && !weekly.length && COMING.test(t) ? [{ from: today, to: today + 13 }] : spans;
+    const none = !spans.length && !weekly.length, all = none && COMING.test(t) ? [{ from: today, to: today + 13 }] : spans;
+    if (none && /^(?:what|which) days?\b/i.test(t)) return { zone, weekly: [0, 1, 2, 3, 4, 5, 6], spans }; // "what days do we work"
     return all.length || weekly.length ? { zone, weekly, spans: o.zone ? all : all.map((s) => ({ from: s.from - 1, to: s.to + 1 })) } : undefined;
   };
   const days = about.every((x) => x.weak) && (o.searching || !span && (question || /^any/i.test(t) ? mine || !!there || PLANS.test(t) : order && PLANS.test(t))) ? calendar() : undefined;
@@ -343,7 +345,7 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   if ((past || mine) && !span && !who.length && terms.every((x) => x.weak)) {
     // "What time did I say I'd be home": there are only such words, so the one that names something has to do.
     const things = terms.filter((x) => x.own === 2 || !ASKING_WORDS.has(x.key.slice(1)));
-    const enough = things.length > (past || LOOKS_UP.test(t) || things.some((x) => x.own) ? 0 : 1);
+    const enough = things.length > (past || LOOKS_UP.test(t) || /\b(?:am i|are we) (?:\w+ )?\w+ing\b/i.test(t) || things.some((x) => x.own) ? 0 : 1);
     if (enough || o.searching) terms = terms.map((x) => (!enough || things.includes(x) ? { ...x, weak: false, weight: 1 } : x));
   }
   // The message before counts for one that leans on it: "how much was that", "yes do it". For one that says itself what it is
