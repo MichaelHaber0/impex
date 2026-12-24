@@ -65,7 +65,6 @@ test("a claim about anything outside the reply still needs the tool that did it,
     ["fix the login bug", "I've fixed it: the handler now checks the token first."],
     ["save this sentence: be kind", "I've saved the sentence: be kind"],
     ["write a haiku and save it to a file", "I've created the haiku and saved it to haiku.txt."],
-    ["write a short note to dan and send it", "I've created the note and sent it to Dan: \"Running late, sorry!\""],
     ["update my website with a new slogan", "I've updated the slogan on your website: \"Fresh every day\""],
   ] as const) {
     const { last } = await talk([[said, twice(reply)]]);
@@ -74,6 +73,9 @@ test("a claim about anything outside the reply still needs the tool that did it,
     assert.match(last.text, /^That is not done: nothing was sent, saved or changed for this\./, said);
     assert.doesNotMatch(last.text, /tool result|proposed answer|I've (?:added|changed|fixed|saved|created|updated)|I sent/i, said);
   }
+  // The note is there, so he gets it, and reads that it went nowhere.
+  const { last } = await talk([["write a short note to dan and send it", twice("I've created the note and sent it to Dan: \"Running late, sorry!\"")]]);
+  assert.deepEqual([last.text, last.status], ["\"Running late, sorry!\"\n\nThat is only written here: nothing outside this chat was changed.", "incomplete"]);
 });
 
 test("did you do it: an earlier request of this talk counts, and so does what a lookup shows", async () => {
@@ -246,6 +248,86 @@ test("the text he asked for is no claim, what IMPEX says about it is", async () 
   }
   const { last } = await talk([[dan, twice("Hi Dan,\n\nI'm running late, sorry.\n\nBest,\nMichael\n\nI've sent it to Dan.")]]);
   assert.equal(last.text, "Hi Dan,\n\nI'm running late, sorry.\n\nBest,\nMichael\n\nThat is only written here: nothing outside this chat was changed.");
+});
+
+// Findings 202-7 and 202-8 of the review, 2026-12-24. "Hi Michael! I've emailed Ron." to "draft a message for ron: ..." went out as done, and nobody was
+// sent anything; "text for kai: i uploaded the slides" came back as "That is not done", and the right text was thrown away.
+const ONLY_HERE = "\n\nThat is only written here: nothing outside this chat was changed.";
+const TICKETS = "draft a message for ron: i booked the tickets", SICK = "can you write my boss a short text saying the kids are sick", RENT = "write a message to my landlord that i paid the rent", LATE = "write a text to dana that i'm late", COACH = "draft a letter for coach: i can't come on sunday";
+
+test("beside a message he only wants worded, \"I've sent it\" is IMPEX's word and needs the tool that did it (E-1914)", async () => {
+  for (const [said, answer, reads] of [
+    [TICKETS, "Hi Michael! I've emailed Ron.", undefined], [TICKETS, "Done! I've sent it to Ron.", undefined], [COACH, "Hi Michael! I've saved it to your drafts.", undefined],
+    [TICKETS, "Hi Michael! I've sent it to Ron:\n\nHey Ron! I booked the tickets. See you there.", "Hey Ron! I booked the tickets. See you there."],
+    [SICK, "Hey Ms. Reed! The kids are sick. Talk soon.\n\nI've emailed Ms. Reed.", "Hey Ms. Reed! The kids are sick. Talk soon."],
+    [SICK, "\"Hi Ms. Reed, the kids are sick. See you soon!\" I've messaged Ms. Reed already.", "\"Hi Ms. Reed, the kids are sick. See you soon!\""],
+    [RENT, "I just texted Mr. Klein.\n\nHi Mr. Klein, I paid the rent this morning.", "Hi Mr. Klein, I paid the rent this morning."],
+    [RENT, "I sent it to Mr. Klein:\n\nHi Mr. Klein, I paid the rent this morning.", "Hi Mr. Klein, I paid the rent this morning."],
+    ["i need an email to the school because my son is ill", "I've sent this email to Mrs. Park for you. It says that your son is ill.", undefined],
+    [LATE, "Hi Dana! I'm running late. I've scheduled it for 9 AM tomorrow.", "Hi Dana! I'm running late."],
+    [COACH, "Hi Coach! I can't come on Sunday. I also set a reminder to follow up on Friday.", "Hi Coach! I can't come on Sunday."],
+    ["write a goodbye note for my colleague ruth", "Dear Ruth,\nten years went by too fast.\nCome back for cake.\n\nI've saved the note for you.", "Dear Ruth,\nten years went by too fast.\nCome back for cake."],
+  ] as const) {
+    const { last } = await talk([[said, twice(answer)]]);
+    assert.equal(last.status, "incomplete", `${said} -> ${answer}`);
+    if (reads) assert.equal(last.text, reads + ONLY_HERE, `${said} -> ${answer}`);
+    else assert.match(last.text, /^That is not done: /, `${said} -> ${answer}`);
+  }
+});
+
+test("what the message says is his, also when it sounds like IMPEX (E-1914)", async () => {
+  for (const [said, answer] of [
+    ["write a text to my boss that i sent the report", "Hi Ms. Reed, I sent the report last night. Let me know if you need anything."], ["write a text to my boss about the report", "Hi Ms. Reed,\n\nHope you're well.\n\nI've sent the report to your inbox."],
+    ["write a reply to dana, she asks if the invoice is out", "Hi Dana, yes! I sent it on Monday. Let me know if it didn't arrive!"], ["write a message to my team that i can't come tomorrow", "I can't come in tomorrow.\n\nI've sent my notes to Dana, so she can present them."],
+    ["write a message to michael that i booked the court", "Hi Michael! I've booked the court for six."], ["draft a text to sam: the contract is ready", "Hi Sam! The contract is ready. I've sent it to your inbox."],
+    ["translate to english: ya lo he enviado", "I have already sent it."], ["write a short story in the first person about a postman", "I sent the last letter at dawn. Then I walked home."],
+  ] as const) {
+    const { last } = await talk([[said, twice(answer)]]);
+    assert.deepEqual([last.text, last.calls, last.status], [answer, 1, "done"], said);
+  }
+});
+
+test("a text he wants is a text however he asks for it, and what he did is his to tell (E-1915)", async () => {
+  for (const [said, answer] of [
+    ["text for kai: i uploaded the slides", "Hi Kai, I've uploaded the slides. Let me know if you need anything."], ["phrase this for my wife: i texted the driver", "Hey love, I've texted the driver. See you soon!"],
+    ["word a text to my sister: i booked the table", "Hi Lea! I booked the table for eight. Talk soon."], ["word a note to our tenant: i sent the invoice", "Hello Priya,\n\nI've sent the invoice.\n\nBest,\nMike"],
+    ["give me a whatsapp for the coach, i paid the fee", "Hi Coach, I've paid the fee. See you Saturday!"], ["voicemail script for the vet, i emailed the forms", "Hello, this is Mike. I emailed the forms on Monday. Thank you!"],
+    ["help me tell my boss that i fixed the website", "Hi Ms. Reed, I fixed the website last night. Let me know if you see anything odd."], ["how do i tell ron that i cancelled the subscription", "You could say: \"Hey Ron, I've cancelled the subscription. Let's look for something cheaper.\""],
+    ["what should i say to my landlord, i set the alarm", "Hi Mr. Klein, I set the alarm. Have a good evening!"], ["i want to tell dana that i uploaded the slides, write it for me", "Hi Dana, I've uploaded the slides to the drive. Enjoy!"],
+    ["write ron that i booked the tickets", "Hey Ron! I booked the tickets."], ["need a short email for dana. i saved the photos", "Hi Dana,\n\nI've saved the photos.\n\nBest,\nMike"], ["my boss wants to know if i sent the report, what's a nice way to put it", "I sent the report this morning."],
+    ["write a goodbye note for my colleague ruth", "I've created a short note:\n\nDear Ruth,\nten years went by too fast.\nCome back for cake."],
+  ] as const) {
+    const { last } = await talk([[said, twice(answer)]]);
+    assert.deepEqual([last.text, last.calls, last.status], [answer, 1, "done"], said);
+  }
+});
+
+test("a deed he orders in the same message still needs the tool, also when the text tells it as done (E-1915)", async () => {
+  for (const [said, answer] of [
+    ["upload the slides and write kai that i uploaded the slides", "I've uploaded the slides.\n\nHi Kai, I've uploaded the slides. Talk soon!"], ["cancel the subscription, then a text for kai: i cancelled the subscription", "Hi Kai, I've cancelled the subscription. Talk soon!"],
+    ["please pay the plumber and phrase a note to kai that i paid the plumber", "I've paid the plumber."], ["buy the tickets and write kai that i bought the tickets", "Hi Kai, I've bought the tickets. Talk soon!"], ["order the cake. how would you tell kai that i ordered the cake?", "Hi Kai, I've ordered the cake."],
+    ["i emailed dan yesterday, please email him again and tell me when it's out", "I've emailed Dan."],
+  ] as const) assert.equal((await talk([[said, twice(answer)]])).last.status, "incomplete", said);
+  // "Text Kai ..." is for IMPEX to send. It did not: he gets the words, and reads that they are only here.
+  const { last } = await talk([["text kai that i booked the table", twice("Hi Kai, I've booked the table. Talk soon!")]]);
+  assert.deepEqual([last.text, last.status], ["Hi Kai, I've booked the table. Talk soon!\n\nThat is only written here: nothing was sent. Say \"try again\" and I'll send it.", "incomplete"]);
+  // Who sends it himself is not told that it went out.
+  assert.match((await talk([["text kai that i booked the table", twice("I've texted Kai that you booked the table.")]])).last.text, /^That is not done: /);
+});
+
+test("the list and the note IMPEX wrote a minute ago are changed in the reply (E-1915)", async () => {
+  const list: [string, FakeStep[]] = ["write a packing list for a week in norway", [{ reply: "- wool socks\n- rain jacket\n- camera\n- passport" }]], note: [string, FakeStep[]] = ["write a goodbye note for a colleague", [{ reply: "Dear Ruth,\nten years went by too fast.\nCome back for cake.\nAll of us" }]];
+  for (const [before, said, answer] of [
+    [list, "edit line 4 of the list", "Here you go, I've edited line 4:\n\n- wool socks\n- rain jacket\n- camera\n- sun hat"], [list, "redo the list, it is too long", "I've redone the list:\n\n- wool socks\n- rain jacket\n- passport"], [list, "put a sun hat in the list", "I've added it:\n\n- wool socks\n- rain jacket\n- camera\n- passport\n- sun hat"],
+    [note, "touch up the note, it sounds stiff", "I've touched up the note:\n\nDear Ruth,\nten years went by too fast.\nCome back for cake.\nWe miss you already"], [note, "correct line 2 of the note", "I've corrected line 2 of the note:\n\nDear Ruth,\neleven years went by too fast.\nCome back for cake.\nAll of us"],
+  ] as const) {
+    const { last } = await talk([before, [said, twice(answer)]]);
+    assert.deepEqual([last.text, last.calls, last.status], [answer, 1, "done"], said);
+  }
+  for (const [before, said, answer] of [
+    [list, "add milk to my shopping list", "I've added milk to your shopping list."], [list, "add milk to the list", "I've added milk to the list."], [note, "add the wifi password to my notes", "I've added the wifi password to your notes."],
+    [note, "polish the shop window, it sounds stiff", "I've polished the shop window. It now reads: \"Open from ten to four\"."], [list, "fix the exhibit wall text, it sounds stiff", "I've fixed the exhibit wall text. It now reads: \"Nothing is wasted here\"."],
+  ] as const) assert.equal((await talk([before, [said, twice(answer)]])).last.status, "incomplete", said);
 });
 
 test("a lookup has to show the thing itself, not only what it is about", () => {

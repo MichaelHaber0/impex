@@ -6,6 +6,7 @@ import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { says } from "../shared/typos.ts";
+import { SHORT } from "./word-work.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -54,7 +55,12 @@ const did = (step: { tool: string; input: unknown }): string => {
 const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
 const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
-export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
+/** `facts`: he only asked to know something, so "the first email was sent in 1971" and "the event was cancelled in 1916" are the answer, and nobody's deed here (E-1917). */
+export interface Reads { facts?: boolean }
+/** "The event was cancelled in 1916": older than IMPEX, so nothing it did. */
+const HISTORY = /\b(?:in|since|until|from|around|by|between|and|after|before) (?:the (?:early |late )?)?(?:1\d{3}|20(?:[01]\d|2[0-5]))(?:s\b|\b)|\bcentury\b/i;
+
+export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[], o: Reads = {}): boolean {
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
   const has = (tool: RegExp) => successfulSteps.some((step) => tool.test(did(step)));
   for (const match of answer.matchAll(firstPerson)) {
@@ -65,8 +71,9 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
     }
   }
   if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK)) return true;
-  if (/\bemail (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
-  if (/\bmessage (?:was |has been )?sent\b/i.test(answer) && !has(SENT)) return true;
+  const passive = o.facts ? "" : answer.split(/(?<=[.!?])\s+|\n+/).filter((s) => !HISTORY.test(s)).join("\n");
+  if (/\bemail (?:was |has been )?sent\b/i.test(passive) && !has(actionPatterns[0]!.tool)) return true;
+  if (/\bmessage (?:was |has been )?sent\b/i.test(passive) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
     const recipients = [...answer.matchAll(/\bto\s+<?([\w.+-]+@[\w.-]+\.[a-z]{2,})\b/gi)].map((match) => match[1]!.toLowerCase());
     const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(step.tool));
@@ -96,8 +103,8 @@ const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn
  * no such tool succeeded in this task, nothing was done (audit E-26): a first-person claim is not needed to be wrong.
  */
 const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
   { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
   // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
@@ -124,8 +131,6 @@ const LEAD_IN = "^\\W*(?:(?:please|kindly|hey|hi|impex|ok(?:ay)?|now|so|can you|
 /** The verb and what it makes, up to the first word that starts a description of it: "write a title for a poem" asks for a title. */
 const ASKS_FOR_PIECE = new RegExp(`${LEAD_IN}(?:write|draft|compose|create|make|prepare|put together|come up with|(?:give|tell|show|suggest|recommend|list)(?!.*\\b(?:text|message|note|answer|reply|description)\\b))(?:\\s+(?!(?:for|to|about|that|which|who|with|on|in|of|from|saying|where|when|if|and|or)\\b)[\\w'’-]+){0,5}?\\s+(?<piece>${PIECE})s?\\b`, "i");
 const ASKS_TO_EXPLAIN = new RegExp(`${LEAD_IN}(?:plan|outline|explain|describe|summari[sz]e|compare)\\s(?!.*(?:["“”]|\\bstatus\\b|(?<=\\s)['‘]))`, "i");
-/** "In two words", "a one-line text", "a six word story": he may well get two words. */
-const SHORT = /\b(?:one|two|three|four|five|six|seven|single|few|short|\d{1,2})[- ]+(?:words?|lines?|liner|letters?)\b|\bin (?:a|one) (?:word|line)\b/i;
 
 /**
  * He asked for a piece of writing and the answer only says it is done: he got nothing (E-1493). Only where that is certain, since
@@ -160,9 +165,9 @@ const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|via
 const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
 
 /** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
-function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
+function claimedKinds(sentence: string, o: Reads): Array<(typeof subjects)[number]> {
   const active = ACTIVE_CLAIM.exec(sentence);
-  const passive = active ? undefined : PASSIVE_CLAIM.exec(sentence);
+  const passive = active || o.facts || HISTORY.test(sentence) ? undefined : PASSIVE_CLAIM.exec(sentence);
   const hit = active ?? passive;
   if (!hit) return [];
   const after = sentence.slice(hit.index + hit[0].length);
@@ -197,10 +202,10 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
   return [...new Set(kinds)];
 }
 
-export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
+export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[], o: Reads = {}): boolean {
   for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
-    for (const kind of claimedKinds(sentence)) {
+    for (const kind of claimedKinds(sentence, o)) {
       if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(did(s)) || FILE_WORK.test(s.tool)))) return true;
     }
   }
