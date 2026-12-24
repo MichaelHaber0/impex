@@ -1,0 +1,8 @@
+[Unit]
+Description=Looks for an approved IMPEX release every three minutes (ADR-0409)
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=3min
+RandomizedDelaySec=20
+[Install]
+WantedBy=timers.target
