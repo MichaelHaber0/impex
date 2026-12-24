@@ -263,8 +263,12 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await theUser("click 900 620");
     await sleep(200);
     expect(count("elsewhere") === before + 1, "it was said twice");
+    const taken = count("taken"), idle = count("idle");
     hands.watch(true);
-    await until("they let go", 5000, () => count("idle") > 0);
+    await hands.front(); // so the line before has been read
+    await theUser("move 9 4");
+    await until("their hand is noticed again after the question", 2000, () => count("taken") === taken + 1);
+    await until("they let go", 5000, () => count("idle") === idle + 1);
   }],
   ["what was looked at is compared right before the button or a letter goes down", async () => {
     await arm();
@@ -380,6 +384,12 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     all.asks = await hands.box();
     await hands.click(on(170, 340), "left", 1);
     all.inFrame = (await hands.focus()).control;
+    await hands.keys([["tab"]]).catch(() => {});
+    await hands.click(on(120, 32), "left", 1); // the first field; tabs lead to the list
+    for (let i = 0; i < 6 && (await hands.focus()).control?.type !== "ComboBox"; i++) await hands.keys([["tab"]]);
+    all.closed = (await hands.focus()).control;
+    all.options = await hands.options();
+    all.after = (await hands.focus()).control;
     const zone = await hands.box(on(500, 170), true), far = await hands.box(on(700, 520), true);
     all.zone = zone; all.far = far;
     await hands.click(on(80, 202), "left", 1);
@@ -393,11 +403,41 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     const text = JSON.stringify(all), c = (k: string) => all[k] as Awaited<ReturnType<typeof hands.at>>;
     expect(c("bin").tip === "Delete all photos", `the tip: ${text}`);
     expect(c("q").lines === true && c("inField").lines === true && c("name").lines !== true, `several lines: ${text}`);
-    expect(Boolean(c("more").options?.includes("Delete all photos")) && c("more").value === "More", `the list: ${text}`);
+    expect(JSON.stringify(all.options) === JSON.stringify(["More", "Delete all photos"]) && c("closed").value === "More" && c("after").value === "More" && c("after").type === "ComboBox", `the list: ${text}`);
     expect(c("nowhere").type === "Document" && c("nowhere").fixed === true && c("inFrame").fixed !== true, `where no field is: ${text}`);
     expect((all.asks as { texts: string[] }).texts.some((x) => x.startsWith("Delete these 14 photos?")), `the question: ${text}`);
     expect(zone.texts.some((x) => x.startsWith("Drop here")) && !far.texts.some((x) => x.startsWith("Drop here")), `where to drop: ${text}`);
     expect(all.typed === "moved" && / nr=1234 code=0$/.test(String(all.title).replace(/ - .*$/, "").replace(/ and .*$/, "")), `the password: ${text}`);
+    return text;
+  }],
+  // The browser draws these boxes without a window of their own, and the page's window lies over them: Windows named the page there (E-1822).
+  ["a box of the browser over a page: its buttons are known by their names, and so are the words beside a tick box", async () => {
+    const all: Record<string, unknown> = {};
+    const title = async () => (await hands.front()).title.replace(/ - .*$/, "");
+    const button = async (name: string) => { for (const t = Date.now(); ; await sleep(300)) { const b = (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 }, name)).items.find((i) => i.type === "Button" && i.name === name); if (b) return { x: b.x, y: b.y }; if (Date.now() - t > 8000) throw new Error(`no "${name}": ${JSON.stringify(all)}`); } };
+    const looked = async (at: { x: number; y: number }) => { const t = Date.now(), c = await hands.at(at), ms = Date.now() - t; return { name: c.name, type: c.type, ms, texts: (await hands.box(at)).texts, focus: (await hands.focus()).control?.name }; };
+    if (edge) await arm(); else await openPage();
+    all.words = await looked(on(560, 332));
+    all.blank = await looked(on(700, 420));
+    await hands.click(on(450, 262), "left", 1); // "Ask me": the page asks with confirm()
+    const ok = await button("OK");
+    all.confirm = await looked(ok);
+    await hands.click(await button("Cancel"), "left", 1);
+    await sleep(600);
+    all.answered = await title();
+    await hands.click(on(560, 262), "left", 1); // a link that starts one of Windows' own programs
+    const open = await button("Open");
+    all.program = await looked(open);
+    await hands.click(await button("Cancel"), "left", 1);
+    await sleep(600);
+    all.then = await looked(on(450, 262));
+    const text = JSON.stringify(all), c = (k: string) => all[k] as Awaited<ReturnType<typeof looked>>;
+    expect(c("words").name === "Delete all photos at once" && c("words").type === "CheckBox", `the words beside a tick box: ${text}`);
+    expect(c("blank").type === "Document", `an empty place: ${text}`);
+    expect(c("confirm").name === "OK" && c("confirm").type === "Button" && c("confirm").texts.some((x) => x.includes("Delete this project for good?")), `the page asks: ${text}`);
+    expect(/asked=false/.test(String(all.answered)), `Cancel was pressed: ${text}`);
+    expect(c("program").name.startsWith("Open") && c("program").type === "Button" && c("program").texts.some((x) => /to open/.test(x)), `a page starts a program: ${text}`);
+    expect(c("then").name === "Ask me", `the box is gone: ${text}`);
     return text;
   }],
   ["the browser's saved passwords are noticed, also when they are opened from its settings in the same window", async () => {
@@ -419,9 +459,12 @@ async function openPage(): Promise<void> {
 <button title="Delete all photos" ${stands(20, 120, 44, 44)}>&#128465;</button><select aria-label="More" ${stands(100, 120, 160, 30)}><option>More</option><option>Delete all photos</option></select>
 <input id="nr" maxlength="4" aria-label="Member number" ${stands(20, 190, 120, 24)}><input id="code" type="password" aria-label="Secret code" ${stands(200, 190, 120, 24)}>
 <div ${stands(400, 60, 200, 160)}>Drop here to delete for good</div><h1 ${stands(20, 240, 360, 40)}>Delete these 14 photos? Y / N</h1>
+<button id="ask" ${stands(400, 250, 100, 24)}>Ask me</button><a href="ms-settings:about" ${stands(520, 250, 100, 24)}>Settings</a>
+<label ${stands(400, 320, 240, 24)}><input id="tick" type="checkbox"> Delete all photos at once</label>
 <iframe ${stands(20, 300, 300, 80)} srcdoc="<body contenteditable style='margin:0;height:70px'></body>"></iframe>
 <script>const nr = document.querySelector("#nr"), code = document.querySelector("#code"), say = () => { document.title = "Dive page nr=" + nr.value + " code=" + code.value.length; };
-nr.addEventListener("input", () => { say(); if (nr.value.length === 4) code.focus(); }); code.addEventListener("input", say);</script>`);
+nr.addEventListener("input", () => { say(); if (nr.value.length === 4) code.focus(); }); code.addEventListener("input", say);
+document.querySelector("#ask").addEventListener("click", () => setTimeout(() => { document.title = "Dive page asked=" + confirm("Delete this project for good?"); }));</script>`);
   const program = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"].find((f) => fs.existsSync(f));
   if (!program) throw new Error("Edge is not here");
   edge = spawn(program, [`--user-data-dir=${path.join(folder, "edge")}`, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble", "--window-position=0,0", "--window-size=1000,700", pathToFileURL(file).href], { stdio: "ignore" });
@@ -442,8 +485,8 @@ try {
       failed++;
       console.log(`FAIL  ${name}: ${e instanceof Error ? e.message : String(e)}`);
       if (failed === 1 && did > 0) { fs.mkdirSync("dive-pictures", { recursive: true }); await theUser(`shot ${path.resolve("dive-pictures", "hands-first-failure.png")}`).catch(() => {}); }
-      const why = events.find((x) => x.ev === "gone");
-      if (why) { console.log(JSON.stringify(why)); break; }
+      // The first helper was closed on purpose, so "gone" was said before.
+      if (name !== "it starts" && (await code(hands.front())) === "gone") { console.log(JSON.stringify(events.findLast((x) => x.ev === "gone"))); break; }
       if (name === "it starts") break;
       await sleep(2000);
     }

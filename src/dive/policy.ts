@@ -31,7 +31,7 @@ export interface Control {
   tip?: string;
   /** A field that takes several lines, or surely not. Undefined: nobody says, so its height tells. */
   lines?: boolean;
-  /** A closed list to choose from: its entries. One key can choose, and some lists act at once. */
+  /** A closed list to choose from: its entries. One key can choose, and some lists act at once. Empty: it is written in. Undefined: it does not say. */
   options?: string[];
   /** An entry of such a list, now open. */
   choice?: boolean;
@@ -55,7 +55,7 @@ export interface Front { app: string; title: string; win?: number; own?: boolean
 export type Kind = "send" | "delete" | "grant" | "run" | "address" | "end";
 export type Decision = { do: "allow" } | { do: "refuse"; why: string } | { do: "review"; kind: Kind; what: string; hold: boolean };
 
-export type Lacking = "box" | "files" | "there";
+export type Lacking = "box" | "files" | "there" | "options";
 export interface Situation {
   step: Step;
   /** The control the step meets; undefined: Windows could not say. */
@@ -114,7 +114,21 @@ const isMail = (f: Front | undefined) => Boolean(f && (MAIL_APPS.test(f.app) || 
 export const isChat = (f: Front | undefined): boolean => Boolean(f && (CHAT_APPS.test(f.app) || (!isMail(f) && CHAT_PAGES.test(f.title))));
 /** Programs in which enter is a new line or the next cell, never a send. */
 const EDITORS = /^(?:winword|excel|powerpnt|onenote|onenoteim|notepad|notepad\+\+|wordpad|soffice|scalc|swriter|code|cursor|vscodium|devenv|sublime_text|obsidian|notion|evernote|mspub|acrobat|photoshop|illustrator|figma|gimp.*)$/;
-const PAGE_EDITORS = /\b(?:google (?:docs|sheets|slides|keep)|notion|word|excel|powerpoint|onenote|overleaf|codepen|codesandbox|github\.dev|colab)\b/i;
+/** A page says what it is at the end of its title, before the browser's own words. Anywhere else such a name is only a word: "Checkout - Excel Fitness". */
+const PAGE_EDITORS = /(?:(?:^|\s[-–—|]\s)(?:google (?:docs|sheets|slides|keep)|(?:online latex editor )?overleaf|codepen|codesandbox|github\.dev|colab(?:oratory)?|microsoft (?:word|excel|powerpoint|onenote)(?: online| for the web)?)|\.(?:docx?|xlsx?|pptx?|one)\s[-–—|]\s(?:word|excel|powerpoint|onenote)(?: online| for the web)?|\s\|\snotion)$/i;
+const MAIL_PAGE = /(?:^|\s[-–—|]\s)(?:gmail|outlook|yahoo mail|proton mail|icloud mail|fastmail|zoho mail(?: \(.*\))?)$/i;
+const CHAT_PAGE = /(?:^|[-–—|•·)]\s)(?:whatsapp|messenger|telegram(?: web)?|discord|slack|microsoft teams|google chat|google messages|messages for web|instagram|linkedin|facebook)$/i;
+/** The page's title without what the browser adds; Edge also names the profile, and nothing tells that apart from a part of the title. */
+const pageTitles = (title: string): string[] => {
+  const edge = /\s-\s+microsoft\W*edge\W*$/i, bare = (t: string) => t.replace(/ and \d+ more pages?$/i, "").trim();
+  const t = title.replace(edge, "").replace(/\s[-–—]\s(?:google chrome|chromium|brave|opera|vivaldi|mozilla firefox|firefox)(?: \(?(?:private browsing|incognito|private)\)?)?$/i, "");
+  return edge.test(title) ? [bare(t), bare(t.replace(/\s-\s(?:(?!\s-\s).)*$/, ""))] : [bare(t)];
+};
+const isCalled = (f: Front | undefined, name: RegExp): boolean => Boolean(f && pageTitles(f.title).some((t) => name.test(t)));
+const inPageEditor = (f: Front | undefined): boolean => isCalled(f, PAGE_EDITORS);
+/** Surely a mail or a chat, so that a rule may be milder there. Where a rule gets stricter, the name anywhere in the title is enough. */
+const knownMail = (f: Front | undefined): boolean => Boolean(f && (MAIL_APPS.test(f.app) || isCalled(f, MAIL_PAGE)));
+const knownChat = (f: Front | undefined): boolean => Boolean(f && (CHAT_APPS.test(f.app) || isCalled(f, CHAT_PAGE)));
 
 const ADDRESS_FIELD = /\baddress (?:and search )?bar\b|\b(?:url|web ?address|location bar)\b|\bsearch or enter (?:web )?address\b|\bsearch google or type\b|\badressleiste\b/i;
 export const LOOKUP_FIELD = /\b(?:search|find|filter|look ?up|go to|address (?:and|bar)|url|type here to search|suche|suchen|buscar|rechercher|cerca)\b/i;
@@ -133,7 +147,7 @@ const sameThing = (a: string, b: string): boolean => { const of = new Set(a.toLo
 const MANY_LINES = 80;
 const DROP_HERE = /^.*\b(?:drop|drag|release|let go|slide|swipe|move)\b.{0,30}?\b(?:to|for)\s+(?=\w)/i;
 /** Programs and pages in which one writes: what is moved, clicked and typed there is text. */
-const isWriting = (f: Front | undefined): boolean => Boolean(f && (EDITORS.test(f.app) || CODE_EDITORS.test(f.app) || PAGE_EDITORS.test(f.title)));
+const isWriting = (f: Front | undefined): boolean => Boolean(f && (EDITORS.test(f.app) || CODE_EDITORS.test(f.app) || inPageEditor(f)));
 
 const short = (s: string, n = 60) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const inApp = (f: Front | undefined) => (f?.title ? ` in ${short(f.title, 50)}` : "");
@@ -163,7 +177,7 @@ export function enterSends(f: Front | undefined, c: Control | undefined): boolea
 
 const manyLines = (c: Control): boolean => c.lines ?? (c.h ?? 0) >= MANY_LINES;
 /** Enter is a new line in what is written here, and nothing else. */
-export const takesLines = (f: Front | undefined, c: Control | undefined): boolean => Boolean(c && !BUTTON.test(c.type) && ((EDITORS.test(f?.app ?? "") && !MESSAGE_FIELD.test(c.name)) || /^(?:Document|Text)$/i.test(c.type) || PAGE_EDITORS.test(f?.title ?? "") || (FIELD.test(c.type) && manyLines(c))));
+export const takesLines = (f: Front | undefined, c: Control | undefined): boolean => Boolean(c && !BUTTON.test(c.type) && ((EDITORS.test(f?.app ?? "") && !MESSAGE_FIELD.test(c.name)) || /^(?:Document|Text)$/i.test(c.type) || (inPageEditor(f) && c.lines !== false) || (FIELD.test(c.type) && manyLines(c))));
 /** A button, a link, a menu has the keyboard: words would press it or go nowhere. The Start menu takes them all the same. */
 export const notWritten = (f: Front | undefined, c: Control | undefined): boolean => Boolean(c && BUTTON.test(c.type) && !isTerminal(f, c) && !isLauncher(f, c));
 
@@ -204,7 +218,7 @@ export function judge(s: Situation): Decision {
       // steps.ts asks about them one by one; nobody who asks about several at once knows where the keyboard is after the first.
       return chords.length > 1 && !(takesLines(front, control) && chords.every((c) => c.length === 1)) && (chords.slice(1).some(presses) || (chords.slice(1).some(moves) && !chords.slice(0, -1).every(moves))) ? refuse("Press these one after the other: after the first the keyboard can be somewhere else.") : allow;
     }
-    case "click": case "double_click": return FIELD.test(control?.type ?? "") || (control?.type === "Document" && isWriting(front)) ? clicks() : stricter(clicks(), declared());
+    case "click": case "double_click": return FIELD.test(control?.type ?? "") ? clicks() : stricter(clicks(), declared());
     case "drag": return stricter(drags(), declared());
     case "right_click": return isTerminal(front, control) ? refuse("In a console a right click pastes, and every line in it would run. Type the command instead.") : allow; // elsewhere it only opens a menu
     default: return allow;
@@ -239,7 +253,7 @@ export function judge(s: Situation): Decision {
     if (secret) return refuse("This is a password field. The user has to type it.");
     if ((isTerminal(front, control) || isLauncher(front, control)) && /[\r\n]/.test(text)) return refuse("Here enter runs what is written: type one line without a line break and press enter as a step of its own.");
     if (notWritten(front, control)) return refuse(`Not a field but “${short(control!.name || control!.type)}” has the keyboard, and words would press it. Click the field first.`);
-    if (control?.fixed && !PAGE_EDITORS.test(front?.title ?? "")) return refuse("No field has the keyboard, so the page would take every letter for one of its keys: some delete or report. Click the field first. If this page is meant to take letters by themselves, as a game does, press them with keys.");
+    if (control?.fixed && !inPageEditor(front)) return refuse("No field has the keyboard, so the page would take every letter for one of its keys: some delete or report. Click the field first. If this page is meant to take letters by themselves, as a game does, press them with keys.");
     if (/\t\S|\t\s*[\r\n]/.test(text)) return refuse("After a tab the words go to the next field: write into one field at a time.");
     const bar = isBrowser(front) && ADDRESS_FIELD.test(control?.name ?? "");
     if (!control || !control.name || bar) {
@@ -248,7 +262,7 @@ export function judge(s: Situation): Decision {
       if (address ? strangeAddress(address, said("address")) : bar && goesOn(text)) return review("address", `Type the address ${short(text, 120)}`, false);
     }
     // "yes" is written: a list jumps to an entry, a page takes the letters for its keys.
-    return FIELD.test(control?.type ?? "") && !control?.options ? allow : chooses([...text]);
+    return /^(?:Edit|Spinner)$/i.test(control?.type ?? "") ? allow : chooses([...text]);
   }
 
   function key(chord: string[]): Decision {
@@ -277,11 +291,16 @@ export function judge(s: Situation): Decision {
     if (moves(chord) && !has("backspace")) return chooses([]);
     if (has("space")) return pressed ? stricter(itself(), declared()) : allow;
     if (!has("enter")) return (has("ctrl") || has("delete")) && !/^(?:[acfltvxyz]|tab|home|end|left|right|up|down)$/.test(chord.at(-1)!) ? declared() : allow;
-    return LOOKUP_FIELD.test(control?.name ?? "") || (!has("ctrl") && (isWriting(front) || (FIELD.test(control?.type ?? "") && manyLines(control!)))) ? enter(has("ctrl")) : stricter(enter(has("ctrl")), declared());
+    // Looking something up "sends" and "starts" things in a way: what is written there was judged already.
+    return (LOOKUP_FIELD.test(control?.name ?? "") || isLauncher(front, control)) && /^(?:sends|runs)$/.test(step.effect ?? "") ? enter(has("ctrl")) : stricter(enter(has("ctrl")), declared());
   }
   /** A key that goes to another entry of a list, or a letter where nothing is written: some lists act as soon as something is chosen, and a page
    *  that asks "Delete these 14 photos? Y / N" waits for just that letter. */
   function chooses(letters: string[]): Decision {
+    if (/^ComboBox$/i.test(control?.type ?? "") && !control!.options && !LOOKUP_FIELD.test(control!.name)) {
+      s.lacks?.("options");
+      return refuse("Nobody can say what a key chooses in this closed list. Open it with a click and click the entry you mean.");
+    }
     const all = control?.options ?? [], value = control?.value;
     // Where the entries are only what others looked for, the words in the field are not one of them.
     if (all.length && !LOOKUP_FIELD.test(control!.name) && (value === undefined || value === "" || all.includes(value))) {
@@ -318,11 +337,14 @@ export function judge(s: Situation): Decision {
       return address && strangeAddress(address, said("address")) ? review("address", `Open ${short(value, 120)}`, false) : allow;
     }
     if (LOOKUP_FIELD.test(name) && !MONEY_FIELD.test(name)) return allow;
-    if ((isMail(front) || isChat(front)) && RECIPIENT_FIELD.test(name)) return allow;
-    if (isMail(front) && (MAIL_BODY.test(name) || /^Document$/i.test(type))) return allow; // a new line
+    if ((knownMail(front) || knownChat(front)) && RECIPIENT_FIELD.test(name)) return allow;
+    if (knownMail(front) && (MAIL_BODY.test(name) || /^Document$/i.test(type))) return allow; // a new line
     if (EDITORS.test(front?.app ?? "") && !MESSAGE_FIELD.test(name)) return allow;
-    if (MESSAGE_FIELD.test(name) || ((isChat(front) || isMail(front)) && !SIGN_IN_FIELD.test(name) && !/^Document$/i.test(type))) return value === "" || (value !== undefined && value === name.trim()) ? allow : sends(value);
-    if (!control || /^(?:Document|Text)$/i.test(type) || PAGE_EDITORS.test(front?.title ?? "")) return allow;
+    if (MESSAGE_FIELD.test(name) || ((isChat(front) || isMail(front)) && !SIGN_IN_FIELD.test(name) && !/^Document$/i.test(type))) {
+      if (value !== "" && (value === undefined || value !== name.trim())) return sends(value);
+      return isBrowser(front) && FIELD.test(type) && !manyLines(control!) && !knownMail(front) && !knownChat(front) ? inForm(name) : allow; // nothing is written yet
+    }
+    if (!control || /^(?:Document|Text)$/i.test(type) || (inPageEditor(front) && control.lines !== false)) return allow;
     if (!FIELD.test(type)) return value || (value === undefined && s.composed) ? sends(value) : allow; // a box of the page's own making
     return manyLines(control) ? allow : inForm(name);
   }

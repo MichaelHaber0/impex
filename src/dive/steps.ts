@@ -145,6 +145,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       if (!lacks || !seen.control || got.has(lacks)) return d;
       got.add(lacks);
       if (lacks === "there") { if (seen.to && seen.end) seen.to = { ...seen.to, control: { ...seen.to.control, box: await w.hands.box(seen.end, true) } }; }
+      else if (lacks === "options") { const options = await w.hands.options(); if (options) seen.control = { ...seen.control, options }; }
       else if (lacks === "box") seen.control = { ...seen.control, box: await w.hands.box(seen.at) };
       else seen.control = { ...seen.control, files: seen.front.win === undefined ? [] : await w.hands.files(seen.front.win, seen.control.name) };
     }

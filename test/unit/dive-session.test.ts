@@ -16,7 +16,7 @@ import type { Autonomy } from "../../src/governor.ts";
 import type { z } from "zod";
 
 interface World {
-  front: Front; under: Control; focus?: Control; box?: Box; files?: FileThere[]; did: string[]; before?: (op: string) => void | Promise<void>;
+  front: Front; under: Control; focus?: Control; box?: Box; options?: string[]; files?: FileThere[]; did: string[]; before?: (op: string) => void | Promise<void>;
   /** The helper is asked whether passwords could be seen. */
   asked?: (() => void) | undefined;
   /** A window with passwords that can be seen beside or behind the one in front, and until when it could. */
@@ -37,7 +37,7 @@ function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<type
     if (was?.name !== undefined && (plain(was.name) !== plain(now?.name ?? "") || was.type !== (now?.type ?? ""))) throw new HandsError("Something else is there now.", "changed");
   };
   const hands: Hands = {
-    box: async (_at, close) => { await world.before?.(close ? "box there" : "box"); return world.box ?? { texts: [], buttons: [] }; }, files: async () => world.files ?? [],
+    box: async (_at, close) => { await world.before?.(close ? "box there" : "box"); return world.box ?? { texts: [], buttons: [] }; }, files: async () => world.files ?? [], options: async () => { await world.before?.("options"); return world.options; },
     guard: () => void world.did.push("guard"),
     secret: async (since) => { await sleep(1); world.asked?.(); return world.beside && (world.besideUntil ?? Infinity) >= since ? world.beside : isPasswordWindow(world.front) ? world.front.app : ""; },
     arm: async (a) => { world.did.push(`arm ${a.speed}`); off = false; await o.arm; }, stop: () => { off = true; world.did.push("stop"); }, watch: (on) => void world.did.push(`watch ${on}`),
@@ -660,6 +660,12 @@ test("after a tab an arrow is looked at again: it can choose something in a list
   d.world.before = () => { if (d.world.did.includes("keys tab")) d.world.focus = { name: "More", type: "ComboBox", value: "More", options: ["More", "Delete all photos"] }; };
   assert.match(String((await d.act({ do: "keys", keys: "tab down enter" })).error), /Pressed: tab\. Then down was not: This key could press “Delete all photos” here/);
   assert.deepEqual(presses(d), ["keys tab"]);
+  // A list in a page tells its entries only when it is opened.
+  const closed = start(t, { world: { front: shop, focus: { name: "Paper", type: "ComboBox", value: "Letter" }, options: ["Letter", "A4"] } });
+  await closed.act({ do: "keys", keys: "down" });
+  assert.deepEqual(presses(closed), ["keys down"]);
+  delete closed.world.options;
+  assert.match(String((await closed.act({ do: "keys", keys: "down" })).error), /Nobody can say what a key chooses in this closed list/);
 });
 
 test("a click opens a field a moment later: the words wait for it, and are not written on the button", async (t) => {

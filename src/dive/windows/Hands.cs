@@ -56,6 +56,7 @@ public static class ImpexHands
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -778,12 +779,39 @@ public static class ImpexHands
             else if (says.IndexOf("multiline=false", StringComparison.OrdinalIgnoreCase) >= 0) m["lines"] = false;
             else if (h != 0 && ClassOf(new IntPtr(h)).IndexOf("edit", StringComparison.OrdinalIgnoreCase) >= 0) m["lines"] = (GetWindowLong(new IntPtr(h), -16) & 4) != 0;
         }
-        if (t == ControlType.ComboBox && c.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)) == null)
+        if (t == ControlType.ComboBox)
         {
-            var list = c.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
-            if (list.Count > 0) m["options"] = list.Cast<AutomationElement>().Take(60).Select(delegate(AutomationElement x) { return Cut(Clean(x.Current.Name), 200); }).ToList();
+            // One that is written in only suggests: no key chooses there by itself.
+            object p;
+            var list = c.TryGetCurrentPattern(TextPattern.Pattern, out p) || c.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)) != null ? new List<string>() : Entries(c);
+            if (list != null) m["options"] = list;
         }
         if (t == ControlType.ListItem) foreach (var x in above) if (x != c && (x.Current.ControlType == ControlType.ComboBox || x.Current.ClassName == "ComboLBox")) m["choice"] = true;
+    }
+    /** The entries of a list to choose from; null: it does not say while it is closed. */
+    static List<string> Entries(AutomationElement c)
+    {
+        var list = c.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+        return list.Count == 0 ? null : list.Cast<AutomationElement>().Take(60).Select(delegate(AutomationElement x) { return Cut(Clean(x.Current.Name), 200); }).ToList();
+    }
+    /** A list in a page shows its entries only while it is open, so it is opened and closed again. Nothing is chosen by that. */
+    static List<string> Opened()
+    {
+        var c = AutomationElement.FocusedElement;
+        object p;
+        if (c == null || c.Current.ControlType != ControlType.ComboBox || !c.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) return null;
+        var how = (ExpandCollapsePattern)p;
+        var list = Entries(c);
+        if (list != null || how.Current.ExpandCollapseState == ExpandCollapseState.LeafNode) return list;
+        bool closed = how.Current.ExpandCollapseState == ExpandCollapseState.Collapsed;
+        Check();
+        try
+        {
+            if (closed) how.Expand();
+            for (int i = 0; i < 25 && list == null; i++) { Thread.Sleep(40); list = Entries(c); }
+        }
+        finally { if (closed) { how.Collapse(); for (int i = 0; i < 12 && how.Current.ExpandCollapseState != ExpandCollapseState.Collapsed; i++) Thread.Sleep(40); } }
+        return list;
     }
     /** What stands in a field; null: it does not say. A document says its address or everything in it, so it is not asked. */
     static string Written(AutomationElement c)
@@ -848,7 +876,7 @@ public static class ImpexHands
         return Map("texts", texts, "buttons", buttons, "fields", fields);
     }
     static bool IsButton(AutomationElement x) { ControlType t = x.Cached.ControlType; return t == ControlType.Button || t == ControlType.SplitButton; }
-    static void Put(List<string> list, AutomationElement x, int at) { string n = Cut(Clean(x.Cached.Name), 300); if (n.Length > 1) list.Insert(at, n); }
+    static void Put(List<string> list, AutomationElement x, int at) { string n = Cut(Clean(x.Cached.Name), 300); if (n.Length > 1 && !list.Contains(n)) list.Insert(Math.Min(at, list.Count), n); }
 
     /** The first letter into the Start menu opens its search, which is a window of its own. */
     static readonly Regex StartMenu = new Regex("^(?:startmenuexperiencehost|searchhost|searchapp|searchui|shellexperiencehost|explorer)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -867,6 +895,15 @@ public static class ImpexHands
         var g = new GUITHREADINFO(); g.size = Marshal.SizeOf(typeof(GUITHREADINFO));
         IntPtr to = GetGUIThreadInfo(GetWindowThreadProcessId(window, out pid), ref g) && g.focus != IntPtr.Zero ? g.focus : window;
         return SendMessageTimeout(to, 0, IntPtr.Zero, IntPtr.Zero, 2, 3000, out r) != IntPtr.Zero || !IsWindow(window);
+    }
+    /** The box that this program is about to open: it is already the active one of the program, or the window behind it already takes no more input,
+     *  a moment before Windows calls it the one in front. */
+    static IntPtr Coming(IntPtr window)
+    {
+        uint pid;
+        var g = new GUITHREADINFO(); g.size = Marshal.SizeOf(typeof(GUITHREADINFO));
+        if (!GetGUIThreadInfo(GetWindowThreadProcessId(window, out pid), ref g)) return window;
+        return g.active != IntPtr.Zero && GetAncestor(g.active, 2) != GetAncestor(window, 2) ? g.active : IsWindowEnabled(window) ? window : IntPtr.Zero;
     }
     static readonly Regex digits = new Regex(@"\d+", RegexOptions.CultureInvariant);
     /** What was judged must be what is there when the key or the button goes down. */
@@ -896,9 +933,55 @@ public static class ImpexHands
     }
     static readonly HashSet<string> filler = new HashSet<string> { "the", "button", "link", "icon", "field", "box", "tab", "menu", "item", "entry", "text", "bar", "row", "and", "for", "with" };
 
+    static AutomationElement FromPoint(int x, int y) { return AutomationElement.FromPoint(new System.Windows.Point(x, y)); }
+    /** What a click there meets. In Chromium's windows Windows names the page for two places where something else is pressed: a box of the browser
+     *  itself ("This site is trying to open ...", a page's "OK / Cancel"), over which the page's own window lies, and the words beside a tick box. */
+    static AutomationElement Under(int x, int y, bool words = true)
+    {
+        var hit = FromPoint(x, y);
+        IntPtr root = GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2);
+        if (hit == null || !ClassOf(root).StartsWith("Chrome_WidgetWin", StringComparison.Ordinal)) return hit;
+        var over = OverPage(root, x, y);
+        return over ?? (words && hit.Current.ControlType == ControlType.Document ? TickBeside(x, y, root) : null) ?? hit;
+    }
+    /** The browser's own button at this place. The page is left out, however large it is: only what holds the point is followed. */
+    static AutomationElement OverPage(IntPtr root, int x, int y)
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children };
+        foreach (var p in new[] { AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty }) cache.Add(p);
+        AutomationElement best = null;
+        double size = 0;
+        var left = new Stack<AutomationElement>();
+        left.Push(AutomationElement.FromHandle(root));
+        for (int n = 0; left.Count > 0 && n < 200; n++)
+            foreach (AutomationElement k in left.Pop().GetUpdatedCache(cache).CachedChildren)
+            {
+                var r = k.Cached.BoundingRectangle;
+                if (k.Cached.ControlType == ControlType.Document || k.Cached.IsOffscreen || (!r.IsEmpty && !r.Contains(x, y))) continue;
+                left.Push(k);
+                if (r.IsEmpty || Array.IndexOf(pressable, k.Cached.ControlType) < 0 || (best != null && r.Width * r.Height > size)) continue;
+                best = k;
+                size = r.Width * r.Height;
+            }
+        return best;
+    }
+    /** A click on the words of a tick box ticks it, and for Windows nothing stands there but the page. */
+    static AutomationElement TickBeside(int x, int y, IntPtr root)
+    {
+        foreach (int side in new[] { -1, 1 }) for (int d = 16; d <= 240; d += 16)
+        {
+            if (GetAncestor(WindowFromPoint(new POINT { X = x + side * d, Y = y }), 2) != root) break;
+            var e = FromPoint(x + side * d, y);
+            ControlType t = e == null ? null : e.Current.ControlType;
+            if (t == ControlType.CheckBox || t == ControlType.RadioButton) return e;
+            if (t != ControlType.Document) break;
+        }
+        return null;
+    }
+
     static Dictionary<string, object> At(int x, int y, string near)
     {
-        var here = Within(5000, delegate() { return Read(AutomationElement.FromPoint(new System.Windows.Point(x, y))); }, true);
+        var here = Within(5000, delegate() { return Read(Under(x, y)); }, true);
         var m = here ?? Map("name", "", "type", "", "around", new List<string>(), "pressable", false);
         m["x"] = x; m["y"] = y;
         // The model points a few pixels beside a small thing now and then: look for what it named, close by.
@@ -910,7 +993,7 @@ public static class ImpexHands
                 {
                     int px = x + (int)Math.Round(r * Math.Cos(d * Math.PI / 4)), py = y + (int)Math.Round(r * Math.Sin(d * Math.PI / 4));
                     if (IsOwn(OwnerAt(new POINT { X = px, Y = py }))) continue;
-                    var c = Read(AutomationElement.FromPoint(new System.Windows.Point(px, py)));
+                    var c = Read(Under(px, py, false));
                     if (c == null || !(bool)c["pressable"] || !Alike((string)c["name"], near)) continue;
                     int w = c.ContainsKey("w") ? (int)c["w"] : 0, h = c.ContainsKey("h") ? (int)c["h"] : 0;
                     bool center = w > 0 && w <= 400 && h <= 120;
@@ -1115,11 +1198,17 @@ public static class ImpexHands
             case "at": return At(x, y, Str(m, "near"));
             case "box":
             {
-                Func<Dictionary<string, object>> box = delegate() { return Box(Bool(m, "focus") ? AutomationElement.FocusedElement : AutomationElement.FromPoint(new System.Windows.Point(x, y)), Bool(m, "close") ? new POINT { X = x, Y = y } : (POINT?)null); };
+                Func<Dictionary<string, object>> box = delegate() { return Box(Bool(m, "focus") ? AutomationElement.FocusedElement : Under(x, y), Bool(m, "close") ? new POINT { X = x, Y = y } : (POINT?)null); };
                 var b = Within(5000, box, true);
                 if (b == null) { Thread.Sleep(150); b = Within(5000, box, true); } // something changed while it was read
                 if (b == null) throw new HandsProblem("Windows cannot say what stands around it, so it is not known what this would do. Look again.", "failed");
                 return b;
+            }
+            case "options":
+            {
+                KeysOutside();
+                var list = Within(5000, Opened, true);
+                return list == null ? null : Map("options", list);
             }
             case "files": return Map("files", Files(new IntPtr(Convert.ToInt64(m["win"])), Str(m, "name")));
             case "controls": return List(x, y, Int(m, "w"), Int(m, "h"), Str(m, "find"));
@@ -1128,7 +1217,7 @@ public static class ImpexHands
             {
                 bool right = Str(m, "button") == "right";
                 Glide(x, y);
-                StillThere(m, delegate() { return AutomationElement.FromPoint(new System.Windows.Point(x, y)); }, WindowFromPoint(new POINT { X = x, Y = y }));
+                StillThere(m, delegate() { return Under(x, y); }, WindowFromPoint(new POINT { X = x, Y = y }));
                 for (int i = 0; i < Math.Max(1, Math.Min(3, Int(m, "count"))); i++)
                 {
                     Allowed(x, y);
@@ -1143,7 +1232,7 @@ public static class ImpexHands
             {
                 int tx = Int(m, "to_x"), ty = Int(m, "to_y");
                 Glide(x, y);
-                StillThere(m, delegate() { return AutomationElement.FromPoint(new System.Windows.Point(x, y)); }, WindowFromPoint(new POINT { X = x, Y = y }));
+                StillThere(m, delegate() { return Under(x, y); }, WindowFromPoint(new POINT { X = x, Y = y }));
                 Allowed(x, y);
                 Send(Mouse(L_DOWN, 0, 0, 0));
                 try { Pause(120); int was = speed; try { if (speed == 2) speed = 1; Glide(tx, ty); } finally { speed = was; } Pause(100); }
@@ -1174,6 +1263,7 @@ public static class ImpexHands
                     if (!Follows(start)) throw new HandsProblem("The program does not answer after " + done + " characters, so the rest was not written.", done == 0 ? "failed" : "moved");
                     // A box that pops up in the middle would take the rest of the words for its buttons.
                     IntPtr f = GetForegroundWindow();
+                    if (f == start) f = Coming(start);
                     for (int i = 0; i < 15 && f == IntPtr.Zero; i++) { Thread.Sleep(10); f = GetForegroundWindow(); }
                     if (f != start && !(StartMenu.IsMatch(NameOf(PidOf(start))) && StartMenu.IsMatch(NameOf(PidOf(f)))))
                         throw new HandsProblem((IsOwn(PidOf(f)) ? "The user turned to IMPEX's own box" : "Another window came in front (" + Cut(TitleOf(f), 80) + ")") + " after " + done + " characters, so the rest was not written.", done == 0 ? "changed" : "moved");

@@ -109,6 +109,7 @@ test("what a sign, a list and a field say of themselves is passed on; a box nobo
   const { hands, asked } = start((m) => m.op === "box" ? { ok: true, ...(texts ? { texts, buttons: [] } : {}) } : { ok: true, x: 1, y: 2, name: "›", type: "Button", tip: "Delete all photos", lines: false, options: ["A4"], choice: true });
   const at = await hands.at({ x: 1, y: 2 });
   assert.deepEqual([at.tip, at.lines, at.options, at.choice], ["Delete all photos", false, ["A4"], true]);
+  assert.deepEqual(await hands.options(), ["A4"]);
   await hands.box({ x: 1, y: 2 }, true);
   assert.equal(asked.at(-1)!.close, true);
   texts = undefined;

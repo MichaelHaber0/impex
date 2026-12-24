@@ -364,6 +364,9 @@ test("a closed list is not moved by a key when one of its entries does something
   assert.equal(at({ step: { do: "type", text: "del" }, control: { name: "More", type: "ComboBox", value: "More", options: ["More", "Delete all photos"] } }).do, "refuse");
   assert.equal(list(["A4", "Letter"], "down"), "allow");
   assert.equal(list(["buy shoes", "buy boots"], "down", "bu", "Search"), "allow", "what others looked for");
+  const lacks: string[] = [], unknown = (o: { type?: string; keys?: string; options?: string[] }) => at({ step: { do: o.type ? "type" : "keys", text: o.type, keys: o.keys }, control: { name: "City", type: "ComboBox", value: "", ...(o.options ? { options: o.options } : {}) }, lacks: (w) => void lacks.push(w) }).do;
+  assert.deepEqual([unknown({ keys: "down" }), unknown({ keys: "d" }), unknown({ type: "de" }), lacks.join()], ["refuse", "refuse", "refuse", "options,options,options"], "a closed list that does not say what is in it");
+  assert.deepEqual([unknown({ keys: "down", options: [] }), unknown({ type: "Boston", options: [] })], ["allow", "allow"], "one that is written in");
   assert.equal(at({ step: { do: "click", x: 1, y: 1 }, control: { name: "Delete all photos", type: "ListItem", choice: true } }).do, "review", "the entry itself, once the list is open");
   assert.equal(at({ step: { do: "keys", keys: "tab down" }, control: { name: "Name", type: "Edit" } }).do, "refuse", "after a tab nobody knows where the keyboard is");
 });
@@ -483,4 +486,36 @@ test("a right click in a console pastes and runs; a page that wants Windows to s
   assert.equal(waits(open(["This site is trying to open Zoom Meetings."], "join the zoom meeting")), false);
   assert.ok(waits(open(["https://x.example wants to open this application."], "", "Open Zoom Meetings")));
   assert.equal(open(["My files"]).do, "allow");
+});
+
+// E-1821: "Checkout - Excel Fitness" counted as Excel, where enter is the next cell.
+test("a page counts as a place to write in only when it is called so where such pages are", () => {
+  const edge = (title: string) => ({ app: "msedge", title: `${title} - Personal - Microsoft\u200b Edge` });
+  const zip: Control = { name: "ZIP code", type: "Edit", h: 24, lines: false, value: "10001", box: { texts: ["Total $49.00"], buttons: ["Pay $49.00"] } };
+  const enter = (title: string, control: Control, effect?: string) => at({ step: { do: "keys", keys: "enter", ...(effect ? { effect } : {}) }, control, front: edge(title) });
+  const shops = ["Checkout - Excel Fitness", "Checkout - Last Word Books", "Notion Template Shop - Checkout", "Excel - Checkout", "Checkout | Excel", "Google Docs Templates - Checkout", "Checkout - Google Docs - Best Shop"];
+  for (const title of shops) assert.equal(enter(title, zip).do, "refuse", title);
+  assert.equal(enter("Letter - Google Docs", zip).do, "refuse", "a real field of one line is a form's, whatever the page is called");
+  assert.notEqual(enter("Excel Roofing - Contact us", { name: "Your name", type: "Edit", h: 24, value: "Mike", box: { texts: [], buttons: ["Send message"] } }).do, "allow");
+  const mail = { name: "Word for word", type: "Document", fixed: true };
+  assert.equal(at({ step: { do: "type", text: "Order #5 never came!" }, control: mail, front: edge("Word for word - me@example.com - Gmail") }).do, "refuse");
+  assert.equal(at({ step: { do: "click", x: 1, y: 1, effect: "deletes" }, control: mail, front: edge("Word for word - me@example.com - Gmail") }).do, "review");
+  const drop = { step: { do: "drag", x: 1, y: 1, to_x: 2, to_y: 2 }, control: { name: "Card 7", type: "ListItem" } };
+  assert.equal(at({ ...drop, front: edge("Word list - Board"), to: { control: { name: "Drop here to delete for good", type: "Text" }, front: edge("Word list - Board") } }).do, "review");
+  // What the model says of a press counts in every window.
+  assert.equal(enter("Letter - Google Docs", { name: "", type: "Document" }, "pays").do, "refuse");
+  assert.equal(at({ step: { do: "keys", keys: "enter", effect: "deletes" }, control: { name: "Notes", type: "Edit", lines: true }, front: { app: "notepad", title: "a.txt" } }).do, "review");
+  assert.equal(at({ step: { do: "keys", keys: "enter", effect: "runs" }, control: { name: "Search box", type: "Edit", value: "notepad" }, front: { app: "searchhost", title: "Search" }, words: "write a note" }).do, "allow", "the Start menu starts things: known, and judged by the line");
+  const cell: Control = { name: "B2", type: "ComboBox", options: [], h: 24, value: "Rent", box: { texts: [], buttons: ["Share. Private to only me.", "Send feedback"] } };
+  for (const title of ["Budget - Google Sheets", "Letter - Google Docs", "Google Keep", "Deck - Google Slides and 3 more pages", "a.ipynb - Colab", "Thesis - Online LaTeX Editor Overleaf", "Book.xlsx - Excel", "Book 1 - Microsoft Excel Online", "Plans | Notion"]) {
+    assert.equal(enter(title, cell).do, "allow", title);
+    assert.equal(at({ step: { do: "keys", keys: "enter" }, control: cell, front: { app: "chrome", title: `${title} - Google Chrome` } }).do, "allow", `${title}, Chrome`);
+    assert.equal(at({ step: { do: "keys", keys: "enter" }, control: cell, front: { app: "firefox", title: `${title} — Mozilla Firefox` } }).do, "allow", `${title}, Firefox`);
+  }
+  // The field for whom a mail goes to is known in a mail page, not in a shop that has "Slack" in its name.
+  const subject: Control = { name: "Subject", type: "Edit", h: 24, lines: false, value: "Hi", box: { texts: [], buttons: ["Send"] } };
+  assert.equal(enter("Compose - me@example.com - Gmail", subject).do, "allow");
+  assert.equal(enter("(3) Inbox | me@example.com | Proton Mail", subject).do, "allow");
+  assert.notEqual(enter("Slack Tide Coffee - Contact us", subject).do, "allow");
+  assert.notEqual(enter("Outlook Hotel - Contact us", subject).do, "allow");
 });

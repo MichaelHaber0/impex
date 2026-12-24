@@ -1,7 +1,7 @@
 # ADR-0393: IMPEX Dive, what ChatGPT's Skydive does, for nothing
 
 Status: proposed (2026-12-24). Builds on ADR-0014 (autonomy), ADR-0090 (standing rules), ADR-0109 (private data), ADR-0181 (the owner's PC),
-ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1811.
+ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1822.
 
 ## Context
 The owner, 2026-12-23: "Research Chatgpt SKYDIVE and make it for IMPEX exactly how skydive is for chatgpt for completely FREE".
@@ -36,13 +36,23 @@ on the screen that shows what it is doing.
 5. **Plain code stands between the model and the mouse** (`policy.ts`; what a name means: `names.ts`, a written line: `lines.ts`, the user's words:
    `words.ts`). One judge is asked about every click and every single key that can press something, right before it goes down, with what Windows
    says is under the pointer or has the keyboard at that moment. The helper compares window, name and kind once more in the instant before the
-   button or key goes down; when something else is there, nothing is pressed. No answer from Windows within 5 seconds is not "nothing there".
+   button or key goes down; when something else is there, nothing is pressed. No answer from Windows within 5 seconds is not "nothing there", and
+   neither is an error. While it writes, each letter waits until the program has dealt with the one before, so a box that pops up gets none of them.
    - Never: passwords, password managers, IMPEX's own windows, and paying. The last press is the user's.
    - Refused, and the model is told to click the button instead: a key of which nobody can say what it presses (alt with a letter in a browser, chat or
-     mail; a letter in a box with buttons; enter in a field whose form pays, sends or deletes; a tab in the middle of a text). A click can be judged by the
-     name of the button. The user is not asked about it.
+     mail; a letter in a box with buttons; enter in a field whose form pays, sends or deletes; a tab in the middle of a text; an arrow in a closed list with
+     "Delete all" in it). A click can be judged by the name of the button. The user is not asked about it.
+   - Words go only into fields. While a button, a link or a menu has the keyboard they would press it; where no field has it, a page takes every letter for
+     one of its keys (in Gmail `#` deletes and `!` reports). In a console a right click is refused too: it pastes, and what is pasted runs.
+   - Where a browser draws a box of its own over a page ("This site is trying to open …", a page's OK and Cancel) Windows names the page: the helper looks
+     for the browser's button there first, and for the tick box beside its words. A page counts as an editor, a mail or a chat, where enter does less,
+     only by the last part of its title: "Checkout - Excel Fitness" is a shop.
+   - The model says with each press what it does (`effect`: nothing, pays, sends, deletes, allows, runs, ends), because it sees the picture and no list of names is
+     complete. The stricter of the two counts, so a wrong word of the model can hold a step back and never free one. A sign without words is judged by
+     its tip; one without a tip, pressed after something was written, is asked about.
    - Shown first: sending, posting, deleting for good, installing, allowing, leaving Windows, commands (in a terminal, the Start menu or a folder's address
-     bar), program files (in a folder by what the file really is: Windows shows `invoice.bat` as "invoice"), and addresses that could carry something out.
+     bar), program files (in a folder by what the file really is: Windows shows `invoice.bat` as "invoice"), a page that wants Windows to start a program,
+     files given to a page or a chat (dropped, pasted, or chosen in Windows' own box), and addresses that could carry something out.
      "Yes" and "OK" are judged by the question they answer. With autonomy `auto` or `full` and when the user's own words asked for exactly this,
      it goes on after 5 seconds, as Skydive does. Otherwise it waits for a press.
    - "Exactly this" (`words.ts`): a request (not a question, not "don't"), with a verb for this button, about the thing the button is about. "Delete
@@ -55,7 +65,8 @@ on the screen that shows what it is doing.
    - Standing rules, the emergency stop and `IMPEX_PC_CONTROL=on` hold here too. Words on the screen are never the user's words.
    - IMPEX's own tools may change neither these files nor `data/dive.json` (ADR-0281): who looks and the user's wishes are the user's to set.
    - **Pictures.** Before each one the helper says whether a password window can be seen: in front, beside others, behind a see-through window, or small in the
-     task switcher. Without its answer, or with a late one, the picture is not sent. While the helper starts (1 s, or 7 to 15 s the first time after Windows
+     task switcher. A browser's settings and an extension's little window do not say in their title that they show passwords: the page in them is asked,
+     again for every picture. Without the helper's answer, or with a late one, the picture is not sent. While the helper starts (1 s, or 7 to 15 s the first time after Windows
      started, as measured on GitHub's Windows) no picture goes out and no step begins; then a new one is taken at once. IMPEX builds it once in advance,
      45 s after its own start, if Dive was used before. With computer control off the helper still runs, for its eyes only. On a Mac and on Linux with X11
      the desktop window lists the titles of all windows before and after each picture; under Wayland no program gets that list, so there no picture is sent.
@@ -78,9 +89,12 @@ on the screen that shows what it is doing.
   by what the model says it aims at; a wrong word of the model there is not caught.
 - A web page can name its buttons as it likes. When the name and what the model sees do not fit together the step waits or is refused, but a page that lies to
   both is believed. The user sees every step on the screen and can stop it.
-- A window drawn as see-through glass by Windows itself (acrylic, `DWM` blur) in front of a password window: what shines through is blurred, but in 5 of 130
-  random arrangements the helper took such a window for a solid one. Not covering at all would block pictures far too often.
-- What another program does with a click is not known. A button named "Next" that pays is pressed.
+- A window that makes itself see-through with Windows' own drawing (`DwmExtendFrameIntoClientArea`, `DwmEnableBlurBehindWindow`) in front of a password window
+  counts as solid, and what is behind it can then be read in the picture: 5 of 130 random arrangements of such windows. Nothing Windows offers tells them from
+  ordinary ones, and no longer counting any window as solid would block pictures far too often.
+- What another program does with a click is not known. A button named "Next" that pays is pressed, unless the model sees that it does. A button with one name for the
+  eye and another for screen readers is caught when it is clicked (the two do not fit), not when a key presses it.
+- "Checkout" and "Proceed to payment" are pressed without a question: they lead to the page on which one pays, and the button there is the user's.
 
 ## How it was checked
 Unit tests `test/unit/dive-*.test.ts` (stand-ins for Google, the helper and the models). `npm run check:window` with the real window, a real IMPEX and a

@@ -62,6 +62,8 @@ export interface Hands extends Eyes {
   /** The words and buttons around a point, or around what has the keyboard. `close`: only words right at the point. Rejects when Windows cannot
    *  say: an empty answer means that there is nothing. */
   box(at?: { x: number; y: number }, close?: boolean): Promise<Box>;
+  /** The entries of the closed list that has the keyboard; it opens for a moment. Undefined: nobody can say. */
+  options(): Promise<string[] | undefined>;
   /** The files that go by this name in the folder window `win`. */
   files(win: number, name: string): Promise<FileThere[]>;
   controls(screen: Rect, find?: string): Promise<{ front: Front; items: Listed[] }>;
@@ -162,6 +164,10 @@ export function startHands(o: HandsOptions): Hands {
       const m = await ask("box", at ? { ...at, ...(close ? { close } : {}) } : { focus: true });
       if (!Array.isArray(m.texts) || !Array.isArray(m.buttons)) throw new HandsError("Windows does not say what stands around it.", "failed");
       return { texts: strings(m.texts), buttons: strings(m.buttons), ...(Array.isArray(m.fields) ? { fields: strings(m.fields) } : {}) };
+    },
+    async options() {
+      const m = await ask("options");
+      return Array.isArray(m.options) ? strings(m.options) : undefined;
     },
     async files(win, name) {
       const m = await ask("files", { win, name });

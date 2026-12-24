@@ -9,6 +9,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { z } from "zod";
 import { createChatHub } from "../../../src/chat/hub.ts";
 import { runGoalRound } from "../../../src/goals/worker.ts";
@@ -514,7 +516,10 @@ const idle: NativeCase = {
       try {
         await ask(r.app, "warm up"); // lazy initialisation happens on the first request, not while idle
         await sleep(300);
-        global.gc?.();
+        // E-1203: about 8 s after a busy time V8 cleans up once by itself and gives the memory back, some 250 ms of work that fell into these four
+        // seconds now and then. A full clean-up now puts that off for another 8 s.
+        v8.setFlagsFromString("--expose-gc");
+        (vm.runInNewContext("gc") as () => void)();
         const c0 = process.cpuUsage(), m0 = process.memoryUsage().rss, t0 = performance.now();
         // Kept for a failure only (E-1203): work spread over the slices is polling, one busy slice is a burst.
         const slices: number[] = [];
