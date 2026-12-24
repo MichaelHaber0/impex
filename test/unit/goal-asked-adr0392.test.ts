@@ -97,7 +97,7 @@ test("E-1954: what the checklist leaves out is part of the final check, in the r
     write("index.md", "[hello](hello.md) [bye](bye.md)"), done,
     look(), look(), look(), { reply: "HOLDS: 1. Write index.md - it links both\nAUDIT: 0 failed of 1" },
   ], 2);
-  assert.match(r.checks[0]!, /\n1\. hello\.md has a greeting\n2\. bye\.md has a farewell\n3\. Write index\.md that links both files \[request\]\n/);
+  assert.match(r.checks[0]!, /The ticked items, and what of the request none of them covers:\n1\. hello\.md has a greeting\n2\. bye\.md has a farewell\n3\. Write index\.md that links both files \[request\]\n/);
   assert.match(r.checks[0]!, /marked \[request\] stand in no checklist/);
   assert.match(r.checks[1]!, /, or in the request itself, in its own words/, "the second look is told where the claim comes from");
   assert.match(r.checks[2]!, /1\. Write index\.md that links both files \[request\] \(an earlier audit said/, "the next check has only that left");
