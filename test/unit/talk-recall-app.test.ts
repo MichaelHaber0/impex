@@ -65,6 +65,43 @@ test("work that runs on its own is not given earlier talk; carrying on a task is
   } finally { r.close(); }
 });
 
+test("E-1684: an inline reply to an older message gets the talk about that message, not about the last one", async () => {
+  const r = world(undefined, { out: [...both("dinner at Umi was 84 dollars, worth it", "Glad you liked it!"), ...both("the roofer from Stonebridge wants 12400 for the whole roof", "Noted.")] });
+  try {
+    const here = [...both("find me a good sushi place", "Umi on 5th Street: 4.6 stars."), ...both("when can Stonebridge start with the roof", "They told you the 18th.")];
+    for (const [quoted, want, not] of [[undefined, /12400/, /84 dollars/], [[{ said: "Umi on 5th Street: 4.6 stars." }], /84 dollars/, /12400/]] as const) {
+      const s = r.app.orchestrator.createSession();
+      s.messages.push(...here);
+      await r.app.orchestrator.handle(s, "how much was that", quoted ? { quoted: [...quoted] } : {});
+      assert.match(r.model.lastSystem, want);
+      assert.doesNotMatch(r.model.lastSystem, not);
+    }
+  } finally { r.close(); }
+});
+
+test("\"no, that's not it\" gets the earlier talk of the question before it", async () => {
+  const r = world(undefined, { shop: both("our new supplier for the knives is Kirschner Steel", "Got it.") });
+  try {
+    const s = r.app.orchestrator.createSession();
+    s.messages.push(...both("who delivers the knives for the shop", "That is Bladeworks."), ...both("what is 18% of 2,450", "441."), ...both("and who delivers the knives", "Bladeworks."));
+    await r.app.orchestrator.handle(s, "no, that's not it");
+    assert.match(r.model.lastSystem, /Kirschner Steel/);
+  } finally { r.close(); }
+});
+
+test("E-1683: a request answered beside another one is not told again what its own messages say", async () => {
+  const r = world(undefined, { trip: FLIGHT.trip });
+  try {
+    const main = r.app.orchestrator.createSession(), beside = r.app.orchestrator.createSession();
+    main.messages.push(...both("my locker number at the gym is 88", "Okay.").map((m) => ({ ...m, at: new Date().toISOString() })));
+    r.app.sessions.save(main);
+    beside.messages.push(...main.messages.map((m) => ({ ...m })));
+    await r.app.orchestrator.handle(beside, "whats my locker number, and when do i fly to denver", { talk: main.id });
+    assert.doesNotMatch(r.model.lastSystem, /locker/);
+    assert.match(r.model.lastSystem, /7:40 with United/);
+  } finally { r.close(); }
+});
+
 test("recall searches what was said as well as the notes; an exchange with outside words comes as outside text", async () => {
   const r = world(({ n, results }) => (n % 2 === 0 ? call("recall", { query: n < 2 ? "sushi place" : "locker number" }) : say(`I looked: ${results[0]?.text.slice(0, 20)}`)), {
     food: both("find me a good sushi place near the office", "Umi on 5th Street: 4.6 stars.", { untrusted: true }),

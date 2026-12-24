@@ -21,7 +21,7 @@ import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
-import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
+import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Asked, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail, type Contact } from "./memory/contacts.ts";
@@ -839,16 +839,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const sessionHoldsPrivate = (id?: string): boolean => {
     try { return Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
   };
-  /** Private talk may be quoted here: the chat already goes only to providers that keep it private, or he switched that rule off. */
-  const privateHere = (id?: string): boolean => settings.get().privateRouting === "off" || sessionHoldsPrivate(id);
   const talk = createTalk({ dir: path.join(config.dataDir, "sessions"), forgotten: path.join(config.dataDir, "forgotten-talk.json"), now, zone: () => localZone(), warn: (detail) => logger.warn("forgotten_talk", { detail }) });
   talk.warm();
-  /** His other chats of the last hours, and the earlier talk that belongs to what he just wrote (`said`: absent for work that runs on its own). */
-  const earlierTalk = (chat: string | undefined, request: string, said: string | undefined, small = false): string[] => {
+  /** His other chats of the last hours, and the earlier talk that belongs to what he just wrote (`asked`: absent for work that runs on its own). */
+  const earlierTalk = (chat: string | undefined, request: string, asked: Asked | undefined, small = false): string[] => {
     const blocks: string[] = [];
     try {
-      if (!small) blocks.push(recentElsewhere(sessions, chat, now(), request));
-      if (said !== undefined) blocks.push(talk.block(said, { ...(chat ? { chat } : {}), small, private: privateHere(chat), shown: blocks[0] ?? "" }));
+      if (!small) blocks.push(recentElsewhere(sessions, asked?.talk ?? chat, now(), request, asked?.messages));
+      // Private talk is quoted only where the conversation goes to providers that keep it private, or when he switched that rule off.
+      const open = settings.get().privateRouting === "off" || asked?.messages.some((m) => m.privateData === true) === true;
+      if (asked) blocks.push(talk.block(asked.said, { messages: asked.messages, ...(asked.pointsAt ? { pointsAt: asked.pointsAt } : {}), small, private: open, shown: blocks[0] ?? "" }));
     } catch (e) {
       logger.warn("earlier_talk_failed", { detail: e instanceof Error ? e.name : "unknown" }); // context is a bonus: never fail a request over it
     }
@@ -1537,9 +1537,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId, said) => [clockLine(now()), ...earlierTalk(sessionId, objective, said), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId, asked) => [clockLine(now()), ...earlierTalk(sessionId, objective, asked), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
-    compactMemoryBlock: (objective, sessionId, said) => [clockLine(now()), ...earlierTalk(sessionId, objective, said, true), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
+    compactMemoryBlock: (objective, sessionId, asked) => [clockLine(now()), ...earlierTalk(sessionId, objective, asked, true), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {

@@ -3,6 +3,7 @@
 // account's own key, so the same word of two people has two different marks. A message is opened only when its marks fit what
 // is asked for, and only out of its own account. Rows and marks go with their message by triggers in the database, so also
 // when an older version of IMPEX deletes it; what such a version stored without them is caught up with bit by bit.
+// Of an inline reply the number of the message it answers is kept (`talk_replies`): it is about that one, not about the last.
 // What a message means (shared/meaning.ts) is never written down: that is worked out in memory and goes when anything is deleted.
 import { createHmac } from "node:crypto";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
@@ -20,6 +21,9 @@ CREATE INDEX IF NOT EXISTS talk_account ON talk(account, at, exchange);
 CREATE VIRTUAL TABLE IF NOT EXISTS talk_terms USING fts5(terms, content = '', contentless_delete = 1, detail = none, tokenize = 'ascii');
 CREATE TRIGGER IF NOT EXISTS talk_gone AFTER DELETE ON talk BEGIN DELETE FROM talk_terms WHERE rowid = old.message; END;
 CREATE TRIGGER IF NOT EXISTS messages_talk_gone AFTER DELETE ON messages BEGIN DELETE FROM talk WHERE message = old.id; END;
+CREATE TABLE IF NOT EXISTS talk_replies (message INTEGER PRIMARY KEY, about INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS talk_replies_about ON talk_replies(about);
+CREATE TRIGGER IF NOT EXISTS messages_replies_gone AFTER DELETE ON messages BEGIN DELETE FROM talk_replies WHERE message = old.id OR about = old.id; END;
 `;
 
 export interface StoredTalk extends Talk { conversation: string }
@@ -63,13 +67,16 @@ export class KeptMeanings {
   drop(account: string) { this.accounts.delete(account); }
 }
 
-/** What a message was said in reply to, out of the few before it. Each of those is opened only when what comes after it leans on it. */
-function leadFrom(said: string, before: readonly StoredMessage[]): Talk["lead"] {
+/**
+ * What a message was said in reply to, out of the few before it. Each of those is opened only when what comes after it leans on
+ * it. `reply`: it answers the last of them as an inline reply.
+ */
+function leadFrom(said: string, before: readonly StoredMessage[], reply = false): Talk["lead"] {
   const last = before.at(-1);
   if (!said || !last) return undefined;
   const mine = last.role === "assistant", both = mine && before.at(-2)?.role === "user", first = both ? before.at(-2)! : last;
   const theirs = () => (first.role === "user" ? words(first.text) : "");
-  return leadOf(said, { get said() { return theirs(); }, answer: mine ? last.text : undefined, get lead() { return leadFrom(theirs(), before.slice(0, both ? -2 : -1)); } });
+  return leadOf(said, { get said() { return theirs(); }, answer: mine ? last.text : undefined, get lead() { return leadFrom(theirs(), before.slice(0, both ? -2 : -1)); } }, reply);
 }
 
 export class TalkIndex implements Index<StoredTalk> {
@@ -108,22 +115,30 @@ export class TalkIndex implements Index<StoredTalk> {
     return where === "before" ? rows.reverse() : rows;
   }
 
-  /** Takes a message in. Inside the transaction that stores it. */
-  add(m: StoredMessage, conversation: string) {
+  /** What a message of theirs was said in reply to; `before`: the messages before it, where they are at hand. */
+  private leadOf(id: number, said: string, conversation: string, before?: readonly StoredMessage[]): Talk["lead"] {
+    const about = this.sql("SELECT about FROM talk_replies WHERE message = ?").get(id)?.about;
+    return about === undefined ? leadFrom(said, before ?? this.around(conversation, id, "before", BACK)) : leadFrom(said, this.around(conversation, Number(about) + 1, "before", BACK), true);
+  }
+
+  /** Takes a message in. Inside the transaction that stores it. `about`: IMPEX's message it answers as an inline reply. */
+  add(m: StoredMessage, conversation: string, about?: number) {
+    if (about !== undefined) this.sql("INSERT INTO talk_replies (message, about) VALUES (?, ?)").run(m.id, about);
     const before = m.role === "assistant" ? this.around(conversation, m.id, "before", 1)[0] : undefined;
     // An answer belongs to the message right before it. Anything else IMPEX wrote, a reminder or a result, stands for itself.
     const exchange = before?.role === "user" ? before.id : m.id;
     this.sql("INSERT INTO talk (message, account, exchange, at) VALUES (?, ?, ?, ?)").run(m.id, this.account, exchange, m.at);
     if (NOTHING.has(m.text) || before && NOTHING.has(before.text)) return;
-    const said = words(m.text), lead = m.role === "user" ? leadFrom(said, this.around(conversation, m.id, "before", BACK)) : undefined;
+    const said = words(m.text), lead = m.role === "user" ? this.leadOf(m.id, said, conversation) : undefined;
     const marks = keysOf(m.role === "user" ? { said, ...(lead ? { lead } : {}) } : { said: "", answer: m.text }).slice(0, MARKS).map((k) => this.mark(k));
     if (marks.length) this.sql("INSERT INTO talk_terms (rowid, terms) VALUES (?, ?)").run(m.id, marks.join(" "));
   }
 
   /** Takes out the messages after some that are about to be deleted, since they may have been about them. `catchUp` reads them anew. */
   loosen(ids: readonly number[]) {
-    for (const id of ids) this.sql(`DELETE FROM talk WHERE message IN (SELECT m.id FROM messages m JOIN messages g ON g.id = ?1 AND g.account = ?2
-      WHERE m.account = ?2 AND m.conversation = g.conversation AND m.id > ?1 ORDER BY m.id LIMIT ${BACK})`).run(id, this.account);
+    for (const id of ids) this.sql(`WITH near AS (SELECT m.id FROM messages m JOIN messages g ON g.id = ?1 AND g.account = ?2
+      WHERE m.account = ?2 AND m.conversation = g.conversation AND m.id >= ?1 ORDER BY m.id LIMIT ${BACK + 1})
+      DELETE FROM talk WHERE account = ?2 AND message <> ?1 AND message IN (SELECT id FROM near UNION SELECT message FROM talk_replies WHERE about IN (SELECT id FROM near))`).run(id, this.account);
   }
 
   /** Messages not in it: stored before it existed, by an older version since, or loosened. Some at a time, the newest first. */
@@ -199,7 +214,7 @@ export class TalkIndex implements Index<StoredTalk> {
       known.to = Math.max(known.to, m.id);
       if (m.role === "assistant" && before.at(-1)?.role === "user") continue;
       try {
-        const said = m.role === "user" ? words(m.text) : "", lead = leadFrom(said, before), talk = { said, ...(m.role === "user" ? {} : { answer: m.text }), ...(lead ? { lead } : {}) };
+        const said = m.role === "user" ? words(m.text) : "", lead = said ? this.leadOf(m.id, said, conversation, before) : undefined, talk = { said, ...(m.role === "user" ? {} : { answer: m.text }), ...(lead ? { lead } : {}) };
         known.meanings.put(m.id, aboutOf(talk));
         if (tells(talk)) known.told.add(m.id);
         known.at.set(m.id, m.at);
@@ -219,7 +234,7 @@ export class TalkIndex implements Index<StoredTalk> {
       const m = this.open(r), conversation = String(r.conversation), base = { id: String(id), at: m.at, conversation };
       if (NOTHING.has(m.text)) return undefined;
       if (m.role === "assistant") return { ...base, said: "", answer: m.text };
-      const said = words(m.text), next = this.around(conversation, id, "after", 1)[0], lead = leadFrom(said, this.around(conversation, id, "before", BACK));
+      const said = words(m.text), next = this.around(conversation, id, "after", 1)[0], lead = this.leadOf(id, said, conversation);
       return { ...base, said, ...(next?.role === "assistant" ? { answer: next.text } : {}), ...(lead ? { lead } : {}) };
     } catch { return undefined; } // a row that does not open here is nobody's earlier talk
   }

@@ -42,7 +42,7 @@ import { askedBefore, askedSomething, COMMON_SENSE, LAST_ANSWER_WRONG, needsTalk
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { heldThenNear, talkLine, type Found } from "../shared/recall.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
-import { quoteLines, repliesTo } from "../shared/quoted.ts";
+import { quoteLines, repliedIn, repliesTo } from "../shared/quoted.ts";
 
 /**
  * How this user likes to be answered, read from their own message (ADR-0135), the same reader as the owner's. Here the
@@ -439,7 +439,7 @@ export class PlatformChat {
     try {
       const t = this.store.tenant(account);
       const history = bg ? [] : t.messages(conversation, { limit: 12 }); // throws nothing for a foreign id: it is simply empty
-      const store = (role: "user" | "assistant", words: string) => (bg ? undefined : t.addMessage(conversation, role, words, this.now()));
+      const store = (role: "user" | "assistant", words: string, about?: number) => (bg ? undefined : t.addMessage(conversation, role, words, this.now(), about));
       if (!bg && !t.conversation(conversation)) return { reply: "Conversation not found.", limited: "not-found" };
       if (o.private) t.markPrivate(); // before the message is stored: it must never reach a provider that keeps prompts
       const privateRequest = Boolean(o.private) || t.isPrivate();
@@ -510,7 +510,9 @@ export class PlatformChat {
         const reply = notes.join(" ") || "Send me a message in words.";
         return { reply, limited: "attachment" };
       }
-      mine = store("user", [text, ...marks.filter((m) => m !== "[voice note]")].filter(Boolean).join(" "));
+      // An inline reply is about the message it answers, in what is looked up for it now and in what is remembered of it later.
+      const quote = bg ? undefined : repliedIn((o.quoted ?? []).join("\n")).at(-1), quotedOne = quote ? t.answered(conversation, quote) : undefined;
+      mine = store("user", [text, ...marks.filter((m) => m !== "[voice note]")].filter(Boolean).join(" "), quotedOne?.id);
       // The answer to "Should I remember this?" is this message or none. No model is needed for a yes (E-1449).
       const asked = bg ? undefined : this.state?.get(account, "ask");
       if (asked) this.state!.set(account, "ask", null);
@@ -543,7 +545,7 @@ export class PlatformChat {
       // this one (E-1456, ADR-0387). A step of a longer job gets the notes only.
       const zone = this.state?.zone(account), likely = zone ? undefined : this.likelyZone(account), days = zone ?? likely, shown = history.map((m, i) => (i < history.length - 1 ? shortened(m.text, TALK_CHARS) : m.text)); // the newest one whole: it may be changed now
       const inFull = history.filter((m, i) => shown[i] === m.text && (m.role === "assistant" || history[i + 1]?.role !== "assistant" || shown[i + 1] === history[i + 1]!.text));
-      const r = t.recall(bg ? bg.said : meant, { now: this.now(), zone: days, before: saidBefore, seen: new Set(inFull.map((m) => m.id)), mine });
+      const r = t.recall(bg ? bg.said : meant, { now: this.now(), zone: days, before: quote ? [...(quotedOne?.said ? [quotedOne.said] : []), quote.slice(0, 300)] : saidBefore, seen: new Set(inFull.map((m) => m.id)), mine });
       const talked = bg ? [] : r.messages;
       const before = talked.length ? [EARLIER, ...talked.map((f) => `[earlier] ${talkLine(f, { now: this.now(), zone: days, said: 220, answer: 200, who: "The user" })}`)] : [];
       if (!bg && (r.then || r.missing)) before.push(r.then ? THEN[r.then] : talked.length ? ONLY_NEAR : NOT_FOUND);

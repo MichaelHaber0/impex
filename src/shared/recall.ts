@@ -18,8 +18,8 @@ export interface Talk {
   /** Empty for something IMPEX wrote without being asked right then: a reminder, the result of a longer job. */
   said: string;
   answer?: string;
-  /** What it was said in reply to: the question IMPEX had just asked ("How many are coming?" before "12"), and, when the message says little by itself, their own message before it. */
-  lead?: { question?: string; said?: string };
+  /** What it was said in reply to: the question IMPEX had just asked ("How many are coming?" before "12"), and, when the message says little by itself, their own message before it. `reply`: written as an inline reply to that. */
+  lead?: { question?: string; said?: string; reply?: true };
   /** Its own time was not kept: it was said by then. */
   latest?: true;
 }
@@ -79,19 +79,22 @@ const DONE_WITH = "(?:(?:i|we) )?(?:(?:just|finally|already|actually|ended up|we
 const GOES_ON = new RegExp(`^\\s*(?:(?:and|but|so|also|oh|btw|ok|yeah|update)[\\s,:]+)*(?:${DONE_WITH}|(?:he|she|they|it|its|his|her|their|theirs)(?:'(?:s|re|ll|d|ve))?\\s+(?!my\\b|our\\b)\\p{L}`
   // "The one on Harbor Blvd wants 28", "budget is 6k": the one of what, the budget for what?
   + "|the (?:[\\p{L}-]+ )?ones?\\b|(?:the )?(?:budget|deadline|due date|price|cost|fee|rate|rent|deposit|total|sizes?|address|location|venue|theme|colou?rs?|number|quote|contact|code|menu|guest ?list|head ?count|goal|target|start(?:ing)? date|pick-?up|check-?(?:in|out)|dress code|date|time)(?:'s| is| was| are| were| will be|:)\\s)", "iu");
-/** What a message was said in reply to. `before`: the exchange before it in the same conversation. */
-export function leadOf(said: string, before: Pick<Talk, "said" | "answer" | "lead"> | undefined): Talk["lead"] {
+/**
+ * What a message was said in reply to. `before`: the exchange before it in the same conversation, or the one it answers as an
+ * inline reply (`reply`): then it is about that one for sure.
+ */
+export function leadOf(said: string, before: Pick<Talk, "said" | "answer" | "lead"> | undefined, reply = false): Talk["lead"] {
   if (!before) return undefined;
   const ending = (before.answer ?? "").slice(-800).replace(/\s+/g, " ").trim().slice(-400), question = ending.slice(-61).includes("?") ? ending.match(/[^.!?]+\?(?=[^.?!]{0,60}$)/)?.[0].trim() : undefined;
   // How a message begins shows whether it leans on the one before.
   const start = said.slice(0, 400), words = wordsOf(start).filter((w) => !w.weak && !w.number).length;
   // "14", "make it 9500" and "actually the 16th" are about whatever was talked about before them; so is what they say when IMPEX
   // only asked back: "help me with a toast", "What do you like most about him?".
-  const leans = needsTalk(start) || !QUESTION.test(said.trim()) && (words < (question ? 2 : 1) || GOES_ON.test(start.replace(/[’`]/g, "'").replace(NO_REFERENCE, "")) || question !== undefined && onlyAsks(before.answer!) && !ORDER.test(opened(start)));
+  const leans = reply || needsTalk(start) || !QUESTION.test(said.trim()) && (words < (question ? 2 : 1) || GOES_ON.test(start.replace(/[’`]/g, "'").replace(NO_REFERENCE, "")) || question !== undefined && onlyAsks(before.answer!) && !ORDER.test(opened(start)));
   if (!question && !leans) return undefined;
   // Where a talk of several texts began, and the last one.
   const first = leans ? before.lead?.said : undefined, last = before.said.replace(/\s+/g, " ").trim(), about = first ? `${first.slice(0, 160)}; ${last.slice(0, 160)}` : last.slice(0, 300);
-  return { ...(question ? { question } : {}), ...(leans ? { said: about } : {}) };
+  return question || about ? { ...(question ? { question } : {}), ...(leans && about ? { said: about } : {}), ...(reply ? { reply: true as const } : {}) } : undefined;
 }
 
 // ---- what a message asks for -------------------------------------------------------------------------------------------
@@ -703,7 +706,7 @@ export interface Earlier<T extends Talk = Talk> {
 export function earlier<T extends Talk>(said: string, ask: Ask, index: Index<T>, inView: (talk: T) => boolean, o: Limits): Earlier<T> {
   if (byTime(ask)) {
     const found = search(ask, index, o), none = found.every((f) => f.alike);
-    return { found, missing: none, then: none ? "none" : index.during(ask.span, 60).filter(says).length > found.length ? "some" : "all" };
+    return { found, missing: none, then: none ? "none" : new Set(index.during(ask.span, 60).filter(says).map(same)).size > found.length ? "some" : "all" };
   }
   // Something from before that they name: then the message before this one is not what they mean.
   const named = ask.past && ASKS_BACK.test(said) && ask.terms.some((t) => !t.weak && wordsOf(said).some((w) => w.stem === t.key));
@@ -764,7 +767,7 @@ const long = (days: number) => `${days < 14 ? `${days} days` : days < 60 ? `${Ma
 /** What it was said in reply to, as far as a line needs it to be understood: IMPEX's question, or their own message before. */
 function shownOf({ talk: { said, lead }, by }: Pick<Found, "talk" | "by">): string | undefined {
   const has = lead ? wordsOf(said).filter((w) => !w.weak && !w.number).map(keyOf) : [];
-  return [lead?.question, lead?.said].find((text) => text && (has.length < 2 || wordsOf(text).some((w) => by.has(keyOf(w)) && !has.includes(keyOf(w)))));
+  return [lead?.question, lead?.said].find((text) => text && (lead?.reply || has.length < 2 || wordsOf(text).some((w) => by.has(keyOf(w)) && !has.includes(keyOf(w)))));
 }
 
 /**

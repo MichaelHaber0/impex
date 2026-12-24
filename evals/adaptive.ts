@@ -258,7 +258,7 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
       now: (ask, before) => {
         sessions.remove("here"); // what the question before this one was asked after
         sessions.save({ id: "here", messages: before.flatMap((b, i) => [msg("user", b, ASKED - (9 - i) * 60_000), msg("assistant", "Okay.", ASKED - (9 - i) * 60_000 + 5_000)]) });
-        return talk.block(ask, { chat: "here" }).split("\n").slice(1).join("\n");
+        return talk.block(ask, { messages: sessions.load("here")?.messages ?? [] }).split("\n").slice(1).join("\n");
       },
       was: (ask) => recentElsewhere(sessions, "here", ASKED, ask),
     };

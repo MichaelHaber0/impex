@@ -20,6 +20,7 @@ import { CARRY_ON, jobPrompt } from "../../src/scheduler/runner.ts";
 import type { Job } from "../../src/scheduler/store.ts";
 import { AFTER_VOICE_NOTES } from "../../src/telegram/bot.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
+import { quotedNote } from "../../src/shared/quoted.ts";
 import { FIRST, saidAt } from "../../evals/recall-cases.ts";
 
 const NOW = Date.parse("2026-12-22T14:00:00Z"); // a Tuesday, 9:00 in New York
@@ -39,7 +40,12 @@ function rig() {
   let clock = NOW;
   const folder = path.join(dir, "sessions"), forgotten = path.join(dir, "forgotten-talk.json");
   const sessions = createSessionStore(folder, () => clock);
-  const open = () => createTalk({ dir: folder, forgotten, now: () => NOW, zone: () => ZONE });
+  /** `chat`: the saved conversation he writes in, whose messages the model is sent; `messages`: these instead. */
+  const open = () => {
+    const talk = createTalk({ dir: folder, forgotten, now: () => NOW, zone: () => ZONE });
+    const block = (said: string, { chat, ...o }: { chat?: string } & Partial<Parameters<typeof talk.block>[1]> = {}) => talk.block(said, { messages: (chat && sessions.load(chat)?.messages) || [], ...o });
+    return { ...talk, block };
+  };
   const save = (id: string, messages: ChatMessage[]) => {
     clock = Date.parse(messages.findLast((m) => m.at)?.at ?? new Date(NOW).toISOString());
     sessions.save({ id, messages });
@@ -102,6 +108,40 @@ test("a chat he deleted is gone, with its archive; one he put away is still reme
   assert.doesNotMatch(r.talk.block("what was the warehouse gate code", { chat: "app" }), /4471/);
 });
 
+test("E-1683: a request answered beside another one: what is in front of the model, and what the talk is about, come from the messages it is sent", () => {
+  const r = rig();
+  r.save("home", both("the budget for the kitchen is 9500", "Okay.", 13 * DAY));
+  // Such a request gets a session of its own, which begins with the last messages of the chat, cut, and is not saved before it is answered.
+  r.save("main", [...both(`the electrician comes on Thursday at 10, ${"and he brings the parts for the lamps in the hall himself ".repeat(40)}`, "Okay.", 9 * MIN), ...both("can you help me plan the kitchen", "Sure. What do you have in mind?", 5 * MIN)]);
+  const copies = r.sessions.load("main")!.messages.map((m) => ({ ...m, text: m.text.slice(0, 1_500) }));
+  assert.equal(r.talk.block("when does the electrician come", { messages: copies }), "");
+  assert.match(r.talk.block("when does the electrician come", { messages: copies.slice(2) }), /Thursday at 10/);
+  assert.match(r.talk.block("how much did we say", { messages: copies }), /9500/);
+  // Answered, it stands in its own session and in the chat, with two times: one exchange all the same.
+  r.save("beside", both("ordered the paint for the fence, forest green", "Nice.", DAY));
+  r.save("chat", [...both("the shop opens at 10", "Okay.", 9 * DAY), his("ordered the paint for the fence, forest green", DAY + 2 * MIN), its("Nice.", DAY - MIN)]);
+  const day = r.talk.block("what did we talk about yesterday", { messages: [] });
+  assert.equal(day.match(/forest green/g)?.length, 1, day);
+  assert.match(day, /\nThat is all that was said in the time he asks about/);
+});
+
+test("E-1684: an inline reply is about the message it answers, not about the last one", () => {
+  const r = rig();
+  r.save("out", [...both("dinner at Umi was 84 dollars, worth it", "Glad you liked it!", 8 * DAY), ...both("the roofer from Stonebridge wants 12400 for the whole roof", "Noted.", 7 * DAY)]);
+  const here = [...both("find me a good sushi place", "Umi on 5th Street: 4.6 stars, open until 11.", 9 * MIN), ...both("when can Stonebridge start with the roof", "They told you the 18th.", 4 * MIN)];
+  assert.match(r.talk.block("how much was that", { messages: here }), /12400/);
+  const b = r.talk.block("how much was that", { messages: here, pointsAt: "Umi on 5th Street: 4.6 stars, open until 11." });
+  assert.match(b, /84 dollars/);
+  assert.doesNotMatch(b, /12400/);
+  assert.match(r.talk.block("how much was that", { messages: [...here, ...both("thanks", "Done.", MIN)], pointsAt: "Umi on 5th Street: 4.6 stars, open until 11." }), /84 dollars/);
+  // Later, what he wrote in reply still stands with that message.
+  const note = quotedNote([{ said: "Umi on 5th Street: 4.6 stars, open until 11." }])!;
+  r.save("chat", [...here, his("book it for Friday at 7", 0), his(note, 0, { internal: true }), its("Done.", 0)].map((m, i) => ({ ...m, at: iso(4 * DAY - i * MIN) })));
+  const booked = r.talk.block("what did I want booked for Friday", { messages: [] });
+  assert.match(booked, /Michael: "find me a good sushi place", then "book it for Friday at 7"/);
+  assert.doesNotMatch(booked, /roof/);
+});
+
 test("a fork says nothing twice, and what is in view here is not brought from the chat it came from", () => {
   const r = rig();
   r.save("a", both("the tiles for the bathroom are the grey ones", "Okay.", 2 * DAY));
@@ -138,6 +178,10 @@ test("the real texts IMPEX starts work with are not his words, whatever their wo
     assert.equal(r.talk.block("find me a roofer for the warehouse", { chat: "here" }), "", name);
     assert.equal(r.talk.block("what did I say about the roofer for the warehouse", { chat: "here" }).includes("Michael: "), false, name);
   }
+  // Whatever else IMPEX starts by itself is marked as such where it is saved; only the request in it is his.
+  const own = rig();
+  own.save("other", both("Here is what is due today about the roofer for the warehouse. Write it up.", "Three roofers for the warehouse found.", DAY).map((m, i) => (i ? m : { ...m, request: "Find a roofer for the warehouse" })));
+  assert.equal(own.talk.block("what did I say about the roofer for the warehouse", { messages: [] }).includes("Michael: "), false);
   const job = rig();
   job.save("job", both(jobPrompt({ objective: "tell me every Monday what the roofer for the warehouse has done" } as Job), "He has done half of the roof.", DAY));
   assert.equal(job.talk.block("find me a roofer for the warehouse", { chat: "here" }), "");
@@ -359,7 +403,7 @@ test("a broken chat file, a stray file or a missing folder never costs the answe
   fs.writeFileSync(path.join(r.folder, "notes.txt"), "x");
   assert.match(r.talk.block("when do i fly to denver", { chat: "here" }), /14th/);
   const nowhere = createTalk({ dir: path.join(r.dir, "nowhere"), forgotten: path.join(r.dir, "f.json"), now: () => NOW, zone: () => ZONE });
-  assert.equal(nowhere.block("when do i fly to denver", { chat: "here" }), "");
+  assert.equal(nowhere.block("when do i fly to denver", { messages: [] }), "");
 });
 
 test("a chat is read again only when it changed", () => {
@@ -368,14 +412,14 @@ test("a chat is read again only when it changed", () => {
   const reads = mock.method(fs, "readFileSync");
   const opened = () => reads.mock.calls.filter((c) => /sessions/.test(String(c.arguments[0]))).length;
   try {
-    r.talk.block("what is the number of locker 3", { chat: "here" });
+    r.talk.block("what is the number of locker 3");
     const first = opened();
     assert.equal(first, 6);
-    r.talk.block("what is the number of locker 4", { chat: "here" });
+    r.talk.block("what is the number of locker 4");
     assert.equal(opened(), first, "nothing changed, nothing is read");
     r.save("s2", [...both("the number of locker 2 is 902", "Okay.", 2 * DAY), ...both("the number of locker 7 is 1007", "Okay.", MIN)]);
     const written = opened();
-    assert.match(r.talk.block("what is the number of locker 7", { chat: "here" }), /1007/);
+    assert.match(r.talk.block("what is the number of locker 7"), /1007/);
     assert.equal(opened(), written + 1);
   } finally { reads.mock.restore(); }
 });

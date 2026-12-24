@@ -42,3 +42,16 @@ test("the text of a background goal, a helper or another program is not shown as
   for (const id of ["mcp-1", "sub-1"]) assert.equal(one(id, "Find a roofer for the warehouse"), "", id);
   assert.match(one("tg", "Find a roofer for the warehouse"), /Michael: Find a roofer/);
 });
+
+test("what stands in front of the model already is not shown as another conversation, nor one exchange out of two (E-1683)", () => {
+  const now = Date.parse("2026-11-18T20:00:00Z"), at = (min: number) => new Date(now - min * 60_000).toISOString();
+  const both = (said: string, answer: string, min: number) => [{ role: "user" as const, text: said, at: at(min) }, { role: "assistant" as const, text: answer, at: at(min) }];
+  // A request answered beside another one leaves its exchange in a session of its own as well as in the chat, with two times.
+  const chat = [...both("my locker is number 12", "Locker 12, noted.", 30), ...both("find me a sushi place", "Umi on 5th Street.", 20)];
+  const data: Record<string, typeof chat> = { beside: both("find me a sushi place", "Umi on 5th Street.", 19), here: chat };
+  const store = { list: () => Object.keys(data).map((id) => ({ id, updatedAt: at(10) })), load: (id: string) => (data[id] ? { messages: data[id] } : undefined) };
+  assert.equal(recentElsewhere(store, "here", now, "", chat), "");
+  const from = recentElsewhere(store, "third", now);
+  assert.equal(from.match(/find me a sushi place/g)?.length, 1, from);
+  assert.match(from, /locker is number 12/);
+});

@@ -10,6 +10,7 @@ import { Accounts } from "../../src/public/accounts.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { KeptMeanings } from "../../src/public/talk-index.ts";
 import { Tenant, TenantStore } from "../../src/public/tenant-store.ts";
+import { replyContextLine } from "../../src/shared/quoted.ts";
 import { leadOf, mostOf, rank, readAsk, type Talk } from "../../src/shared/recall.ts";
 import { searchTiming } from "../../src/tools/builtin/web-search.ts";
 
@@ -279,9 +280,35 @@ test("what is deleted leaves the index at once: a message, a chat, everything, a
   assert.deepEqual(r.said(r.B, "whats my locker number"), ["my locker number is 9020"]);
   assert.equal(r.B.deleteConversation(r.chat(r.B)), true);
   assert.deepEqual([r.rows("talk"), words()], [0, 0]);
-  r.both(r.A, "the roofer is called Dana", "Okay.", DAY);
+  const roofer = r.both(r.A, "the roofer is called Dana", "Okay.", DAY);
+  r.A.addMessage(r.chat(r.A), "user", "tell her to come on Friday", NOW - DAY + MIN, roofer + 1);
+  assert.equal(r.rows("talk_replies"), 1);
   r.db.prepare("DELETE FROM accounts WHERE id = ?").run(r.A.account);
-  assert.deepEqual([r.rows("talk"), words()], [0, 0], "with the account");
+  assert.deepEqual([r.rows("talk"), words(), r.rows("talk_replies")], [0, 0, 0], "with the account");
+});
+
+test("E-1684: what was written as an inline reply stands with the message it answers, not with the last one, as long as that is there", () => {
+  const r = rig(), chat = r.chat(r.A);
+  const sushi = r.both(r.A, "find me a good sushi place", "Umi on 5th Street: 4.6 stars, open until 11.", 9 * DAY);
+  r.both(r.A, "when can Stonebridge start with the roof", "They told you the 18th.", 8 * DAY);
+  assert.deepEqual(r.A.answered(chat, "Umi on 5th Street: 4.6 stars, open"), { id: sushi + 1, said: "find me a good sushi place" });
+  assert.equal(r.A.answered(chat, "Never said this."), undefined);
+  assert.equal(r.A.answered(chat, "Open!"), undefined, "a few letters are not looked for inside other messages");
+  assert.equal(r.B.answered(chat, "Umi on 5th Street: 4.6 stars, open"), undefined, "nor in another account");
+  r.A.addMessage(chat, "user", "book it for Friday at 7", NOW - 7 * DAY, sushi + 1);
+  r.A.addMessage(chat, "assistant", "Done.", NOW - 7 * DAY + 5_000);
+  for (const t of [r.A, r.again(r.A)]) {
+    assert.deepEqual(r.ask(t, "what did i want booked for friday").messages.map((m) => m.talk.lead), [{ said: "find me a good sushi place", reply: true }]);
+    assert.ok(r.said(t, "what did i say about the sushi place").includes("book it for Friday at 7"), "found by what it was about");
+  }
+  // Neither the other's words nor those of a deleted message stay with it, and its marks go with them.
+  r.A.erase([], [sushi]);
+  assert.deepEqual(r.ask(r.A, "what did i want booked for friday").messages.map((m) => m.talk.lead), [undefined]);
+  assert.deepEqual(r.said(r.A, "what did i say about the sushi place"), []);
+  assert.equal(r.rows("talk_replies"), 1);
+  r.A.erase([], [sushi + 1]);
+  assert.equal(r.rows("talk_replies"), 0);
+  assert.deepEqual(r.said(r.A, "what did i want booked for friday"), ["book it for Friday at 7"]);
 });
 
 test("a message that no longer opens takes only itself away", () => {
@@ -433,6 +460,24 @@ test("in a turn: a follow-up is understood from the messages before it", async (
   await s.say("can you help me plan the new cabinets for the kitchen");
   await s.say("how much did we say");
   assert.match(s.context(), /9500/);
+});
+
+test("E-1684: in a turn: an inline reply to an older message gets the talk about that message, now and later", async (t) => {
+  const s = line(t, ({ req }) => ({ text: /book it/.test(req.messages.at(-1)!.text) ? "Done." : "ok" }));
+  s.past("dinner at Umi was 84 dollars, worth it", "Glad you liked it!", 20 * DAY);
+  s.past("the roofer from Stonebridge wants 12400 for the whole roof", "Noted.", 19 * DAY);
+  s.past("find me a good sushi place", "Umi on 5th Street: 4.6 stars.", 12 * DAY);
+  s.chatter();
+  s.past("when can Stonebridge start with the roof", "They told you the 18th.", 5 * MIN);
+  const quoted = [replyContextLine("Umi on 5th Street: 4.6 stars.")];
+  await s.say("how much was that", { quoted });
+  assert.match(s.context(), /84 dollars/);
+  assert.doesNotMatch(s.context(), /12400/);
+  await s.say("book it for Friday at 7", { quoted });
+  s.chatter();
+  s.chatter();
+  await s.say("what did i want booked for friday");
+  assert.match(s.context(), /The user: "find me a good sushi place", then "book it for Friday at 7"/);
 });
 
 test("in a turn: what they ask for and is not there is looked for, not made up; what is in view is not missing", async (t) => {

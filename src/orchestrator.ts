@@ -228,6 +228,18 @@ export interface Orchestrator {
   handle(session: Session, text: string, opts?: HandleOptions): Promise<Reply>;
 }
 
+/** What earlier talk is looked up by (ADR-0387). */
+export interface Asked {
+  /** What Michael himself asked for in this task. */
+  said: string;
+  /** IMPEX's message he replied to inline. */
+  pointsAt?: string;
+  /** The conversation the model is sent with it. */
+  messages: readonly ChatMessage[];
+  /** The conversation this request belongs to, when it runs beside another one in a session of its own (E-1525). */
+  talk?: string;
+}
+
 export interface OrchestratorOptions {
   router: Router;
   tools: ToolRegistry;
@@ -244,16 +256,13 @@ export interface OrchestratorOptions {
   /** Lessons from past tasks rendered for the prompt, given the request at hand; empty string when there are none. */
   lessonsBlock?: (objective: string, sessionId?: string) => string;
   onTaskRecord?: (record: TaskRecord) => void;
-  /**
-   * Long-term memory rendered for the prompt; empty string when there is none. `said`: what Michael himself asked for in this
-   * task, which earlier talk is looked up by (ADR-0387); absent for work that runs without him.
-   */
-  memoryBlock?: (objective: string, sessionId?: string, said?: string) => string;
+  /** Long-term memory rendered for the prompt; empty string when there is none. `asked`: absent for work that runs without him. */
+  memoryBlock?: (objective: string, sessionId?: string, asked?: Asked) => string;
   /**
    * The same in the small-window form (ADR-0282): the clock, fewer notes and the standing rules, never fewer rules. Unset:
    * the small-window prompt carries `memoryBlock` as it is.
    */
-  compactMemoryBlock?: (objective: string, sessionId?: string, said?: string) => string;
+  compactMemoryBlock?: (objective: string, sessionId?: string, asked?: Asked) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
   skillsBlock?: (objective: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
@@ -478,7 +487,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
       const skillsText = opts.skillsBlock?.(query) ?? "";
       // Earlier talk is looked up by what he wrote himself; a "no" is about the question before it.
-      const asked = h.unattended ? undefined : rejected ? query : withoutSteer(objective);
+      const asked: Asked | undefined = h.unattended ? undefined : {
+        said: rejected ? query : withoutSteer(objective), messages: session.messages,
+        ...(replied.length && !rejected && !continuing ? { pointsAt: replied.at(-1)! } : {}), ...(h.talk ? { talk: h.talk } : {}),
+      };
       const memory = [opts.memoryBlock?.(query, session.id, asked) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
       const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id, asked), skillsText].filter(Boolean).join("\n\n") : memory;

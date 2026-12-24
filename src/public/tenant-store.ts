@@ -18,6 +18,7 @@ import { asksAboutThem, OPENS_SOMETHING } from "../shared/lasting.ts";
 import { containsCredential } from "../shared/logger.ts";
 import { doubts, topicOf } from "../shared/memory-topics.ts";
 import { notesFor } from "../shared/notes.ts";
+import { quotesMessage } from "../shared/quoted.ts";
 import { byTime, earlier, mostOf, readAsk, WHOLE_DAY, without, type Earlier, type Found } from "../shared/recall.ts";
 import { wordsOf } from "../shared/words.ts";
 import { KEPT_FILES } from "./kept-files.ts";
@@ -311,7 +312,8 @@ export class Tenant {
     });
   }
 
-  addMessage(conversation: string, role: Role, text: string, now = Date.now()): number {
+  /** `about`: IMPEX's message that this one is an inline reply to. */
+  addMessage(conversation: string, role: Role, text: string, now = Date.now(), about?: number): number {
     return this.tx(() => {
       if (!this.db.prepare("SELECT 1 FROM conversations WHERE id = ? AND account = ?").get(conversation, this.account)) throw new NotFound("Conversation not found.");
       const next = Number(this.db.prepare("SELECT COALESCE(MAX(id), 0) + 1 n FROM messages").get()!.n);
@@ -319,7 +321,7 @@ export class Tenant {
       this.charge(body.length);
       this.db.prepare("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)").run(next, this.account, conversation, role, body, now, body.length);
       this.db.prepare("UPDATE conversations SET updated = ? WHERE id = ? AND account = ?").run(now, conversation, this.account);
-      this.talk().add({ id: next, role, text, at: now }, conversation);
+      this.talk().add({ id: next, role, text, at: now }, conversation, about);
       return next;
     });
   }
@@ -329,6 +331,15 @@ export class Tenant {
     try {
       this.tx(() => { this.addMessage(conversation, "user", said, now); this.addMessage(conversation, "assistant", answer, now); });
     } catch (e) { if (!(e instanceof QuotaError || e instanceof NotFound)) throw e; } // a full store costs this note, never the answer
+  }
+
+  /** IMPEX's newest message that a quote was cut from, with what they had written before it; looked for among the last few hundred. */
+  answered(conversation: string, quote: string): { id: number; said?: string } | undefined {
+    const rows = this.db.prepare("SELECT * FROM messages WHERE conversation = ? AND account = ? AND role = 'assistant' ORDER BY id DESC LIMIT 300").all(conversation, this.account);
+    const row = rows.find((r) => quotesMessage(quote, this.readMessage(r).text));
+    if (!row) return undefined;
+    const id = Number(row.id), before = this.messages(conversation, { limit: 1, before: id })[0];
+    return { id, ...(before?.role === "user" ? { said: before.text } : {}) };
   }
 
   /** Takes back a message nobody could answer: it is asked again later, and is stored then (E-1443). */
