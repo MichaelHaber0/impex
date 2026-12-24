@@ -1,6 +1,6 @@
 # ADR-0363: A long goal keeps its own record, and its checks read that
 
-Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436, E-1568, E-1570, E-1571, E-1763, E-1791, E-1792, E-1795, E-1796, E-1799. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
+Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436, E-1568, E-1570, E-1571, E-1763, E-1791, E-1792, E-1795, E-1796, E-1799, E-1952. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
 its record), ADR-0104 (durable goals), ADR-0182 (a day or more), ADR-0183 (acceptance). Live runs: `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -31,7 +31,8 @@ only when a step of the goal names it: somebody else's open box held every runni
 **What it made goes to him** (`src/workspace/deliver.ts`): the end of a goal carries what its answer does not already hand over, up to three documents as
 they are, otherwise one zip of the folder the request names with the files beside it that the request or the answer names (E-1763), as a link and
 as an attachment. Also when it ends unfinished (not accepted
-by its own check, out of sessions or hours, stopped by faults), as "As it is now"; not with a question of its own.
+by its own check, out of sessions or hours, stopped by faults), as "As it is now"; not with a question of its own. What changed counts from the goal's
+beginning, not from the last "resume goal" (E-1952): the first goal that was resumed handed over one file of ten.
 
 **A file repeated to a model only from its start says so** (`src/shared/only-start.ts`): cut inside a line and marked "Shortened", a good file read as damaged.
 

@@ -402,7 +402,7 @@ function placesOf(app: App, did: readonly Deed[]): ReturnType<typeof diskReaders
 function filesOf(app: App, goal: Goal, did: readonly Deed[], answer: string, lead?: string): { note: string; files: string[] } {
   const projects = placesOf(app, did).workspaces;
   try {
-    return handOver({ dataDir: app.config.dataDir, outputsDir: app.workspaceOutputs, tenant: "owner" }, projects, { title: goal.title, objective: goal.objective, since: Date.parse(goal.startedAt ?? goal.createdAt) }, answer, lead);
+    return handOver({ dataDir: app.config.dataDir, outputsDir: app.workspaceOutputs, tenant: "owner" }, projects, { title: goal.title, objective: goal.objective, since: Date.parse(goal.createdAt) }, answer, lead); // `startedAt` begins anew with every resume (E-1952)
   } catch (e) {
     app.logger.warn("goal_handover_failed", { goal: goal.id, detail: app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 200) });
     return { note: `I could not attach the files. They are in the project ${projects.map((w) => `"${w.meta.title}"`).join(", ")}; ask me for them.`, files: [] };
