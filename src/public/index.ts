@@ -17,6 +17,7 @@ import { feedbackFromEnv } from "./feedback.ts";
 import { FREE_CAPACITY, type PilotMode } from "./imessage.ts";
 import { createIMessageLine } from "./imessage-line.ts";
 import { httpsOrigin, proxyWarnings, publicServer } from "./server.ts";
+import { signerFrom } from "./shortcuts.ts";
 
 process.umask(0o077);
 const env = process.env;
@@ -72,8 +73,9 @@ if (photonSecrets.some((x) => !/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(x))) throw ne
 const photonBroker = photonProject && photonSecrets.length && mailOn ? brokerPhoton() : undefined;
 // Sending opened for chosen accounts only (comma-separated account ids); unset means every account, as before.
 const sendAccounts = env.IMPEX_MAIL_SEND_ACCOUNTS?.trim() ? new Set(env.IMPEX_MAIL_SEND_ACCOUNTS.split(",").map((x) => x.trim()).filter(Boolean)) : undefined;
+const shortcutSigner = signerFrom(env);
 const platform = createPlatform({
-  accounts, policies: reviewed.policies, candidates: reviewed.candidates,
+  accounts, ...(shortcutSigner ? { shortcutSigner } : {}), policies: reviewed.policies, candidates: reviewed.candidates,
   // Voice notes go to the broker too (ADR-0170); it refuses unless its provider file allows Groq for end users.
   ...(env.IMPEX_PUBLIC_MODEL_BROKER === "1" ? { providers: brokerModels(), speech: brokerSpeech() } : {}),
   dataDir: resolve(accountPath, ".."), log: console.error,

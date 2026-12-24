@@ -6,20 +6,29 @@ const APPLE = /\bicloud\.com\/shortcuts\/|\bdescribe a shortcut\b|\b(?:siri|appl
 /** A shortcut of another kind: on a keyboard, on a desktop, or a quicker way. */
 const OTHER = /\b(?:key ?board|desktop|windows|taskbar|start menu|excel|sheets|word|vim|vs ?code|photoshop|figma|gmail|terminal|editor|browser|command line|hot ?key)(?:['’]s)? short ?cuts?\b|\bshort ?cut keys?\b|\b(?:tak(?:e|es|en|ing)|took|cut(?:ting)?|no) (?:a |any |the )?short ?cuts\b|\btak(?:e|ing) a short ?cut\b|\bshort ?cuts? (?:for|on|to|in) (?:my |the |a |this )?(?:desktop|taskbar|start menu|folder|windows|pc|computer|laptop|key ?board)\b/i;
 const WORD = /\bshort ?cuts?\b/i;
-/** The phone doing something by itself, without the word: "make my iPhone read me the weather every morning". */
-const PHONE = "\\b(?:my |the )?(?:i ?phone|phone|ipad)\\b";
-const ALONE = new RegExp(`${PHONE}.{0,80}\\bautomations?\\b|\\bautomations?\\b.{0,40}\\b(?:on|for) ${PHONE}|\\b(?:make|have|get|set(?: up)?|want|let) ${PHONE} .{0,100}\\b(?:when(?:ever)?|every (?:day|morning|evening|night|time|hour|week\\w*)|each (?:day|morning|evening|night|time)|as soon as|automatically|by itself|on its own)\\b`, "i");
+/** What Apple calls them in German, Spanish, French, Italian and Portuguese, but not those on a keyboard. */
+const ABROAD = "\\b(?:kurzbefehle?n?|atajos?|raccourcis?|atalhos?|comand[oi] rapid[oi])\\b(?! (?:(?:de|del|do|da|des|du) )?(?:teclado|clavier|tastiera|tastatur))";
+const SAID_ABROAD = new RegExp(ABROAD, "i");
+const MAKE_ABROAD = new RegExp(`\\b(?:mach(?:e|en|st)?|erstell(?:e|en|st)?|bau(?:e|en|st)?|schreib(?:e|en)?|brauche|m[öo]chte|will|haz(?:me)?|hacer(?:me)?|crea(?:r|me|mi|re)?|cr[ée]+(?:e[rz]?)?(?:[- ]moi)?|quiero|necesito|fais(?:[- ]moi)?|faire|veux|voudrais|fai|fammi|voglio|vorrei|faz(?:er)?|faça|cri[ae]r?|quero|preciso)\\b.{0,40}?${ABROAD}`, "i");
+/** The phone doing something by itself, without the word: "make my iPhone read me the weather every morning". An alarm is its own thing. */
+const PHONE = "\\b(?:my |the |your )?(?:i ?phone|phone|ipad)\\b";
+const AUTOMATION = new RegExp(`${PHONE}.{0,80}\\bautomations?\\b|\\bautomations?\\b.{0,40}\\b(?:on|for) ${PHONE}`, "i");
+const BY_ITSELF = new RegExp(`\\b(?:make|have|get|set(?: up)?|want|let) ${PHONE} (?!.{0,60}\\b(?:alarm|timer|ring|wake)).{0,100}\\b(?:when(?:ever)?|every (?:day|morning|evening|night|time|hour|week\\w*)|each (?:day|morning|evening|night|time)|as soon as|automatically|by itself|on its own)\\b`, "i");
+
+/** What starts or does it is something only a phone has: "an automation for when I get home". */
+const OF_A_PHONE = /\bautomations?\b.{0,80}\b(?:i (?:get (?:home|to|in(?:to)?|out|back|off|up|there)|leave|arrive|come (?:home|back)|reach|plug|unplug|connect|wake|say|tap)|battery|charger|charging|car ?play|low power|sunset|sunrise|nfc|airplane mode|(?:turn|switch)(?:s|es)? (?:on|off) (?:my |the )?(?:wi-?fi|blue ?tooth))\b/i;
+const TO_SIRI = /\bsiri\b.{0,80}\b(?:when(?:ever)?|if|(?:each|every) time) i say\b/i;
 
 export function aboutShortcuts(message: string): boolean {
   const text = message.slice(0, 2_000);
-  return APPLE.test(text) || (WORD.test(text) && !OTHER.test(text)) || ALONE.test(text);
+  return APPLE.test(text) || (WORD.test(text) && !OTHER.test(text)) || [SAID_ABROAD, AUTOMATION, BY_ITSELF, OF_A_PHONE, TO_SIRI].some((r) => r.test(text));
 }
 
 const MAKE = "(?:build|make|create|generate|write|design|develop|give|set up|put together|come up with|prepare|need|want|get|send|do)";
 // The thing made is the shortcut itself: not "a list of shortcut ideas", "a tweet about my shortcut".
 const BETWEEN = "(?:\\s+(?!(?:about|for|of|to|with|on|in|from|that|which|and|or|by|names?|list|tweet|post|note|reminder|email|message|picture|image|icon|description)\\b)[\\w'’-]+){0,6}?";
 const THING = "\\s+(?:short ?cuts?|automations?)\\b(?!\\s+(?:ideas?|names?|descriptions?|icons?|app|faster|shorter|better|tips?)\\b)";
-const ASKS = new RegExp(`\\b${MAKE}\\b${BETWEEN}${THING}|^\\W*(?:an?|one|the)\\s+(?:[\\w'’-]+\\s+){0,3}short ?cut\\s+(?:that|to|for|which|where|when)\\b|\\b(?:into|as) (?:an? )?(?:\\w+ ){0,2}short ?cut\\b`, "i");
+const ASKS = new RegExp(`\\b${MAKE}\\b${BETWEEN}${THING}|^\\W*(?:an?|one|the)\\s+(?:[\\w'’-]+\\s+){0,3}short ?cut\\s+(?:that|to|for|which|where|when)\\b|^\\W*(?:siri |i ?phone )?short ?cut (?:that|to|for|which|when)\\b(?! (?:copy\\w*|past\\w+|undo|redo|select all|new tab)\\b)|\\b(?:into|as) (?:an? )?(?:\\w+ ){0,2}short ?cut\\b`, "i");
 /** "How do I make one?" and "what does it do?" ask about one; "can you make one" asks for it. */
 const QUESTION = /^\W*(?:how|what|why|which|where|who|is|are|does|do|did|should)\b/i;
 
@@ -27,5 +36,5 @@ const QUESTION = /^\W*(?:how|what|why|which|where|who|is|are|does|do|did|should)
 export function asksForShortcut(message: string): boolean {
   const text = message.slice(0, 2_000);
   if (!aboutShortcuts(text) || QUESTION.test(text)) return false;
-  return ASKS.test(text) || ALONE.test(text);
+  return [ASKS, BY_ITSELF, TO_SIRI, MAKE_ABROAD].some((r) => r.test(text));
 }

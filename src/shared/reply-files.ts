@@ -19,6 +19,9 @@ export function atCopyBlocks(reply: string): { text: string; copy: boolean }[] {
     .map((text, i) => ({ text: i % 2 ? text : text.trim(), copy: i % 2 === 1 })).filter((p) => p.text.trim());
 }
 
+/** What of a tool's own words for the person (its card, ADR-0384) a reply does not say itself: line by line, a block to copy as a whole. */
+export const notSaid = (card: string, reply: string): string => (card.match(/```[\s\S]*?```|[^\n]+/g) ?? []).filter((line) => !reply.includes(line)).join("\n");
+
 /**
  * For the answer of a tool that wrote a file (E-1605): what hands the file over is the reply that gives its path (`filesIn`).
  * Without it models looked for a tool that delivers, made the file a second time in a project workspace, and ran out of time

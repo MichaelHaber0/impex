@@ -34,6 +34,7 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• Send me photos, voice notes, PDFs, Word and Excel files.",
   ...(can.calls ? ["• \"Call me\" to talk live."] : []),
   ...(can.voice ? ["• \"Answer with a voice note\" to hear me."] : []),
+  "• \"Make me a shortcut that…\" for your iPhone: I send it ready to add. Send me one to hear what it does.",
   "• \"Connect my iPhone\" for alarms, timers, calendar events, notes and texts from your number (iOS 27).",
   "• /background silver changes this chat's background.",
   "Text STOP in capitals to disconnect and delete your data.",

@@ -46,6 +46,8 @@ export interface PlatformConfig {
   now?: () => number;
   /** How public tools reach the web (tests pass a stub); default: fetchPublic through the server's egress proxy. */
   webFetch?: typeof fetch;
+  /** The service that signs iPhone shortcuts (ADR-0384); without it people get the words for Apple's own builder. */
+  shortcutSigner?: string;
   /** Writes down voice notes (ADR-0170); also settable later as `platform.chat.speech`. */
   speech?: Speech;
   /** Sends a due reminder to the account's own chat (the iMessage line's deliver); also settable later as `platform.hooks.deliver`. */
@@ -78,7 +80,7 @@ export function createPlatform(c: PlatformConfig) {
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false), ...(c.log ? { log: c.log } : {}),
   }) : undefined;
   const chat = new PlatformChat({ store, state, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
-    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
+    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.shortcutSigner ? { signer: c.shortcutSigner } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
   const api = platformApi({
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),

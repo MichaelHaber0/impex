@@ -15,6 +15,7 @@ import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-da
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
+import { notSaid } from "../shared/reply-files.ts";
 import { isPlainObject, resultIsPrivate, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
@@ -939,8 +940,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   }, text);
   const withDownloads = (text: string) => {
     const missing = [...filesMade()].filter(([, path]) => !text.includes(path)).map(([name, path]) => `[${name}](${path})`);
-    // Line by line, so words the model wrote itself are not said twice; a block to copy stays whole (ADR-0384).
-    for (const card of cards.values()) missing.push((card.match(/```[\s\S]*?```|[^\n]+/g) ?? []).filter((line) => !text.includes(line)).join("\n"));
+    for (const card of cards.values()) missing.push(notSaid(card, text));
     return missing.some(Boolean) ? [text, ...missing].filter(Boolean).join("\n\n") : text;
   };
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out

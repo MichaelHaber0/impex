@@ -51,6 +51,9 @@ export function notConnected(link: Pick<PhoneLink, "state">): Set<string> {
   return new Set([...(PARTS.every((p) => link.state(p) === "none") ? ["iphone_do"] : []), ...(link.state("reach") === "none" ? ["iphone_send_text"] : [])]);
 }
 
+/** Whether a shortcut of IMPEX's own was sent to this phone: then "the shortcut" can be that one (ADR-0384). */
+export const hasOwnShortcut = (link: Pick<PhoneLink, "state">): boolean => PARTS.some((p) => link.state(p) !== "none");
+
 const setupInput = z.object({
   part: z.enum(PARTS).optional().describe(`${PARTS.map((p) => `${p}: ${PART_ABOUT[p]}`).join(". ")}. Default plan.`),
   test: z.boolean().optional().describe("true: the user says it is added, so check that the phone answers."),

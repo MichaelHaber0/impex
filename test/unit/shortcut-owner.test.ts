@@ -31,17 +31,25 @@ const MAKE = [
   "a shortcut that plays my gym playlist", "turn this into a shortcut", "I need two shortcuts, one for work and one for home",
   "make my iPhone read me the weather every morning at 7", "Give me a Siri shortcut for my grocery list",
   "set up an automation on my iPhone that texts my wife when I leave work", "create another shortcut like that but for coffee",
+  "Erstelle mir einen Kurzbefehl, der die Rechnung teilt", "hazme un atajo que divida la cuenta", "crée un raccourci qui partage l'addition",
+  "fammi un comando rapido che divide il conto", "faz um atalho que divide a conta",
+  "can u make me an automation for when i get home", "create an automation that turns off wifi when i leave home", "make me an automation for sunset",
+  "i want siri to tell me the weather when i say good morning", "shortcut for turning on my lights", "Siri shortcut to log my water",
 ];
 const ABOUT = [
   ...MAKE, "what does this do? https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef", "explain this shortcut",
   "how do I make a shortcut that texts my mom?", "write a good description for my shortcut", "is this shortcut safe?",
   "what should I type into Describe a Shortcut to log my coffee", "my water shortcut stopped working", "(Michael sent a file, saved at: /x/photon-files/1-Water.shortcut)",
+  "my iphone automation doesn't run", "mein Kurzbefehl geht nicht mehr",
 ];
 const OTHER = [
   "what's the keyboard shortcut for copy", "put a desktop shortcut to the app on my PC", "make a desktop shortcut for Chrome", "create a shortcut on my desktop",
   "which shortcut key opens the task manager", "don't take shortcuts on this", "is there an Excel shortcut for today's date", "add keyboard shortcuts to the web app",
   "automate my invoices", "set up an automation that emails my customers every Monday", "my phone bill is due every month", "remind me every morning to charge my phone",
   "text me when my phone is delivered", "what's new on the iPhone 18",
+  "set my phone alarm for 7 every morning", "have my phone wake me up every morning at 7", "I want my phone to ring at 7 every day",
+  "make an automation that texts me when I get an email from the bank", "ask Siri what the weather is",
+  "¿cuál es el atajo de teclado para copiar?", "quel est le raccourci clavier pour copier", "faz um atalho de teclado para isso",
 ];
 
 test("a message about an iPhone shortcut is known from one about a keyboard, a desktop or a phone bill", () => {

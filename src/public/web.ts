@@ -18,7 +18,7 @@ export const publicFetch: typeof fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   const headers: Record<string, string> = {};
   new Headers(init?.headers).forEach((v, k) => { headers[k] = v; });
-  return fetchPublic(url, init?.signal ?? AbortSignal.timeout(15_000), { method: init?.method ?? "GET", headers, ...(typeof init?.body === "string" ? { body: init.body } : {}) });
+  return fetchPublic(url, init?.signal ?? AbortSignal.timeout(15_000), { method: init?.method ?? "GET", headers, ...(typeof init?.body === "string" || init?.body instanceof Uint8Array ? { body: init.body } : {}) });
 };
 
 const CONTENT_WORD = /[\p{L}\p{N}]{4,}/gu;

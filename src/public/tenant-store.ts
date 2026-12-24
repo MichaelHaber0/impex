@@ -345,7 +345,7 @@ export class Tenant {
 
   // ---- Documents sent in a conversation (kept-files.ts) ----
 
-  /** Keeps a document's text; one with the same name is replaced, and the oldest go when there are too many. */
+  /** Keeps a document's text; one with the same name is replaced, and the oldest go when there are too many: shortcuts (ADR-0384) and documents each among themselves. */
   keepFile(conversation: string, name: string, text: string, now = Date.now()) {
     const id = randomUUID();
     const kept = text.slice(0, KEPT_FILES.chars);
@@ -353,7 +353,7 @@ export class Tenant {
     const body = seal(this.key, kept, `file:${this.account}:${id}`);
     this.tx(() => {
       if (!this.db.prepare("SELECT 1 FROM conversations WHERE id = ? AND account = ?").get(conversation, this.account)) throw new NotFound("Conversation not found.");
-      const same = this.files(conversation, now);
+      const cut = (n: string) => /\.shortcut$/i.test(n), same = this.files(conversation, now).filter((x) => cut(x.name) === cut(name));
       for (const f of [...same.filter((x) => x.name === name.slice(0, 120)), ...same.filter((x) => x.name !== name.slice(0, 120)).slice(KEPT_FILES.count - 1)]) this.dropFile(f.id);
       this.charge(sealedName.length + body.length);
       this.db.prepare("INSERT INTO kept_files VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, this.account, conversation, sealedName, body, now, kept.length, sealedName.length + body.length);
