@@ -16,7 +16,7 @@ import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { readStart } from "../../shared/read-start.ts";
-import { inTurns, within } from "../../shared/turns.ts";
+import { inTurns, translates, within } from "../../shared/turns.ts";
 import { NotAttempted } from "../outcome.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
 import { childEnv, hostExec, hostShell, isInside, isSensitivePath, PRETEND_FILES, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
@@ -134,7 +134,7 @@ async function walkInTurns(root: string, opts: WalkOptions, turn: () => Promise<
 }
 /** How long a pattern may take for one file, or a glob for one folder (E-1966). */
 const LOOK_MS = 1_000;
-const endless = (what: string) => new NotAttempted(`This ${what} would not come to an end: it repeats something that already repeats, or has many repeats in a row. Write it simpler, or look for plain words.`);
+const endless = (what: string) => new NotAttempted(`This ${what} would not come to an end: it repeats something that already repeats, or has many repeats or choices in a row. Write it simpler, or look for plain words.`);
 /** One step is one folder. */
 function* walkSteps(root: string, opts: WalkOptions): Generator<undefined, Walked> {
   const base = path.resolve(root);
@@ -422,7 +422,9 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       const max = i.max_results ?? 40;
       const ctx = i.context ?? 0;
-      const repeats = /[*+?{]/.test(re.source); // without a repeat a pattern cannot run away
+      // Its repeats and choices. Without one a pattern cannot run away; with up to twelve the engine has translated it in a moment (E-1966).
+      const signs = re.source.replace(/\\[^]|\[(?:\\[^]|[^\]\\])*\]/g, "").match(/[*+?{|]/g) ?? [];
+      if (signs.length > 12 && !(await translates(re, signal))) throw endless("pattern");
       const out: string[] = [];
       const hitFiles: string[] = [];
       let hits = 0;
@@ -437,7 +439,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
           for (let n = 0; n < lines.length && at.length <= max - hits; n++) if (lines[n]!.length <= 2_000 && re.test(lines[n]!)) at.push(n);
           return at;
         };
-        const at = repeats ? within(LOOK_MS, look) : look();
+        const at = signs.length ? within(LOOK_MS, look) : look();
         if (!at) throw endless(`pattern, here in ${f.rel},`);
         more = at.length > max - hits;
         if (more) at.pop();

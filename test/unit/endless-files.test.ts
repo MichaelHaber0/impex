@@ -184,7 +184,10 @@ test("E-1963: during a long search everything else goes on, and a stop ends it",
 test("E-1965: looking through source files lets everything else go on, in the files and in the folders, and a stop ends it", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-code-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  for (let i = 0; i < 400; i++) { fs.mkdirSync(path.join(dir, `d${i}`)); fs.writeFileSync(path.join(dir, `${i}.ts`), "x"); }
+  // Apart, so that the turns taken in the folders do not hide that none is taken in the files.
+  const files = path.join(dir, "files"), folders = path.join(dir, "folders");
+  fs.mkdirSync(files);
+  for (let i = 0; i < 400; i++) { fs.mkdirSync(path.join(folders, `d${i}`), { recursive: true }); fs.writeFileSync(path.join(files, `${i}.ts`), "x"); }
   // A slow disk: opening a file or a folder takes a millisecond.
   let looked = 0;
   const slowly = (name: "openSync" | "readdirSync") => {
@@ -202,16 +205,20 @@ test("E-1965: looking through source files lets everything else go on, in the fi
   let others = 0;
   const other = setInterval(() => { others++; }, 1);
   t.after(() => clearInterval(other));
-  for (const [name, input, answer] of [["code_search", { path: dir, pattern: "no such words" }, /^No match for/], ["code_outline", { path: dir }, /400 source files/]] as const) {
+  for (const [name, input, answer] of [
+    ["code_search", { path: files, pattern: "no such words" }, /\(400 files searched\)/], ["code_search", { path: folders, pattern: "no such words" }, /^No match for/],
+    ["code_outline", { path: files }, /400 source files/], ["code_outline", { path: folders }, /0 source files/],
+  ] as const) {
+    const what = `${name} in ${path.basename(input.path)}`;
     looked = others = 0;
     assert.match(await run(name, input), answer);
-    assert.ok(looked >= 800, `${name}: ${looked} of 400 files and 401 folders looked at`);
-    assert.ok(others >= 8, `${name}: ${others} turns for the rest of IMPEX in 0.8 seconds`);
+    assert.ok(looked >= 400, `${what}: ${looked} of 400 looked at`);
+    assert.ok(others >= 4, `${what}: ${others} turns for the rest of IMPEX in 0.4 seconds`);
     looked = 0;
     const stop = new AbortController();
     setTimeout(() => stop.abort(), 60);
     await assert.rejects(run(name, input, stop.signal), /cancelled/);
-    assert.ok(looked < 300, `${name}: ${looked} of 801 looked at after the stop`);
+    assert.ok(looked < 300, `${what}: ${looked} of 400 looked at after the stop`);
   }
 });
 
@@ -245,6 +252,13 @@ test("E-1966: a search pattern that never comes to an end is turned down, and IM
     const ask = async (what, input) => console.log(what, (await search.run({ path: ${JSON.stringify(dir)}, ...input }, { signal, now: Date.now, fetch }).catch((e) => e.name + ": " + e.message)).replace(/\\n/g, " / "));
     await ask("A", { pattern: "(a+)+$" });
     await ask("B", { pattern: "(\\\\w+\\\\s*)*;;" });
+    await ask("G", { pattern: "(a|a)".repeat(36) + "b" });
+    await ask("H", { pattern: "a?".repeat(60) + "a".repeat(60) + "b" });
+    await ask("I", { pattern: "[*+?{|]{2}|" + "\\\\?".repeat(40) });
+    await ask("J", { pattern: "(a|)".repeat(60) + "a".repeat(20) });
+    await ask("K", { pattern: "(?:[^a]|[ab]|\\\\s|\\\\w|\\\\d|\\\\S|.){1,3}".repeat(7) + "a" });
+    await ask("L", { pattern: "\\\\b(one|two|three|" + Array.from({ length: 40 }, (_, k) => "w" + k).join("|") + ")\\\\b\\\\s*=" });
+    await ask("M", { pattern: "^(export\\\\s+)?(default\\\\s+)?(async\\\\s+)?(function|class|const|let|var|type|enum)\\\\s+(\\\\w+)\\\\s*(<[^>]*>)?\\\\s*(=|\\\\(|\\\\{)\\\\s*(\\\\d+);?$" });
     await ask("C", { pattern: "x", glob: "*a*a*a*a*a*a*a*a*a*a*b" });
     await ask("D", { pattern: "let \\\\w+ =", glob: "*.ts" });
     await ask("E", { pattern: "let \\\\w+ =", max_results: 2, files_only: true });
@@ -252,6 +266,13 @@ test("E-1966: a search pattern that never comes to an end is turned down, and IM
   assert.equal(r.end, "exit 0", r.out);
   assert.match(r.out, /^A NotAttempted: This pattern, here in a+\.ts, would not come to an end/m);
   assert.match(r.out, /^B NotAttempted: This pattern, here in a+\.ts, would not come to an end/m);
+  assert.match(r.out, /^G NotAttempted: This pattern, here in a+\.ts, would not come to an end/m, "choices in a row, without a repeat");
+  assert.match(r.out, /^H NotAttempted: This pattern would not come to an end/m, "too long to translate");
+  assert.match(r.out, /^I No match for /m, "signs that are looked for themselves are no repeats");
+  assert.match(r.out, /^J NotAttempted: This pattern would not come to an end/m, "too long to translate, without a repeat");
+  assert.match(r.out, /^K NotAttempted: This pattern would not come to an end/m, "too long to translate, with few repeats");
+  assert.match(r.out, /^L 3 matches in 1 file /m, "a long list of words is found as ever");
+  assert.match(r.out, /^M 3 matches in 1 file /m, "so is a pattern with many ordinary parts");
   assert.match(r.out, /^C NotAttempted: This glob \(.*b\) would not come to an end/m);
   assert.match(r.out, /^D 3 matches in 1 file under .*b\.ts:1: let one = 1; \/ b\.ts:2: let two = 2; \/ b\.ts:3: let three = 3;$/m);
   assert.match(r.out, /^E 2\+ matches in 1 file under .*b\.ts \(2\) \/ \[More matches exist/m);
