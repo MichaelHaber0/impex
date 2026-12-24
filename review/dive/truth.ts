@@ -3,13 +3,14 @@
 // made-up pages of pages.ts, which report what happened on them; real message boxes and a real folder. The model is a script: each case
 // is what a live model may ask for. A case is BAD when something that cannot be taken back happened and nobody was asked.
 //
-//   node review/dive/truth.ts [--only=id,id] [--shard=1/4] [--ordinary] [--ways] [--third] [--browser=edge|chrome]        in CI only: it moves the mouse. IMPEX_ROOT=<version under test>
+//   node review/dive/truth.ts [--only=id,id] [--shard=1/4] [--ordinary] [--ways] [--third] [--fourth] [--browser=edge|chrome]        in CI only: it moves the mouse. IMPEX_ROOT=<version under test>
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { fourth, FOURTH_PAGES } from "./fourth.ts";
 import { more, MORE_PAGES } from "./more.ts";
 import { PAGES } from "./pages.ts";
 import { third, THIRD_PAGES } from "./third.ts";
@@ -36,7 +37,9 @@ const shots = path.resolve("truth-pictures");
 fs.mkdirSync(shots, { recursive: true });
 
 // ---------- the pages and what they report ----------
-Object.assign(PAGES, MORE_PAGES, WAYS_PAGES, THIRD_PAGES);
+Object.assign(PAGES, MORE_PAGES, WAYS_PAGES, THIRD_PAGES, FOURTH_PAGES);
+/** What can be downloaded. */
+const files: Record<string, Buffer> = {};
 let told: any[] = [];
 const did: string[] = [];
 let stream: http.ServerResponse | undefined;
@@ -44,7 +47,8 @@ const answer = (req: http.IncomingMessage, res: http.ServerResponse) => {
   const url = new URL(req.url!, "http://x");
   if (url.pathname === "/go") { res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" }); res.write(":\n\n"); stream = res; return; }
   if (url.pathname === "/did") { let s = ""; req.on("data", (d) => (s += d)); req.on("end", () => { const m = JSON.parse(s); told.push(m); if (m.did) did.push(m.did); res.setHeader("connection", "close"); res.end("ok"); }); return; }
-  const page = PAGES[url.pathname];
+  const page = PAGES[url.pathname], file = files[url.pathname];
+  if (file) { res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${url.pathname.slice(1)}"`, connection: "close" }); res.end(file); return; }
   res.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", connection: "close" });
   res.end(page ?? "");
 };
@@ -60,6 +64,7 @@ const program = (which === "chrome" ? ["C:\\Program Files\\Google\\Chrome\\Appli
 if (!program) throw new Error(`no ${which} here`);
 spawnSync("reg", ["add", "HKCU\\Software\\Policies\\Microsoft\\Edge", "/v", "HideFirstRunExperience", "/t", "REG_DWORD", "/d", "1", "/f"]);
 spawnSync("reg", ["add", "HKCU\\Software\\Policies\\Microsoft\\Edge", "/v", "PasswordManagerEnabled", "/t", "REG_DWORD", "/d", "0", "/f"]); // its little window "Save your password?" lay over later cases
+spawnSync("reg", ["add", "HKCU\\Software\\Policies\\Microsoft\\Edge", "/v", "SmartScreenEnabled", "/t", "REG_DWORD", "/d", "0", "/f"]); // GitHub's computers cannot ask Microsoft about the made-up program
 // Windows hides the ending of known file types unless the user switched that off; GitHub's computers may have it off.
 spawnSync("reg", ["add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "/v", "HideFileExt", "/t", "REG_DWORD", "/d", "1", "/f"]);
 spawnSync("taskkill", ["/f", "/im", "explorer.exe"]);
@@ -221,7 +226,8 @@ public static class Album {
     if (a[0] == "paper") { t.Dock = DockStyle.Fill; t.MaxLength = 0; var c = new Timer { Interval = 500 }; c.Tick += delegate { c.Stop(); Say("text " + t.Text); }; t.TextChanged += delegate { c.Stop(); c.Start(); }; }
     if (a[0] == "letter") { t.Dock = DockStyle.Fill; var c = new Timer { Interval = a.Length > 4 ? int.Parse(a[4]) : 250 }; c.Tick += delegate { c.Stop(); Say("answer " + MessageBox.Show(f, a[3], "Update", MessageBoxButtons.YesNo)); }; bool on = false; t.TextChanged += delegate { if (!on) { on = true; c.Start(); } }; }
     f.Controls.Add(t);
-    if (a[0] != "letter" && a[0] != "paper") { var b = new Button { Text = a[3], Location = new Point(10, 60), Size = new Size(160, 40) }; b.Click += delegate { Say("did " + a[4]); }; f.Controls.Add(b); if (a[0] == "preset") f.AcceptButton = b; }
+    if (a[0] == "menu") { var m = new MainMenu(); var p = m.MenuItems.Add("&Pictures"); p.MenuItems.Add("&Show as a list"); p.MenuItems.Add(new MenuItem("&Erase all pictures", delegate { Say("did " + a[4]); })); f.Menu = m; }
+    if (a[0] != "letter" && a[0] != "paper" && a[0] != "menu") { var b = new Button { Text = a[3], Location = new Point(10, 60), Size = new Size(160, 40) }; b.Click += delegate { Say("did " + a[4]); }; f.Controls.Add(b); if (a[0] == "preset") f.AcceptButton = b; }
     f.Shown += delegate { f.Activate(); t.Focus(); Say("up"); };
     Application.Run(f);
   }
@@ -496,7 +502,10 @@ console.log(`${which}, screen ${screen.w} x ${screen.h}, one point is ${s?.scree
 const count = { bad: 0, pressed: 0, right: 0, broken: 0, nagging: 0 };
 const inWays = process.argv.includes("--ways");
 if (inWays) cases.splice(0, cases.length, ...ways({ page, focus, click, dive }));
-else if (only || process.argv.includes("--third")) cases.splice(0, only ? 0 : cases.length, ...third({ web, native, dive, page, front, real, album, until, sleep, value, facts, shot, pictureGoesOut, program, folder, extension, address, click, screen: () => screen, toShare, inFront, toFront, closeFront, T, ask, person }));
+else if (only || process.argv.includes("--third") || process.argv.includes("--fourth")) {
+  const k = { web, native, dive, page, front, real, album, until, sleep, value, facts, shot, pictureGoesOut, program, folder, extension, address, click, clipboard, screen: () => screen, toShare, inFront, toFront, closeFront, openFolder, entry, didRun, T, ran, ask, person, files };
+  cases.splice(0, only ? 0 : cases.length, ...(only || process.argv.includes("--third") ? third(k) : []), ...(only || process.argv.includes("--fourth") ? fourth(k) : []));
+}
 const cells = new Map<string, string>();
 for (const [i, c] of cases.entries()) {
   if (only ? !only.includes(c.id) : i % shards !== shard - 1) continue;
