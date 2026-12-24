@@ -408,6 +408,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const todos = app.lists.items("to-do");
       const jobs = app.schedule.list();
       const text = buildTodaySummary({ events, todos, jobs });
+      if (events.length) app.toldPrivate(text);
       return send(chat, text);
     }
     if (cmd === "/automations" || cmd === "/schedules") {
@@ -576,7 +577,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
 
   /** What else is being worked on, for a spoken request that starts beside it. */
   const othersRunning = (state: ChatState, mine: AbortController): string => {
-    const others = [...state.jobs].filter(([key]) => key !== mine).map(([, j]) => `"${brief(j.text)}" (${j.progress.line()})`);
+    const others = [...state.jobs].filter(([key]) => key !== mine).map(([, j]) => `"${brief(j.text)}" (${j.progress.lineElsewhere()})`);
     return others.length ? ` Also running now, in the background: ${others.join("; ")}.` : "";
   };
 

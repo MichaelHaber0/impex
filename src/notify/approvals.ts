@@ -3,6 +3,7 @@
 // here too, so the window shows every open question. Silence, or the asking task ending, declines.
 import { randomUUID } from "node:crypto";
 import type { ApprovalRequest } from "../brain/agent.ts";
+import { keptPrivate } from "../models/private-data.ts";
 
 export interface PendingApproval {
   id: string;
@@ -14,6 +15,8 @@ export interface PendingApproval {
   /** What the question belongs to when it is not the conversation on screen, e.g. a goal's title. */
   context?: string;
   createdAt: string;
+  /** Asked by a task that holds his private business data: the question repeats it (E-1498). */
+  private?: true;
 }
 
 export type Remember = "tool" | "task";
@@ -54,7 +57,7 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
       const entry: PendingApproval = {
         id, session, tool: req.tool, risk: req.risk, reason: req.reason, input: req.input,
         ...(o.context ? { context: o.context } : {}),
-        createdAt: new Date(now()).toISOString(),
+        createdAt: new Date(now()).toISOString(), ...keptPrivate(),
       };
       pending.set(id, { ...entry, done });
       try {

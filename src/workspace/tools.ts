@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { keptPrivate, showsKept } from "../models/private-data.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { storeArtifact } from "../tools/builtin/artifacts.ts";
@@ -36,7 +37,12 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 function summary(ws: Workspace): string {
   const m = ws.meta;
   const p = ws.progress();
-  const last = (state: string) => p.filter((e) => e.state === state).slice(-3).map((e) => `  - ${e.text}${e.evidence ? ` [evidence: ${e.evidence}]` : ""}`);
+  const last = (state: string) => {
+    const l = p.filter((e) => e.state === state).slice(-3);
+    showsKept(...l);
+    return l.map((e) => `  - ${e.text}${e.evidence ? ` [evidence: ${e.evidence}]` : ""}`);
+  };
+  showsKept(m);
   const files = ws.list();
   const lines = [
     `Workspace ${m.id}: "${m.title}" (${m.status})`,
@@ -47,8 +53,9 @@ function summary(ws: Workspace): string {
     const l = last(s);
     if (l.length) lines.push(`${s[0]!.toUpperCase()}${s.slice(1)}:`, ...l);
   }
-  const cps = ws.checkpoints();
-  if (cps.length) lines.push(`Checkpoints: ${cps.slice(-3).map((c) => `${c.id} (${c.label})`).join(", ")}`);
+  const cps = ws.checkpoints().slice(-3);
+  showsKept(...cps);
+  if (cps.length) lines.push(`Checkpoints: ${cps.map((c) => `${c.id} (${c.label})`).join(", ")}`);
   return lines.join("\n");
 }
 
@@ -87,15 +94,17 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       if (i.find) {
         const hits = mine.find(i.find);
         if (hits.length === 1) { const ws = get(hits[0]!.id); ws.touch(); return summary(ws); }
+        showsKept(...hits);
         if (hits.length > 1) return `Several workspaces match "${i.find}"; none was opened. Ask Michael which one:\n${hits.map((h) => `- ${h.id}: ${h.title} (last used ${new Date(h.lastUsedAt).toISOString().slice(0, 10)})`).join("\n")}`;
         if (!i.title) return `No workspace matches "${i.find}". Create one with a title and objective if this is new work.`;
       }
       if (i.title) {
-        const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}) });
+        const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}), ...keptPrivate(i.title, i.objective ?? i.title) });
         ws.record("planned", i.objective ?? i.title, { by: "model" });
         return `Created workspace ${ws.id}: "${ws.meta.title}". It is empty; write files with workspace_write.`;
       }
       const all = mine.list();
+      showsKept(...all);
       return all.length ? `Workspaces:\n${all.map((m) => `- ${m.id}: ${m.title} (last used ${new Date(m.lastUsedAt).toISOString().slice(0, 10)})`).join("\n")}` : "No workspaces yet.";
     },
   };
@@ -353,7 +362,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, action: z.enum(["save", "restore", "changes"]), id: z.string().max(60).optional(), label: z.string().max(200).optional() }).strict(),
     async run(i) {
       const ws = get(i.workspace);
-      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label ?? "checkpoint")}.`;
+      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label)}.`;
       const cp = i.id ?? ws.checkpoints().at(-1)?.id;
       if (!cp) return "No checkpoints yet.";
       if (i.action === "restore") { ws.restore(cp); ws.record("attempted", `Restored checkpoint ${cp}`, { by: "tool" }); return `Restored ${cp}.`; }

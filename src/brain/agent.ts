@@ -7,6 +7,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
+import { hideContacts } from "../shared/hide-contacts.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { inventedNumber, isGuess, isGuessedNumber, knownAddresses, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook, type ResultSource } from "../governor-recipients.ts";
@@ -589,6 +590,9 @@ export const BASICS_GROUP = "basics";
 /** How long a group's line is in the small-window form's load_tools listing. */
 const SMALL_GROUP_LINE = 44;
 
+/** A rule's own words, for the model: whom it is about is left out where any model may answer, as in the list of rules it always gets (E-93). */
+const ruleWords = (text: string): string => (taskHoldsPrivate() ? text : hideContacts(text));
+
 /**
  * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
  * conversation that already holds such data starts with it, and every model call of the task, its sub-agents and its
@@ -609,6 +613,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const now = opts.now ?? Date.now;
   const started = now();
   const signal = opts.signal ?? NEVER;
+  /** For the event log, which any conversation may read: the reason, but of a private task only what kind of failure it was (E-93). */
+  const whyFailed = (text: string, kind = "failed", isPrivate = false): string => (isPrivate || taskHoldsPrivate() ? kind : opts.logger.redact(text.slice(0, 200)));
   let taintedNow = (): boolean => false;
   let guessNow = (_address: string): boolean => false;
   let guessedNumberNow = (_number: string): boolean => false;
@@ -1432,7 +1438,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           addStep(step);
           sincePlan += 1;
           window += 1;
-          opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: opts.logger.redact(text.slice(0, 200)) });
+          opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: whyFailed(text, "invalid") });
           opts.onStep?.(step);
           newMessages.push({ role: "tool", text, toolCallId: call.id, isError: true });
           continue;
@@ -1563,13 +1569,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           result = { text: POPUP_SENT_BACK, isError: true };
           opts.logger.info("hesitation_sent_back", { taskId: record.id, tool: call.name });
         } else if (held) {
-          result = { text: held.text, isError: true };
+          result = { text: ruleWords(held.text), isError: true };
           opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive?.n ?? held.rule });
         } else if (verdict.decision === "deny") {
           result = { text: verdict.reason, isError: true };
           opts.logger.info("governor_refused", { taskId: record.id, tool: call.name });
         } else if (verdict.decision === "ask" && tool) {
-          if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
+          if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
           else {
             approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason });
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
@@ -1685,14 +1691,18 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Mail, contacts, customer records (S-02): this task's model calls from now on go only to providers that keep them private.
         // A result made while the task holds them is private too: a sub-agent's report can carry mail it read itself, and only
         // this message is saved in the conversation.
-        // So is a page of his own in the browser, and a file that such a task wrote (E-93).
-        const shows = ran && !result.isError;
+        // So is a page of his own in the browser, and a file that such a task wrote (E-93), shown by a call that failed too: `diff` of two
+        // files that differ and `cat notes.md && npm test` end with an error, and a command cut off comes back with its last lines. A
+        // read that threw (no such file) showed nothing.
+        const shows = !result.isError || result.errorClass === undefined
+          || (!result.rejected && isPlainObject(call.input) && ["command", "script", "args"].some((k) => k in (call.input as object)));
         const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate()
-          || (shows && (readsPrivateFile(call.name, call.input, result.text) || Boolean(tool?.privateResult && safeBool(() => tool.privateResult!(result.text))))));
+          || Boolean(tool?.privateResult && safeBool(() => tool.privateResult!(result.text)))
+          || (shows && readsPrivateFile(call.name, call.input, result.text)));
         if (privateResult) holdPrivate(result.text);
         if (ran && risk !== "read_only") noteFiles(call.name, call.input, result.text, { holds: taskHoldsPrivate(), since: t0 });
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
-        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
+        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: whyFailed(result.text, result.errorClass, privateResult) }) });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(saidYesTo.length ? { addresses: saidYesTo } : {}), untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;

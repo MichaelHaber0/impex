@@ -220,6 +220,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       schedule.setTriggerState(job.id, fired.state);
       if (!fired.fired) continue;
       app.logger.info("trigger_fired", { job: job.id, kind: job.trigger.kind });
+      if (job.trigger.kind === "email") isPrivate = true; // sender, subject and first words of his mail: in what he is told and in the run's prompt (S-02)
       if (job.trigger.notifyOnly) {
         await send(`${short(job.objective)}\n\n${fired.what}`, undefined, fired.what);
         continue;

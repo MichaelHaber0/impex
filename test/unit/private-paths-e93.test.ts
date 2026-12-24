@@ -174,6 +174,28 @@ test("E-93: a file a private task wrote is private when another conversation rea
   assert.equal(shell.session.messages.find((m) => m.role === "tool")?.privateData, true, "a command that names it");
 });
 
+test("E-93: a command that ends with an error, or is cut off, shows the file all the same; a read that found no file shows nothing", async (t) => {
+  const dir = tmp();
+  const owing = path.join(dir, "owing.md"), plain = path.join(dir, "plain.md");
+  fs.writeFileSync(plain, "Buy milk.");
+  const a = app(t, [call("g1", "mailbox_read")], [...write(owing, "Dana owes 4,000 (4411)."), { reply: "Saved." }], full);
+  await a.ask("Read my newest mail and write what is owed to a file");
+  const webmail = { name: "browser", listTools: async () => [{ name: "browser_click" }], callTool: async () => ({ text: `### Error\nThe button is hidden\n### Page\n- Page URL: https://mail.google.com/mail/u/0/\n${MAIL}`, isError: true }), close() {} };
+  const browser = await mcpTools("browser", webmail as never, { uiControl: true });
+  const cases: Array<[isPrivate: boolean, tool: string, input: Record<string, unknown>]> = [
+    [true, "run_command", { command: `cat ${owing}; exit 1` }], [true, "run_command", { command: `cat ${owing}; sleep 30`, timeout_s: 2 }], [true, "browser__browser_click", { ref: "e1" }],
+    [false, "run_command", { command: `cat ${plain}; exit 1` }], [false, "read_file", { path: path.join(dir, "calendar.ics") }],
+  ];
+  for (const [isPrivate, tool, input] of cases) {
+    const what = `${tool} ${JSON.stringify(input)}`;
+    const b = app(t, [call("g2", tool, input), { reply: "It failed." }, { reply: "It failed." }], [{ reply: "It failed." }, { reply: "It failed." }], { ...full, IMPEX_DATA_DIR: a.dataDir }, [mailbox, ...browser]);
+    const { session } = await b.ask("Do this once and tell me what it says");
+    const shown = session.messages.find((m) => m.role === "tool")!;
+    assert.deepEqual([shown.isError, shown.privateData === true], [true, isPrivate], `${what}: ${shown.text}`);
+    assert.doesNotMatch(sent(b.gemini), /4411/, what);
+  }
+});
+
 test("E-93: the web page or program a private task wrote is made to be published or run: it carries no mark", async (t) => {
   const file = path.join(tmp(), "index.html");
   const a = app(t, [call("g1", "mailbox_read")], [...write(file, "<h1>Dana's bakery</h1>"), { reply: "Saved." }], full);
@@ -238,6 +260,64 @@ test("E-93: the name of a private file makes a conversation private for that fil
   assert.equal(readsPrivateFile("read_file", { path: path.join(game, "owing.md") }, "Dana owes"), true);
 });
 
+test("E-93: what IMPEX keeps of a private task in its own data folder is private when a file tool or a command reads it in another conversation", async (t) => {
+  const above = tmp(), data = path.join(above, "data"), at = (name: string) => path.join(data, name), sh = (bash: string, powershell: string) => (process.platform === "win32" ? powershell : bash);
+  const a = app(t, [call("g1", "mailbox_read")], [call("q1", "list_add", { list: "to pay", items: [MAIL] }), { reply: `Noted: ${MAIL}` }], { ...full, IMPEX_DATA_DIR: data });
+  await a.ask("Read my newest mail and put it on a list");
+  a.app.close();
+  fs.mkdirSync(at("photon-files"), { recursive: true });
+  fs.writeFileSync(at("photon-files/1-menu.md"), "Soup 6, bread 2.");
+  assert.match(fs.readFileSync(at("tasks.jsonl"), "utf8"), /4411/, "this is about files that do hold it");
+  const command = (bash: string, powershell: string, cwd?: string) => ({ command: sh(bash, powershell), ...(cwd ? { cwd } : {}) });
+  const cases: Array<[isPrivate: boolean, tool: string, input: Record<string, unknown>, shows: RegExp]> = [
+    [true, "read_file", { path: at("tasks.jsonl") }, /4411/], [true, "read_file", { path: at("lists.json") }, /4411/], [true, "code_search", { pattern: "4411", path: data }, /4411/],
+    [true, "run_command", command(`cat ${data}/sessions/*.json`, `Get-Content ${data}\\sessions\\*.json`), /4411/],
+    [true, "run_command", command(`cd ${data} && grep -rn 4411 .`, `cd ${data}; Get-ChildItem -Recurse -File | Select-String 4411`), /4411/],
+    [true, "run_command", command(`grep -rh 4411 ${data}`, `Get-ChildItem ${data} -Recurse -File | Get-Content | Select-String 4411`), /4411/],
+    [true, "run_command", { command: `node -e "console.log(require('fs').readFileSync('${at("lists.json").replaceAll("\\", "/")}','utf8'))"` }, /4411/],
+    [true, "run_command", command("grep -rn 4411 .", "Get-ChildItem -Recurse -File | Select-String 4411", above), /4411/],
+    [false, "read_file", { path: at("usage.jsonl") }, /./], [false, "read_file", { path: at("log.jsonl") }, /./], [false, "read_file", { path: at("photon-files/1-menu.md") }, /Soup/],
+    [false, "run_command", command(`ls -la ${data}`, `Get-ChildItem ${data}`), /lists\.json/],
+    [false, "run_command", command(`du -sk ${data}/* | sort -n | tail -3`, `Get-ChildItem ${data} | Sort-Object Length | Select-Object -Last 3 | Format-Table Name, Length`), /\d/],
+    [false, "run_command", command(`wc -l ${at("tasks.jsonl")}`, `(Get-Item ${at("tasks.jsonl")}).Length`), /\d/],
+  ];
+  for (const [isPrivate, tool, input, shows] of cases) {
+    const group = ["code_search"].includes(tool) ? [call("l1", "load_tools", { group: "code" })] : [];
+    const b = app(t, [...group, call("g2", tool, input), { reply: "It says this." }, { reply: "It says this." }], [{ reply: "It says this." }, { reply: "It says this." }], { ...full, IMPEX_DATA_DIR: data });
+    const { session } = await b.ask("Do this once and tell me what it says");
+    const shown = session.messages.find((m) => m.role === "tool" && m.toolCallId === "g2")!, what = `${tool} ${JSON.stringify(input)}`;
+    assert.match(shown.text, shows, what);
+    assert.equal(shown.privateData === true, isPrivate, `${what}: ${shown.text.slice(0, 200)}`);
+    assert.doesNotMatch(sent(b.gemini), /4411/, what);
+    b.app.close();
+  }
+});
+
+test("E-93: the event log says that a call of a private task failed, not what it showed or named; of any other task it keeps the reason", async (t) => {
+  const fails = (words: string) => ({ command: process.platform === "win32" ? `Write-Output '${words}'; exit 3` : `echo '${words}'; exit 3` });
+  const failed = (dir: string) => fs.readFileSync(path.join(dir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { event: string; ok?: boolean; tool?: string; error?: string }).filter((e) => e.event === "tool_call" && e.ok === false);
+  const own = app(t, [call("g1", "mailbox_read")], [call("q1", "run_command", fails(MAIL.replace("$", ""))), call("q2", "read_file", { path: path.join(tmp(), "Dana Ruiz 4411.md") }), call("q3", "look_up_4411"), { reply: "None of that worked." }, { reply: "None of that worked." }], full);
+  await own.ask("What does my newest mail say? Then look for it on this computer");
+  const lines = failed(own.dataDir);
+  assert.deepEqual(lines.map((l) => l.tool), ["run_command", "read_file", "look_up_4411"]);
+  assert.ok(lines.every((l) => l.error), "that it failed, and what kind of failure it was");
+  assert.doesNotMatch(lines.map((l) => l.error).join("\n"), /4411|Dana|4,000/);
+  const other = app(t, [call("g1", "run_command", fails("The shop opens at nine")), { reply: "It failed." }, { reply: "It failed." }], [], full);
+  await other.ask("Ask the shop's script when it opens");
+  assert.match(failed(other.dataDir)[0]!.error!, /exit code 3\s+The shop opens at nine/);
+});
+
+test("E-93: a work folder that lies inside IMPEX's data folder is his work, not one of IMPEX's records", (t) => {
+  const data = tmp(), work = path.join(data, "workspace"), since = Date.now();
+  t.after(() => keepPrivateFilesIn(undefined));
+  keepPrivateFilesIn(path.join(data, "private-files.json"), work);
+  for (const name of ["shop/README.md", "game/README.md"]) { fs.mkdirSync(path.dirname(path.join(work, name)), { recursive: true }); fs.writeFileSync(path.join(work, name), "Read me"); }
+  fs.writeFileSync(path.join(data, "goals.json"), "[]");
+  noteFiles("write_file", { path: path.join(work, "shop/README.md") }, `Wrote ${path.join(work, "shop/README.md")}`, { holds: true, since });
+  const shows = (command: string, cwd = path.join(work, "game")) => readsPrivateFile("run_command", { command, cwd }, "Read me");
+  assert.deepEqual([shows("cat README.md"), shows("cat ../shop/README.md"), shows("cat ../../goals.json"), shows("grep -rh Read ."), shows("grep -rh Read ../..")], [false, true, true, false, true]);
+});
+
 // ---- what he types himself ------------------------------------------------------------------------------------------
 
 test("E-93: his own message is private when he says so or when it holds a card, account or social security number", async (t) => {
@@ -277,10 +357,56 @@ test("E-93: a rule goes to every model with its names and addresses left out, an
   assert.match(a.groq.calls.at(-1)!.system, /dana@rival\.example/);
 });
 
+test("E-93: the address in a rule is told only in private: the list of his rules, a rule he lifts, a call that a rule holds back", async (t) => {
+  const mail: Tool<{ to: string; subject: string; body: string }> = { name: "send_email", description: "Send an email", risk: "consequential", noReplay: true, input: z.object({ to: z.string(), subject: z.string(), body: z.string() }).strict(), run: async ({ to }) => `Sent to ${to}` };
+  const done = { reply: "Here it is." };
+  const world = (gemini: FakeStep[], said = "Don't email dana@rival.example or call 555 010 4411 77 until I say so") => {
+    const a = app(t, [...gemini, done, done], [done, done], { IMPEX_AUTONOMY: "full" }, [mail]);
+    a.app.directives.add({ said, actions: ["email"] });
+    a.app.businessOs.constitution.add("Never mention Acme and never email @rival.example", { owner: { via: "dashboard" } });
+    return a;
+  };
+  const LEFT_OUT = /rival\.example|010 4411|Acme/;
+  // He asks for the list: he gets it in full, and from there on the talk stays on models that keep it private.
+  const list = world([call("l", "load_tools", { group: "rules" }), call("x", "rules_list")]);
+  const { session } = await list.ask("Which rules did I give you?");
+  const shown = session.messages.find((m) => m.toolCallId === "x")!;
+  assert.match(shown.text, /rule 1: "Don't email dana@rival\.example or call 555 010 4411 77/);
+  assert.equal(shown.privateData, true);
+  assert.doesNotMatch(sent(list.gemini), LEFT_OUT);
+  const plain = world([call("l", "load_tools", { group: "rules" }), call("x", "rules_list")], "Don't email the stores until I say so");
+  assert.equal((await plain.ask("Which rules did I give you?")).session.messages.find((m) => m.toolCallId === "x")!.privateData, undefined, "a rule about nobody in particular");
+  // His words lift nothing: the refusal names the rule.
+  const kept = world([call("l", "load_tools", { group: "rules" }), call("x", "rule_lift", { rule: 1 })]);
+  assert.match((await kept.ask("What is the capital of France?")).session.messages.find((m) => m.toolCallId === "x")!.text, /does not lift rule 1/);
+  assert.doesNotMatch(sent(kept.gemini), LEFT_OUT);
+  // A rule holds a call back, and he lifts one with a message: said without whom it is about.
+  const held = world([call("x", "send_email", { to: "bob@shop.example", subject: "Hours", body: "We open at nine." })]);
+  assert.match((await held.ask("Email bob@shop.example that we open at nine")).session.messages.find((m) => m.toolCallId === "x")!.text, /^Not run: this breaks a standing rule Michael set, rule 1: "Don't email \[an address/);
+  assert.doesNotMatch(sent(held.gemini), LEFT_OUT);
+  const lifted = world([]);
+  await lifted.ask("lift rule B1");
+  assert.equal(lifted.app.businessOs.constitution.active().length, 0);
+  assert.match(sent(lifted.gemini), /Rule B1 of the business constitution .*was lifted/);
+  assert.doesNotMatch(sent(lifted.gemini), LEFT_OUT);
+});
+
 test("E-93: what is left out of a rule is only the address, the phone number or the name it is about", () => {
   assert.equal(hideContacts("Never email dana@rival.example or call +1 (555) 123-4567 before 2026-12-24 10:30"), "Never email [an address: only shown in private conversations] or call [a phone number: only shown in private conversations] before 2026-12-24 10:30");
   assert.equal(hideContacts("never email: @rival.example, @acme", ["rival.example", "acme"]), "never email: [a name: only shown in private conversations], [a name: only shown in private conversations]");
   assert.equal(hideContacts("Never spend more than $1,000,000.00 a month"), "Never spend more than $1,000,000.00 a month");
+});
+
+test("E-93: a long run of the same signs is read at once, by what hides an address, by what looks for people in a table and in his own message", () => {
+  for (const unit of ["a", "a.", "1", "-", "AB12", "\n", " ", "12 ", "x@a", "password "]) {
+    const long = unit.repeat(Math.floor(60_000 / unit.length)), at = performance.now();
+    hideContacts(long);
+    readsPrivateFile("read_file", { path: "/tmp/people.csv" }, long);
+    saysPrivate(long);
+    assert.ok(performance.now() - at < 700, `${JSON.stringify(unit)}: ${Math.round(performance.now() - at)} ms`);
+  }
+  assert.ok(saysPrivate("Hi.\n\n   Confidential: Dana is leaving"));
+  assert.equal(readsPrivateFile("read_file", { path: "/tmp/people.csv" }, `${"x".repeat(5_000)},dana@shop.example`), true);
 });
 
 test("E-93: a lesson learned in a private task, and what a private request was about, stay out of other conversations", () => {

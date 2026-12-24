@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Engine } from "./engine.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { showsKept } from "../models/private-data.ts";
 
 export const PROACTIVE_GROUP = "dashboard";
 
@@ -21,11 +22,13 @@ export function proactiveTools(engine: Engine, o: { enabled: () => boolean }): T
       if (dismiss) {
         if (currentTaskOrigin()?.unattended) throw new Error(`Not changed: this run was started by ${currentTaskOrigin()!.unattended}, not by a message from Michael.`);
         const o2 = engine.dismiss(dismiss);
+        showsKept(o2);
         return o2 ? `Dropped: ${o2.text}` : `No item ${dismiss}.`;
       }
       if (!o.enabled()) return "The proactive engine is off (IMPEX_PROACTIVE=off), so nothing is being watched for him beyond what he asked for.";
       const list = (await engine.scan()).slice(0, 8);
       const s = engine.stats();
+      showsKept(...list);
       if (!list.length) return `Nothing stands out: every mission and task he has is on track. (${s.dropped} weak signals were set aside.)`;
       return [`${list.length} worth his attention (highest first):`, ...list.map((x) => `- ${x.id} [${x.decision}, ${x.score}] ${x.text}${x.action ? ` ${x.action}` : ""}`), "He can say \"Continue.\" to have me act on one, or \"stop monitoring that\" to drop it."].join("\n");
     },

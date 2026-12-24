@@ -12,6 +12,7 @@ import { isSafetyCode, runGuarded } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { isPrivateFile } from "../../models/private-files.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
@@ -704,6 +705,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     group: CODE_GROUP,
     untrustedOutput: true,
     untrustedFor: (i) => !ownFolder(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
+    privateResult: (text) => isPrivateFile(text.split("\n", 1)[0]!), // the notes come below the file's own path (E-1498)
     input: memoryInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path);
