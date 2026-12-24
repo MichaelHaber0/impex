@@ -97,7 +97,7 @@ export interface RouterOptions {
   codeScore?: (key: string) => number;
   /** What is known about each model's allowance (ADR-0028). Without one the router keeps its own, in memory. */
   ledger?: Ledger;
-  /** Taken out of every text on its way to a model, wherever it stood: the owner's safeword (ADR-0404). */
+  /** Taken out of every text on its way to a model, wherever it stood. */
   hide?: (text: string) => string;
 }
 
