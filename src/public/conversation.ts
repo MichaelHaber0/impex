@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { AdapterRequest, ChatMessage, ImagePart, ProviderAdapter, ProviderId, ToolCall } from "../models/types.ts";
 import { calculate } from "../tools/builtin/calculate.ts";
+import { programTool, roomFor } from "../tools/builtin/program.ts";
 import type { Tool } from "../tools/registry.ts";
 import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
 import type { Control } from "./control.ts";
@@ -84,16 +85,18 @@ const LINE_CALL_STYLE = `This is a live voice call the user opened from this cha
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
-const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart"] as const;
+const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart", "run_program"] as const;
 const BACKGROUND_TOOLS = new Set<string>(["calculate", "search_memory", "research", "web_search", "read_page", "make_document", "make_spreadsheet", ...MAKERS]);
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, run_program: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, stress_test_models: 10 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, make_chart: 40_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
-const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, stress_test_models: 8_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, make_chart: 40_000, run_program: 45_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
+const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, stress_test_models: 8_000, run_program: 6_000 };
+/** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
+const PROGRAM_BYTES = 16 * 1024 * 1024;
 
 const remember = z.object({
   text: z.string().trim().min(1).max(1000), kind: z.enum(["fact", "preference", "instruction", "rule", "decision", "project", "business"]).default("fact"),
@@ -150,6 +153,8 @@ export class PlatformChat {
   modelTest: ModelTest | undefined;
   /** Set where "call me" gives a link. */
   calls = false;
+  /** What this service may use in all, in bytes: a program runs only when there is room for it. */
+  memoryLimit: number | undefined;
 
   constructor(o: { state?: AccountState; store: TenantStore; gate: ModelGate; providers: (provider: string) => Pick<ProviderAdapter, "complete"> | undefined; control: Control; budget?: Budget; fetch?: typeof fetch; jobs?: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; speech?: Speech; now?: () => number; mail?: MailService; feedback?: Feedback }) {
     this.store = o.store; this.gate = o.gate; this.providers = o.providers; this.control = o.control;
@@ -213,6 +218,8 @@ export class PlatformChat {
       declare({ tool: make.contact, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_contact }),
       declare({ tool: make.qr, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_qr }),
       declare({ tool: make.chart, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_chart, concurrent: 2 }),
+      declare({ tool: programTool({ message: () => [userText, ...files.sent.map((f) => f.text)].join("\n"), zone: () => this.state?.zone(t.account), save: make.textFile, bytes: PROGRAM_BYTES, room: () => this.memoryLimit === undefined || roomFor(this.memoryLimit) }),
+        permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.run_program }),
     ];
     if (this.jobs) {
       const r = reminderTools({ account: t.account, jobs: this.jobs, userText, tainted: () => web.tainted, now: this.now, zone: () => this.state?.zone(t.account) });
@@ -403,7 +410,7 @@ export class PlatformChat {
       for (const f of fileTexts) messages.push({ role: "user", text: web.wrap(`file ${f.name}`, f.text) });
       if (bg) for (const u of bg.urls) web.vouched.add(u); // a search in an earlier step returned them
       if (bg?.earlier) { web.tainted = true; messages.push({ role: "user", text: web.wrap("the earlier steps of this job", bg.earlier) }); }
-      const files = new TurnFiles();
+      const files = new TurnFiles(fileTexts);
       // Feedback (ADR-0172): rules over the user's own words, no model call. A clear wish is recorded here, before the model
       // is asked, so it counts even when the model is unavailable; a vague one only adds a sentence to this turn's prompt.
       const wish: { result?: SubmitResult } = {};

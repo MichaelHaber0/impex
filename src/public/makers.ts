@@ -38,17 +38,19 @@ const chartInput = z.object({
 }).strict();
 
 export function makerTools(out: TurnFiles, o: { tainted: () => boolean; now: () => number; png?: (svg: string) => Promise<Buffer | undefined> }) {
+  /** A text file by its ending; what a program saved comes in here too. */
+  const textFile = (filename: string, content: string): string => {
+    const ending = /\.([A-Za-z0-9]{1,12})$/.exec(filename)?.[1]?.toLowerCase() ?? "", mime = TEXT_FILES[ending];
+    if (!mime) throw new Error(INSTEAD[ending] ? `A .${ending} is made with ${INSTEAD[ending]}.` : `"${filename.slice(-20)}" is not a kind of text file IMPEX makes. Use one of: ${Object.keys(TEXT_FILES).join(", ")}.`);
+    if (o.tainted() && /^(?:html?|svg|xml)$/.test(ending) && ACTS.test(content)) throw new Error("After reading web pages IMPEX makes only a plain page: no scripts, forms, frames or sign-in fields. Leave them out, or ask the user to ask for it in a new message.");
+    const text = o.tainted() && /^[ct]sv$/.test(ending) ? plainCells(content) : content;
+    return out.add({ name: fileNameOf(filename.replace(/\.[A-Za-z0-9]+$/, ""), ending), mime, bytes: Buffer.from(text, "utf8") });
+  };
   const card = (f: CardFile) => `${out.add({ name: f.name, mime: f.mime, bytes: f.bytes })}\n${f.said}`;
   const file: Tool<z.infer<typeof fileInput>> = {
     name: "make_file", description: "Make a text file of any kind for the user: a web page or small app (.html), CSV, source code, JSON, SVG, plain text. It is sent with your reply.",
     risk: "reversible", input: fileInput,
-    async run({ filename, content }) {
-      const ending = /\.([A-Za-z0-9]{1,12})$/.exec(filename)?.[1]?.toLowerCase() ?? "", mime = TEXT_FILES[ending];
-      if (!mime) throw new Error(INSTEAD[ending] ? `A .${ending} is made with ${INSTEAD[ending]}.` : `"${filename.slice(-20)}" is not a kind of text file IMPEX makes. Use one of: ${Object.keys(TEXT_FILES).join(", ")}.`);
-      if (o.tainted() && /^(?:html?|svg|xml)$/.test(ending) && ACTS.test(content)) throw new Error("After reading web pages IMPEX makes only a plain page: no scripts, forms, frames or sign-in fields. Leave them out, or ask the user to ask for it in a new message.");
-      const text = o.tainted() && /^[ct]sv$/.test(ending) ? plainCells(content) : content;
-      return out.add({ name: fileNameOf(filename.replace(/\.[A-Za-z0-9]+$/, ""), ending), mime, bytes: Buffer.from(text, "utf8") });
-    },
+    async run({ filename, content }) { return textFile(filename, content); },
   };
   const event: Tool<z.infer<typeof eventsInput>> = {
     name: "make_event", description: "Make a calendar file (.ics) with one or more events, also repeating ones. A tap adds them to the user's calendar; no connected iPhone is needed.",
@@ -74,5 +76,5 @@ export function makerTools(out: TurnFiles, o: { tainted: () => boolean; now: () 
       return out.add({ name: fileNameOf(title, "png"), mime: "image/png", bytes });
     },
   };
-  return { file, event, contact, qr, chart };
+  return { file, event, contact, qr, chart, textFile };
 }

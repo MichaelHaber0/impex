@@ -81,10 +81,11 @@ export function createPlatform(c: PlatformConfig) {
   }) : undefined;
   const chat = new PlatformChat({ store, state, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
     ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
+  chat.memoryLimit = c.memoryLimit ?? 180 * 1024 * 1024;
   const modelTest = c.accounts.attach((db) => new ModelTest({ db, accounts: c.accounts, gate, providers: c.providers ?? (() => undefined), zone: (account) => state.zone(account),
     ...(c.now ? { now: c.now } : {}), ...(c.testSleep ? { sleep: c.testSleep } : {}), ...(c.log ? { log: c.log } : {}) }));
   const api = platformApi({
-    accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
+    accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: chat.memoryLimit, log: c.log ?? (() => {}),
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
     ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false),

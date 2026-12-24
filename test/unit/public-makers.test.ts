@@ -86,12 +86,12 @@ test("a chart is a picture; where none can be drawn the answer says what to do i
 // ---- through a whole turn
 
 type Step = { text?: string; tools?: [string, object][] };
-function platform(t: TestContext, script: (req: AdapterRequest, n: number) => Step) {
+function platform(t: TestContext, script: (req: AdapterRequest, n: number) => Step, memoryLimit = 1e12) {
   const dir = mkdtempSync(join(tmpdir(), "impex-makers-"));
   const accounts = new Accounts(":memory:", randomBytes(32));
   const asked: AdapterRequest[] = [];
   const p = createPlatform({
-    accounts, dataDir: dir, memoryLimit: 1e12, webFetch: (async () => { throw new Error("no network in tests"); }) as typeof fetch,
+    accounts, dataDir: dir, memoryLimit, webFetch: (async () => { throw new Error("no network in tests"); }) as typeof fetch,
     policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
     candidates: [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient" as const, context: 128_000, tools: true }],
     providers: () => ({ async complete(req: AdapterRequest) {
@@ -104,7 +104,7 @@ function platform(t: TestContext, script: (req: AdapterRequest, n: number) => St
   p.store.provision(account);
   const conversation = p.store.tenant(account).createConversation("c").id;
   t.after(() => { accounts.close(); rmSync(dir, { recursive: true, force: true }); });
-  return { asked, say: (text: string) => p.chat.turn(account, conversation, text) };
+  return { asked, say: (text: string, o: Parameters<typeof p.chat.turn>[3] = {}) => p.chat.turn(account, conversation, text, o) };
 }
 const names = (req: AdapterRequest | undefined) => (req?.tools ?? []).map((x) => x.name);
 
@@ -113,6 +113,29 @@ test("on the public number: 'make me a qr code' is offered the tool, and the pic
   const r = await p.say("make me a qr code for https://example.com");
   assert.ok(names(p.asked[0]).includes("make_qr"));
   assert.deepEqual(r.files?.map((f) => f.name), ["QR code.png"]);
+});
+
+test("on the public number a program runs on the user's own list and file, and hands them a file", async (t) => {
+  const p = platform(t, (_, n) => n === 1 ? { tools: [["run_program", { code: "const l = [...new Set(message.split(/\\n/).slice(1).map((x) => x.trim()).filter(Boolean))].sort(); saveFile('guests.csv', l.join('\\n')); print(l.length + ' names');" }]] } : { text: "Two of them were there twice." });
+  const r = await p.say("remove the duplicates and sort this list:\nDana\nSam\nDana\nAvi", { attachments: [{ kind: "file", mime: "text/plain", name: "more.txt", bytes: Buffer.from("Zoe\nSam") }] });
+  assert.ok(names(p.asked[0]).includes("run_program"));
+  assert.match(p.asked[1]!.messages.at(-1)!.text, /^Printed:\n4 names\nMade guests\.csv/);
+  assert.deepEqual(r.files?.map((f) => [f.name, f.mime, f.bytes.toString()]), [["guests.csv", "text/csv", "Avi\nDana\nSam\nZoe"]]);
+});
+
+test("a server without room says so instead of running the program", async (t) => {
+  const p = platform(t, (_, n) => n === 1 ? { tools: [["run_program", { code: "1 + 1" }]] } : { text: "Two." }, 60 * 1024 * 1024);
+  await p.say("run this code: 1 + 1");
+  assert.match(p.asked[1]!.messages.at(-1)!.text, /no room for a program/);
+});
+
+test("run_program is shown for what needs exact work, and not for talk", () => {
+  const all = ["web_search", "run_program"].map((name) => ({ name, description: "", inputSchema: {} }) as unknown as ToolSpec);
+  const offered = (text: string) => offerTools(all, text).some((s) => s.name === "run_program");
+  for (const text of ["solve this sudoku: 53..7....", "simulate rolling 2 dice 10000 times", "generate 10 strong random passwords", "pick a random winner from this list: Ana, Bo, Cy", "how many r's are in strawberry", "sort these names alphabetically", "remove duplicates from this list",
+    "run this python code: print(2**100)", "what is the 100th prime number", "convert this csv to json", "secret santa for 6 people", "make a round robin schedule for 8 teams", "how many days until july 4", "mortgage payment table for 400k at 6% over 30 years", "what are the odds of two people sharing a birthday in a group of 23",
+    "decode this base64: aGk=", "count the words in this text", "flip a coin 100 times", "write an algorithm for tic tac toe"]) assert.ok(offered(text), text);
+  for (const text of ["hey how are you", "what's the weather in miami", "write a happy birthday text for my mom", "who won the game last night", "remind me to call mom at 5", "translate good morning to french"]) assert.ok(!offered(text), text);
 });
 
 test("each maker is shown only to a message about it, in the words people use", () => {

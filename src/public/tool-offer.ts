@@ -6,6 +6,7 @@
 import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
+import { PROGRAM_WORDS } from "../shared/program-words.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
 export const MAX_OFFERED_TOOLS = 16;
@@ -45,6 +46,7 @@ const TOPICS: { tools: readonly string[]; words: Pick<RegExp, "test"> }[] = [
   { tools: ["make_contact"], words: /\b(?:contact (?:cards?|files?)|v-?cards?|vcf|business cards?|(?:my|to|as a|new) contacts?|save (?:\w+ ){1,4}(?:number|contact))\b/i },
   { tools: ["make_qr"], words: /\b(?:qr|bar ?codes?|scan(?:nable)? codes?)\b/i },
   { tools: ["make_chart"], words: /\b(?:charts?|graphs?|plot(?:s|ted)?|histograms?|visuali[sz]e|pie|diagrams?|infographics?)\b/i },
+  { tools: ["run_program"], words: PROGRAM_WORDS },
   { tools: [STRESS_TOOL], words: { test: aboutModelTest } },
   { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
 ];
@@ -78,7 +80,7 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
 
 /** What does most things there is no tool of its own for, with what it is for (a second look at a "no", ADR-0399). */
 const WIDE: readonly [string, string][] = [
-  ["web_search and read_page", "anything on the web"], ["make_document", "a Word or PDF file"], ["make_spreadsheet", "a table as a file"],
+  ["web_search and read_page", "anything on the web"], ["run_program", "anything a small program works out or converts"], ["make_document", "a Word or PDF file"], ["make_spreadsheet", "a table as a file"], ["make_file", "a web page, CSV, code or any text file"],
   ["start_job", "long work in the background"], ["schedule_job", "watching or repeating something"],
 ];
 /**
