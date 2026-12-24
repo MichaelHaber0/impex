@@ -15,6 +15,7 @@ import type { ActionCall } from "../directives/store.ts";
 import type { Recovery } from "../recovery/store.ts";
 import type { Category, Priority } from "../notify/courier.ts";
 import { defaultRunner, parseCommand, runCheck, type CheckResult, type CheckSpec, type Fetch, type Runner } from "./checks.ts";
+import type { OpenSite } from "./site-browser.ts";
 import { DEFAULT_LIMITS, describeDiff, diffOf, emptyDiff, logTail, manifestOf, restoreSnapshot, takeSnapshot, type Diff, type Limits, type Manifest } from "./files.ts";
 import { createMaintenanceStore, emptyState, productSchema, type Attempt, type Evidence, type Outage, type Product, type ProductInput, type ProductState } from "./store.ts";
 
@@ -57,6 +58,8 @@ export interface MaintenanceOptions {
   now?: () => number;
   runner?: Runner;
   fetch?: Fetch;
+  /** Opens a watched site in a browser (default: the site builder's check in headless Chrome). */
+  openSite?: OpenSite;
   sleep?: (ms: number) => Promise<void>;
   /** Failing checks in a row before it counts (1..5, default 2). */
   confirmAfter?: number;
@@ -184,13 +187,15 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
     } catch (e) { warn(`notification about ${p.id} not sent: ${e instanceof Error ? e.message : String(e)}`); }
   };
 
-  async function checkAll(p: Product, quietRetries: boolean): Promise<CheckResult[]> {
+  async function checkAll(p: Product, st: ProductState, quietRetries: boolean): Promise<CheckResult[]> {
     const out: CheckResult[] = [];
+    const looks = (st.looks ??= {});
+    const deps = { runner, fetch: o.fetch, timeoutMs, openSite: o.openSite, looks, now, limits };
     for (const spec of p.checks) {
-      let r = await runCheck(spec, p.folder, { runner, fetch: o.fetch, timeoutMs });
+      let r = await runCheck(spec, p.folder, deps);
       for (let i = 0; quietRetries && i < retries && !r.ok && r.temporary; i++) {
         await sleep(retryWait);
-        r = await runCheck(spec, p.folder, { runner, fetch: o.fetch, timeoutMs });
+        r = await runCheck(spec, p.folder, deps);
       }
       out.push(r);
     }
@@ -291,7 +296,7 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
     let rollback = "";
     if (!out.told.blocked && p.repair.rollback === "on_give_up" && p.folder && st.green?.snapshot) {
       const r = restoreSnapshot(p.folder, snapDir(p.id, "green"), st.green.manifest, manifestOf(p.folder, limits));
-      const again = await checkAll(p, false);
+      const again = await checkAll(p, st, false);
       rollback = ` Because you allowed it, I put back the last working copy (from ${st.green.at}: ${describeDiff({ added: [], removed: r.removed, modified: r.restored })}); the checks now ${again.every((x) => x.ok) ? "pass" : "still fail"}.`;
     }
     const tried = out.attempts.map((a) => `attempt ${a.n}: ${a.outcome ?? "not finished"}${a.changed ? ` (${describeDiff(a.changed)})` : ""}${a.reverted ? ", undone" : ""}`).join("; ");
@@ -326,7 +331,7 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
       return giveUp(p, st);
     }
     // TEST: IMPEX's own checks and regression run, whatever the goal said.
-    const results = await checkAll(p, false);
+    const results = await checkAll(p, st, false);
     const reg = await regressionOf(p);
     st.last = results;
     st.lastCheckAt = iso();
@@ -342,7 +347,7 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
         `What broke: ${findingsLine(out.evidence)} (seen ${out.openedAt}).`,
         `What I found: changed since it last worked: ${describeDiff(out.evidence.changedSinceGreen)}. Cause: ${out.evidence.cause}.`,
         `What the repair changed (from the files themselves): ${describeDiff(a.changed)}.`,
-        `Checked by IMPEX itself, not by the repair's word: ${results.map((r) => `"${r.name}" passes`).join(", ")}${reg ? `; regression ${reg.line}` : ""}; every check that worked before still works.${a.n > 1 ? ` It took ${a.n} attempts.` : ""}`,
+        `Checked by IMPEX itself, not by the repair's word: ${results.map((r) => `"${r.name}" passes${r.note ? ` (${clip(r.note, 160)})` : ""}`).join(", ")}${reg ? `; regression ${reg.line}` : ""}; every check that worked before still works.${a.n > 1 ? ` It took ${a.n} attempts.` : ""}`,
         deploy,
       ].join("\n"), "resolved", "normal");
       st.closed = [...st.closed, { id: out.id, openedAt: out.openedAt, closedAt: iso(), outcome: `repaired in ${a.n} attempt(s)` }].slice(-10);
@@ -453,7 +458,7 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
       return verify(p, st, a, gs);
     }
     // DETECT
-    const results = await checkAll(p, true);
+    const results = await checkAll(p, st, true);
     st.last = results;
     st.lastCheckAt = iso();
     const failing = results.filter((r) => !r.ok);
@@ -595,9 +600,11 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
         const st = doc.state[p.id] ?? emptyState();
         const out = st.outage;
         const failing = st.last.filter((r) => !r.ok).map((r) => `${r.name}: ${clip(r.error ?? "failed", 120)}`);
+        const notes = st.last.filter((r) => r.note).map((r) => `${r.name}: ${clip(r.note!, 200)}`);
         return [
           `${p.id} "${p.name}" (${p.kind}${p.paused ? ", paused" : ""}): ${st.status}${st.lastCheckAt ? `, checked ${st.lastCheckAt}` : ", not checked yet"}${st.nextCheckAt ? `, next ${st.nextCheckAt}` : ""}`,
           ...(failing.length ? [`  failing: ${failing.join("; ")}`] : []),
+          ...(notes.length ? [`  ${notes.join("; ")}`] : []),
           ...(out ? [`  outage ${out.id} since ${out.openedAt}: ${out.state}, ${out.attempts.length}/${p.repair.maxAttempts} attempts${out.attempts.at(-1)?.goalId ? `, goal ${out.attempts.at(-1)!.goalId}` : ""}${out.blocker ? `; blocker: ${clip(out.blocker, 200)}` : ""}`] : []),
           ...(st.green ? [`  last green ${st.green.at}${st.green.snapshot ? " (copy kept)" : ""}`] : []),
         ].join("\n");

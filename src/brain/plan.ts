@@ -12,9 +12,10 @@
 //   must still be open when it takes over, so it earns its own evidence, and it inherits the requirement.
 // - Every accepted update that changes the plan's shape (new steps, a supersede) gets a new version and a log line.
 import { z } from "zod";
+import { stepGoesToSomeone, toReachSomeone } from "../governor-asked.ts";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
 import type { ToolSpec } from "../models/types.ts";
-import { toReachSomeone } from "../governor-asked.ts";
+import { own } from "../shared/owner.ts";
 import { extractRequirements, type Requirement } from "./requirements.ts";
 
 export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "superseded";
@@ -160,7 +161,7 @@ function meantTitles(sent: ReadonlyArray<{ title: string; status: unknown }>, pr
  * text, a step as a bare title or with smaller steps inside it, "completed" for done, a note left out on a step that is
  * already finished or that the record will judge. What a step claims is held to the same rules as before.
  */
-function planForm(sent: unknown, previous: Plan | undefined, judged: boolean): unknown {
+function planForm(sent: unknown, previous: Plan | undefined, judged: boolean, sendsHeld?: boolean): unknown {
   const readText = (v: unknown): unknown => {
     const read = typeof v === "string" ? parseLooseJson(v, { close: true }) : undefined;
     return read?.ok ? read.value : v;
@@ -190,7 +191,7 @@ function planForm(sent: unknown, previous: Plan | undefined, judged: boolean): u
     const status = statusOf(s.status ?? old?.status ?? "pending");
     const given = typeof s.note === "string" ? s.note.trim() : s.note;
     const note = given || (old && old.status === status ? old.note : undefined)
-      || (judged && status === "done" && typeof title === "string" ? (!ANSWER_STEP.test(title) ? RECORD_NOTE : onlyAnswers(title) ? ANSWER_NOTE : undefined) : undefined);
+      || (judged && status === "done" && typeof title === "string" ? (!isAnswer(title, sendsHeld) ? RECORD_NOTE : onlyAnswers(title) ? ANSWER_NOTE : undefined) : undefined);
     return [{
       ...(title === undefined ? {} : { title }), status,
       ...(s.check === undefined ? {} : { check: cut(s.check, 200) }), ...(note === undefined ? {} : { note: cut(note, 300) }),
@@ -319,6 +320,8 @@ export interface PlanEvidence {
    */
   okChanges?: number;
   changeOpenedAt?: ReadonlyMap<string, number>;
+  /** His words keep this task's sends back ("don't send it", "only a draft"): "Reply to the landlord" is then a text to write (E-983). */
+  sendsHeld?: boolean;
   /** What each successful tool step answered and was given, in order, and whether it changed something: a done step's note can point at it (E-1474). */
   shown?: readonly Shown[];
   /** His own words for this task: whether what is made is for somebody else as well (E-1774). */
@@ -410,6 +413,15 @@ function wentOut(r: Shown): boolean {
  * are not held to it. A miss only keeps the older rule (any successful tool step backs the step).
  */
 const CHANGING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:send|post|publish|book|pay|buy|purchase|submit|forward|deploy|delete|invite|notify|cancel|refund|transfer|charge|upload)\s+(?:the|a|an|my|our|his|her|their|this|that|these|those|it|them|all|each|every|your|me|us|out)\b/i;
+/** A report that is put somewhere, not told here: "Publish the report" (E-983). */
+const PUTS_ELSEWHERE = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:publish|post|upload|forward|deploy)\s(?!.*\b(?:here|chat|conversation|thread)\b)/i;
+
+/** The names a step may use for the person the answer goes to: "Tell Michael the result" is done by the reply. */
+const selves = () => ["michael", "impex", "user", ...own("Michael").toLowerCase().split(/\s+/)];
+/** It sends or changes something: by its first words, or because it goes to somebody else ("Email Bob the report", E-983). */
+const isChanging = (title: string, sendsHeld = false) => CHANGING_STEP.test(title) || (!sendsHeld && stepGoesToSomeone(title, selves()));
+/** The reply is its result. Not when the title goes to somebody else or puts the text somewhere ("Publish the report"). */
+const isAnswer = (title: string, sendsHeld = false) => ANSWER_STEP.test(title) && (sendsHeld || !stepGoesToSomeone(title, selves())) && !PUTS_ELSEWHERE.test(title);
 
 /** A step that looks something up or works it out: whatever a result showed can be its finding. */
 const LOOKING_STEP = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:find|locate|look|search|read|open|load|get|fetch|collect|gather|identify|list|compare|research|profile|analy[sz]e|calculate|compute|determine|decide|choose|pick|count|extract|examine|explore|understand)\b/i;
@@ -542,7 +554,7 @@ const CHECKS = /^\W*(?:\d+[.)]\s*)?(?:(?:then|and|finally|now|next)\s+)?(?:(?:do
 /** A summary or a report that is written, not told: a file that holds it is its own. */
 const WRITTEN_ANSWER = /^\W*(?:\d+[.)]\s*)?(?:(?:the|an?|final|short)\s+)*(?:[\w-]+\s+)?(?:report|summary)\s+(?:for|of|on|about)\b/i;
 /** Whether what was made can be the result of a step with this title. */
-const owns = (title: string): boolean => !(LOOKING_STEP.test(title) || CHECKS.test(title) || (ANSWER_STEP.test(title) && !MAKING_STEP.test(title) && !WORKS_ON.test(title) && !WRITTEN_ANSWER.test(title)));
+const owns = (title: string): boolean => !(LOOKING_STEP.test(title) || CHECKS.test(title) || (isAnswer(title) && !MAKING_STEP.test(title) && !WORKS_ON.test(title) && !WRITTEN_ANSWER.test(title)));
 
 /** A step that sets a reminder or puts something in his calendar; "Make a list of reminders" and "Create a content calendar" make a text. */
 const SETS_UP = new RegExp(`${LEAD_IN}(?:remind\\b|(?:set(?:\\s+up)?|create|add|make|schedule|put)\\s+(?:(?!(?:lists?|of|for|about|payment)\\b)\\S+\\s+){0,4}(?:reminder|alarm|timer)s?\\b(?!\\s+(?:texts?|e-?mails?|messages?|letters?|lists?|notes?|templates?|cards?)\\b)|` +
@@ -617,7 +629,7 @@ const resultsOf = (evidence: PlanEvidence): readonly Shown[] => evidence.shown ?
 export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefined, evidence: PlanEvidence): number[] {
   const before = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s.status]));
   const claims = steps.flatMap((s, i) => {
-    if (s.status !== "done" || before.get(s.title.toLowerCase()) === "done" || ANSWER_STEP.test(s.title) || handsOver(s.title, evidence)) return [];
+    if (s.status !== "done" || before.get(s.title.toLowerCase()) === "done" || isAnswer(s.title, evidence.sendsHeld) || handsOver(s.title, evidence)) return [];
     // A step that was open needs a successful tool step since it opened; one first written as done records work
     // already done in this task, so at least one tool step must have succeeded.
     return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
@@ -647,7 +659,7 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
   // E-194: a step that sends or changes something also needs a successful tool step that changes something since it opened;
   // one such result backs one step.
   if (evidence.okChanges !== undefined) {
-    const changing = claims.filter((c) => CHANGING_STEP.test(steps[c.number - 1]!.title))
+    const changing = claims.filter((c) => isChanging(steps[c.number - 1]!.title, evidence.sendsHeld))
       .map((c) => ({ number: c.number, opened: evidence.changeOpenedAt?.get(steps[c.number - 1]!.title.toLowerCase()) ?? 0 }))
       .sort((a, b) => b.opened - a.opened || a.number - b.number);
     changing.forEach((c, rank) => { if (evidence.okChanges! - c.opened < rank + 1) unbacked.add(c.number); });
@@ -727,7 +739,7 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
     if (s.status !== "done") return [];
     const rests = pointedAt(s, at(i).opened, shown, plan.steps) ?? (WORDS_STEP.test(s.title) ? shown.findLastIndex((r) => r.changes && isAbout(s.title, r, plan.steps)) : -1);
     if (rests >= 0) spent.add(rests);
-    return rests >= 0 ? [] : [{ ...at(i), ...(ANSWER_STEP.test(s.title) || handsOver(s.title, evidence) ? { own: true } : { any: true }) }];
+    return rests >= 0 ? [] : [{ ...at(i), ...(isAnswer(s.title, evidence.sendsHeld) || handsOver(s.title, evidence) ? { own: true } : { any: true }) }];
   }).sort(latest);
   const got = deal(plan.steps, shown, spent, [{ who: done, about: true }, { who: done, about: false }, { who: worked, about: true }, { who: worked, about: false }]);
   const backed = new Set(worked.filter((w) => got.has(w.number)).map((w) => w.number - 1));
@@ -752,7 +764,7 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
 /** `record`: what the task has done, for judging the update; "accepted" for a call that was judged when it was made (a restart). */
 export function applyPlanUpdate(previous: Plan | undefined, input: unknown, record?: PlanEvidence | "accepted"): PlanUpdate {
   const evidence = record === "accepted" ? undefined : record;
-  const parsed = PlanInput.safeParse(planForm(input, previous, record !== undefined));
+  const parsed = PlanInput.safeParse(planForm(input, previous, record !== undefined, evidence?.sendsHeld));
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ");
     return { ok: false, error: `Invalid input for update_plan: ${issues}. ${PLAN_EXAMPLE}` };

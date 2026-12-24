@@ -105,7 +105,8 @@ test("a clear wish is recorded by the platform with no extra model call, and the
   const items = s.fb.list();
   assert.equal(items.length, 1);
   assert.equal(items[0]!.text, "IMPEX should support Telegram.");
-  assert.doesNotMatch(JSON.stringify(items), /555|Sam|a@example/);
+  // Everything but the random id: one id in 445 holds "555" by itself (E-1556).
+  assert.doesNotMatch(JSON.stringify(items.map(({ id: _id, ...said }) => said)), /555|Sam|a@example/);
   assert.doesNotMatch(s.requests[0]!.system, /submit_feedback once/, "no hint for a clear wish");
 });
 
@@ -301,7 +302,8 @@ test("privacy: nothing in the digest names a phone number, an address or the acc
   await s.fb.flush();
   const mail = renderDigest(s.rec.sent[0]!);
   const everything = `${mail.subject}\n${mail.body}\n${JSON.stringify(s.rec.sent)}`;
-  assert.doesNotMatch(everything, /7700|900123|alice|example\.(test|com)/i);
+  const said = everything.replace(/"id":"[^"]*"/g, "").replace(/u-[0-9a-f]{8}/g, ""); // random ids can hold "7700" by themselves (E-1556)
+  assert.doesNotMatch(said, /7700|900123|alice|example\.(test|com)/i);
   assert.ok(!everything.includes(a.id), "the account id is not in the mail");
   assert.match(everything, /u-[0-9a-f]{8}/, "a one-way label is");
   assert.match(mail.body, /gardening planner/);

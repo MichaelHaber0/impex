@@ -15,10 +15,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { nextCron } from "../scheduler/cron.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { quotesMessage } from "../shared/quoted.ts";
 
 export const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 export type Priority = (typeof PRIORITIES)[number];
-export const CATEGORIES = ["mission", "problem", "resolved", "opportunity", "deadline", "monitor", "approval", "progress", "summary", "reminder", "message"] as const;
+export const CATEGORIES = ["mission", "problem", "resolved", "opportunity", "deadline", "monitor", "approval", "progress", "delivery", "summary", "reminder", "message"] as const;
 export type Category = (typeof CATEGORIES)[number];
 export type Outcome = "delivered" | "pending" | "held" | "digest" | "duplicate" | "muted" | "failed";
 export type ChannelState = "accepted" | "delivered" | "read" | "failed";
@@ -154,8 +155,11 @@ export interface Courier {
   summary(kind: "daily" | "weekly" | "digest"): { text: string; ids: string[] } | undefined;
   /** Sent: stamps the entries it covered. */
   summarized(ids: string[]): void;
-  /** The mission a short reply most likely answers, and the note that tells the model. */
-  followUp(text: string): string | undefined;
+  /**
+   * The mission a short reply most likely answers, and the note that tells the model. `repliedTo`: the IMPEX messages it was
+   * an inline reply to: then only a notification among those is meant, however new another one is.
+   */
+  followUp(text: string, repliedTo?: readonly string[]): string | undefined;
   ack(missionId: string): void;
   /** Set the callback that sends a summary or a digest; the courier decides when. */
   onSummary(send: (kind: "daily" | "weekly" | "digest", text: string, ids: string[]) => Promise<void>): void;
@@ -332,7 +336,7 @@ export function createCourier(opts: CourierOptions): Courier {
     };
     const body = [
       ...group(["mission", "resolved"], "Finished or fixed"),
-      ...group(["problem", "deadline"], "Needs attention"),
+      ...group(["problem", "deadline", "delivery"], "Needs attention"),
       ...group(["opportunity"], "Opportunities"),
       ...group(["monitor"], "Changes I noticed"),
       ...group(["approval"], "Waiting for you"),
@@ -435,10 +439,11 @@ export function createCourier(opts: CourierOptions): Courier {
       for (const e of entries) if (ids.includes(e.id)) { e.summarizedAt = at; if (e.outcome === "digest") e.outcome = "delivered"; delete e.payload; }
       save();
     },
-    followUp(text) {
+    followUp(text, repliedTo = []) {
       if (!looksLikeFollowUp(text)) return undefined;
       const cutoff = now() - FOLLOW_AGE;
-      const last = [...entries].reverse().find((e) => e.missionId && !e.ackedAt && Date.parse(e.at) >= cutoff && !["duplicate", "muted"].includes(e.outcome));
+      const meant = (e: Entry) => !repliedTo.length || repliedTo.some((q) => quotesMessage(q, `${e.title ?? ""}\n${e.text}`) || quotesMessage(q, e.text));
+      const last = [...entries].reverse().find((e) => e.missionId && !e.ackedAt && Date.parse(e.at) >= cutoff && !["duplicate", "muted"].includes(e.outcome) && meant(e));
       if (!last?.missionId) return undefined;
       const mission = opts.describeMission?.(last.missionId);
       if (opts.describeMission && mission === undefined) return undefined; // the mission is gone: nothing to tie it to

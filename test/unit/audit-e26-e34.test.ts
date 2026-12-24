@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { applyPlanUpdate, unbackedDone, type Plan } from "../../src/brain/plan.ts";
-import { claimsAskedAction, claimsUnrelatedAction, type ActionReceipt } from "../../src/brain/verifier.ts";
+import { claimsAskedAction, claimsUnrelatedAction, nothingGiven, type ActionReceipt } from "../../src/brain/verifier.ts";
 import { checkTool } from "../../src/governor.ts";
 import { googleCalendarTools } from "../../src/tools/builtin/extras.ts";
 import { compactHistory, SUMMARY_TAG } from "../../src/brain/compact.ts";
@@ -32,6 +32,42 @@ test("E-26: 'Done.' to a request for an email is a claim when no send succeeded"
   assert.equal(claimsAskedAction("Please email Dana that I am late", "Sent!", [ok("email_search", {}, false)]), true);
   assert.equal(claimsAskedAction("Remind me to call the bank tomorrow", "All set.", []), true);
   assert.equal(claimsAskedAction("Book a table for two", "Done.", []), true);
+});
+
+test("E-1493: 'Done.' to a request for words is sent back, and an answer that is only that is never passed off as the work", async () => {
+  const run = async (ask: string, replies: string[]) => {
+    const { app, gemini, groq } = testApp({ gemini: replies.map((reply) => ({ reply })), groq: [{ reply: "spare" }] });
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), ask, {});
+    await app.close();
+    return { text: r.text, calls: gemini.calls.length + groq.calls.length };
+  };
+  const poem = "Leaves let go, one by one.";
+  assert.deepEqual(await run("Write me a poem about autumn.", ["Done.", poem]), { text: poem, calls: 2 });
+  assert.deepEqual(await run("Make a packing list for a weekend in Rome", ["Your packing list is ready!", "Shoes, passport, umbrella."]), { text: "Shoes, passport, umbrella.", calls: 2 });
+  assert.match((await run("Write me a poem about autumn.", ["Done.", "All set!"])).text, /^All set!\n\n.*what you asked for is not in my answer/s, "his model's words stay, with IMPEX's note");
+  // Where "Done." can be the whole answer, or the answer holds the words, nothing changes.
+  assert.deepEqual(await run("Thanks, that is all for today", ["Done."]), { text: "Done.", calls: 1 });
+  assert.equal((await run("Write me a poem about autumn.", ["Done. Leaves let go, one by one, and the river keeps them all."])).calls, 1);
+  for (const [ask, said, sentBack] of [
+    ["Can you please draft a reply to my landlord", "I've drafted the reply to your landlord.", true], ["Give me five name ideas for a bakery", "All set!", true], ["Plan a weekend in Rome", "Done!", true],
+    ["Write a text to Dana that I am on my way", "It's written.", true], ["Summarize this page", "It's done!", true], ["Turn the light off", "Done.", false], ["Explain photosynthesis", "It is how plants make sugar.", false],
+    ["Is the report finished?", "The report is finished and I sent it on Monday.", false], ["List my open tasks", "All your tasks are done: nothing is open.", false],
+  ] as const) assert.equal(nothingGiven(ask, said), sentBack, `${ask} / ${said}`);
+});
+
+test("E-1493 (review of PR 207): a right short answer is never taken for an empty one", async () => {
+  for (const [ask, said] of [
+    // A question, above all one with yes or no as its answer.
+    ["Is the backup finished?", "The backup is finished."], ["Did you finish the report?", "The report is finished."], ["Are you done?", "All done!"], ["Tell me if the upload is complete", "The upload is complete."], ["Tell me when you are ready", "Ready."],
+    ["Is everything set for tomorrow", "Everything is set."], ["What does 'fertig' mean?", "Ready."], ["What is the past tense of 'make'?", "Made."], ["What does HTTP 201 mean?", "Created."],
+    // A word, a line, or a text whose content is that something is done.
+    ["Translate 'fertig' into English", "Finished."], ["Give me a one-word caption for a graduation photo", "Done!"], ["Write a two-word caption for the new patio", "All done!"], ["Explain 'fait accompli' in two words", "All done."], ["Explain 'c'est fait'", "It's done."],
+    ["Write a short text to the tenant that the repair is completed", "The repair is completed."], ["Draft a one-line text: the kitchen is finished", "The kitchen is finished!"], ["Write me a text saying everything is set for Friday", "Everything is set."],
+    ["Summarize in 3 words: we finished the build and all tests passed", "It's all done."], ["Summarize this page", "The maintenance is complete."], ["Rephrase 'your order is ready'", "Your order is complete."], ["Suggest a word for a finished basement ad", "Completed."],
+    ["Describe the status of the export", "Done."], ["Write a title for my graduation album", "Finished!"], ["Name the HTTP status text for 201", "Created."], ["Give me the text on that button", "Done."],
+  ] as const) assert.equal(nothingGiven(ask, said), false, `${ask} / ${said}`);
+  const { app } = testApp({ gemini: [{ reply: "The backup is finished." }], groq: [] });
+  assert.equal((await app.orchestrator.handle(app.orchestrator.createSession(), "Is the backup finished?")).text, "The backup is finished.");
 });
 
 test("E-26: a real send, an honest answer or an unrelated request is not flagged", () => {

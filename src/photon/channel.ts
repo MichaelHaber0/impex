@@ -12,9 +12,9 @@ import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
 import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./receipts.ts";
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
-import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./outbox.ts";
+import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
-import { createAggregator, replyContextLine } from "./aggregate.ts";
+import { createAggregator } from "./aggregate.ts";
 import { inspectAttachment } from "./attachments.ts";
 import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
@@ -121,10 +121,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     const { replyTo, ...sent } = content;
     const body = { spaceId, senderId, content: sent, ...(replyTo ? { parentMessageId: replyTo } : {}) };
     try { assertPhotonSendBody(body); } catch (e) { throw Object.assign(e as Error, { refused: true }); }
-    const response = await api.sendMessage({ path: { id }, headers: { idempotencyKey }, body });
-    const failure = (response as { failure?: { code?: unknown } }).failure;
-    return { status: String(response.status), ...(typeof response.id === "string" ? { id: response.id } : {}),
-      ...(typeof failure?.code === "string" ? { failureCode: failure.code } : {}) };
+    return photonResult(await api.sendMessage({ path: { id }, headers: { idempotencyKey }, body }));
   }
 
   async function uploadBytes(chat: string, bytes: Buffer, filename: string, contentType: string): Promise<string> {
@@ -144,10 +141,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     uploadText: (chat, name, text) => uploadBytes(chat, Buffer.from(text, "utf8"), name, "text/plain"),
     async lookup(chat, messageId) {
       const { api, id } = route(chat);
-      const message = await api.getMessage({ path: { id, messageId } });
-      if (!message) return { status: "unknown" };
-      const failure = (message as { failure?: { code?: unknown } }).failure;
-      return { status: String(message.status), ...(typeof failure?.code === "string" ? { failureCode: failure.code } : {}) };
+      return photonResult(await api.getMessage({ path: { id, messageId } }));
     },
     warn: (event, data) => app.logger.warn(event, data ?? {}),
   });
@@ -175,7 +169,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     if (on === phoneTools) return;
     phoneTools = on;
     if (!on) return app.tools.remove(IPHONE_TOOLS);
-    app.tools.add(iphoneTools({ link: phone, contact: app.contactNamed }));
+    app.tools.add(iphoneTools({ link: phone, contact: app.contactNamed, confirmed: app.contactPhoneConfirmed }));
     app.tools.describeGroup(IPHONE_GROUP, IPHONE_DESCRIPTION);
   }
   // The one gate for any file IMPEX hands to the owner, whether it came with a reply or from a finished goal.
@@ -265,7 +259,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       },
       async ask(req) {
         const chat = connector.currentChat();
-        return chat ? hub.askApproval(chat, req, stop.signal) : false;
+        if (chat) return hub.askApproval(chat, req, stop.signal);
+        req.unanswered = "silence";
+        return false;
       },
     });
   };
@@ -304,17 +300,15 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   // Messages claimed from the inbox and held by the aggregator; acknowledged once the hub has kept them.
   const held = new Map<string, number[]>();
-  const replyContexts = new Map<string, string[]>();
   const aggregator = createAggregator({
     deliver(chat, text, attachments, meta) {
       // Runs from a timer too: an error here must never take the process down.
       try {
         const ids = held.get(chat) ?? [];
         held.delete(chat);
-        const context = replyContexts.get(chat) ?? [];
-        const said = text.replaceAll(VOICE_NOTE_PREFIX, ""); // his own words only, without what is added below
-        replyContexts.delete(chat);
-        if (context.length && text.trim() && !text.startsWith("/")) text = [...new Set(context)].join("\n") + "\n" + text;
+        const said = text.replaceAll(VOICE_NOTE_PREFIX, ""); // his own words only
+        // What he replied to inline goes beside his words, never in front of them (E-930).
+        const quoted = text.startsWith("/") ? undefined : meta?.quoted?.map((q) => ({ said: q }));
         if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
         if (connector.currentChat() === chat && !stop.signal.aborted) {
           if (text.trim() || attachments) {
@@ -325,7 +319,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
             if (heard.confirm) { void hub.send(chat, heard.confirm).catch(() => {}); ackPhotonWork(receiptFile, ids); return; }
             if (meta?.voice && heard.wish !== "never") spoken.add(chat); else if (!text.startsWith("/")) spoken.delete(chat);
             if (heard.speak) { asVoiceNote.add(n); if (asVoiceNote.size > 100) asVoiceNote.delete(asVoiceNote.values().next().value!); }
-            hub.onMessage(chat, text, attachments, n);
+            hub.onMessage(chat, text, attachments, n, quoted);
           }
         } else app.logger.warn("photon_message_dropped_unpaired");
         ackPhotonWork(receiptFile, ids);
@@ -434,9 +428,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         held.set(chat, [...(held.get(chat) ?? []), rowId]);
         // An inline reply to one of IMPEX's own messages: the model is told which one (the sent note kept in the ledger).
         const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
-        if (said) replyContexts.set(chat, [...(replyContexts.get(chat) ?? []), replyContextLine(said)]);
         aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle",
-          { messageId: work.messageId, voice: work.content.type === "voice" });
+          { messageId: work.messageId, voice: work.content.type === "voice", ...(said ? { quoted: said } : {}) });
       }
     } catch { app.logger.warn("photon_inbox_unavailable"); }
     finally { draining = false; }
@@ -447,9 +440,14 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       void (async () => {
         try {
           await delivery.retryPending(60_000); await delivery.confirmRecent();
-          const lost = await delivery.noticeUndelivered(async (text) => { await app.notifier.notify(text, { title: "iMessage delivery" }); });
+          const told = await delivery.noticeUndelivered(({ title, text, failed, elsewhere }) => app.notifier.notify(text, {
+            title, category: failed ? "problem" : "delivery", deferrable: !failed, ...(elsewhere ? { skipChannels: ["photon"] } : {}),
+          }), app.notifier.channels().some((name) => name !== "photon"));
           const owner = connector.currentChat();
-          if (lost && owner) app.sessionLog?.note({ channel: "photon", chat: owner, level: "owner" }, { t: "undelivered", count: lost, detail: "Photon accepted a reply and never delivered it" });
+          for (const outcome of ["failed", "unconfirmed"] as const) {
+            if (told[outcome] && owner) app.sessionLog?.note({ channel: "photon", chat: owner, level: "owner" }, { t: "undelivered", count: told[outcome], outcome,
+              detail: outcome === "failed" ? "Photon could not deliver a text" : "Photon never confirmed that a text arrived" });
+          }
         }
         catch { app.logger.warn("photon_retry_unavailable"); }
         finally { retrying = false; }

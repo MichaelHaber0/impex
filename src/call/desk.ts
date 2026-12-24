@@ -8,8 +8,8 @@ import { spoken } from "../public/call.ts";
 import type { Logger } from "../shared/logger.ts";
 import { splitCallReply } from "./words.ts";
 
-/** An error report: provider names and codes are for reading, not for hearing. */
-const FAILED = /^\w*Error: /;
+/** Something broke inside IMPEX (`plainReason` in models/errors.ts): what the program said about it is for reading, not for hearing. */
+const FAILED = /^Something went wrong on my side: /;
 /** What IMPEX adds under an answer: its check of the work, and notices. He must know it is there, and read it. */
 const REMARK = /(?:^|\n+)(?:IMPEX's check of what was made|! |\(Answered by a small model )[\s\S]*$/;
 /** A line with only a link: texted, so not worth the words "a link". */
@@ -32,7 +32,11 @@ export interface CallLine {
 }
 
 /** What the page is told. `you`: his own words as they were heard, before anything that answers them. `say`: speak and show. `working`: speak, a filler that needs no text later. */
-export interface CallEvent { id: number; type: "you" | "say" | "working" | "end"; text: string }
+export interface CallEvent {
+  id: number; type: "you" | "say" | "working" | "end"; text: string;
+  /** Made with his private business data: the page speaks it with a voice that runs on the phone itself, not an online one (E-1481). */
+  private?: true;
+}
 
 export interface CallDeskOptions {
   /** The HTTPS address the phone can reach, or undefined when this copy has none. */
@@ -48,6 +52,8 @@ export interface CallDeskOptions {
   sweepMs?: number;
   /** How long a request may think before the caller is told it is being worked on. */
   workingAfterMs?: number;
+  /** Whether these words were made with private data. */
+  isPrivate?: (text: string) => boolean;
 }
 
 interface Live {
@@ -77,7 +83,7 @@ export function createCallDesk(o: CallDeskOptions) {
   const text = (l: Live, words: string) => { if (l.line.chat() === l.chat) void l.line.sendText(l.chat, words).catch(() => o.logger.warn("call_text_failed")); };
 
   function emit(l: Live, type: CallEvent["type"], words: string): void {
-    const e = { id: ++l.seq, type, text: words };
+    const e: CallEvent = { id: ++l.seq, type, text: words, ...(type === "say" && o.isPrivate?.(words) ? { private: true } : {}) };
     l.events.push(e);
     l.push?.(e);
   }

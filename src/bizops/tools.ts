@@ -169,10 +169,10 @@ export function bizopsTools(o: BizopsToolOptions): Tool<any>[] { // eslint-disab
   const suppliers: Tool<{ workspace: string; file: string; quantity?: number | undefined; quantities?: Record<string, number> | undefined; currency?: string | undefined; columns?: Record<string, string> | undefined }> = {
     ...common,
     name: "bizops_suppliers",
-    description: "Compare supplier quotes (supplier,item,unit_price,currency; optional moq,lead_time_days,shipping,duties_pct,payment_terms,reliability,source_url): landed unit cost at the order quantity, cheapest complete quote per item, risk notes, quotes without a source marked UNVERIFIED, and questions to ask each supplier for the owner to review. Contacts no supplier. Writes reports/bizops/suppliers.md and supplier-questions.md.",
+    description: "Compare supplier quotes (supplier,item,unit_price,currency; optional moq,from_qty (price breaks: a row for each),lead_time_days,shipping (per order),shipping_per_unit,duties_pct,payment_terms,reliability,source_url): landed unit cost at the order quantity, cheapest complete quote per item, risk notes, quotes without a source marked UNVERIFIED, and questions to ask each supplier for the owner to review. Contacts no supplier. Writes reports/bizops/suppliers.md and supplier-questions.md.",
     input: z.object({
       workspace: wsId, file: fileIn("The quotes file"),
-      quantity: z.number().int().min(1).max(10_000_000).optional().describe("Order quantity for every item (default: the largest MOQ quoted for it)."),
+      quantity: z.number().int().min(1).max(10_000_000).optional().describe("Order quantity for every item (default: the smallest order every supplier of it takes)."),
       quantities: z.record(z.string().max(100), z.number().int().min(1).max(10_000_000)).optional().describe("Order quantity per item name."),
       currency: z.string().regex(/^[A-Za-z]{3}$/).optional().describe("Compare in this currency only (no conversion)."),
       columns: columnMap("the file"),
@@ -189,22 +189,23 @@ export function bizopsTools(o: BizopsToolOptions): Tool<any>[] { // eslint-disab
     },
   };
 
-  const recon: Tool<{ workspace: string; bankFile: string; ledgerFile: string; dateWindowDays: number; toleranceCents: number; ledgerSign: LedgerSign; bankColumns?: Record<string, string> | undefined; ledgerColumns?: Record<string, string> | undefined; dateFormat?: "mdy" | "dmy" | undefined }> = {
+  const recon: Tool<{ workspace: string; bankFile: string; ledgerFile: string; dateWindowDays: number; toleranceCents: number; ledgerSign: LedgerSign; currency?: string | undefined; bankColumns?: Record<string, string> | undefined; ledgerColumns?: Record<string, string> | undefined; dateFormat?: "mdy" | "dmy" | undefined }> = {
     ...common,
     name: "bizops_reconcile",
-    description: "Reconciliation assistance: match a bank file (date,amount or debit/credit,description; optional id) against a ledger file (date,amount or debit/credit,memo; optional ref,payee) one-to-one, flag duplicates, list what is unmatched on each side with totals, the unexplained difference and likely causes (timing, fees, split or combined payments). Posts nothing; not accounting advice. Writes reports/bizops/reconciliation.md and reconciliation.csv.",
+    description: "Reconciliation assistance: match a bank file (date,amount or debit/credit,description; optional id,currency) against a ledger file (date,amount or debit/credit,memo; optional ref,payee,currency) one-to-one and only in the same currency, flag duplicates, list what is unmatched on each side with totals, the unexplained difference and likely causes (timing, fees, split or combined payments). Posts nothing; not accounting advice. Writes reports/bizops/reconciliation.md and reconciliation.csv.",
     input: z.object({
       workspace: wsId, bankFile: fileIn("The bank statement file"), ledgerFile: fileIn("The ledger export"),
       dateWindowDays: z.number().int().min(0).max(31).default(3),
       toleranceCents: z.number().int().min(0).max(500).default(0).describe("Accept amounts this many cents apart in a last, flagged pass (default 0: off)."),
       ledgerSign: z.enum(["auto", "same", "opposite"]).default("auto").describe("Whether the ledger writes money in/out with the bank's sign; auto picks the reading that matches clearly more and says so."),
+      currency: z.string().regex(/^[A-Za-z]{3}$/).optional().describe("The currency of lines that name none, when a file has several (a statement of one account)."),
       bankColumns: columnMap("the bank file"), ledgerColumns: columnMap("the ledger file"), dateFormat,
     }).strict(),
     untrustedFor: (i) => untrustedFiles(i.workspace, [i.bankFile, i.ledgerFile]),
     async run(i): Promise<string> {
       const ws = get(i.workspace);
       const bank = load(ws, i.bankFile, BANK_COLUMNS, readOpts(i.bankColumns, i.dateFormat)), ledger = load(ws, i.ledgerFile, LEDGER_COLUMNS, readOpts(i.ledgerColumns, i.dateFormat));
-      const r = reconcile(bank, ledger, { dateWindowDays: i.dateWindowDays, toleranceCents: i.toleranceCents, ledgerSign: i.ledgerSign });
+      const r = reconcile(bank, ledger, { dateWindowDays: i.dateWindowDays, toleranceCents: i.toleranceCents, ledgerSign: i.ledgerSign, ...(i.currency ? { currency: i.currency } : {}) });
       const csv = reconciliationCsv(r);
       ws.write("reports/bizops/reconciliation.csv", toCsv(csv.header, csv.rows));
       return publish(ws, "reconciliation", withIgnored(reconcileReport(r), [bank, ledger]), [bank.name, ledger.name], ["Line-by-line: reports/bizops/reconciliation.csv.", NOT_ADVICE]);

@@ -1,6 +1,6 @@
 {
   "_about": "The owner's 15 mandatory end-to-end acceptance tests (master directive of 2026-12-13, section 26), each tied to the checks that really run. Read by `npm run acceptance` and test/unit/acceptance.test.ts; docs/acceptance/README.md explains the fields. Status words: passing-mocked = every part of the test the owner wrote has a passing mocked check; partial-mocked = some parts pass mocked, `gaps` lists what no check covers; pending = nothing can run yet (the owning area is still building the feature). `live` says whether a real model, device or account ever ran it; it is never inferred from a mocked pass.",
-  "updated": "2026-12-13",
+  "updated": "2026-12-22",
   "tests": [
     {
       "id": 1,
@@ -21,7 +21,7 @@
       ],
       "liveCases": [],
       "gaps": [
-        "Live: the first real run on the owner's PC (free model, 18 minutes, 68 tool calls, docs/evals/live-pc-2026-12-13.md) did NOT pass: its own site_check still failed (1 blocker, 7 major), the wholesale form had been dropped while the model said it was there, product names were invisible in dark mode. Four of the defects it showed are fixed here with tests (E-881, E-883, E-884, E-885); a second live run has not been made.",
+        "Live on the owner's PC, one brief (a coffee roaster) that asks for a site with a form, not for a backend: FAIL on 2026-12-13 (docs/evals/live-pc-2026-12-13.md), FAIL twice and then PASS once on 2026-12-22 (main 04699b3, 793 s, free models, 2 builds, 2 site checks; docs/evals/live-verify-2026-12-22.md). One pass, not a rate. In it the form posted to a made-up address and the reply did not say so, the facts came from a real roaster's public story without a mark, and the picture failed.",
         "The builder makes a static site, a client-side app (data kept in the browser) or a framework build by hand; it generates no backend, database, login or payment of its own. 'Frontend, backend, database' of the owner's test is therefore only met for static and browser-side apps (E-738, E-737 open).",
         "Nothing was deployed or published; the preview is local. Pictures come from Wikimedia Commons only by stub-tested code (E-862)."
       ]
@@ -31,7 +31,7 @@
       "name": "Proactive notification",
       "asks": "A background mission finishes while the user is disconnected and a genuine completion notification arrives.",
       "status": "partial-mocked",
-      "live": "not-run",
+      "live": "partial",
       "owner": "missions and notifications (ADR-0222, ADR-0223)",
       "cases": [
         "user-experience.acceptance-t02-finished-background-work-is-told-once"
@@ -44,7 +44,7 @@
       "liveCases": [],
       "gaps": [
         "Goal completion only; there is no mission object, no opportunity engine and no 'a monitored condition changed' trigger.",
-        "Delivery is a stand-in channel: no real iMessage, Telegram or mail delivery was observed on a phone (E-626).",
+        "Live on the owner's PC once (2026-12-22, docs/evals/live-verify-2026-12-22.md): a small background goal finished and a channel took its completion message. Whether the phone showed it was not observed (E-626).",
         "No delivery confirmation or retry accounting beyond the channel's own result."
       ]
     },
@@ -198,7 +198,7 @@
       "liveCases": [],
       "gaps": [
         "The product is a real generated test site and the checks and regression commands are real child processes, but the repair agent is a scripted function standing in for the model, goals are recorded by a fake port, and notifications are recorded, not sent.",
-        "No browser check in maintenance (E-872), Windows npm checks fail (E-873), no live evidence (E-874), and deploying a repair is an interface only: it says 'ready, needs your word'."
+        "Checks also open the site in a real browser when they ask for it (E-872; one test runs real Chrome, the rest a stand-in). No live evidence (E-874), and deploying a repair is an interface only: it says 'ready, needs your word'."
       ]
     },
     {

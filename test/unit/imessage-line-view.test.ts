@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createLineView } from "../../src/photon/line-view.ts";
-import { createPhotonOutbox } from "../../src/photon/outbox.ts";
+import { createPhotonOutbox, type SubmitResult } from "../../src/photon/outbox.ts";
 import { photonReceipts } from "../../src/photon/receipts.ts";
 import { dashboardTools } from "../../src/tools/builtin/dashboard.ts";
 import { testApp } from "./helpers.ts";
@@ -58,6 +58,34 @@ test("paired with traffic: last inbound time, last reply state, counts, and his 
   assert.equal(text.includes("SECRET REPLY BODY"), false);
   assert.equal(text.includes("internal nudge"), false);
   assert.equal(text.includes("hello"), false);
+});
+
+test("E-1305: a text without a confirmation is called that, not lost, and the reasons are named", async () => {
+  const { view, outbox, advance } = setup();
+  const send = async (says: SubmitResult) => {
+    advance(60_000);
+    return outbox.deliver(outbox.enqueue("chat", "o" + says.id, 0, { type: "text", format: "plain", text: "hello" }).key, async () => says);
+  };
+  await send({ status: "delivered", id: "m1" });
+  assert.doesNotMatch(view.describe(), /confirm/, "nothing to explain when everything arrived");
+  await send({ status: "failed", id: "m2", failureCode: "recipient_unreachable" });
+  await send({ status: "accepted", id: "m3", acceptanceCode: "delivery_confirmation_timed_out" });
+  await send({ status: "accepted", id: "m4", acceptanceCode: "delivery_confirmation_timed_out" });
+  await send({ status: "dispatched", id: "m5" });
+  const text = view.describe();
+  assert.match(text, /IMPEX's last reply part: dispatched \(Photon has it, no confirmation from the phone yet\), just now\./);
+  assert.match(text, /by state: accepted 2, delivered 1, dispatched 1, failed 1\./);
+  assert.match(text, /Dispatched and accepted mean that Photon has the text but no confirmation came: it may well have arrived\./);
+  assert.match(text, /Reasons noted for those that did not end as delivered: delivery confirmation timed out 2, recipient unreachable 1\./);
+});
+
+test("E-1305: the ops view counts only a text known to have failed as never arrived", async () => {
+  const { view, outbox, advance } = setup();
+  const send = (origin: string, submit: () => Promise<SubmitResult>) => outbox.deliver(outbox.enqueue("chat", origin, 0, { type: "text", format: "plain", text: "hello" }).key, submit);
+  await send("a", async () => ({ status: "failed", id: "m1" }));
+  await send("b", async () => { throw new Error("no answer"); });
+  advance(60_000);
+  assert.deepEqual(view.summary(), { state: "connected and paired with your phone", replies: { failed: 1, unknown: 1 }, neverDelivered: 1 });
 });
 
 test("a conversation that holds private business data is not quoted", () => {

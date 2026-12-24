@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { STEER_PREFIX } from "../../src/brain/steer.ts";
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
@@ -75,7 +76,7 @@ test("consequential actions ask in the chat; 'yes' approves", async () => {
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "send mom a note" }], [{ chat: ME, text: "Yes" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
   assert.equal(sentNotes(), 1);
-  assert.match(sent[0]?.text ?? "", /IMPEX wants to run send_note.*"to":"mom".*Reply yes or no/s);
+  assert.match(sent[0]?.text ?? "", /^OK to use "send note"\?.*\nTo: mom\n\nReply yes or no\.$/s);
   assert.equal(sent.at(-1)?.text, "Sent.");
 });
 
@@ -93,7 +94,7 @@ test("model failures are reported in the chat, not crashing the bot", async () =
   const { app } = testApp({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "hi" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
-  assert.match(sent[0]?.text ?? "", /All model providers failed/);
+  assert.match(sent[0]?.text ?? "", /^None of my models could answer that\. .*Say "try again"/); // plain words (E-1532)
 });
 
 test("long replies are split under Telegram's 4096-character limit", () => {
@@ -110,11 +111,16 @@ test("the HTTP client never puts the bot token in errors", async () => {
 });
 
 test("a message sent before the approval question is never taken as the answer", async () => {
-  const { app, sentNotes } = appWithSendTool([
-    { delayMs: 30, then: { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "bob" } }] } },
+  const { app, gemini, sentNotes } = appWithSendTool([
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "bob" } }] },
     { reply: "Not sent." },
-    { reply: "answer to the queued message" },
   ]);
+  // The model thinks until the "ok" is in, however slow the disk is: with a fixed 30 ms a slow file write between two
+  // polls let the question out first, and the "ok" then rightly answered it (Windows CI, 2026-12-23).
+  let okIsIn = () => {};
+  const thinking = new Promise<void>((r) => { okIsIn = r; });
+  const complete = gemini.complete.bind(gemini);
+  gemini.complete = async (req) => { if (!gemini.calls.length) await thinking; return complete(req); };
   const sent: Array<{ chat: number; text: string }> = [];
   const ac = new AbortController();
   let id = 0;
@@ -126,12 +132,13 @@ test("a message sent before the approval question is never taken as the answer",
       step++;
       if (step === 1) return [msg("email the report to bob")];
       if (step === 2) return [msg("ok")]; // arrives while IMPEX is still thinking
+      okIsIn();
       const asked = sent.some((m) => m.text.includes("Reply yes or no"));
       if (asked && !sent.some((m) => m.text === "__answered")) {
         sent.push({ chat: 0, text: "__answered" });
         return [msg("no")]; // the real answer, after the question
       }
-      if (sent.some((m) => m.text.startsWith("answer to the queued message")) || step > 200) ac.abort();
+      if (sent.some((m) => m.text.startsWith("Not sent.")) || step > 200) ac.abort();
       return [];
     },
     async sendMessage(chat, text) {
@@ -140,7 +147,9 @@ test("a message sent before the approval question is never taken as the answer",
   };
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal: ac.signal });
   assert.equal(sentNotes(), 0, "the early 'ok' did not approve");
-  assert.ok(sent.some((m) => m.text.startsWith("answer to the queued message")), "the queued 'ok' was handled as its own request");
+  // Said while the task was running and nothing by itself: the task reads it (E-1525), as a message and not as a yes.
+  assert.equal(gemini.calls.length, 2);
+  assert.ok(gemini.calls[1]!.messages.some((m) => m.text === `${STEER_PREFIX}ok`), "the early 'ok' was read");
 });
 
 test("allowlisted group chats only accept allowlisted senders", async () => {

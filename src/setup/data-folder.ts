@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { LOADED_FROM_FILES, backupEnvFile, readEnvText, withSetting, writeEnvText } from "../config/env-file.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { stillRunning } from "../shared/running.ts";
 
 export type SyncService = "OneDrive" | "Dropbox" | "iCloud" | "Google Drive";
 
@@ -222,15 +223,10 @@ function freeBytes(dir: string): number | undefined {
 
 /** Is the IMPEX that holds this folder's lock still running (another process than this one)? */
 export function heldByRunningImpex(dataDir: string): boolean {
-  const lock = readJson<{ pid?: unknown }>(path.join(dataDir, "impex.lock"));
+  const lock = readJson<{ pid?: unknown; startedAt?: unknown }>(path.join(dataDir, "impex.lock"));
   const pid = Number(lock?.pid);
   if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
+  return stillRunning(pid, typeof lock?.startedAt === "string" ? Date.parse(lock.startedAt) : undefined);
 }
 
 /**

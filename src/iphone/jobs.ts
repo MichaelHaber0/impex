@@ -193,17 +193,6 @@ export function createPhoneLink(o: PhoneStore & { send: (text: string) => Promis
 // ---- What is asked for, checked the same way on every line ----
 
 const ON_OFF = z.enum(["on", "off"]);
-const digits = (s: string) => s.replace(/\D/g, "");
-
-/** The phone number `to` is, when one of these texts holds it; undefined when it is no number or nobody wrote it. */
-export function writtenNumber(to: string, said: readonly string[]): string | undefined {
-  const plain = to.trim();
-  if (!isNumber(plain)) return undefined;
-  const d = digits(plain);
-  const same = (other: string) => { const x = digits(other); return x.length >= 7 && (x === d || (x.length === 10 && d === `1${x}`) || (d.length === 10 && x === `1${d}`)); };
-  return said.some((t) => (t.match(/\+?\d[\d\s().-]{5,}\d/g) ?? []).some(same)) ? plain : undefined;
-}
-export const isNumber = (plain: string) => /^\+?[\d\s().-]{7,20}$/.test(plain) && digits(plain).length >= 7;
 
 /** A link the phone may open: a web page and nothing else (an app link could start an action in that app). */
 function phoneUrl(raw: string): string {

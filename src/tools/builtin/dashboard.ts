@@ -64,7 +64,7 @@ export function dashboardTools(app: App): Tool<any>[] {
   const memoryCorrect: Tool<{ id: string; text: string }> = {
     name: "memory_correct",
     description: "Correct a remembered note by its id (from recall): replaces its text and marks it certain, because it is Michael's own correction.",
-    risk: "reversible", group: DASHBOARD_GROUP,
+    risk: "reversible", group: DASHBOARD_GROUP, keepsText: true,
     input: z.object({ id: z.string().min(1).max(100), text: z.string().min(3).max(500) }).strict(),
     async run({ id, text }) {
       const r = await manageAction(app, { kind: "memory", action: "update", id, prompt: text });

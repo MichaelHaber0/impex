@@ -11,8 +11,9 @@ call is decided in `src/photon/capabilities.ts`, which refuses anything not list
 | Text in and out | yes; the person must text first (`SHARED_LINE_INBOUND_REQUIRED`) | yes, live |
 | Files | up to 100 MB, groups of 2 to 10 | up to 10 MB, one by one |
 | Voice note | M4A (AAC) or CAF; **may not be sent as a reply** to a message | yes; it was sent as a reply when newer texts had arrived, which Photon refuses (E-1220, fixed) |
-| Typing, read marks | yes; since 2026-12-12 a read mark is for the whole conversation (`POST /spaces/{id}/read`), as a message it is refused (422) | yes; the new read mark is not yet proven on a phone (E-1304) |
+| Typing, read marks | yes; since 2026-12-12 a read mark is for the whole conversation (`POST /spaces/{id}/read`), as a message it is refused (422) | yes; the new read mark was seen on a phone on 2026-12-23 (E-1304) |
 | Native reply | yes | yes, when newer messages came in between |
+| Delivery status | `dispatched` and `accepted` do not confirm delivery (`acceptance.code` says why), `failed` was not sent; asking is free (read 2026-12-23) | asked until Photon's last word, the reason is kept, no second copy is sent ([ADR-0383](../decisions/0383-a-text-is-followed-to-its-last-word.md)); 118 of 139 texts on the owner's line were confirmed between 2026-12-10 and 12-23 |
 | Tapbacks, edit (5 times in 15 min), unsend (2 min), text effects | listed as supported now; on 2026-12-09 the docs said "not on Beta" | not used; needs a phone test |
 | Stickers, polls | the table lists them, the guide says they are refused (422) or not supported | not used |
 | App cards | listed | not used |

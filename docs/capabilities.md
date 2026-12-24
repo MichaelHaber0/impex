@@ -66,6 +66,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
   Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
   either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
+- The same mark on the other ways such data came in (E-93, ADR-0373): services he is signed in to (Stripe, HubSpot, Notion, Slack, any
+  unknown one; not design, code, hosting), local MCP servers given a key, his own pages in the browser (mail, calendar, files, chats,
+  bank, connected sites), files a private task wrote (`data/private-files.json`), saved mail, contact cards and tables of people, his
+  own message when he calls it confidential or it holds a card, IBAN or social security number, and what the PC reports for `pc_do`.
+  Rules in the prompt leave out addresses and names; lessons from private tasks stay in private conversations. His own model endpoint
+  counts as private only with `IMPEX_CUSTOM_PRIVATE=on`. Mocked only.
 - Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
   data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
   usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),
@@ -83,14 +89,26 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Agent loop, planning and evidence
 - Plans are read in the forms small models send them (E-1462): JSON text, other names for the list, "completed", steps inside steps, a
   title with its number left out. What a step claims is held to the task's record as before.
-- What backs a plan step (ADR-0125): one result may back several steps whose notes repeat it (E-1474), if what was made (the tool, its input, its result) holds the
-  word that sets each step apart: an invoice for Bob is not backed by the offer for Alice (E-1774). A step resent in slightly other words is the same step (E-1591); open
+- What backs a plan step (ADR-0125): the results are dealt out, one to a step (E-1871); one may back several whose notes repeat it (E-1474), if what was made (the tool, its
+  input, its result) holds the word that sets each step apart: an invoice for Bob is not backed by the offer for Alice (E-1774). A step for somebody else needs something that went out (E-983,
+  E-1778), a reminder, a calendar entry or a picture the call that makes it, a look-up more than the clock or a contact (E-1875). A step left open is closed when the record shows the very thing it names (E-1870). A step resent in slightly other words is the same step (E-1591); open
   steps joined into one are replaced by it, a draft of something else is not (E-1609, E-1774). A skipped step nothing called for keeps no job open: one planned for a case that did not come up, or all about
   version control, but no push for something online (E-1590, E-1774). A call refused for its input did nothing (E-1595, E-1606, E-1735). The answer hands the finished file to Michael, never
   a thing to somebody else (E-1605, E-1774); a look-up given up does not undo a dictated mail that went out (E-1607).
 - "Remember that …" with no step that tried `remember` goes back once (E-1608): the phone book alone does not say who somebody is.
+- The file he asks for (ADR-0206): a format he names for a thing decides its kind and asks for that file ("a packing list as a PDF", "excel please"), one for each thing when he orders several; a file he
+  says he does not need is not asked for, and "a 200-word report" or "in one word" names no program (E-1779, E-1873..E-1876). Known gaps: "Convert this Word file to PDF" and a format said before the order ask for none.
 - What the answer is held to besides (E-1597, E-1602, E-1603): a made file's link is put right by its id and offered once, the newest, unless the answer names two of one name apart (E-1775); a weekday
   that is not its date's own goes back once, for dates from 1924 on (E-1777). After 12 web reads outside a playbook the model is told to answer from them (E-1592).
+- Common sense on both lines (ADR-0379, E-1521..E-1538): a guess may decide what is looked up, opened or read, and the answer names it; it never
+  decides who gets a message or money or what is deleted, there IMPEX asks once. In code: typos in the words that choose tools, in control words
+  and in names (`src/shared/typos.ts`), "no" and "no i meant ..." about the last answer (`common-sense.ts`), messages sent while an answer is
+  being written, yes and no in other words (`yes-no.ts`), time zones as people say them (`zones.ts`), closest names for a file, app, list,
+  contact, connection or note that is not there, questions for approval in plain words with the reason (`approval.ts`), failures in plain words.
+  English word lists. Mocked, and nine live talks with free models in a container; not deployed.
+- "I've fixed it" without a step behind it (E-1531, `src/brain/{word-work,kept-elsewhere,past-claims,own-words}.ts`): words written in this talk are changed by writing
+  them again; whatever is kept elsewhere ("the title of my YouTube video") is not, and IMPEX then says that nothing outside the chat was changed. A text he asked for that
+  itself says "I sent" is no claim. Measured on random requests, code only (`docs/evals/song-lookup-2026-12-22.md`); mocked, not deployed.
 - Forwarded chat text (ADR-0286, E-456): a message forwarded into Telegram or WhatsApp is held in `inbox/attachments/` and never read as a command, an approval answer or Michael's request; the sandbox runs only on a patched Node (24.13.0 or 25.3.0+, E-454); a plan step that sends or posts something needs a successful non-read-only tool step before the model may mark it done (E-194). Mocked tests only.
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
@@ -128,10 +146,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   journal. `npm run eval:planning` (15 scenarios with deliberately bad scripted models): main 12/15 with 2 false
   completions, now 15/15 with 0, 66 model calls against 67. Mocked only; not run live.
 - Intent, plan closure and deliverables (ADR-0205, ADR-0206, ADR-0218): a plan step (started or never advanced) its own record backs
-  is closed by the runtime when the model never closes it (E-330, E-421), also when the call that was to settle the plan fails; a request for a spreadsheet, presentation, website, app or a named-format document gets one
+  is closed by the runtime when the model never closes it (E-330, E-421), also when the call that was to settle the plan fails; a request for a spreadsheet, presentation, website, app or a named-format document, also in other words ("something I can open in Excel", E-492), gets one
   tracker line of acceptance criteria, and the record is checked: no file made, placeholder text, a total row that does not add
   up, a deck of one slide, a page without title/viewport/labels, code unchecked after its last change. Problems send the model
-  back twice and then end the task incomplete (`deliverable_incomplete`); what cannot be checked (page never opened in a
+  back twice and then end the task incomplete (`deliverable_incomplete`); "Done." alone to a question or a request for words goes
+  back once (E-1493); what cannot be checked (page never opened in a
   browser, totals never recomputed, program never launched) is said under the answer. Not applied to unattended runs.
   `npm run eval:planning` 21 scenarios (main 15/15 plus six new, four red on main). Mocked only; not run live.
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
@@ -150,14 +169,19 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`project-instructions.ts`, never untainted from a downloaded repo).
 
 ## Tools
-- Capability registry, adapters, teams, strategy, PC scopes (ADR-0250..0253, mocked): `capabilities about "<need>"` ranks what exists and says use / connect / build an adapter / ask Michael; an adapter is a reviewed `node:`-only script tested in a Node permission sandbox and registered restricted (asks every run, revocable; only where self-written tools are allowed); `team` runs up to 8 owned parts in waves with a shared findings board and says "unproven" until 5 + 5 measured tasks; `data/strategy.jsonl` (counts only) nudges free-model order and gives estimates; the PC worker has six scopes (files, apps, input, screen, shell, browser) the owner turns off or on for a time by plain words.
-- Tool failures and prompt size (ADR-0215, mocked): anything a tool throws becomes its own words (never `[object Object]`, never a crash) cut at the answer cap; the always-sent tool specs are 13.8K characters (lists load with `schedule`, `delegate`/`team` with `delegation`), held by `test/unit/prompt-size.test.ts`; the server's first-call size is unmeasured (E-419).
+- Songs (ADR-0378, E-1520, E-1539, `find_song` in `src/tools/builtin/song.ts`, both lines): names a song from words in it, misspelled or half remembered, and
+  gives the next line out of the song's own text (Apple's and Deezer's search, LRCLIB; free, no key). The runtime looks it up before any model when
+  the message asks for just that; "continue" and "no" stay on the song. Six lines a song and conversation at most, then a link. Never a line from
+  memory: not found is said, and a line a model quotes in a longer answer (a card, a caption) is held against the song (`src/shared/song-quotes.ts`). Measured live from a container (`docs/evals/song-lookup-2026-12-22.md`); not deployed.
+- Capability registry, adapters, teams, strategy, PC scopes (ADR-0250..0253, mocked): `capabilities about "<need>"` ranks what exists and says use / connect / build an adapter / ask Michael (a need that names a known service goes to that service, connected or not, E-763); an adapter is a reviewed `node:`-only script tested in a Node permission sandbox and registered restricted (asks every run, revocable; only where self-written tools are allowed); `team` runs up to 8 owned parts in waves with a shared findings board and says "unproven" until 5 + 5 measured tasks; `data/strategy.jsonl` (counts only) nudges free-model order and gives estimates; the PC worker has six scopes (files, apps, input, screen, shell, browser) the owner turns off or on for a time by plain words.
+- Tool failures and prompt size (ADR-0215, mocked): anything a tool throws becomes its own words (never `[object Object]`, never a crash) cut at the answer cap; the always-sent tool specs are 13.8K characters (lists load with `schedule`, `delegate`/`team` with `delegation`), held by `test/unit/prompt-size.test.ts`; a booted server's first request for a plain question is 18.1K characters, about 5,600 tokens (E-419).
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.
 - Built-in: datetime, calculate, get_weather, web_search, fetch_url, memory, scheduler, MCP; `screen_read`/`screen_act` and
   image input; the `world` tools; on-demand tool groups (`load_tools`).
-- `web_search` asks one source after another (ADR-0369): DuckDuckGo; on the owner's own IMPEX, while the task holds no private data and the
-  question names nobody's address or number, Parallel's free search for agents; Bing only when its page is about the question; Wikipedia,
-  said as such. The public line never asks Parallel. `get_weather` turns to the US National Weather Service when Open-Meteo refuses (E-1467).
+- `web_search` asks one source after another (ADR-0369): DuckDuckGo; Exa once the owner connected it (free, no account, E-95) and, on the owner's own
+  IMPEX, Parallel's free search for agents, both never for a task that holds private data, Parallel not for a question that names somebody's address or number; Bing only when
+  its page is about the question, not only its first word; Wikipedia, said as such. With none of them IMPEX says search is down. The public line never asks Parallel. Live from a
+  container (`docs/evals/web-search-2026-12-22.md`); server and PC not measured. `get_weather` turns to the US National Weather Service when Open-Meteo refuses (E-1467).
 - Pages are read article first, menus behind it, packed pages unpacked, in the encoding they name (E-1461, E-1465, E-1471); a site's odd status
   is a refusal (E-1470). A link that a tool marked `listsLinks` (`fetch_url`, `research_read`) listed is read without a question, letter for letter (E-1469).
   A site that turns programs away is said to do so, with what to do instead (E-1594).
@@ -179,7 +203,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 
 ## Safety, autonomy and owner rules
 - Governor (`src/governor.ts`): allow/ask, taint tracking, configurable grants (ADR-0011); autonomy `ask` (default) | `auto` |
-  `full` (ADR-0014); approvals (REPL y/N, Telegram and email yes/no); the approval desk (ADR-0020 to 0026).
+  `full` (ADR-0014); approvals (REPL y/N, yes/no in Telegram, iMessage, WhatsApp and email, with the reason when it is more than the risk, E-1485); the approval desk (ADR-0020 to 0026).
 - Egress and secret reads (ADR-0195): model-chosen URLs go through `fetchPublicFollowing` (per-hop address check) and `mayCarryOut`; free text for a third party through `textMayCarryOut`; sensitive files by `isSensitivePath` incl. symlink targets; `qr_code` is local; public `email_send` only from the draft just shown. Mocked tests only (`security-*`).
 - Restraint for work IMPEX would give itself (`src/brain/initiative.ts`, `IMPEX_INITIATIVE`, governor `mustAsk`, ADR-0086).
 - Local commands and Michael's own files are not third-party text (`src/tools/builtin/trust.ts`) and an answer that hands him a
@@ -204,6 +228,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   invitation goes only to addresses the task can trace (his words, results of tools that ran, his contacts, his own
   addresses; never the model's own text); "send me"/"cc me" bind to `IMPEX_OWNER_EMAILS` and the Gmail accounts, a name to
   his saved contact, and contact data written after outside text is marked as such. Mocked only (E-907 lists the limits).
+  An address he says aloud, writes with spaces or confirms with "yes" counts; one read off his photo of a card may be saved
+  and is asked about once before a mail goes there; notes, lists, reminders and goals keep no address nobody gave (E-907, E-1487).
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
@@ -250,23 +276,41 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   confirmation date; the Memory page edits, confirms and deletes them; notes claiming a permission are refused from every
   writer. Notes per request: all while they fit 1,200 chars, else ranked (rarity, confidence, recency). "Like last time"
   recalls the matching older conversation. Public accounts learn fixed-sentence preferences in their own layer.
+  A phrase counts only where the words around it are about IMPEX's answers ("she told me to be more professional at work" does
+  not; E-211: 271 messages by another author, 0 misread, 63 of 95 wishes understood, a ceiling of the eval).
   `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
 - Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 
 ## Channels and interfaces
 - Photon Beta owner iMessage (ADR-0146, `src/photon/`): vault-backed pairing, signed and deduplicated intake, replies through the owner agent, and media through the Beta SDK. Live device verification remains open.
-- iMessage operating environment (ADR-0145, PR #95): capability registry and transport allow-list (`capabilities.ts`; no SMS/MMS, groups, dedicated lines, billing calls), outbound delivery ledger with stable keys and Photon's own states (`outbox.ts`, `delivery.ts`), inbox claim/ack, multi-message aggregation and plain stop words (`aggregate.ts`), plain-text rendering (`render.ts`), byte-typed attachment checks (`attachments.ts`); owner chat wired with read receipts both ways, native replies when out of order, voice-note replies; public-line conversation layer `src/public/imessage-os.ts` for the pilot to call. inline replies from the person (the model is told which IMPEX message), plain-word status / pause / continue / change-the-plan while a task runs (`src/chat/hub.ts`). IMPEX contact card (`src/public/contact-card.ts`, option `contactCard`, `introduce`; transparent 256 px mascot photo, optional poster attachment, art rebuilt by `scripts/make-contact-art.sh`): the public line sends a fixed welcome sequence once into each new chat (welcome text with "Founded by Michael Haber", portrait poster, `IMPEX.vcf` built from the person's assigned line, how-to-set-the-poster steps; resumable, nothing repeats; mocked; iOS display not yet seen on a phone). Chat background (`src/photon/background.ts`, capability `space.background`): the owner texts `/background silver` (or any Apple preset, `clear` removes it) and IMPEX sets the conversation background through Photon's `PATCH /spaces/{id}` (mocked; not yet proven on the shared line). Mocked tests only; no live phone test yet. Everything the window does is reachable from the phone (`src/manage.ts`, group `dashboard`, `/approvals`, parity guard `src/photon/parity.ts`).
+- iMessage operating environment (ADR-0145, PR #95): capability registry and transport allow-list (`capabilities.ts`; no SMS/MMS, groups, dedicated lines, billing calls), outbound delivery ledger with stable keys and Photon's own states (`outbox.ts`, `delivery.ts`), inbox claim/ack, multi-message aggregation and plain stop words (`aggregate.ts`), plain-text rendering (`render.ts`), byte-typed attachment checks (`attachments.ts`); owner chat wired with read receipts both ways, native replies when out of order, voice-note replies; public-line conversation layer `src/public/imessage-os.ts` for the pilot to call. inline replies from the person (the model is told which IMPEX message in a note beside his words, never inside them, and a "yes" to one message never approves another: ADR-0372, also Telegram and the window's reactions), plain-word status / pause / continue / change-the-plan while a task runs (`src/chat/hub.ts`). IMPEX contact card (`src/public/contact-card.ts`, option `contactCard`, `introduce`; transparent 256 px mascot photo, optional poster attachment, art rebuilt by `scripts/make-contact-art.sh`): the public line sends a fixed welcome sequence once into each new chat (welcome text with "Founded by Michael Haber", portrait poster, `IMPEX.vcf` built from the person's assigned line, how-to-set-the-poster steps; resumable, nothing repeats; mocked; iOS display not yet seen on a phone). Chat background (`src/photon/background.ts`, capability `space.background`): the owner texts `/background silver` (or any Apple preset, `clear` removes it) and IMPEX sets the conversation background through Photon's `PATCH /spaces/{id}` (mocked; not yet proven on the shared line). Mocked tests only; no live phone test yet. Everything the window does is reachable from the phone (`src/manage.ts`, group `dashboard`, `/approvals`, parity guard `src/photon/parity.ts`).
 - Owner PC control from the phone (ADR-0181, `src/pc-control.ts`, `src/bridge.ts`): he just says it ("go on X on my PC"), no setup, no settings commands; the server's `pc_do` hands the job to the PC through the bridge. His plain words switch it: `disconnect` / `stop computer control` (off, stops running jobs), `turn on computer control`, `is my pc connected`, `what did you do on my pc` (matched on the whole message in the hub before any model). The only slash command added is `/reset` (restarts IMPEX). Recorded consent, an audit log without job text, the PC's own questions about destructive steps put to his phone, files and screenshots sent back, output treated as untrusted. Mocked tests only; not live-verified.
 - Proactive missions and smart notifications (ADR-0240..0244, E-700..E-729, mocked and real-SIGKILL tests, not deployed, not live-verified): the notification courier keeps every message (`data/notify-history.json`), drops repeats, honours per-kind preferences (`notification_preferences`), rate-limits pushes (`IMPEX_NOTIFY_RATE`), retries one a phone did not take (1, 5, 15, 60, 240 min, one timer), sends daily and weekly summaries (`IMPEX_DAILY_SUMMARY`, `IMPEX_WEEKLY_SUMMARY`) and ties "Continue." to the mission of the latest notice; a mission has twelve derived states, can be paused, and a cancel or pause stops a running session at once; unrelated missions can run together (`IMPEX_GOAL_CONCURRENCY`); a repeating task that fails for a passing reason is retried quietly and he hears once, with the exact error, when it gives up and once when it is back (`data/recovery.json`); the proactive engine (`IMPEX_PROACTIVE`) scores deadlines, stalled missions and source events against what he already has, tells him the worthwhile ones through the courier, never starts work, and answers "what else can you improve?" (`improvements`); standing authorizations (`authorize`, `revoke_authorization`, `authorizations_list`, `data/authorizations.json`) let a named mission run covered actions without asking, never spending, deleting or bulk sends, and never after the task read outside text. `/ops` shows all of it.
-- The owner's iPhone with no computer (ADR-0316, `src/iphone/`, `docs/iphone-control.md`, mocked, never on a real iPhone: E-1204): a job is a text to his own iMessage line, a shortcut he adds by pasting one text does it and texts "done" back. Alarms, timers, reminders, events, notes, Do Not Disturb, volume, brightness, flashlight, Low Power Mode, battery, location, texts from his number, opening a link. It cannot see the screen or tap inside other apps.
+- The owner's iPhone with no computer (ADR-0316, `src/iphone/`, `docs/iphone-control.md`, mocked, never on a real iPhone: E-1204): a job is a text to his own iMessage line, a shortcut he adds by pasting one text does it and texts "done" back. Alarms, timers, reminders, events, notes, Do Not Disturb, volume, brightness, flashlight, Low Power Mode, battery, location, texts from his number, opening a link. A contact's number read on a page or in a mail is marked, and the first text to it asks him with the number shown (E-1205). It cannot see the screen or tap inside other apps.
 - iMessage as the only home (ADR-0222..0224, E-620..E-625, mocked, not deployed, not live-verified): the progress text and "status" name the step and "n of m steps done" from the live plan (`src/chat/progress.ts`; tool names and plan titles only); a finished goal or scheduled job sends the files it made to the phone through the same gate as chat files (`NotifyOptions.files`); a goal that keeps working texts a short progress line every `IMPEX_GOAL_PING_HOURS` (6); quiet hours (`IMPEX_QUIET_HOURS` or "quiet hours 10pm to 7am", `src/notify/quiet.ts`) hold background texts and send one summary in the morning, never reminders, alerts, approvals or replies; "emergency stop", "all clear" and "what's running" work as `/halt`, `/unhalt`, `/ops`; `/ops` shows the iMessage line's reply states and held texts. A newly paired owner phone gets one welcome text (ADR-0225). A kind of inbound message the line does not list (a contact card, a link, an album) gets one honest note instead of silence (E-625; the owner line only).
+- What became of a text (ADR-0383, `src/photon/delivery.ts`, `outbox.ts`, mocked, not deployed): Photon is asked about every text it took, ever
+  more rarely, until it says delivered or failed or that it cannot confirm it, and its reason is kept (both lines). "Dispatched" and
+  "accepted" are not confirmations. The owner hears at once about a text that failed, and once, at most one notice a day, about texts nobody
+  could confirm; "no iMessage delivery notices" switches those off. A line on which nothing arrives any more is told on another channel.
+  Nothing is sent again on a guess. `imessage_status` names Photon's reasons. Why about one text in seven on the owner's line stays
+  unconfirmed is not known (E-1305).
 - Conversation recorder and review (ADR-0185, `src/sessionlog/`, `npm run session:review`): every chat of the owner (Telegram, WhatsApp, iMessage) is recorded as events (credentials redacted, other people's emails and numbers masked, local, chat ids hashed), reviewed by rules when it ends (30 quiet minutes or `/new`: unanswered requests, failed or unknown-outcome tools, false "checks passed", undelivered replies, corrections, permission questions, "I can't"), findings merged by fingerprint into `findings.json` that the executive controller turns into `SR:` tasks (it finds the folder by `~/.impex/session-reports-dir`, or config `sessionReports`); the server posts its findings to the PC over the bridge (`POST /v1/session-findings`, outbox and retry). The public iMessage line records metadata only and only when its pilot passes `publicLineHook`. Mocked tests only; no live chat reviewed yet (E-380..E-383).
 - CLI, local HTTP API, Telegram bot, WhatsApp (ADR-0013), email (ADR-0010); `npm run agent` runs them all in one process
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
 - Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);
   the window is glass over the wallpaper in warm paper and clay (ADR-0027); dictation auto-send; scrolling pages.
+- Staying up on the PC (ADR-0381, `src/desktop/electron/keeper.cjs` and `address.cjs`, `src/self/last-words.ts`, `src/shared/running.ts`):
+  while the window's app runs, in the tray too, an IMPEX that did not start or that ended is started again (2 s to 1 min apart), a start that
+  never answers and an IMPEX of this window that hangs for 15 minutes are ended and started again, the waiting page says why, and the owner is
+  told once at the third failure in a row. The window follows a changed port or sign-in code in `.env`. `%APPDATA%\IMPEX\impex-output.log`
+  keeps what IMPEX printed, and every end leaves a line in `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the
+  window itself running. `npm run check:window` drives the real window and its tray with a real IMPEX, on Windows in CI too
+  (`.github/workflows/windows.yml`); not yet on the owner's PC.
 - Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes). ADR-0176: free Cloudflare Aura voice for spoken replies (`src/voice/cloudflare-tts.ts`, after Piper/ElevenLabs, 30% of the day's free Neurons, rests when Cloudflare refuses); mocked only.
+  Words made with private data are spoken only on this computer or by a service whose terms keep them (`src/voice/private-words.ts`, E-1481);
+  a spoken Telegram answer is spoken whole (E-1482); the doctor names the installed Piper voice and says when its licence rules out
+  business use (E-1222).
 - Inbox and notifier (`src/notify/`, `notify_michael`, Windows toasts, Twilio SMS); a scheduled message reaches the phone
   through the notifier (ADR-0098).
 - One Telegram listener across copies (`telegramRole`, standby and takeover, `takeTelegramLock`, ADR-0086); the standby
@@ -278,7 +322,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   trigger does not fire for it.
 
 ## Scheduling, goals and long-running work
-- Scheduled tasks; watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
+- Scheduled tasks (one at a time; a reminder never waits for a long one, and one that finds no end stops after `IMPEX_GOAL_SESSION_MIN`, E-1489, E-412); watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
 - Background goals (`src/goals/`). Durable goals (ADR-0104, `docs/decisions/0104-durable-goals.md`): a goal's work session is
   marked `running` in goals.json; one cut off by a crash, shutdown, watchdog or failure is carried on as a
@@ -286,7 +330,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   goal; waits grow (5 to 60 min); done needs a successful step and no unknown outcome; a tool
   call ends when its task is stopped even if it ignores its signal; goals.json is flushed and keeps `goals.json.bak`.
 - Goal acceptance (ADR-0183, `src/goals/acceptance.ts`, `worker.ts`; draft PR, not merged): a goal whose objective points at a specification file cannot end `done` until the project holds a checklist covering the spec's requirement count with every box ticked (checklists are found by file change time, so a shell-written one counts); a fresh audit session then re-checks the ticks and can only reopen them; if the audits are used up with refutations standing, the goal is `blocked` with "Not verified: ...", never done. `shared/known-folders.ts` resolves "the Desktop" through the shell (OneDrive-redirected). Evidence: game benchmark runs 1 to 5 (`docs/evals/game-benchmark/`); verified live on free models, mocked in `goal-acceptance.test.ts`. A goal that wrote program source is also not done until a test or a foreground run of the program exercised it after its last change; a program only started (`Start-Process`) or seen in the process list never counts; two refusals, then `blocked` (E-374, ADR-0285, `goal-program-check.test.ts`, mocked only). Not verified: that the run's output was the right one (E-951).
-- Recovery proof, emergency stop and ops view (ADR-0200, `docs/decisions/0200-durable-missions-recovery-and-the-emergency-stop.md`; mocked model, real process kills, not deployed): `test/unit/failure-injection.test.ts` kills real child processes with SIGKILL (ledger and goal-store writes, a goal's payment, a reminder's delivery) and shows nothing acknowledged is lost and a paid action is not repeated after the restart. The sent-mail ledger now survives a damaged file (E-460); a one-off plain reminder is delivered at least once (E-462). Emergency stop (`src/shared/halt.ts`, `data/halt.json`, `POST /v1/halt`, `/halt`, `/unhalt`): refuses every tool that is not read-only at the tool boundary, starts no goal session or scheduled model run, cuts a running goal session off (carried on after the resume), fails closed when its file is damaged. `GET /v1/ops` and `/ops`: missions, queue, dead letters, cost, stop. Log lines inside a goal session or scheduled run carry `goal`/`round`/`job`. `node scripts/perf-baseline.ts` times the local state code. Not verified: a real 24-hour goal, the deployed PC process killed, the emergency stop from iMessage.
+- Recovery proof, emergency stop and ops view (ADR-0200, `docs/decisions/0200-durable-missions-recovery-and-the-emergency-stop.md`; mocked model, real process kills, not deployed): `test/unit/failure-injection.test.ts` kills real child processes with SIGKILL (ledger and goal-store writes, a goal's payment, a reminder's delivery) and shows nothing acknowledged is lost and a paid action is not repeated after the restart. The sent-mail ledger now survives a damaged file (E-460); a one-off plain reminder is delivered at least once (E-462). Emergency stop (`src/shared/halt.ts`, `data/halt.json`, `POST /v1/halt`, `/halt`, `/unhalt`): refuses every tool that is not read-only at the tool boundary, starts no goal session or scheduled model run, cuts a running goal session off (carried on after the resume), fails closed when its file is damaged. `GET /v1/ops` and `/ops`: missions, queue, dead letters, cost, stop, and services left alone after repeated failures (E-469). Log lines inside a goal session or scheduled run carry `goal`/`round`/`job`. `node scripts/perf-baseline.ts` times the local state code. Not verified: a real 24-hour goal, the deployed PC process killed, the emergency stop from iMessage.
 - Goals that last a day or more (ADR-0182, `docs/decisions/0182-goals-that-last-a-day.md`; mocked tests only, not deployed):
   100 sessions (`IMPEX_GOAL_ROUNDS`, up to 500), a wall-clock allowance (`IMPEX_GOAL_HOURS` default 72, or `max_hours` on
   `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
@@ -307,6 +351,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Self-editing
 - Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, `self_restart` with rollback through
   `src/cli/relaunch.ts`, `self_undo`; the restart helper retries, logs to `data/relaunch-last.log` and reports (ADR-0090).
+  The tests run when a change is checked or somebody asks, never by themselves (E-1491); `/restart` works at once (E-1492).
   `self_check` and `ui_check` run without IMPEX's settings and keys (`childEnv()`, E-111), like `run_checks`.
 
 ## Connections and MCP
@@ -314,6 +359,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `src/connections/`, ADR-0020 to 0026).
 - Key-based connectors reconnect when the vault unlocks and `verified` says a real request succeeded (ADR-0086); the Windows
   vault sealer waits 45 s and retries once (E-26 to E-34).
+- Vault (ADR-0374): the passphrase, stretched to OWASP's minimum, opens a random key; older files are upgraded when the passphrase is typed. It is
+  typed in the window (Settings, Vault; `/v1/vault`) or with Telegram's `/vault`, which `IMPEX_VAULT_CHAT_UNLOCK=off` refuses. Mocked devices only.
 - Universal connect (ADR-0092): official API first (`src/connections/apis.ts`, key on the private setup page, probed before
   it is kept, money APIs always ask), OAuth and website sign-ins per computer in `data/connections.device.json` sealed with
   the vault key, `connections.json` synced with tombstones, `check_connection`.
@@ -386,7 +433,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Product maintenance (ADR-0273, `src/maintenance/`, group `maintenance`, `IMPEX_MAINTENANCE` on by default, `IMPEX_MAINTENANCE_MIN`):
   `maintenance_watch` / `maintenance_status`; a failure seen twice is investigated, one repair goal is created under the owner's standing
   permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying
-  is the owner's. Mocked repair agent; no live run (E-874).
+  is the owner's. A site check with `browser: true` also opens the pages in headless Chrome when a file changed and once a day (script
+  errors, layout, flows; E-872). Mocked repair agent; no live run (E-874).
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
 - Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
   an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,
@@ -418,7 +466,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   bytes. Sending goes through the broker with hard caps and reports `sent` only on a provider id. Photon Beta transport (ADR-0178,
   `src/public/mail/photon.ts`, `src/billing/photon-*.ts`): signed webhook with dedupe, threaded replies, forwarding, delivery results and
   `email_status`, a broker credit hard stop (in and out at $0.001, budget default 0). Inbound junk is billed by Photon and cannot be
-  refused (docs/native-email.md). Off by default; mocked tests only, not live-verified. Not built: PDF/Office extraction.
+  refused (docs/native-email.md). PDF, Word, Excel and PowerPoint attachments are read like files sent in a message (E-307).
+  Off by default; mocked tests only, not live-verified.
 - Public assistant abilities (ADR-0170, `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`): declared $0 tools
   with permissions and daily allowances per account; web search and page reading (only URLs the user typed or a search
   returned, wrapped as untrusted, no saved-memory words in searches after web text), planned multi-step research, Word and

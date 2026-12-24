@@ -5,3 +5,9 @@ export const RESTARTING = Object.freeze({ impex: "restarting" });
 
 /** This signal was aborted because IMPEX is going down, not because Michael stopped the work. */
 export const stoppedByRestart = (signal: AbortSignal | undefined): boolean => Boolean(signal?.aborted) && signal!.reason === RESTARTING;
+
+/**
+ * The exit code of a start that was turned away for a reason outside the code: IMPEX runs already, its port is taken, the disk is full,
+ * a setting is wrong. Undoing a change to the code would not help, and whoever started it must be able to tell (E-1720).
+ */
+export const TURNED_AWAY_CODE = 69; // "service unavailable" in sysexits.h

@@ -2,6 +2,8 @@
 // already say which group the task needs, load it up front (ADR-0021): on the free models, where a call can
 // mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
 import type { ToolGroup } from "../tools/registry.ts";
+import { aboutSong } from "../shared/song-words.ts";
+import { readable } from "../shared/typos.ts";
 
 const HINTS: Record<string, RegExp> = {
   research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|(?:primary|reliable|credible|original|good) sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
@@ -68,6 +70,7 @@ const OWN_WORDS: Record<string, RegExp> = {
   // A timer, an alarm screen or an iPhone app is what the code is about; only a job for his own phone loads its tools (E-1190).
   iphone: /\b((?:on|from|to|with) my (?:i ?phone|phone|cell)|connect my i ?phone|do not disturb|flash ?light|low power|(?:set|start) (?:an? |the |my )?(?:alarm|timer) (?:for|at))\b(?!['’]s| app)/i,
   machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
+  songs: /\b(lyrics|(?:what|which|name (?:this|that|the)) song|sings?)\b/i,
   // Not checkout, login or sign up: in a coding request those name a function or a bug (E-407); a site's own name still loads it.
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
   // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
@@ -78,10 +81,13 @@ const OWN_WORDS: Record<string, RegExp> = {
 
 /** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
 export function groupsFor(text: string, groups: ToolGroup[]): string[] {
-  const t = text.slice(0, 2000);
+  // As typed, and as it was meant: "remnid me" wants the reminder tools as much as "remind me" does (E-1529).
+  const typed = text.slice(0, 2000), read = readable(typed);
+  const t = read === typed ? typed : `${typed}\n.\n${read}`;
   const names = new Set(groups.map((g) => g.name));
   const wanted = groups
-    .filter((g) => (HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
+    .filter((g) => (g.name === "songs" ? aboutSong(typed) || aboutSong(typed.split("\n", 1)[0]!) // the request a "continue" goes on with comes first
+      : HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
     .map((g) => g.name);
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the

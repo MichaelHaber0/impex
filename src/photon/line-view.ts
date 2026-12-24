@@ -9,7 +9,7 @@ interface SessionsLike { load(id: string): { messages: Array<{ role: string; tex
 
 export interface LineViewDeps {
   status: () => { state: string; projectId?: string; outbound?: string };
-  outbox: Pick<PhotonOutbox, "counts" | "last">;
+  outbox: Pick<PhotonOutbox, "counts" | "last" | "reasons">;
   receiptFile: string;
   /** The hub's chat to conversation map (photon-chats.json). */
   mapFile: string;
@@ -45,11 +45,11 @@ export function createLineView(d: LineViewDeps) {
     } catch { return []; }
   }
   return {
-    /** The numbers behind the owner's line, for the ops view (E-470): state, reply states, how many never arrived. */
+    /** The numbers behind the owner's line, for the ops view (E-470): state, reply states, how many are known to have failed. */
     summary(): { state: string; replies: Record<string, number>; neverDelivered: number } {
       const s = d.status();
       const replies = s.state === "paired" ? d.outbox.counts() : {};
-      return { state: STATES[s.state] ?? s.state, replies, neverDelivered: (replies.failed ?? 0) + (replies.unknown ?? 0) };
+      return { state: STATES[s.state] ?? s.state, replies, neverDelivered: replies.failed ?? 0 };
     },
     describe(): string {
       const s = d.status();
@@ -58,10 +58,14 @@ export function createLineView(d: LineViewDeps) {
       const received = lastPhotonReceivedAt(d.receiptFile);
       lines.push(received ? `Last text from you arrived ${ago(now() - received)}.` : "No text from you has arrived on this machine yet.");
       const last = d.outbox.last();
-      lines.push(last ? `IMPEX's last reply part: ${last.state}, ${ago(now() - last.at)}.` : "IMPEX has not sent anything on this line yet.");
+      const waiting = last?.state === "dispatched" || last?.state === "accepted" ? " (Photon has it, no confirmation from the phone yet)" : "";
+      lines.push(last ? `IMPEX's last reply part: ${last.state}${waiting}, ${ago(now() - last.at)}.` : "IMPEX has not sent anything on this line yet.");
       const counts = d.outbox.counts();
       const total = Object.values(counts).reduce((a, b) => a + b, 0);
       if (total) lines.push(`Replies in the last 30 days by state: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(", ")}.`);
+      if (counts.dispatched || counts.accepted) lines.push("Dispatched and accepted mean that Photon has the text but no confirmation came: it may well have arrived.");
+      const reasons = d.outbox.reasons();
+      if (reasons.length) lines.push(`Reasons noted for those that did not end as delivered: ${reasons.map((r) => `${r.code.replaceAll("_", " ")} ${r.n}`).join(", ")}.`);
       const words = ownerWords();
       if (words.length) lines.push("Your last texts there (oldest first):", ...words.map((w) => `  ${w}`));
       return lines.join("\n");

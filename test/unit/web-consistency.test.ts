@@ -1,6 +1,6 @@
 // The chat website's pages hang together (2026-11-21). On 2026-11-20 a self-edit on the server removed two sidebar
 // entries from index.html that app.js still updates, and every status refresh on the phone threw. These checks run in
-// self_check and in the nightly self-test, so an edit like that is caught before it reaches Michael.
+// self_check and on GitHub, so an edit like that is caught before it reaches the owner.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -8,7 +8,7 @@ Reviewed 2026-11-24 against the providers' official pricing and setup docs. The 
 
 IMPEX can already search public repositories and read their files. It now uses an optional read-only GitHub token from the encrypted vault for private repository files too; the token is never put in prompts or logs. Create a fine-grained token restricted to the needed private repositories with **Contents: read-only** and **Metadata: read-only**, then in a private Telegram chat:
 
-1. `/vault unlock <your passphrase>`
+1. `/vault unlock <your passphrase>` (or in the IMPEX window: Settings, Vault)
 2. `/secret set github-token <token>`
 3. Ask IMPEX to read `owner/repository/path/to/file`.
 

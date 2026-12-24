@@ -7,8 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseEnv } from "node:util";
-import { loadEnvFile, readEnvText } from "../config/env-file.ts";
+import { loadEnvFile, parseSettings, readEnvText } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
@@ -19,6 +18,7 @@ import { redactRecord } from "../shared/logger.ts";
 import { isEntryPoint } from "../shared/entry.ts";
 import { allowedHosts } from "../http/host-guard.ts";
 import { permissionModelPatched } from "../workspace/sandbox.ts";
+import { piperVoiceLicence } from "../voice/voice-licence.ts";
 
 export interface Finding {
   /** Which service this is about, for the status page (provider id, "telegram", "sms", ...). */
@@ -38,7 +38,7 @@ const SWITCHES = /^(GROQ_API_KEY|TELEGRAM_BOT_TOKEN|IMPEX_TELEGRAM_CHAT_IDS|GMAI
 
 /** Names of settings that have a real value in .env but sit on a commented-out line (and are not set elsewhere). */
 export function commentedOut(envText: string): string[] {
-  const live = parseEnv(envText.replace(/^﻿/, ""));
+  const live = parseSettings(envText.replace(/^﻿/, ""));
   const found: string[] = [];
   for (const line of envText.split(/\r?\n/)) {
     const m = /^\s*#\s*([A-Z][A-Z0-9_]*)\s*=\s*(\S+)/.exec(line);
@@ -186,6 +186,13 @@ export function fixesAsked(argv: readonly string[]): ChoreId[] | undefined {
   return named as ChoreId[];
 }
 
+/** The chores to do now, credentials before a move. Asked for everything, what somebody chose on this computer stays as it is. */
+export function fixesToDo(argv: readonly string[], chores: readonly Chore[]): ChoreId[] {
+  const asked = fixesAsked(argv) ?? [];
+  const everything = argv.includes("--fix");
+  return CHORE_IDS.filter((id) => asked.includes(id) && chores.some((c) => c.id === id && c.action && !(everything && c.chosen)));
+}
+
 /** What can be told without the network. */
 export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: string; platform?: NodeJS.Platform; exists?: (p: string) => boolean; chores?: Chore[]; privateMode?: "strict" | "off" } = {}): Finding[] {
   const out: Finding[] = [];
@@ -224,6 +231,8 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
     out.push({ level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
   }
   out.push(privateFinding(config, o.privateMode));
+  const spoken = voiceFinding(config.dataDir);
+  if (spoken) out.push(spoken);
   const behind = webFinding(config);
   if (behind) out.push(behind);
   for (const c of o.chores ?? []) out.push(choreFinding(c));
@@ -263,6 +272,7 @@ export function readPrivateMode(dataDir: string): "strict" | "off" {
 export function privateFinding(config: Config, mode: "strict" | "off" = "strict"): Finding {
   const on = new Set<string>(config.freeProviders.map((p) => p.id));
   if (config.secrets.groqApiKey) on.add("groq");
+  if (config.custom?.keepsPrivate) on.add("custom"); // his own endpoint, by his own word (E-93)
   const r = privateRoutes({ mode, on });
   return {
     id: "private-routes",
@@ -270,6 +280,18 @@ export function privateFinding(config: Config, mode: "strict" | "off" = "strict"
     title: `Business data (mail, contacts, customer records): ${r.summary}`,
     ...(r.add.length && !r.ready && mode === "strict" ? { detail: `Free ways to add one:\n      ${r.add.join("\n      ")}` } : {}),
   };
+}
+
+/** E-1222: which local voice is installed here, and whether its licence lets it speak to customers. */
+export function voiceFinding(dataDir: string): Finding | undefined {
+  const v = piperVoiceLicence(path.join(dataDir, "piper", "voice.onnx"));
+  if (!v) return undefined;
+  const id = "voice-licence";
+  if (v.business) return { id, level: "ok", title: `Local voice: ${v.voice} (${v.licence}), also allowed in a business` };
+  const other = "Voices with that right, free: john or norman (US, public domain), cori (British, public domain), northern_english_male (CC BY-SA 4.0), from huggingface.co/rhasspy/piper-voices. Put its two files in data/piper as voice.onnx and voice.onnx.json.";
+  return v.business === false
+    ? { id, level: "info", title: `Local voice: ${v.voice}, for private use only (${v.licence})`, detail: `Fine while it talks only to you. It may not speak to customers or in anything sold.\n      ${other}` }
+    : { id, level: "info", title: `Local voice: ${v.voice}; its licence is not known to IMPEX`, detail: `Read its model card before it speaks to customers.\n      ${other}` };
 }
 
 export function render(findings: Finding[]): string {
@@ -311,7 +333,7 @@ if (isEntryPoint(import.meta.url)) {
     let changed = false;
     if (fixes) {
       console.log(`\nFixes (${apply ? "applying" : "a dry run: add --apply to make these changes"})`);
-      const todo = CHORE_IDS.filter((id) => fixes.includes(id) && chores.some((c) => c.id === id && c.action)); // credentials before a move
+      const todo = fixesToDo(process.argv, chores);
       if (!todo.length) console.log(`${MARK.ok}Nothing to fix.`);
       for (const id of todo) {
         const r = await fixChore(id, { ...ctx, apply, redact });

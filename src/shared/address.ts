@@ -35,3 +35,47 @@ export function mailboxAddress(entry: string): string {
   const named = entry.match(NAMED_MAILBOX);
   return (named ? named[2]! : entry).trim();
 }
+
+/** Stands for "at" in a text read as typed: no letter and no space, so "look at me@x.com" keeps its two parts apart. */
+const AT = "\u0001";
+/** The same for the ordinary word before a site: "jane at acme.example" may be her address, "ask jane at acme.example" says where she works. */
+const MAYBE = "\u0002";
+/** A dot in words or brackets: only somebody who gives an address writes one. */
+const DOT = "\u0003";
+
+/**
+ * A text with its addresses as one would type them (E-907). His voice is transcribed, and people write for people: "jane at
+ * acme dot example", "jane (at) acme.example", "jane @ acme.example". Only good for looking one address up (`addressSpelledIn`,
+ * `addressMaybeIn`): read the other way round, "look at acme.example" would be an address too.
+ */
+export function asTyped(text: string): string {
+  return text.toLowerCase().replace(/[\s\u0001-\u0003]+/g, " ")
+    .replace(/ ?[([{<] ?(?:at|ät|@) ?[)\]}>] ?| (?:ät|arroba|arobase) | ?@ ?/g, AT)
+    .replace(/ ?[([{<] ?(?:dot|punkt|punto|\.) ?[)\]}>] ?| (?:dot|punkt|punto) /g, DOT)
+    .replace(/ underscore /g, "_").replace(/ (?:dash|hyphen|minus) /g, "-").replace(/ plus /g, "+")
+    .replace(/ at (?:(?<=\u0003[^ ]* at )|(?=[^ ]*\u0003))/g, AT).replace(/ at /g, MAYBE).replace(/\u0003/g, ".");
+}
+
+/** Whether `wanted` stands in a text as a whole, never as a part of a longer address or of one that only looks like it, and `fits` what is before it. */
+function standsIn(said: string, wanted: string, fits: (before: string) => boolean = () => true): boolean {
+  for (let i = said.indexOf(wanted); i >= 0; i = said.indexOf(wanted, i + 1)) {
+    const before = said[i - 1] ?? " ", after = said.slice(i + wanted.length, i + wanted.length + 2);
+    if (/[\s([{<"'“‘:;,/=\u0001\u0002]/.test(before) && /^(?:$|[\s)\]}>"'”’:;,!?\u0001\u0002]|\.(?:$|[\s)\]}>"'”’]))/.test(after) && fits(said.slice(Math.max(0, i - 30), i))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a text gives exactly this address, typed or spelled out; `typed`: the text is already read by `asTyped`. The ordinary
+ * "at" counts only where an address is announced: "Email: jane at acme.example".
+ */
+export function addressSpelledIn(text: string, address: string, typed = false): boolean {
+  const said = typed ? text : asTyped(text), wanted = address.toLowerCase();
+  if (!wanted.includes("@")) return false;
+  return standsIn(said, wanted.replace("@", AT)) || standsIn(said, wanted.replace("@", MAYBE), (before) => /\b(?:e-?mail|mail|address|adresse) ?[:=] ?$/.test(before));
+}
+
+/** Whether a text only sounds like this address: "ask jane at acme.example" (review of PR 207). He is asked before it is used. */
+export function addressMaybeIn(text: string, address: string, typed = false): boolean {
+  return address.includes("@") && standsIn(typed ? text : asTyped(text), address.toLowerCase().replace("@", MAYBE));
+}

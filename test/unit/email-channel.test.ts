@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { STEER_PREFIX } from "../../src/brain/steer.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { createEmailChannel, impexAddress, isAuthentic, senderAddress, stripQuoted } from "../../src/email/channel.ts";
+import { createEmailChannel, FORWARDED_MARKER, impexAddress, isAuthentic, senderAddress, stripQuoted } from "../../src/email/channel.ts";
 import type { Mail } from "../../src/email/gmail.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { fakeGmail } from "./fake-gmail.ts";
@@ -49,6 +50,11 @@ test("stripQuoted drops the quoted history of a reply", () => {
   assert.equal(stripQuoted("Top\n-----Original Message-----\nFrom: x"), "Top");
   assert.equal(stripQuoted("a\n> quoted\nb"), "a\nb");
   assert.equal(stripQuoted("plain text"), "plain text");
+  // Outlook writes the header of the mail it answers and no ">". Below it stands IMPEX's own mail, or somebody else's.
+  const outlook = (from: string) => `Yes\n\n________________________________\nFrom: ${from}\nSent: Monday, November 9, 2026 9:00 AM\nTo: Michael Haber <michael@gmail.com>\nSubject: Re: Math\n\nOK to send this email to bob@x.com?`;
+  assert.equal(stripQuoted(outlook("IMPEX <michael+impex@gmail.com>")), "Yes");
+  assert.equal(stripQuoted(outlook("Eve <eve@evil.test>")), `Yes\n\n${FORWARDED_MARKER}`);
+  assert.equal(stripQuoted("Book a flight\nFrom: Boston\nTo: New York\nSubject: work trip"), "Book a flight\nFrom: Boston\nTo: New York\nSubject: work trip", "his own words");
 });
 
 test("Michael's email gets an answer by reply, in the thread, from IMPEX, and is handled once", async () => {
@@ -103,7 +109,7 @@ test("a new thread starts a new conversation; attachments are mentioned, not rea
 test("a failed task still gets a reply (the error) and is marked read", async () => {
   const { channel, calls } = setup([mail()], [{ fail: { status: 400 } }]);
   await channel.pollOnce();
-  assert.match(calls.sent[0]?.body ?? "", /^Error:/);
+  assert.match(calls.sent[0]?.body ?? "", /^None of my models could answer that\. Say "try again"/);
   assert.deepEqual(calls.markRead, ["e1"]);
 });
 
@@ -118,7 +124,7 @@ function answerApprovals(g: ReturnType<typeof setup>, text: string, over: Partia
     if (/Reply yes or no/.test(m.body)) g.inbox.unshift(mail({ id: `yes${++n}`, subject: "Re: Math", text: `${text}
 
 On Mon, 9 Nov 2026 at 09:00, IMPEX <${ME}> wrote:
-> IMPEX wants to run...`, ...over }));
+> OK to send this email...`, ...over }));
     return r;
   };
 }
@@ -129,8 +135,7 @@ test("over email, a consequential action asks in the thread; 'yes' runs it", asy
   answerApprovals(g, "Yes");
   assert.equal(await g.channel.pollOnce(), 1);
   const [ask, toBob, final] = g.calls.sent;
-  assert.match(ask?.body ?? "", /^IMPEX wants to run email_send \(consequential\):/);
-  assert.match(ask?.body ?? "", /Reply yes or no/);
+  assert.match(ask?.body ?? "", /^OK to send this email to bob@x\.com\?\n\nSubject: .*\n\nReply yes or no\.$/s);
   assert.equal(ask?.to, ME);
   assert.equal(ask?.replyTo?.threadId, "th1");
   assert.equal(toBob?.to, "bob@x.com");
@@ -144,6 +149,54 @@ test("over email, 'no' declines", async () => {
   answerApprovals(g, "no thanks");
   await g.channel.pollOnce();
   assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME]); // the question and the final reply; nothing to bob
+});
+
+test("E-1526: over email, a yes in people's own words counts, with or without a name under it", async () => {
+  for (const yes of ["Yeah, go ahead", "Sure, send it", "Yes\n\nMichael\nSent from my iPhone"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob], [{ reply: "Sent." }]);
+    answerApprovals(g, yes);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, "bob@x.com", ME], yes);
+  }
+});
+
+test("E-1526: over email, a yes with a change sends nothing as it was, and the task that asked reads the change", async () => {
+  for (const said of ["Yes but say 20 minutes late", "Yes\nBut say 20 minutes late"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob, { reply: "Not sent yet." }]);
+    answerApprovals(g, said);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME], said);
+    assert.equal(g.gemini.calls[1]!.messages.at(-1)!.text, `${STEER_PREFIX}${said}`);
+    assert.doesNotMatch(g.calls.sent[1]!.body, /declined/);
+  }
+});
+
+test("E-1526: over email, only a signature may stand under a yes; anything else there is something he says, and nothing is sent", async () => {
+  // Found by the review of PR 202: the first line alone counted unless the second began with one of a few listed words.
+  for (const said of ["Ok,\n\nLet me think about it first.", "Alright\nHold off until Monday", "Perfect!\nCould you send it tomorrow morning, not now?", "Sure\n\nActually no, it should go to Dana",
+    "Fine.\nTell him 20 minutes late", "Yes\nTell him 20 minutes late", "Yes\nTomorrow", "Yes\nbob2@x.com", "Yes\nWait", "Ok\nMichael will call him instead", "Yes\n\nBest\nask Dana first", "Sure?", "Ok?"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob, { reply: "Not sent yet." }]);
+    answerApprovals(g, said);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME], said);
+    assert.equal(g.gemini.calls[1]!.messages.at(-1)!.text, `${STEER_PREFIX}${said}`, "the task that asked reads all of it");
+  }
+  for (const yes of ["Yes\n\nBest,\nMichael", "Sure, go ahead.\n\nThanks!\nMichael Haber", "Ok\n-- \nMichael Haber\nHaber Lawn Care, open Monday to Friday", "Yes\nSent from Outlook for iOS", "Yes\nGo ahead\nM.H.", "Yep\n\nKind regards\nMichael\n\nGet Outlook for Android"]) {
+    const g = setup([mail({ text: "Email bob@x.com that I'm late" })], [sendBob], [{ reply: "Sent." }]);
+    answerApprovals(g, yes);
+    await g.channel.pollOnce();
+    assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, "bob@x.com", ME], yes);
+  }
+});
+
+test("E-1526: what he writes instead of an answer to a scheduled job's question is answered in that thread", async () => {
+  const g = setup([], [{ reply: "Which time should it say?" }]);
+  answerApprovals(g, "Yes but say 6", { threadId: "t9" });
+  const answer = g.channel.ask("IMPEX: approve a step", { tool: "email_send", input: {}, risk: "consequential", reason: "r" });
+  assert.equal(await answer, false);
+  assert.equal(await g.channel.pollOnce(), 1);
+  assert.match(g.gemini.calls[0]!.messages.at(-1)!.text, /Yes but say 6$/);
+  assert.equal(g.calls.sent.at(-1)!.body, "Which time should it say?");
 });
 
 test("over email, an approval from an unauthenticated sender does not count; silence declines after 10 minutes", async () => {

@@ -517,10 +517,10 @@ test("E-1872: a done step whose result is the answer itself needs no note, one t
     assert.ok(r.ok, `${title}: ${r.ok ? "" : r.error}`);
     assert.equal(r.plan.steps[1]!.note, "no note given; the answer is this step's result", title);
   }
-  for (const title of ["Reply to Dana", "Tell Bob the price", "Report the leak to the landlord", "Answer Dana's email", "Write the report"]) {
-    const r = sent(title, record(["Run the program", title], [ran], 0));
-    assert.match(r.ok ? "accepted" : r.error, /steps\.1\.note: a done step needs a note/, title);
-  }
+  const without = (title: string) => { const r = sent(title, record(["Run the program", title], [ran], 0)); return r.ok ? "accepted" : r.error; };
+  for (const title of ["Write the report", "Report the leak to the landlord", "Answer Dana's email"]) assert.match(without(title), /steps\.1\.note: a done step needs a note/, title);
+  // What goes to somebody is judged by the record (E-983): a program that ran has told nobody anything.
+  for (const title of ["Reply to Dana", "Tell Bob the price"]) assert.match(without(title), /^Step 2 cannot be marked done/, title);
   assert.ok(!sent("Report the sum").ok, "nothing has looked at the record: the model says what shows it");
 });
 
@@ -599,4 +599,28 @@ test("E-1875: a reminder or an entry in his calendar has reached nobody else, un
   for (const title of ["Email Bob the offer", "Deliver it to Uncle Bob", "Invite Bob to the meeting"]) assert.deepEqual([reminder, alone].map((r) => nowDone([offer, r], [write, done(title)])), ["2", "2"], title);
   assert.equal(nowDone([offer, later], [write, done("Email Bob the offer")]), "accepted");
   assert.equal(nowDone([offer, guests], [write, done("Invite Bob to the meeting")]), "accepted");
+});
+
+// ---------------------------------------------------------------- the join with E-983: what goes to somebody or is put somewhere is no answer
+
+test("E-983 with E-1872: a report that goes out is judged by the record, so it needs no note, and without a send it is not done", () => {
+  const report = doc("report.docx", "# Sales in June"), read = { text: "Orders: 12, sales 340", changes: false, tool: "read_file", input: { path: "orders.csv" } };
+  const toBob = ran("email_send", "Sent to bob@flat.test", { to: "bob@flat.test", subject: "The report" }), posted = ran("site_publish", "Published at report.test", { project: "report" });
+  const bare = (title: string, shown: { text: string; changes: boolean }[], more: Partial<PlanEvidence> = {}) => {
+    const r = applyPlanUpdate({ steps: [step(title, "pending")] as never }, { steps: [step(title, "done")] }, { ...record([title], shown, 0), ...more });
+    return r.ok ? r.plan.steps[0]!.note : /cannot be marked done|needs a note/.exec(r.error)?.[0];
+  };
+  for (const [title, sent, other] of [["Email Bob the report", toBob, [report, read]], ["Publish the report", posted, [read]]] as const) {
+    assert.match(bare(title, [sent])!, /IMPEX's record shows a tool step/, title);
+    assert.equal(bare(title, [...other]), "cannot be marked done", title);
+  }
+  // He keeps it back: "Reply to the landlord" is a text in the answer, which no record shows, so it is said in a note.
+  assert.equal(bare("Reply to the landlord", [read], { sendsHeld: true }), "needs a note");
+});
+
+test("E-983 with E-1871: the mail with Bob's report is that step's own and shows no other thing was made", () => {
+  const toBob = ran("email_send", "Sent to bob@flat.test", { to: "bob@flat.test", subject: "The report" });
+  const both = [step("Email Bob the report", "pending"), step("Prepare the invoice for Alice", "pending")];
+  const claimed = applyPlanUpdate({ steps: both as never }, { steps: [both[0], done("Prepare the invoice for Alice")] }, record(both.map((s) => s.title), [toBob], 0));
+  assert.match(claimed.ok ? "accepted" : claimed.error, /^Step 2 cannot be marked done/);
 });

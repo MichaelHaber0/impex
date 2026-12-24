@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { memoryDeletionIds } from "../memory/store.ts";
-import type { SecretVault, VaultFile } from "../secrets/vault.ts";
+import { asVaultFile, type SecretVault, vaultId, type VaultFile } from "../secrets/vault.ts";
 import { isEntryPoint } from "../shared/entry.ts";
 
 const FILES = [
@@ -143,8 +143,8 @@ export function sshVaultTransport(t: SyncTarget): VaultTransport {
 const parseVault = (text: string | undefined, what: string): VaultFile | undefined => {
   if (!text) return undefined;
   try {
-    const v = JSON.parse(text) as VaultFile;
-    if (v.version === 1 && v.salt && v.nonce && v.tag && v.ciphertext) return v;
+    const v = asVaultFile(JSON.parse(text));
+    if (v) return v;
   } catch { /* reported below */ }
   throw new Error(`The ${what} vault file is not a valid vault; nothing was changed.`);
 };
@@ -182,7 +182,7 @@ export function syncVault(localDir: string, transport: VaultTransport, now: () =
   if (!local && !remote) return "same";
   if (!remote) { push(); return "pushed"; }
   if (!local) { take(); return "pulled"; }
-  if (local.salt !== remote.salt) return "different-vault"; // two vaults made separately: neither is overwritten
+  if (vaultId(local) !== vaultId(remote)) return "different-vault"; // two vaults made separately: neither is overwritten
   if (versionOf(local) === versionOf(remote)) { agree(local); return "same"; }
   const localChanged = base === undefined || versionOf(local) !== base;
   const remoteChanged = base === undefined || versionOf(remote) !== base;

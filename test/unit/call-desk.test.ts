@@ -149,13 +149,22 @@ test("over HTTP: preview does not use the link, other sites are refused, cookie 
   assert.equal((await post("/call/turn", new Uint8Array(wav), { cookie })).status, 401);
 });
 
-test("an error is not read out: he hears that it failed, and the reason is texted", async (t) => {
-  const { texts, call } = setup(t, []);
+test("no model answers: he hears that in plain words", async (t) => {
+  const { call } = setup(t, []);
+  const { events, s } = call();
+  s.said("what is one", false);
+  await until(() => events.length === 1, "the answer");
+  assert.match(events[0]!.text, /^None of my models could answer that\./);
+});
+
+test("an error inside IMPEX is not read out: he hears that it failed, and the reason is texted", async (t) => {
+  const { app, texts, call } = setup(t, []);
+  app.orchestrator.handle = async () => { throw new Error("ENOSPC: no space left on device"); };
   const { events, s } = call();
   s.said("what is one", false);
   await until(() => events.length === 1 && texts.length === 1, "both");
   assert.equal(events[0]!.text, "That didn't work. I texted you what went wrong.");
-  assert.match(texts[0]!, /providers failed/);
+  assert.equal(texts[0], "Something went wrong on my side: ENOSPC: no space left on device");
 });
 
 test("a link on its own line is texted, not read as \"a link\"; IMPEX's own remark is mentioned and texted", async (t) => {
